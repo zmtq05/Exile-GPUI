@@ -4,8 +4,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Bounds, Context, Div, DragMoveEvent, Entity, Pixels, Point, ScrollHandle, SharedString,
-    Stateful, Window, canvas, div, point, prelude::*,
+    App, Bounds, Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Window, canvas, div, point, prelude::*,
 };
 
 use super::SettingsWindow;
@@ -20,6 +20,7 @@ pub(super) struct DraggedRow {
     pill: bool,
     /// Last painted bounds of the element the preview copies.
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    scroll_frame_pending: Rc<Cell<bool>>,
     /// Offset from the grabbed point's element to the copied element.
     shift: Point<Pixels>,
 }
@@ -34,6 +35,7 @@ impl DraggedRow {
             suffix: None,
             pill: false,
             bounds: Rc::default(),
+            scroll_frame_pending: Rc::default(),
             shift: Point::default(),
         }
     }
@@ -79,6 +81,8 @@ impl DraggedRow {
             prefix: self.prefix.clone(),
             suffix: self.suffix.clone(),
             bounds: self.bounds.clone(),
+            // Pending scroll callbacks belong to the drag payload, whose lifetime ends on drop.
+            scroll_frame_pending: Rc::default(),
             shift: self.bounds.get().origin - grabbed,
             ..*self
         }
@@ -228,28 +232,52 @@ pub(super) fn drop_target(
 pub(super) fn auto_scroll(
     handle: &ScrollHandle,
     edge: Pixels,
-) -> impl Fn(&DragMoveEvent<DraggedRow>, &mut Window, &mut App) + 'static {
+) -> impl Fn(StyleRefinement, &DraggedRow, &mut Window, &mut App) -> StyleRefinement + 'static {
     let handle = handle.clone();
-    move |event, window, _| {
-        let position = event.event.position;
-        let bounds = event.bounds;
-        if !bounds.contains(&position) {
-            return;
+    move |style, dragged, window, _| {
+        if !dragged.scroll_frame_pending.get()
+            && edge_scroll_offset(&handle, edge, window.mouse_position()).is_some()
+        {
+            dragged.scroll_frame_pending.set(true);
+            let pending = Rc::downgrade(&dragged.scroll_frame_pending);
+            let handle = handle.clone();
+            window.on_next_frame(move |window, cx| {
+                if let Some(pending) = pending.upgrade() {
+                    pending.set(false);
+                    if cx.has_active_drag()
+                        && let Some(offset) =
+                            edge_scroll_offset(&handle, edge, window.mouse_position())
+                    {
+                        handle.set_offset(offset);
+                        // Repaint the drop indicator and schedule another step if still at the edge.
+                        window.refresh();
+                    }
+                }
+            });
         }
-        let step = if position.y < bounds.top() + edge {
-            edge / 3.
-        } else if position.y > bounds.bottom() - edge {
-            -edge / 3.
-        } else {
-            return;
-        };
-        let offset = handle.offset();
-        let next = (offset.y + step).clamp(-handle.max_offset().y, gpui::px(0.));
-        if next != offset.y {
-            handle.set_offset(point(offset.x, next));
-            window.refresh();
-        }
+        style
     }
+}
+
+fn edge_scroll_offset(
+    handle: &ScrollHandle,
+    edge: Pixels,
+    position: Point<Pixels>,
+) -> Option<Point<Pixels>> {
+    let bounds = handle.bounds();
+    if !bounds.contains(&position) {
+        return None;
+    }
+    let step = if position.y < bounds.top() + edge {
+        edge / 3.
+    } else if position.y > bounds.bottom() - edge {
+        -edge / 3.
+    } else {
+        return None;
+    };
+    let offset = handle.offset();
+    let next = (offset.y + step).clamp(-handle.max_offset().y, Pixels::ZERO);
+    (next != offset.y).then_some(point(offset.x, next))
 }
 
 /// Move one item so it lands at `to`, shifting the rows in between.

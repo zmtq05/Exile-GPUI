@@ -367,7 +367,7 @@ impl Render for MapInfoView {
                             .child(report.title.clone()),
                     )
                     .when_some(report.tier, |row, tier| {
-                        row.child(tag(format!("T{tier}"), theme::ACCENT, theme, scale))
+                        row.child(tag(format!("T{tier}"), theme::BONE, theme, scale))
                     })
                     .when(report.corrupted, |row| {
                         row.child(tag("타락", theme::DANGER, theme, scale))

@@ -129,14 +129,14 @@ impl SearchSection<'_, '_> {
             .p(self.theme.px(4., self.scale))
             .pr(self.theme.px(4., self.scale) + theme::px(TRACK_WIDTH, self.scale))
             .border(theme::px(theme::BORDER_WIDTH, self.scale))
-            .border_color(theme::SETTINGS_INSET_BORDER)
+            .border_color(theme::LINE)
             .rounded(self.theme.px(theme::SETTINGS_RADIUS, self.scale))
             .bg(theme::SETTINGS_INSET)
             .id(id)
             .debug_selector(move || id.into())
             .overflow_y_scroll()
             .track_scroll(handle)
-            .on_drag_move(reorder::auto_scroll(handle, self.theme.px(24., self.scale)));
+            .drag_over::<DraggedRow>(reorder::auto_scroll(handle, self.theme.px(24., self.scale)));
         self.column()
             .relative()
             .child(viewport)
@@ -157,12 +157,7 @@ impl SearchSection<'_, '_> {
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(valid, &action);
         self.bind_button(
-            theme::settings_control(
-                label,
-                if enabled { kind } else { ButtonKind::Disabled },
-                self.theme,
-                self.scale,
-            ),
+            theme::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
             id.into(),
             enabled,
             action,
@@ -347,24 +342,26 @@ impl SearchSection<'_, '_> {
             .min_w_0()
             .child(
                 self.row()
-                    .when_some(ready.selected_entry, |row, index| {
+                    .when(ready.selected_entry.is_some(), |row| {
                         row.child(self.caption("항목 이름", theme::DIM_TEXT))
                             .child(self.field(view, Field::EntryName, None))
-                            .child(self.button(
-                                format!("search-entry-{index}-delete"),
-                                "항목 삭제",
-                                ButtonKind::Normal,
-                                true,
-                                Action::Entry(RowAction::Delete(index)),
-                            ))
                     })
                     .child(self.button(
                         "search-copy-expression",
                         "복사",
-                        ButtonKind::Normal,
+                        ButtonKind::Quiet,
                         ready.copy_expression().is_some(),
                         Action::CopyExpression,
-                    )),
+                    ))
+                    .when_some(ready.selected_entry, |row, index| {
+                        row.child(self.button(
+                            format!("search-entry-{index}-delete"),
+                            "항목 삭제",
+                            ButtonKind::Danger,
+                            true,
+                            Action::Entry(RowAction::Delete(index)),
+                        ))
+                    }),
             )
             .when(ready.copy_error, |content| {
                 content.child(
@@ -470,7 +467,7 @@ impl SearchSection<'_, '_> {
                             .child(self.button(
                                 "search-add-list-cancel",
                                 "취소",
-                                ButtonKind::Normal,
+                                ButtonKind::Quiet,
                                 true,
                                 Action::AddForm(false),
                             )),
@@ -503,14 +500,14 @@ impl SearchSection<'_, '_> {
                                     row.child(self.button(
                                         "search-confirm-list-delete",
                                         "삭제 확인",
-                                        ButtonKind::Primary,
+                                        ButtonKind::DangerConfirm,
                                         true,
                                         Action::List(RowAction::Delete(index)),
                                     ))
                                     .child(self.button(
                                         "search-cancel-list-delete",
                                         "취소",
-                                        ButtonKind::Normal,
+                                        ButtonKind::Quiet,
                                         true,
                                         Action::ConfirmListDelete(false),
                                     ))
@@ -521,7 +518,7 @@ impl SearchSection<'_, '_> {
                                             self.button(
                                                 format!("search-list-{index}-delete"),
                                                 "목록 삭제",
-                                                ButtonKind::Normal,
+                                                ButtonKind::Danger,
                                                 true,
                                                 Action::ConfirmListDelete(true),
                                             ),
@@ -566,7 +563,7 @@ impl SearchSection<'_, '_> {
             .child(self.button(
                 "search-duplicate-entry",
                 "복제",
-                ButtonKind::Normal,
+                ButtonKind::Quiet,
                 ready.entry().is_some(),
                 Action::DuplicateEntry,
             ));
@@ -669,7 +666,7 @@ impl SearchSection<'_, '_> {
                                 .child(self.caption(
                                     format!("#{}", index + 1),
                                     if selected {
-                                        theme::ACCENT
+                                        theme::MUTED_TEXT
                                     } else {
                                         theme::DIM_TEXT
                                     },
@@ -711,7 +708,7 @@ impl SearchSection<'_, '_> {
                                     self.button(
                                         format!("search-string-{index}-delete"),
                                         "✕",
-                                        ButtonKind::Normal,
+                                        ButtonKind::Danger,
                                         strings.len() > 1,
                                         Action::String(RowAction::Delete(index)),
                                     )
@@ -735,7 +732,7 @@ impl SearchSection<'_, '_> {
                                     .gap(self.theme.px(4., self.scale))
                                     .child(self.caption(
                                         format!("#{}", ready.selected_string.unwrap_or(0) + 1),
-                                        theme::ACCENT,
+                                        theme::MUTED_TEXT,
                                     ))
                                     .child(self.caption("편집", theme::DIM_TEXT)),
                             )
@@ -929,7 +926,7 @@ impl SearchSection<'_, '_> {
                 if stale {
                     ButtonKind::Primary
                 } else {
-                    ButtonKind::Normal
+                    ButtonKind::Quiet
                 },
                 true,
                 Action::Reload,
@@ -937,30 +934,35 @@ impl SearchSection<'_, '_> {
             .child(self.button(
                 "search-revert",
                 "되돌리기",
-                ButtonKind::Normal,
+                ButtonKind::Quiet,
                 dirty || ready.has_invalid_numbers(),
                 Action::Revert,
             ))
-            .when(stale, |row| {
-                row.child(self.button(
-                    "search-overwrite",
-                    "덮어쓰기",
-                    ButtonKind::Normal,
-                    can_save,
-                    Action::Overwrite,
-                ))
-            })
-            .child(self.button(
-                "search-save",
-                if self.saving {
-                    "저장 중…"
-                } else {
-                    "저장"
+            .when_else(
+                stale,
+                |row| {
+                    row.child(self.button(
+                        "search-overwrite",
+                        "덮어쓰기",
+                        ButtonKind::DangerConfirm,
+                        can_save,
+                        Action::Overwrite,
+                    ))
                 },
-                ButtonKind::Primary,
-                can_save,
-                Action::Save,
-            ))
+                |row| {
+                    row.child(self.button(
+                        "search-save",
+                        if self.saving {
+                            "저장 중…"
+                        } else {
+                            "저장"
+                        },
+                        ButtonKind::Primary,
+                        can_save,
+                        Action::Save,
+                    ))
+                },
+            )
     }
 }
 

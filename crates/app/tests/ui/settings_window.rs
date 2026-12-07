@@ -1387,6 +1387,20 @@ fn executable_list_ignores_non_left_clicks_and_active_composition() {
             assert!(!opened.shows("settings-apply-band"));
         });
     }
+    opened.cx.update(|window, cx| {
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+    });
+    opened.cx.run_until_parked();
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    opened.drag(
+        "settings-game_exe_names-1-handle",
+        "settings-game_exe_names-0",
+    );
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(!opened.shows("settings-apply-band"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
 }
 

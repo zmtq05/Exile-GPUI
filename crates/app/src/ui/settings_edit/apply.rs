@@ -142,7 +142,7 @@ impl SettingsWindow {
                     .child(
                         theme::settings_control(
                             "되돌리기",
-                            button_kind(can_revert, false),
+                            theme::ButtonKind::Quiet.enabled(can_revert),
                             theme,
                             scale,
                         )

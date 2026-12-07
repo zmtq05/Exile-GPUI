@@ -257,9 +257,7 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     assert!(editor.shows("search-dirty"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
 
-    editor.click("search-save");
-    assert!(editor.shows("search-stale"));
-    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+    assert!(!editor.shows("search-save"));
     editor.click("search-reload");
     assert!(editor.shows("search-reload-warning"));
     assert_eq!(editor.text("search-value"), "edited");
@@ -268,6 +266,7 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     assert!(!editor.shows("search-reload-warning"));
     assert!(!editor.shows("search-stale"));
     assert!(!editor.shows("search-dirty"));
+    assert!(editor.shows("search-save"));
 }
 
 #[test]
@@ -289,7 +288,7 @@ fn stale_overwrite_requires_two_clicks_and_disarms_on_other_actions_and_edits() 
     assert!(!editor.shows("search-reload-warning"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
 
-    editor.click("search-save");
+    editor.click("search-copy-expression");
     assert!(!editor.shows("search-overwrite-warning"));
     assert!(editor.shows("search-stale"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
@@ -882,6 +881,59 @@ fn dragging_a_row_handle_moves_it_and_keeps_the_selection() {
 }
 
 #[test]
+fn keyboard_reorder_is_ignored_during_a_row_drag() {
+    let source = SOURCE.replace(
+        "[[list]]\nid = \"backup\"",
+        "[[list.entry]]\nname = \"Third\"\nstrings = [\"third\"]\n\n[[list]]\nid = \"backup\"",
+    );
+    let mut editor = Editor::open(Some(&source));
+    let mut expected = editor.parsed_disk();
+    editor.click("search-entry-0");
+    let start = editor.bounds("search-entry-0-handle").center();
+    let middle = editor.bounds("search-entry-1").center();
+    let modifiers = Modifiers::default();
+    editor
+        .cx
+        .simulate_mouse_down(start, MouseButton::Left, modifiers);
+    editor
+        .cx
+        .simulate_mouse_move(middle, MouseButton::Left, modifiers);
+    editor.cx.update(|_, cx| assert!(cx.has_active_drag()));
+    editor.keys("alt-down");
+    assert!(!editor.shows("search-dirty"));
+
+    let end = editor.bounds("search-entry-2").center();
+    editor
+        .cx
+        .simulate_mouse_move(end, MouseButton::Left, modifiers);
+    editor
+        .cx
+        .simulate_mouse_up(end, MouseButton::Left, modifiers);
+    editor.cx.run_until_parked();
+    editor.click("search-save");
+
+    expected.lists[0].entries.rotate_left(1);
+    assert_eq!(editor.parsed_disk(), expected);
+}
+
+#[test]
+fn added_entry_becomes_the_keyboard_reorder_target() {
+    let source = format!("{SOURCE}\n[[list.entry]]\nname = \"Existing\"\nstrings = [\"value\"]\n");
+    let mut editor = Editor::open(Some(&source));
+    editor.click("search-list-1");
+    editor.click("search-add-entry-string");
+    editor.replace("search-entry-name", "New");
+    editor.keys("alt-up");
+    editor.click("search-save");
+
+    let parsed = editor.parsed_disk();
+    assert_eq!(parsed.lists[0].id, "vendor");
+    assert_eq!(parsed.lists[1].id, "backup");
+    assert_eq!(parsed.lists[1].entries[0].name, "New");
+    assert_eq!(parsed.lists[1].entries[1].name, "Existing");
+}
+
+#[test]
 fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-list-0");
@@ -986,6 +1038,87 @@ fn save_button_stays_pinned_while_entries_scroll() {
     let save = editor.bounds("search-save");
     assert!(save.bottom() <= px(350.));
     assert!(save.top() >= editor.bounds("settings-content-scrollbar").bottom());
+}
+
+#[test]
+fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
+    let mut editor = Editor::open(Some(&long_lists()));
+    editor.scroll_entries(px(-10_000.));
+    let limit = editor.entries_offset();
+    editor.scroll_entries(px(10_000.));
+
+    let viewport = editor.bounds("search-entries");
+    let edge = point(viewport.center().x, viewport.bottom() - px(8.));
+    let modifiers = Modifiers::default();
+    let start_drag = |editor: &mut Editor| {
+        let start = editor.bounds("search-entry-0-handle").center();
+        editor
+            .cx
+            .simulate_mouse_down(start, MouseButton::Left, modifiers);
+        editor
+            .cx
+            .simulate_mouse_move(edge, MouseButton::Left, modifiers);
+        editor.cx.run_until_parked();
+        editor.cx.update(|_, cx| assert!(cx.has_active_drag()));
+    };
+    let frame = |editor: &mut Editor| {
+        editor.cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        editor.cx.run_until_parked();
+        editor.entries_offset()
+    };
+    let drop_at_edge = |editor: &mut Editor| {
+        editor
+            .cx
+            .simulate_mouse_up(edge, MouseButton::Left, modifiers);
+        editor.cx.run_until_parked();
+        editor.cx.update(|_, cx| assert!(!cx.has_active_drag()));
+    };
+
+    start_drag(&mut editor);
+    let mut previous = editor.entries_offset();
+    for _ in 0..3 {
+        let offset = frame(&mut editor);
+        assert!(offset < previous);
+        previous = offset;
+    }
+    for _ in 0..100 {
+        if frame(&mut editor) == limit {
+            break;
+        }
+    }
+    assert_eq!(editor.entries_offset(), limit);
+    assert_eq!(frame(&mut editor), limit);
+    drop_at_edge(&mut editor);
+    let after_drop = editor.entries_offset();
+    assert_eq!(frame(&mut editor), after_drop);
+    editor.click("search-save");
+    let saved = editor.parsed_disk();
+    let entries = &saved.lists[0].entries;
+    for (index, entry) in entries.iter().enumerate() {
+        assert_eq!(entry.name, format!("Row {}", (index + 1) % 16));
+    }
+
+    editor.scroll_entries(px(10_000.));
+    start_drag(&mut editor);
+    let before_frame = editor.entries_offset();
+    let offset = frame(&mut editor);
+    assert!(offset < before_frame && offset > limit);
+    editor
+        .cx
+        .simulate_mouse_move(viewport.center(), MouseButton::Left, modifiers);
+    editor.cx.run_until_parked();
+    assert_eq!(frame(&mut editor), offset);
+
+    editor
+        .cx
+        .simulate_mouse_move(edge, MouseButton::Left, modifiers);
+    editor.cx.run_until_parked();
+    assert!(frame(&mut editor) < offset);
+    drop_at_edge(&mut editor);
+    let after_drop = editor.entries_offset();
+    assert_eq!(frame(&mut editor), after_drop);
 }
 
 #[test]

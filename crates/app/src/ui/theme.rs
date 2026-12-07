@@ -86,6 +86,7 @@ pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
 pub(super) const SETTINGS_INFO: Rgba = INFO;
 pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL: Rgba = color(0x141414);
+const SETTINGS_BUTTON: Rgba = color(0x1C1C1C);
 pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
 const SETTINGS_SELECTED: Rgba = color(0x1F1F1F);
 const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
@@ -399,7 +400,7 @@ pub(super) fn stat_value(
                 .text_size(theme.px(24., scale))
                 .line_height(theme.px(26., scale))
                 .font_weight(FontWeight::BOLD)
-                .text_color(if hi { ACCENT } else { BONE })
+                .text_color(if hi { BONE } else { BODY_TEXT })
                 .child(value.into()),
         )
         .when_some(unit, |row, u| {
@@ -553,17 +554,66 @@ pub(super) fn divider(scale: f32) -> Div {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
+    /// Everyday action: gray outline.
     Normal,
+    /// The one main action of a screen or form: white fill.
     Primary,
+    /// Secondary action (copy, duplicate, cancel, revert): text only.
+    Quiet,
+    /// Deleting or discarding: red text only.
+    Danger,
+    /// Final confirmation of an irreversible action: red border and tint.
+    DangerConfirm,
+    /// A disabled boxed button.
     Disabled,
+    /// A disabled `Quiet` or `Danger` button.
+    Inert,
+}
+
+impl ButtonKind {
+    /// The disabled look that matches this kind when `enabled` is false.
+    pub fn enabled(self, enabled: bool) -> Self {
+        match (enabled, self) {
+            (true, kind) => kind,
+            (false, Self::Quiet | Self::Danger | Self::Inert) => Self::Inert,
+            (false, _) => Self::Disabled,
+        }
+    }
+
+    fn interactive(self) -> bool {
+        !matches!(self, Self::Disabled | Self::Inert)
+    }
+
+    fn bold(self) -> bool {
+        matches!(self, Self::Primary | Self::DangerConfirm)
+    }
+
+    fn hover_text(self) -> Rgba {
+        if self == Self::Primary { INK } else { BONE }
+    }
+
+    /// Background, border, text and hover background.
+    fn colors(self, normal_bg: Rgba, disabled_bg: Rgba) -> (Rgba, Rgba, Rgba, Rgba) {
+        let clear = Rgba { a: 0., ..BONE };
+        match self {
+            Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG),
+            Self::Primary => (BONE, BONE, INK, color(0xFFFFFF)),
+            Self::Quiet => (clear, clear, MUTED_TEXT, FILL_STRONG),
+            Self::Danger => (clear, clear, DANGER_TEXT, DANGER_BG),
+            Self::DangerConfirm => (
+                DANGER_BG,
+                DANGER_BORDER,
+                DANGER_TEXT,
+                Rgba { a: 0.22, ..DANGER },
+            ),
+            Self::Disabled => (disabled_bg, LINE, DIM_TEXT, disabled_bg),
+            Self::Inert => (clear, clear, DIM_TEXT, clear),
+        }
+    }
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    let (bg, border, text) = match kind {
-        ButtonKind::Normal => (FILL, LINE_STRONG, TEXT),
-        ButtonKind::Primary => (FILL, ACCENT, ACCENT_TEXT),
-        ButtonKind::Disabled => (SETTINGS_DISABLED, LINE, DIM_TEXT),
-    };
+    let (bg, border, text, hover) = kind.colors(FILL, SETTINGS_DISABLED);
     let el = div()
         .flex()
         .items_center()
@@ -576,13 +626,11 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
         .border_color(border)
         .bg(bg)
         .text_color(text)
-        .when(kind == ButtonKind::Primary, |b| {
-            b.font_weight(FontWeight::BOLD)
-        })
+        .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
-    el.when(kind != ButtonKind::Disabled, |el| {
+    el.when(kind.interactive(), |el| {
         el.cursor_pointer()
-            .hover(move |style| style.bg(FILL_STRONG))
+            .hover(move |style| style.bg(hover).text_color(kind.hover_text()))
     })
 }
 
@@ -601,16 +649,17 @@ pub fn settings_button(
         .py(theme.px(2., scale))
         .rounded(theme.px(CONTROL_RADIUS, scale))
         .whitespace_nowrap()
-        .text_color(match kind {
-            ButtonKind::Normal => TEXT,
-            ButtonKind::Primary => ACCENT_TEXT,
-            ButtonKind::Disabled => DIM_TEXT,
+        .text_color(if kind == ButtonKind::Primary {
+            BONE
+        } else {
+            kind.colors(FILL, FILL).2
         })
+        .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .child(label.into());
-    if kind == ButtonKind::Disabled {
-        button
-    } else {
+    if kind.interactive() {
         settings_hover(button)
+    } else {
+        button
     }
 }
 
@@ -626,19 +675,7 @@ pub(super) fn settings_control(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let (background, border, text) = match kind {
-        ButtonKind::Normal => (
-            SETTINGS_CONTROL,
-            SETTINGS_CONTROL_BORDER,
-            SETTINGS_BODY_TEXT,
-        ),
-        ButtonKind::Primary => (SETTINGS_SELECTED, SETTINGS_ACCENT, SETTINGS_ACCENT_TEXT),
-        ButtonKind::Disabled => (
-            SETTINGS_DISABLED,
-            SETTINGS_CARD_BORDER,
-            SETTINGS_DISABLED_TEXT,
-        ),
-    };
+    let (background, border, text, hover) = kind.colors(SETTINGS_BUTTON, SETTINGS_DISABLED);
     let button = div()
         .flex()
         .items_center()
@@ -652,10 +689,13 @@ pub(super) fn settings_control(
         .border_color(border)
         .bg(background)
         .text_color(text)
+        .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
         .child(label.into());
-    button.when(kind != ButtonKind::Disabled, |button| {
-        settings_control_hover(button, kind == ButtonKind::Primary)
+    button.when(kind.interactive(), |button| {
+        button
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(kind.hover_text()))
     })
 }
 
@@ -797,7 +837,7 @@ pub(super) fn settings_key(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let radius = theme.px(5., scale);
+    let radius = theme.px(RADIUS, scale);
     let button = div()
         .flex()
         .items_center()
@@ -830,17 +870,13 @@ pub(super) fn settings_key(
             .min_w(theme.px(96., scale))
             .px(theme.px(8., scale))
             .border(px(BORDER_WIDTH, scale))
-            .border_color(SETTINGS_KEY_BORDER)
+            .border_color(LINE)
             .bg(if enabled {
                 SETTINGS_INSET
             } else {
                 SETTINGS_DISABLED
             })
-            .text_color(if enabled {
-                SETTINGS_LABEL
-            } else {
-                SETTINGS_DISABLED_TEXT
-            })
+            .text_color(DIM_TEXT)
             .when(enabled, |button| {
                 button.hover(|style| style.bg(SETTINGS_KEY_BACKGROUND))
             })

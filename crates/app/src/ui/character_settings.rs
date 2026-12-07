@@ -504,7 +504,12 @@ impl CharacterSettings {
                     row(theme, scale)
                         .child(
                             Self::action(
-                                theme::settings_control("초기화", ButtonKind::Normal, theme, scale),
+                                theme::settings_control(
+                                    "초기화",
+                                    ButtonKind::DangerConfirm,
+                                    theme,
+                                    scale,
+                                ),
                                 CharacterEvent::ResetProgress,
                                 generation,
                                 writable,
@@ -513,7 +518,7 @@ impl CharacterSettings {
                             .debug_selector(|| "character-reset-confirm".into()),
                         )
                         .child(
-                            theme::settings_control("취소", ButtonKind::Normal, theme, scale)
+                            theme::settings_control("취소", ButtonKind::Quiet, theme, scale)
                                 .id("cancel-reset-progress")
                                 .debug_selector(|| "character-reset-cancel".into())
                                 .on_click(cx.listener(|this, click, _, cx| {
@@ -608,14 +613,14 @@ impl CharacterSettings {
                 .child(
                     ruled_row(theme, scale)
                         .child(Self::action(
-                            theme::settings_control("적용", ButtonKind::Normal, theme, scale),
+                            theme::settings_control("적용", ButtonKind::Primary, theme, scale),
                             CharacterEvent::ConfirmConditions(draft),
                             generation,
                             writable,
                             cx,
                         ))
                         .child(
-                            theme::settings_control("취소", ButtonKind::Normal, theme, scale)
+                            theme::settings_control("취소", ButtonKind::Quiet, theme, scale)
                                 .id("cancel-conditions")
                                 .debug_selector(|| "character-conditions-cancel".into())
                                 .on_click(cx.listener(|this, click, _, cx| {

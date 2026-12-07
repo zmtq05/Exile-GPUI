@@ -421,7 +421,12 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let enabled = !self.edits.is_saving();
         bind_edit_button(
-            theme::settings_control("삭제", button_kind(enabled, false), theme, scale),
+            theme::settings_control(
+                "삭제",
+                theme::ButtonKind::Danger.enabled(enabled),
+                theme,
+                scale,
+            ),
             format!("{prefix}-remove"),
             enabled,
             cx,
@@ -451,7 +456,8 @@ impl SettingsWindow {
         let group = dragged.group();
         let index = dragged.index();
         let row = dragged.measure(row.flex_1().min_w_0());
-        let grip = reorder::grip(dragged, !self.edits.is_saving(), false, theme, scale);
+        let grip = reorder::grip(dragged, !self.edits.is_saving(), false, theme, scale)
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press));
         reorder::drop_target(
             div()
                 .flex()

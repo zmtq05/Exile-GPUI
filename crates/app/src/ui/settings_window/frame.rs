@@ -81,7 +81,9 @@ impl SettingsWindow {
         {
             // Alt alone would also reach the system menu as WM_SYSKEYDOWN.
             cx.stop_propagation();
-            self.search_reorder_key(keystroke.key == "down", window, cx);
+            if !cx.has_active_drag() {
+                self.search_reorder_key(keystroke.key == "down", window, cx);
+            }
             return;
         }
         let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");

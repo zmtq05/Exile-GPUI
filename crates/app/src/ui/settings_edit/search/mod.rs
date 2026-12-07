@@ -667,7 +667,7 @@ impl SettingsWindow {
         }
     }
 
-    /// `Alt+↑/↓`: move the selected row of the group last clicked or dragged.
+    /// `Alt+↑/↓`: move the selected row of the active group.
     pub(in crate::ui::settings_window) fn search_reorder_key(
         &mut self,
         down: bool,
@@ -851,6 +851,7 @@ impl SettingsWindow {
                 });
                 ready.selected_entry = None;
                 ready.selected_string = None;
+                ready.reorder = RowGroup::List;
                 reset_entries_scroll(entries_scroll);
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
@@ -882,6 +883,7 @@ impl SettingsWindow {
                 });
                 ready.selected_entry = Some(index);
                 ready.selected_string = None;
+                ready.reorder = RowGroup::Entry;
                 entries_scroll.scroll_to_item(index);
                 Some(Field::EntryName)
             }
@@ -895,6 +897,7 @@ impl SettingsWindow {
                 duplicate.name.push_str(" (복사)");
                 list.entries.insert(index + 1, duplicate);
                 ready.selected_entry = Some(index + 1);
+                ready.reorder = RowGroup::Entry;
                 entries_scroll.scroll_to_item(index + 1);
                 Some(Field::EntryName)
             }
@@ -907,6 +910,7 @@ impl SettingsWindow {
                 let index = strings.len();
                 strings.push(String::new());
                 ready.selected_string = Some(index);
+                ready.reorder = RowGroup::String;
                 Some(Field::Value)
             }
             Action::Revert => {
