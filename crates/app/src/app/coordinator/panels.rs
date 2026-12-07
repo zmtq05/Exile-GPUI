@@ -179,6 +179,7 @@ impl Coordinator {
         ];
         let previous = self.shown;
         let hwnds = self.windows.hwnds;
+        let mut search_repositioned = false;
         self.shown = desired.sync_fixed_windows(
             previous,
             |index, was_shown| {
@@ -192,8 +193,12 @@ impl Coordinator {
                 if was_shown {
                     let search_moved =
                         index == PANEL_SEARCH && window::outer_rect(hwnds[index]) != Some(rect);
-                    return !(placement_changed[index] || search_moved)
-                        || self.windows.place_panel(index, rect);
+                    if search_moved {
+                        let placed = self.windows.place_panel(index, rect);
+                        search_repositioned = placed;
+                        return placed;
+                    }
+                    return !placement_changed[index] || self.windows.place_panel(index, rect);
                 }
                 if index == PANEL_GUIDE_SELECT {
                     cx.update(|cx| {
@@ -218,6 +223,28 @@ impl Coordinator {
         let mut cheatsheet_shown = false;
         let mut map_tracker_shown = false;
         let mut item_menu_waiting = false;
+        if self.shown.search {
+            if let Some((id, active)) = self.menu_state.search_dismissal() {
+                if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+                    if !active {
+                        match hook.item_menu_mouse_prepared(id) {
+                            None => item_menu_waiting = true,
+                            Some(true) => {
+                                hook.activate_item_menu(id, self.windows.menu_rect);
+                                self.menu_state.activate_search_dismissal(id);
+                            }
+                            Some(false) => self.menu_state.disarm_search_dismissal(),
+                        }
+                    } else if search_repositioned {
+                        hook.activate_item_menu(id, self.windows.menu_rect);
+                    }
+                } else {
+                    self.menu_state.disarm_search_dismissal();
+                }
+            }
+        } else {
+            self.menu_state.disarm_search_dismissal();
+        }
         if let Some(current) = self
             .attached
             .as_ref()

@@ -1,10 +1,12 @@
 use exile_core::settings::{GUIDE_FADE_SECONDS_RANGE, Ui};
 use gpui::{
-    Context, Div, Focusable as _, ScrollStrategy, SharedString, div, prelude::*, uniform_list,
+    ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, div,
+    prelude::*, uniform_list,
 };
 
-use super::{SettingsEvent, SettingsWindow};
+use super::{GuideTab, SettingsEvent, SettingsWindow};
 use crate::ui::{
+    character_settings::CharacterViewMode,
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, uniform_list_scrollbar},
     text_input::{COPY_ERROR, TextInput},
@@ -39,10 +41,7 @@ impl SettingsWindow {
         true
     }
 
-    pub(super) fn scroll_to_current_font(&mut self) {
-        // Reentering General starts with fresh copy feedback.
-        self.copy_diagnostics_task = None;
-        self.copy_diagnostics_error = false;
+    fn scroll_to_current_font(&mut self) {
         if let Some(index) = self
             .filtered_fonts
             .iter()
@@ -93,7 +92,15 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn pick_font(&mut self, name: SharedString, cx: &mut Context<Self>) {
+    pub(super) fn close_font_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.font_open = false;
+        self.pending_input_focus = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn pick_font(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_font_dropdown(window, cx);
         str::clone_into(&name, &mut self.font_query);
         self.input
             .update(cx, |input, cx| input.set_text(name.to_string(), cx));
@@ -106,13 +113,17 @@ impl SettingsWindow {
             .font_size
             .saturating_add_signed(delta)
             .clamp(FONT_SIZE_MIN, FONT_SIZE_MAX);
-        if size != self.ui.font_size {
-            let ui = Ui {
+        self.set_font_size(size, cx);
+    }
+
+    fn set_font_size(&mut self, size: u8, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
                 font_size: size,
                 ..self.ui.clone()
-            };
-            self.change(ui, cx);
-        }
+            },
+            cx,
+        );
     }
 
     fn toggle_guide_fade(&mut self, cx: &mut Context<Self>) {
@@ -205,7 +216,7 @@ impl SettingsWindow {
             })
     }
 
-    pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+    fn font_dropdown(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let gap = theme.px(theme::SETTINGS_GAP, scale);
         let row_height = theme.px(32., scale);
@@ -248,9 +259,9 @@ impl SettingsWindow {
                             .id(name.clone())
                             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                             .on_click(cx.listener(
-                                move |this, click, _, cx| {
+                                move |this, click, window, cx| {
                                     if is_left_click(click) && !this.any_composing(cx) {
-                                        this.pick_font(picked.clone(), cx);
+                                        this.pick_font(picked.clone(), window, cx);
                                     }
                                 },
                             ))
@@ -265,9 +276,16 @@ impl SettingsWindow {
             .into_any_element()
         };
         let composing = self.any_composing(cx);
-        let font = theme::settings_card_row(theme, scale)
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
             .gap(gap)
-            .child(self.setting_label("글꼴", None))
+            .p(gap)
+            .bg(theme::SETTINGS_INSET)
+            .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::SETTINGS_INSET_BORDER)
             .child(
                 div()
                     .flex()
@@ -323,71 +341,130 @@ impl SettingsWindow {
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .h(row_height * 6.)
-                    .bg(theme::SETTINGS_INSET)
-                    .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
-                    .border(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(theme::SETTINGS_INSET_BORDER)
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .pr(theme::px(TRACK_WIDTH, scale))
-                            .child(fonts)
-                            .when(!self.filtered_fonts.is_empty(), |list| {
-                                list.child(uniform_list_scrollbar(
-                                    &self.font_list,
-                                    "settings-fonts",
-                                    scale,
-                                ))
-                            }),
-                    )
-                    .when(self.filtered_fonts.len() > 5, |list| {
-                        list.child(
-                            theme::settings_secondary(theme, scale)
-                                .flex_shrink_0()
-                                .px(gap)
-                                .py(theme.px(4., scale))
-                                .child("스크롤하여 글꼴 더 보기"),
-                        )
+                    .h(row_height * 5.)
+                    .relative()
+                    .pr(theme::px(TRACK_WIDTH, scale))
+                    .child(fonts)
+                    .when(!self.filtered_fonts.is_empty(), |list| {
+                        list.child(uniform_list_scrollbar(
+                            &self.font_list,
+                            "settings-fonts",
+                            scale,
+                        ))
                     }),
-            );
+            )
+    }
+
+    pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let font = theme::settings_card_row(theme, scale)
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .child(
+                theme::settings_single_row(theme, scale)
+                    .child(self.setting_label("글꼴", None))
+                    .child(
+                        theme::select_box(
+                            self.ui.font_family.clone(),
+                            self.font_open,
+                            theme,
+                            scale,
+                        )
+                        .id("settings-font-select")
+                        .debug_selector(|| "settings-font-select".into())
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                        .on_click(cx.listener(
+                            |this, click, window, cx| {
+                                if !(matches!(click, ClickEvent::Keyboard(_))
+                                    || is_left_click(click))
+                                    || this.any_composing(cx)
+                                {
+                                    return;
+                                }
+                                if this.font_open {
+                                    this.close_font_dropdown(window, cx);
+                                } else {
+                                    this.font_open = true;
+                                    this.scroll_to_current_font();
+                                    let target = this.input.read(cx).focus_handle(cx);
+                                    if !this.defer_input_focus(&target, window, cx) {
+                                        window.focus(&target, cx);
+                                    }
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    ),
+            )
+            .when(self.font_open, |row| {
+                row.child(self.font_dropdown(scale, cx))
+            });
         let size = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("글자 크기", None))
-                .child(
-                    theme::settings_stepper(theme, scale)
-                        .child(Self::step_button(
-                            -1,
-                            self.ui.font_size > FONT_SIZE_MIN,
-                            "settings-size-minus",
-                            Self::step_size,
-                            scale,
-                            cx,
-                        ))
-                        .child(
-                            theme::settings_stepper_value(theme, scale)
-                                .child(format!("{}px", self.ui.font_size)),
-                        )
-                        .child(Self::step_button(
-                            1,
-                            self.ui.font_size < FONT_SIZE_MAX,
-                            "settings-size-plus",
-                            Self::step_size,
-                            scale,
-                            cx,
-                        )),
-                ),
+                .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
+                .child(self.font_size_control(scale, cx)),
         );
         theme::settings_group(
+            'A',
             "글꼴과 크기",
             theme::settings_card_rows([font, size], theme, scale),
             theme,
             scale,
         )
+    }
+
+    fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let current = self.ui.font_size;
+        let mut sizes: Vec<_> = (12..=16).collect();
+        if let Err(index) = sizes.binary_search(&current) {
+            sizes.insert(index, current);
+        }
+        let items = std::iter::once(("‹".into(), false))
+            .chain(
+                sizes
+                    .iter()
+                    .map(|&size| (size.to_string().into(), size == current)),
+            )
+            .chain([("›".into(), false)]);
+        let cells = theme::segmented(items, theme, scale);
+        let last = cells.len() - 1;
+        theme::segmented_frame(theme, scale)
+            .flex_shrink_0()
+            .children(cells.into_iter().enumerate().map(|(index, cell)| {
+                let (selector, preset, delta, enabled) = match index {
+                    0 => (
+                        "settings-size-minus".to_owned(),
+                        None,
+                        -1,
+                        current > FONT_SIZE_MIN,
+                    ),
+                    index if index == last => (
+                        "settings-size-plus".to_owned(),
+                        None,
+                        1,
+                        current < FONT_SIZE_MAX,
+                    ),
+                    index => {
+                        let size = sizes[index - 1];
+                        (format!("settings-size-{size}"), Some(size), 0, true)
+                    }
+                };
+                cell.when(!enabled, |cell| cell.cursor_default().opacity(0.55))
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .when(enabled, |cell| {
+                        cell.on_click(cx.listener(move |this, click, _, cx| {
+                            if is_left_click(click) && !this.any_composing(cx) {
+                                if let Some(size) = preset {
+                                    this.set_font_size(size, cx);
+                                } else {
+                                    this.step_size(delta, cx);
+                                }
+                            }
+                        }))
+                    })
+            }))
     }
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -418,6 +495,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(gap)
             .child(theme::settings_group(
+                'A',
                 "키 타이밍 (ms)",
                 theme::settings_card_rows(self.timing_fields(scale, cx), theme, scale),
                 theme,
@@ -430,6 +508,7 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         theme::settings_group(
+                            'B',
                             "화면 감지",
                             theme::settings_card_rows(self.screen_fields(scale, cx), theme, scale)
                                 .flex_1(),
@@ -440,6 +519,7 @@ impl SettingsWindow {
                     )
                     .child(
                         theme::settings_group(
+                            'C',
                             "디버그",
                             theme::settings_card_rows(
                                 self.debug_flags(scale, cx).chain([diagnostics]),
@@ -456,6 +536,83 @@ impl SettingsWindow {
     }
 
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let selected = match self.section.guide_tab {
+            GuideTab::Gems if !self.poe1 => GuideTab::General,
+            tab => tab,
+        };
+        let tabs = [
+            (
+                GuideTab::General,
+                "가이드 설정",
+                "settings-guide-tab-general",
+            ),
+            (
+                GuideTab::Character,
+                "캐릭터·PoB",
+                "settings-guide-tab-character",
+            ),
+            (GuideTab::Gems, "젬", "settings-guide-tab-gems"),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(
+                div()
+                    .flex()
+                    .gap(theme.px(theme::SETTINGS_GAP, scale))
+                    .border_b(theme::px(1., scale))
+                    .border_color(theme::LINE)
+                    .children(
+                        tabs.into_iter()
+                            .filter(|(tab, _, _)| self.poe1 || *tab != GuideTab::Gems)
+                            .map(|(tab, label, id)| {
+                                theme::ledger_tab(label, selected == tab, theme, scale)
+                                    .id(id)
+                                    .debug_selector(move || id.into())
+                                    .capture_any_mouse_down(
+                                        cx.listener(Self::block_composing_press),
+                                    )
+                                    .on_click(cx.listener(move |this, click, _, cx| {
+                                        if !(matches!(click, ClickEvent::Keyboard(_))
+                                            || is_left_click(click))
+                                            || this.section.guide_tab == tab
+                                            || this.any_composing(cx)
+                                        {
+                                            return;
+                                        }
+                                        this.section.guide_tab = tab;
+                                        this.edits.cancel_recording();
+                                        this.content_scroll
+                                            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+                                        this.character.update(cx, |view, cx| {
+                                            view.cancel_delete_hold();
+                                            match tab {
+                                                GuideTab::General => {}
+                                                GuideTab::Character => {
+                                                    view.set_mode(CharacterViewMode::Character, cx)
+                                                }
+                                                GuideTab::Gems => {
+                                                    view.set_mode(CharacterViewMode::Gems, cx)
+                                                }
+                                            }
+                                        });
+                                        cx.notify();
+                                    }))
+                            }),
+                    ),
+            )
+            .when(selected == GuideTab::General, |content| {
+                content.child(self.guide_general(wide, scale, cx))
+            })
+            .when(selected != GuideTab::General, |content| {
+                content.child(self.character.clone())
+            })
+    }
+
+    fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let fade_enabled = self.ui.guide_fade;
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
@@ -562,6 +719,7 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         theme::settings_group(
+                            'A',
                             "가이드 단축키",
                             theme::settings_card_rows(
                                 self.guide_hotkey_rows(scale, cx),
@@ -575,7 +733,8 @@ impl SettingsWindow {
                     )
                     .child(
                         theme::settings_group(
-                            "가이드 표시와 진행",
+                            'B',
+                            "표시와 진행",
                             theme::settings_card_rows(display_rows, theme, scale),
                             theme,
                             scale,
@@ -584,17 +743,11 @@ impl SettingsWindow {
                     ),
             )
             .child(theme::settings_group(
-                "가이드 데이터",
+                'C',
+                "가이드 폴더",
                 theme::settings_card_rows([self.guide_folder_row(scale, cx)], theme, scale),
                 theme,
                 scale,
             ))
-            .child(
-                theme::settings_card(theme, scale).child(
-                    theme::settings_card_row(theme, scale)
-                        .h(theme.px(460., scale))
-                        .child(self.character.clone()),
-                ),
-            )
     }
 }

@@ -862,6 +862,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
     };
     let report = || MapReport {
         title: "Synthetic map".into(),
+        item_rarity: None,
         tier: Some(1),
         quantity: None,
         atlas_loot: None,
@@ -869,6 +870,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
         pack_size: None,
         unidentified: false,
         corrupted: false,
+        explicit_lines: 0,
         mods: Vec::new(),
         unknown_mods: Vec::new(),
     };
@@ -2983,9 +2985,9 @@ fn default_panels_are_client_relative_and_clamped() {
     assert_eq!(
         rects[0],
         PhysicalRect {
-            x: 380,
+            x: 480,
             y: 744,
-            width: 640,
+            width: 440,
             height: 240
         }
     );
@@ -3106,4 +3108,89 @@ fn newer_slot_is_not_treated_as_missing() {
     assert!(!home.join("state/slots/1.json").exists());
     assert_eq!(std::fs::read(path).unwrap(), bytes);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn search_menu_dismissal_disarms_and_unmatched_ids_fall_through() {
+    let mut menu = MenuState::default();
+    let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));
+    menu.open = Some(omni::MenuRequest::All);
+    let calls = disarmed.clone();
+    menu.arm_search_dismissal(42, move || calls.set(calls.get() + 1));
+
+    assert!(!menu.dismiss_search(41));
+    assert_eq!(menu.open, Some(omni::MenuRequest::All));
+    assert_eq!(disarmed.get(), 0);
+    assert!(menu.dismiss_search(42));
+    assert!(menu.open.is_none());
+    assert_eq!(disarmed.get(), 1);
+    // An unclaimed dismissal continues to the coordinator's map-info handler.
+    assert!(!menu.dismiss_search(42));
+}
+
+#[test]
+fn prepared_search_dismissal_stays_inactive_until_activated_and_disarms_on_hide() {
+    let mut menu = MenuState::default();
+    let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));
+    menu.open = Some(omni::MenuRequest::All);
+    let calls = disarmed.clone();
+    menu.prepare_search_dismissal(77, move || calls.set(calls.get() + 1));
+
+    assert_eq!(menu.search_dismissal(), Some((77, false)));
+    assert!(!menu.dismiss_search(77));
+    assert_eq!(disarmed.get(), 0);
+
+    menu.disarm_search_dismissal();
+    assert_eq!(menu.search_dismissal(), None);
+    assert_eq!(disarmed.get(), 1);
+
+    let calls = disarmed.clone();
+    menu.prepare_search_dismissal(78, move || calls.set(calls.get() + 1));
+    menu.activate_search_dismissal(78);
+    assert_eq!(menu.search_dismissal(), Some((78, true)));
+    assert!(menu.dismiss_search(78));
+    assert_eq!(disarmed.get(), 2);
+}
+
+#[test]
+fn search_menu_pick_cursor_exit_foreground_and_invalidation_disarm() {
+    let rect = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 360,
+        height: 240,
+    };
+    let inside = PhysicalPoint { x: 1, y: 1 };
+    let outside = PhysicalPoint { x: 361, y: 1 };
+    let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut paste = PasteState::default();
+    for path in ["pick", "cursor exit", "foreground loss", "invalidate", "omni"] {
+        let mut menu = MenuState::default();
+        menu.open = Some(omni::MenuRequest::All);
+        let calls = disarmed.clone();
+        menu.arm_search_dismissal(42, move || calls.set(calls.get() + 1));
+        let before = disarmed.get();
+        match path {
+            "pick" => assert!(menu.close_search()),
+            "cursor exit" => {
+                assert!(!menu.exit.left(Some(inside), rect));
+                assert!(menu.exit.left(Some(outside), rect));
+                menu.open = None;
+            }
+            "foreground loss" => {
+                omni::on_hook_event(
+                    &mut menu,
+                    &mut paste,
+                    HookEvent::Foreground(false),
+                    &SearchStrings { lists: vec![] },
+                    false,
+                );
+            }
+            "invalidate" => menu.invalidate(&mut paste),
+            "omni" => assert!(menu.close_menu_for_omni()),
+            _ => unreachable!(),
+        }
+        assert!(menu.open.is_none(), "{path}");
+        assert_eq!(disarmed.get(), before + 1, "{path}");
+    }
 }

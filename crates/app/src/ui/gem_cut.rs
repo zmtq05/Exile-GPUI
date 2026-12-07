@@ -272,8 +272,9 @@ impl GemCutView {
             preview.text_color(theme::MUTED_TEXT)
         } else {
             preview
+                .rounded(theme.px(5., scale))
                 .cursor_pointer()
-                .hover(|row| row.bg(theme::BUTTON_BORDER))
+                .hover(|row| row.bg(theme::FILL_STRONG))
                 .on_click(cx.listener(move |view, event, window, _| {
                     if is_left_click(event) {
                         view.search(window, target, 0);
@@ -286,7 +287,8 @@ impl GemCutView {
             .flex_shrink_0()
             .gap(theme.px(4., scale))
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::BUTTON_BORDER)
+            .border_color(theme::LINE)
+            .pt(theme.px(4., scale))
             .child(preview)
             .when(!gems.is_empty(), |row| {
                 row.child(
@@ -330,8 +332,6 @@ impl GemCutView {
                     .debug_selector(|| format!("gem-cut-button-{label}:{button_label}"))
                     .whitespace_nowrap()
                     .child(button_label)
-                    .cursor_pointer()
-                    .hover(|row| row.bg(theme::BUTTON_BORDER))
                     .on_click(cx.listener(move |view, event, window, _| {
                         if is_left_click(event) {
                             view.search(window, target, page);
@@ -367,8 +367,6 @@ impl Render for GemCutView {
                             .debug_selector(move || format!("gem-cut-set-{index}"))
                             .max_w_full()
                             .child(set.title.clone())
-                            .cursor_pointer()
-                            .hover(|row| row.bg(theme::BUTTON_BORDER))
                             .on_click(cx.listener(move |view, event, _, cx| {
                                 if is_left_click(event) && view.selected != index {
                                     view.selected = index;

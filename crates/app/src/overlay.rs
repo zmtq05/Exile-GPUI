@@ -26,7 +26,7 @@ pub fn guide_rect(
 ) -> PhysicalRect {
     let top = i64::from(client.y);
     let bottom = top + i64::from(client.height);
-    let width = saved.map_or(640, |r| r.width).min(client.width);
+    let width = saved.map_or(440, |r| r.width).min(client.width);
     let x = saved.map_or(
         i64::from(client.x) + i64::from(client.width - width) / 2,
         |r| i64::from(r.x),

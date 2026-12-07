@@ -214,6 +214,17 @@ impl Coordinator {
         {
             return None;
         }
+        if event == MapInfoEvent::Copy {
+            if let Some(summary) = self
+                .overlays
+                .map_info
+                .as_ref()
+                .and_then(|(popup, _)| popup.summary(cx))
+            {
+                self.worker.write(summary, "지도 요약을");
+            }
+            return None;
+        }
         let links = self.overlays.close_map_info(cx);
         if matches!(event, MapInfoEvent::OpenItemLinks)
             && self.attached.as_ref().is_some_and(Attached::in_foreground)

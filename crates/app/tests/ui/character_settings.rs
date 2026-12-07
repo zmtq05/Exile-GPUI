@@ -477,7 +477,7 @@ fn poe2_hides_bandit_library_and_gem_plan_controls() {
 }
 
 #[test]
-fn skill_and_tree_lists_are_independent_columns_beside_gems() {
+fn skill_and_tree_lists_are_independent_columns_above_gems() {
     use exile_app::{
         session::Session,
         slots::{ImportTarget, ImportedPob, SlotBank},
@@ -531,7 +531,7 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     });
     let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
     cx.simulate_scale_factor_change(1.);
-    cx.simulate_resize(size(px(1060.), px(820.)));
+    cx.simulate_resize(size(px(1060.), px(1040.)));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
     let _sub = cx.update(|_, cx| {
@@ -543,12 +543,10 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
     let set = cx.debug_bounds("character-set-8").unwrap();
     let tree = cx.debug_bounds("character-tree-8").unwrap();
     let gems = cx.debug_bounds("character-gems").unwrap();
-    assert!(set.right() < tree.left() && tree.right() <= gems.left());
-    assert!(set.bottom() <= px(820.) && tree.bottom() <= px(820.));
-    let rule = cx.debug_bounds("character-controls-rule").unwrap();
-    let divider = cx.debug_bounds("character-column-rule").unwrap();
-    assert!(rule.left() <= set.left() && rule.right() <= divider.left());
-    assert!(divider.right() <= gems.left());
+    assert!(set.right() < tree.left());
+    assert!(set.bottom() <= gems.top() && tree.bottom() <= gems.top());
+    assert!(gems.left() <= set.left() && gems.right() >= tree.right());
+    assert!(gems.top() < px(1040.), "{gems:?}");
     cx.simulate_click(set.center(), Modifiers::default());
     cx.simulate_click(tree.center(), Modifiers::default());
     assert!(matches!(
@@ -651,9 +649,12 @@ fn skill_and_tree_lists_are_independent_columns_beside_gems() {
         window.refresh();
     });
     cx.simulate_resize(size(px(1000.), px(320.)));
+    cx.run_until_parked();
+    let set = cx.debug_bounds("character-set-8").unwrap();
+    assert!(set.center().y >= px(320.));
     cx.simulate_event(gpui::ScrollEvent {
         position: point(px(120.), px(140.)),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20000.))),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(140.) - set.center().y)),
         ..Default::default()
     });
     cx.run_until_parked();

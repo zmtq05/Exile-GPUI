@@ -10,12 +10,16 @@ use super::{
 
 pub enum ItemMenuEvent {
     Picked(usize),
+    Close,
 }
 
 pub struct ItemMenuWindow {
     labels: Vec<SharedString>,
     scroll: ScrollHandle,
 }
+
+const HEADER_HEIGHT: f32 = 38.;
+const ROW_HEIGHT: f32 = 34.;
 
 impl ItemMenuWindow {
     pub fn new(labels: Vec<SharedString>) -> Self {
@@ -31,7 +35,7 @@ impl ItemMenuWindow {
 
     pub(crate) fn height(rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let content = rows as f32 * theme::BUTTON_HEIGHT + 2. * theme::PANEL_PADDING_Y;
+        let content = HEADER_HEIGHT + rows as f32 * ROW_HEIGHT + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
     }
 }
@@ -44,52 +48,86 @@ impl Render for ItemMenuWindow {
         let scale = window.scale_factor();
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
-            theme::selectable(false, theme, scale)
-                .id(("item-link", index))
-                .debug_selector(move || selector.to_string())
-                .h(theme.px(theme::BUTTON_HEIGHT, scale))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .hover(|style| {
-                    style
-                        .border_color(theme::ACCENT)
-                        .text_color(theme::ACCENT_TEXT)
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .debug_selector(move || format!("item-link-label-{index}"))
-                        .child(SharedString::from(label.replace(['\r', '\n'], " "))),
-                )
-                .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
-                    if is_left_click(click) {
-                        cx.emit(ItemMenuEvent::Picked(index));
-                    }
-                }))
+            theme::rail_row(
+                false,
+                Some(format!("item-link-{index}").into()),
+                theme,
+                scale,
+            )
+            .id(("item-link", index))
+            .debug_selector(move || selector.to_string())
+            .h(theme.px(ROW_HEIGHT, scale))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px(theme.px(10., scale))
+            .justify_between()
+            .gap(theme.px(6., scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(move || format!("item-link-label-{index}"))
+                    .child(SharedString::from(label.replace(['\r', '\n'], " "))),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(theme.px(11., scale))
+                    .text_color(theme::DIM_TEXT)
+                    .child("↗"),
+            )
+            .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
+                if is_left_click(click) {
+                    cx.emit(ItemMenuEvent::Picked(index));
+                }
+            }))
         });
-        theme::panel(theme, scale).size_full().child(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(
+        let header = theme::ledger_header_sub("07", "아이템 링크", None, theme, scale)
+            .debug_selector(|| "item-menu-header".into())
+            .child(div().flex_1())
+            .child(
+                theme::header_close(theme, scale)
+                    .id("item-menu-close")
+                    .debug_selector(|| "item-menu-close".into())
+                    .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                        if is_left_click(click) {
+                            cx.emit(ItemMenuEvent::Close);
+                        }
+                    })),
+            );
+        theme::panel_frame(theme, scale)
+            .size_full()
+            .gap_0()
+            .overflow_hidden()
+            .child(header)
+            .child(
+                theme::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
                     div()
-                        .id("item-links")
-                        .debug_selector(|| "item-links".into())
-                        .min_h_0()
-                        .flex_1()
+                        .relative()
                         .flex()
                         .flex_col()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .children(rows),
-                )
-                .child(vertical_scrollbar_in_gutter(&self.scroll, "item-menu", scale)),
-        )
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            div()
+                                .id("item-links")
+                                .debug_selector(|| "item-links".into())
+                                .min_h_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .children(rows),
+                        )
+                        .child(vertical_scrollbar_in_gutter(
+                            &self.scroll,
+                            "item-menu",
+                            scale,
+                        )),
+                ),
+            )
     }
 }

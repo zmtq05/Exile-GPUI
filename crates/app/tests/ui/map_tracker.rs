@@ -4,7 +4,7 @@ use std::{
 };
 
 use exile_app::ui::{
-    map_tracker::{MapTrackerEvent, MapTrackerView, panel_rect},
+    map_tracker::{MapTrackerEvent, MapTrackerView, format_delta, panel_rect},
     theme::{self, Theme},
 };
 use exile_core::{
@@ -80,7 +80,7 @@ fn open(
         })
     });
     let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
-    cx.simulate_resize(size(px(380.), px(460.)));
+    cx.simulate_resize(size(px(432.), px(460.)));
     cx.run_until_parked();
     (view, cx)
 }
@@ -98,7 +98,7 @@ fn panel_uses_a_scaled_left_margin_and_stays_vertically_centered() {
         PhysicalRect {
             x: -1188,
             y: 320,
-            width: 380,
+            width: 432,
             height: 460,
         }
     );
@@ -107,7 +107,7 @@ fn panel_uses_a_scaled_left_margin_and_stays_vertically_centered() {
         PhysicalRect {
             x: -1182,
             y: 205,
-            width: 570,
+            width: 648,
             height: 690,
         }
     );
@@ -158,10 +158,10 @@ fn panel_geometry_uses_live_dpi_after_shrinking_to_an_empty_rect() {
     };
     let original = panel_rect(client, 1.);
     let scaled = panel_rect(client, 2.);
-    assert_eq!((original.width, original.height), (380, 460));
+    assert_eq!((original.width, original.height), (432, 460));
     assert_eq!(
         (scaled.x, scaled.y, scaled.width, scaled.height),
-        (124, 74, 760, 752)
+        (124, 74, 864, 752)
     );
 
     let narrow = panel_rect(
@@ -235,26 +235,26 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
 
     for selector in [
         "map-tracker-current-name",
-        "Lv. 83",
+        "Lv.83",
         "진행 중",
         "map-tracker-current-time",
-        "1:13",
-        "사망 4",
-        "포털 5",
+        "01:13",
+        "· 사망 4",
+        "· 입장 5회",
         "map-tracker-summary",
         "완료 2",
         "총 2:10",
-        "평균 1:05",
+        "평균 01:05",
         "사망 3",
         "포털 4",
-        "Lv. 82",
-        "1:34",
-        "사망 2",
-        "포털 3",
-        "Lv. 81",
-        "0:36",
-        "사망 1",
-        "포털 1",
+        "Lv.82",
+        "01:34",
+        "†2",
+        "+0:29",
+        "Lv.81",
+        "00:36",
+        "†1",
+        "−0:29",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
@@ -413,4 +413,12 @@ fn recording_warning_appears_above_the_current_map_and_clears() {
         }
     }
     assert_eq!(notifications.get(), 2);
+}
+
+#[test]
+fn delta_formats_sign_minutes_and_zero_padded_seconds() {
+    assert_eq!(format_delta(-63), "−1:03");
+    assert_eq!(format_delta(63), "+1:03");
+    assert_eq!(format_delta(0), "+0:00");
+    assert_eq!(format_delta(i64::MIN), "−153722867280912930:08");
 }

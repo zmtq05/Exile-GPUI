@@ -166,3 +166,23 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
     assert!(!filter_rows(*campaign, "변경 가능").is_empty());
     assert!(!filter_rows(*campaign, "변경 불가").is_empty());
 }
+
+#[test]
+fn matrix_columns_and_versions_match_all_tabs() {
+    for (tab, headers) in [
+        (SheetTab::Betrayal, &["수송", "방어", "연구", "개입"][..]),
+        (
+            SheetTab::Incursion,
+            &["1티어", "2티어", "3티어", "효과"][..],
+        ),
+        (SheetTab::VendorRecipes, &["판매 재료", "결과"][..]),
+        (SheetTab::HeistExpedition, &["전문 분야", "보상·특전"][..]),
+    ] {
+        assert_eq!(sheet(tab).matrix_headers().as_deref(), Some(headers));
+        assert_eq!(sheet(tab).data_version, "3.30");
+    }
+    for &tab in SheetTab::for_game(exile_core::game::Game::Poe2) {
+        assert_eq!(sheet(tab).matrix_headers(), None, "{tab:?}");
+        assert_eq!(sheet(tab).data_version, "0.5.5");
+    }
+}

@@ -308,6 +308,16 @@ pub fn page(view: &[VisibleStep<'_>], i: usize) -> Range<usize> {
     start..end
 }
 
+pub fn page_starts(view: &[VisibleStep<'_>]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut start = 0;
+    while start < view.len() {
+        starts.push(start);
+        start = page(view, start).end;
+    }
+    starts
+}
+
 /// 현재 페이지에 렌더링되는 단계 순서대로 첫 그림을 찾는다.
 pub fn first_picture_hint<'a>(page: &[VisibleStep<'a>]) -> Option<&'a str> {
     page.iter().find_map(|visible| visible.step.hint.as_deref())

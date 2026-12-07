@@ -123,29 +123,33 @@ pub fn map_report() -> MapReport {
             "원소 피해 반사",
             ModCategory::Monsters,
             ModDanger::Critical,
+            "몬스터가 원소 피해의 18%를 반사",
         ),
         (
             "regen",
             "생명력 및 마나 재생 불가",
             ModCategory::Player,
             ModDanger::Warn,
+            "플레이어는 생명력, 마나 또는 에너지 보호막 재생 불가",
         ),
         (
             "boss",
             "고유 보스 추가",
             ModCategory::Bosses,
             ModDanger::Info,
+            "지역에 고유 보스 2마리",
         ),
     ]
-    .map(|(id, label, category, danger)| MatchedMod {
+    .map(|(id, label, category, danger, raw_line)| MatchedMod {
         id,
         label,
         category,
         danger,
-        raw_line: label.into(),
+        raw_line: raw_line.into(),
     });
     MapReport {
         title: "견본 지도".into(),
+        item_rarity: Some(exile_core::item_text::Rarity::Rare),
         tier: Some(16),
         quantity: Some(72),
         rarity: Some(15),
@@ -153,6 +157,7 @@ pub fn map_report() -> MapReport {
         atlas_loot: Some(15),
         unidentified: false,
         corrupted: true,
+        explicit_lines: 6,
         mods: mods.to_vec(),
         unknown_mods: Vec::new(),
     }

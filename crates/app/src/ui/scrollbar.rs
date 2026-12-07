@@ -126,7 +126,7 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
                         Corners::all(radius),
                     ));
                     window.paint_quad(
-                        fill(thumb_bounds, gpui::rgba(0x9e83_56cc))
+                        fill(thumb_bounds, gpui::rgba(0x6e75_80bb))
                             .corner_radii(Corners::all(radius)),
                     );
 

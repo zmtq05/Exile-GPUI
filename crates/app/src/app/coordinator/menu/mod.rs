@@ -9,7 +9,10 @@ mod tree;
 
 use std::time::Duration;
 
-use exile_core::input::ActionKey;
+use exile_core::{
+    chat_macros,
+    input::{ActionKey, ActionPhase},
+};
 use exile_platform::{
     game,
     hook::{EndedMode, HookEvent, MouseEvent, tick_ms},
@@ -48,6 +51,9 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
+            if self.menu_state.open.is_none() {
+                self.menu_state.close_search();
+            }
             let (generation, reset_purchase_wheel) = self.model.read_with(cx, |model, _| {
                 (
                     model.session.view_generation(),
@@ -106,6 +112,22 @@ impl Coordinator {
                     continue;
                 }
                 if matches!(action.key, ActionKey::FastTravel | ActionKey::CustomMacros) {
+                    if action.phase == ActionPhase::Long
+                        && self.menu_state.open.is_some()
+                        && match action.key {
+                            ActionKey::FastTravel => !chat_macros::fast_travel_menu(
+                                &self.settings.chat_macros,
+                                self.settings.game,
+                            )
+                            .is_empty(),
+                            ActionKey::CustomMacros => {
+                                !chat_macros::custom_menu(&self.settings.chat_macros).is_empty()
+                            }
+                            _ => false,
+                        }
+                    {
+                        self.menu_state.close_search();
+                    }
                     self.handle_chat_macro(cx, *action, *generation);
                     continue;
                 }
@@ -364,7 +386,11 @@ impl Coordinator {
                     event: HookEvent::DismissItemMenu { id },
                     generation,
                 } => {
-                    self.handle_map_info_dismissal(cx, id, generation);
+                    if !self.foreground_epoch.accepts(generation)
+                        || !self.menu_state.dismiss_search(id)
+                    {
+                        self.handle_map_info_dismissal(cx, id, generation);
+                    }
                     continue;
                 }
                 MenuInput::Hook {

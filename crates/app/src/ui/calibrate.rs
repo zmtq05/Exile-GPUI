@@ -446,7 +446,7 @@ impl Render for CalibrateView {
                             .h(size_height)
                             .truncate()
                             .text_color(if too_small {
-                                gpui::rgb(0xF2C2B8)
+                                theme::DANGER_TEXT
                             } else {
                                 theme::MUTED_TEXT
                             })

@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
-    map_info::{MapInfoEvent, MapInfoView},
+    map_info::{MapInfoEvent, MapInfoView, map_summary},
     theme::{self, Theme},
 };
 use exile_core::map_info::{MapReport, MatchedMod, ModCategory, ModDanger};
@@ -10,6 +10,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 fn report() -> MapReport {
     MapReport {
         title: "견본 지도".into(),
+        item_rarity: Some(exile_core::item_text::Rarity::Rare),
         tier: Some(16),
         quantity: Some(72),
         rarity: Some(-5),
@@ -17,6 +18,7 @@ fn report() -> MapReport {
         atlas_loot: Some(15),
         unidentified: false,
         corrupted: true,
+        explicit_lines: 0,
         mods: Vec::new(),
         unknown_mods: Vec::new(),
     }
@@ -61,13 +63,13 @@ fn modifiers() -> [MatchedMod; 4] {
 }
 
 #[test]
-fn raw_modifier_line_is_hidden_only_when_the_words_match() {
+fn raw_modifier_line_is_shown_even_when_the_words_match() {
     let mut mods = modifiers().to_vec();
     mods[0].raw_line = "  피해\t 반사\r\n".into();
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, MapReport { mods, ..report() }, false);
     assert!(cx.debug_bounds("map-info-mod-Critical-reflect").is_some());
-    assert!(cx.debug_bounds("map-info-mod-raw-reflect").is_none());
+    assert!(cx.debug_bounds("map-info-mod-raw-reflect").is_some());
     assert!(cx.debug_bounds("map-info-mod-raw-regen").is_some());
 }
 
@@ -383,7 +385,7 @@ fn item_link_button_is_conditional_and_buttons_emit_events() {
     for has_item_links in [false, true] {
         let mut app = TestAppContext::single();
         let (view, cx) = open(&mut app, report(), has_item_links);
-        assert!(cx.debug_bounds("위험 모드 없음").is_some());
+        assert!(cx.debug_bounds("무해 0").is_some());
         assert!(cx.debug_bounds("위험도 미확인").is_none());
         assert!(cx.debug_bounds("map-info-uncertain").is_none());
 
@@ -411,4 +413,36 @@ fn item_link_button_is_conditional_and_buttons_emit_events() {
         };
         assert_eq!(&*events.borrow(), expected);
     }
+}
+
+#[test]
+fn copy_emits_only_for_left_click_with_or_without_item_links() {
+    for has_item_links in [false, true] {
+        let mut app = TestAppContext::single();
+        let (view, cx) = open(&mut app, report(), has_item_links);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, app| {
+            app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        });
+        let center = cx.debug_bounds("map-info-copy").unwrap().center();
+        cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+        assert!(events.borrow().is_empty());
+        cx.simulate_click(center, Modifiers::default());
+        assert_eq!(*events.borrow(), [MapInfoEvent::Copy]);
+    }
+}
+
+#[test]
+fn map_summary_includes_present_stats_and_dangerous_mods() {
+    let report = MapReport {
+        mods: modifiers().to_vec(),
+        atlas_loot: None,
+        ..report()
+    };
+    assert_eq!(
+        map_summary(&report),
+        "견본 지도 T16\n수량 +72% · 희귀도 -5% · 무리 +24%\n치명적: 피해 반사\n주의: 재생 불가"
+    );
 }

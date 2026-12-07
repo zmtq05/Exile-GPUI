@@ -89,6 +89,29 @@ fn n_short_actions_move_n_pages() {
 }
 
 #[test]
+fn page_progress_restarts_per_act_and_updates_after_reload() {
+    let mut s = session(true);
+    let progress = |s: &Session| {
+        let step = s.displayed();
+        (step.act, step.page_index, step.page_count)
+    };
+    assert_eq!(progress(&s), (1, 0, 9));
+    for _ in 0..8 {
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    }
+    assert_eq!(progress(&s), (1, 8, 9));
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(progress(&s), (2, 0, 3));
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(progress(&s), (2, 1, 3));
+
+    let (_, mut guide) = fixtures();
+    guide.files[1].sections[0].pages.pop();
+    s.reload_guide(guide).unwrap();
+    assert_eq!(progress(&s), (2, 1, 2));
+}
+
+#[test]
 fn long_actions() {
     let mut s = session(true);
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);

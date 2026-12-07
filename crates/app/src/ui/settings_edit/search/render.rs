@@ -1,6 +1,7 @@
 use exile_core::search_strings::{EntryBody, MAX_STRING_CHARS, NumberRange, new_list_id_error};
 use gpui::{
-    ClickEvent, Context, Div, Focusable as _, ScrollHandle, SharedString, Stateful, div, prelude::*,
+    ClickEvent, Context, Div, Focusable as _, FontWeight, ScrollHandle, SharedString, Stateful,
+    div, prelude::*,
 };
 
 use super::{Action, Field, LoadState, ReadyState, RowAction, SearchStatus, SettingsWindow};
@@ -17,18 +18,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let ui = SearchSection {
-            theme: cx.global::<Theme>(),
-            scale,
-            cx,
-            lists_scroll: &self.search.lists_scroll,
-            entries_scroll: &self.search.entries_scroll,
-            strings_scroll: &self.search.strings_scroll,
-            issues_scroll: &self.search.issues_scroll,
-            saving: self.search_saving(cx),
-            blocked: self.search_blocked(cx),
-            invalid_number: self.search.has_number_parse_error(),
-        };
+        let ui = self.search_ui(scale, cx);
         let content = ui
             .column()
             .gap(ui.theme.px(theme::SETTINGS_GROUP_GAP, ui.scale))
@@ -60,11 +50,42 @@ impl SettingsWindow {
             LoadState::Ready(ready) => content
                 .child(ui.lists(self, ready))
                 .when(ready.list().is_some(), |content| {
-                    content.child(ui.entries(ready))
+                    content.child(ui.entries(self, ready))
                 })
-                .child(ui.selected_entry(self, ready))
-                .child(ui.footer(ready, self.edits.is_saving()))
+                .child(ui.notices(ready))
                 .pb(ui.theme.px(theme::SETTINGS_GAP, ui.scale)),
+        }
+    }
+    pub(in crate::ui::settings_window) fn search_footer(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let LoadState::Ready(ready) = &self.search.state else {
+            return None;
+        };
+        Some(
+            self.search_ui(scale, cx)
+                .footer(ready, self.edits.is_saving()),
+        )
+    }
+
+    fn search_ui<'a, 'app>(
+        &'a self,
+        scale: f32,
+        cx: &'a Context<'app, Self>,
+    ) -> SearchSection<'a, 'app> {
+        SearchSection {
+            theme: cx.global::<Theme>(),
+            scale,
+            cx,
+            lists_scroll: &self.search.lists_scroll,
+            entries_scroll: &self.search.entries_scroll,
+            strings_scroll: &self.search.strings_scroll,
+            issues_scroll: &self.search.issues_scroll,
+            saving: self.search_saving(cx),
+            blocked: self.search_blocked(cx),
+            invalid_number: self.search.has_number_parse_error(),
         }
     }
 }
@@ -99,16 +120,8 @@ impl SearchSection<'_, '_> {
             .gap(self.theme.px(theme::SETTINGS_GAP, self.scale))
     }
 
-    fn scroll(
-        &self,
-        id: &'static str,
-        height: f32,
-        handle: &ScrollHandle,
-        children: impl IntoIterator<Item = impl IntoElement>,
-    ) -> Div {
-        let viewport = self
-            .column()
-            .gap(self.theme.px(4., self.scale))
+    fn scroll(&self, id: &'static str, height: f32, handle: &ScrollHandle, content: Div) -> Div {
+        let viewport = content
             .max_h(self.theme.px(height, self.scale))
             .p(self.theme.px(4., self.scale))
             .pr(self.theme.px(4., self.scale) + theme::px(TRACK_WIDTH, self.scale))
@@ -119,8 +132,7 @@ impl SearchSection<'_, '_> {
             .id(id)
             .debug_selector(move || id.into())
             .overflow_y_scroll()
-            .track_scroll(handle)
-            .children(children);
+            .track_scroll(handle);
         self.column()
             .relative()
             .child(viewport)
@@ -281,33 +293,30 @@ impl SearchSection<'_, '_> {
     fn row_choice(
         &self,
         id: String,
-        label: String,
+        content: Div,
         selected: bool,
         action: Action,
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(true, &action);
         let row = theme::settings_choice(selected, self.theme, self.scale)
             .when(enabled, |row| theme::settings_control_hover(row, selected))
-            .when(!enabled, |row| {
-                row.text_color(theme::SETTINGS_DISABLED_TEXT)
+            .text_color(if !enabled {
+                theme::SETTINGS_DISABLED_TEXT
+            } else if selected {
+                theme::BONE
+            } else {
+                theme::BODY_TEXT
             })
+            .border_color(if selected {
+                theme::ACCENT
+            } else {
+                gpui::transparent_black().into()
+            })
+            .px(self.theme.px(4., self.scale))
             .flex_1()
             .min_w_0()
-            .child(div().truncate().child(label));
+            .child(content);
         self.bind_button(row, id.into(), enabled, action)
-    }
-
-    fn list_button(
-        &self,
-        id: String,
-        label: &'static str,
-        valid: bool,
-        action: Action,
-    ) -> Stateful<Div> {
-        self.button(id, label, ButtonKind::Normal, valid, action)
-            .h(self.theme.px(26., self.scale))
-            .min_w(self.theme.px(26., self.scale))
-            .px(self.theme.px(7., self.scale))
     }
 
     fn move_buttons(
@@ -318,50 +327,49 @@ impl SearchSection<'_, '_> {
         wrap: fn(RowAction) -> Action,
     ) -> [Stateful<Div>; 2] {
         [
-            self.list_button(
-                format!("search-{group}-{index}-up"),
-                "▲",
-                index > 0,
-                wrap(RowAction::Move(index, index.saturating_sub(1))),
-            ),
-            self.list_button(
-                format!("search-{group}-{index}-down"),
-                "▼",
-                index + 1 < count,
-                wrap(RowAction::Move(index, index + 1)),
-            ),
+            (true, "up", index > 0, index.saturating_sub(1)),
+            (false, "down", index + 1 < count, index + 1),
         ]
-    }
-
-    fn group(&self, label: &'static str, actions: impl gpui::IntoElement, content: Div) -> Div {
-        self.column()
-            .child(
-                self.row()
-                    .justify_between()
-                    .child(
-                        theme::settings_subtitle(label)
-                            .text_size(self.theme.px(12., self.scale))
-                            .line_height(self.theme.px(16., self.scale)),
-                    )
-                    .child(actions),
+        .map(|(up, direction, valid, destination)| {
+            let action = wrap(RowAction::Move(index, destination));
+            let enabled = self.button_enabled(valid, &action);
+            let kind = if enabled {
+                ButtonKind::Normal
+            } else {
+                ButtonKind::Disabled
+            };
+            let size = self.theme.px(24., self.scale);
+            self.bind_button(
+                theme::settings_chevron_control(up, kind, self.theme, self.scale)
+                    .size(size)
+                    .min_w(size),
+                format!("search-{group}-{index}-{direction}").into(),
+                enabled,
+                action,
             )
-            .child(
-                theme::settings_card(self.theme, self.scale)
-                    .child(theme::settings_card_row(self.theme, self.scale).child(content)),
-            )
+        })
     }
 
     fn selected_entry(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
-        let content = self
-            .column()
+        self.column()
+            .flex_1()
+            .min_w_0()
             .child(
                 self.row()
-                    .when(ready.entry().is_some(), |row| {
-                        row.child(self.labeled_field(view, Field::EntryName, "항목 이름", None))
+                    .when_some(ready.selected_entry, |row, index| {
+                        row.child(self.caption("항목 이름", theme::DIM_TEXT))
+                            .child(self.field(view, Field::EntryName, None))
+                            .child(self.button(
+                                format!("search-entry-{index}-delete"),
+                                "항목 삭제",
+                                ButtonKind::Normal,
+                                true,
+                                Action::Entry(RowAction::Delete(index)),
+                            ))
                     })
                     .child(self.button(
                         "search-copy-expression",
-                        "검색 문자열 복사",
+                        "복사",
                         ButtonKind::Normal,
                         ready.copy_expression().is_some(),
                         Action::CopyExpression,
@@ -378,8 +386,7 @@ impl SearchSection<'_, '_> {
                     EntryBody::Strings(strings) => self.strings(view, ready, strings),
                     EntryBody::Template { template, n } => self.template(view, ready, template, n),
                 })
-            });
-        self.group("선택 항목 편집", div(), content)
+            })
     }
 
     fn lists(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -393,26 +400,61 @@ impl SearchSection<'_, '_> {
         );
         let content = self
             .column()
-            .child(self.scroll(
-                "search-lists",
-                102.,
-                self.lists_scroll,
-                lists.iter().enumerate().map(|(index, list)| {
+            .child(
+                self.scroll(
+                    "search-lists",
+                    64.,
+                    self.lists_scroll,
                     self.row()
-                        .child(self.row_choice(
-                            format!("search-list-{index}"),
-                            format!("{} ({})", single_line(&list.name), list.id),
-                            ready.selected_list == Some(index),
-                            Action::List(RowAction::Select(index)),
-                        ))
-                        .children(self.move_buttons("list", index, lists.len(), Action::List))
-                }),
-            ))
+                        .flex_wrap()
+                        .children(lists.iter().enumerate().map(|(index, list)| {
+                            let selected = ready.selected_list == Some(index);
+                            let action = Action::List(RowAction::Select(index));
+                            let enabled = self.button_enabled(true, &action);
+                            let pill = div()
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
+                                .max_w_full()
+                                .h(self.theme.px(24., self.scale))
+                                .px(self.theme.px(9., self.scale))
+                                .rounded_full()
+                                .border(theme::px(theme::BORDER_WIDTH, self.scale))
+                                .bg(if selected {
+                                    theme::ACCENT_BG
+                                } else {
+                                    theme::FILL
+                                })
+                                .border_color(if selected {
+                                    theme::ACCENT_BORDER
+                                } else {
+                                    theme::LINE
+                                })
+                                .text_color(if selected {
+                                    theme::BONE
+                                } else {
+                                    theme::BODY_TEXT
+                                })
+                                .when(selected, |pill| pill.font_weight(FontWeight::BOLD))
+                                .when(enabled, |pill| {
+                                    theme::settings_control_hover(pill, selected)
+                                })
+                                .child(div().truncate().child(single_line(&list.name)));
+                            self.bind_button(
+                                pill,
+                                format!("search-list-{index}").into(),
+                                enabled,
+                                action,
+                            )
+                        })),
+                ),
+            )
             .when(ready.adding_list, |section| {
                 let error = new_list_id_error(&ready.new_id_text, &ready.draft);
                 section
                     .child(
                         self.row()
+                            .items_end()
                             .child(self.labeled_field(view, Field::NewId, "목록 ID", None))
                             .child(self.labeled_field(view, Field::NewName, "목록 이름", None))
                             .child(self.button(
@@ -442,14 +484,17 @@ impl SearchSection<'_, '_> {
                 |section, (index, list)| {
                     section.child(
                         self.row()
-                            .child(self.labeled_field(view, Field::ListName, "목록 이름", None))
+                            .child(self.caption("목록 이름", theme::DIM_TEXT))
+                            .child(self.field(view, Field::ListName, None))
                             .child(
                                 div()
                                     .truncate()
                                     .max_w(self.theme.px(105., self.scale))
-                                    .text_color(theme::MUTED_TEXT)
+                                    .text_color(theme::DIM_TEXT)
+                                    .text_size(self.theme.px(11., self.scale))
                                     .child(format!("id: {}", list.id)),
                             )
+                            .children(self.move_buttons("list", index, lists.len(), Action::List))
                             .when_else(
                                 ready.confirm_delete_list,
                                 |row| {
@@ -469,129 +514,207 @@ impl SearchSection<'_, '_> {
                                     ))
                                 },
                                 |row| {
-                                    row.child(self.button(
-                                        "search-delete-list",
-                                        "목록 삭제",
-                                        ButtonKind::Normal,
-                                        true,
-                                        Action::ConfirmListDelete(true),
-                                    ))
+                                    row.child(
+                                        div().debug_selector(|| "search-delete-list".into()).child(
+                                            self.button(
+                                                format!("search-list-{index}-delete"),
+                                                "목록 삭제",
+                                                ButtonKind::Normal,
+                                                true,
+                                                Action::ConfirmListDelete(true),
+                                            ),
+                                        ),
+                                    )
                                 },
                             ),
                     )
                 },
             );
-        self.group("목록", heading, content)
+        self.column()
+            .child(theme::section_rule('A', "목록", self.theme, self.scale).child(heading))
+            .child(content)
     }
 
-    fn entries(&self, ready: &ReadyState) -> Div {
+    fn entries(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
         let entries = &ready.list().expect("선택된 검색 목록").entries;
         let heading = self
             .row()
-            .flex_wrap()
-            .child(self.button(
-                "search-add-entry-string",
-                "+ 문자열 항목",
-                ButtonKind::Normal,
-                true,
-                Action::AddEntry(false),
-            ))
-            .child(self.button(
-                "search-add-entry-template",
-                "+ 숫자 항목",
-                ButtonKind::Normal,
-                true,
-                Action::AddEntry(true),
-            ))
+            .child(
+                div()
+                    .debug_selector(|| "search-add-entry-string".into())
+                    .child(self.button(
+                        "search-add-strings",
+                        "+ 문자열 항목",
+                        ButtonKind::Normal,
+                        true,
+                        Action::AddEntry(false),
+                    )),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "search-add-entry-template".into())
+                    .child(self.button(
+                        "search-add-template",
+                        "+ 숫자 항목",
+                        ButtonKind::Normal,
+                        true,
+                        Action::AddEntry(true),
+                    )),
+            )
             .child(self.button(
                 "search-duplicate-entry",
-                "항목 복제",
+                "복제",
                 ButtonKind::Normal,
                 ready.entry().is_some(),
                 Action::DuplicateEntry,
             ));
-        let content = self.column().child(self.scroll(
-            "search-entries",
-            134.,
-            self.entries_scroll,
-            entries.iter().enumerate().map(|(index, entry)| {
-                let preview = match &entry.body {
-                    EntryBody::Strings(strings) => strings.first().cloned().unwrap_or_default(),
-                    EntryBody::Template { template, n } => {
-                        template.replace("{n}", &n.start.to_string())
-                    }
-                };
-                let label = format!(
-                    "{} · {} · {}자",
-                    single_line(&entry.name),
-                    single_line(&preview),
-                    preview.chars().count(),
-                );
+        let master = self
+            .scroll(
+                "search-entries",
+                246.,
+                self.entries_scroll,
+                self.column().gap(self.theme.px(4., self.scale)).children(
+                    entries.iter().enumerate().map(|(index, entry)| {
+                        let len = match &entry.body {
+                            EntryBody::Strings(strings) => {
+                                strings.first().map_or(0, |value| value.chars().count())
+                            }
+                            EntryBody::Template { template, n } => template
+                                .replace("{n}", &n.start.to_string())
+                                .chars()
+                                .count(),
+                        };
+                        let label = self
+                            .row()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(single_line(&entry.name)),
+                            )
+                            .child(self.caption(format!("{len}자"), theme::DIM_TEXT))
+                            .when(!entry.enabled(), |row| {
+                                row.child(self.caption("끔", theme::DIM_TEXT))
+                            });
+                        self.row()
+                            .gap(self.theme.px(4., self.scale))
+                            .child(self.row_choice(
+                                format!("search-entry-{index}"),
+                                label,
+                                ready.selected_entry == Some(index),
+                                Action::Entry(RowAction::Select(index)),
+                            ))
+                            .children(self.move_buttons(
+                                "entry",
+                                index,
+                                entries.len(),
+                                Action::Entry,
+                            ))
+                    }),
+                ),
+            )
+            .w(self.theme.px(215., self.scale));
+        self.column()
+            .child(theme::section_rule('B', "항목", self.theme, self.scale).child(heading))
+            .child(
                 self.row()
-                    .child(self.row_choice(
-                        format!("search-entry-{index}"),
-                        label,
-                        ready.selected_entry == Some(index),
-                        Action::Entry(RowAction::Select(index)),
-                    ))
-                    .when(!entry.enabled(), |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(theme::MUTED_TEXT)
-                                .child("(비활성)"),
-                        )
-                    })
-                    .children(self.move_buttons("entry", index, entries.len(), Action::Entry))
-                    .child(self.list_button(
-                        format!("search-entry-{index}-delete"),
-                        "삭제",
-                        true,
-                        Action::Entry(RowAction::Delete(index)),
-                    ))
-            }),
-        ));
-        self.group("항목", heading, content)
+                    .items_start()
+                    .gap(self.theme.px(12., self.scale))
+                    .child(master)
+                    .child(self.selected_entry(view, ready)),
+            )
+    }
+
+    fn caption(&self, text: impl Into<SharedString>, color: gpui::Rgba) -> Div {
+        div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(self.theme.px(11., self.scale))
+            .text_color(color)
+            .child(text.into())
     }
 
     fn strings(&self, view: &SettingsWindow, ready: &ReadyState, strings: &[String]) -> Div {
+        let size = self.theme.px(24., self.scale);
         self.column()
             .child(self.scroll(
                 "search-strings",
-                102.,
+                120.,
                 self.strings_scroll,
-                strings.iter().enumerate().map(|(index, value)| {
-                    let len = value.chars().count();
-                    self.row()
-                        .child(self.row_choice(
-                            format!("search-string-{index}"),
-                            format!("#{}  {}", index + 1, single_line(value)),
-                            ready.selected_string == Some(index),
-                            Action::String(RowAction::Select(index)),
-                        ))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .text_color(if len > MAX_STRING_CHARS {
-                                    theme::SETTINGS_CAUTION
+                self.column().gap(self.theme.px(4., self.scale)).children(
+                    strings.iter().enumerate().map(|(index, value)| {
+                        let len = value.chars().count();
+                        let selected = ready.selected_string == Some(index);
+                        let label = self
+                            .row()
+                            .min_w_0()
+                            .child(self.caption(
+                                format!("#{}", index + 1),
+                                if selected {
+                                    theme::ACCENT
                                 } else {
-                                    theme::MUTED_TEXT
-                                })
-                                .child(format!("{len} / {MAX_STRING_CHARS}")),
-                        )
-                        .children(self.move_buttons("string", index, strings.len(), Action::String))
-                        .child(self.list_button(
-                            format!("search-string-{index}-delete"),
-                            "삭제",
-                            strings.len() > 1,
-                            Action::String(RowAction::Delete(index)),
-                        ))
-                }),
+                                    theme::DIM_TEXT
+                                },
+                            ))
+                            .child(div().min_w_0().truncate().child(single_line(value)));
+                        self.row()
+                            .gap(self.theme.px(4., self.scale))
+                            .child(self.row_choice(
+                                format!("search-string-{index}"),
+                                label,
+                                selected,
+                                Action::String(RowAction::Select(index)),
+                            ))
+                            .child(self.caption(
+                                format!("{len}/{MAX_STRING_CHARS}"),
+                                if len > MAX_STRING_CHARS {
+                                    theme::DANGER
+                                } else {
+                                    theme::DIM_TEXT
+                                },
+                            ))
+                            .children(self.move_buttons(
+                                "string",
+                                index,
+                                strings.len(),
+                                Action::String,
+                            ))
+                            .child(
+                                self.button(
+                                    format!("search-string-{index}-delete"),
+                                    "✕",
+                                    ButtonKind::Normal,
+                                    strings.len() > 1,
+                                    Action::String(RowAction::Delete(index)),
+                                )
+                                .size(size)
+                                .min_w(size)
+                                .px_0(),
+                            )
+                    }),
+                ),
             ))
             .child(
                 self.row()
-                    .child(self.labeled_field(view, Field::Value, "문자열", None))
+                    .child(
+                        self.column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(self.theme.px(3., self.scale))
+                            .child(
+                                self.row()
+                                    .gap(self.theme.px(4., self.scale))
+                                    .child(self.caption(
+                                        format!("#{}", ready.selected_string.unwrap_or(0) + 1),
+                                        theme::ACCENT,
+                                    ))
+                                    .child(self.caption("편집", theme::DIM_TEXT)),
+                            )
+                            .child(self.field(view, Field::Value, None)),
+                    )
+                    .items_end()
                     .child(self.button(
                         "search-add-string",
                         "+ 문자열",
@@ -611,12 +734,20 @@ impl SearchSection<'_, '_> {
     ) -> Div {
         let valid_placeholder = template.matches("{n}").count() == 1;
         self.column()
-            .child(self.labeled_field(
-                view,
-                Field::Value,
-                "템플릿",
-                Some("{n}을 포함한 검색 문자열"),
-            ))
+            .child(
+                self.column()
+                    .gap(self.theme.px(3., self.scale))
+                    .child(theme::settings_secondary(self.theme, self.scale).child("템플릿"))
+                    .child(
+                        div()
+                            .debug_selector(|| "search-template".into())
+                            .child(self.field(
+                                view,
+                                Field::Value,
+                                Some("{n}을 포함한 검색 문자열"),
+                            )),
+                    ),
+            )
             .child(
                 self.row().items_start().children(
                     [
@@ -650,14 +781,17 @@ impl SearchSection<'_, '_> {
                         .any(|value| chars + value.to_string().len() > MAX_STRING_CHARS);
                     let preview = template.replace("{n}", &n.start.to_string());
                     section.child(
-                        div()
-                            .truncate()
+                        theme::settings_field(self.theme, self.scale)
                             .text_color(if range_too_long {
                                 theme::SETTINGS_CAUTION
                             } else {
                                 theme::MUTED_TEXT
                             })
-                            .child(format!("미리 보기 · {}", single_line(&preview))),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .child(format!("미리 보기 · {}", single_line(&preview))),
+                            ),
                     )
                 },
                 |section| {
@@ -669,32 +803,30 @@ impl SearchSection<'_, '_> {
             )
     }
 
-    fn footer(&self, ready: &ReadyState, applying: bool) -> Div {
+    fn notices(&self, ready: &ReadyState) -> Div {
         let issues = ready.draft.issues();
-        let can_save = ready.dirty() && !applying && issues.iter().all(|issue| issue.warning);
         self.column()
-            .pt(self.theme.px(8., self.scale))
-            .border_t(theme::px(theme::BORDER_WIDTH, self.scale))
-            .border_color(theme::SETTINGS_DIVIDER)
             .when(!issues.is_empty(), |footer| {
                 footer.child(self.scroll(
                     "search-issues",
                     72.,
                     self.issues_scroll,
-                    issues.into_iter().map(|issue| {
-                        let position = issue.entry.map_or_else(
-                            || format!("목록 {}", issue.list + 1),
-                            |entry| format!("목록 {} · 항목 {}", issue.list + 1, entry + 1),
-                        );
-                        div()
-                            .flex_shrink_0()
-                            .text_color(if issue.warning {
-                                theme::SETTINGS_CAUTION
-                            } else {
-                                theme::SETTINGS_ERROR
-                            })
-                            .child(format!("{position} · {}", issue.message))
-                    }),
+                    self.column().gap(self.theme.px(4., self.scale)).children(
+                        issues.into_iter().map(|issue| {
+                            let position = issue.entry.map_or_else(
+                                || format!("목록 {}", issue.list + 1),
+                                |entry| format!("목록 {} · 항목 {}", issue.list + 1, entry + 1),
+                            );
+                            div()
+                                .flex_shrink_0()
+                                .text_color(if issue.warning {
+                                    theme::SETTINGS_CAUTION
+                                } else {
+                                    theme::SETTINGS_ERROR
+                                })
+                                .child(format!("{position} · {}", issue.message))
+                        }),
+                    ),
                 ))
             })
             .when_some(ready.status.as_ref(), |footer, status| {
@@ -725,64 +857,83 @@ impl SearchSection<'_, '_> {
                         .child("외부 변경을 덮어씁니다 · 다시 누르면 저장"),
                 )
             })
+    }
+
+    fn footer(&self, ready: &ReadyState, applying: bool) -> Div {
+        let dirty = ready.dirty();
+        let stale = matches!(ready.status, Some(SearchStatus::Stale));
+        let can_save = dirty && !applying && ready.draft.issues().iter().all(|issue| issue.warning);
+        self.row()
+            .min_h(self.theme.px(44., self.scale))
+            .px(self.theme.px(20., self.scale))
+            .py(self.theme.px(8., self.scale))
+            .border_t(theme::px(theme::BORDER_WIDTH, self.scale))
+            .border_color(theme::LINE)
+            .bg(theme::SETTINGS_CHROME)
             .child(
-                self.row()
-                    .flex_wrap()
-                    .when(ready.dirty(), |row| {
-                        row.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .text_size(self.theme.px(11.5, self.scale))
+                    .text_color(theme::DIM_TEXT)
+                    .when(dirty, |status| {
+                        status.child(
                             div()
-                                .text_color(theme::SETTINGS_ACCENT_TEXT)
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
                                 .debug_selector(|| "search-dirty".into())
-                                .child("변경됨"),
+                                .child("변경됨 · "),
                         )
                     })
-                    .when(ready.drops_comments, |row| {
-                        row.child(
-                            div()
-                                .text_color(theme::MUTED_TEXT)
-                                .debug_selector(|| "search-drops-comments".into())
-                                .child("저장하면 주석·서식이 정리됩니다"),
-                        )
-                    })
-                    .child(self.button(
-                        "search-save",
-                        if self.saving {
-                            "저장 중…"
-                        } else {
-                            "저장"
-                        },
-                        ButtonKind::Primary,
-                        can_save,
-                        Action::Save,
-                    ))
-                    .child(self.button(
-                        "search-revert",
-                        "되돌리기",
-                        ButtonKind::Normal,
-                        ready.dirty() || ready.has_invalid_numbers(),
-                        Action::Revert,
-                    ))
-                    .child(self.button(
-                        "search-reload",
-                        "다시 읽기",
-                        if matches!(ready.status, Some(SearchStatus::Stale)) {
-                            ButtonKind::Primary
-                        } else {
-                            ButtonKind::Normal
-                        },
-                        true,
-                        Action::Reload,
-                    ))
-                    .when(matches!(ready.status, Some(SearchStatus::Stale)), |row| {
-                        row.child(self.button(
-                            "search-overwrite",
-                            "덮어쓰기",
-                            ButtonKind::Normal,
-                            can_save,
-                            Action::Overwrite,
-                        ))
-                    }),
+                    .child(
+                        div()
+                            .truncate()
+                            .when(ready.drops_comments, |text| {
+                                text.debug_selector(|| "search-drops-comments".into())
+                            })
+                            .child("저장하면 주석·서식이 정리됩니다"),
+                    ),
             )
+            .child(self.button(
+                "search-reload",
+                "다시 읽기",
+                if stale {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Normal
+                },
+                true,
+                Action::Reload,
+            ))
+            .child(self.button(
+                "search-revert",
+                "되돌리기",
+                ButtonKind::Normal,
+                dirty || ready.has_invalid_numbers(),
+                Action::Revert,
+            ))
+            .when(stale, |row| {
+                row.child(self.button(
+                    "search-overwrite",
+                    "덮어쓰기",
+                    ButtonKind::Normal,
+                    can_save,
+                    Action::Overwrite,
+                ))
+            })
+            .child(self.button(
+                "search-save",
+                if self.saving {
+                    "저장 중…"
+                } else {
+                    "저장"
+                },
+                ButtonKind::Primary,
+                can_save,
+                Action::Save,
+            ))
     }
 }
 

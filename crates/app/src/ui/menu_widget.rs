@@ -166,6 +166,7 @@ impl Render for MenuWidget {
                         .size_full()
                         .px(theme.px(4., scale))
                         .bg(theme::BACKGROUND)
+                        .border_color(theme::LINE_STRONG)
                         .id(label)
                         .debug_selector(move || label.into());
                     slot.child(match command {

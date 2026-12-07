@@ -66,10 +66,33 @@ pub struct SheetRow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheatSheet {
+    pub data_version: &'static str,
     pub tab: SheetTab,
     pub title: &'static str,
     pub summary: &'static str,
     pub rows: &'static [SheetRow],
+}
+
+impl CheatSheet {
+    pub fn matrix_headers(&self) -> Option<Vec<&'static str>> {
+        let (first, rest) = self.rows.split_first()?;
+        if !(1..=5).contains(&first.cells.len()) {
+            return None;
+        }
+        let headers = first
+            .cells
+            .iter()
+            .map(|cell| cell.header)
+            .collect::<Vec<_>>();
+        rest.iter()
+            .all(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| cell.header)
+                    .eq(headers.iter().copied())
+            })
+            .then_some(headers)
+    }
 }
 
 pub fn sheet(tab: SheetTab) -> &'static CheatSheet {
@@ -185,6 +208,7 @@ macro_rules! member {
 
 // 3.30 안전가옥 보상 기준. 강조는 해당 대원에서 노릴 만한 보상이다.
 static BETRAYAL: CheatSheet = CheatSheet {
+    data_version: "3.30",
     tab: SheetTab::Betrayal,
     title: "불멸자 연합",
     summary: "3.30 안전가옥 보상. 강조된 부서는 대원별 추천 배치이며, 보상은 대원 등급에 따라 달라집니다.",
@@ -412,6 +436,7 @@ macro_rules! room {
 }
 
 static INCURSION: CheatSheet = CheatSheet {
+    data_version: "3.30",
     tab: SheetTab::Incursion,
     title: "앗조아틀의 사원",
     summary: "알바의 기습에서 방을 강화하고 통로를 이어 최종 사원에서 보상 장치에 접근합니다.",
@@ -513,6 +538,7 @@ macro_rules! recipe {
 }
 
 static VENDOR_RECIPES: CheatSheet = CheatSheet {
+    data_version: "3.30",
     tab: SheetTab::VendorRecipes,
     title: "상인 레시피",
     summary: "재료를 상점 판매 창에 한꺼번에 올리고, 거래를 확정하기 전에 미리보기에서 결과를 확인합니다.",
@@ -618,6 +644,7 @@ macro_rules! heist_entry {
 }
 
 static HEIST_EXPEDITION: CheatSheet = CheatSheet {
+    data_version: "3.30",
     tab: SheetTab::HeistExpedition,
     title: "강탈 · 탐험",
     summary: "탐험 유물은 담당 상인에게 사용합니다. 강탈은 계약·도면이 요구하는 직업 레벨을 보고 도둑을 고릅니다.",
@@ -717,6 +744,7 @@ static HEIST_EXPEDITION: CheatSheet = CheatSheet {
 };
 
 const POE2_SOCKETS: CheatSheet = CheatSheet {
+    data_version: "0.5.5",
     tab: SheetTab::SocketAugments,
     title: "룬 · 영혼 핵 · 탈리스만",
     summary: "장비 부위별 대표 소켓 효과 · 0.5.5 기준",
@@ -800,6 +828,7 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
 };
 
 const POE2_TRIALS: CheatSheet = CheatSheet {
+    data_version: "0.5.5",
     tab: SheetTab::AscendancyTrials,
     title: "전직 시련",
     summary: "전직이 목표라면 생존과 완료 조건을 보상보다 먼저 확인",
@@ -885,6 +914,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
 };
 
 const POE2_CAMPAIGN: CheatSheet = CheatSheet {
+    data_version: "0.5.5",
     tab: SheetTab::CampaignRewards,
     title: "캠페인 선택 보상 비교",
     summary: "1~4막 영구 보상과 변경 가능 여부 · 0.5.5 기준",

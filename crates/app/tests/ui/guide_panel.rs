@@ -28,9 +28,9 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
     assert_eq!(
         guide_rect(client, None, 174),
         PhysicalRect {
-            x: 1600,
+            x: 1700,
             y: 1943,
-            width: 640,
+            width: 440,
             height: 174
         }
     );
@@ -129,10 +129,10 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     cx.simulate_resize(size(px(320.), px(20.)));
     cx.run_until_parked();
     let short = *heights.borrow().last().unwrap();
-    assert!(
-        (35..=39).contains(&short),
-        "single-row physical height: {short}"
-    );
+    assert!(short >= 100, "single-row physical height: {short}");
+    assert!(cx.debug_bounds("guide-step:현재 목표").is_some());
+    assert!(cx.debug_bounds("guide-step:다음").is_none());
+
     let mut with_sub = guide("짧은 문장");
     with_sub.files[0].sections[0].pages[0].steps[0].sub = vec!["같은 길이".into()];
     let mut with_body = guide("짧은 문장");
@@ -140,18 +140,19 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     second.id.0 = "s2".into();
     second.text = "같은 길이".into();
     with_body.files[0].sections[0].pages[0].steps.push(second);
-    let mut measure = |guide| {
+    let mut measure = |guide, next_visible| {
         model.update(cx, |m, cx| {
             m.session.reload_guide(guide).unwrap();
             cx.notify();
         });
         cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("guide-step:다음").is_some(), next_visible);
         *heights.borrow().last().unwrap()
     };
-    let sub_height = measure(with_sub);
-    let body_height = measure(with_body);
+    let sub_height = measure(with_sub, false);
+    let body_height = measure(with_body, true);
     assert!(
-        (2..=4).contains(&(body_height as i32 - sub_height as i32)),
+        short < sub_height && sub_height < body_height,
         "본문 둘: {body_height}, 본문과 작은 힌트: {sub_height}"
     );
     model.update(cx, |m, cx| {
@@ -181,7 +182,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     cx.update(|_, cx| cx.global_mut::<Theme>().font_size = 28);
     cx.run_until_parked();
     let large = *heights.borrow().last().unwrap();
-    assert!(large > wrapped * 2, "wrapped={wrapped}, large={large}");
+    assert!(large > wrapped, "wrapped={wrapped}, large={large}");
     let count = heights.borrow().len();
     model.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
@@ -190,6 +191,50 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
         count,
         "unchanged height must not re-place"
     );
+}
+
+#[test]
+fn guide_progress_displays_current_page_and_act_total() {
+    use exile_core::input::{Action, ActionKey, ActionPhase};
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let mut guide = guide("첫 번째 목표");
+    let mut second = guide.files[0].sections[0].pages[0].clone();
+    second.steps[0].id.0 = "s2".into();
+    guide.files[0].sections[0].pages.push(second);
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_resize(size(px(440.), px(250.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-progress:1 / 2").is_some());
+    model.update(cx, |model, cx| {
+        model.session.apply_action(
+            Action {
+                key: ActionKey::GuideNext,
+                phase: ActionPhase::Short,
+            },
+            100,
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-progress:2 / 2").is_some());
+    assert!(cx.debug_bounds("guide-progress:1 / 2").is_none());
 }
 
 #[test]

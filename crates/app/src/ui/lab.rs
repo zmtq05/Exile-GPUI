@@ -129,7 +129,7 @@ impl Render for LabView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(0x161616))
+            .bg(theme::BACKGROUND)
             .font_family(theme.font_family.clone())
             .text_size(theme.px(theme::FONT_SIZE, dpi))
             .text_color(theme::TEXT)
@@ -159,7 +159,7 @@ impl Render for LabView {
                                     )
                                 },
                             )
-                            .hover(|room| room.border_1().border_color(rgb(0xEFEFEF)))
+                            .hover(|room| room.border_1().border_color(theme::BONE))
                             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                                 if *hovered {
                                     view.hovered = Some(index);
@@ -232,7 +232,7 @@ impl Render for LabView {
                                     .px(theme.px(6., dpi))
                                     .py(theme.px(2., dpi))
                                     .when(marker.matches_area, |label| {
-                                        label.text_color(rgb(0x87E399))
+                                        label.text_color(theme::ACCENT)
                                     })
                                     .child(marker.name.clone())
                                     .when(marker.matches_area, |label| {
@@ -251,7 +251,7 @@ impl Render for LabView {
                     .size(icon)
                     .bg(rgb(icon_color))
                     .border_1()
-                    .border_color(rgb(0xEFEFEF))
+                    .border_color(theme::LINE_STRONG)
                     .cursor_pointer()
                     .on_click(cx.listener(|view, click: &ClickEvent, window, _| {
                         if is_left_click(click) {

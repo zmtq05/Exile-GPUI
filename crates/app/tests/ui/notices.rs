@@ -125,6 +125,7 @@ fn choice(act: u8) -> UiNotice {
     UiNotice {
         key: format!("stale-copy-{act}"),
         text: "가이드 사본".into(),
+        detail: None,
         level: NoticeLevel::Info,
         actions: vec![
             NoticeAction::ResetCopy { act },
@@ -286,6 +287,48 @@ fn rendered_notice_reports_its_wrapped_physical_size() {
     let ((wrapped_width, wrapped_height), _) = render_notice(&long, 480);
     assert_eq!(wrapped_width, 480);
     assert!(wrapped_height > height);
+}
+
+#[test]
+fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
+    let notice = notice("guide", NoticeLevel::Info).with_detail("1막 · 현재 해안지대");
+    let mut queue = NoticeQueue::default();
+    let id = queue.push(notice.clone(), None);
+    let life = queue.life(id).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(exile_app::ui::theme::Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+        })
+    });
+    let (_, cx) = app.add_window_view(|_, _| {
+        NoticeView::new(id, &notice, None, (440, 120), Rc::default()).with_life(life.clone())
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    let title = cx.debug_bounds("notice-text").unwrap();
+    let detail = cx
+        .debug_bounds("notice-detail:1막 · 현재 해안지대")
+        .unwrap();
+    assert!(detail.top() >= title.bottom());
+    assert!(
+        CHOICE_BUTTONS
+            .into_iter()
+            .all(|selector| cx.debug_bounds(selector).is_none())
+    );
+    let full = cx.debug_bounds("notice-life").unwrap();
+    let now = Instant::now();
+    queue.first_shown(id, now - Duration::from_secs(1));
+    assert_eq!(
+        life.get(),
+        Some((now - Duration::from_secs(1), Duration::from_secs(2)))
+    );
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let partial = cx.debug_bounds("notice-life").unwrap();
+    assert_eq!(partial.left(), full.left());
+    assert!(partial.size.width > px(0.) && partial.size.width <= full.size.width * 0.5);
 }
 
 #[test]

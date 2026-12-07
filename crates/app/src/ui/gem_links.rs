@@ -9,7 +9,7 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, FontWeight, Render, Rgba, SharedString, Window, div, prelude::*, rgb,
+    AsyncApp, Context, Div, FontWeight, Render, Rgba, SharedString, Window, div, prelude::*,
 };
 
 use super::theme::{self, Theme};
@@ -42,14 +42,19 @@ impl GemLabel {
         div()
             .min_w_0()
             .max_w_full()
-            .px(theme.px(5., scale))
-            .py(theme.px(1., scale))
-            .rounded(theme::px(2., scale))
+            .px(theme.px(6., scale))
+            .py(theme.px(2., scale))
+            .rounded(theme.px(5., scale))
+            .bg(if self.target {
+                theme::ACCENT_BG
+            } else {
+                theme::FILL
+            })
             .border(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(if self.target {
-                theme::ACCENT
+                theme::ACCENT_BORDER
             } else {
-                theme::BUTTON_BORDER
+                theme::LINE
             })
             .text_color(self.color)
             .when(self.target, |chip| chip.font_weight(FontWeight::BOLD))
@@ -136,11 +141,7 @@ impl Render for GemLinksView {
             )
             .children(self.groups.iter().flat_map(|group| {
                 [
-                    div()
-                        .w_full()
-                        .h(theme::px(1., scale))
-                        .bg(rgb(0x3A3A3A))
-                        .flex_shrink_0(),
+                    theme::divider(scale),
                     div()
                         .flex()
                         .flex_col()

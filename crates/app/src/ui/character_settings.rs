@@ -19,8 +19,8 @@ use exile_core::{
 };
 use exile_platform::hook::tick_ms;
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseMoveEvent, Pixels,
-    Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
+    Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, MouseButton,
+    MouseMoveEvent, Pixels, Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -92,6 +92,14 @@ impl DeleteHold {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CharacterViewMode {
+    #[default]
+    All,
+    Character,
+    Gems,
+}
+
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
     hold: DeleteHold,
@@ -101,8 +109,8 @@ pub struct CharacterSettings {
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
-    controls_scroll: ScrollHandle,
-    gems_scroll: ScrollHandle,
+    mode: CharacterViewMode,
+    standalone_scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
@@ -133,13 +141,22 @@ impl CharacterSettings {
             unacquired_only: false,
             draft: None,
             error: None,
-            controls_scroll: ScrollHandle::new(),
-            gems_scroll: ScrollHandle::new(),
+            mode: CharacterViewMode::default(),
+            standalone_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
-    pub(crate) fn reset(&mut self) {
+    pub(crate) fn set_mode(&mut self, mode: CharacterViewMode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_delete_hold(&mut self) {
         self.hold.0 = None;
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.cancel_delete_hold();
         self.delete_hint = false;
         self.confirm_reset = false;
         self.draft = None;
@@ -264,6 +281,7 @@ impl CharacterSettings {
             });
         let row = div()
             .flex()
+            .min_h(theme.px(28., scale))
             .items_center()
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(Self::action(
@@ -282,9 +300,7 @@ impl CharacterSettings {
             .0
             .as_ref()
             .filter(|p| p.slot == number)
-            .map_or(0., |p| {
-                tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.
-            });
+            .map(|p| tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.);
         let bounds = self.bounds.clone();
         let delete =
             theme::settings_control_hover(theme::settings_choice(false, theme, scale), false);
@@ -298,17 +314,19 @@ impl CharacterSettings {
                     delete
                         .relative()
                         .whitespace_nowrap()
-                        .child(
+                        .children(fill.map(|fill| {
                             div()
                                 .absolute()
                                 .left_0()
                                 .top_0()
                                 .h_full()
                                 .w(gpui::relative(fill))
-                                .bg(theme::BUTTON_BORDER),
-                        )
+                                .bg(theme::BUTTON_BORDER)
+                                .debug_selector(move || format!("character-delete-hold-{number}"))
+                        }))
                         .child(div().relative().child("삭제"))
                         .id(("delete", index))
+                        .debug_selector(move || format!("character-delete-{number}"))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
@@ -360,7 +378,9 @@ fn is_action_click(click: &ClickEvent) -> bool {
     matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
 }
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
-    theme::settings_toggle(checked, theme, scale).child(label)
+    theme::settings_toggle(checked, theme, scale)
+        .gap(theme.px(8., scale))
+        .child(label)
 }
 fn column() -> Div {
     div().flex().flex_col().min_w_0().flex_1()
@@ -373,16 +393,25 @@ fn row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(theme::SETTINGS_GAP, scale))
 }
 
-impl Render for CharacterSettings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
+fn ruled_row(theme: &Theme, scale: f32) -> Div {
+    row(theme, scale)
+        .min_h(theme.px(28., scale))
+        .border_b(theme::px(1., scale))
+        .border_color(theme::LINE)
+}
+
+impl CharacterSettings {
+    fn character_section(
+        &self,
+        session: &Session,
+        writable: bool,
+        generation: u64,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
-        let session = &self.model.read(cx).session;
         let poe1 = session.game() == Game::Poe1;
-        let generation = session.view_generation();
         let active = session.active_slot();
-        let rows = session.slot_summaries();
-        let writable = rows[usize::from(active - 1)].writable;
         let can_copy_pob = session.selected_raw_pob().is_some();
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
@@ -418,22 +447,20 @@ impl Render for CharacterSettings {
                 cx,
             )
         };
-        let mut left = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
+        let mut character = column()
             .flex_shrink_0()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .child(
-                theme::settings_subtitle("캐릭터와 PoB")
-                    .text_size(theme.px(12., scale))
-                    .line_height(theme.px(16., scale)),
-            )
+            .child(theme::section_rule('A', "캐릭터 슬롯", theme, scale))
             .child(
                 row(theme, scale)
                     .debug_selector(|| "character-pob-actions".into())
-                    .child(import_button("PoB → 새 슬롯", ImportTarget::New, true))
-                    .child(import_button("PoB → 현재", ImportTarget::Current, writable))
+                    .child(
+                        import_button("PoB → 새 슬롯", ImportTarget::New, true)
+                            .debug_selector(|| "character-import-new".into()),
+                    )
+                    .child(
+                        import_button("PoB → 현재", ImportTarget::Current, writable)
+                            .debug_selector(|| "character-import-current".into()),
+                    )
                     .child(
                         Self::action(
                             theme::settings_control(
@@ -511,7 +538,9 @@ impl Render for CharacterSettings {
                     .child(notice.text.clone())
             }))
             .children(
-                rows.into_iter()
+                session
+                    .slot_summaries()
+                    .into_iter()
                     .map(|r| self.slot_row(r, active, generation, scale, cx)),
             )
             .when(self.delete_hint, |left| {
@@ -521,19 +550,10 @@ impl Render for CharacterSettings {
                         .child("0.5초 길게 누르기"),
                 )
             })
-            .child(
-                div()
-                    .w_full()
-                    .h(theme::px(theme::BORDER_WIDTH, scale))
-                    .mt(theme.px(6., scale))
-                    .bg(theme::SETTINGS_DIVIDER)
-                    .flex_shrink_0()
-                    .debug_selector(|| "character-controls-rule".into()),
-            )
-            .child(theme::settings_subtitle("조건"))
+            .child(theme::section_rule('B', "가이드 조건", theme, scale))
             .when(poe1, |left| {
                 left.child(
-                    row(theme, scale).child("도적:").children(
+                    ruled_row(theme, scale).child("도적").children(
                         [
                             (Bandit::None, "모두 처치"),
                             (Bandit::Alira, "알리라"),
@@ -552,44 +572,41 @@ impl Render for CharacterSettings {
                     ),
                 )
             })
-            .child(
-                row(theme, scale)
-                    .child(stage(
-                        "league-start",
-                        checkbox("리그 시작", draft.league_start, theme, scale),
-                        Conditions {
-                            league_start: !draft.league_start,
-                            ..draft
-                        },
-                    ))
-                    .when(session.guide_uses_optionals(), |row| {
-                        row.child(stage(
-                            "optionals",
-                            checkbox("선택 항목", draft.optionals, theme, scale),
-                            Conditions {
-                                optionals: !draft.optionals,
-                                ..draft
-                            },
-                        ))
-                    })
-                    .when(poe1, |row| {
-                        row.child(stage(
-                            "library",
-                            checkbox("도서관", draft.library, theme, scale),
-                            Conditions {
-                                library: !draft.library,
-                                ..draft
-                            },
-                        ))
-                    }),
-            );
+            .child(ruled_row(theme, scale).child(stage(
+                "league-start",
+                checkbox("리그 시작", draft.league_start, theme, scale),
+                Conditions {
+                    league_start: !draft.league_start,
+                    ..draft
+                },
+            )))
+            .when(session.guide_uses_optionals(), |section| {
+                section.child(ruled_row(theme, scale).child(stage(
+                    "optionals",
+                    checkbox("선택 항목", draft.optionals, theme, scale),
+                    Conditions {
+                        optionals: !draft.optionals,
+                        ..draft
+                    },
+                )))
+            })
+            .when(poe1, |section| {
+                section.child(ruled_row(theme, scale).child(stage(
+                    "library",
+                    checkbox("도서관", draft.library, theme, scale),
+                    Conditions {
+                        library: !draft.library,
+                        ..draft
+                    },
+                )))
+            });
         if self.draft.is_some() && draft != state.conditions {
-            left = left
+            character = character
                 .when(draft.requires_progress_reset(state.conditions), |left| {
                     left.child("진행 초기화됨")
                 })
                 .child(
-                    row(theme, scale)
+                    ruled_row(theme, scale)
                         .child(Self::action(
                             theme::settings_control("적용", ButtonKind::Normal, theme, scale),
                             CharacterEvent::ConfirmConditions(draft),
@@ -600,6 +617,7 @@ impl Render for CharacterSettings {
                         .child(
                             theme::settings_control("취소", ButtonKind::Normal, theme, scale)
                                 .id("cancel-conditions")
+                                .debug_selector(|| "character-conditions-cancel".into())
                                 .on_click(cx.listener(|this, click, _, cx| {
                                     if is_action_click(click) {
                                         this.draft = None;
@@ -609,11 +627,21 @@ impl Render for CharacterSettings {
                         ),
                 );
         }
+        if session.active_pob().is_some() || !poe1 {
+            character = character.child(theme::section_rule('C', "빌드 선택", theme, scale));
+        }
         if let Some(pob) = session.active_pob() {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)
                     .whitespace_nowrap()
-                    .child(theme::settings_subtitle(title))
+                    .child(
+                        div()
+                            .text_size(theme.px(12., scale))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::BODY_TEXT)
+                            .flex_1()
+                            .child(title),
+                    )
                     .child(
                         div()
                             .flex()
@@ -641,7 +669,6 @@ impl Render for CharacterSettings {
             };
             let sets_enabled = writable && state.skill_set_selection.len() == pob.skill_sets.len();
             let sets = column()
-                .flex_grow(1.2)
                 .child(selection_header(
                     "스킬 세트",
                     "sets",
@@ -673,11 +700,11 @@ impl Render for CharacterSettings {
                     )
                     .debug_selector(move || format!("character-set-{i}"))
                 }));
-            left = left.child(
+            character = character.child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(theme.px(8., scale))
+                    .gap(theme.px(12., scale))
                     .child(sets)
                     .when(poe1, |row| {
                         let selected = &state.tree_selection;
@@ -719,10 +746,16 @@ impl Render for CharacterSettings {
             );
         }
         if !poe1 {
-            left = left.child("영구 보너스");
+            character = character.child(
+                div()
+                    .text_size(theme.px(12., scale))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::BODY_TEXT)
+                    .child("영구 보너스"),
+            );
             for bonus in exile_core::permanent_bonuses::BONUSES {
                 let checked = state.permanent_bonuses.contains(bonus.id);
-                left = left.child(Self::action(
+                character = character.child(ruled_row(theme, scale).child(Self::action(
                     checkbox(
                         format!("{}막 · {}", bonus.act, bonus.label),
                         checked,
@@ -733,9 +766,23 @@ impl Render for CharacterSettings {
                     generation,
                     writable,
                     cx,
-                ));
+                )));
             }
         }
+        character
+    }
+}
+
+impl Render for CharacterSettings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        let session = &self.model.read(cx).session;
+        let poe1 = session.game() == Game::Poe1;
+        let generation = session.view_generation();
+        let active = session.active_slot();
+        let rows = session.slot_summaries();
+        let writable = rows[usize::from(active - 1)].writable;
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.
         let view = cx.weak_entity();
@@ -747,94 +794,83 @@ impl Render for CharacterSettings {
         {
             window.request_animation_frame();
         }
-        div()
-            .size_full()
-            .flex()
-            .gap(theme.px(10., scale))
+        let content = column()
+            .flex_shrink_0()
+            .when(self.mode != CharacterViewMode::Gems, |content| {
+                content.child(self.character_section(session, writable, generation, scale, cx))
+            })
+            .when(
+                poe1 && self.mode != CharacterViewMode::Character,
+                |content| content.child(self.gem_section(session, writable, generation, scale, cx)),
+            )
             .when(self.delete_hint, |root| {
                 root.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                     this.dismiss_delete_hint(cx);
                 }))
                 .on_scroll(cx.listener(|this, _, _, cx| this.dismiss_delete_hint(cx)))
             })
-            .child(
-                column()
-                    .min_h_0()
-                    .relative()
-                    .child(
-                        column()
-                            .min_h_0()
-                            .id("character-controls")
-                            .overflow_y_scroll()
-                            .track_scroll(&self.controls_scroll)
-                            .pr(theme::px(TRACK_WIDTH, scale))
-                            .child(left),
-                    )
-                    .child(vertical_scrollbar(
-                        &self.controls_scroll,
-                        "character-controls",
-                        scale,
-                    )),
-            )
-            .when(poe1, |root| {
-                root.child(
-                    div()
-                        .w(theme::px(theme::BORDER_WIDTH, scale))
-                        .h_full()
-                        .flex_shrink_0()
-                        .bg(theme::SETTINGS_DIVIDER)
-                        .debug_selector(|| "character-column-rule".into()),
-                )
+            .pb(theme.px(10., scale));
+        let root = div().relative();
+        let root = if self.mode == CharacterViewMode::All {
+            root.size_full()
                 .child(
                     div()
-                        .relative()
-                        .w(theme.px(270., scale))
-                        .max_w(gpui::relative(0.5))
-                        .flex_shrink_0()
-                        .child(self.gem_column(session, writable, generation, scale, cx)),
+                        .size_full()
+                        .id("character-controls")
+                        .overflow_y_scroll()
+                        .track_scroll(&self.standalone_scroll)
+                        .pr(theme::px(TRACK_WIDTH, scale))
+                        .child(content),
                 )
-            })
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |_, _, window, _| {
-                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                            if phase == gpui::DispatchPhase::Capture {
-                                let _ = view.update(cx, |this, cx| {
-                                    if this.hold.0.is_some() {
-                                        if e.pressed_button == Some(MouseButton::Left) {
-                                            this.hold.track(
-                                                e.position,
-                                                window.is_window_active(),
-                                                this.model.read(cx).session.view_generation(),
-                                            );
-                                        } else {
-                                            this.hold.0 = None;
-                                        }
-                                        if this.hold.0.is_none() {
-                                            cx.notify();
-                                        }
+                .child(vertical_scrollbar(
+                    &self.standalone_scroll,
+                    "character-controls",
+                    scale,
+                ))
+        } else {
+            root.child(content)
+        };
+        root.child(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                        if phase == gpui::DispatchPhase::Capture {
+                            let _ = view.update(cx, |this, cx| {
+                                if this.hold.0.is_some() {
+                                    if e.pressed_button == Some(MouseButton::Left) {
+                                        this.hold.track(
+                                            e.position,
+                                            window.is_window_active(),
+                                            this.model.read(cx).session.view_generation(),
+                                        );
+                                    } else {
+                                        this.hold.0 = None;
                                     }
-                                });
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0(),
+                                    if this.hold.0.is_none() {
+                                        cx.notify();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                },
             )
+            .absolute()
+            .size_0(),
+        )
     }
 }
 
 impl CharacterSettings {
-    fn gem_column(
+    fn gem_section(
         &self,
         session: &Session,
         writable: bool,
         generation: u64,
         scale: f32,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> Div {
         let theme = cx.global::<Theme>();
         let plan = session.active_plan();
         let mut visible_gems = plan
@@ -845,84 +881,37 @@ impl CharacterSettings {
         let no_unacquired = self.unacquired_only
             && plan.is_some_and(|plan| !plan.gems.is_empty())
             && visible_gems.peek().is_none();
+        let (letter, label) = if self.mode == CharacterViewMode::Gems {
+            ('A', "획득 계획")
+        } else {
+            ('D', "젬 계획")
+        };
         column()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .min_h_0()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .id("character-gems")
             .debug_selector(|| "character-gems".into())
-            .child(
-                row(theme, scale)
-                    .flex_shrink_0()
-                    .child(
-                        theme::settings_subtitle("젬")
-                            .text_size(theme.px(12., scale))
-                            .line_height(theme.px(16., scale)),
-                    )
-                    .children([("전체", false), ("미획득", true)].map(
-                        |(label, unacquired_only)| {
-                            let kind = if self.unacquired_only == unacquired_only {
-                                ButtonKind::Primary
-                            } else {
-                                ButtonKind::Normal
-                            };
-                            theme::settings_control(label, kind, theme, scale)
-                                .id(("gem-filter", unacquired_only as usize))
-                                .debug_selector(move || {
-                                    format!("character-gem-filter-{unacquired_only}")
-                                })
-                                .on_click(cx.listener(move |this, click, _, cx| {
-                                    if is_action_click(click)
-                                        && this.unacquired_only != unacquired_only
-                                    {
-                                        this.unacquired_only = unacquired_only;
-                                        cx.notify();
-                                    }
-                                }))
-                        },
-                    )),
-            )
-            .child({
-                let list = column()
-                    .min_h_0()
-                    .id("character-gems-list")
-                    .overflow_y_scroll()
-                    .track_scroll(&self.gems_scroll)
-                    .pr(theme::px(TRACK_WIDTH, scale))
-                    .gap(theme.px(4., scale))
-                    .when(no_unacquired, |list| {
-                        list.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(theme::MUTED_TEXT)
-                                .debug_selector(|| "character-gems-unacquired-empty".into())
-                                .child("없음"),
-                        )
-                    })
-                    .children(std::iter::from_fn(|| {
-                        let gem = visible_gems.next()?;
-                        Some(gem_row(session, gem, writable, generation, scale, cx).when(
-                            visible_gems.peek().is_some(),
-                            |row| {
-                                row.pb(theme.px(4., scale))
-                                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                                    .border_color(theme::SETTINGS_DIVIDER)
-                            },
-                        ))
-                    }));
-                column()
-                    .relative()
-                    .min_h_0()
-                    .child(list)
-                    .child(vertical_scrollbar(
-                        &self.gems_scroll,
-                        "character-gems-list",
-                        scale,
-                    ))
+            .child(theme::section_rule(letter, label, theme, scale).children(
+                [("전체", false), ("미획득", true)].map(|(label, unacquired_only)| {
+                    theme::filter_chip(label, self.unacquired_only == unacquired_only, theme, scale)
+                        .id(("gem-filter", unacquired_only as usize))
+                        .debug_selector(move || format!("character-gem-filter-{unacquired_only}"))
+                        .on_click(cx.listener(move |this, click, _, cx| {
+                            if is_action_click(click) && this.unacquired_only != unacquired_only {
+                                this.unacquired_only = unacquired_only;
+                                cx.notify();
+                            }
+                        }))
+                }),
+            ))
+            .when(no_unacquired, |list| {
+                list.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "character-gems-unacquired-empty".into())
+                        .child("없음"),
+                )
             })
+            .children(
+                visible_gems.map(|gem| gem_row(session, gem, writable, generation, scale, cx)),
+            )
     }
 }
 fn gem_row(
@@ -941,7 +930,7 @@ fn gem_row(
         .get(&gem.gem)
         .map_or(gem.gem.as_str(), |n| n.ko.as_str());
     let color = pack.gems.get(&gem.gem).map_or(GemColor::White, |g| g.color);
-    let mut header = row(theme, scale);
+    let mut header = row(theme, scale).flex_grow(1.).min_w_0();
     let mut source = None;
     if let Some(c) = &gem.selected {
         let (icon, label) = match c.source {
@@ -984,7 +973,7 @@ fn gem_row(
                 .text_color(theme::span_color(SpanKind::Gem(color)))
                 .child(name.to_owned()),
         )
-        .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(s)));
+        .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("· {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
         let item = theme::settings_gem_choice(label, selected, writable, theme, scale);
@@ -1013,12 +1002,14 @@ fn gem_row(
         cx,
     );
     let choices = row(theme, scale)
+        .justify_end()
         .child(choose("자동".into(), None))
         .children(candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))))
         .child(choose("제외".into(), Some(GemChoice::Skip)))
-        .child(div().flex_1())
         .child(acquired);
-    div()
+    ruled_row(theme, scale)
+        .py(theme.px(4., scale))
+        .justify_between()
         .id(gem.gem.as_str().to_owned())
         .debug_selector(|| format!("character-gem-{}", gem.gem.as_str()))
         .flex_shrink_0()

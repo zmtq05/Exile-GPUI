@@ -106,7 +106,7 @@ impl Coordinator {
                     },
                 generation,
             } if self.foreground_epoch.accepts(generation) && !self.slots.borrow().is_open() => {
-                if self.menu_state.open.take().is_some()
+                if self.menu_state.close_search()
                     && self.attached.is_some()
                     && self.model.read_with(cx, |m, _| m.debug.game_foreground)
                 {

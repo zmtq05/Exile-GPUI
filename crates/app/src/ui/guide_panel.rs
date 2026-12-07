@@ -73,12 +73,53 @@ impl Render for GuidePanel {
         let step = model.session.displayed();
         let theme = cx.global::<Theme>();
         let icons = cx.global::<IconSet>();
-        let mut body = theme::padded(div().flex().flex_col(), theme, scale)
+        let mut body = div()
+            .flex()
+            .flex_col()
             .w_full()
             .flex_shrink_0()
-            .gap(theme.px(3., scale));
+            .px(theme.px(10., scale))
+            .py(theme.px(8., scale))
+            .gap(theme.px(6., scale));
+        let subtitle = step.guide_label.as_ref().map_or_else(
+            || format!("{}막", step.act),
+            |label| format!("{label} · {}막", step.act),
+        );
+        let (prev, next) = model.session.guide_key_labels();
+        let header = theme::ledger_header_sub("03", "가이드", Some(subtitle.into()), theme, scale)
+            .h(theme.px(30., scale))
+            .child(div().flex_1())
+            .when(!prev.is_empty(), |header| {
+                header.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .child("‹")
+                        .child(theme::key_combo(&prev, true, theme, scale)),
+                )
+            })
+            .when(!next.is_empty(), |header| {
+                header.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .child(theme::key_combo(&next, true, theme, scale))
+                        .child("›"),
+                )
+            });
         if let Some(warning) = model.session.guide_warning() {
-            let banner = div().text_color(theme::WARNING);
+            let banner = div()
+                .px(theme.px(8., scale))
+                .py(theme.px(2., scale))
+                .rounded(theme.px(5., scale))
+                .bg(theme::WARNING_BG)
+                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::WARNING_BORDER)
+                .text_color(theme::WARNING_TEXT);
             body = body.child(match warning {
                 Cow::Borrowed(text) => banner.child(text),
                 Cow::Owned(text) => banner.child(text),
@@ -91,71 +132,208 @@ impl Render for GuidePanel {
                     .child("PoE2 가이드는 아직 없습니다"),
             );
         }
-        let bullets = step.lines.len() > 1;
-        let indent = theme.px(18., scale);
-        let mut first_active = true;
-        for line in step.lines {
-            let current = first_active && !line.skipped;
-            first_active &= line.skipped;
-            let rich_line =
-                |spans, sub| theme::rich_line(spans, line.skipped, sub, icons, theme, scale);
-            let text = rich_line(line.text, false);
-            let text = if bullets {
+        if step.area.is_some() || step.recommended_level.is_some() {
+            body = body.child(
                 div()
                     .flex()
-                    .items_start()
+                    .items_end()
+                    .justify_between()
+                    .gap(theme.px(8., scale))
                     .child(
                         div()
-                            .w(indent)
-                            .flex_shrink_0()
-                            .font_family("Segoe UI Symbol")
-                            .text_color(if current {
-                                theme::ACCENT_TEXT
-                            } else {
-                                theme::MUTED_TEXT
-                            })
-                            .when(line.skipped, |bullet| bullet.opacity(0.55))
-                            .child(if line.optional { "+" } else { "◆" }),
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(theme.px(10.5, scale))
+                                    .text_color(theme::DIM_TEXT)
+                                    .child(format!("제{}막", step.act)),
+                            )
+                            .when_some(step.area, |zone, area| {
+                                zone.child(
+                                    div()
+                                        .text_size(theme.px(18., scale))
+                                        .line_height(theme.px(22., scale))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::BONE)
+                                        .child(area),
+                                )
+                            }),
                     )
-                    .child(text.flex_1())
+                    .when_some(step.recommended_level, |row, level| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .child(
+                                    div()
+                                        .text_size(theme.px(10., scale))
+                                        .text_color(theme::DIM_TEXT)
+                                        .child("권장 레벨"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.px(16., scale))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::ACCENT)
+                                        .child(format!("Lv.{level}")),
+                                ),
+                        )
+                    }),
+            );
+        }
+        let gap = theme.px(6., scale);
+        let marker_width = theme.px(12., scale);
+        let mut visible = 0;
+        for line in step.lines {
+            let label = if line.skipped {
+                None
             } else {
-                text
+                visible += 1;
+                match visible {
+                    1 => Some("현재 목표"),
+                    2 => Some("다음"),
+                    _ => None,
+                }
             };
-            body = body.child(text).children(
-                line.sub
-                    .into_iter()
-                    .map(|spans| rich_line(spans, true).ml(indent)),
-            );
-        }
-        if let Some(level) = step.recommended_level {
+            let current = !line.skipped && visible == 1;
+            let marker = if line.optional {
+                div()
+                    .text_color(if current {
+                        theme::ACCENT
+                    } else {
+                        theme::DIM_TEXT
+                    })
+                    .child("+")
+            } else {
+                theme::diamond(current, theme, scale)
+            };
+            let rich_line = |spans, sub| theme::rich_line(spans, false, sub, icons, theme, scale);
             body = body.child(
                 div()
-                    .pb(theme.px(3., scale))
-                    .text_color(theme::MUTED_TEXT)
-                    .child(format!("Lv.{level}")),
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .min_h(theme.px(30., scale))
+                    .px(theme.px(10., scale))
+                    .py(theme.px(4., scale))
+                    .rounded(theme.px(7., scale))
+                    .border(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_color(if current {
+                        theme::ACCENT_BORDER
+                    } else {
+                        theme::LINE
+                    })
+                    .when(current, |card| card.bg(theme::ACCENT_BG))
+                    .when(line.skipped, |card| card.opacity(0.55))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(gap)
+                            .child(marker.w(marker_width).flex_shrink_0())
+                            .child(rich_line(line.text, false).flex_1())
+                            .when_some(label, |row, label| {
+                                row.child(
+                                    div()
+                                        .debug_selector(move || format!("guide-step:{label}"))
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_size(theme.px(10.5, scale))
+                                        .text_color(theme::DIM_TEXT)
+                                        .child(label),
+                                )
+                            }),
+                    )
+                    .children(
+                        line.sub
+                            .into_iter()
+                            .map(|spans| rich_line(spans, true).ml(marker_width + gap)),
+                    ),
             );
         }
-        if let Some(timer) = model.session.campaign_timer_display() {
-            let color = match timer.status {
-                TimerStatus::Running => gpui::rgb(0xFFFFFF),
-                TimerStatus::Stopped => theme::MUTED_TEXT,
-                TimerStatus::Completed => gpui::rgb(0x00FF00),
-            };
-            body = body.child(div().whitespace_nowrap().text_color(color).child(format!(
-                "{} | {} | {}",
-                format_time(timer.total),
-                timer.act,
-                format_time(timer.current),
-            )));
-        }
-        if let Some((level, opacity, _)) = badge {
-            body = body.child(
-                div()
-                    .self_end()
-                    .opacity(opacity)
-                    .text_color(theme::MUTED_TEXT)
-                    .child(format!("상점 갱신 · Lv.{level}")),
-            );
+        let timer = model.session.campaign_timer_display();
+        if step.page_count > 0 || timer.is_some() || badge.is_some() {
+            let mut footer_left = div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .min_w_0()
+                .gap(theme.px(6., scale))
+                .when(step.page_count > 0, |row| {
+                    let current = step.page_index + 1;
+                    let total = step.page_count;
+                    row.child(theme::segment_cells(
+                        step.page_index,
+                        Some(step.page_index),
+                        total,
+                        theme,
+                        scale,
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("guide-progress:{current} / {total}"))
+                            .flex()
+                            .flex_shrink_0()
+                            .gap(theme.px(3., scale))
+                            .text_size(theme.px(11., scale))
+                            .text_color(theme::DIM_TEXT)
+                            .child(
+                                div()
+                                    .text_color(theme::BONE)
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child(current.to_string()),
+                            )
+                            .child(format!("/ {total}")),
+                    )
+                });
+            if let Some(timer) = timer {
+                let color = match timer.status {
+                    TimerStatus::Running => theme::BONE,
+                    TimerStatus::Stopped => theme::MUTED_TEXT,
+                    TimerStatus::Completed => theme::ACCENT,
+                };
+                footer_left = footer_left.child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(theme.px(11.5, scale))
+                        .line_height(theme.px(15., scale))
+                        .text_color(color)
+                        .child(format!(
+                            "{} · {} · {}",
+                            format_time(timer.total),
+                            timer.act,
+                            format_time(timer.current),
+                        )),
+                );
+            }
+            let mut footer = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(theme.px(8., scale))
+                .mt(theme.px(2., scale))
+                .pt(theme.px(4., scale))
+                .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::LINE)
+                .child(footer_left);
+            if let Some((level, opacity, _)) = badge {
+                footer = footer.child(
+                    theme::ledger_tag(
+                        format!("상점 갱신 · Lv.{level}"),
+                        theme::WARNING_TEXT,
+                        theme::WARNING_BG,
+                        theme::WARNING_BORDER,
+                        theme,
+                        scale,
+                    )
+                    .opacity(opacity),
+                );
+            }
+            body = body.child(footer);
         }
         let view = cx.weak_entity();
         let viewport = div()
@@ -163,7 +341,15 @@ impl Render for GuidePanel {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(header)
+                    .child(body),
+            )
             .on_children_prepainted(move |bounds, window, cx| {
                 let scale = window.scale_factor();
                 if f32::from(window.viewport_size().width) * scale <= 1. {

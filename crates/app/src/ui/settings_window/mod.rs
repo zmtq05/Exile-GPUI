@@ -6,7 +6,7 @@ use exile_core::{
     settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
 };
 use gpui::{
-    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Modifiers,
+    AppContext, Context, Entity, EventEmitter, FocusHandle, Keystroke, Modifiers,
     ModifiersChangedEvent, MouseDownEvent, ScrollHandle, SharedString, Subscription, Task,
     UniformListScrollHandle, Window,
 };
@@ -202,6 +202,30 @@ pub fn closes_settings(
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum GuideTab {
+    #[default]
+    General,
+    Character,
+    Gems,
+}
+
+struct SettingsNavigation {
+    section: Rc<Cell<SettingsSection>>,
+    guide_tab: GuideTab,
+}
+
+impl SettingsNavigation {
+    fn get(&self) -> SettingsSection {
+        self.section.get()
+    }
+
+    fn set(&mut self, section: SettingsSection) {
+        self.section.set(section);
+        self.guide_tab = GuideTab::General;
+    }
+}
+
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -217,6 +241,7 @@ pub struct SettingsWindow {
     font_query: String,
     input: Entity<TextInput>,
     font_composing: bool,
+    font_open: bool,
     font_error: bool,
     copy_diagnostics_error: bool,
     copy_diagnostics_task: Option<Task<()>>,
@@ -225,7 +250,7 @@ pub struct SettingsWindow {
     hotkey: Option<Hotkey>,
     capslock: bool,
     consume_recorded_repeats: bool,
-    section: Rc<Cell<SettingsSection>>,
+    section: SettingsNavigation,
     content_scroll: ScrollHandle,
     nav_scroll: ScrollHandle,
     map_mod_scroll: ScrollHandle,
@@ -337,6 +362,7 @@ impl SettingsWindow {
             font_query,
             input,
             font_composing: false,
+            font_open: false,
             font_error: false,
             copy_diagnostics_error: false,
             copy_diagnostics_task: None,
@@ -345,7 +371,10 @@ impl SettingsWindow {
             hotkey,
             capslock: window.capslock().on,
             consume_recorded_repeats: false,
-            section: Rc::new(Cell::new(section)),
+            section: SettingsNavigation {
+                section: Rc::new(Cell::new(section)),
+                guide_tab: GuideTab::General,
+            },
             content_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             map_mod_scroll: ScrollHandle::new(),
@@ -361,15 +390,10 @@ impl SettingsWindow {
                 this._subscriptions.push(subscription);
             }
         }
-        if section == SettingsSection::General {
-            this.scroll_to_current_font();
-            window.focus(&this.input.read(cx).focus_handle(cx), cx);
-        } else {
-            if section == SettingsSection::SearchStrings {
-                this.enter_search(cx);
-            }
-            window.focus(&this.focus_handle, cx);
+        if section == SettingsSection::SearchStrings {
+            this.enter_search(cx);
         }
+        window.focus(&this.focus_handle, cx);
         this
     }
 
@@ -455,11 +479,21 @@ impl SettingsWindow {
     }
 
     pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {
-        self.section.clone()
+        self.section.section.clone()
     }
 
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    pub fn with_guide_tab(mut self, tab: GuideTab, cx: &mut Context<Self>) -> Self {
+        self.section.guide_tab = tab;
+        self.character.update(cx, |view, cx| match tab {
+            GuideTab::General => {}
+            GuideTab::Character => view.set_mode(super::character_settings::CharacterViewMode::Character, cx),
+            GuideTab::Gems => view.set_mode(super::character_settings::CharacterViewMode::Gems, cx),
+        });
+        self
     }
 
     fn enter_search(&mut self, cx: &mut Context<Self>) {

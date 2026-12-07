@@ -43,6 +43,30 @@ fn renders_entries_in_order() {
 }
 
 #[test]
+fn header_close_emits_close_without_picking() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = events.clone();
+    let _sub = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event, _| {
+            received
+                .borrow_mut()
+                .push(matches!(event, ItemMenuEvent::Close));
+        })
+    });
+    let header = cx.debug_bounds("item-menu-header").unwrap();
+    let close = cx.debug_bounds("item-menu-close").unwrap();
+    let row = cx.debug_bounds("wiki: 장비").unwrap();
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert_eq!(header.size.height, px(38. / scale));
+    assert_eq!(row.size.height, px(34. / scale));
+    assert!(header.contains(&close.center()));
+    cx.simulate_click(close.center(), Modifiers::default());
+    assert_eq!(*events.borrow(), [true]);
+}
+
+#[test]
 fn long_label_fits_its_fixed_height_row() {
     let mut app = TestAppContext::single();
     app.update(|cx| {
@@ -70,8 +94,10 @@ fn only_a_complete_left_click_emits_the_picked_index() {
     let picks = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&picks);
     let _sub = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &ItemMenuEvent::Picked(index), _| {
-            received.borrow_mut().push(index)
+        app.subscribe(&view, move |_, event, _| {
+            if let ItemMenuEvent::Picked(index) = *event {
+                received.borrow_mut().push(index);
+            }
         })
     });
     for (clicks_before, label) in ["craft of exile", "wiki: 장비", "poe.db: 속성 부여"]
@@ -95,7 +121,7 @@ fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app);
     cx.simulate_scale_factor_change(1.);
-    cx.simulate_resize(size(px(240.), px(88.)));
+    cx.simulate_resize(size(px(240.), px(100.)));
     cx.run_until_parked();
 
     let list = cx.debug_bounds("item-links").unwrap();
@@ -104,7 +130,7 @@ fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
     let track = cx.debug_bounds("item-menu-scrollbar").unwrap();
     assert_eq!(track.top(), list.top());
     assert_eq!(track.bottom(), list.bottom());
-    assert!(track.bottom() <= px(88.));
+    assert!(track.bottom() <= px(100.));
     cx.simulate_click(
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),

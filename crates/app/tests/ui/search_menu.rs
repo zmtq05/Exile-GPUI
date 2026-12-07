@@ -148,7 +148,7 @@ fn universal_again_closes_open_menu() {
     assert!(state.open.is_none());
 }
 #[test]
-fn omni_opens_all_lists_with_headers() {
+fn omni_opens_all_lists_with_item_categories() {
     let mut data = search(&["a", ""]);
     data.lists.insert(
         0,
@@ -171,8 +171,8 @@ fn omni_opens_all_lists_with_headers() {
     assert_eq!(
         rows,
         vec![
-            MenuRow::Header("범용".into()),
             MenuRow::Item {
+                category: "범용".into(),
                 list_id: "universal".into(),
                 entry_index: 0,
                 name: "항목 0".into(),
@@ -181,7 +181,7 @@ fn omni_opens_all_lists_with_headers() {
             MenuRow::GuideSelect,
             MenuRow::Calibrate
         ],
-        "빈 목록(상인)과 빈 항목은 머리글·줄 모두 숨긴다"
+        "빈 목록(상인)과 빈 항목은 표시하지 않는다"
     );
     assert_eq!(
         rows_for(&MenuRequest::Universal, &data, &|_| false).len(),
@@ -1228,24 +1228,27 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
 
 #[test]
 fn menu_width_scales_up_to_the_client_width() {
-    assert_eq!(menu_width(14, 1000), 300);
-    assert_eq!(menu_width(15, 1000), 322);
-    assert_eq!(menu_width(28, 1000), 600);
+    assert_eq!(menu_width(14, 1000), 360);
+    assert_eq!(menu_width(15, 1000), 386);
+    assert_eq!(menu_width(28, 1000), 720);
     assert_eq!(menu_width(28, 500), 500);
 }
 
 #[test]
 fn window_height_follows_rows_and_scales_its_cap() {
     let item = |i: usize| MenuRow::Item {
+        category: "범용".into(),
         list_id: "universal".into(),
         entry_index: i,
         name: "항목".into(),
     };
-    assert_eq!(window_height(&[item(0), item(1)], 14), 26 * 2 + 16 + 2);
+    assert_eq!(
+        window_height(&[item(0), item(1)], 14),
+        38 + 60 + 34 * 2 + 34 + 16 + 2
+    );
     assert_eq!(
         window_height(
             &[
-                MenuRow::Header("목록".into()),
                 item(0),
                 MenuRow::Separator,
                 MenuRow::GuideSelect,
@@ -1253,16 +1256,19 @@ fn window_height_follows_rows_and_scales_its_cap() {
             ],
             14
         ),
-        20 + 26 + 9 + 20 + 26 * 2 + 16 + 2
+        38 + 60 + 34 * 3 + 9 + 34 + 16 + 2
     );
     assert_eq!(
         window_height(&[item(0), item(1)], 28),
-        (26 * 2 + 16) * 2 + 2
+        (38 + 60 + 34 * 2 + 34 + 16) * 2 + 2
     );
     let many: Vec<_> = (0..40).map(item).collect();
     assert_eq!(window_height(&many, 14), 480);
-    assert_eq!(window_height(&many[..17], 14), 26 * 17 + 16 + 2);
-    assert_eq!(window_height(&many[..18], 14), 480);
+    assert_eq!(
+        window_height(&many[..9], 14),
+        38 + 60 + 34 * 9 + 34 + 16 + 2
+    );
+    assert_eq!(window_height(&many[..10], 14), 480);
     assert_eq!(window_height(&many, 15), 515);
     assert_eq!(window_height(&many, 28), 960);
 }
@@ -1475,6 +1481,7 @@ mod view {
         let rows = vec![
             MenuRow::Header(long.clone()),
             MenuRow::Item {
+                category: "범용".into(),
                 list_id: "test".into(),
                 entry_index: 0,
                 name: long.clone(),
@@ -1516,6 +1523,7 @@ mod view {
         let rows = vec![
             MenuRow::Header("첫째\n둘째".into()),
             MenuRow::Item {
+                category: "범용".into(),
                 list_id: "test".into(),
                 entry_index: 0,
                 name: "첫째\r\n둘째".into(),
@@ -1534,7 +1542,7 @@ mod view {
     }
 
     #[test]
-    fn rows_click_their_original_entry_and_headers_do_nothing() {
+    fn rows_display_categories_and_click_their_original_entry() {
         let mut data = search(&["", "b", "", "d"]);
         data.lists.insert(
             0,
@@ -1548,20 +1556,27 @@ mod view {
             },
         );
         let rows = rows_for(&MenuRequest::All, &data, &|_| false);
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 6);
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
-        let list = cx.debug_bounds("search-menu-rows").unwrap();
-        assert!(cx.debug_bounds("search-row-0").is_none());
-        cx.simulate_click(list.origin + point(px(20.), px(8.)), Modifiers::default());
+        let context = cx.debug_bounds("search-context").unwrap();
+        let count = cx.debug_bounds("search-context-count").unwrap();
+        assert!(context.contains(&count.center()));
+        assert!(count.contains(&cx.debug_bounds("3건").unwrap().center()));
+        cx.simulate_click(context.center(), Modifiers::default());
         assert!(events.borrow().is_empty());
-        for index in [1, 3, 4, 6, 7] {
-            let center = cx.debug_bounds(row(index)).unwrap().center();
-            cx.simulate_click(center, Modifiers::default());
+        for (index, category) in [
+            (0, "search-row-category-0"),
+            (1, "search-row-category-1"),
+            (2, "search-row-category-2"),
+            (4, "search-row-category-4"),
+            (5, "search-row-category-5"),
+        ] {
+            let bounds = cx.debug_bounds(row(index)).unwrap();
+            assert!(bounds.contains(&cx.debug_bounds(category).unwrap().center()));
+            cx.simulate_click(bounds.center(), Modifiers::default());
         }
-        for index in [0, 2, 5] {
-            assert!(cx.debug_bounds(row(index)).is_none());
-        }
+        assert!(cx.debug_bounds(row(3)).is_none());
         assert_eq!(
             *events.borrow(),
             [
@@ -1612,6 +1627,7 @@ mod view {
     #[test]
     fn replacing_rows_cancels_a_held_click_before_and_after_repaint() {
         let item = |list_id: &str| MenuRow::Item {
+            category: "범용".into(),
             list_id: list_id.into(),
             entry_index: 0,
             name: list_id.into(),
@@ -1659,6 +1675,7 @@ mod view {
     fn long_list_scrolls_inside_the_480_window() {
         let rows: Vec<_> = (0..40)
             .map(|i| MenuRow::Item {
+                category: "범용".into(),
                 list_id: "universal".into(),
                 entry_index: i,
                 name: format!("항목 {i}"),
@@ -1714,22 +1731,20 @@ mod view {
 
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         let footer = cx.debug_bounds("search-menu-footer").unwrap();
-        let guide = cx.debug_bounds("search-row-42").unwrap();
-        let calibrate = cx.debug_bounds("search-row-43").unwrap();
+        let guide = cx.debug_bounds("search-row-41").unwrap();
+        let calibrate = cx.debug_bounds("search-row-42").unwrap();
         let track = cx.debug_bounds("search-menu-scrollbar").unwrap();
         assert_eq!(track.top(), list.top());
         assert_eq!(track.bottom(), list.bottom());
-        let first = cx.debug_bounds("search-row-1").unwrap();
+        let first = cx.debug_bounds("search-row-0").unwrap();
         assert!(track.bottom() <= footer.top());
         assert!(footer.left() >= px(0.) && footer.right() <= viewport.width);
         assert!(footer.bottom() <= viewport.height);
-        let heading = cx.debug_bounds("search-menu-tools-heading").unwrap();
-        assert!(footer.top() <= heading.top() && heading.bottom() <= guide.top());
         assert!(guide.bottom() <= calibrate.top());
-        assert!(cx.debug_bounds("search-row-40").unwrap().top() > list.bottom());
+        assert!(cx.debug_bounds("search-row-39").unwrap().top() > list.bottom());
         for (button, label) in [
-            (guide, "search-row-label-42"),
-            (calibrate, "search-row-label-43"),
+            (guide, "search-row-label-41"),
+            (calibrate, "search-row-label-42"),
         ] {
             let label = cx.debug_bounds(label).unwrap();
             assert!(button.left() >= footer.left() && button.right() <= footer.right());
@@ -1744,11 +1759,11 @@ mod view {
             point(track.center().x, track.bottom() - px(1. / scale)),
             Modifiers::default(),
         );
-        let last = cx.debug_bounds("search-row-40").unwrap();
+        let last = cx.debug_bounds("search-row-39").unwrap();
         assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
         assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
-        assert_eq!(cx.debug_bounds("search-row-42"), Some(guide));
-        assert_eq!(cx.debug_bounds("search-row-43"), Some(calibrate));
+        assert_eq!(cx.debug_bounds("search-row-41"), Some(guide));
+        assert_eq!(cx.debug_bounds("search-row-42"), Some(calibrate));
         for bounds in [last, guide, calibrate] {
             cx.simulate_click(bounds.center(), Modifiers::default());
         }
@@ -1767,7 +1782,7 @@ mod view {
             point(track.center().x, track.top() + px(1. / scale)),
             Modifiers::default(),
         );
-        assert_eq!(cx.debug_bounds("search-row-1"), Some(first));
+        assert_eq!(cx.debug_bounds("search-row-0"), Some(first));
         assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
     }
 
@@ -1801,7 +1816,7 @@ mod view {
             data.lists[0].name = title.into();
             rows_for(&MenuRequest::All, &data, &|_| false)
         };
-        for (index, expected) in [(3, "guide"), (4, "calibrate")] {
+        for (index, expected) in [(2, "guide"), (3, "calibrate")] {
             for repaint in [false, true] {
                 let mut app = TestAppContext::single();
                 let (cx, events, _subscription) = open(&mut app, rows("첫 목록"));
@@ -1837,7 +1852,7 @@ mod view {
     }
 
     #[test]
-    fn detected_and_universal_views_keep_item_only_layout() {
+    fn detected_and_universal_views_show_context_and_only_item_rows() {
         let (mut data, _) = calibrated();
         data.lists.extend(search(&["c", "d"]).lists);
         for (request, expected) in [
@@ -1846,12 +1861,13 @@ mod view {
         ] {
             let rows = rows_for(&request, &data, &|_| false);
             let height = window_height(&rows, 14);
-            assert_eq!(height, 70);
+            assert_eq!(height, 218);
             let mut app = TestAppContext::single();
             let (cx, events, _subscription) = open(&mut app, rows);
             let scale = cx.update(|window, _| window.scale_factor());
             cx.simulate_resize(size(px(120. / scale), px(height as f32 / scale)));
             cx.run_until_parked();
+            assert!(cx.debug_bounds("search-context-count").is_some());
             for absent in ["search-menu-footer", "search-header-0", "search-row-2"] {
                 assert!(cx.debug_bounds(absent).is_none());
             }
@@ -1878,14 +1894,14 @@ mod view {
         cx.run_until_parked();
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         let footer = cx.debug_bounds("search-menu-footer").unwrap();
-        let last = cx.debug_bounds(row(2)).unwrap();
+        let last = cx.debug_bounds(row(1)).unwrap();
         let track = cx.debug_bounds("search-menu-scrollbar").unwrap();
         cx.simulate_click(
             point(track.center().x, track.bottom() - px(1. / scale)),
             Modifiers::default(),
         );
-        assert_eq!(cx.debug_bounds(row(2)), Some(last));
-        let needed = (20. + 26. * 2.) / scale;
+        assert_eq!(cx.debug_bounds(row(1)), Some(last));
+        let needed = (34. * 2.) / scale;
         let list_height = f32::from(list.size.height);
         assert!(
             (list_height - needed).abs() < 1. / scale,
@@ -1894,7 +1910,7 @@ mod view {
         let bottom = f32::from(list.origin.y + list.size.height);
         assert!((f32::from(last.origin.y + last.size.height) - bottom).abs() < 1. / scale);
         assert!((f32::from(footer.top() - list.bottom())).abs() < 1. / scale);
-        assert!((f32::from(footer.size.height) - (9. + 20. + 26. * 2.) / scale).abs() < 1. / scale);
+        assert!((f32::from(footer.size.height) - (9. + 34. * 2.) / scale).abs() < 1. / scale);
         assert!(footer.bottom() <= px(height as f32 / scale));
     }
 }

@@ -1,6 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Focusable as _, FontWeight, ModifiersChangedEvent, Render, SharedString,
-    Window, WindowControlArea, div, prelude::*,
+    Bounds, ClickEvent, Context, FontWeight, ModifiersChangedEvent, PathBuilder, Pixels, Point,
+    Render, Rgba, SharedString, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings};
@@ -27,7 +27,7 @@ impl SettingsSection {
 }
 
 impl SettingsWindow {
-    fn handle_key(&mut self, key: LocalKey<'_>, window: &Window, cx: &mut Context<Self>) {
+    fn handle_key(&mut self, key: LocalKey<'_>, window: &mut Window, cx: &mut Context<Self>) {
         if let LocalKey::Down { is_held, .. } = key {
             if self.consume_recorded_repeats && is_held {
                 cx.stop_propagation();
@@ -62,6 +62,16 @@ impl SettingsWindow {
                 }
             }
             cx.notify();
+            return;
+        }
+        if self.font_open
+            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
+        {
+            if self.any_composing(cx) {
+                return;
+            }
+            cx.stop_propagation();
+            self.close_font_dropdown(window, cx);
             return;
         }
         let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");
@@ -100,12 +110,19 @@ impl Render for SettingsWindow {
             SettingsSection::SearchStrings => self.search_section(scale, cx),
         };
         let border = theme::px(theme::BORDER_WIDTH, scale);
+        let session = &self.session.read(cx).session;
+        let subtitle = format!(
+            "v{} · {}",
+            env!("CARGO_PKG_VERSION"),
+            session.game().label()
+        );
+        let pack_version = format!("데이터팩 {}", session.pack().meta.patch);
         let mut nav = div()
             .id("settings-nav")
             .bg(theme::SETTINGS_CHROME)
             .border_r(border)
             .border_color(theme::SETTINGS_DIVIDER)
-            .w(theme.px(156., scale))
+            .w(theme.px(164., scale))
             .py(theme.px(12., scale))
             .flex()
             .flex_col()
@@ -114,11 +131,7 @@ impl Render for SettingsWindow {
             .overflow_y_scroll()
             .track_scroll(&self.nav_scroll)
             .gap(theme.px(2., scale));
-        for (index, ((label, sections), caption)) in SettingsSection::GROUPS
-            .into_iter()
-            .zip(["BASICS", "FEATURES"])
-            .enumerate()
-        {
+        for (index, (label, sections)) in SettingsSection::GROUPS.into_iter().enumerate() {
             if index > 0 {
                 nav = nav.child(
                     div()
@@ -134,22 +147,13 @@ impl Render for SettingsWindow {
                     .flex()
                     .items_center()
                     .flex_shrink_0()
-                    .gap(theme.px(7., scale))
                     .py(theme.px(4., scale))
                     .px(theme.px(20., scale))
-                    .text_size(theme.px(11., scale))
+                    .text_size(theme.px(10., scale))
                     .line_height(theme.px(16., scale))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme::SETTINGS_LABEL)
+                    .text_color(theme::DIM_TEXT)
                     .debug_selector(move || format!("settings-group-{label}"))
-                    .child(label)
-                    .child(
-                        div()
-                            .font_weight(FontWeight::NORMAL)
-                            .text_size(theme.px(10., scale))
-                            .text_color(theme::SETTINGS_PLACEHOLDER)
-                            .child(caption),
-                    ),
+                    .child(label),
             );
             for section in sections {
                 if section == SettingsSection::MapInfo && !self.poe1 {
@@ -159,30 +163,37 @@ impl Render for SettingsWindow {
                 let off = self.feature_is_off(section);
                 nav = nav.child(
                     div()
+                        .relative()
                         .flex()
                         .items_center()
                         .justify_between()
                         .flex_shrink_0()
-                        .h(theme.px(32., scale))
-                        .ml(theme.px(10., scale))
-                        .pl(theme.px(8., scale))
+                        .h(theme.px(30., scale))
+                        .mx(theme.px(8., scale))
+                        .pl(theme.px(10., scale))
                         .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
-                        .rounded_l(theme.px(4., scale))
+                        .rounded(theme.px(6., scale))
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
                         .when(selected, |row| {
                             row.bg(theme::SETTINGS_CHOICE)
-                                .border_r(border)
-                                .border_color(theme::SETTINGS_GOLD_RULE)
-                                .text_color(theme::SETTINGS_ACCENT_TEXT)
+                                .text_color(theme::SETTINGS_TITLE)
                                 .font_weight(FontWeight::BOLD)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top(theme.px(7., scale))
+                                        .bottom(theme.px(7., scale))
+                                        .w(theme.px(2., scale))
+                                        .rounded_r(theme.px(2., scale))
+                                        .bg(theme::ACCENT),
+                                )
                         })
                         .when(!selected, |row| {
                             row.hover(|style| {
-                                style
-                                    .bg(theme::SETTINGS_CONTROL_HOVER)
-                                    .text_color(theme::SETTINGS_TITLE)
+                                style.bg(theme::FILL).text_color(theme::SETTINGS_TITLE)
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label()))
@@ -204,33 +215,28 @@ impl Render for SettingsWindow {
                                 this.enter_search(cx);
                             }
                             if section == SettingsSection::General {
-                                this.scroll_to_current_font();
-                                let target = this.input.read(cx).focus_handle(cx);
-                                if !this.defer_input_focus(&target, window, cx) {
-                                    window.focus(&target, cx);
-                                }
-                            } else {
-                                this.pending_input_focus = None;
-                                window.focus(&this.focus_handle, cx);
+                                this.copy_diagnostics_task = None;
+                                this.copy_diagnostics_error = false;
                             }
+                            this.font_open = false;
+                            this.pending_input_focus = None;
+                            window.focus(&this.focus_handle, cx);
                             cx.notify();
                         }))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .child(
-                                    div()
-                                        .w(theme.px(11., scale))
-                                        .mr(theme.px(8., scale))
-                                        .text_size(theme.px(10., scale))
-                                        .text_color(if selected {
-                                            theme::SETTINGS_ACCENT_TEXT
-                                        } else {
-                                            theme::SETTINGS_PLACEHOLDER
-                                        })
-                                        .child(if selected { "◆" } else { "◇" }),
-                                )
+                                .child(section_icon(
+                                    section,
+                                    if selected {
+                                        theme::ACCENT
+                                    } else {
+                                        theme::MUTED_TEXT
+                                    },
+                                    theme,
+                                    scale,
+                                ))
                                 .child(section.label()),
                         )
                         .when(off, |row| {
@@ -245,6 +251,17 @@ impl Render for SettingsWindow {
                 );
             }
         }
+        nav = nav.child(div().flex_1()).child(
+            div()
+                .flex_shrink_0()
+                .mx(theme.px(10., scale))
+                .pt(theme.px(8., scale))
+                .border_t(border)
+                .border_color(theme::SETTINGS_DIVIDER)
+                .text_size(theme.px(10.5, scale))
+                .text_color(theme::SETTINGS_PLACEHOLDER)
+                .child(pack_version),
+        );
         let save_error = self.settings.read(cx).save_error().map(SharedString::from);
         let frame = theme::panel_frame(theme, scale)
             .size_full()
@@ -271,62 +288,49 @@ impl Render for SettingsWindow {
                 }),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .bg(theme::SETTINGS_CHROME)
-                    .border_b(border)
-                    .border_color(theme::SETTINGS_GOLD_RULE)
-                    .pr(theme.px(6., scale))
-                    .h(theme.px(38., scale))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .self_stretch()
-                            .flex_auto()
-                            .gap(theme.px(8., scale))
-                            .px(theme.px(14., scale))
-                            .text_size(theme.px(13., scale))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme::SETTINGS_TITLE)
-                            .window_control_area(WindowControlArea::Drag)
-                            .child(
-                                div()
-                                    .text_size(theme.px(11., scale))
-                                    .text_color(theme::SETTINGS_ACCENT)
-                                    .child("◆"),
-                            )
-                            .child("설정"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(theme.px(28., scale))
-                            .pb(theme.px(1., scale))
-                            .rounded(theme.px(5., scale))
-                            .text_color(theme::SETTINGS_LABEL)
-                            .cursor_pointer()
-                            .hover(|style| {
-                                style.bg(theme::SETTINGS_EMBER).text_color(gpui::white())
-                            })
-                            .child("✕")
-                            .debug_selector(|| "settings-close".into())
-                            .id("settings-close")
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                            .on_click(cx.listener(|this, click, _, cx| {
-                                if (matches!(click, ClickEvent::Keyboard(_))
-                                    || is_left_click(click))
-                                    && !this.any_composing(cx)
-                                {
-                                    this.request_close(cx);
-                                }
-                            })),
-                    ),
+                theme::ledger_header_sub(
+                    "01",
+                    "Exile-GPUI 설정",
+                    Some(subtitle.into()),
+                    theme,
+                    scale,
+                )
+                .relative()
+                .bg(theme::SETTINGS_CHROME)
+                .border_color(theme::SETTINGS_GOLD_RULE)
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .right(theme.px(38., scale))
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(theme.px(28., scale))
+                        .pb(theme.px(1., scale))
+                        .rounded(theme.px(5., scale))
+                        .text_color(theme::SETTINGS_LABEL)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::SETTINGS_EMBER).text_color(gpui::white()))
+                        .child("✕")
+                        .debug_selector(|| "settings-close".into())
+                        .id("settings-close")
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                        .on_click(cx.listener(|this, click, _, cx| {
+                            if (matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
+                                && !this.any_composing(cx)
+                            {
+                                this.request_close(cx);
+                            }
+                        })),
+                ),
             )
             .child(div().flex_shrink_0().h(border).bg(theme::SETTINGS_INK_EDGE))
             .when(self.close_armed, |frame| {
@@ -383,33 +387,6 @@ impl Render for SettingsWindow {
                                         theme::settings_secondary(theme, scale)
                                             .line_height(theme.px(16., scale))
                                             .child(selected_section.description()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(theme.px(5., scale))
-                                            .mt(theme.px(5., scale))
-                                            .h(theme.px(10., scale))
-                                            .child(
-                                                div()
-                                                    .w(theme.px(22., scale))
-                                                    .h(border)
-                                                    .bg(theme::SETTINGS_GOLD_RULE),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(theme.px(8., scale))
-                                                    .line_height(theme.px(10., scale))
-                                                    .text_color(theme::SETTINGS_ACCENT)
-                                                    .child("◆"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .h(border)
-                                                    .bg(theme::SETTINGS_GOLD_RULE),
-                                            ),
                                     ),
                             )
                             .child(content)
@@ -419,29 +396,7 @@ impl Render for SettingsWindow {
                                         .debug_selector(|| "settings-save-error".into())
                                         .child(error),
                                 )
-                            })
-                            .when(
-                                matches!(
-                                    selected_section,
-                                    SettingsSection::General
-                                        | SettingsSection::Client
-                                        | SettingsSection::Hotkeys
-                                        | SettingsSection::Advanced
-                                        | SettingsSection::ChatMacros
-                                ) || (selected_section == SettingsSection::MapInfo
-                                    && self.feature_is_off(selected_section)),
-                                |content| {
-                                    content.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .mt(theme.px(4., scale))
-                                            .text_center()
-                                            .text_size(theme.px(10., scale))
-                                            .text_color(theme::SETTINGS_CARD_BORDER)
-                                            .child("─── ◆ ───"),
-                                    )
-                                },
-                            );
+                            });
                         div()
                             .relative()
                             .flex()
@@ -456,11 +411,216 @@ impl Render for SettingsWindow {
                             ))
                     }),
             );
+        let frame = frame.when(
+            selected_section == SettingsSection::SearchStrings,
+            |frame| {
+                frame.when_some(self.search_footer(scale, cx), |frame, footer| {
+                    frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                        this.disarm_close(cx);
+                    })))
+                })
+            },
+        );
         frame.when(self.edits.show_band(), |frame| {
             let band = self.apply_band(scale, cx);
             frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 this.disarm_close(cx);
             })))
         })
+    }
+}
+
+fn section_icon(
+    section: SettingsSection,
+    color: Rgba,
+    theme: &Theme,
+    scale: f32,
+) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .size(theme.px(14., scale))
+        .mr(theme.px(8., scale))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds: Bounds<Pixels>, (), window, _| {
+                    paint_section_icon(section, bounds, color, window);
+                },
+            )
+            .size_full(),
+        )
+}
+
+fn paint_section_icon(
+    section: SettingsSection,
+    bounds: Bounds<Pixels>,
+    color: Rgba,
+    window: &mut Window,
+) {
+    let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+    if side <= 0. {
+        return;
+    }
+    let u = side / 16.;
+    let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - side) * 0.5;
+    let oy = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - side) * 0.5;
+    let p = |x: f32, y: f32| -> Point<Pixels> { point(px(ox + x * u), px(oy + y * u)) };
+    let line = |path: &mut PathBuilder, a: (f32, f32), b: (f32, f32)| {
+        path.move_to(p(a.0, a.1));
+        path.line_to(p(b.0, b.1));
+    };
+    let poly = |path: &mut PathBuilder, pts: &[(f32, f32)], closed: bool| {
+        if let Some((&(x0, y0), rest)) = pts.split_first() {
+            path.move_to(p(x0, y0));
+            for &(x, y) in rest {
+                path.line_to(p(x, y));
+            }
+            if closed {
+                path.close();
+            }
+        }
+    };
+    let circle = |path: &mut PathBuilder, cx: f32, cy: f32, r: f32| {
+        let rad = point(px(r * u), px(r * u));
+        path.move_to(p(cx - r, cy));
+        path.arc_to(rad, px(0.), false, true, p(cx + r, cy));
+        path.arc_to(rad, px(0.), false, true, p(cx - r, cy));
+        path.close();
+    };
+    let rounded_rect = |path: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32, r: f32| {
+        let rad = point(px(r * u), px(r * u));
+        path.move_to(p(x + r, y));
+        path.line_to(p(x + w - r, y));
+        path.arc_to(rad, px(0.), false, true, p(x + w, y + r));
+        path.line_to(p(x + w, y + h - r));
+        path.arc_to(rad, px(0.), false, true, p(x + w - r, y + h));
+        path.line_to(p(x + r, y + h));
+        path.arc_to(rad, px(0.), false, true, p(x, y + h - r));
+        path.line_to(p(x, y + r));
+        path.arc_to(rad, px(0.), false, true, p(x + r, y));
+        path.close();
+    };
+
+    let mut stroke = PathBuilder::stroke(px((1.35 * u).max(1.)));
+    match section {
+        SettingsSection::General => {
+            // 2단 설정 슬라이더
+            line(&mut stroke, (1.8, 4.6), (4.3, 4.6));
+            circle(&mut stroke, 6.2, 4.6, 1.9);
+            line(&mut stroke, (8.1, 4.6), (14.2, 4.6));
+            line(&mut stroke, (1.8, 11.4), (7.9, 11.4));
+            circle(&mut stroke, 9.8, 11.4, 1.9);
+            line(&mut stroke, (11.7, 11.4), (14.2, 11.4));
+        }
+        SettingsSection::Client => {
+            // 사슬 링크(게임 연결)
+            let rad = point(px(3.3 * u), px(3.3 * u));
+            stroke.move_to(p(6.8, 4.7));
+            stroke.line_to(p(5.2, 4.7));
+            stroke.arc_to(rad, px(0.), false, false, p(5.2, 11.3));
+            stroke.line_to(p(6.8, 11.3));
+            stroke.move_to(p(9.2, 4.7));
+            stroke.line_to(p(10.8, 4.7));
+            stroke.arc_to(rad, px(0.), false, true, p(10.8, 11.3));
+            stroke.line_to(p(9.2, 11.3));
+            line(&mut stroke, (5.5, 8.0), (10.5, 8.0));
+        }
+        SettingsSection::Hotkeys => {
+            // 키보드
+            rounded_rect(&mut stroke, 1.5, 3.2, 13.0, 9.6, 1.6);
+            line(&mut stroke, (3.8, 6.3), (5.4, 6.3));
+            line(&mut stroke, (7.2, 6.3), (8.8, 6.3));
+            line(&mut stroke, (10.6, 6.3), (12.2, 6.3));
+            line(&mut stroke, (4.6, 9.7), (11.4, 9.7));
+        }
+        SettingsSection::Advanced => {
+            // 정밀 육각 너트
+            poly(
+                &mut stroke,
+                &[
+                    (8.0, 1.9),
+                    (13.3, 4.95),
+                    (13.3, 11.05),
+                    (8.0, 14.1),
+                    (2.7, 11.05),
+                    (2.7, 4.95),
+                ],
+                true,
+            );
+            circle(&mut stroke, 8.0, 8.0, 2.3);
+        }
+        SettingsSection::Guide => {
+            // 펼친 가이드북
+            poly(
+                &mut stroke,
+                &[
+                    (1.9, 3.3),
+                    (6.5, 3.3),
+                    (8.0, 4.6),
+                    (8.0, 13.0),
+                    (6.5, 11.8),
+                    (1.9, 11.8),
+                ],
+                true,
+            );
+            poly(
+                &mut stroke,
+                &[
+                    (14.1, 3.3),
+                    (9.5, 3.3),
+                    (8.0, 4.6),
+                    (8.0, 13.0),
+                    (9.5, 11.8),
+                    (14.1, 11.8),
+                ],
+                true,
+            );
+        }
+        SettingsSection::MapInfo => {
+            // 3단 접이식 아틀라스 지도
+            poly(
+                &mut stroke,
+                &[
+                    (1.9, 4.3),
+                    (6.0, 2.5),
+                    (10.0, 4.3),
+                    (14.1, 2.5),
+                    (14.1, 11.7),
+                    (10.0, 13.5),
+                    (6.0, 11.7),
+                    (1.9, 13.5),
+                ],
+                true,
+            );
+            line(&mut stroke, (6.0, 2.5), (6.0, 11.7));
+            line(&mut stroke, (10.0, 4.3), (10.0, 13.5));
+        }
+        SettingsSection::ChatMacros => {
+            // 말풍선 + 대화 2줄
+            let rad = point(px(1.5 * u), px(1.5 * u));
+            stroke.move_to(p(3.4, 2.5));
+            stroke.line_to(p(12.6, 2.5));
+            stroke.arc_to(rad, px(0.), false, true, p(14.1, 4.0));
+            stroke.line_to(p(14.1, 9.4));
+            stroke.arc_to(rad, px(0.), false, true, p(12.6, 10.9));
+            stroke.line_to(p(7.0, 10.9));
+            stroke.line_to(p(3.9, 13.6));
+            stroke.line_to(p(3.9, 10.9));
+            stroke.line_to(p(3.4, 10.9));
+            stroke.arc_to(rad, px(0.), false, true, p(1.9, 9.4));
+            stroke.line_to(p(1.9, 4.0));
+            stroke.arc_to(rad, px(0.), false, true, p(3.4, 2.5));
+            stroke.close();
+            line(&mut stroke, (4.7, 5.7), (11.3, 5.7));
+            line(&mut stroke, (4.7, 8.1), (8.9, 8.1));
+        }
+        SettingsSection::SearchStrings => {
+            // 돋보기
+            circle(&mut stroke, 6.8, 6.8, 4.5);
+            line(&mut stroke, (10.1, 10.1), (13.9, 13.9));
+        }
+    }
+    if let Ok(path) = stroke.build() {
+        window.paint_path(path, color);
     }
 }

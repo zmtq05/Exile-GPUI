@@ -68,6 +68,7 @@ pub enum NoticeLevel {
 pub struct UiNotice {
     pub key: String,
     pub text: String,
+    pub detail: Option<String>,
     pub level: NoticeLevel,
     pub actions: Vec<NoticeAction>,
 }
@@ -77,9 +78,16 @@ impl UiNotice {
         Self {
             key: key.into(),
             text: text.into(),
+            detail: None,
             level,
             actions: Vec::new(),
         }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        self.detail = (!detail.trim().is_empty()).then_some(detail);
+        self
     }
 
     pub(crate) fn empty_acquisition_view() -> Self {
@@ -117,6 +125,7 @@ pub struct Session {
     area_generation: u64,
     lookahead: usize,
     omni_label: String,
+    guide_key_labels: (String, String),
     patch: PatchState,
     log_status: LogStatus,
     notices: Vec<UiNotice>,
@@ -218,6 +227,10 @@ impl Session {
             area_generation: 0,
             lookahead: settings.progress.lookahead_steps as usize,
             omni_label: settings.hotkeys.omni.label(),
+            guide_key_labels: (
+                settings.hotkeys.guide_prev.label(),
+                settings.hotkeys.guide_next.label(),
+            ),
             patch: PatchState::Unknown,
             log_status: LogStatus::Healthy,
             notices,
@@ -259,6 +272,10 @@ impl Session {
 
     pub(crate) fn occupied_slots(&self) -> usize {
         self.bank.entries.len()
+    }
+
+    pub fn guide_key_labels(&self) -> (String, String) {
+        self.guide_key_labels.clone()
     }
 
     pub fn slot_summaries(&self) -> Vec<SlotSummary> {
@@ -403,6 +420,16 @@ impl Session {
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
             self.advance_view();
+            if let Some(detail) = self.guide_location_detail() {
+                self.notices.push(
+                    UiNotice::new(
+                        "guide-slot-selected",
+                        format!("{slot}번 슬롯을 선택했습니다"),
+                        NoticeLevel::Info,
+                    )
+                    .with_detail(detail),
+                );
+            }
         }
         Ok(())
     }
@@ -513,7 +540,7 @@ impl Session {
         );
         let mut runtime =
             runtime.map_err(|text| UiNotice::new("pob-import", text, NoticeLevel::Error))?;
-        let summary = import_summary(
+        let mut summary = import_summary(
             runtime.build.as_ref().map(BuildPlan::availability_counts),
             &unresolved,
             tree_bad,
@@ -525,6 +552,9 @@ impl Session {
         if self.bank.active == token.slot {
             self.refresh_guide_page_warning();
             self.advance_view();
+            if let Some(detail) = self.guide_location_detail() {
+                summary = summary.with_detail(detail);
+            }
         }
         Ok(Some(summary))
     }

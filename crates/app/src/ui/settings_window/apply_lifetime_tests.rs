@@ -399,18 +399,27 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     cx.simulate_click(guide, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
+    let character_tab = cx
+        .debug_bounds("settings-guide-tab-character")
+        .unwrap()
+        .center();
+    cx.simulate_click(character_tab, Modifiers::default());
+    cx.run_until_parked();
+    let short_viewport = size(viewport.width, px(200.));
+    cx.simulate_resize(short_viewport);
+    cx.run_until_parked();
     let selector = "character-condition-league-start";
     let control = cx.debug_bounds(selector).unwrap();
-    assert!(control.top() >= viewport.height, "{control:?}");
+    assert!(control.top() >= short_viewport.height, "{control:?}");
     cx.simulate_event(ScrollEvent {
-        position: point(px(360.), px(220.)),
-        delta: ScrollDelta::Pixels(point(px(0.), px(220.) - control.center().y)),
+        position: point(px(360.), px(120.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(120.) - control.center().y)),
         ..Default::default()
     });
     cx.run_until_parked();
     let control = cx.debug_bounds(selector).unwrap();
     assert!(
-        control.top() >= close.bottom() && control.bottom() <= viewport.height,
+        control.top() >= close.bottom() && control.bottom() <= short_viewport.height,
         "{control:?}"
     );
     std::fs::remove_file(path).unwrap();

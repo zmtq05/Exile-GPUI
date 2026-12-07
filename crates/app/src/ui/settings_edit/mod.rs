@@ -119,7 +119,7 @@ const MACRO_HOTKEYS: [HotkeyField; 2] = [
     (CustomMacros, |keys| keys.custom_macros),
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
-    [(Panel, "디버그 패널"), (ForceRedraw, "강제 다시 그리기")];
+    [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];
 const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
 struct SettingHint(&'static str);
 

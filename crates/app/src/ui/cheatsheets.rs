@@ -1,18 +1,20 @@
 use exile_core::{
-    cheatsheets::{Highlight, SheetRow, SheetTab, filter_tab_rows, quick_filters, sheet},
+    cheatsheets::{
+        Highlight, SheetColumn, SheetRow, SheetTab, filter_tab_rows, quick_filters, sheet,
+    },
     game::Game,
     geometry::PhysicalRect,
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollHandle,
-    Subscription, Window, WindowId, div, point, prelude::*, px, rgb,
+    Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
-    map_info::{action_button, is_left_click},
+    map_info::is_left_click,
     scrollbar::vertical_scrollbar_in_gutter,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
@@ -67,70 +69,97 @@ impl CheatSheetView {
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
 
-fn chip_kind(selected: bool) -> ButtonKind {
-    if selected {
-        ButtonKind::Primary
-    } else {
-        ButtonKind::Normal
-    }
+fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
+    let color = match cell.highlight {
+        Highlight::High => theme::ACCENT,
+        Highlight::Muted => theme::DANGER_TEXT,
+        Highlight::Normal => theme::BODY_TEXT,
+    };
+    div()
+        .flex()
+        .items_start()
+        .flex_1()
+        .min_w_0()
+        .gap(theme.px(4., scale))
+        .text_color(color)
+        .when(cell.highlight == Highlight::High, |value| {
+            value.font_weight(FontWeight::SEMIBOLD).child(
+                div()
+                    .flex_shrink_0()
+                    .pt(theme.px(3., scale))
+                    .text_size(theme.px(8., scale))
+                    .line_height(theme.px(10., scale))
+                    .child("◆"),
+            )
+        })
+        .child(
+            div()
+                .min_w_0()
+                .text_size(theme.px(12., scale))
+                .child(cell.text),
+        )
 }
 
-fn sheet_row(row: &SheetRow, theme: &Theme, scale: f32) -> Div {
+fn sheet_row(row: &SheetRow, matrix: bool, theme: &Theme, scale: f32) -> Div {
     let name = row.name;
     div()
         .flex()
-        .flex_col()
-        .gap(theme.px(3., scale))
-        .border_t(theme::px(theme::BORDER_WIDTH, scale))
-        .border_color(rgb(0x3A3A3A))
-        .py(theme.px(5., scale))
+        .items_start()
+        .gap(theme.px(10., scale))
+        .min_h(theme.px(34., scale))
+        .py(theme.px(6., scale))
+        .border_b(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(theme::LINE)
         .child(
             div()
+                .w(theme.px(136., scale))
+                .flex_shrink_0()
                 .flex()
-                .flex_wrap()
-                .items_baseline()
-                .gap_x(theme.px(8., scale))
+                .flex_col()
                 .child(
                     div()
                         .debug_selector(move || format!("cheat-sheet-row-{name}"))
-                        .max_w_full()
                         .font_weight(FontWeight::BOLD)
+                        .text_color(theme::BONE)
                         .child(name),
                 )
-                .child(
-                    div()
-                        .max_w_full()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(row.subtitle),
-                ),
+                .when(!row.subtitle.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .text_size(theme.px(10., scale))
+                            .text_color(theme::DIM_TEXT)
+                            .child(row.subtitle),
+                    )
+                }),
         )
-        .children(row.cells.iter().map(|cell| {
-            let color = match cell.highlight {
-                Highlight::High => theme::ACCENT_TEXT,
-                Highlight::Normal => theme::TEXT,
-                Highlight::Muted => theme::MUTED_TEXT,
-            };
-            div()
-                .flex()
-                .items_start()
-                .gap(theme.px(8., scale))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(cell.header),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(color)
-                        .when(cell.highlight == Highlight::High, |text| {
-                            text.font_weight(FontWeight::BOLD)
-                        })
-                        .child(cell.text),
-                )
-        }))
+        .when(matrix, |r| {
+            r.children(row.cells.iter().map(|cell| cell_value(cell, theme, scale)))
+        })
+        .when(!matrix, |r| {
+            r.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(theme.px(4., scale))
+                    .children(row.cells.iter().map(|cell| {
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(theme.px(10., scale))
+                            .child(
+                                div()
+                                    .w(theme.px(90., scale))
+                                    .flex_shrink_0()
+                                    .text_size(theme.px(11., scale))
+                                    .text_color(theme::DIM_TEXT)
+                                    .child(cell.header),
+                            )
+                            .child(cell_value(cell, theme, scale))
+                    })),
+            )
+        })
 }
 
 impl Render for CheatSheetView {
@@ -139,140 +168,195 @@ impl Render for CheatSheetView {
         let theme = cx.global::<Theme>();
         let tab = self.active_tab();
         let sheet = sheet(tab);
+        let matrix_headers = sheet.matrix_headers();
+        let matrix = matrix_headers.is_some();
         let filters = std::iter::once((None, "전체", "cheatsheet-filter-all".to_owned())).chain(
             quick_filters(tab)
                 .iter()
                 .enumerate()
                 .map(|(idx, &label)| (Some(label), label, format!("cheatsheet-filter-{idx}"))),
         );
-        theme::panel(theme, scale)
+        let tabs = div()
+            .flex()
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .gap(theme.px(2., scale))
+            .ml(theme.px(4., scale))
+            .children(SheetTab::for_game(self.game).iter().copied().map(|choice| {
+                let label = choice.label();
+                theme::ledger_tab(label, choice == tab, theme, scale)
+                    .id(label)
+                    .debug_selector(move || format!("cheat-sheet-tab-{label}"))
+                    .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                        if is_left_click(event) {
+                            view.select_tab(choice, cx);
+                        }
+                    }))
+            }));
+        let header = theme::ledger_header_sub("06", "치트시트", None, theme, scale)
+            .child(tabs)
+            .child(div().flex_1())
+            .child(
+                theme::header_close(theme, scale)
+                    .id("cheat-sheet-close")
+                    .debug_selector(|| "cheat-sheet-close".into())
+                    .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                        if is_left_click(event) {
+                            cx.emit(CheatSheetEvent::Close);
+                        }
+                    })),
+            );
+        theme::panel_frame(theme, scale)
+            .gap_0()
             .size_full()
             .overflow_hidden()
+            .child(header)
             .child(
                 div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(theme.px(6., scale))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(FontWeight::BOLD)
-                            .child(sheet.title),
-                    )
-                    .child(
-                        theme::header_close(theme, scale)
-                            .id("cheat-sheet-close")
-                            .debug_selector(|| "cheat-sheet-close".into())
-                            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    cx.emit(CheatSheetEvent::Close);
-                                }
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .flex_shrink_0()
-                    .gap_x(theme.px(4., scale))
-                    .text_color(theme::MUTED_TEXT)
-                    .children(
-                        sheet
-                            .summary
-                            .split_whitespace()
-                            .map(|word| div().flex_shrink_0().whitespace_nowrap().child(word)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .flex_wrap()
-                    .gap(theme.px(4., scale))
-                    .children(SheetTab::for_game(self.game).iter().copied().map(|choice| {
-                        let label = choice.label();
-                        theme::settings_button(label, chip_kind(choice == tab), theme, scale)
-                            .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                            .border_color(if choice == tab {
-                                theme::ACCENT
-                            } else {
-                                theme::BUTTON_BORDER
-                            })
-                            .id(label)
-                            .debug_selector(move || format!("cheat-sheet-tab-{label}"))
-                            .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    view.select_tab(choice, cx);
-                                }
-                            }))
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .flex_wrap()
-                    .gap(theme.px(4., scale))
-                    .child(
-                        action_button("추천만", chip_kind(self.high_only), theme, scale)
-                            .rounded_full()
-                            .id("cheatsheet-filter-high")
-                            .debug_selector(|| "cheatsheet-filter-high".into())
-                            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    view.high_only = !view.high_only;
-                                    view.reset_scroll();
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .children(filters.map(|(filter, label, selector)| {
-                        action_button(
-                            label,
-                            chip_kind(self.selected_filter == filter),
-                            theme,
-                            scale,
-                        )
-                        .rounded_full()
-                        .id(selector.clone())
-                        .debug_selector(move || selector)
-                        .on_click(cx.listener(
-                            move |view, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) && view.selected_filter != filter {
-                                    view.selected_filter = filter;
-                                    view.reset_scroll();
-                                    cx.notify();
-                                }
-                            },
-                        ))
-                    })),
-            )
-            .child(
-                div()
-                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .px(theme.px(14., scale))
+                    .py(theme.px(10., scale))
+                    .gap(theme.px(8., scale))
                     .child(
                         div()
-                            .id(("cheat-sheet-scroll", tab as usize))
-                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_wrap()
+                            .flex_shrink_0()
+                            .gap_x(theme.px(4., scale))
+                            .text_size(theme.px(12., scale))
+                            .text_color(theme::MUTED_TEXT)
+                            .children(
+                                sheet.summary.split_whitespace().map(|word| {
+                                    div().flex_shrink_0().whitespace_nowrap().child(word)
+                                }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(theme.px(5., scale))
+                            .child(
+                                theme::filter_chip("추천만", self.high_only, theme, scale)
+                                    .id("cheatsheet-filter-high")
+                                    .debug_selector(|| "cheatsheet-filter-high".into())
+                                    .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                                        if is_left_click(event) {
+                                            view.high_only = !view.high_only;
+                                            view.reset_scroll();
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .children(filters.map(|(filter, label, selector)| {
+                                theme::filter_chip(
+                                    label,
+                                    self.selected_filter == filter,
+                                    theme,
+                                    scale,
+                                )
+                                .id(selector.clone())
+                                .debug_selector(move || selector)
+                                .on_click(cx.listener(
+                                    move |view, event: &ClickEvent, _, cx| {
+                                        if is_left_click(event) && view.selected_filter != filter {
+                                            view.selected_filter = filter;
+                                            view.reset_scroll();
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                            })),
+                    )
+                    .when_some(matrix_headers, |body, headers| {
+                        body.child(
+                            div()
+                                .debug_selector(|| "cheatsheet-matrix-header".into())
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(theme.px(10., scale))
+                                .pr(theme::px(4., scale))
+                                .pb(theme.px(5., scale))
+                                .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_color(theme::LINE_STRONG)
+                                .text_size(theme.px(10.5, scale))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::DIM_TEXT)
+                                .child(div().w(theme.px(136., scale)).flex_shrink_0().child(
+                                    if tab == SheetTab::Betrayal {
+                                        "구성원"
+                                    } else {
+                                        "항목"
+                                    },
+                                ))
+                                .children(headers.into_iter().map(|header| {
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .debug_selector(move || {
+                                            format!("cheatsheet-column-{header}")
+                                        })
+                                        .child(header)
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .pr(theme::px(4., scale))
-                            .children(
-                                filter_tab_rows(tab, self.high_only, self.selected_filter)
-                                    .into_iter()
-                                    .map(|row| sheet_row(row, theme, scale)),
+                            .child(
+                                div()
+                                    .id(("cheat-sheet-scroll", tab as usize))
+                                    .track_scroll(&self.scroll)
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .pr(theme::px(4., scale))
+                                    .children(
+                                        filter_tab_rows(tab, self.high_only, self.selected_filter)
+                                            .into_iter()
+                                            .map(|row| sheet_row(row, matrix, theme, scale)),
+                                    )
+                                    .child(div().h(theme.px(10., scale))),
                             )
-                            .child(div().h(theme.px(12., scale))),
+                            .child(vertical_scrollbar_in_gutter(
+                                &self.scroll,
+                                "cheatsheet",
+                                scale,
+                            )),
                     )
-                    .child(vertical_scrollbar_in_gutter(&self.scroll, "cheatsheet", scale)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(theme.px(14., scale))
+                            .pt(theme.px(6., scale))
+                            .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_color(theme::LINE)
+                            .text_size(theme.px(11., scale))
+                            .text_color(theme::DIM_TEXT)
+                            .debug_selector(|| "cheatsheet-legend".into())
+                            .child(div().text_color(theme::ACCENT).child("◆ 우선 배치"))
+                            .child(div().text_color(theme::DANGER).child("■ 기피"))
+                            .child(
+                                div()
+                                    .debug_selector(move || {
+                                        format!("cheatsheet-data-{}", sheet.data_version)
+                                    })
+                                    .child(format!("데이터 {}", sheet.data_version)),
+                            ),
+                    ),
             )
     }
 }

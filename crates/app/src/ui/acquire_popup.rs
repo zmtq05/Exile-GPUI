@@ -212,19 +212,16 @@ impl Render for AcquireView {
         let id = self.purchase.generation;
         let checked = self.labels.iter().filter(|row| row.checked).count();
         let total = self.labels.len();
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .flex_shrink_0();
+        let mut body = div().flex().flex_col().w_full().flex_shrink_0();
         for (i, label) in self.labels.iter().enumerate() {
-            if label.carry_start.is_some() && (i == 0 || self.labels[i - 1].carry_start.is_none()) {
+            if i > 0 {
+                let divider = theme::divider(scale);
                 body = body.child(
-                    div()
-                        .my(theme.px(3., scale))
-                        .h(theme::px(1., scale))
-                        .flex_shrink_0()
-                        .bg(theme::BUTTON_BORDER),
+                    if label.carry_start.is_some() && self.labels[i - 1].carry_start.is_none() {
+                        divider.my(theme.px(3., scale))
+                    } else {
+                        divider
+                    },
                 );
             }
             let input = Rc::clone(&self.input);
@@ -251,14 +248,18 @@ impl Render for AcquireView {
                     .flex()
                     .items_center()
                     .flex_shrink_0()
-                    .gap(theme.px(5., scale))
+                    .gap(theme.px(6., scale))
+                    .px(theme.px(4., scale))
                     .py(theme.px(2., scale))
+                    .rounded(theme.px(5., scale))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::FILL_STRONG))
                     .when(i < 9, |row| {
-                        row.child(
-                            div()
-                                .text_color(theme::MUTED_TEXT)
-                                .child(["1", "2", "3", "4", "5", "6", "7", "8", "9"][i]),
-                        )
+                        row.child(theme::keycap_sm(
+                            ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i],
+                            theme,
+                            scale,
+                        ))
                     })
                     .child(theme::checkbox(label.checked, theme, scale))
                     .child(name)
@@ -288,20 +289,17 @@ impl Render for AcquireView {
             .overflow_y_scroll()
             .child(body);
         let close = Rc::clone(&self.input);
-        let header = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(theme.px(4., scale))
+        let header = theme::ledger_header_sub("03", "획득 표시", None, theme, scale)
+            .h(theme.px(28., scale))
+            .px_0()
+            .gap(theme.px(6., scale))
             .child(
                 div()
                     .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_size(theme.px(12., scale))
+                    .text_size(theme.px(11., scale))
                     .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::ACCENT_TEXT)
-                    .child(format!("획득 표시 {checked}/{total}")),
+                    .text_color(theme::ACCENT)
+                    .child(format!("{checked}/{total}")),
             )
             .child(div().flex_1())
             .child(

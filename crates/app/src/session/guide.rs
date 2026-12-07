@@ -13,7 +13,7 @@ use exile_core::{
     game::Game,
     guide::{
         Guide, Icon, Piece, Span, SpanKind, VisibleStep, check, check::check_with_build, page,
-        parse_template, purchase_marker, render_spans, visible_steps,
+        parse_template, purchase_marker, render_spans, view::page_starts, visible_steps,
     },
     ids::{AreaId, StepId},
     input::{Action, ActionKey, ActionPhase},
@@ -45,6 +45,9 @@ pub struct DisplayedLine {
 pub struct DisplayedStep {
     pub act: u8,
     pub step_id: String,
+    pub page_index: usize,
+    pub page_count: usize,
+    pub guide_label: Option<String>,
     pub lines: Vec<DisplayedLine>,
     pub recommended_level: Option<u32>,
     pub area: Option<String>,
@@ -433,6 +436,27 @@ impl Session {
         let range = Self::display_range(&view, &runtime.progress.display.step);
         let steps = &view[range.clone()];
         let first = steps.first();
+        let act = first.map_or(runtime.progress.display.act, |visible| visible.act);
+        let starts: Vec<_> = page_starts(&view)
+            .into_iter()
+            .filter(|&start| view[start].act == act)
+            .collect();
+        let page_index = starts
+            .iter()
+            .position(|&start| start == range.start)
+            .unwrap_or(0);
+        let guide_label = self
+            .guide_slot_summaries()
+            .into_iter()
+            .find(|slot| slot.number == self.active_slot() && slot.occupied)
+            .and_then(|slot| {
+                let label = slot
+                    .label
+                    .strip_suffix(&format!(" · {}막", runtime.progress.display.act))
+                    .unwrap_or(&slot.label)
+                    .trim();
+                (!label.is_empty() && label != "—").then(|| label.to_owned())
+            });
         let hint = exile_core::guide::view::first_picture_hint(steps)
             .and_then(exile_core::guide::schema::hint_pack_path)
             .map(|path| self.pack.dir.join(path));
@@ -517,7 +541,10 @@ impl Session {
             }
         }
         let step = DisplayedStep {
-            act: first.map_or(runtime.progress.display.act, |visible| visible.act),
+            act,
+            page_index,
+            page_count: starts.len(),
+            guide_label,
             step_id: first
                 .map_or(&runtime.progress.display.step, |visible| &visible.step.id)
                 .0
@@ -610,6 +637,14 @@ impl Session {
         self.last_area_for_omni()
             .and_then(|area| self.pack.names.areas.get(area))
             .is_some_and(|area| area.is_town)
+    }
+
+    pub(super) fn guide_location_detail(&self) -> Option<String> {
+        let display = self.cached_display();
+        let step = &display.step;
+        step.area
+            .as_ref()
+            .map(|area| format!("{}막 · 현재 {area}", step.act))
     }
 
     pub(super) fn apply_change(&mut self, change: ProgressChange) {

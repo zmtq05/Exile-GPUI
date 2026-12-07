@@ -5,19 +5,23 @@ use super::{
 use crate::omni::{MenuRequest, calibration_targets};
 use exile_core::search_strings::SearchStrings;
 use gpui::{
-    ClickEvent, Context, EventEmitter, Pixels, ScrollHandle, SharedString, Window, div, point,
-    prelude::*, rgb, transparent_black,
+    ClickEvent, Context, EventEmitter, FontWeight, Pixels, ScrollHandle, SharedString, Window, div,
+    point, prelude::*,
 };
 
 pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
-    (300 * u32::from(font_size)).div_ceil(14).min(client_width)
+    (360 * u32::from(font_size)).div_ceil(14).min(client_width)
 }
 
-const ROW_HEIGHT: f32 = 26.;
+const MENU_CHROME_HEIGHT: f32 = 38.;
+const ROW_HEIGHT: f32 = 34.;
+const CONTEXT_HEIGHT: f32 = 40.;
+const CONTEXT_MARGIN_TOP: f32 = 12.;
+const CONTEXT_MARGIN_BOTTOM: f32 = 8.;
+const HINTS_HEIGHT: f32 = 34.;
 const HEADER_HEIGHT: f32 = 20.;
 const SEPARATOR_HEIGHT: f32 = 9.;
-const HEADER_TEXT_SIZE: f32 = 12.;
-const ERROR_TEXT: u32 = 0xF2C2B8;
+const HEADER_TEXT_SIZE: f32 = 11.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRow {
@@ -25,6 +29,7 @@ pub enum MenuRow {
     Item {
         list_id: String,
         entry_index: usize,
+        category: String,
         name: String,
     },
     Separator,
@@ -54,10 +59,26 @@ pub enum SearchMenuEvent {
     Calibrate,
     CalibrateTarget { id: String },
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchContext {
+    pub title: SharedString,
+    pub count: usize,
+    pub hotkey: Option<String>,
+    pub wheel_hint: bool,
+}
+
+pub fn result_count(rows: &[MenuRow]) -> usize {
+    rows.iter()
+        .filter(|row| matches!(row, MenuRow::Item { .. } | MenuRow::Target { .. }))
+        .count()
+}
+
 #[derive(Default)]
 pub struct SearchMenu {
     pub rows: Vec<MenuRow>,
     scroll: ScrollHandle,
+    context: SearchContext,
+    next_context: Option<SearchContext>,
     revision: u64,
 }
 impl EventEmitter<SearchMenuEvent> for SearchMenu {}
@@ -78,7 +99,29 @@ impl SearchMenu {
         changed
     }
 
+    pub fn set_context(&mut self, context: SearchContext, cx: &mut Context<Self>) {
+        self.context = context.clone();
+        self.next_context = Some(context);
+        cx.notify();
+    }
+
     pub fn set_rows(&mut self, rows: Vec<MenuRow>, cx: &mut Context<Self>) {
+        self.context = self.next_context.take().unwrap_or_else(|| SearchContext {
+            title: if rows.iter().any(|row| matches!(row, MenuRow::Target { .. })) {
+                "화면 보정 대상".into()
+            } else if tools_start(&rows).is_some() {
+                "전체 목록".into()
+            } else {
+                match rows.first() {
+                    Some(MenuRow::Item { category, .. } | MenuRow::Header(category)) => {
+                        category.clone().into()
+                    }
+                    _ => "전체 목록".into(),
+                }
+            },
+            count: result_count(&rows),
+            ..SearchContext::default()
+        });
         self.rows = rows;
         self.revision = self.revision.wrapping_add(1);
         self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
@@ -110,21 +153,18 @@ pub fn rows_for(
         } {
             continue;
         }
-        let items = list
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.enabled())
-            .map(|(entry_index, entry)| MenuRow::Item {
-                list_id: list.id.clone(),
-                entry_index,
-                name: entry.name.clone(),
-            })
-            .collect::<Vec<_>>();
-        if *request == MenuRequest::All && !items.is_empty() {
-            rows.push(MenuRow::Header(list.name.clone()));
-        }
-        rows.extend(items);
+        rows.extend(
+            list.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.enabled())
+                .map(|(entry_index, entry)| MenuRow::Item {
+                    list_id: list.id.clone(),
+                    entry_index,
+                    name: entry.name.clone(),
+                    category: list.name.clone(),
+                }),
+        );
     }
     if *request == MenuRequest::All {
         if !rows.is_empty() {
@@ -151,10 +191,16 @@ fn tools_start(rows: &[MenuRow]) -> Option<usize> {
 
 fn content_height(rows: &[MenuRow], font_size: u8) -> f32 {
     let scale = f32::from(font_size) / theme::FONT_SIZE;
-    // The stacked footer uses the same row heights at every popup width.
-    let tools_header = tools_start(rows).map_or(0., |_| HEADER_HEIGHT);
     let rows_height: f32 = rows.iter().map(MenuRow::base_height).sum();
-    (rows_height + tools_header + 2. * theme::PANEL_PADDING_Y) * scale + 2. * theme::BORDER_WIDTH
+    (MENU_CHROME_HEIGHT
+        + CONTEXT_HEIGHT
+        + CONTEXT_MARGIN_TOP
+        + CONTEXT_MARGIN_BOTTOM
+        + rows_height
+        + HINTS_HEIGHT
+        + 2. * theme::PANEL_PADDING_Y)
+        * scale
+        + 2. * theme::BORDER_WIDTH
 }
 
 pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
@@ -174,23 +220,37 @@ impl Render for SearchMenu {
                 }
             })
         };
-        let row_base = |index: usize| {
-            div()
+        let narrow = window.viewport_size().width <= gpui::px(160.);
+        let row_base = |index: usize, category: &str| {
+            let group = SharedString::from(format!("sr{index}"));
+            theme::rail_row(false, Some(group), theme, scale)
                 .id(("search-row", index))
-                .flex()
-                .items_center()
                 .flex_shrink_0()
                 .h(theme.px(ROW_HEIGHT, scale))
-                .px(theme.px(6., scale))
-                .border(theme::px(theme::BORDER_WIDTH, scale))
-                .border_color(transparent_black())
-                .text_color(theme::TEXT)
-                .hover(|style| {
-                    style
-                        .border_color(theme::ACCENT)
-                        .text_color(theme::ACCENT_TEXT)
-                })
+                .px(theme.px(10., scale))
+                .gap(theme.px(if narrow { 5. } else { 12. }, scale))
                 .debug_selector(move || format!("search-row-{index}"))
+                .when(!narrow, |row| {
+                    row.child(
+                        div()
+                            .w(theme.px(56., scale))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_size(theme.px(10.5, scale))
+                            .text_color(theme::DIM_TEXT)
+                            .debug_selector(move || format!("search-row-category-{index}"))
+                            .child(SharedString::from(category.replace(['\r', '\n'], " "))),
+                    )
+                })
+        };
+        let enter = |index| {
+            (!narrow).then(|| {
+                theme::keycap_sm("↵", theme, scale)
+                    .invisible()
+                    .group_hover(SharedString::from(format!("sr{index}")), |style| {
+                        style.visible()
+                    })
+            })
         };
         let label = |index, text: &str| {
             div()
@@ -208,8 +268,9 @@ impl Render for SearchMenu {
                 .h(theme.px(HEADER_HEIGHT, scale))
                 .px(theme.px(6., scale))
                 .text_size(theme.px(HEADER_TEXT_SIZE, scale))
-                .line_height(theme.px(16., scale))
-                .text_color(theme::MUTED_TEXT)
+                .line_height(theme.px(15., scale))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme::DIM_TEXT)
         };
         let render_row = |(index, row): (usize, &MenuRow)| match row {
             MenuRow::Header(name) => header()
@@ -225,36 +286,45 @@ impl Render for SearchMenu {
                     div()
                         .w_full()
                         .h(theme::px(theme::BORDER_WIDTH, scale))
-                        .bg(theme::BUTTON_BORDER),
+                        .bg(theme::LINE),
                 )
                 .into_any_element(),
-            MenuRow::GuideSelect => row_base(index)
+            MenuRow::GuideSelect => row_base(index, "도구")
                 .child(label(index, "가이드 선택"))
+                .children(enter(index))
                 .on_click(on_pick(SearchMenuEvent::GuideSelect))
                 .into_any_element(),
-            MenuRow::Calibrate => row_base(index)
+            MenuRow::Calibrate => row_base(index, "도구")
                 .child(label(index, "화면 보정"))
+                .children(enter(index))
                 .on_click(on_pick(SearchMenuEvent::Calibrate))
                 .into_any_element(),
             MenuRow::Item {
                 list_id,
                 entry_index,
                 name,
-            } => row_base(index)
+                category,
+            } => row_base(index, category)
                 .child(label(index, name))
+                .children(enter(index))
                 .on_click(on_pick(SearchMenuEvent::Pick {
                     list_id: list_id.clone(),
                     entry_index: *entry_index,
                 }))
                 .into_any_element(),
-            MenuRow::Target { id, name, needed } => row_base(index)
-                .justify_between()
+            MenuRow::Target { id, name, needed } => row_base(index, "보정")
                 .child(label(index, name))
+                .children((!*needed).then(|| enter(index)).flatten())
                 .when(*needed, |row| {
                     row.child(
                         div()
                             .flex_shrink_0()
-                            .text_color(rgb(ERROR_TEXT))
+                            .px(theme.px(5., scale))
+                            .rounded(theme.px(4., scale))
+                            .bg(theme::DANGER_BG)
+                            .text_size(theme.px(11., scale))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::DANGER)
                             .debug_selector(move || format!("search-row-needed-{index}"))
                             .child("필요"),
                     )
@@ -264,53 +334,135 @@ impl Render for SearchMenu {
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
-        theme::panel(theme, scale)
-            .size_full()
-            .gap_0()
+        let chrome = theme::ledger_header_sub("02", "빠른 검색", None, theme, scale)
+            .child(div().flex_1())
+            .child(self.context.hotkey.as_deref().map_or_else(
+                || theme::keycap_sm("Esc", theme, scale),
+                |hotkey| theme::key_combo(hotkey, true, theme, scale),
+            ));
+        let context_bar = div()
+            .debug_selector(|| "search-context".into())
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(theme.px(10., scale))
+            .mx(theme.px(12., scale))
+            .mt(theme.px(CONTEXT_MARGIN_TOP, scale))
+            .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
+            .h(theme.px(CONTEXT_HEIGHT, scale))
+            .px(theme.px(12., scale))
+            .rounded(theme.px(8., scale))
+            .bg(theme::INK)
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::ACCENT_BORDER)
             .child(
                 div()
-                    .relative()
+                    .text_size(theme.px(14., scale))
+                    .text_color(theme::ACCENT)
+                    .child("⌕"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme.px(14., scale))
+                    .text_color(theme::BONE)
+                    .child(self.context.title.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "search-context-count".into())
+                    .child(theme::ledger_tag(
+                        format!("{}건", self.context.count),
+                        theme::MUTED_TEXT,
+                        theme::FILL,
+                        theme::LINE_STRONG,
+                        theme,
+                        scale,
+                    )),
+            );
+        let hint = |key: &str, text: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(5., scale))
+                .child(theme::keycap_sm(key, theme, scale))
+                .child(div().min_w_0().truncate().child(text))
+        };
+        let hints = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(theme.px(HINTS_HEIGHT, scale))
+            .px(theme.px(if narrow { 6. } else { 14. }, scale))
+            .gap(theme.px(if narrow { 5. } else { 14. }, scale))
+            .border_t(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::LINE)
+            .text_size(theme.px(11., scale))
+            .text_color(theme::DIM_TEXT)
+            .when(
+                self.rows
+                    .iter()
+                    .any(|row| matches!(row, MenuRow::Item { .. })),
+                |bar| bar.child(hint("클릭", "붙여넣기")),
+            )
+            .when(self.context.wheel_hint, |bar| {
+                bar.child(hint("휠", "다음 문자열"))
+            })
+            .child(hint("Esc", "닫기"));
+        theme::panel_frame(theme, scale)
+            .size_full()
+            .gap_0()
+            .overflow_hidden()
+            .child(chrome)
+            .child(context_bar)
+            .child(
+                div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .px(theme.px(8., scale))
+                    .py(theme.px(theme::PANEL_PADDING_Y, scale))
                     .child(
                         div()
-                            // Scope row IDs to discard their pending mouse-down state after repaint.
-                            .id(("search-menu-rows", row_revision))
-                            .debug_selector(|| "search-menu-rows".into())
-                            .track_scroll(&self.scroll)
+                            .relative()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .children(rows.clone().take(footer_start).map(&render_row)),
+                            .child(
+                                div()
+                                    // Scope row IDs to discard their pending mouse-down state after repaint.
+                                    .id(("search-menu-rows", row_revision))
+                                    .debug_selector(|| "search-menu-rows".into())
+                                    .track_scroll(&self.scroll)
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .children(rows.clone().take(footer_start).map(&render_row)),
+                            )
+                            .child(vertical_scrollbar_in_gutter(
+                                &self.scroll,
+                                "search-menu",
+                                scale,
+                            )),
                     )
-                    .child(vertical_scrollbar_in_gutter(&self.scroll, "search-menu", scale)),
+                    .when(footer_start < self.rows.len(), |panel| {
+                        panel.child(
+                            div()
+                                .id(("search-menu-footer", row_revision))
+                                .debug_selector(|| "search-menu-footer".into())
+                                .flex()
+                                .flex_col()
+                                .flex_shrink_0()
+                                .children(rows.skip(footer_start).map(render_row)),
+                        )
+                    }),
             )
-            .when(footer_start < self.rows.len(), |panel| {
-                let command_start = self.rows.len() - 2;
-                panel.child(
-                    div()
-                        .id(("search-menu-footer", row_revision))
-                        .debug_selector(|| "search-menu-footer".into())
-                        .flex()
-                        .flex_col()
-                        .flex_shrink_0()
-                        .children(
-                            rows.clone()
-                                .skip(footer_start)
-                                .take(command_start - footer_start)
-                                .map(&render_row),
-                        )
-                        .child(
-                            header()
-                                .debug_selector(|| "search-menu-tools-heading".into())
-                                .child("도구"),
-                        )
-                        .children(rows.skip(command_start).map(render_row)),
-                )
-            })
+            .child(hints)
     }
 }

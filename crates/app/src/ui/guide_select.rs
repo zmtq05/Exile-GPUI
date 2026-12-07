@@ -1,6 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Entity, EventEmitter, ScrollHandle, Subscription, Window, div, point,
-    prelude::*, px,
+    ClickEvent, Context, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window, div,
+    point, prelude::*, px,
 };
 
 use super::{
@@ -12,11 +12,9 @@ use super::{
 
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
-    let row = (4. + theme::FONT_SIZE * 1.35) * ratio + 2. * theme::BORDER_WIDTH;
-    let height = 2. * theme::BORDER_WIDTH
-        + (2. * theme::PANEL_PADDING_Y + 12. + 2. * theme::BUTTON_HEIGHT) * ratio
-        + rows as f32 * row;
-    ((250. * ratio).ceil() as u32, height.ceil() as u32)
+    let row = (8. + theme::FONT_SIZE * 1.35) * ratio;
+    let height = 2. * theme::BORDER_WIDTH + (28. + 8. + 15. + 24.) * ratio + rows as f32 * row;
+    ((260. * ratio).ceil() as u32, height.ceil() as u32)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -82,48 +80,90 @@ impl Render for GuideSelect {
             .track_scroll(&self.scroll);
         for row in rows {
             let number = row.number;
+            let active = session.active_slot() == number;
             list = list.child(
-                theme::selectable(session.active_slot() == number, theme, scale)
+                theme::rail_row(active, None, theme, scale)
+                    .px(theme.px(8., scale))
+                    .py(theme.px(3., scale))
+                    .when(active, |row| row.font_weight(FontWeight::BOLD))
                     .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(8., scale))
                     .id(("guide-select", number as usize))
                     .debug_selector(move || format!("guide-slot-{number}"))
-                    .child(format!("{number} · {}", row.label))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(theme.px(11., scale))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if active {
+                                theme::ACCENT
+                            } else {
+                                theme::DIM_TEXT
+                            })
+                            .child(format!("{number:02}")),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(row.label))
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
         }
-        theme::panel(theme, scale)
+        let header = theme::ledger_header_sub("03", "가이드 선택", None, theme, scale)
+            .h(theme.px(28., scale))
+            .child(div().flex_1())
+            .child(
+                theme::header_close(theme, scale)
+                    .id("guide-close")
+                    .debug_selector(|| "guide-close".into())
+                    .on_click(send(GuideSelectEvent::Close)),
+            );
+        theme::panel_frame(theme, scale)
             .size_full()
+            .gap_0()
+            .overflow_hidden()
+            .child(header)
             .child(
                 div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .h(theme.px(theme::BUTTON_HEIGHT, scale))
-                    .child(div().text_color(theme::MUTED_TEXT).child("가이드 선택"))
-                    .child(
-                        theme::header_close(theme, scale)
-                            .id("guide-close")
-                            .debug_selector(|| "guide-close".into())
-                            .on_click(send(GuideSelectEvent::Close)),
-                    ),
-            )
-            .child(
-                div()
-                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(list)
-                    .child(vertical_scrollbar_in_gutter(&self.scroll, "guide-select", scale)),
+                    .px(theme.px(8., scale))
+                    .py(theme.px(4., scale))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(list)
+                            .child(vertical_scrollbar_in_gutter(
+                                &self.scroll,
+                                "guide-select",
+                                scale,
+                            )),
+                    ),
             )
             .child(
-                theme::button("가져오기", ButtonKind::Normal, theme, scale)
+                div()
                     .flex_shrink_0()
-                    .id("guide-import")
-                    .debug_selector(|| "guide-import".into())
-                    .on_click(send(GuideSelectEvent::Import)),
+                    .px(theme.px(8., scale))
+                    .pt(theme.px(6., scale))
+                    .pb(theme.px(8., scale))
+                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_color(theme::LINE)
+                    .child(
+                        theme::button("가져오기", ButtonKind::Normal, theme, scale)
+                            .h(theme.px(24., scale))
+                            .bg(theme::FILL_STRONG)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::BONE)
+                            .w_full()
+                            .id("guide-import")
+                            .debug_selector(|| "guide-import".into())
+                            .on_click(send(GuideSelectEvent::Import)),
+                    ),
             )
     }
 }

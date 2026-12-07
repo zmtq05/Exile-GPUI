@@ -36,6 +36,7 @@ const FONTS: [&str; 5] = ["Gulim", "Batang", "굴림체", "Gulim", "굴림"];
 
 struct Opened {
     view: Entity<SettingsWindow>,
+    session: Entity<exile_app::ui::SessionModel>,
     input: Entity<TextInput>,
     settings: Entity<UiSettings>,
     events: Rc<RefCell<Vec<SettingsEvent>>>,
@@ -85,7 +86,11 @@ fn open_configured_with_fonts(
     game: Game,
 ) -> Opened {
     let mut app = TestAppContext::single();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     app.update(|cx| {
+        cx.set_global(exile_app::ui::icon_set::IconSet::load(
+            &root.join("datapack-mini"),
+        ));
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
@@ -93,7 +98,6 @@ fn open_configured_with_fonts(
     });
     let settings = app.new(|_| settings);
     let model = settings.clone();
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut pack =
         exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     pack.meta.game = game;
@@ -108,8 +112,9 @@ fn open_configured_with_fonts(
         debug: Default::default(),
         force_redraw: false,
     });
+    let window_session = session.clone();
     let handle = app.add_window(move |window, cx| {
-        SettingsWindow::new(model, session, fonts, section, window, cx)
+        SettingsWindow::new(model, window_session, fonts, section, window, cx)
     });
     let view = handle.root(&mut app).unwrap();
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -131,12 +136,19 @@ fn open_configured_with_fonts(
     let input = view.read_with(cx, |view, _| view.input().clone());
     Opened {
         view,
+        session,
         input,
         settings,
         events,
         outcomes,
         cx,
     }
+}
+
+fn open_font_dropdown(opened: &mut Opened) {
+    assert!(!opened.shows("settings-font-input"));
+    opened.click("settings-font-select");
+    assert!(opened.shows("settings-font-input"));
 }
 
 fn open(initial: Ui) -> (Opened, TempDir) {
@@ -205,11 +217,12 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 }
 
 #[test]
-fn choosing_general_focuses_font_without_clicking_input() {
+fn opening_font_dropdown_focuses_font_without_clicking_input() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_on_guide(ui("Gulim", 14), dir.path().join("settings.toml"), None);
     assert!(!opened.shows("settings-font-apply"));
     opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Batang");
     assert_eq!(opened.input_text(), "Batang");
@@ -218,6 +231,7 @@ fn choosing_general_focuses_font_without_clicking_input() {
 #[test]
 fn installed_name_applies_with_enter_and_with_apply() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("batang");
     opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [ui("Batang", 14)]);
@@ -230,6 +244,7 @@ fn installed_name_applies_with_enter_and_with_apply() {
 #[test]
 fn enter_during_composition_does_not_apply_a_partial_font() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("굴림");
     assert!(opened.shows("settings-font-row:굴림"));
     assert!(opened.shows("settings-font-row:굴림체"));
@@ -269,6 +284,7 @@ fn click_started_before_composition_redraw_does_not_apply_the_committed_font() {
 
 fn assert_composing_font_click_is_ignored(before_redraw: bool) {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("굴림");
     let position = opened
         .cx
@@ -312,6 +328,7 @@ fn assert_composing_font_click_is_ignored(before_redraw: bool) {
 #[test]
 fn missing_font_shows_an_error_without_changing_anything() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("No Such Font");
     opened.cx.simulate_keystrokes("enter");
     assert!(opened.changes().is_empty());
@@ -338,20 +355,22 @@ fn font_rows_are_sorted_and_unique() {
 }
 
 #[test]
-fn picking_a_font_applies_it_without_collapsing_the_list() {
+fn picking_a_font_applies_it_and_closes_the_dropdown() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     assert!(opened.shows("settings-font-row:Batang"));
     assert!(opened.shows("settings-font-row:Gulim"));
     opened.click("settings-font-row:굴림");
     assert_eq!(opened.input_text(), "굴림");
     assert_eq!(opened.changes(), [ui("굴림", 14)]);
-    assert!(opened.shows("settings-font-row:Batang"));
-    assert!(opened.shows("settings-font-row:Gulim"));
+    assert!(!opened.shows("settings-font-list"));
+    assert!(!opened.shows("settings-font-input"));
 }
 
 #[test]
 fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("aTa");
     assert!(opened.shows("settings-font-row:Batang"));
     assert!(!opened.shows("settings-font-row:Gulim"));
@@ -369,7 +388,7 @@ fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() 
 }
 
 #[test]
-fn entering_general_scrolls_the_current_font_into_view() {
+fn opening_font_dropdown_scrolls_the_current_font_into_view() {
     let dir = tempfile::tempdir().unwrap();
     let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
     let settings = UiSettings::new(
@@ -385,9 +404,10 @@ fn entering_general_scrolls_the_current_font_into_view() {
         open_configured_with_fonts(settings, SettingsSection::Guide, fonts, Game::Poe1);
     opened
         .cx
-        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(240.)));
+        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(400.)));
     opened.cx.run_until_parked();
     opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
     let list = opened.cx.debug_bounds("settings-font-list").unwrap();
     let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
     let last = opened
@@ -404,6 +424,7 @@ fn entering_general_scrolls_the_current_font_into_view() {
     assert!(!opened.shows("settings-font-row:Fixture Font 63"));
     opened.click("settings-section-가이드");
     opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
     assert!(opened.shows("settings-font-row:Fixture Font 63"));
 }
 
@@ -451,6 +472,80 @@ fn font_size_steps_by_one_and_stops_at_8_and_48() {
     opened.click("settings-size-minus");
     opened.click("settings-size-plus");
     assert_eq!(opened.changes(), [ui("Gulim", 8), ui("Gulim", 9)]);
+}
+
+#[test]
+fn font_size_presets_select_and_out_of_range_shows_a_custom_cell() {
+    for (custom, selector, preset, before) in [
+        (11, "settings-size-11", "settings-size-12", true),
+        (17, "settings-size-17", "settings-size-16", false),
+    ] {
+        let (mut opened, _dir) = open(ui("Gulim", custom));
+        let cell = opened.cx.debug_bounds(selector).unwrap();
+        let adjacent = opened.cx.debug_bounds(preset).unwrap();
+        assert_eq!(cell.left() < adjacent.left(), before);
+        opened.click("settings-size-13");
+        assert_eq!(opened.changes(), [ui("Gulim", 13)]);
+        assert!(!opened.shows(selector));
+    }
+}
+
+#[test]
+fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_with(
+        ui("Gulim", 14),
+        dir.path().join("settings.toml"),
+        Some(Hotkey::parse("Esc").unwrap()),
+    );
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    assert!(opened.cx.update(|window, _| window.is_window_active()));
+    open_font_dropdown(&mut opened);
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-font-input"));
+    assert!(!opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    // The fixture binds Esc even though it conflicts with a reserved game key.
+    opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-close-warning"));
+    opened.cx.simulate_keystrokes("escape");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_with(
+        ui("Gulim", 14),
+        dir.path().join("settings.toml"),
+        Some(Hotkey::parse("Esc").unwrap()),
+    );
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    open_font_dropdown(&mut opened);
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "굴", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-font-input"));
+    assert!(
+        opened
+            .cx
+            .update(|window, cx| { opened.input.read(cx).focus_handle(cx).is_focused(window) })
+    );
+    assert!(opened.events.borrow().is_empty());
+
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.unmark_text(window, cx);
+    });
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-font-input"));
+    assert!(opened.events.borrow().is_empty());
 }
 
 #[test]
@@ -729,6 +824,7 @@ fn save_runs_one_at_a_time_keeps_the_last_value_and_ignores_stale_results() {
 #[test]
 fn applying_the_current_value_again_emits_nothing() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("gulim");
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-font-apply");
@@ -739,6 +835,7 @@ fn applying_the_current_value_again_emits_nothing() {
 #[test]
 fn a_family_the_system_knows_under_another_language_name_is_installed() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
     opened.type_name("Malgun Gothic");
     opened.cx.simulate_keystrokes("enter");
     opened.type_name("맑은 고딕");
@@ -819,6 +916,7 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
     };
     assert!(!open(Game::Poe1).shows("settings-vendor-alert-town"));
     let mut opened = open(Game::Poe2);
+    assert!(!opened.shows("settings-guide-tab-gems"));
     opened.click("settings-vendor-alert-level-plus");
     assert!(opened.shows("settings-vendor-alert-level:99"));
     opened.click("settings-vendor-alert-level-up");
@@ -876,6 +974,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
     opened.cx.run_until_parked();
+    opened.click("settings-guide-tab-character");
     let bandit = "character-condition-알리라";
     let nav = opened
         .cx
@@ -887,7 +986,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(gpui::rgb(0x241C13));
+            let selected = gpui::Background::from(gpui::rgb(0x1E2126));
             window
                 .painted_quads()
                 .iter()
@@ -911,7 +1010,100 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     opened.cx.simulate_click(nav, modifiers);
     assert!(opened.shows("settings-game_exe_names"));
     opened.click("settings-section-가이드");
+    assert!(!opened.shows(bandit));
+    opened.click("settings-guide-tab-character");
     assert!(!has_bandit_draft(&mut opened));
+}
+
+#[test]
+fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
+    use exile_app::slots::{ImportTarget, ImportedPob};
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.cx.simulate_scale_factor_change(1.);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    opened.session.update(opened.cx, |model, cx| {
+        let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+        let imported = ImportedPob {
+            raw: raw.into(),
+            pob: exile_core::pob::parse(raw, &pack).unwrap(),
+        };
+        let token = model.session.begin_import(ImportTarget::Current).unwrap();
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
+        model
+            .session
+            .set_acquired(
+                &"Metadata/Items/Gems/SupportGemAddedLightningDamage".into(),
+                true,
+            )
+            .unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+
+    assert!(opened.shows("settings-guide-fade"));
+    opened.click("settings-guide-tab-character");
+    let buttons = [
+        "character-import-new",
+        "character-import-current",
+        "character-copy-pob",
+        "character-reset-progress",
+    ]
+    .map(|button| opened.cx.debug_bounds(button).unwrap());
+    assert!(
+        buttons
+            .windows(2)
+            .all(|pair| { pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left() })
+    );
+    assert!(buttons[3].right() <= gpui::px(780.));
+    assert!(!opened.shows("character-controls-scrollbar"));
+
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
+    opened.cx.run_until_parked();
+    opened.click("character-condition-알리라");
+    assert!(opened.shows("character-conditions-cancel"));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    let delete = opened
+        .cx
+        .debug_bounds("character-delete-1")
+        .unwrap()
+        .center();
+    opened
+        .cx
+        .simulate_mouse_down(delete, MouseButton::Left, Modifiers::default());
+    assert!(opened.shows("character-delete-hold-1"));
+    opened.click("settings-guide-tab-gems");
+    let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
+    let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
+    assert!(opened.shows(acquired));
+    assert!(opened.shows("settings-content-scrollbar"));
+    assert!(!opened.shows("character-gems-list-scrollbar"));
+    opened.click("character-gem-filter-true");
+    assert!(!opened.shows(acquired));
+    assert!(opened.shows(missing));
+
+    opened.click("settings-guide-tab-general");
+    assert!(opened.shows("settings-guide-fade"));
+    opened.click("settings-guide-tab-character");
+    assert!(opened.shows("character-conditions-cancel"));
+    assert!(!opened.shows("character-delete-hold-1"));
+    assert!(opened.shows("character-delete-1"));
+    opened.click("settings-guide-tab-gems");
+    assert!(!opened.shows(acquired));
+    assert!(opened.shows(missing));
 }
 
 #[test]
@@ -1467,7 +1659,8 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
         assert!(!opened.shows("settings-apply-band"));
 
         if game == Game::Poe2 {
-            assert!(opened.shows("settings-font-input"));
+            assert!(opened.shows("settings-font-select"));
+            assert!(!opened.shows("settings-font-input"));
             opened.click("settings-section-고급");
             opened.click("settings-panel");
             opened.click("settings-apply");
@@ -1616,6 +1809,7 @@ fn filter_map_mods(opened: &mut Opened, query: &str) {
 #[test]
 fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_click() {
     let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    open_font_dropdown(&mut opened);
     let font_row = "settings-font-row:굴림";
     let position = opened.cx.debug_bounds(font_row).unwrap().center();
     let modifiers = Modifiers::default();
@@ -1711,6 +1905,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
     check_mark(&mut opened);
     search.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
     opened.click(font_row);
     assert!(matches!(opened.changes().as_slice(), [ui] if ui.font_family == "굴림"));
 }

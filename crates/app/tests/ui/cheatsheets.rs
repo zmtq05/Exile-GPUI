@@ -72,6 +72,8 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
 fn scrollbar_track_clicks_scroll_and_switching_tabs_resets_to_top() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
+    cx.simulate_resize(size(px(760.), px(320.)));
+    cx.run_until_parked();
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
@@ -110,6 +112,8 @@ fn scrollbar_track_clicks_scroll_and_switching_tabs_resets_to_top() {
 fn toggling_filters_resets_scroll_to_top() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    cx.simulate_resize(size(px(760.), px(320.)));
+    cx.run_until_parked();
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
@@ -226,4 +230,25 @@ fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
         cx.run_until_parked();
         assert_eq!(cx.read(|cx| view.read(cx).active_tab()), tab);
     }
+}
+
+#[test]
+fn betrayal_columns_align_and_legend_stays_below_the_table() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let header = cx.debug_bounds("cheatsheet-matrix-header").unwrap();
+    let legend = cx.debug_bounds("cheatsheet-legend").unwrap();
+    let mut left = header.left();
+    for selector in [
+        "cheatsheet-column-수송",
+        "cheatsheet-column-방어",
+        "cheatsheet-column-연구",
+        "cheatsheet-column-개입",
+    ] {
+        let bounds = cx.debug_bounds(selector).unwrap();
+        assert!(bounds.left() > left);
+        left = bounds.left();
+    }
+    assert!(legend.top() > header.bottom());
+    assert!(cx.debug_bounds("cheatsheet-data-3.30").is_some());
 }

@@ -169,16 +169,22 @@ impl OpenItemMenu {
             let rect = cursor_menu_rect(current.rect, cursor, width, height);
             open_hidden_overlay(cx, rect, current.scale, |window, cx| {
                 let window = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(
-                    &cx.entity(),
-                    move |_, _, &ItemMenuEvent::Picked(index), _| {
-                        let _ = tx.try_send(MenuInput::ItemPicked {
+                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, event, _| {
+                    let input = match *event {
+                        ItemMenuEvent::Picked(index) => MenuInput::ItemPicked {
                             window,
                             index,
                             generation,
-                        });
-                    },
-                ));
+                        },
+                        ItemMenuEvent::Close => MenuInput::Hook {
+                            event: HookEvent::DismissItemMenu {
+                                id: window.as_u64(),
+                            },
+                            generation,
+                        },
+                    };
+                    let _ = tx.try_send(input);
+                }));
                 ItemMenuWindow::new(labels)
             })
         })?;

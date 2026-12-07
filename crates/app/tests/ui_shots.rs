@@ -135,8 +135,26 @@ fn capture_ui() -> Result<()> {
                         })
                         .await;
                 }
+                for (name, tab) in [
+                    ("settings-guide-character", exile_app::ui::settings_window::GuideTab::Character),
+                    ("settings-guide-gems", exile_app::ui::settings_window::GuideTab::Gems),
+                ] {
+                    gallery
+                        .shot(cx, name, settings_size, |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::Guide,
+                                window,
+                                cx,
+                            )
+                            .with_guide_tab(tab, cx)
+                        })
+                        .await;
+                }
                 gallery
-                    .shot(cx, "guide-panel", (640, 110), |_, cx| {
+                    .shot(cx, "guide-panel", (440, 232), |_, cx| {
                         GuidePanel::new(model.clone(), cx)
                     })
                     .await;
@@ -149,12 +167,12 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
                 gallery
-                    .shot(cx, "map-info", (400, 280), |_, _| {
+                    .shot(cx, "map-info", (448, 430), |_, _| {
                         MapInfoView::new(fixtures::map_report(), true)
                     })
                     .await;
                 gallery
-                    .shot(cx, "map-tracker", (380, 460), |_, _| {
+                    .shot(cx, "map-tracker", (432, 430), |_, _| {
                         MapTrackerView::new(fixtures::map_tracker())
                     })
                     .await;
@@ -162,7 +180,7 @@ fn capture_ui() -> Result<()> {
                     .shot(
                         cx,
                         "item-menu",
-                        (ItemMenuWindow::width(FONT_SIZE, 640), 128),
+                        (ItemMenuWindow::width(FONT_SIZE, 640), 158),
                         |_, _| {
                             ItemMenuWindow::new(vec![
                                 "아이템 위키".into(),
@@ -180,13 +198,22 @@ fn capture_ui() -> Result<()> {
                 gallery
                     .shot(cx, "search-menu", size, |_, cx| {
                         let mut menu = SearchMenu::default();
+                        menu.set_context(
+                            search_menu::SearchContext {
+                                title: "전체 목록".into(),
+                                count: search_menu::result_count(&rows),
+                                hotkey: Some("Ctrl+D".into()),
+                                wheel_hint: true,
+                            },
+                            cx,
+                        );
                         menu.set_rows(rows, cx);
                         menu
                     })
                     .await;
                 gallery
                     .shot(cx, "cheatsheets", (760, 540), |_, _| {
-                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::HeistExpedition)
+                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
                     })
                     .await;
                 if gallery.select("acquire-popup") {
@@ -219,14 +246,26 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
                 gallery
-                    .shot(cx, "toast", (310, 48), |_, _| {
+                    .shot(cx, "toast", (432, 72), |_, _| {
                         let notice = UiNotice::new(
                             "sample",
                             "견본 가이드를 불러왔습니다",
                             NoticeLevel::Info,
+                        )
+                        .with_detail("1막 · 현재 해안지대");
+                        let id = NoticeQueue::default().push(notice.clone(), None);
+                        NoticeView::new(id, &notice, None, (432, 72), Rc::default())
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "toast-plain", (432, 56), |_, _| {
+                        let notice = UiNotice::new(
+                            "sample-plain",
+                            "지도 요약을 복사했습니다",
+                            NoticeLevel::Info,
                         );
                         let id = NoticeQueue::default().push(notice.clone(), None);
-                        NoticeView::new(id, &notice, None, (310, 48), Rc::default())
+                        NoticeView::new(id, &notice, None, (432, 56), Rc::default())
                     })
                     .await;
                 for name in std::mem::take(&mut gallery.only) {
@@ -371,17 +410,16 @@ impl Gallery {
 }
 
 fn search_rows() -> Vec<MenuRow> {
-    let mut rows = vec![MenuRow::Header("상인".into())];
-    rows.extend(
-        ["이동 속도", "생명력"]
-            .into_iter()
-            .enumerate()
-            .map(|(entry_index, name)| MenuRow::Item {
-                list_id: "vendor".into(),
-                entry_index,
-                name: name.into(),
-            }),
-    );
+    let mut rows: Vec<MenuRow> = ["이동 속도", "생명력"]
+        .into_iter()
+        .enumerate()
+        .map(|(entry_index, name)| MenuRow::Item {
+            list_id: "vendor".into(),
+            entry_index,
+            name: name.into(),
+            category: "상인".into(),
+        })
+        .collect();
     rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
     rows
 }

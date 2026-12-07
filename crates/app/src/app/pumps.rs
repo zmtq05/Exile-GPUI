@@ -43,6 +43,7 @@ pub(super) fn stale_notices(
             UiNotice {
                 key: format!("stale-copy-{act}"),
                 text: format!("{act}막 기본 가이드 변경됨"),
+                detail: None,
                 level: NoticeLevel::Info,
                 actions: vec![
                     NoticeAction::ResetCopy { act },

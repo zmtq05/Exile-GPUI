@@ -56,6 +56,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(theme::settings_group(
+                'A',
                 "공통 단축키",
                 theme::settings_card_rows(
                     self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
@@ -66,6 +67,7 @@ impl SettingsWindow {
                 scale,
             ))
             .child(theme::settings_group(
+                'B',
                 "게임 키",
                 theme::settings_card_rows(
                     [self.key_row(GamePassiveTree, Some(keys.game_passive_tree), scale, cx)],
@@ -98,6 +100,7 @@ impl SettingsWindow {
                 },
             )
             .child(theme::settings_group(
+                'A',
                 "매크로 단축키",
                 theme::settings_card_rows(
                     self.hotkey_rows(&MACRO_HOTKEYS, scale, cx),
@@ -108,6 +111,7 @@ impl SettingsWindow {
                 scale,
             ))
             .child(theme::settings_group(
+                'B',
                 "명령 편집",
                 theme::settings_card_rows(
                     [
@@ -429,17 +433,21 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let ready = !self.edits.is_saving();
         [
-            ("▲", "up", i > 0, Some(i.saturating_sub(1))),
-            ("▼", "down", i + 1 < len, Some(i + 1)),
-            ("삭제", "remove", true, None),
+            (Some(true), "up", i > 0, Some(i.saturating_sub(1))),
+            (Some(false), "down", i + 1 < len, Some(i + 1)),
+            (None, "remove", true, None),
         ]
-        .map(|(label, suffix, available, target)| {
-            edit_button(
-                label,
+        .map(|(chevron, suffix, available, target)| {
+            let enabled = ready && available;
+            let base = if let Some(up) = chevron {
+                theme::settings_chevron_control(up, button_kind(enabled, false), theme, scale)
+            } else {
+                theme::settings_control("삭제", button_kind(enabled, false), theme, scale)
+            };
+            bind_edit_button(
+                base,
                 format!("{prefix}-{suffix}"),
-                ready && available,
-                theme,
-                scale,
+                enabled,
                 cx,
                 move |this, cx| {
                     if let Some(target) = target {
@@ -460,7 +468,7 @@ impl SettingsWindow {
             )
             .h(theme.px(26., scale))
             .min_w(theme.px(26., scale))
-            .px(theme.px(7., scale))
+            .when(chevron.is_none(), |btn| btn.px(theme.px(7., scale)))
         })
     }
 
@@ -502,11 +510,25 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
+        let theme = cx.global::<Theme>();
         let debug = &self.edits.pending.pending().debug;
         DEBUG_FLAGS
             .into_iter()
             .zip([debug.panel, debug.force_redraw])
-            .map(move |((key, label), checked)| self.toggle_row(key, label, checked, scale, cx))
+            .map(move |((key, label), checked)| {
+                let row = self.toggle_row(key, label, checked, scale, cx);
+                if key == ForceRedraw {
+                    row.child(
+                        div()
+                            .text_size(theme.px(11., scale))
+                            .line_height(theme.px(15., scale))
+                            .text_color(theme::DIM_TEXT)
+                            .child("입력·로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)"),
+                    )
+                } else {
+                    row
+                }
+            })
     }
 
     pub(in crate::ui::settings_window) fn map_info_controls(
@@ -525,6 +547,7 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(
                 theme::settings_group(
+                    'A',
                     "기능",
                     theme::settings_card_rows(
                         [self.toggle_row(
@@ -764,6 +787,7 @@ impl SettingsWindow {
                     }));
                 controls.child(
                     theme::settings_group(
+                        'B',
                         "모드 위험도",
                         theme::settings_card(theme, scale)
                             .flex_1()
@@ -862,6 +886,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(theme::settings_group(
+                'A',
                 "경로",
                 theme::settings_card_rows(
                     CLIENT_PATHS.iter().map(|&(key, label, placeholder)| {
@@ -874,6 +899,7 @@ impl SettingsWindow {
                 scale,
             ))
             .child(theme::settings_group(
+                'B',
                 GAME_EXE_NAMES_LABEL,
                 theme::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
                 theme,
@@ -1300,8 +1326,23 @@ fn edit_button(
     cx: &Context<SettingsWindow>,
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
-    theme::settings_control(label, button_kind(enabled, false), theme, scale)
-        .id(SharedString::from(id.clone()))
+    bind_edit_button(
+        theme::settings_control(label, button_kind(enabled, false), theme, scale),
+        id,
+        enabled,
+        cx,
+        click,
+    )
+}
+
+fn bind_edit_button(
+    base: Div,
+    id: String,
+    enabled: bool,
+    cx: &Context<SettingsWindow>,
+    click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
+) -> gpui::Stateful<Div> {
+    base.id(SharedString::from(id.clone()))
         .debug_selector(move || id)
         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
             if this.edits.is_saving() || this.any_composing(cx) {
@@ -1327,6 +1368,7 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
+        ForceRedraw => "입력·로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용).",
         FastTravelDestinations => {
             "짧게 누르면 /hideout, 길게 누르면 이 순서의 메뉴. PoE2는 guild만 사용"
         }

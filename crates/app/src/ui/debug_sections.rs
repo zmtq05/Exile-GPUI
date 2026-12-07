@@ -167,7 +167,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     let log = plain(
         "로그",
         format!(
-            "{} · {} · 강제 다시 그리기 {}",
+            "{} · {} · 이벤트별 화면 갱신 {}",
             inputs.log_status,
             if inputs.log_paused {
                 "멈춤"

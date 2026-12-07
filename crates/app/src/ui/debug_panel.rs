@@ -12,30 +12,10 @@ use super::debug_sections::{
 use super::theme::{self, Theme};
 use crate::omni;
 
-const GOOD_TEXT: Rgba = Rgba {
-    r: 0x4F as f32 / 255.,
-    g: 0xD0 as f32 / 255.,
-    b: 0x4F as f32 / 255.,
-    a: 1.,
-};
-const ERROR_TEXT: Rgba = Rgba {
-    r: 0xF2 as f32 / 255.,
-    g: 0xC2 as f32 / 255.,
-    b: 0xB8 as f32 / 255.,
-    a: 1.,
-};
-const HEADER_TEXT: Rgba = Rgba {
-    r: 0x77 as f32 / 255.,
-    g: 0x77 as f32 / 255.,
-    b: 0x77 as f32 / 255.,
-    a: 1.,
-};
-const SEPARATOR: Rgba = Rgba {
-    r: 0x3A as f32 / 255.,
-    g: 0x3A as f32 / 255.,
-    b: 0x3A as f32 / 255.,
-    a: 1.,
-};
+const GOOD_TEXT: Rgba = theme::ACCENT;
+const ERROR_TEXT: Rgba = theme::DANGER_TEXT;
+const HEADER_TEXT: Rgba = theme::DIM_TEXT;
+const SEPARATOR: Rgba = theme::LINE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebugPanelEvent {

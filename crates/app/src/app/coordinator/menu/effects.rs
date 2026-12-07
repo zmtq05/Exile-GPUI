@@ -1,3 +1,8 @@
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
 use exile_core::{game::Game, geometry::PhysicalRect};
 use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, send, window};
 use gpui::AsyncApp;
@@ -18,7 +23,7 @@ use crate::{
         gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
         map_info::{MapInfoView, MapInfoWindow},
-        search_menu::{menu_width, rows_for, window_height},
+        search_menu::{SearchContext, menu_width, result_count, rows_for, window_height},
         theme,
     },
 };
@@ -62,8 +67,13 @@ impl Coordinator {
         {
             popup.close(cx, hook);
         }
+        if matches!(effect, MenuEffect::ItemMenu(_) | MenuEffect::MapInfo { .. }) {
+            self.menu_state.close_search();
+        }
         match effect {
             MenuEffect::Open(request) => {
+                self.overlays.close_map_info(cx);
+                self.menu_state.exit.reset();
                 let current = self.attached.as_ref().expect("연결");
                 let context = if matches!(request, omni::MenuRequest::CalibrationTargets(_)) {
                     *refresh_targets = false;
@@ -84,7 +94,61 @@ impl Coordinator {
                 if self.shown.search {
                     cx.update(|cx| request_place(cx, self.menu_hwnd, self.windows.menu_rect));
                 }
-                self.menu.update(cx, |view, cx| view.set_rows(rows, cx));
+                let title = match &request {
+                    omni::MenuRequest::All => "전체 목록",
+                    omni::MenuRequest::Universal => "범용 목록",
+                    omni::MenuRequest::Detected(id) => self
+                        .search
+                        .lists
+                        .iter()
+                        .find(|list| &list.id == id)
+                        .map_or(id.as_str(), |list| list.name.as_str()),
+                    omni::MenuRequest::CalibrationTargets(_) => "화면 보정 대상",
+                };
+                let hotkeys = &self.settings.hotkeys;
+                let hotkey = match request {
+                    omni::MenuRequest::Universal => {
+                        hotkeys.universal.as_ref().map(|key| key.label())
+                    }
+                    _ => Some(hotkeys.omni.label()),
+                };
+                let wheel_hint = rows.iter().any(|row| {
+                    let crate::ui::search_menu::MenuRow::Item {
+                        list_id,
+                        entry_index,
+                        ..
+                    } = row
+                    else {
+                        return false;
+                    };
+                    self.search
+                        .lists
+                        .iter()
+                        .find(|list| &list.id == list_id)
+                        .is_some_and(|list| list.entries[*entry_index].scrollable())
+                });
+                let context = SearchContext {
+                    title: title.into(),
+                    count: result_count(&rows),
+                    hotkey,
+                    wheel_hint,
+                };
+                self.menu.update(cx, |view, cx| {
+                    view.set_context(context, cx);
+                    view.set_rows(rows, cx);
+                });
+                if let Some(hook) = &current.hook {
+                    // Each opening needs its own ID so a queued dismissal cannot close a replacement.
+                    static NEXT_SEARCH_DISMISSAL: AtomicU64 = AtomicU64::new(1 << 63);
+                    let id = NEXT_SEARCH_DISMISSAL.fetch_add(1, Ordering::Relaxed);
+                    hook.prepare_item_menu(id);
+                    let hook = Rc::downgrade(hook);
+                    self.menu_state.prepare_search_dismissal(id, move || {
+                        if let Some(hook) = hook.upgrade() {
+                            hook.clear_item_menu();
+                        }
+                    });
+                }
             }
             MenuEffect::Purchase => {
                 let request = self
@@ -262,7 +326,7 @@ impl Coordinator {
                 .borrow_mut()
                 .open(&mut self.menu_state, &mut self.paste_state),
             MenuEffect::Tree => {
-                self.menu_state.open = None;
+                self.menu_state.close_search();
                 self.paste_state.clear();
                 self.paste_state.popup = None;
                 reset_wheel(hook);

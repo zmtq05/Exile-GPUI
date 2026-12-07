@@ -51,6 +51,7 @@ pub struct MatchedMod {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapReport {
     pub title: String,
+    pub item_rarity: Option<Rarity>,
     pub tier: Option<u32>,
     pub quantity: Option<i32>,
     pub atlas_loot: Option<i32>,
@@ -58,6 +59,7 @@ pub struct MapReport {
     pub pack_size: Option<i32>,
     pub unidentified: bool,
     pub corrupted: bool,
+    pub explicit_lines: usize,
     pub mods: Vec<MatchedMod>,
     pub unknown_mods: Vec<String>,
 }
@@ -86,6 +88,13 @@ impl MapReport {
         self.mods
             .iter()
             .filter(|modifier| modifier.danger == ModDanger::Warn)
+            .count()
+    }
+
+    pub fn safe_count(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|modifier| matches!(modifier.danger, ModDanger::Safe | ModDanger::Info))
             .count()
     }
 }
@@ -647,9 +656,11 @@ fn starts_with_ignore_ascii_case(line: &str, prefix: &str) -> bool {
 
 fn is_status(line: &str) -> bool {
     let line = line.trim();
-    matches!(line, "미확인" | "타락")
+    matches!(line, "미확인" | "타락" | "복제됨" | "분열됨")
         || line.eq_ignore_ascii_case("unidentified")
         || line.eq_ignore_ascii_case("corrupted")
+        || line.eq_ignore_ascii_case("mirrored")
+        || line.eq_ignore_ascii_case("split")
 }
 
 fn is_stash_note(line: &str) -> bool {
@@ -665,6 +676,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
 
     let mut report = MapReport {
         title: item.name.clone(),
+        item_rarity: item.rarity.clone(),
         tier: None,
         quantity: None,
         atlas_loot: None,
@@ -672,6 +684,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         pack_size: None,
         unidentified: item.unidentified.unwrap_or(false),
         corrupted: false,
+        explicit_lines: 0,
         mods: Vec::new(),
         unknown_mods: Vec::new(),
     };
@@ -711,6 +724,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         if flavor {
             continue;
         }
+        let mut in_implicit_header = false;
         for &raw_line in block {
             if is_stash_note(raw_line) {
                 continue;
@@ -722,6 +736,9 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
             }
             if line == "타락" || line.eq_ignore_ascii_case("corrupted") {
                 report.corrupted = true;
+                continue;
+            }
+            if is_status(line) {
                 continue;
             }
             if is_usage(line) {
@@ -768,15 +785,25 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                 .iter()
                 .any(|header| label.eq_ignore_ascii_case(header)) => {}
                 _ => {
-                    if line.starts_with(['(', '{', '"', '“'])
+                    if line.starts_with('{') {
+                        in_implicit_header =
+                            line.to_ascii_lowercase().contains("implicit") || line.contains("고정");
+                        continue;
+                    }
+                    if line.starts_with(['(', '"', '“'])
                         || item.name == raw_line.trim()
                         || item.base.as_deref() == Some(raw_line.trim())
                     {
                         continue;
                     }
-                    seen_explicit |= !line.rsplit_once('(').is_some_and(|(_, suffix)| {
-                        suffix.eq_ignore_ascii_case("implicit)") || suffix == "고정)"
-                    });
+                    let explicit = !in_implicit_header
+                        && !line.rsplit_once('(').is_some_and(|(_, suffix)| {
+                            suffix.eq_ignore_ascii_case("implicit)") || suffix == "고정)"
+                        });
+                    if explicit {
+                        seen_explicit = true;
+                        report.explicit_lines += 1;
+                    }
                     normalize(line, &mut normalized);
                     let matches = PATTERNS.set.matches(&normalized);
                     for pattern in matches.iter() {

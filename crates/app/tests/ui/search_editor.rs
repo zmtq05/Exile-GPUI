@@ -934,6 +934,25 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
 }
 
 #[test]
+fn save_button_stays_pinned_while_entries_scroll() {
+    let mut editor = Editor::open(Some(&long_lists()));
+    let save = editor.bounds("search-save");
+    let entry = editor.bounds("search-entry-0");
+    assert!(save.top() >= editor.bounds("search-entries").bottom());
+
+    editor.scroll_entries(px(-1000.));
+
+    assert!(editor.bounds("search-entry-0").top() < entry.top());
+    assert_eq!(editor.bounds("search-save"), save);
+
+    editor.cx.simulate_resize(gpui::size(px(800.), px(350.)));
+    editor.cx.run_until_parked();
+    let save = editor.bounds("search-save");
+    assert!(save.bottom() <= px(350.));
+    assert!(save.top() >= editor.bounds("settings-content-scrollbar").bottom());
+}
+
+#[test]
 fn adding_and_duplicating_an_entry_reveal_it_in_the_entries_viewport() {
     let mut editor = Editor::open(Some(&long_lists()));
     let viewport = editor.bounds("search-entries");

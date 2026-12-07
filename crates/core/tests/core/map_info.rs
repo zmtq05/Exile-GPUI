@@ -55,6 +55,7 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
 몬스터의 주문 피해 억제 확률 +60%
 (원소 상태 이상 - 설명)
 새로운 모드: 알 수 없는 효과
+몬스터의 주문 피해 억제 확률 +60% (implicit)
 --------
 타락
 --------
@@ -67,6 +68,7 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
         assert_eq!(report.quantity, Some(72));
         assert_eq!(report.rarity, Some(-5));
         assert_eq!(report.pack_size, Some(24));
+        assert_eq!(report.explicit_lines, 4);
         assert!(!report.unidentified);
         assert!(report.corrupted);
         assert_eq!(report.unknown_mods, ["새로운 모드: 알 수 없는 효과"]);
@@ -155,6 +157,8 @@ Maps can only be used once.";
         ),
         (Some(12), Some(31), Some(20), Some(11))
     );
+    assert_eq!(report.item_rarity, map().rarity);
+    assert_eq!(report.explicit_lines, 6);
     assert_eq!(report.unknown_mods.len(), 0);
     assert!(!report.is_uncertain());
     assert_eq!(
@@ -332,4 +336,40 @@ fn every_rule_is_unique_and_matches_in_both_languages() {
     assert_eq!(ModCategory::Monsters.label(), "몬스터");
     assert_eq!(ModCategory::Bosses.label(), "보스");
     assert_eq!(ModCategory::Area.label(), "지역");
+}
+
+#[test]
+fn explicit_lines_excludes_mirrored_status_and_advanced_implicit_headers() {
+    let settings = MapInfoSettings::default();
+    let clip = "Map Tier: 16
+--------
+{ Implicit Modifier — Area }
+Area contains extra shrines
+--------
+{ Prefix Modifier \"Synthetic\" }
+Monsters reflect 18% of Elemental Damage
+--------
+Mirrored";
+    let report = parse_map(&map(), clip, &settings).unwrap();
+    assert_eq!(report.explicit_lines, 1);
+    assert_eq!(report.mods.len(), 1);
+    assert_eq!(report.mods[0].id, "reflect_ele");
+    assert!(
+        !report.unknown_mods.iter().any(|line| line == "Mirrored"),
+        "Mirrored status should not be treated as an unknown mod: {:?}",
+        report.unknown_mods
+    );
+
+    let ko_clip = "지도 등급: 16
+--------
+{ 고정 속성 — 지역 }
+지역에 추가 성소 존재
+--------
+{ 접두어 속성 }
+몬스터가 원소 피해의 18%를 반사
+--------
+복제됨";
+    let ko_report = parse_map(&map(), ko_clip, &settings).unwrap();
+    assert_eq!(ko_report.explicit_lines, 1);
+    assert!(!ko_report.unknown_mods.iter().any(|line| line == "복제됨"));
 }

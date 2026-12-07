@@ -185,7 +185,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     );
     assert_eq!(
         row(status, "로그").value,
-        "오래된 파일 · 멈춤 · 강제 다시 그리기 켬"
+        "오래된 파일 · 멈춤 · 이벤트별 화면 갱신 켬"
     );
 
     fixture.hook = Some(StatsSnapshot {
@@ -209,7 +209,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     );
     assert_eq!(
         row(status, "로그").value,
-        "정상 · 읽는 중 · 강제 다시 그리기 끔"
+        "정상 · 읽는 중 · 이벤트별 화면 갱신 끔"
     );
 }
 

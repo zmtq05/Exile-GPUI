@@ -79,11 +79,25 @@ pub struct MenuState {
 #[derive(Default)]
 pub struct CursorExit {
     entered: bool,
+    dismissal: Option<SearchDismissal>,
+}
+
+struct SearchDismissal {
+    id: u64,
+    active: bool,
+    disarm: Box<dyn FnMut()>,
+}
+
+impl Drop for SearchDismissal {
+    fn drop(&mut self) {
+        (self.disarm)();
+    }
 }
 
 impl CursorExit {
     pub fn reset(&mut self) {
         self.entered = false;
+        self.dismissal = None;
     }
 
     /// 들어온 적이 있는 커서가 `window` 밖에 있으면 참이다. 좌표를 얻지 못하면 상태를 바꾸지 않는다.
@@ -95,7 +109,11 @@ impl CursorExit {
             self.entered = true;
             false
         } else {
-            std::mem::take(&mut self.entered)
+            let left = std::mem::take(&mut self.entered);
+            if left {
+                self.dismissal = None;
+            }
+            left
         }
     }
 }
@@ -149,9 +167,62 @@ impl MenuState {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn arm_search_dismissal(&mut self, id: u64, disarm: impl FnMut() + 'static) {
+        self.exit.dismissal = Some(SearchDismissal {
+            id,
+            active: true,
+            disarm: Box::new(disarm),
+        });
+    }
+
+    pub(crate) fn prepare_search_dismissal(&mut self, id: u64, disarm: impl FnMut() + 'static) {
+        self.exit.dismissal = Some(SearchDismissal {
+            id,
+            active: false,
+            disarm: Box::new(disarm),
+        });
+    }
+
+    pub(crate) fn search_dismissal(&self) -> Option<(u64, bool)> {
+        self.exit
+            .dismissal
+            .as_ref()
+            .map(|dismissal| (dismissal.id, dismissal.active))
+    }
+
+    pub(crate) fn activate_search_dismissal(&mut self, id: u64) {
+        if let Some(dismissal) = &mut self.exit.dismissal
+            && dismissal.id == id
+        {
+            dismissal.active = true;
+        }
+    }
+
+    pub(crate) fn disarm_search_dismissal(&mut self) {
+        self.exit.dismissal = None;
+    }
+
+    pub(crate) fn dismiss_search(&mut self, id: u64) -> bool {
+        if self
+            .exit
+            .dismissal
+            .as_ref()
+            .is_some_and(|dismissal| dismissal.active && dismissal.id == id)
+        {
+            return self.close_search();
+        }
+        false
+    }
+
+    pub(crate) fn close_search(&mut self) -> bool {
+        self.exit.reset();
+        self.open.take().is_some()
+    }
+
     pub(crate) fn close_menu_for_omni(&mut self) -> bool {
         self.clear_omni();
-        self.open.take().is_some()
+        self.close_search()
     }
 
     pub fn take_notices(&mut self) -> Vec<UiNotice> {
@@ -172,8 +243,7 @@ impl MenuState {
     }
 
     pub(crate) fn invalidate(&mut self, paste: &mut PasteState) {
-        self.open = None;
-        self.exit.reset();
+        self.close_search();
         paste.popup = None;
         self.clear_omni();
         self.capture.clear();
@@ -243,10 +313,10 @@ pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) 
             state.clear_omni();
             state.capture.clear();
             if state.open == Some(MenuRequest::Universal) {
-                state.open = None;
+                state.close_search();
                 return MenuEffect::Close;
             }
-            state.open = None;
+            state.close_search();
             let Some(list) = search
                 .universal()
                 .filter(|l| l.entries.iter().any(|e| e.enabled()))
@@ -284,7 +354,7 @@ pub fn on_hook_event(
             on_action(state, action, search)
         }
         HookEvent::Foreground(false) => {
-            state.open = None;
+            state.close_search();
             state.clear_omni();
             state.capture.clear();
             paste.clear();

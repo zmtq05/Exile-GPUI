@@ -35,6 +35,7 @@ struct Entry {
     notice: UiNotice,
     anchor: Option<PhysicalPoint>,
     expires: Option<Instant>,
+    life: NoticeLife,
     open_failures: u8,
 }
 
@@ -72,6 +73,7 @@ impl NoticeQueue {
             notice,
             anchor,
             expires: None,
+            life: Rc::default(),
             open_failures: 0,
         });
         id
@@ -84,6 +86,13 @@ impl NoticeQueue {
             .map(|entry| &entry.notice)
     }
 
+    pub fn life(&self, id: NoticeId) -> Option<NoticeLife> {
+        self.items
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| Rc::clone(&entry.life))
+    }
+
     pub fn first_shown(&mut self, id: NoticeId, now: Instant) {
         if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id)
             && entry.notice.actions.is_empty()
@@ -93,7 +102,9 @@ impl NoticeQueue {
                 NoticeLevel::Info => 2,
                 NoticeLevel::Error => 4,
             };
-            entry.expires = Some(now + Duration::from_secs(seconds));
+            let duration = Duration::from_secs(seconds);
+            entry.expires = Some(now + duration);
+            entry.life.set(Some((now, duration)));
         }
     }
 
@@ -421,6 +432,7 @@ impl NoticeWindows {
                 window::show(overlay.window.hwnd());
                 if !overlay.visible {
                     self.queue.first_shown(id, Instant::now());
+                    let _ = overlay.window.handle().update(cx, |_, _, cx| cx.notify());
                     overlay.visible = true;
                 }
             }
@@ -428,6 +440,7 @@ impl NoticeWindows {
     }
 }
 
+pub type NoticeLife = Rc<Cell<Option<(Instant, Duration)>>>;
 pub type MeasuredSize = Rc<Cell<Option<(u32, u32)>>>;
 
 struct NoticeWindow {
@@ -457,7 +470,8 @@ impl NoticeWindow {
             interactive.then(|| Rc::clone(on_choice)),
             (width, client.height),
             Rc::clone(&measured),
-        );
+        )
+        .with_life(Rc::clone(&entry.life));
         let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
@@ -506,6 +520,8 @@ impl NoticeWindow {
 pub struct NoticeView {
     id: NoticeId,
     text: SharedString,
+    detail: Option<String>,
+    life: NoticeLife,
     level: NoticeLevel,
     actions: Vec<NoticeAction>,
     on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
@@ -530,6 +546,8 @@ impl NoticeView {
         Self {
             id,
             text: text.into(),
+            detail: notice.detail.clone(),
+            life: Rc::default(),
             level: notice.level,
             actions: notice.actions.clone(),
             on_choice,
@@ -538,6 +556,10 @@ impl NoticeView {
             scroll: ScrollHandle::new(),
         }
     }
+    pub fn with_life(mut self, life: NoticeLife) -> Self {
+        self.life = life;
+        self
+    }
 }
 
 impl Render for NoticeView {
@@ -545,14 +567,31 @@ impl Render for NoticeView {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let width = theme::px(self.viewport.0 as f32, scale);
-        let mut panel = theme::panel(theme, scale)
+        let is_error = self.level == NoticeLevel::Error;
+        let rail_color = if is_error {
+            theme::DANGER
+        } else {
+            theme::ACCENT
+        };
+        let icon_bg = if is_error {
+            theme::DANGER_BG
+        } else {
+            theme::ACCENT_BG
+        };
+        let icon_border = if is_error {
+            theme::DANGER_BORDER
+        } else {
+            theme::ACCENT_BORDER
+        };
+        let mut panel = theme::panel_frame(theme, scale)
+            .rounded(theme.px(10., scale))
+            .overflow_hidden()
             .max_w(width)
+            .pl(theme::px(theme::TOAST_BAR_W, scale) + theme.px(12., scale))
+            .pr(theme.px(14., scale))
+            .py(theme.px(10., scale))
             .flex_shrink_0()
-            .when(self.level == NoticeLevel::Error, |panel| {
-                panel
-                    .border_color(gpui::rgb(0xB23A2E))
-                    .text_color(gpui::rgb(0xF2C2B8))
-            });
+            .border_color(icon_border);
         if let Some(on_choice) = &self.on_choice {
             let id = self.id;
             panel = panel
@@ -575,6 +614,8 @@ impl Render for NoticeView {
                                     div()
                                         .debug_selector(|| "notice-text".into())
                                         .pr(theme::px(TRACK_WIDTH, scale))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::BONE)
                                         .child(self.text.clone()),
                                 ),
                         )
@@ -599,18 +640,89 @@ impl Render for NoticeView {
                         })),
                 );
         } else {
-            panel = panel.child(self.text.clone());
+            let ratio = self.life.get().map_or(1., |(shown_at, duration)| {
+                let elapsed = Instant::now().saturating_duration_since(shown_at);
+                if elapsed < duration {
+                    window.request_animation_frame();
+                    (1. - elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.)
+                } else {
+                    0.
+                }
+            });
+            panel = panel
+                .min_w(theme.px(300., scale).min(width))
+                .min_h(theme.px(56., scale))
+                .justify_center()
+                .child(
+                    div()
+                        .absolute()
+                        .left(theme::px(theme::TOAST_BAR_W, scale))
+                        .right_0()
+                        .bottom_0()
+                        .h(theme::px(theme::LIFE_BAR_H, scale))
+                        .child(
+                            div()
+                                .debug_selector(|| "notice-life".into())
+                                .h_full()
+                                .w(gpui::relative(ratio))
+                                .bg(rail_color),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(10., scale))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .size(theme::px(theme::TOAST_ICON, scale))
+                                .rounded(theme.px(8., scale))
+                                .bg(icon_bg)
+                                .border(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_color(icon_border)
+                                .text_size(theme.px(15., scale))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rail_color)
+                                .child(if is_error { "!" } else { "✓" }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "notice-text".into())
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::BONE)
+                                        .text_size(theme.px(13.5, scale))
+                                        .child(self.text.clone()),
+                                )
+                                .when_some(self.detail.clone(), |column, detail| {
+                                    column.child(
+                                        div()
+                                            .debug_selector(|| format!("notice-detail:{detail}"))
+                                            .text_size(theme.px(11.5, scale))
+                                            .text_color(theme::DIM_TEXT)
+                                            .child(detail),
+                                    )
+                                }),
+                        ),
+                );
         }
-        let border = theme::px(theme::BORDER_WIDTH, scale);
         let panel = panel.child(
             div()
                 .absolute()
                 .left_0()
-                .top(border)
-                .bottom(border)
-                .w(theme::px(3., scale))
-                .rounded(theme::px(1., scale))
-                .bg(theme::ACCENT),
+                .top_0()
+                .bottom_0()
+                .w(theme::px(theme::TOAST_BAR_W, scale))
+                .bg(rail_color),
         );
         let measured = Rc::clone(&self.measured);
         div()
