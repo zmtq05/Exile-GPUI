@@ -104,7 +104,8 @@ pub const FONT_FAMILY: &str = "Malgun Gothic";
 pub const TITLE_FONT: &str = "Georgia";
 pub const FONT_SIZE: f32 = 14.;
 const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
-pub const BUTTON_HEIGHT: f32 = 28.;
+pub const BUTTON_HEIGHT: f32 = 26.;
+pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 30.;
 pub const PADDING: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
@@ -216,6 +217,25 @@ pub(super) fn ledger_header_sub(
                     .child(subtitle),
             )
         })
+}
+
+pub(super) fn overlay_header(
+    title: impl Into<SharedString>,
+    sub: Option<SharedString>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    ledger_header_sub(title, sub, theme, scale).h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
+}
+
+pub(super) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex_shrink_0()
+        .py(theme.px(16., scale))
+        .text_center()
+        .text_color(MUTED_TEXT)
+        .debug_selector(move || text.into())
+        .child(text)
 }
 
 pub(super) fn mono_numeric(el: Div) -> Div {
@@ -372,11 +392,9 @@ pub(super) fn segment_cells(
             .h(theme.px(6., scale))
             .rounded(theme.px(1., scale));
         let styled = if mapped_current == Some(idx) {
-            cell.bg(ACCENT_BORDER)
-                .border(px(BORDER_WIDTH, scale))
-                .border_color(ACCENT)
-        } else if idx < mapped_done {
             cell.bg(ACCENT)
+        } else if idx < mapped_done {
+            cell.bg(MUTED_TEXT)
         } else {
             cell.bg(FILL_STRONG)
         };
@@ -713,7 +731,7 @@ pub(super) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div 
     div()
         .flex()
         .items_center()
-        .min_h(theme.px(BUTTON_HEIGHT, scale))
+        .min_h(theme.px(28., scale))
         .rounded(theme.px(SETTINGS_RADIUS, scale))
         .border_l(theme.px(2., scale))
         .border_color(if selected {

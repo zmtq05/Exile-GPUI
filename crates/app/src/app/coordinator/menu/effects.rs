@@ -133,14 +133,16 @@ impl Coordinator {
                     hotkey,
                     wheel_hint,
                 };
+                // The header and mouse hook use the same per-opening ID.
+                static NEXT_SEARCH_OPENING: AtomicU64 = AtomicU64::new(1 << 63);
+                let id = NEXT_SEARCH_OPENING.fetch_add(1, Ordering::Relaxed);
+                self.menu_state.set_search_opening(id);
                 self.menu.update(cx, |view, cx| {
+                    view.set_opening_id(id);
                     view.set_context(context, cx);
                     view.set_rows(rows, cx);
                 });
                 if let Some(hook) = &current.hook {
-                    // Each opening needs its own ID so a queued dismissal cannot close a replacement.
-                    static NEXT_SEARCH_DISMISSAL: AtomicU64 = AtomicU64::new(1 << 63);
-                    let id = NEXT_SEARCH_DISMISSAL.fetch_add(1, Ordering::Relaxed);
                     hook.prepare_item_menu(id);
                     let hook = Rc::downgrade(hook);
                     self.menu_state.prepare_search_dismissal(id, move || {

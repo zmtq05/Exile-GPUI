@@ -208,13 +208,21 @@ fn short_history_fits_content_and_long_history_caps_at_viewport_height() {
 fn renders_both_empty_states() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, empty_snapshot());
-    for selector in [
-        "map-tracker-empty-current",
-        "진행 중인 맵 없음",
-        "완료된 맵 기록이 없습니다",
+    let scale = cx.update(|window, _| window.scale_factor());
+    let summary = cx.debug_bounds("map-tracker-summary").unwrap();
+    let runs = cx.debug_bounds("map-tracker-runs").unwrap();
+    for (region, selector) in [
+        ("map-tracker-empty-current", "진행 중인 맵 없음"),
+        ("map-tracker-runs", "완료된 맵 기록이 없습니다"),
     ] {
-        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        let region = cx.debug_bounds(region).unwrap();
+        let message = cx.debug_bounds(selector).unwrap();
+        assert!(message.top() >= region.top() && message.bottom() <= region.bottom());
+        assert!(message.left() >= region.left() && message.right() <= region.right());
+        assert!(message.size.height > px(32. / scale), "{selector}");
     }
+    let current = cx.debug_bounds("진행 중인 맵 없음").unwrap();
+    assert!(current.bottom() <= summary.top() && summary.bottom() <= runs.top());
     assert!(cx.debug_bounds("map-tracker-run-0").is_none());
 }
 
@@ -332,8 +340,17 @@ fn reset_and_close_emit_only_for_left_clicks() {
         assert!(events.borrow().is_empty(), "{selector}");
     }
 
-    let reset_center = cx.debug_bounds("map-tracker-reset").unwrap().center();
-    cx.simulate_click(reset_center, modifiers);
+    let actions = cx.debug_bounds("map-tracker-actions").unwrap();
+    let reset = cx.debug_bounds("map-tracker-reset").unwrap();
+    let copy = cx.debug_bounds("map-tracker-copy").unwrap();
+    let close = cx.debug_bounds("map-tracker-close").unwrap();
+    let runs = cx.debug_bounds("map-tracker-runs").unwrap();
+    assert!(actions.top() >= runs.bottom() && actions.top() > close.bottom());
+    assert!(actions.contains(&reset.center()) && actions.contains(&copy.center()));
+    assert!(reset.right() < copy.left());
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert_eq!(reset.size.height, px(26. / scale));
+    cx.simulate_click(reset.center(), modifiers);
     assert!(events.borrow().is_empty(), "first reset click only arms");
     let reset_center = cx.debug_bounds("map-tracker-reset").unwrap().center();
     cx.simulate_click(reset_center, modifiers);

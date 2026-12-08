@@ -212,7 +212,14 @@ impl Render for AcquireView {
         let id = self.purchase.generation;
         let checked = self.labels.iter().filter(|row| row.checked).count();
         let total = self.labels.len();
-        let mut body = div().flex().flex_col().w_full().flex_shrink_0();
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_shrink_0()
+            .when(total == 0, |body| {
+                body.child(theme::empty_state("획득 목록이 없습니다", theme, scale))
+            });
         for (i, label) in self.labels.iter().enumerate() {
             if i > 0 {
                 let divider = theme::divider(scale);
@@ -289,19 +296,22 @@ impl Render for AcquireView {
             .overflow_y_scroll()
             .child(body);
         let close = Rc::clone(&self.input);
-        let header = theme::ledger_header_sub("획득 표시", None, theme, scale)
-            .h(theme.px(28., scale))
+        let header = theme::overlay_header("획득 표시", None, theme, scale)
             .px_0()
             .gap(theme.px(6., scale))
+            .child(div().flex_1())
             .child(
                 div()
                     .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
                     .text_size(theme.px(11., scale))
                     .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::ACCENT)
+                    .text_color(if checked == total && total > 0 {
+                        theme::BONE
+                    } else {
+                        theme::MUTED_TEXT
+                    })
                     .child(format!("{checked}/{total}")),
             )
-            .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)
                     .id("purchase-close")

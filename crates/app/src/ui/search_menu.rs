@@ -13,7 +13,6 @@ pub fn menu_width(font_size: u8, client_width: u32) -> u32 {
     (360 * u32::from(font_size)).div_ceil(14).min(client_width)
 }
 
-const MENU_CHROME_HEIGHT: f32 = 38.;
 const ROW_HEIGHT: f32 = 34.;
 const CONTEXT_HEIGHT: f32 = 40.;
 const CONTEXT_MARGIN_TOP: f32 = 12.;
@@ -54,6 +53,7 @@ impl MenuRow {
 
 #[derive(Clone)]
 pub enum SearchMenuEvent {
+    Close { opening_id: u64 },
     Pick { list_id: String, entry_index: usize },
     GuideSelect,
     Calibrate,
@@ -80,6 +80,7 @@ pub struct SearchMenu {
     context: SearchContext,
     next_context: Option<SearchContext>,
     revision: u64,
+    opening_id: u64,
 }
 impl EventEmitter<SearchMenuEvent> for SearchMenu {}
 impl SearchMenu {
@@ -97,6 +98,10 @@ impl SearchMenu {
             }
         }
         changed
+    }
+
+    pub(crate) fn set_opening_id(&mut self, id: u64) {
+        self.opening_id = id;
     }
 
     pub fn set_context(&mut self, context: SearchContext, cx: &mut Context<Self>) {
@@ -192,12 +197,16 @@ fn tools_start(rows: &[MenuRow]) -> Option<usize> {
 fn content_height(rows: &[MenuRow], font_size: u8) -> f32 {
     let scale = f32::from(font_size) / theme::FONT_SIZE;
     let rows_height: f32 = rows.iter().map(MenuRow::base_height).sum();
-    (MENU_CHROME_HEIGHT
+    (theme::OVERLAY_HEADER_HEIGHT
         + CONTEXT_HEIGHT
         + CONTEXT_MARGIN_TOP
         + CONTEXT_MARGIN_BOTTOM
         + rows_height
-        + HINTS_HEIGHT
+        + if rows.iter().any(|row| matches!(row, MenuRow::Item { .. })) {
+            HINTS_HEIGHT
+        } else {
+            0.
+        }
         + 2. * theme::PANEL_PADDING_Y)
         * scale
         + 2. * theme::BORDER_WIDTH
@@ -334,12 +343,20 @@ impl Render for SearchMenu {
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
-        let chrome = theme::ledger_header_sub("빠른 검색", None, theme, scale)
+        let chrome = theme::overlay_header("빠른 검색", None, theme, scale)
+            .gap(theme.px(12., scale))
             .child(div().flex_1())
-            .child(self.context.hotkey.as_deref().map_or_else(
-                || theme::keycap_sm("Esc", theme, scale),
-                |hotkey| theme::key_combo(hotkey, true, theme, scale),
-            ));
+            .when_some(self.context.hotkey.as_deref(), |header, hotkey| {
+                header.child(theme::key_combo(hotkey, true, theme, scale))
+            })
+            .child(
+                theme::header_close(theme, scale)
+                    .id(("search-menu-close", row_revision))
+                    .debug_selector(|| "search-menu-close".into())
+                    .on_click(on_pick(SearchMenuEvent::Close {
+                        opening_id: self.opening_id,
+                    })),
+            );
         let context_bar = div()
             .debug_selector(|| "search-context".into())
             .flex()
@@ -351,14 +368,12 @@ impl Render for SearchMenu {
             .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
             .h(theme.px(CONTEXT_HEIGHT, scale))
             .px(theme.px(12., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
-            .bg(theme::INK)
-            .border(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::ACCENT_BORDER)
+            .border_b(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::LINE)
             .child(
                 div()
                     .text_size(theme.px(14., scale))
-                    .text_color(theme::ACCENT)
+                    .text_color(theme::DIM_TEXT)
                     .child("⌕"),
             )
             .child(
@@ -380,14 +395,11 @@ impl Render for SearchMenu {
                         scale,
                     )),
             );
-        let hint = |key: &str, text: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.px(5., scale))
-                .child(theme::keycap_sm(key, theme, scale))
-                .child(div().min_w_0().truncate().child(text))
-        };
+        let has_items = self
+            .rows
+            .iter()
+            .any(|row| matches!(row, MenuRow::Item { .. }));
+        let hint = |text: &'static str| div().min_w_0().truncate().child(text);
         let hints = div()
             .flex()
             .flex_shrink_0()
@@ -399,16 +411,10 @@ impl Render for SearchMenu {
             .border_color(theme::LINE)
             .text_size(theme.px(11., scale))
             .text_color(theme::DIM_TEXT)
-            .when(
-                self.rows
-                    .iter()
-                    .any(|row| matches!(row, MenuRow::Item { .. })),
-                |bar| bar.child(hint("클릭", "붙여넣기")),
-            )
+            .when(has_items, |bar| bar.child(hint("클릭 붙여넣기")))
             .when(self.context.wheel_hint, |bar| {
-                bar.child(hint("휠", "다음 문자열"))
-            })
-            .child(hint("Esc", "닫기"));
+                bar.child(hint("휠 다음 문자열"))
+            });
         theme::panel_frame(theme, scale)
             .size_full()
             .gap_0()
@@ -461,6 +467,6 @@ impl Render for SearchMenu {
                         )
                     }),
             )
-            .child(hints)
+            .when(has_items, |panel| panel.child(hints))
     }
 }

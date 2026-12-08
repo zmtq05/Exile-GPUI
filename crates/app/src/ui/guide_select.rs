@@ -13,7 +13,14 @@ use super::{
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
     let row = (8. + theme::FONT_SIZE * 1.35) * ratio;
-    let height = 2. * theme::BORDER_WIDTH + (28. + 8. + 15. + 24.) * ratio + rows as f32 * row;
+    let list_height = if rows == 0 {
+        (32. + theme::FONT_SIZE * 1.35) * ratio
+    } else {
+        rows as f32 * row
+    };
+    let height = 2. * theme::BORDER_WIDTH
+        + (theme::OVERLAY_HEADER_HEIGHT + 8. + 15. + theme::BUTTON_HEIGHT) * ratio
+        + list_height;
     ((260. * ratio).ceil() as u32, height.ceil() as u32)
 }
 
@@ -77,7 +84,10 @@ impl Render for GuideSelect {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll);
+            .track_scroll(&self.scroll)
+            .when(rows.is_empty(), |list| {
+                list.child(theme::empty_state("선택할 가이드가 없습니다", theme, scale))
+            });
         for row in rows {
             let number = row.number;
             let active = session.active_slot() == number;
@@ -108,8 +118,7 @@ impl Render for GuideSelect {
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
         }
-        let header = theme::ledger_header_sub("가이드 선택", None, theme, scale)
-            .h(theme.px(28., scale))
+        let header = theme::overlay_header("가이드 선택", None, theme, scale)
             .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)
@@ -154,11 +163,7 @@ impl Render for GuideSelect {
                     .border_t(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::LINE)
                     .child(
-                        theme::button("가져오기", ButtonKind::Normal, theme, scale)
-                            .h(theme.px(24., scale))
-                            .bg(theme::FILL_STRONG)
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme::BONE)
+                        theme::button("가져오기", ButtonKind::Primary, theme, scale)
                             .w_full()
                             .id("guide-import")
                             .debug_selector(|| "guide-import".into())

@@ -18,7 +18,6 @@ pub struct ItemMenuWindow {
     scroll: ScrollHandle,
 }
 
-const HEADER_HEIGHT: f32 = 38.;
 const ROW_HEIGHT: f32 = 34.;
 
 impl ItemMenuWindow {
@@ -35,7 +34,8 @@ impl ItemMenuWindow {
 
     pub(crate) fn height(rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let content = HEADER_HEIGHT + rows as f32 * ROW_HEIGHT + 2. * theme::PANEL_PADDING_Y;
+        let content =
+            theme::OVERLAY_HEADER_HEIGHT + rows as f32 * ROW_HEIGHT + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
     }
 }
@@ -84,7 +84,7 @@ impl Render for ItemMenuWindow {
                 }
             }))
         });
-        let header = theme::ledger_header_sub("아이템 링크", None, theme, scale)
+        let header = theme::overlay_header("아이템 링크", None, theme, scale)
             .debug_selector(|| "item-menu-header".into())
             .child(div().flex_1())
             .child(

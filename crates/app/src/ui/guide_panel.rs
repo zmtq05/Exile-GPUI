@@ -86,8 +86,7 @@ impl Render for GuidePanel {
             |label| format!("{label} · {}막", step.act),
         );
         let (prev, next) = model.session.guide_key_labels();
-        let header = theme::ledger_header_sub("가이드", Some(subtitle.into()), theme, scale)
-            .h(theme.px(30., scale))
+        let header = theme::overlay_header("가이드", Some(subtitle.into()), theme, scale)
             .child(div().flex_1())
             .when(!prev.is_empty(), |header| {
                 header.child(
@@ -289,7 +288,7 @@ impl Render for GuidePanel {
                 let color = match timer.status {
                     TimerStatus::Running => theme::BONE,
                     TimerStatus::Stopped => theme::MUTED_TEXT,
-                    TimerStatus::Completed => theme::ACCENT,
+                    TimerStatus::Completed => theme::BONE,
                 };
                 footer_left = footer_left.child(
                     div()

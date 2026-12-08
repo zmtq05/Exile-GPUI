@@ -1244,7 +1244,7 @@ fn window_height_follows_rows_and_scales_its_cap() {
     };
     assert_eq!(
         window_height(&[item(0), item(1)], 14),
-        38 + 60 + 34 * 2 + 34 + 14 + 2
+        30 + 60 + 34 * 2 + 34 + 14 + 2
     );
     assert_eq!(
         window_height(
@@ -1256,17 +1256,17 @@ fn window_height_follows_rows_and_scales_its_cap() {
             ],
             14
         ),
-        38 + 60 + 34 * 3 + 9 + 34 + 14 + 2
+        30 + 60 + 34 * 3 + 9 + 34 + 14 + 2
     );
     assert_eq!(
         window_height(&[item(0), item(1)], 28),
-        (38 + 60 + 34 * 2 + 34 + 14) * 2 + 2
+        (30 + 60 + 34 * 2 + 34 + 14) * 2 + 2
     );
     let many: Vec<_> = (0..40).map(item).collect();
     assert_eq!(window_height(&many, 14), 480);
     assert_eq!(
         window_height(&many[..9], 14),
-        38 + 60 + 34 * 9 + 34 + 14 + 2
+        30 + 60 + 34 * 9 + 34 + 14 + 2
     );
     assert_eq!(window_height(&many[..10], 14), 480);
     assert_eq!(window_height(&many, 15), 515);
@@ -1438,6 +1438,7 @@ mod view {
 
     fn describe(event: &SearchMenuEvent) -> String {
         match event {
+            SearchMenuEvent::Close { .. } => "close".into(),
             SearchMenuEvent::Pick {
                 list_id,
                 entry_index,
@@ -1787,6 +1788,19 @@ mod view {
     }
 
     #[test]
+    fn header_close_emits_close_only_for_a_left_click() {
+        let mut app = TestAppContext::single();
+        let (cx, events, _subscription) = open(&mut app, vec![MenuRow::GuideSelect]);
+        let center = cx.debug_bounds("search-menu-close").unwrap().center();
+        let modifiers = Modifiers::default();
+        cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
+        assert!(events.borrow().is_empty());
+        cx.simulate_click(center, modifiers);
+        assert_eq!(*events.borrow(), ["close"]);
+    }
+
+    #[test]
     fn all_menu_footer_requires_left_down_and_left_up() {
         let rows = rows_for(&MenuRequest::All, &search(&[]), &|_| false);
         let mut app = TestAppContext::single();
@@ -1861,7 +1875,7 @@ mod view {
         ] {
             let rows = rows_for(&request, &data, &|_| false);
             let height = window_height(&rows, 14);
-            assert_eq!(height, 216);
+            assert_eq!(height, 208);
             let mut app = TestAppContext::single();
             let (cx, events, _subscription) = open(&mut app, rows);
             let scale = cx.update(|window, _| window.scale_factor());

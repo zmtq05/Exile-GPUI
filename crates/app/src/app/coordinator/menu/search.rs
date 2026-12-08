@@ -99,6 +99,13 @@ impl Coordinator {
                 Some(effect)
             }
             MenuInput::Ui {
+                event: SearchMenuEvent::Close { opening_id },
+                generation,
+            } if self.foreground_epoch.accepts(generation) => {
+                self.menu_state.close_search_opening(opening_id);
+                None
+            }
+            MenuInput::Ui {
                 event:
                     SearchMenuEvent::Pick {
                         list_id,

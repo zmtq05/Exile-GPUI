@@ -5,14 +5,12 @@ use exile_core::{
     geometry::{LogicalRect, PhysicalPoint, PhysicalRect, clamp_into, to_physical},
 };
 use gpui::{
-    ClickEvent, Context, DispatchPhase, EventEmitter, FontWeight, ImageSource, MouseButton,
-    MouseMoveEvent, ObjectFit, RenderImage, Rgba, StyledImage, Window, canvas, div, img,
-    prelude::*,
+    ClickEvent, Context, DispatchPhase, EventEmitter, ImageSource, MouseButton, MouseMoveEvent,
+    ObjectFit, RenderImage, Rgba, StyledImage, Window, canvas, div, img, prelude::*,
 };
 
 use super::theme::{self, ButtonKind, Theme};
 use crate::omni::CalibrationTarget;
-use exile_core::guide::SpanKind;
 
 const MASK_ALPHA: f32 = 0.55;
 const MIN_SELECTION_PX: u32 = 8;
@@ -332,7 +330,8 @@ impl Render for CalibrateView {
         let size_height = theme.px(20., scale);
         let height = theme::px(2. * theme::BORDER_WIDTH, scale)
             + theme.px(2. * theme::PANEL_PADDING_Y, scale)
-            + button_height * 2.
+            + theme.px(theme::OVERLAY_HEADER_HEIGHT, scale)
+            + button_height
             + gap
             + if selection.is_some() {
                 size_height + gap
@@ -391,20 +390,10 @@ impl Render for CalibrateView {
                 .cursor_default()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .gap(gap)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme::span_color(SpanKind::Npc))
-                                .child(self.target_name.clone()),
-                        )
+                    theme::overlay_header(self.target_name.clone(), None, theme, scale)
+                        .px_0()
+                        .gap(theme.px(2., scale))
+                        .child(div().flex_1())
                         .child(
                             theme::button(
                                 if panel_left {
@@ -412,10 +401,12 @@ impl Render for CalibrateView {
                                 } else {
                                     "왼쪽으로"
                                 },
-                                ButtonKind::Normal,
+                                ButtonKind::Quiet,
                                 theme,
                                 scale,
                             )
+                            .px(theme.px(4., scale))
+                            .text_size(theme.px(11., scale))
                             .id("calibrate-move")
                             .debug_selector(|| "calibrate-move".into())
                             .on_click(cx.listener(

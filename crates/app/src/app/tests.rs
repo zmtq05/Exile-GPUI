@@ -3111,6 +3111,25 @@ fn newer_slot_is_not_treated_as_missing() {
 }
 
 #[test]
+fn delayed_search_header_close_leaves_the_replacement_open() {
+    let mut menu = MenuState::default();
+    menu.open = Some(omni::MenuRequest::All);
+    menu.set_search_opening(41);
+    let queued_close = 41;
+
+    menu.close_search();
+    menu.open = Some(omni::MenuRequest::Universal);
+    menu.set_search_opening(42);
+    menu.prepare_search_dismissal(42, || {});
+    menu.disarm_search_dismissal();
+
+    assert!(!menu.close_search_opening(queued_close));
+    assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
+    assert!(menu.close_search_opening(42));
+    assert!(menu.open.is_none());
+}
+
+#[test]
 fn search_menu_dismissal_disarms_and_unmatched_ids_fall_through() {
     let mut menu = MenuState::default();
     let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));

@@ -71,9 +71,9 @@ impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
 
 fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
     let color = match cell.highlight {
-        Highlight::High => theme::ACCENT,
+        Highlight::High => theme::BONE,
         Highlight::Muted => theme::DANGER_TEXT,
-        Highlight::Normal => theme::BODY_TEXT,
+        Highlight::Normal => theme::MUTED_TEXT,
     };
     div()
         .flex()
@@ -83,12 +83,13 @@ fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(4., scale))
         .text_color(color)
         .when(cell.highlight == Highlight::High, |value| {
-            value.font_weight(FontWeight::SEMIBOLD).child(
+            value.font_weight(FontWeight::BOLD).child(
                 div()
                     .flex_shrink_0()
                     .pt(theme.px(3., scale))
-                    .text_size(theme.px(8., scale))
+                    .text_size(theme.px(10., scale))
                     .line_height(theme.px(10., scale))
+                    .text_color(theme::ACCENT)
                     .child("◆"),
             )
         })
@@ -194,9 +195,10 @@ impl Render for CheatSheetView {
                         }
                     }))
             }));
-        let header = theme::ledger_header_sub("치트시트", None, theme, scale)
-            .child(tabs)
+        let rows = filter_tab_rows(tab, self.high_only, self.selected_filter);
+        let header = theme::overlay_header("치트시트", None, theme, scale)
             .child(div().flex_1())
+            .child(tabs)
             .child(
                 theme::header_close(theme, scale)
                     .id("cheat-sheet-close")
@@ -322,9 +324,15 @@ impl Render for CheatSheetView {
                                     .min_h_0()
                                     .overflow_y_scroll()
                                     .pr(theme::px(4., scale))
+                                    .when(rows.is_empty(), |list| {
+                                        list.child(theme::empty_state(
+                                            "필터 결과가 없습니다",
+                                            theme,
+                                            scale,
+                                        ))
+                                    })
                                     .children(
-                                        filter_tab_rows(tab, self.high_only, self.selected_filter)
-                                            .into_iter()
+                                        rows.into_iter()
                                             .map(|row| sheet_row(row, matrix, theme, scale)),
                                     )
                                     .child(div().h(theme.px(10., scale))),
@@ -347,7 +355,19 @@ impl Render for CheatSheetView {
                             .text_size(theme.px(11., scale))
                             .text_color(theme::DIM_TEXT)
                             .debug_selector(|| "cheatsheet-legend".into())
-                            .child(div().text_color(theme::ACCENT).child("◆ 우선 배치"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.px(4., scale))
+                                    .child(
+                                        div()
+                                            .text_size(theme.px(10., scale))
+                                            .text_color(theme::ACCENT)
+                                            .child("◆"),
+                                    )
+                                    .child("우선 배치"),
+                            )
                             .child(div().text_color(theme::DANGER).child("■ 기피"))
                             .child(
                                 div()

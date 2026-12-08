@@ -79,6 +79,7 @@ pub struct MenuState {
 #[derive(Default)]
 pub struct CursorExit {
     entered: bool,
+    opening_id: Option<u64>,
     dismissal: Option<SearchDismissal>,
 }
 
@@ -97,6 +98,7 @@ impl Drop for SearchDismissal {
 impl CursorExit {
     pub fn reset(&mut self) {
         self.entered = false;
+        self.opening_id = None;
         self.dismissal = None;
     }
 
@@ -213,6 +215,14 @@ impl MenuState {
             return self.close_search();
         }
         false
+    }
+
+    pub(crate) fn set_search_opening(&mut self, id: u64) {
+        self.exit.opening_id = Some(id);
+    }
+
+    pub(crate) fn close_search_opening(&mut self, id: u64) -> bool {
+        self.exit.opening_id == Some(id) && self.close_search()
     }
 
     pub(crate) fn close_search(&mut self) -> bool {

@@ -22,29 +22,6 @@ use crate::overlay::{
     OverlayWindow, adopt_overlay, gem_links_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
-pub(super) fn action_button(
-    label: impl Into<SharedString>,
-    kind: ButtonKind,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    let selected = kind == ButtonKind::Primary;
-    theme::settings_button(label, kind, theme, scale)
-        .px(theme.px(9., scale))
-        .py(theme.px(3., scale))
-        .rounded(theme.px(theme::CONTROL_RADIUS, scale))
-        .border(theme::px(theme::BORDER_WIDTH, scale))
-        .border_color(if selected {
-            theme::ACCENT
-        } else {
-            theme::LINE_STRONG
-        })
-        .bg(if selected { theme::ACCENT } else { theme::FILL })
-        .when(selected, |btn| {
-            btn.text_color(theme::INK).font_weight(FontWeight::BOLD)
-        })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapInfoEvent {
     Close,
@@ -301,7 +278,7 @@ impl Render for MapInfoView {
                     "위험 모드만".into()
                 };
                 risk.child(
-                    action_button(label.clone(), ButtonKind::Normal, theme, scale)
+                    theme::button(label.clone(), ButtonKind::Normal, theme, scale)
                         .text_size(theme.px(11.5, scale))
                         .id("map-info-toggle-mods")
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
@@ -315,7 +292,7 @@ impl Render for MapInfoView {
                 )
             });
 
-        let header = theme::ledger_header_sub("지도 정보", None, theme, scale)
+        let header = theme::overlay_header("지도 정보", None, theme, scale)
             .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)
@@ -386,22 +363,15 @@ impl Render for MapInfoView {
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .rounded(theme.px(theme::RADIUS, scale))
-                    .border(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(theme::LINE)
-                    .overflow_hidden()
-                    .children(
-                        metric_values
-                            .into_iter()
-                            .take(if report.atlas_loot.is_some() { 4 } else { 3 })
-                            .enumerate()
-                            .map(|(idx, (label, short, value, hi))| {
-                                stat_cell(label, short, value, hi, idx == 0, theme, scale)
-                            }),
-                    ),
+                div().flex().flex_shrink_0().children(
+                    metric_values
+                        .into_iter()
+                        .take(if report.atlas_loot.is_some() { 4 } else { 3 })
+                        .enumerate()
+                        .map(|(idx, (label, short, value, hi))| {
+                            stat_cell(label, short, value, hi, idx == 0, theme, scale)
+                        }),
+                ),
             )
             .child(risk)
             .when(uncertain, |body| {
@@ -413,8 +383,6 @@ impl Render for MapInfoView {
                         .py(theme.px(6., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
                         .bg(theme::WARNING_BG)
-                        .border(theme::px(theme::BORDER_WIDTH, scale))
-                        .border_color(theme::WARNING_BORDER)
                         .text_size(theme.px(12., scale))
                         .text_color(theme::WARNING_TEXT)
                         .when(report.unidentified, |warning| {
@@ -512,20 +480,9 @@ impl Render for MapInfoView {
                     .py(theme.px(6., scale))
                     .border_t(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::LINE)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .items_center()
-                            .gap(theme.px(5., scale))
-                            .text_size(theme.px(11., scale))
-                            .text_color(theme::DIM_TEXT)
-                            .child(theme::key_combo("Esc", true, theme, scale))
-                            .child("닫기"),
-                    )
+                    .child(div().flex_1())
                     .child(
                         theme::button("복사", ButtonKind::Normal, theme, scale)
-                            .h(theme.px(26., scale))
                             .px(theme.px(8., scale))
                             .text_size(theme.px(11.5, scale))
                             .id("map-info-copy")
@@ -539,7 +496,6 @@ impl Render for MapInfoView {
                     .when(self.has_item_links, |footer| {
                         footer.child(
                             theme::button("아이템 링크 열기 ↗", ButtonKind::Primary, theme, scale)
-                                .h(theme.px(26., scale))
                                 .px(theme.px(8., scale))
                                 .text_size(theme.px(11.5, scale))
                                 .id("map-info-item-links")

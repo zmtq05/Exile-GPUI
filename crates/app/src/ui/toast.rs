@@ -568,20 +568,11 @@ impl Render for NoticeView {
         let theme = cx.global::<Theme>();
         let width = theme::px(self.viewport.0 as f32, scale);
         let is_error = self.level == NoticeLevel::Error;
-        let rail_color = if is_error {
-            theme::DANGER
+        let rail_color = theme::LINE_STRONG;
+        let glyph_color = if is_error {
+            theme::DANGER_TEXT
         } else {
             theme::ACCENT
-        };
-        let icon_bg = if is_error {
-            theme::DANGER_BG
-        } else {
-            theme::ACCENT_BG
-        };
-        let icon_border = if is_error {
-            theme::DANGER_BORDER
-        } else {
-            theme::ACCENT_BORDER
         };
         let mut panel = theme::panel_frame(theme, scale)
             .rounded(theme.px(theme::RADIUS, scale))
@@ -591,7 +582,7 @@ impl Render for NoticeView {
             .pr(theme.px(14., scale))
             .py(theme.px(10., scale))
             .flex_shrink_0()
-            .border_color(icon_border);
+            .border_color(theme::LINE);
         if let Some(on_choice) = &self.on_choice {
             let id = self.id;
             panel = panel
@@ -626,6 +617,7 @@ impl Render for NoticeView {
                         .flex()
                         .flex_shrink_0()
                         .flex_wrap()
+                        .justify_end()
                         .gap(theme.px(theme::GAP, scale))
                         .children(self.actions.iter().enumerate().map(|(index, &action)| {
                             let on_choice = Rc::clone(on_choice);
@@ -680,13 +672,9 @@ impl Render for NoticeView {
                                 .justify_center()
                                 .flex_shrink_0()
                                 .size(theme::px(theme::TOAST_ICON, scale))
-                                .rounded(theme.px(theme::RADIUS, scale))
-                                .bg(icon_bg)
-                                .border(theme::px(theme::BORDER_WIDTH, scale))
-                                .border_color(icon_border)
                                 .text_size(theme.px(15., scale))
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(rail_color)
+                                .text_color(glyph_color)
                                 .child(if is_error { "!" } else { "✓" }),
                         )
                         .child(

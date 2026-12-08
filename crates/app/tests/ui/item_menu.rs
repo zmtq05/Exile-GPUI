@@ -59,7 +59,7 @@ fn header_close_emits_close_without_picking() {
     let close = cx.debug_bounds("item-menu-close").unwrap();
     let row = cx.debug_bounds("wiki: 장비").unwrap();
     let scale = cx.update(|window, _| window.scale_factor());
-    assert_eq!(header.size.height, px(38. / scale));
+    assert_eq!(header.size.height, px(30. / scale));
     assert_eq!(row.size.height, px(34. / scale));
     assert!(header.contains(&close.center()));
     cx.simulate_click(close.center(), Modifiers::default());

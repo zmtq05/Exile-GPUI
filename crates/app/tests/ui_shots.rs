@@ -173,7 +173,7 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
                 gallery
-                    .shot(cx, "map-info", (448, 430), |_, _| {
+                    .shot(cx, "map-info", (520, 430), |_, _| {
                         MapInfoView::new(fixtures::map_report(), true)
                     })
                     .await;
