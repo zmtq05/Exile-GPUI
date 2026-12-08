@@ -38,6 +38,10 @@ pub enum HookEvent {
         id: u64,
     },
     EscapeLongPress,
+    Calibration {
+        id: u64,
+        key: CalibrationKey,
+    },
     DismissEscapeMenu {
         id: u64,
     },
@@ -51,6 +55,13 @@ pub enum HookEvent {
     Foreground(bool),
     Mouse(MouseEvent),
     ModeEnded(EndedMode),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationKey {
+    Adjust { x: i32, y: i32, resize: bool },
+    Save,
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

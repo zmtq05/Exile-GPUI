@@ -14,6 +14,7 @@ pub(super) struct Controls {
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
+    pub(super) calibration: AtomicU64,
 }
 
 impl Controls {

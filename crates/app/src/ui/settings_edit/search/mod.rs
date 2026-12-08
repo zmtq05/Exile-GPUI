@@ -1,13 +1,14 @@
 mod render;
 
 use std::{
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
 
 use exile_core::search_strings::{
-    DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, List, NumberRange, SearchStrings,
-    new_list_id_error,
+    DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange,
+    SearchStrings, new_list_id_error,
 };
 use gpui::{
     App, Context, Entity, Focusable as _, Point, ScrollHandle, Subscription, Task, Window,
@@ -15,13 +16,19 @@ use gpui::{
 };
 
 use super::super::{SearchSaveResult, SettingsWindow, TextInput};
-use crate::ui::text_input::TextInputClipboard;
+use crate::{
+    omni::{CalibrationNeed, TemplateCache},
+    ui::{settings_window::SettingsEvent, text_input::TextInputClipboard},
+};
 
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
     lists_scroll: ScrollHandle,
-    entries_scroll: ScrollHandle,
-    strings_scroll: ScrollHandle,
+    editor_scroll: ScrollHandle,
+    string_inputs: Vec<SearchInput>,
+    calibration: HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
+    game_connected: bool,
+    calibration_hook_ready: bool,
     issues_scroll: ScrollHandle,
     path: Option<PathBuf>,
     state: LoadState,
@@ -75,14 +82,26 @@ struct SearchInput {
 }
 
 impl SearchInput {
-    fn new(key: Field, cx: &mut Context<SettingsWindow>) -> Self {
+    fn new(key: Option<Field>, cx: &mut Context<SettingsWindow>) -> Self {
         let entity = cx.new(|cx| TextInput::new("", cx));
         let observer = cx.observe(&entity, move |view, entity, cx| {
             view.disarm_close(cx);
             let input = entity.read(cx);
             let composing = input.is_composing();
             let saving = view.search_saving(cx);
-            let field = &mut view.search.inputs[key as usize];
+            let index = if key.is_none() {
+                view.search
+                    .string_inputs
+                    .iter()
+                    .position(|input| input.entity == entity)
+            } else {
+                None
+            };
+            let field = match (key, index) {
+                (Some(key), _) => &mut view.search.inputs[key as usize],
+                (None, Some(index)) => &mut view.search.string_inputs[index],
+                _ => return,
+            };
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
             let edited = !composing
@@ -92,7 +111,18 @@ impl SearchInput {
             if edited {
                 field.committed = input.text().to_owned();
                 if let LoadState::Ready(ready) = &mut view.search.state {
-                    ready.edit(key, input.text());
+                    if let Some(key) = key {
+                        ready.edit(key, input.text());
+                    } else if let Some(index) = index
+                        && let Some(EntryBody::Strings(strings)) =
+                            ready.entry_mut().map(|entry| &mut entry.body)
+                        && let Some(value) = strings.get_mut(index)
+                    {
+                        *value = input.text().to_owned();
+                        ready.confirm_reload = false;
+                        ready.confirm_overwrite = false;
+                        ready.clear_status();
+                    }
                 }
             }
             if composition_changed
@@ -142,6 +172,9 @@ struct ReadyState {
     selected_string: Option<usize>,
     reorder: RowGroup,
     adding_list: bool,
+    collapsed: HashSet<String>,
+    duplicate_list: Option<List>,
+    confirm_delete_entry: bool,
     new_id_text: String,
     new_name_text: String,
     confirm_delete_list: bool,
@@ -175,6 +208,9 @@ impl ReadyState {
             selected_string: None,
             reorder: RowGroup::default(),
             adding_list: false,
+            collapsed: HashSet::new(),
+            duplicate_list: None,
+            confirm_delete_entry: false,
             new_id_text: String::new(),
             new_name_text: String::new(),
             confirm_delete_list: false,
@@ -186,6 +222,10 @@ impl ReadyState {
             copy_error: false,
             copy_task: None,
         };
+        ready.clamp_selection();
+        ready.selected_entry = ready
+            .list()
+            .and_then(|list| (!list.entries.is_empty()).then_some(0));
         ready.clamp_selection();
         ready
     }
@@ -252,10 +292,12 @@ impl ReadyState {
 
     fn clamp_selection(&mut self) {
         self.selected_list = clamp_index(self.selected_list, self.draft.lists.len());
-        self.selected_entry = clamp_index(
-            self.selected_entry,
-            self.list().map_or(0, |list| list.entries.len()),
-        );
+        self.selected_entry = self.selected_entry.and_then(|selected| {
+            clamp_index(
+                Some(selected),
+                self.list().map_or(0, |list| list.entries.len()),
+            )
+        });
         let string_count = match self.entry().map(|entry| &entry.body) {
             Some(EntryBody::Strings(strings)) => strings.len(),
             _ => 0,
@@ -266,8 +308,15 @@ impl ReadyState {
     fn visible(&self, field: Field) -> bool {
         match field {
             Field::NewId | Field::NewName => self.adding_list,
-            Field::ListName => self.list().is_some(),
-            Field::EntryName | Field::Value => self.entry().is_some(),
+            Field::ListName => !self.adding_list && self.entry().is_none() && self.list().is_some(),
+            Field::EntryName => !self.adding_list && self.entry().is_some(),
+            Field::Value => {
+                !self.adding_list
+                    && matches!(
+                        self.entry().map(|entry| &entry.body),
+                        Some(EntryBody::Template { .. })
+                    )
+            }
             Field::Start | Field::Min | Field::Max => {
                 matches!(
                     self.entry().map(|entry| &entry.body),
@@ -294,15 +343,10 @@ impl ReadyState {
                 }
             }
             Field::Value => {
-                let selected = self.selected_string;
-                match self.entry_mut().map(|entry| &mut entry.body) {
-                    Some(EntryBody::Template { template, .. }) => *template = text.to_owned(),
-                    Some(EntryBody::Strings(strings)) => {
-                        if let Some(value) = selected.and_then(|index| strings.get_mut(index)) {
-                            *value = text.to_owned();
-                        }
-                    }
-                    None => {}
+                if let Some(EntryBody::Template { template, .. }) =
+                    self.entry_mut().map(|entry| &mut entry.body)
+                {
+                    *template = text.to_owned();
                 }
             }
             Field::Start | Field::Min | Field::Max => {
@@ -376,6 +420,13 @@ enum Action {
     List(RowAction),
     Entry(RowAction),
     String(RowAction),
+    Select(usize, Option<usize>),
+    ToggleCollapsed(usize),
+    MoveEntry(usize, usize, usize),
+    ToggleEnabled,
+    Calibrate(usize),
+    DuplicateList,
+    ConfirmEntryDelete(bool),
     AddForm(bool),
     AddList,
     ConfirmListDelete(bool),
@@ -434,10 +485,13 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
 impl SearchEdits {
     pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
         Self {
-            inputs: FIELDS.map(|key| SearchInput::new(key, cx)),
+            inputs: FIELDS.map(|key| SearchInput::new(Some(key), cx)),
             lists_scroll: ScrollHandle::new(),
-            entries_scroll: ScrollHandle::new(),
-            strings_scroll: ScrollHandle::new(),
+            editor_scroll: ScrollHandle::new(),
+            string_inputs: Vec::new(),
+            calibration: HashMap::new(),
+            game_connected: false,
+            calibration_hook_ready: false,
             issues_scroll: ScrollHandle::new(),
             path: None,
             state: LoadState::Idle,
@@ -448,7 +502,10 @@ impl SearchEdits {
     pub(in crate::ui::settings_window) fn inputs(
         &self,
     ) -> impl Iterator<Item = &Entity<TextInput>> {
-        self.inputs.iter().map(|field| &field.entity)
+        self.inputs
+            .iter()
+            .chain(&self.string_inputs)
+            .map(|field| &field.entity)
     }
 
     fn saving(&self) -> bool {
@@ -484,7 +541,9 @@ impl SearchEdits {
     }
 
     fn load(&mut self, path: PathBuf, cx: &mut Context<SettingsWindow>) {
-        reset_entries_scroll(&self.entries_scroll);
+        reset_scroll(&self.editor_scroll);
+        reset_scroll(&self.lists_scroll);
+        self.string_inputs.clear();
         self.path = Some(path.clone());
         self.state = LoadState::Loading;
         let load = cx
@@ -502,6 +561,7 @@ impl SearchEdits {
                 if let LoadState::Ready(ready) = &mut search.state {
                     rebind_add(&mut search.inputs, ready, false, cx);
                     rebind_selection(&mut search.inputs, ready, Field::ListName, cx);
+                    search.string_inputs = string_inputs(ready, cx);
                 }
                 cx.notify();
             });
@@ -540,7 +600,7 @@ impl SearchEdits {
     }
 }
 
-fn reset_entries_scroll(scroll: &ScrollHandle) {
+fn reset_scroll(scroll: &ScrollHandle) {
     scroll.set_offset(Point::default());
     // A reveal requested before this frame must not carry over to the next list.
     scroll.scroll_to_top_of_item(0);
@@ -577,6 +637,7 @@ fn rebind_add(
     cx: &mut Context<SettingsWindow>,
 ) {
     ready.adding_list = adding;
+    ready.duplicate_list = None;
     ready.new_id_text.clear();
     ready.new_name_text.clear();
     for key in [Field::NewId, Field::NewName] {
@@ -591,6 +652,7 @@ fn rebind_selection(
     cx: &mut Context<SettingsWindow>,
 ) {
     ready.confirm_delete_list = false;
+    ready.confirm_delete_entry = false;
     if matches!(from, Field::ListName) {
         inputs[Field::ListName as usize].rebind(ready.list().map_or("", |list| &list.name), cx);
     }
@@ -609,17 +671,125 @@ fn rebind_selection(
     }
     let value = match ready.entry().map(|entry| &entry.body) {
         Some(EntryBody::Template { template, .. }) => template,
-        Some(EntryBody::Strings(strings)) => ready
-            .selected_string
-            .and_then(|index| strings.get(index))
-            .map_or("", String::as_str),
-        None => "",
+        _ => "",
     };
     inputs[Field::Value as usize].rebind(value, cx);
 }
 
+fn string_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<SearchInput> {
+    let Some(EntryBody::Strings(strings)) = ready.entry().map(|entry| &entry.body) else {
+        return Vec::new();
+    };
+    strings
+        .iter()
+        .map(|text| {
+            let mut field = SearchInput::new(None, cx);
+            field.rebind(text, cx);
+            field
+        })
+        .collect()
+}
+
 impl SettingsWindow {
+    pub fn update_search_calibration(
+        &mut self,
+        saved: &SearchStrings,
+        templates: &TemplateCache,
+        connected: bool,
+        keyboard_ready: bool,
+        context: Option<&exile_core::detect::CaptureContext>,
+        cx: &mut Context<Self>,
+    ) {
+        let statuses = saved
+            .detect_lists()
+            .map(|list| {
+                let status = match context {
+                    Some(context) => templates.calibration_need(&list.id, context),
+                    None if templates.needs_calibration(&list.id, None) => {
+                        CalibrationNeed::NotCalibrated
+                    }
+                    None => CalibrationNeed::Ready,
+                };
+                let size = (status == CalibrationNeed::Ready)
+                    .then(|| context.map(|context| context.client_size))
+                    .flatten();
+                (list.id.clone(), (status, size))
+            })
+            .collect();
+        if self.search.game_connected != connected
+            || self.search.calibration_hook_ready != keyboard_ready
+            || self.search.calibration != statuses
+        {
+            self.search.calibration_hook_ready = keyboard_ready;
+            self.search.game_connected = connected;
+            self.search.calibration = statuses;
+            cx.notify();
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn update_search_focus(
+        &mut self,
+        window: &Window,
+        cx: &App,
+    ) {
+        if let Some(index) = self
+            .search
+            .string_inputs
+            .iter()
+            .position(|input| input.entity.read(cx).focus_handle(cx).is_focused(window))
+            && let LoadState::Ready(ready) = &mut self.search.state
+        {
+            ready.selected_string = Some(index);
+            ready.reorder = RowGroup::String;
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn search_enter(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.search_blocked(cx) {
+            return false;
+        }
+        let Some(index) = self
+            .search
+            .string_inputs
+            .iter()
+            .position(|input| input.entity.read(cx).focus_handle(cx).is_focused(window))
+        else {
+            return false;
+        };
+        if let Some(input) = self.search.string_inputs[index + 1..]
+            .iter()
+            .find(|input| input.read_only.is_none())
+        {
+            window.focus(&input.entity.read(cx).focus_handle(cx), cx);
+            cx.notify();
+        } else {
+            self.search_action(Action::AddString, window, cx);
+        }
+        true
+    }
     pub fn search_input(&self, id: &str) -> Option<&Entity<TextInput>> {
+        if let Some(index) = id
+            .strip_prefix("search-string-input-")
+            .and_then(|index| index.parse::<usize>().ok())
+        {
+            return self
+                .search
+                .string_inputs
+                .get(index)
+                .map(|field| &field.entity);
+        }
+        if id == Field::Value.id()
+            && let LoadState::Ready(ready) = &self.search.state
+            && let Some(field) = ready
+                .selected_string
+                .and_then(|index| self.search.string_inputs.get(index))
+        {
+            return Some(&field.entity);
+        }
         FIELDS
             .into_iter()
             .find(|field| field.id() == id)
@@ -716,6 +886,20 @@ impl SettingsWindow {
             }
         }
         match action {
+            Action::Calibrate(index) => {
+                if let LoadState::Ready(ready) = &self.search.state
+                    && let Some(list) = ready.draft.lists.get(index)
+                    && self.search.game_connected
+                    && self.search.calibration_hook_ready
+                    && list.enabled
+                    && self.search.calibration.contains_key(&list.id)
+                {
+                    cx.emit(SettingsEvent::Calibrate {
+                        list_id: list.id.clone(),
+                    });
+                }
+                return;
+            }
             Action::CopyExpression => {
                 if let LoadState::Ready(ready) = &mut self.search.state
                     && let Some(text) = ready.copy_expression()
@@ -783,8 +967,111 @@ impl SettingsWindow {
             _ => {}
         }
         let inputs = &mut self.search.inputs;
-        let entries_scroll = &self.search.entries_scroll;
+        let strings_ui = &mut self.search.string_inputs;
+        let editor_scroll = &self.search.editor_scroll;
+        let tree_scroll = &self.search.lists_scroll;
         let rebind = match action {
+            Action::Select(list, entry) => {
+                let Some(record) = ready.draft.lists.get(list) else {
+                    return;
+                };
+                if entry.is_some() {
+                    ready.collapsed.remove(&record.id);
+                }
+                rebind_add(inputs, ready, false, cx);
+                ready.reorder = if entry.is_some() {
+                    RowGroup::Entry
+                } else {
+                    RowGroup::List
+                };
+                if ready.selected_list == Some(list) && ready.selected_entry == entry {
+                    ready.confirm_delete_list = false;
+                    ready.confirm_delete_entry = false;
+                    cx.notify();
+                    return;
+                }
+                ready.selected_list = Some(list);
+                ready.selected_entry = entry;
+                ready.selected_string = None;
+                reset_scroll(editor_scroll);
+                Some(Field::ListName)
+            }
+            Action::ToggleCollapsed(index) => {
+                let Some(list) = ready.draft.lists.get(index) else {
+                    return;
+                };
+                if !ready.collapsed.remove(&list.id) {
+                    ready.collapsed.insert(list.id.clone());
+                }
+                None
+            }
+            Action::MoveEntry(list, from, to) => {
+                if ready.selected_list == Some(list) {
+                    return self.search_action(
+                        Action::Entry(RowAction::Move(from, to)),
+                        window,
+                        cx,
+                    );
+                }
+                if let Some(record) = ready.draft.lists.get_mut(list)
+                    && super::reorder::move_item(&mut record.entries, from, to)
+                {
+                    ready.selected_list = Some(list);
+                    ready.selected_entry = Some(to);
+                    ready.selected_string = None;
+                    ready.reorder = RowGroup::Entry;
+                    rebind_add(inputs, ready, false, cx);
+                    reset_scroll(editor_scroll);
+                    Some(Field::ListName)
+                } else {
+                    None
+                }
+            }
+            Action::ToggleEnabled => {
+                if let Some(list) = ready.list_mut() {
+                    list.enabled = !list.enabled;
+                }
+                None
+            }
+            Action::DuplicateList => {
+                let Some(list) = ready.list().cloned() else {
+                    return;
+                };
+                rebind_add(inputs, ready, true, cx);
+                let mut suffix = 1;
+                loop {
+                    let ending = if suffix == 1 {
+                        "_copy".to_owned()
+                    } else {
+                        format!("_copy{suffix}")
+                    };
+                    let base = list
+                        .id
+                        .chars()
+                        .take(MAX_NEW_LIST_ID_CHARS - ending.len())
+                        .collect::<String>();
+                    let id = format!("{base}{ending}");
+                    if !ready
+                        .draft
+                        .lists
+                        .iter()
+                        .any(|list| list.id.eq_ignore_ascii_case(&id))
+                    {
+                        ready.new_id_text = id;
+                        break;
+                    }
+                    suffix += 1;
+                }
+                ready.new_name_text = format!("{} 사본", list.name);
+                inputs[Field::NewId as usize].rebind(&ready.new_id_text, cx);
+                inputs[Field::NewName as usize].rebind(&ready.new_name_text, cx);
+                ready.duplicate_list = Some(list);
+                None
+            }
+            Action::ConfirmEntryDelete(confirm) => {
+                ready.confirm_delete_entry = confirm;
+                None
+            }
             Action::List(action) => {
                 if let RowAction::Delete(index) = action
                     && (!ready.confirm_delete_list || ready.selected_list != Some(index))
@@ -792,7 +1079,7 @@ impl SettingsWindow {
                     return;
                 }
                 if change_rows(&mut ready.draft.lists, &mut ready.selected_list, action) {
-                    reset_entries_scroll(entries_scroll);
+                    reset_scroll(editor_scroll);
                     ready.selected_entry = None;
                     ready.selected_string = None;
                     Some(Field::ListName)
@@ -801,18 +1088,12 @@ impl SettingsWindow {
                 }
             }
             Action::Entry(action) => {
+                if matches!(action, RowAction::Delete(_)) && !ready.confirm_delete_entry {
+                    return;
+                }
                 let mut selected = ready.selected_entry;
                 let Some(list) = ready.list_mut() else { return };
-                let len = list.entries.len();
-                let destination = match action {
-                    RowAction::Move(from, to) if from != to && from < len && to < len => Some(to),
-                    RowAction::Move(..) => return,
-                    _ => None,
-                };
                 let changed = change_rows(&mut list.entries, &mut selected, action);
-                if let Some(index) = destination {
-                    entries_scroll.scroll_to_item(index);
-                }
                 ready.selected_entry = selected;
                 if changed {
                     ready.selected_string = None;
@@ -829,9 +1110,29 @@ impl SettingsWindow {
                 if matches!(action, RowAction::Delete(_)) && strings.len() <= 1 {
                     return;
                 }
-                let changed = change_rows(strings, &mut selected, action);
+                change_rows(strings, &mut selected, action);
+                match action {
+                    RowAction::Move(from, to) => {
+                        super::reorder::move_item(strings_ui, from, to);
+                    }
+                    RowAction::Delete(index) => {
+                        strings_ui.remove(index);
+                    }
+                    RowAction::Select(index) => {
+                        if let Some(field) = strings_ui
+                            .get(index)
+                            .filter(|field| field.read_only.is_none())
+                        {
+                            window.focus(&field.entity.read(cx).focus_handle(cx), cx);
+                        }
+                    }
+                }
                 ready.selected_string = selected;
-                changed.then_some(Field::Value)
+                if matches!(action, RowAction::Select(index) if strings_ui.get(index).is_some_and(|field| field.read_only.is_some()))
+                {
+                    window.focus(&self.focus_handle, cx);
+                }
+                None
             }
             Action::AddForm(adding) => {
                 rebind_add(inputs, ready, adding, cx);
@@ -843,16 +1144,34 @@ impl SettingsWindow {
                 {
                     return;
                 }
-                ready.selected_list = Some(ready.draft.lists.len());
-                ready.draft.lists.push(List {
-                    id: std::mem::take(&mut ready.new_id_text),
-                    name: std::mem::take(&mut ready.new_name_text),
-                    entries: Vec::new(),
-                });
+                let (index, mut list) = match ready.duplicate_list.take() {
+                    Some(list) => (
+                        ready
+                            .draft
+                            .lists
+                            .iter()
+                            .position(|source| source.id == list.id)
+                            .map_or(ready.draft.lists.len(), |index| index + 1),
+                        list,
+                    ),
+                    None => (
+                        ready.draft.lists.len(),
+                        List {
+                            enabled: true,
+                            id: String::new(),
+                            name: String::new(),
+                            entries: Vec::new(),
+                        },
+                    ),
+                };
+                list.id = std::mem::take(&mut ready.new_id_text);
+                list.name = std::mem::take(&mut ready.new_name_text);
+                ready.selected_list = Some(index);
+                ready.draft.lists.insert(index, list);
                 ready.selected_entry = None;
                 ready.selected_string = None;
                 ready.reorder = RowGroup::List;
-                reset_entries_scroll(entries_scroll);
+                reset_scroll(editor_scroll);
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
             }
@@ -861,7 +1180,11 @@ impl SettingsWindow {
                 None
             }
             Action::AddEntry(template) => {
+                if ready.adding_list {
+                    rebind_add(inputs, ready, false, cx);
+                }
                 let Some(list) = ready.list_mut() else { return };
+                let id = list.id.clone();
                 let index = list.entries.len();
                 list.entries.push(if template {
                     Entry {
@@ -881,10 +1204,10 @@ impl SettingsWindow {
                         body: EntryBody::Strings(vec![String::new()]),
                     }
                 });
+                ready.collapsed.remove(&id);
                 ready.selected_entry = Some(index);
                 ready.selected_string = None;
                 ready.reorder = RowGroup::Entry;
-                entries_scroll.scroll_to_item(index);
                 Some(Field::EntryName)
             }
             Action::DuplicateEntry => {
@@ -898,7 +1221,6 @@ impl SettingsWindow {
                 list.entries.insert(index + 1, duplicate);
                 ready.selected_entry = Some(index + 1);
                 ready.reorder = RowGroup::Entry;
-                entries_scroll.scroll_to_item(index + 1);
                 Some(Field::EntryName)
             }
             Action::AddString => {
@@ -911,19 +1233,27 @@ impl SettingsWindow {
                 strings.push(String::new());
                 ready.selected_string = Some(index);
                 ready.reorder = RowGroup::String;
-                Some(Field::Value)
+                let input = SearchInput::new(None, cx);
+                window.focus(&input.entity.read(cx).focus_handle(cx), cx);
+                strings_ui.push(input);
+                editor_scroll.scroll_to_bottom();
+                None
             }
             Action::Revert => {
                 let restored_list = clamp_index(ready.selected_list, ready.loaded.lists.len())
                     .map(|index| ready.loaded.lists[index].id.as_str());
                 if ready.list().map(|list| list.id.as_str()) != restored_list {
-                    reset_entries_scroll(entries_scroll);
+                    reset_scroll(editor_scroll);
                 }
                 ready.draft = ready.loaded.clone();
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
             }
-            Action::CopyExpression | Action::Save | Action::Reload | Action::Overwrite => {
+            Action::Calibrate(_)
+            | Action::CopyExpression
+            | Action::Save
+            | Action::Reload
+            | Action::Overwrite => {
                 unreachable!()
             }
         };
@@ -932,8 +1262,36 @@ impl SettingsWindow {
             self.pending_input_focus = None;
         }
         ready.clamp_selection();
+        if matches!(
+            action,
+            Action::AddEntry(_)
+                | Action::DuplicateEntry
+                | Action::Entry(RowAction::Move(..))
+                | Action::Select(..)
+                | Action::AddList
+        ) && let Some(list) = ready.selected_list
+        {
+            let row = ready.draft.lists[..list]
+                .iter()
+                .map(|list| {
+                    1 + if ready.collapsed.contains(&list.id) {
+                        0
+                    } else {
+                        list.entries.len()
+                    }
+                })
+                .sum::<usize>();
+            tree_scroll.scroll_to_item(row + ready.selected_entry.map_or(0, |entry| entry + 1));
+        }
         if let Some(field) = rebind {
             rebind_selection(inputs, ready, field, cx);
+            let focused_string = strings_ui
+                .iter()
+                .any(|field| field.entity.read(cx).focus_handle(cx).is_focused(window));
+            *strings_ui = string_inputs(ready, cx);
+            if focused_string {
+                window.focus(&self.focus_handle, cx);
+            }
         }
         if FIELDS.into_iter().any(|field| {
             (!ready.visible(field) || inputs[field as usize].read_only.is_some())

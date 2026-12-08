@@ -285,6 +285,14 @@ impl CaptureState {
     pub fn clear(&mut self) {
         self.pending = None;
     }
+    pub(crate) fn rebase_calibration(&mut self, from: u64, to: u64) {
+        if let Some((_, CaptureKind::FullClient, epoch)) = &mut self.pending
+            && *epoch == from
+        {
+            *epoch = to;
+        }
+    }
+
     pub fn pending_id(&self) -> Option<u64> {
         self.pending.as_ref().map(|p| p.0)
     }
@@ -590,6 +598,7 @@ mod tests {
     fn wheel_end_preserves_direct_paste_and_purchase() {
         let search = SearchStrings {
             lists: vec![exile_core::search_strings::List {
+                enabled: true,
                 id: UNIVERSAL_ID.into(),
                 name: "범용".into(),
                 entries: vec![Entry {

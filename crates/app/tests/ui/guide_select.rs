@@ -277,6 +277,7 @@ fn open_slots(slots: &mut SlotOverlay) {
 fn opening_slots_cancels_search_work() {
     let search = SearchStrings {
         lists: vec![List {
+            enabled: true,
             id: "universal".into(),
             name: "Synthetic".into(),
             entries: vec![Entry {

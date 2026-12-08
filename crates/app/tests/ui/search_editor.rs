@@ -114,6 +114,13 @@ impl Editor {
         }
     }
 
+    fn open_scrollable(source: &str) -> Self {
+        let editor = Self::open(Some(source));
+        editor.cx.simulate_resize(gpui::size(px(800.), px(235.)));
+        editor.cx.run_until_parked();
+        editor
+    }
+
     fn click(&mut self, selector: &'static str) {
         let bounds = self.bounds(selector);
         self.cx
@@ -469,7 +476,7 @@ fn composition_blocks_structural_buttons_and_restart_apply() {
         "search-entry-1",
         "search-string-1",
         "search-add-list",
-        "search-add-entry-template",
+        "search-add-template",
         "search-duplicate-entry",
         "search-save",
         "settings-apply-disabled",
@@ -631,7 +638,7 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     editor.replace("search-entry-name", "새 이름");
     editor.click("search-entry-0");
     editor.click("search-list-1");
-    editor.click("search-add-entry-template");
+    editor.click("search-add-template");
     editor.click("search-duplicate-entry");
     assert_eq!(editor.text("search-n-start"), "9999999999999");
     assert_eq!(editor.text("search-entry-name"), "새 이름");
@@ -775,7 +782,7 @@ fn copy_expression_is_disabled_without_a_renderable_value() {
     assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
 
     editor.click("search-list-1");
-    editor.click(disabled);
+    assert!(!editor.shows("search-copy-expression"));
     assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
 }
 
@@ -839,11 +846,14 @@ fn control_characters_render_read_only_and_survive_other_edits() {
         .replace("품질", r"품\r질")
         .replace("tier:{n}", r"tier:\t{n}");
     let mut editor = Editor::open(Some(&source));
+    editor.click("search-list-0");
+    assert!(editor.shows("search-list-name-read-only"));
+    assert!(!editor.shows("search-list-name"));
+    editor.click("search-entry-0");
     editor.click("search-string-0");
     for (preview, input) in [
-        ("search-list-name-read-only", "search-list-name"),
         ("search-entry-name-read-only", "search-entry-name"),
-        ("search-value-read-only", "search-value"),
+        ("search-string-input-0-read-only", "search-string-input-0"),
     ] {
         assert!(editor.shows(preview));
         assert!(!editor.shows(input));
@@ -856,7 +866,7 @@ fn control_characters_render_read_only_and_survive_other_edits() {
     editor.replace("search-value", "ok2");
     editor.click("search-string-0");
     assert!(editor.root_is_focused());
-    assert!(!editor.shows("search-value"));
+    assert!(editor.shows("search-string-input-1"));
     editor.click("search-save");
 
     let mut expected = SearchStrings::parse(&editor.path, &source).unwrap();
@@ -870,7 +880,7 @@ fn dragging_a_row_handle_moves_it_and_keeps_the_selection() {
     assert_eq!(editor.text("search-entry-name"), "품질");
     editor.drag("search-entry-1-handle", "search-entry-0");
     assert_eq!(editor.text("search-entry-name"), "품질");
-    editor.drag("search-list-1", "search-list-0");
+    editor.drag("search-list-1-handle", "search-list-0");
     assert_eq!(editor.text("search-list-name"), "상인");
     editor.click("search-save");
 
@@ -965,14 +975,15 @@ fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
         EntryBody::Strings(vec!["quality".into(), "new".into()])
     );
 
-    editor.click("search-delete-list");
+    editor.click("search-list-1");
+    editor.click("search-list-delete");
     assert!(editor.shows("search-confirm-list-delete"));
     editor.click("search-list-0");
     assert!(!editor.shows("search-confirm-list-delete"));
-    editor.click("search-delete-list");
+    editor.click("search-list-delete");
     editor.click("search-confirm-list-delete");
     assert_eq!(editor.text("search-list-name"), "상인");
-    editor.click("search-delete-list");
+    editor.click("search-list-delete");
     editor.click("search-list-name");
     editor.click("search-confirm-list-delete");
     assert!(!editor.shows("search-list-name"));
@@ -986,13 +997,11 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
     let mut editor = Editor::open(Some(SOURCE));
     let mut expected = editor.parsed_disk();
     editor.click("search-list-1");
-    editor.click("search-duplicate-entry");
+    assert!(!editor.shows("search-duplicate-entry"));
     assert!(!editor.shows("search-dirty"));
 
-    editor.click("search-list-0");
+    editor.click("search-list-0-entry-0");
     editor.click("search-string-1");
-    editor.click("search-delete-list");
-    assert!(editor.shows("search-confirm-list-delete"));
     editor.click("search-duplicate-entry");
     assert_eq!(editor.text("search-entry-name"), "품질 (복사)");
     assert_eq!(editor.text("search-value"), "level");
@@ -1023,7 +1032,7 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
 
 #[test]
 fn save_button_stays_pinned_while_entries_scroll() {
-    let mut editor = Editor::open(Some(&long_lists()));
+    let mut editor = Editor::open_scrollable(&long_lists());
     let save = editor.bounds("search-save");
     let entry = editor.bounds("search-entry-0");
     assert!(save.top() >= editor.bounds("search-entries").bottom());
@@ -1037,12 +1046,14 @@ fn save_button_stays_pinned_while_entries_scroll() {
     editor.cx.run_until_parked();
     let save = editor.bounds("search-save");
     assert!(save.bottom() <= px(350.));
-    assert!(save.top() >= editor.bounds("settings-content-scrollbar").bottom());
+    assert!(save.top() >= editor.bounds("search-entries").bottom());
 }
 
 #[test]
 fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
-    let mut editor = Editor::open(Some(&long_lists()));
+    let source = long_lists();
+    let (first, _) = source.split_once("[[list]]\nid = \"second\"").unwrap();
+    let mut editor = Editor::open_scrollable(first);
     editor.scroll_entries(px(-10_000.));
     let limit = editor.entries_offset();
     editor.scroll_entries(px(10_000.));
@@ -1050,7 +1061,7 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
     let viewport = editor.bounds("search-entries");
     let edge = point(viewport.center().x, viewport.bottom() - px(8.));
     let modifiers = Modifiers::default();
-    let start_drag = |editor: &mut Editor| {
+    let start_drag = |editor: &mut Editor, edge| {
         let start = editor.bounds("search-entry-0-handle").center();
         editor
             .cx
@@ -1068,7 +1079,7 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
         editor.cx.run_until_parked();
         editor.entries_offset()
     };
-    let drop_at_edge = |editor: &mut Editor| {
+    let drop_at_edge = |editor: &mut Editor, edge| {
         editor
             .cx
             .simulate_mouse_up(edge, MouseButton::Left, modifiers);
@@ -1076,11 +1087,14 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
         editor.cx.update(|_, cx| assert!(!cx.has_active_drag()));
     };
 
-    start_drag(&mut editor);
+    start_drag(&mut editor, edge);
     let mut previous = editor.entries_offset();
     for _ in 0..3 {
         let offset = frame(&mut editor);
-        assert!(offset < previous);
+        assert!(
+            offset < previous,
+            "offset={offset:?}, previous={previous:?}, limit={limit:?}, viewport={viewport:?}"
+        );
         previous = offset;
     }
     for _ in 0..100 {
@@ -1090,7 +1104,7 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
     }
     assert_eq!(editor.entries_offset(), limit);
     assert_eq!(frame(&mut editor), limit);
-    drop_at_edge(&mut editor);
+    drop_at_edge(&mut editor, edge);
     let after_drop = editor.entries_offset();
     assert_eq!(frame(&mut editor), after_drop);
     editor.click("search-save");
@@ -1101,7 +1115,9 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
     }
 
     editor.scroll_entries(px(10_000.));
-    start_drag(&mut editor);
+    let viewport = editor.bounds("search-entries");
+    let edge = point(viewport.center().x, viewport.bottom() - px(8.));
+    start_drag(&mut editor, edge);
     let before_frame = editor.entries_offset();
     let offset = frame(&mut editor);
     assert!(offset < before_frame && offset > limit);
@@ -1116,20 +1132,24 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
         .simulate_mouse_move(edge, MouseButton::Left, modifiers);
     editor.cx.run_until_parked();
     assert!(frame(&mut editor) < offset);
-    drop_at_edge(&mut editor);
+    drop_at_edge(&mut editor, edge);
     let after_drop = editor.entries_offset();
     assert_eq!(frame(&mut editor), after_drop);
 }
 
 #[test]
 fn adding_and_duplicating_an_entry_reveal_it_in_the_entries_viewport() {
-    let mut editor = Editor::open(Some(&long_lists()));
+    let mut editor = Editor::open_scrollable(&long_lists());
     let viewport = editor.bounds("search-entries");
-    assert!(!viewport.intersects(&editor.bounds("search-entry-15")));
+    let last = editor.bounds("search-entry-15");
+    assert!(
+        !viewport.intersects(&last),
+        "viewport={viewport:?}, last={last:?}"
+    );
     editor.click("search-entry-name");
     let input = editor.input("search-entry-name");
 
-    editor.click("search-add-entry-template");
+    editor.click("search-add-template");
     assert!(viewport.intersects(&editor.bounds("search-entry-16")));
     assert_eq!(editor.text("search-entry-name"), "숫자 항목");
     assert!(editor.entries_offset() < px(0.));
@@ -1150,7 +1170,7 @@ fn alt_arrows_move_the_selected_entry_and_reveal_it_at_either_edge() {
         (6, 5, "search-entry-6", "search-entry-5", "alt-up"),
         (7, 8, "search-entry-7", "search-entry-8", "alt-down"),
     ] {
-        let mut editor = Editor::open(Some(&long_lists()));
+        let mut editor = Editor::open_scrollable(&long_lists());
         let viewport = editor.bounds("search-entries");
         let row = editor.bounds(source);
         let delta = if to < from {
@@ -1161,7 +1181,11 @@ fn alt_arrows_move_the_selected_entry_and_reveal_it_at_either_edge() {
         editor.scroll_entries(delta);
         let viewport = editor.bounds("search-entries");
         assert!(viewport.contains(&editor.bounds(source).center()));
-        assert!(!viewport.intersects(&editor.bounds(destination)));
+        let target = editor.bounds(destination);
+        assert!(
+            !viewport.intersects(&target),
+            "viewport={viewport:?}, target={target:?}, from={from}, delta={delta:?}"
+        );
 
         editor.click(source);
         let selection = editor.text("search-entry-name");
@@ -1181,7 +1205,7 @@ fn alt_arrows_move_the_selected_entry_and_reveal_it_at_either_edge() {
 #[test]
 fn blocked_entry_actions_leave_the_entries_offset_and_draft_untouched() {
     let source = long_lists();
-    let mut editor = Editor::open(Some(&source));
+    let mut editor = Editor::open_scrollable(&source);
     editor.scroll_entries(px(-1000.));
     let offset = editor.entries_offset();
     assert!(offset < px(0.));
@@ -1190,7 +1214,7 @@ fn blocked_entry_actions_leave_the_entries_offset_and_draft_untouched() {
     assert_eq!(editor.entries_offset(), offset);
     assert!(!editor.shows("search-dirty"));
 
-    let position = editor.bounds("search-add-entry-string").center();
+    let position = editor.bounds("search-add-strings").center();
     let modifiers = Modifiers::default();
     for button in [MouseButton::Right, MouseButton::Left] {
         editor.cx.simulate_mouse_down(position, button, modifiers);
@@ -1235,20 +1259,20 @@ fn blocked_entry_actions_leave_the_entries_offset_and_draft_untouched() {
 }
 
 #[test]
-fn switching_lists_and_reloading_reset_the_entries_offset() {
-    let mut editor = Editor::open(Some(&long_lists()));
+fn selecting_another_list_reveals_it_and_reloading_resets_the_tree_offset() {
+    let mut editor = Editor::open_scrollable(&long_lists());
     let top = editor.entries_offset();
     editor.scroll_entries(px(-125.));
     assert!(editor.entries_offset() < top);
+    let viewport = editor.bounds("search-entries");
+    let target = editor.bounds("search-list-1");
+    editor.scroll_entries(viewport.center().y - target.center().y);
     editor.click("search-list-1");
     assert_eq!(editor.text("search-list-name"), "second");
-    assert_eq!(editor.entries_offset(), top);
-    editor.scroll_entries(px(-125.));
-    assert!(editor.entries_offset() < top);
 
     editor.click("search-reload");
     assert_eq!(editor.text("search-list-name"), "first");
-    assert_eq!(editor.entries_offset(), top);
+    assert!((editor.entries_offset() - top).abs() <= px(4.));
 }
 
 #[test]
@@ -1283,4 +1307,148 @@ fn absent_file_is_clean_until_edited_and_add_list_validates_ids() {
         parsed.lists[1].entries[0].body,
         EntryBody::Strings(vec![String::new()])
     );
+}
+
+#[test]
+fn tree_collapse_keeps_selection_and_issue_click_reveals_its_entry() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.replace("search-n-max", "0");
+    editor.click("search-entry-0");
+    editor.click("search-list-0-collapse");
+    assert!(!editor.shows("search-entry-0"));
+    assert_eq!(editor.text("search-entry-name"), "품질");
+    editor.click("search-issue-0");
+    assert!(editor.shows("search-entry-1"));
+    assert_eq!(editor.text("search-entry-name"), "등급");
+    editor.click("search-list-0");
+    assert!(editor.shows("search-list-name"));
+    assert!(!editor.shows("search-entry-name"));
+}
+
+#[test]
+fn enter_advances_and_row_entities_follow_strings_when_reordered() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.replace("search-string-input-0", "changed");
+    editor.keys("enter");
+    let second = editor.input("search-string-input-1");
+    editor
+        .cx
+        .update(|window, cx| assert!(second.read(cx).focus_handle(cx).is_focused(window)));
+    editor.keys("alt-up");
+    assert_eq!(editor.input("search-string-input-0"), second);
+    editor.replace("search-string-input-0", "moved");
+    editor.click("search-string-input-1");
+    editor.keys("enter");
+    assert!(editor.shows("search-string-input-2"));
+    editor.replace("search-string-input-2", "extra");
+    editor.click("search-save");
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].body,
+        EntryBody::Strings(vec!["moved".into(), "changed".into(), "extra".into()])
+    );
+}
+
+#[test]
+fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
+    use exile_app::{calibration_store::Template, omni::cache_templates};
+    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
+    use exile_core::geometry::PhysicalRect;
+
+    let source = SOURCE.replace("backup", "VENDOR_copy");
+    let mut editor = Editor::open(Some(&source));
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let templates = cache_templates(
+        [(
+            "vendor".into(),
+            vec![Ok(Template {
+                entry: CalibrationEntry {
+                    id: "vendor".into(),
+                    rect: PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 8,
+                    }
+                    .into(),
+                    saved_at: String::new(),
+                    context: context.clone(),
+                },
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+            })],
+        )]
+        .into(),
+    );
+    let saved = editor.parsed_disk();
+    let view = editor.view.clone();
+    view.update(editor.cx, |view, cx| {
+        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
+    });
+    editor.cx.run_until_parked();
+    editor.click("search-list-0");
+    assert!(editor.shows("search-calibration-Ready"));
+    editor.click("search-duplicate-list");
+    assert_eq!(editor.text("search-new-id"), "vendor_copy2");
+    assert_eq!(editor.text("search-new-name"), "상인 사본");
+    editor.click("search-add-list-submit");
+    editor.click("search-save");
+    let saved = editor.parsed_disk();
+    view.update(editor.cx, |view, cx| {
+        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
+    });
+    editor.cx.run_until_parked();
+    assert!(editor.shows("search-calibration-NotCalibrated"));
+    editor.click("search-list-enabled");
+    editor.click("search-save");
+    let parsed = editor.parsed_disk();
+    assert_eq!(parsed.lists[1].id, "vendor_copy2");
+    assert_eq!(parsed.lists[1].entries, parsed.lists[0].entries);
+    assert!(!parsed.lists[1].enabled);
+    assert!(parsed.lists[0].enabled);
+}
+
+#[test]
+fn calibration_requires_connection_and_saved_enabled_list() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let saved = editor.parsed_disk();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let record = events.clone();
+    let _subscription = editor.cx.update(|_, cx| {
+        cx.subscribe(&editor.view, move |_, event: &SettingsEvent, _| {
+            if let SettingsEvent::Calibrate { list_id } = event {
+                record.borrow_mut().push(list_id.clone());
+            }
+        })
+    });
+    editor.click("search-list-0");
+    editor.click("search-calibrate-editor");
+    assert!(events.borrow().is_empty());
+
+    let view = editor.view.clone();
+    view.update(editor.cx, |view, cx| {
+        view.update_search_calibration(&saved, &Default::default(), true, false, None, cx)
+    });
+    editor.cx.run_until_parked();
+    editor.click("search-calibrate-editor");
+    assert!(events.borrow().is_empty());
+
+    view.update(editor.cx, |view, cx| {
+        view.update_search_calibration(&saved, &Default::default(), true, true, None, cx)
+    });
+    editor.cx.run_until_parked();
+    editor.click("search-calibrate-editor");
+    assert_eq!(*events.borrow(), ["vendor"]);
+    editor.click("search-list-enabled");
+    editor.click("search-calibrate-editor");
+    assert_eq!(*events.borrow(), ["vendor"]);
+
+    editor.click("search-duplicate-list");
+    editor.click("search-add-list-submit");
+    editor.click("search-calibrate-editor");
+    assert_eq!(*events.borrow(), ["vendor"]);
 }

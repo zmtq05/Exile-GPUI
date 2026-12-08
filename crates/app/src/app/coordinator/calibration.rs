@@ -1,13 +1,17 @@
-use exile_core::detect::CaptureContext;
+use std::time::Instant;
+
+use exile_core::{detect::CaptureContext, geometry::PhysicalRect};
 use exile_platform::Hwnd;
 use gpui::{AsyncApp, Entity, Task};
 
 use super::super::windows::CalibrationCapture;
-use crate::ui::calibrate::CalibrateView;
+use crate::{omni::CalibrationTarget, ui::calibrate::CalibrateView};
 
 pub(super) struct Calibration {
     pub(super) view: Entity<CalibrateView>,
     pub(super) hwnd: Hwnd,
+    pub(super) settings_handoff: Option<SettingsCalibration>,
+    pub(super) settings_context: Option<SettingsCaptureContext>,
     pub(super) pending: Option<CalibrationCapture>,
     pub(super) context: Option<Result<CaptureContext, String>>,
     pub(super) id: u64,
@@ -23,5 +27,80 @@ impl Calibration {
         self.pending = None;
         self.context = None;
         self.view.update(cx, |view, cx| view.clear(cx));
+    }
+}
+
+pub(super) struct SettingsCalibration {
+    pub window_id: u64,
+    pub stage: SettingsCalibrationStage,
+}
+
+pub(super) enum SettingsCalibrationStage {
+    Foreground {
+        target: CalibrationTarget,
+        deadline: Instant,
+    },
+    Capture {
+        deadline: Instant,
+    },
+    Open,
+}
+
+impl SettingsCalibrationStage {
+    pub(super) fn expired(&self, now: Instant) -> Option<&'static str> {
+        match self {
+            Self::Foreground { deadline, .. } if now >= *deadline => {
+                Some("게임 전경 전환을 확인할 수 없습니다")
+            }
+            Self::Capture { deadline } if now >= *deadline => Some("화면 캡처 응답이 없습니다"),
+            _ => None,
+        }
+    }
+}
+
+pub(super) struct SettingsCaptureContext {
+    pub attachment_id: u64,
+    pub client_size: (u32, u32),
+    pub scale: f32,
+    pub monitor: Option<(usize, PhysicalRect)>,
+    pub context: Option<CaptureContext>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn foreground_arriving_after_deadline_expires_before_starting_capture() {
+        let deadline = Instant::now();
+        let stage = SettingsCalibrationStage::Foreground {
+            target: CalibrationTarget {
+                id: "vendor".into(),
+                name: "상인".into(),
+            },
+            deadline,
+        };
+        assert!(stage.expired(deadline - Duration::from_millis(1)).is_none());
+        assert_eq!(
+            stage.expired(deadline + Duration::from_millis(1)),
+            Some("게임 전경 전환을 확인할 수 없습니다")
+        );
+    }
+
+    #[test]
+    fn capture_arriving_after_deadline_expires_before_opening_editor() {
+        let deadline = Instant::now();
+        let stage = SettingsCalibrationStage::Capture { deadline };
+        assert!(stage.expired(deadline - Duration::from_millis(1)).is_none());
+        assert_eq!(
+            stage.expired(deadline + Duration::from_millis(1)),
+            Some("화면 캡처 응답이 없습니다")
+        );
+        assert!(
+            SettingsCalibrationStage::Open
+                .expired(deadline + Duration::from_millis(1))
+                .is_none()
+        );
     }
 }

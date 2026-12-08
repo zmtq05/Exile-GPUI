@@ -152,6 +152,7 @@ impl HookThread {
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
+            calibration: Default::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -260,6 +261,12 @@ impl HookHandle {
     pub fn watch_gem_cut(&self, id: Option<u64>) {
         self.controls
             .gem_cut
+            .store(id.unwrap_or(0), Ordering::Release);
+    }
+
+    pub fn watch_calibration(&self, id: Option<u64>) {
+        self.controls
+            .calibration
             .store(id.unwrap_or(0), Ordering::Release);
     }
 
@@ -391,6 +398,7 @@ fn initialize(
         foreground_pid: crate::game::foreground_pid,
         watched_foreground_pid: None,
         game_foreground: false,
+        calibration_pressed: [None; 7],
         event_retry: EventRetry::default(),
         debug: false,
         hook: None,

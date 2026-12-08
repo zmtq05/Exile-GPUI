@@ -1,5 +1,5 @@
 use exile_core::geometry::PhysicalRect;
-use exile_platform::hook::{EndedMode, HookEvent, MouseEvent, tick_ms};
+use exile_platform::hook::{CalibrationKey, EndedMode, HookEvent, MouseEvent, tick_ms};
 use gpui::AsyncApp;
 
 use super::Coordinator;
@@ -7,7 +7,7 @@ use crate::{
     app::{
         MenuInput, hook_inbox_drained,
         pumps::apply_search_reload,
-        windows::{Attached, calibration_notice, reset_wheel, start_calibration, submit_search},
+        windows::{Attached, calibration_notice, reset_wheel, submit_search},
     },
     omni::{self, MenuEffect},
     paste::PasteOutcome,
@@ -26,20 +26,38 @@ impl Coordinator {
         guide_client_changed: &mut bool,
     ) -> Option<MenuEffect> {
         match event {
+            MenuInput::SettingsCalibrate { id, list_id } => {
+                self.request_settings_calibration(cx, id, &list_id);
+                None
+            }
             reload @ (MenuInput::SearchReloaded(_) | MenuInput::GuideReloadFailed) => {
+                let previous_epoch = self.foreground_epoch.current();
                 if let MenuInput::SearchReloaded(result) = reload {
+                    let capture = self
+                        .calibration
+                        .pending
+                        .as_ref()
+                        .filter(|request| self.menu_state.capture.pending_id() == Some(request.id))
+                        .map(|_| std::mem::take(&mut self.menu_state.capture));
                     let notice = apply_search_reload(
                         &mut self.menu_state,
                         &mut self.paste_state,
                         &mut self.search,
                         result,
                     );
+                    if let Some(capture) = capture {
+                        self.menu_state.capture = capture;
+                    }
                     self.windows.notices.push(notice);
+                    self.revalidate_search_calibration(cx);
                 } else {
                     self.menu_state.invalidate(&mut self.paste_state);
+                    self.calibration.pending = None;
                 }
-                self.calibration.pending = None;
                 self.foreground_epoch.foreground(false);
+                self.menu_state
+                    .capture
+                    .rebase_calibration(previous_epoch, self.foreground_epoch.current());
                 self.worker.set_foreground(false);
                 self.worker
                     .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
@@ -178,23 +196,47 @@ impl Coordinator {
                 )
                 && self.model.read_with(cx, |m, _| m.debug.game_foreground) =>
             {
-                self.menu_state.invalidate(&mut self.paste_state);
-                reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
                 let target = omni::calibration_targets(&self.search, self.app_state.game)
                     .into_iter()
                     .find(|target| target.id == id);
                 if let Some(target) = target
-                    && self.calibration.context.is_none()
+                    && !self.calibration.is_active()
+                    && self.calibration.settings_handoff.is_none()
+                    && self.calibration.save.is_none()
+                    && let Err(notice) = self.begin_calibration(target)
                 {
-                    match start_calibration(
-                        self.attached.as_ref(),
-                        &mut self.menu_state,
-                        self.foreground_epoch.current(),
-                        target,
-                    ) {
-                        Ok(request) => self.calibration.pending = Some(request),
-                        Err(notice) => self.windows.notices.push(notice),
+                    self.windows.notices.push(notice);
+                }
+                None
+            }
+            MenuInput::Hook {
+                event: HookEvent::Calibration { id, key },
+                generation,
+            } if self.foreground_epoch.accepts(generation)
+                && self.calibration.context.is_some()
+                && self.calibration.id == id =>
+            {
+                match key {
+                    CalibrationKey::Adjust { x, y, resize } if self.calibration.save.is_none() => {
+                        self.calibration
+                            .view
+                            .update(cx, |view, cx| view.adjust(x, y, resize, cx));
                     }
+                    CalibrationKey::Adjust { .. } => {}
+                    CalibrationKey::Save => {
+                        if self.calibration.view.read_with(cx, |view, _| {
+                            view.state
+                                .as_ref()
+                                .is_some_and(crate::ui::calibrate::CalibrateState::can_save)
+                        }) {
+                            self.handle_calibration_event(
+                                cx,
+                                crate::ui::calibrate::CalibrateEvent::Save,
+                            );
+                        }
+                    }
+                    CalibrationKey::Cancel => self
+                        .handle_calibration_event(cx, crate::ui::calibrate::CalibrateEvent::Cancel),
                 }
                 None
             }
@@ -207,6 +249,7 @@ impl Coordinator {
             }
             MenuInput::CalibrationSaved { id, name, result } => {
                 self.calibration.save = None;
+                let from_settings = self.calibration.settings_handoff.is_some();
                 match result {
                     Ok(update) => {
                         if self.calibration.id == id {
@@ -226,6 +269,10 @@ impl Coordinator {
                         format!("보정 저장 실패: {error}"),
                         NoticeLevel::Error,
                     )),
+                }
+                if from_settings {
+                    self.calibration.cancel(cx);
+                    self.restore_calibration_settings();
                 }
                 None
             }

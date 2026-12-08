@@ -201,7 +201,7 @@ impl Opened {
             .iter()
             .filter_map(|event| match event {
                 SettingsEvent::Changed(ui) => Some(ui.clone()),
-                SettingsEvent::Close => None,
+                SettingsEvent::Close | SettingsEvent::Calibrate { .. } => None,
             })
             .collect()
     }
@@ -2398,13 +2398,14 @@ fn clean_search_reload_reads_external_changes_on_the_first_click() {
 #[test]
 fn dirty_search_reload_keeps_edits_until_confirmed_and_other_actions_disarm_it() {
     let (mut opened, _dir, _path) = open_search();
+    opened.click("search-list-0");
     let name = search_input(&mut opened, "search-list-name");
     edit_search(&mut opened, "search-list-name", "Draft");
     opened.click("search-reload");
     assert!(opened.shows("search-reload-warning"));
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
 
-    opened.click("search-delete-list");
+    opened.click("search-list-delete");
     assert!(!opened.shows("search-reload-warning"));
     assert!(opened.shows("search-confirm-list-delete"));
     opened.click("search-reload");
@@ -2440,12 +2441,13 @@ fn invalid_search_number_requires_reload_confirmation_even_with_a_clean_draft() 
 #[test]
 fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close() {
     let (mut opened, _dir, _path) = open_search();
+    opened.click("search-list-0");
     edit_search(&mut opened, "search-list-name", "Draft");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
 
-    opened.click("search-delete-list");
+    opened.click("search-list-delete");
     assert!(!opened.shows("settings-close-warning"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));

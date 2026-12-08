@@ -31,11 +31,37 @@ name = "상인"
 
 [[list.entry]]
 name = "이동 속도"
-strings = ["movement speed"]
+strings = ["movement speed", '"이동 속도"']
 
 [[list.entry]]
 name = "생명력"
 strings = ["maximum life"]
+
+[[list.entry]]
+name = "저항 n% 이상"
+template = "저항 {n}%"
+n = { start = 30, min = 10, max = 45 }
+
+[[list.entry]]
+name = "임시로 꺼 둠"
+strings = [""]
+
+[[list]]
+id = "maps"
+name = "지도"
+
+[[list.entry]]
+name = "위험 모드 제외"
+strings = ["exclude", "danger"]
+
+[[list]]
+id = "flasks"
+name = "플라스크"
+enabled = false
+
+[[list.entry]]
+name = "회복량"
+strings = ["recovery"]
 "#;
 
 pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {

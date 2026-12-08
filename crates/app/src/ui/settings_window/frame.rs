@@ -86,6 +86,14 @@ impl SettingsWindow {
             }
             return;
         }
+        if self.section.get() == SettingsSection::SearchStrings
+            && matches!(key, LocalKey::Down { keystroke, .. }
+                if keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::default())
+            && self.search_enter(window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");
         if closes_settings(
             self.hotkey.as_ref(),
@@ -104,6 +112,7 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
+        self.update_search_focus(window, cx);
         let scale = window.scale_factor();
         let selected_section = self.section.get();
         let theme = cx.global::<Theme>();
@@ -373,11 +382,25 @@ impl Render for SettingsWindow {
                             .flex_auto()
                             .min_w_0()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.content_scroll)
-                            .px(theme.px(20., scale))
-                            .pt(theme.px(14., scale))
-                            .pb(theme.px(10., scale))
+                            .when_else(
+                                selected_section == SettingsSection::SearchStrings,
+                                |content| {
+                                    content
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .px(theme.px(16., scale))
+                                        .pt(theme.px(12., scale))
+                                        .pb_0()
+                                },
+                                |content| {
+                                    content
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.content_scroll)
+                                        .px(theme.px(20., scale))
+                                        .pt(theme.px(14., scale))
+                                        .pb(theme.px(10., scale))
+                                },
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -413,11 +436,13 @@ impl Render for SettingsWindow {
                             .min_w_0()
                             .min_h_0()
                             .child(content)
-                            .child(vertical_scrollbar(
-                                &self.content_scroll,
-                                "settings-content",
-                                scale,
-                            ))
+                            .when(selected_section != SettingsSection::SearchStrings, |body| {
+                                body.child(vertical_scrollbar(
+                                    &self.content_scroll,
+                                    "settings-content",
+                                    scale,
+                                ))
+                            })
                     }),
             );
         let frame = frame.when(

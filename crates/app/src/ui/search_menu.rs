@@ -150,7 +150,7 @@ pub fn rows_for(
             .collect();
     }
     let mut rows = Vec::new();
-    for list in &search.lists {
+    for list in search.lists.iter().filter(|list| list.enabled) {
         if match request {
             MenuRequest::Universal => list.id != exile_core::search_strings::UNIVERSAL_ID,
             MenuRequest::Detected(id) => list.id != *id,

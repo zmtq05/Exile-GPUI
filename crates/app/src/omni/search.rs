@@ -233,7 +233,11 @@ pub fn capture_result(
 ) -> MenuEffect {
     match result {
         CaptureResult::Detected { list_id } => {
-            let Some(list) = search.lists.iter().find(|list| list.id == list_id) else {
+            let Some(list) = search
+                .lists
+                .iter()
+                .find(|list| list.enabled && list.id == list_id)
+            else {
                 return MenuEffect::None;
             };
             state.outcome = Some(DetectOutcome::List(list.name.clone()));
@@ -333,6 +337,29 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn search_detection_skips_disabled_lists_and_keeps_enabled_order() {
+        let search = SearchStrings::parse(
+            Path::new("search_strings.toml"),
+            "[[list]]
+id = 'vendor'
+name = 'Vendor'
+             [[list]]
+id = 'maps'
+name = 'Maps'
+enabled = false
+             [[list]]
+id = 'flasks'
+name = 'Flasks'
+",
+        )
+        .unwrap();
+        assert_eq!(
+            detection_lists(Game::Poe2, &search).collect::<Vec<_>>(),
+            [("vendor", "Vendor"), ("flasks", "Flasks")],
+        );
+    }
 
     #[test]
     fn search_read_and_parse_failures_omit_path_and_rejected_value() {

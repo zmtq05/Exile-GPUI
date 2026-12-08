@@ -11,13 +11,13 @@ use gpui::{
 use super::SettingsWindow;
 use crate::ui::theme::{self, Theme};
 
+#[derive(Clone)]
 pub(super) struct DraggedRow {
-    group: &'static str,
+    group: SharedString,
     index: usize,
     label: SharedString,
     prefix: Option<SharedString>,
     suffix: Option<SharedString>,
-    pill: bool,
     /// Last painted bounds of the element the preview copies.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     scroll_frame_pending: Rc<Cell<bool>>,
@@ -26,22 +26,25 @@ pub(super) struct DraggedRow {
 }
 
 impl DraggedRow {
-    pub(super) fn new(group: &'static str, index: usize, label: impl Into<SharedString>) -> Self {
+    pub(super) fn new(
+        group: impl Into<SharedString>,
+        index: usize,
+        label: impl Into<SharedString>,
+    ) -> Self {
         Self {
-            group,
+            group: group.into(),
             index,
             label: label.into(),
             prefix: None,
             suffix: None,
-            pill: false,
             bounds: Rc::default(),
             scroll_frame_pending: Rc::default(),
             shift: Point::default(),
         }
     }
 
-    pub(super) fn group(&self) -> &'static str {
-        self.group
+    pub(super) fn group(&self) -> SharedString {
+        self.group.clone()
     }
 
     pub(super) fn index(&self) -> usize {
@@ -55,11 +58,6 @@ impl DraggedRow {
 
     pub(super) fn suffix(mut self, text: impl Into<SharedString>) -> Self {
         self.suffix = Some(text.into());
-        self
-    }
-
-    pub(super) fn pill(mut self) -> Self {
-        self.pill = true;
         self
     }
 
@@ -77,6 +75,7 @@ impl DraggedRow {
         // `offset` is the cursor inside the grabbed element; shift the preview onto the copied one.
         let grabbed = window.mouse_position() - offset;
         Self {
+            group: self.group.clone(),
             label: self.label.clone(),
             prefix: self.prefix.clone(),
             suffix: self.suffix.clone(),
@@ -101,22 +100,9 @@ impl Render for DraggedRow {
                 .text_color(theme::DIM_TEXT)
                 .child(text)
         };
-        let base = if self.pill {
-            div()
-                .flex()
-                .items_center()
-                .h(theme.px(24., scale))
-                .px(theme.px(9., scale))
-                .rounded(theme.px(theme::RADIUS, scale))
-                .border(theme::px(theme::BORDER_WIDTH, scale))
-                .border_color(theme::ACCENT_BORDER)
-                .bg(theme::ACCENT_BG)
-                .font_weight(gpui::FontWeight::BOLD)
-        } else {
-            theme::settings_choice(true, theme, scale)
-                .px(theme.px(4., scale))
-                .gap(theme.px(6., scale))
-        };
+        let base = theme::settings_choice(true, theme, scale)
+            .px(theme.px(4., scale))
+            .gap(theme.px(6., scale));
         let size = self.bounds.get().size;
         base.when(size.width > Pixels::ZERO, |row| {
             row.w(size.width).h(size.height)
@@ -147,11 +133,6 @@ fn start_drag(
 ) -> Entity<DraggedRow> {
     let preview = row.preview(offset, window);
     cx.new(|_| preview)
-}
-
-/// Make `element` itself draggable (for elements too small for a grip).
-pub(super) fn drag_whole(element: Stateful<Div>, row: DraggedRow, enabled: bool) -> Stateful<Div> {
-    element.when(enabled, |element| element.on_drag(row, start_drag))
 }
 
 /// Grip that starts a row drag; faint until its row is hovered or selected.
@@ -191,7 +172,7 @@ pub(super) fn grip(
 /// Accept drops from the same group; a 2px accent line marks where the row will land.
 pub(super) fn drop_target(
     row: Div,
-    group: &'static str,
+    group: impl Into<SharedString>,
     index: usize,
     vertical: bool,
     scale: f32,
@@ -199,6 +180,8 @@ pub(super) fn drop_target(
     on_move: impl Fn(&mut SettingsWindow, usize, usize, &mut Window, &mut Context<SettingsWindow>)
     + 'static,
 ) -> Div {
+    let group: SharedString = group.into();
+    let drop_group = group.clone();
     let line = theme::px(2., scale);
     let row = if vertical {
         row.border_t(line).border_b(line)
@@ -222,7 +205,7 @@ pub(super) fn drop_target(
             }
         })
         .on_drop(cx.listener(move |this, dragged: &DraggedRow, window, cx| {
-            if dragged.group == group && dragged.index != index {
+            if dragged.group == drop_group && dragged.index != index {
                 on_move(this, dragged.index, index, window, cx);
             }
         }))

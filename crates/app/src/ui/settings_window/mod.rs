@@ -30,6 +30,7 @@ use editing::{PendingInputFocus, SearchEdits, SettingsEdits};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
+    Calibrate { list_id: String },
     Changed(Ui),
     Close,
 }

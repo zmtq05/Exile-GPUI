@@ -93,6 +93,7 @@ impl Coordinator {
             if restarting {
                 break;
             }
+            self.poll_settings_calibration(cx);
             self.sync_pending_map_tracker_open(cx);
             self.poll_campaign_timer(cx);
             if self.shown.search

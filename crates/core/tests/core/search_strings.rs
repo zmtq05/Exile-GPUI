@@ -35,6 +35,7 @@ fn template(start: i32, min: i32, max: i32) -> Entry {
 
 fn list(id: &str, entries: Vec<Entry>) -> List {
     List {
+        enabled: true,
         id: id.into(),
         name: "목록".into(),
         entries,
@@ -73,6 +74,7 @@ fn toml_roundtrips_escaped_strings_and_multiple_lists() {
     let draft = SearchStrings {
         lists: vec![
             List {
+                enabled: true,
                 id: "항해'".into(),
                 name: format!("{special}\r\n다음 줄"),
                 entries: vec![
@@ -84,6 +86,7 @@ fn toml_roundtrips_escaped_strings_and_multiple_lists() {
                 ],
             },
             List {
+                enabled: true,
                 id: "universal".into(),
                 name: String::new(),
                 entries: vec![Entry {
@@ -581,4 +584,37 @@ fn malformed_toml_has_a_location() {
     let error = parse("[[list]]\nid = [\n").unwrap_err();
     assert!(error.line >= 2);
     assert!(error.column >= 1);
+}
+
+#[test]
+fn list_enabled_defaults_to_true_and_only_false_is_serialized() {
+    let path = Path::new("search_strings.toml");
+    let source = "[[list]]
+id = 'vendor'
+name = 'Vendor'
+enabled = true
+                  [[list]]
+id = 'maps'
+name = 'Maps'
+enabled = false
+                  [[list]]
+id = 'universal'
+name = 'Universal'
+enabled = false
+                  [[list]]
+id = 'flasks'
+name = 'Flasks'
+";
+    let data = SearchStrings::parse(path, source).unwrap();
+    assert_eq!(
+        data.detect_lists()
+            .map(|list| list.id.as_str())
+            .collect::<Vec<_>>(),
+        ["vendor", "flasks"]
+    );
+    assert!(data.universal().is_none());
+    let saved = data.to_toml();
+    assert!(!saved.contains("enabled = true"));
+    assert_eq!(saved.matches("enabled = false").count(), 2);
+    assert_eq!(SearchStrings::parse(path, &saved).unwrap(), data);
 }

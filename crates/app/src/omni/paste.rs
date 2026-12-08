@@ -222,7 +222,10 @@ impl PasteState {
         list_id: &str,
         entry_index: usize,
     ) -> Option<Result<PasteRequest, UiNotice>> {
-        let list = search.lists.iter().find(|list| list.id == list_id)?;
+        let list = search
+            .lists
+            .iter()
+            .find(|list| list.enabled && list.id == list_id)?;
         let entry = list.entries.get(entry_index)?;
         if !entry.enabled() {
             return None;

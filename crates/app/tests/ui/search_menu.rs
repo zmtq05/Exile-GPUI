@@ -53,6 +53,7 @@ fn unknown_and_field_area_are_immediate() {
 fn search(values: &[&str]) -> SearchStrings {
     SearchStrings {
         lists: vec![List {
+            enabled: true,
             id: "universal".into(),
             name: "범용".into(),
             entries: values
@@ -153,6 +154,7 @@ fn omni_opens_all_lists_with_item_categories() {
     data.lists.insert(
         0,
         List {
+            enabled: true,
             id: "vendor".into(),
             name: "상인".into(),
             entries: vec![],
@@ -1167,6 +1169,7 @@ fn lists_with_nothing_to_show_lose_their_header_and_the_separator() {
     data.lists.insert(
         0,
         List {
+            enabled: true,
             id: "vendor".into(),
             name: "상인".into(),
             entries: vec![],
@@ -1548,6 +1551,7 @@ mod view {
         data.lists.insert(
             0,
             List {
+                enabled: true,
                 id: "vendor".into(),
                 name: "상인".into(),
                 entries: vec![Entry {
@@ -1927,4 +1931,27 @@ mod view {
         assert!((f32::from(footer.size.height) - (9. + 34. * 2.) / scale).abs() < 1. / scale);
         assert!(footer.bottom() <= px(height as f32 / scale));
     }
+}
+
+#[test]
+fn disabled_lists_are_excluded_from_every_search_menu_and_calibration() {
+    let mut data = search(&["value"]);
+    let mut vendor = data.lists[0].clone();
+    vendor.id = "vendor".into();
+    data.lists.push(vendor);
+    for list in &mut data.lists {
+        list.enabled = false;
+    }
+    for mode in [
+        MenuRequest::All,
+        MenuRequest::Detected("vendor".into()),
+        MenuRequest::Universal,
+    ] {
+        assert!(
+            !rows_for(&mode, &data, &|_| false)
+                .iter()
+                .any(|row| matches!(row, MenuRow::Item { .. }))
+        );
+    }
+    assert!(exile_app::omni::calibration_targets(&data, exile_core::game::Game::Poe2).is_empty());
 }

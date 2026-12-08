@@ -546,6 +546,10 @@ enum MenuInput {
         completed: Option<NoticeAction>,
     },
     SettingsClose(u64),
+    SettingsCalibrate {
+        id: u64,
+        list_id: String,
+    },
     RestartStarted,
 }
 

@@ -159,6 +159,7 @@ fn round_trip_context_reuses_its_own_png() {
     let cache = cache_templates(templates);
     let search = SearchStrings {
         lists: vec![List {
+            enabled: true,
             id: base.id.clone(),
             name: "상인".into(),
             entries: Vec::new(),

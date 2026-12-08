@@ -382,6 +382,7 @@ fn search(lists: &[(&str, &str)]) -> exile_core::search_strings::SearchStrings {
         lists: lists
             .iter()
             .map(|(id, name)| List {
+                enabled: true,
                 id: (*id).into(),
                 name: (*name).into(),
                 entries: Vec::new(),

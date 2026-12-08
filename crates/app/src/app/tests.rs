@@ -2383,6 +2383,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
     );
     let search = SearchStrings {
         lists: vec![List {
+            enabled: true,
             id: "vendor".into(),
             name: "상인".into(),
             entries: Vec::new(),

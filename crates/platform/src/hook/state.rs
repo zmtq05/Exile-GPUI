@@ -25,6 +25,7 @@ pub(super) struct State {
     pub(super) foreground_pid: fn() -> Option<u32>,
     pub(super) watched_foreground_pid: Option<u32>,
     pub(super) game_foreground: bool,
+    pub(super) calibration_pressed: [Option<u64>; 7],
     pub(super) event_retry: EventRetry,
     pub(super) debug: bool,
     pub(super) hook: Option<HHOOK>,

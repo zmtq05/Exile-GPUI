@@ -168,6 +168,12 @@ pub(super) fn settings_events(
         SettingsEvent::Changed(ui) => {
             settings.update(cx, |settings, cx| settings.apply(ui.clone(), cx));
         }
+        SettingsEvent::Calibrate { list_id } => {
+            let _ = tx.try_send(MenuInput::SettingsCalibrate {
+                id,
+                list_id: list_id.clone(),
+            });
+        }
         SettingsEvent::Close => {
             close_requested.set(true);
             let _ = tx.try_send(MenuInput::SettingsClose(id));
@@ -192,6 +198,16 @@ pub(super) struct OpenSettings {
     section: Rc<Cell<SettingsSection>>,
     close_requested: Rc<Cell<bool>>,
     resize: Task<()>,
+}
+
+impl OpenSettings {
+    pub(super) fn hwnd(&self) -> Hwnd {
+        self.window.hwnd()
+    }
+
+    pub(super) fn handle(&self) -> gpui::WindowHandle<SettingsWindow> {
+        self.window.handle()
+    }
 }
 
 pub(super) struct SettingsWiring {

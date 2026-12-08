@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostThreadMessageW, SetTimer, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
-use super::dispatch::{ESC_SCAN, EscapeEffect, HookEvent, KeyEvent};
+use super::dispatch::{CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent};
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
 use super::state::{STATE, State};
@@ -92,6 +92,48 @@ pub(super) unsafe extern "system" fn keyboard_proc(
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
+    let resize = state.dispatcher.modifier_bits() & Modifiers::SHIFT != 0;
+    let (slot, key) = match event.index {
+        0x14b => (
+            0,
+            CalibrationKey::Adjust {
+                x: -1,
+                y: 0,
+                resize,
+            },
+        ),
+        0x14d => (1, CalibrationKey::Adjust { x: 1, y: 0, resize }),
+        0x148 => (
+            2,
+            CalibrationKey::Adjust {
+                x: 0,
+                y: -1,
+                resize,
+            },
+        ),
+        0x150 => (3, CalibrationKey::Adjust { x: 0, y: 1, resize }),
+        0x1c => (4, CalibrationKey::Save),
+        0x11c => (5, CalibrationKey::Save),
+        ESC_SCAN => (6, CalibrationKey::Cancel),
+        _ => return false,
+    };
+    let pressed = &mut state.calibration_pressed[slot];
+    if !event.pressed {
+        return pressed.take().is_some_and(|owner| owner != 0);
+    }
+
+    // Zero records a press routed through the normal input path.
+    let id = state.controls.calibration.load(Ordering::Acquire);
+    let active = id != 0 && state.game_foreground;
+    let repeat = pressed.is_some();
+    let owner = *pressed.get_or_insert(if active { id } else { 0 });
+    if active && owner == id && (!repeat || matches!(key, CalibrationKey::Adjust { .. })) {
+        state.emit(HookEvent::Calibration { id, key });
+    }
+    owner != 0
+}
+
 pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) -> bool {
     // SAFETY: `WH_KEYBOARD_LL`의 `HC_ACTION`에서 `lparam`은 유효한 `KBDLLHOOKSTRUCT`를 가리킨다.
     let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -122,6 +164,9 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             .stats
             .last_event_ms
             .store(tick_ms(), Ordering::Relaxed);
+        if !event.injected && calibration_key(state, event) {
+            return true;
+        }
         let token = state.observe_mode();
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();

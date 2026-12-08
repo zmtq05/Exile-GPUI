@@ -193,6 +193,7 @@ mod tests {
                 item_menu: Default::default(),
                 escape_menu: Default::default(),
                 gem_cut: Default::default(),
+                calibration: Default::default(),
             });
             let menu = if item {
                 &controls.item_menu
@@ -224,6 +225,7 @@ mod tests {
                 foreground_pid: || Some(1),
                 watched_foreground_pid: Some(1),
                 game_foreground: true,
+                calibration_pressed: [None; 7],
                 event_retry: Default::default(),
                 debug: false,
                 hook: None,

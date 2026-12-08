@@ -74,6 +74,33 @@ impl CalibrateState {
         }
         self.rect
     }
+    pub fn adjust(&mut self, x: i32, y: i32, resize: bool) {
+        if self.drag.is_some() {
+            return;
+        }
+        if let Some(rect) = &mut self.rect {
+            if resize {
+                rect.width = rect
+                    .width
+                    .saturating_add_signed(x)
+                    .clamp(1, self.image.width.saturating_sub(rect.x as u32).max(1));
+                rect.height = rect
+                    .height
+                    .saturating_add_signed(y)
+                    .clamp(1, self.image.height.saturating_sub(rect.y as u32).max(1));
+            } else {
+                rect.x = rect
+                    .x
+                    .saturating_add(x)
+                    .clamp(0, self.image.width.saturating_sub(rect.width) as i32);
+                rect.y = rect
+                    .y
+                    .saturating_add(y)
+                    .clamp(0, self.image.height.saturating_sub(rect.height) as i32);
+            }
+        }
+    }
+
     pub fn selection(&self) -> Option<PhysicalRect> {
         self.drag_rect().or(self.rect)
     }
@@ -174,6 +201,13 @@ impl CalibrateView {
         self.replace_render_image(None, cx);
         cx.notify();
     }
+    pub fn adjust(&mut self, x: i32, y: i32, resize: bool, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.state {
+            state.adjust(x, y, resize);
+            cx.notify();
+        }
+    }
+
     pub fn target_name(&self) -> &str {
         &self.target_name
     }
@@ -328,6 +362,7 @@ impl Render for CalibrateView {
         let gap = theme.px(6., scale);
         let button_height = theme.px(theme::BUTTON_HEIGHT, scale);
         let size_height = theme.px(20., scale);
+        let hint_height = theme.px(15., scale);
         let height = theme::px(2. * theme::BORDER_WIDTH, scale)
             + theme.px(2. * theme::PANEL_PADDING_Y, scale)
             + theme.px(theme::OVERLAY_HEADER_HEIGHT, scale)
@@ -462,6 +497,15 @@ impl Render for CalibrateView {
                     .id("calibrate-save")
                     .debug_selector(|| "calibrate-save".into())
                     .when(can_save, move |button| button.on_click(save)),
+                )
+                .child(
+                    div()
+                        .h(hint_height * 2.)
+                        .line_height(hint_height)
+                        .text_size(theme.px(11., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .child(div().child("화살표 이동 · Shift+화살표 크기"))
+                        .child(div().child("Enter 저장")),
                 ),
         )
     }
@@ -474,6 +518,39 @@ mod tests {
     use gpui::{Modifiers, TestAppContext};
 
     use super::*;
+
+    #[test]
+    fn keyboard_adjusts_selection_by_a_physical_pixel_and_clamps_at_edges() {
+        let mut state = CalibrateState {
+            image: Arc::new(Image {
+                width: 20,
+                height: 20,
+                bgra: vec![0; 20 * 20 * 4],
+            }),
+            drag: None,
+            rect: Some(PhysicalRect {
+                x: 10,
+                y: 3,
+                width: 8,
+                height: 9,
+            }),
+            target: Some("vendor".into()),
+        };
+        state.adjust(1, -1, false);
+        state.adjust(1, 1, true);
+        state.adjust(1, 0, false);
+        state.adjust(1, 0, true);
+        assert_eq!(
+            state.rect,
+            Some(PhysicalRect {
+                x: 11,
+                y: 2,
+                width: 9,
+                height: 10
+            })
+        );
+        assert!(state.can_save());
+    }
 
     #[test]
     fn calibrate_controls_require_left_down_and_left_up() {

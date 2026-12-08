@@ -437,6 +437,8 @@ pub(super) fn start(
         calibration: Calibration {
             view: calibrate,
             hwnd: calibrate_hwnd,
+            settings_handoff: None,
+            settings_context: None,
             pending: None,
             context: None,
             id: 0,

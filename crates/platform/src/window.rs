@@ -316,8 +316,15 @@ pub fn settings_work_area(near: Option<Hwnd>) -> windows::core::Result<(Physical
 
 /// 게임 창이 있는 모니터의 전체 물리 사각형(작업 표시줄 영역 포함).
 pub fn monitor_rect(near: Hwnd) -> windows::core::Result<PhysicalRect> {
+    monitor_layout(near).map(|(_, rect)| rect)
+}
+
+pub fn monitor_layout(near: Hwnd) -> windows::core::Result<(usize, PhysicalRect)> {
     let monitor = unsafe { MonitorFromWindow(to_hwnd(near), MONITOR_DEFAULTTONEAREST) };
-    Ok(from_rect(monitor_info(monitor)?.rcMonitor))
+    Ok((
+        monitor.0 as usize,
+        from_rect(monitor_info(monitor)?.rcMonitor),
+    ))
 }
 
 fn monitor_info(monitor: HMONITOR) -> windows::core::Result<MONITORINFO> {
@@ -385,11 +392,11 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     }
 }
 
-/// 사용자가 설정 창을 닫을 때만 연결된 게임으로 전경을 돌려준다.
+/// 설정을 닫거나 설정에서 보정을 시작할 때 연결된 게임으로 전경을 돌려준다.
 /// 앱 대여 밖에서 호출한다. 전경 잠금을 우회하거나 다른 창을 대신 활성화하지 않는다.
 #[expect(
     clippy::disallowed_methods,
-    reason = "유일한 설정 창 닫힘 후 게임 복귀 예외"
+    reason = "설정 창에서 연결된 게임으로 전경을 넘기는 경로"
 )]
 pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
     let h = to_hwnd(hwnd);

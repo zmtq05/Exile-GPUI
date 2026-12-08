@@ -61,6 +61,7 @@ pub struct Issue {
 pub struct List {
     pub id: String,
     pub name: String,
+    pub enabled: bool,
     pub entries: Vec<Entry>,
 }
 
@@ -108,6 +109,7 @@ struct RawSearchStrings {
 struct RawList {
     id: Spanned<String>,
     name: String,
+    enabled: Option<bool>,
     #[serde(default)]
     entry: Vec<Spanned<RawEntry>>,
 }
@@ -279,6 +281,7 @@ impl SearchStrings {
             lists.push(List {
                 id,
                 name: list.name,
+                enabled: list.enabled.unwrap_or(true),
                 entries,
             });
         }
@@ -299,6 +302,9 @@ impl SearchStrings {
                 Value::from(list.name.as_str())
             )
             .expect("String 쓰기는 실패하지 않음");
+            if !list.enabled {
+                text.push_str("enabled = false\n");
+            }
             for entry in &list.entries {
                 writeln!(
                     text,
@@ -403,11 +409,15 @@ impl SearchStrings {
     }
 
     pub fn detect_lists(&self) -> impl Iterator<Item = &List> {
-        self.lists.iter().filter(|list| list.id != UNIVERSAL_ID)
+        self.lists
+            .iter()
+            .filter(|list| list.enabled && list.id != UNIVERSAL_ID)
     }
 
     pub fn universal(&self) -> Option<&List> {
-        self.lists.iter().find(|list| list.id == UNIVERSAL_ID)
+        self.lists
+            .iter()
+            .find(|list| list.enabled && list.id == UNIVERSAL_ID)
     }
 }
 

@@ -46,6 +46,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             foreground_pid: || None,
             watched_foreground_pid: None,
             game_foreground: false,
+            calibration_pressed: [None; 7],
             event_retry: EventRetry::default(),
             debug: false,
             hook: None,
@@ -64,6 +65,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
+                calibration: Default::default(),
             }),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
@@ -131,7 +133,12 @@ fn mock_foreground(state: &mut State, game: bool) {
 
 fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool {
     let kb = KBDLLHOOKSTRUCT {
-        scanCode: u32::from(index),
+        scanCode: u32::from(index & 0xff),
+        flags: if index & 0x100 != 0 {
+            windows::Win32::UI::WindowsAndMessaging::LLKHF_EXTENDED
+        } else {
+            Default::default()
+        },
         time,
         dwExtraInfo: marker,
         ..Default::default()
@@ -1997,4 +2004,89 @@ fn background_foreground_notification_is_not_game_focus_loss() {
         Ok(HookEvent::ModeEnded(EndedMode::Wheel { epoch: 0 }))
     );
     assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+}
+
+#[test]
+fn calibration_hook_consumes_only_watched_keys_and_their_releases() {
+    use super::dispatch::CalibrationKey;
+
+    let (controls, rx) = short_long_keyboard();
+    assert!(!key_input(0x148, true, 100));
+    assert!(!key_input(0x148, false, 101));
+    controls.calibration.store(7, Ordering::Release);
+    assert!(!key_input(0x2a, true, 102));
+    assert!(key_input(0x148, true, 103));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Calibration {
+            id: 7,
+            key: CalibrationKey::Adjust {
+                x: 0,
+                y: -1,
+                resize: true
+            },
+        })
+    );
+    assert!(key_input(0x1c, true, 104));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Calibration {
+            id: 7,
+            key: CalibrationKey::Save
+        })
+    );
+    assert!(key_input(ESC_SCAN, true, 105));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Calibration {
+            id: 7,
+            key: CalibrationKey::Cancel
+        })
+    );
+    controls.calibration.store(0, Ordering::Release);
+    assert!(key_input(0x148, false, 106));
+    assert!(key_input(0x1c, false, 107));
+    assert!(key_input(ESC_SCAN, false, 108));
+    assert!(!key_input(0x2a, false, 109));
+    assert!(!key_input(0x148, true, 110));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn calibration_does_not_take_over_a_held_game_arrow() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(!key_input(0x148, true, 100));
+    controls.calibration.store(7, Ordering::Release);
+    assert!(!key_input(0x148, true, 101));
+    assert!(!key_input(0x148, false, 102));
+    assert!(rx.try_recv().is_err());
+    assert!(key_input(0x148, true, 103));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(HookEvent::Calibration { id: 7, .. })
+    ));
+    assert!(key_input(0x148, false, 104));
+}
+
+#[test]
+fn calibration_tracks_main_and_keypad_enter_until_each_release() {
+    use super::dispatch::CalibrationKey;
+
+    let (controls, rx) = short_long_keyboard();
+    controls.calibration.store(7, Ordering::Release);
+    assert!(key_input(0x1c, true, 100));
+    assert!(key_input(0x11c, true, 101));
+    for _ in 0..2 {
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Calibration {
+                id: 7,
+                key: CalibrationKey::Save
+            })
+        );
+    }
+    controls.calibration.store(0, Ordering::Release);
+    assert!(key_input(0x11c, false, 102));
+    assert!(key_input(0x1c, false, 103));
+    assert!(rx.try_recv().is_err());
 }

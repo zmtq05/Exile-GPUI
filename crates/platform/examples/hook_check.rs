@@ -123,6 +123,7 @@ fn main() {
                 HookEvent::EscapeLongPress => println!("esc  {} long press", tick_ms()),
                 HookEvent::DismissEscapeMenu { id } => println!("esc  {} dismiss={id}", tick_ms()),
                 HookEvent::GemCutEscape { .. } | HookEvent::GemCutAlt { .. } => {}
+                HookEvent::Calibration { id, key } => println!("calibration {id} key={key:?}"),
                 HookEvent::ModeEnded(mode) => println!("mode {} ended={mode:?}", tick_ms()),
             }
         }

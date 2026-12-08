@@ -428,6 +428,7 @@ pub(super) fn hook_pump(
                         | HookEvent::GemCutEscape { .. }
                         | HookEvent::GemCutAlt { .. }
                         | HookEvent::Mouse(_)
+                        | HookEvent::Calibration { .. }
                         | HookEvent::ModeEnded(_) => {
                             let _ = menu_tx.try_send(MenuInput::Hook {
                                 event: next,
