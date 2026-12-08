@@ -385,13 +385,12 @@ pub(crate) struct CheatSheetWindow {
     window: OverlayWindow<CheatSheetView>,
     _subscription: Subscription,
     pub(crate) generation: u64,
-    scale: f32,
     placed: Option<PhysicalRect>,
 }
 
-fn cheat_sheet_rect(client: PhysicalRect, scale: f32) -> PhysicalRect {
-    let width = ((760. * scale).round() as u32).min(client.width);
-    let height = ((540. * scale).round() as u32).min(client.height);
+fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
+    let width = (760 * u32::from(font_size)).div_ceil(14).min(client.width);
+    let height = (540 * u32::from(font_size)).div_ceil(14).min(client.height);
     PhysicalRect {
         x: client.x.saturating_add_unsigned((client.width - width) / 2),
         y: client
@@ -412,9 +411,10 @@ impl CheatSheetWindow {
         generation: u64,
         mut on_event: impl FnMut(WindowId, CheatSheetEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let rect = cheat_sheet_rect(client, scale);
         let mut subscription = None;
         let opened = cx.update(|cx| {
+            let font_size = cx.global::<Theme>().font_size;
+            let rect = cheat_sheet_rect(client, font_size);
             open_hidden_overlay(cx, rect, scale, |window, cx| {
                 let id = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
@@ -431,7 +431,6 @@ impl CheatSheetWindow {
             window: opened,
             _subscription: subscription.expect("치트시트 창 이벤트 구독"),
             generation,
-            scale,
             placed: None,
         })
     }
@@ -451,9 +450,10 @@ impl CheatSheetWindow {
         &mut self,
         _cx: &mut AsyncApp,
         client: PhysicalRect,
+        font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let rect = cheat_sheet_rect(client, self.scale);
+        let rect = cheat_sheet_rect(client, font_size);
         let hwnd = self.window.hwnd();
         if rect.width == 0
             || rect.height == 0

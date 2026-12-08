@@ -24,7 +24,10 @@ use validate::{
 };
 
 pub use fields::{changed_count, changed_edits};
-pub use save::{DEFAULT_SETTINGS_TOML, save_edits, save_settings, save_ui};
+pub use save::{
+    DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
+    save_settings, save_ui,
+};
 pub use validate::{binding_label, validate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,9 +285,15 @@ impl Default for Settings {
 impl Settings {
     /// 처음 설정 파일을 만들기 전에 중단된 저장의 백업을 복구한다.
     pub fn ensure_file(path: &Path) -> Result<(), SettingsSaveError> {
+        Self::ensure_file_with_font_size(path, Ui::default().font_size)
+    }
+
+    /// 설정 파일이 없을 때만 지정한 기본 글자 크기로 새 파일을 만든다.
+    pub fn ensure_file_with_font_size(path: &Path, font_size: u8) -> Result<(), SettingsSaveError> {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
         if !path.try_exists().map_err(SettingsSaveError::Read)? {
-            save_atomic_if_matches(path, None, DEFAULT_SETTINGS_TOML.as_bytes())?;
+            let contents = default_settings_toml(font_size);
+            save_atomic_if_matches(path, None, contents.as_bytes())?;
         }
         Ok(())
     }

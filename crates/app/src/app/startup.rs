@@ -11,7 +11,7 @@ use exile_core::{
     game::Game,
     guide::Guide,
     paths,
-    settings::{Paths, Settings, SettingsSaveError},
+    settings::{Paths, Settings, SettingsSaveError, default_font_size_for_dpi},
     state::{AppState, Loaded, Notice, SlotState, load_or_default, slot_path},
 };
 use exile_platform::game::find_game;
@@ -217,7 +217,10 @@ pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Resu
             error.kind()
         ))
     })?;
-    Settings::ensure_file(&file).map_err(|error| PublicStartupError(settings_save_error(error)))?;
+    let initial_font_size = exile_platform::window::settings_work_area(None)
+        .map_or(14, |(_, scale)| default_font_size_for_dpi(scale));
+    Settings::ensure_file_with_font_size(&file, initial_font_size)
+        .map_err(|error| PublicStartupError(settings_save_error(error)))?;
     Ok(load_settings(&file, notices))
 }
 

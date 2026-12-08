@@ -85,6 +85,29 @@ zone_layouts = true     # 지역 배치 그림
 lab_layout = false      # 미궁 배치 오버레이(PoE1)
 "#;
 
+pub fn default_font_size_for_dpi(scale: f32) -> u8 {
+    if !scale.is_finite() || scale <= 0.0 {
+        return 14;
+    }
+    let scaled = (14.0 * scale).round();
+    if scaled <= f32::from(*FONT_SIZE_RANGE.start()) {
+        *FONT_SIZE_RANGE.start()
+    } else if scaled >= f32::from(*FONT_SIZE_RANGE.end()) {
+        *FONT_SIZE_RANGE.end()
+    } else {
+        scaled as u8
+    }
+}
+
+pub fn default_settings_toml(font_size: u8) -> String {
+    let clamped = font_size.clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
+    if clamped == 14 {
+        DEFAULT_SETTINGS_TOML.to_owned()
+    } else {
+        DEFAULT_SETTINGS_TOML.replacen("font_size = 14", &format!("font_size = {clamped}"), 1)
+    }
+}
+
 struct TextEdit {
     span: Range<usize>,
     replacement: Range<usize>,

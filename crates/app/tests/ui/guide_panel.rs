@@ -26,11 +26,20 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         height: 2160,
     };
     assert_eq!(
-        guide_rect(client, None, 174),
+        guide_rect(client, None, 174, 14),
         PhysicalRect {
             x: 1700,
             y: 1943,
             width: 440,
+            height: 174
+        }
+    );
+    assert_eq!(
+        guide_rect(client, None, 174, 21),
+        PhysicalRect {
+            x: 1590,
+            y: 1943,
+            width: 660,
             height: 174
         }
     );
@@ -46,7 +55,7 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         height: 100,
     };
     assert_eq!(
-        guide_rect(client, Some(saved), 200),
+        guide_rect(client, Some(saved), 200, 14),
         PhysicalRect {
             y: 300,
             height: 200,
@@ -54,7 +63,7 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         }
     );
     assert_eq!(
-        guide_rect(client, Some(saved), 900),
+        guide_rect(client, Some(saved), 900, 14),
         PhysicalRect {
             y: 100,
             height: 400,
@@ -78,8 +87,8 @@ fn saved_bottom_at_or_above_client_uses_the_default_guide_anchor() {
             width: 700,
             height: 100,
         };
-        let placed = guide_rect(client, Some(saved), 200);
-        assert_eq!(placed.y, guide_rect(client, None, 200).y);
+        let placed = guide_rect(client, Some(saved), 200, 14);
+        assert_eq!(placed.y, guide_rect(client, None, 200, 14).y);
         assert_eq!(placed.height, 200);
         assert_eq!(placed.x, saved.x);
         assert_eq!(placed.width, saved.width);

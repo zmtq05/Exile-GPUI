@@ -335,18 +335,18 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
 }
 
 #[test]
-fn settings_size_scales_with_font_and_dpi_and_fits_the_work_area() {
+fn settings_size_scales_with_font_and_fits_the_work_area() {
     let work = PhysicalRect {
         x: 0,
         y: 0,
         width: 760,
         height: 600,
     };
-    let base = SettingsWindow::content_size(14, 1.);
+    let base = SettingsWindow::content_size(14);
     assert_eq!(base, (780, 620));
-    let larger = SettingsWindow::content_size(16, 1.);
+    let larger = SettingsWindow::content_size(16);
     assert!(larger.0 > base.0 && larger.1 > base.1);
-    assert_eq!(SettingsWindow::content_size(14, 1.25), (975, 775));
+    assert_eq!(SettingsWindow::content_size(21), (1170, 930));
     assert_eq!(settings_rect(work, larger, None), work);
 }
 

@@ -677,11 +677,12 @@ pub struct MapTrackerWindow {
     measured: Rc<Cell<u32>>,
 }
 
-pub fn panel_rect(client: PhysicalRect, scale: f32) -> PhysicalRect {
-    let margin = (12. * scale).round() as u32;
+pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
+    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let margin = scaled(12);
     let padding = margin.saturating_mul(2);
-    let width = ((432. * scale).round() as u32).min(client.width.saturating_sub(padding));
-    let height = ((460. * scale).round() as u32).min(client.height.saturating_sub(padding));
+    let width = scaled(432).min(client.width.saturating_sub(padding));
+    let height = scaled(460).min(client.height.saturating_sub(padding));
     PhysicalRect {
         x: client
             .x
@@ -704,20 +705,22 @@ impl MapTrackerWindow {
         generation: u64,
         on_event: impl Fn(WindowId, MapTrackerEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let rect = panel_rect(client, scale);
-        let limits = (rect.width, rect.height);
         let mut view = MapTrackerView::with_status(game, snapshot, status);
-        view.limits = Some(limits);
         let measured = Rc::clone(&view.measured);
         let mut subscription = None;
-        let opened = cx.update(|cx| {
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
+        let (opened, limits) = cx.update(|cx| -> anyhow::Result<_> {
+            let font_size = cx.global::<Theme>().font_size;
+            let rect = panel_rect(client, font_size);
+            let limits = (rect.width, rect.height);
+            view.limits = Some(limits);
+            let opened = open_hidden_overlay(cx, rect, scale, |window, cx| {
                 let id = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
                 view
-            })
+            })?;
+            Ok((opened, limits))
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
             opened.close(cx);
@@ -746,10 +749,10 @@ impl MapTrackerWindow {
         &mut self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
-        scale: f32,
+        font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let mut rect = panel_rect(client, scale);
+        let mut rect = panel_rect(client, font_size);
         let limits = (rect.width, rect.height);
         if self.limits != limits {
             self.limits = limits;

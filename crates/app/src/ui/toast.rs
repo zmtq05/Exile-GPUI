@@ -23,6 +23,10 @@ use crate::{
 };
 
 const MAX_WIDTH: u32 = 480;
+
+pub fn max_width(font_size: u8) -> u32 {
+    (MAX_WIDTH * u32::from(font_size)).div_ceil(14)
+}
 const CURSOR_GAP: i32 = 8;
 const STACK_GAP: i32 = 8;
 const MAX_OPEN_FAILURES: u8 = 5;
@@ -184,6 +188,7 @@ impl NoticeQueue {
     pub fn layout(
         &self,
         client: PhysicalRect,
+        font_size: u8,
         mut measure: impl FnMut(NoticeId) -> Option<(u32, u32)>,
         placed: &mut Vec<(NoticeId, PhysicalRect)>,
     ) {
@@ -191,6 +196,7 @@ impl NoticeQueue {
         if client.width == 0 || client.height == 0 {
             return;
         }
+        let limit_width = max_width(font_size);
         let mut previous_top = None;
         for entry in self
             .items
@@ -209,7 +215,7 @@ impl NoticeQueue {
                         .y
                         .saturating_sub(CURSOR_GAP)
                         .saturating_sub(height as i32),
-                    width: width.min(MAX_WIDTH),
+                    width: width.min(limit_width),
                     height,
                 },
                 client,
@@ -332,11 +338,13 @@ impl NoticeWindows {
         &mut self,
         cx: &mut AsyncApp,
         client: Option<(PhysicalRect, f32, u32)>,
+        font_size: u8,
         raise: bool,
         on_choice: &Rc<dyn Fn(ChoiceClick)>,
     ) {
         self.queue.expire(Instant::now());
-        let viewport = client.map(|(rect, _, _)| (rect.width.min(MAX_WIDTH), rect.height));
+        let limit_width = max_width(font_size);
+        let viewport = client.map(|(rect, _, _)| (rect.width.min(limit_width), rect.height));
         for overlay in self.windows.extract_if(.., |overlay| {
             self.queue.get(overlay.id).is_none()
                 || viewport.is_some_and(|size| size != overlay.viewport)
@@ -349,7 +357,7 @@ impl NoticeWindows {
             self.hide();
             return;
         };
-        let width = client.width.min(MAX_WIDTH);
+        let width = client.width.min(limit_width);
         if self.queue.items.is_empty() || game::foreground_pid() != Some(pid) {
             self.hide();
             return;
@@ -377,6 +385,7 @@ impl NoticeWindows {
             .retain(|entry| !dropped.contains(&entry.id));
         self.queue.layout(
             client,
+            font_size,
             |id| {
                 self.windows
                     .iter()

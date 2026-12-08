@@ -467,6 +467,7 @@ pub(super) fn start(
             guide_placement: None,
             debug_height: initial.height,
             menu_rect: initial,
+            font_size: 14,
         },
         search,
         watcher,

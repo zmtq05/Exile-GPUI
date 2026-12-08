@@ -258,7 +258,9 @@ impl Coordinator {
                 }
             }
             if let Some(popup) = &mut self.overlays.cheatsheet {
-                cheatsheet_shown = popup.place(cx, current.rect, || current.in_foreground());
+                cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
+                    current.in_foreground()
+                });
             }
         } else {
             self.overlays.close_map_info(cx);
@@ -266,8 +268,9 @@ impl Coordinator {
         }
         if let Some(popup) = &mut self.overlays.map_tracker {
             if let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) {
-                map_tracker_shown =
-                    popup.place(cx, current.rect, current.scale, || current.in_foreground());
+                map_tracker_shown = popup.place(cx, current.rect, self.windows.font_size, || {
+                    current.in_foreground()
+                });
             } else {
                 self.close_map_tracker(cx);
             }
@@ -396,6 +399,7 @@ impl Coordinator {
         self.windows.notices.sync(
             cx,
             notice_target,
+            self.windows.font_size,
             raise_notices
                 || gem_links_shown
                 || gem_cut_shown

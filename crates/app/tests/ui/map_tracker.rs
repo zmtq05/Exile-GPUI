@@ -94,7 +94,7 @@ fn panel_uses_a_scaled_left_margin_and_stays_vertically_centered() {
         height: 900,
     };
     assert_eq!(
-        panel_rect(client, 1.),
+        panel_rect(client, 14),
         PhysicalRect {
             x: -1188,
             y: 320,
@@ -103,7 +103,7 @@ fn panel_uses_a_scaled_left_margin_and_stays_vertically_centered() {
         }
     );
     assert_eq!(
-        panel_rect(client, 1.5),
+        panel_rect(client, 21),
         PhysicalRect {
             x: -1182,
             y: 205,
@@ -122,7 +122,7 @@ fn panel_clamps_both_dimensions_inside_a_small_client() {
         height: 240,
     };
     assert_eq!(
-        panel_rect(client, 1.5),
+        panel_rect(client, 21),
         PhysicalRect {
             x: 118,
             y: 68,
@@ -137,7 +137,7 @@ fn panel_clamps_both_dimensions_inside_a_small_client() {
                 height: 10,
                 ..client
             },
-            1.,
+            14,
         ),
         PhysicalRect {
             x: 104,
@@ -149,15 +149,15 @@ fn panel_clamps_both_dimensions_inside_a_small_client() {
 }
 
 #[test]
-fn panel_geometry_uses_live_dpi_after_shrinking_to_an_empty_rect() {
+fn panel_geometry_uses_live_font_size_after_shrinking_to_an_empty_rect() {
     let client = PhysicalRect {
         x: 100,
         y: 50,
         width: 1000,
         height: 800,
     };
-    let original = panel_rect(client, 1.);
-    let scaled = panel_rect(client, 2.);
+    let original = panel_rect(client, 14);
+    let scaled = panel_rect(client, 28);
     assert_eq!((original.width, original.height), (432, 460));
     assert_eq!(
         (scaled.x, scaled.y, scaled.width, scaled.height),
@@ -169,7 +169,7 @@ fn panel_geometry_uses_live_dpi_after_shrinking_to_an_empty_rect() {
             width: 48,
             ..client
         },
-        2.,
+        28,
     );
     assert_eq!((narrow.width, narrow.height), (0, scaled.height));
     let short = panel_rect(
@@ -177,10 +177,10 @@ fn panel_geometry_uses_live_dpi_after_shrinking_to_an_empty_rect() {
             height: 48,
             ..client
         },
-        2.,
+        28,
     );
     assert_eq!((short.width, short.height), (scaled.width, 0));
-    assert_eq!(panel_rect(client, 2.), scaled);
+    assert_eq!(panel_rect(client, 28), scaled);
 }
 
 #[test]

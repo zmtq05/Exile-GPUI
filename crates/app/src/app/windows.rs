@@ -50,12 +50,16 @@ pub(super) fn panel_rect(
     index: usize,
     guide_height: u32,
     debug_height: u32,
+    font_size: u8,
 ) -> PhysicalRect {
     let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
     let w = i64::from(client.width);
+    let debug_width = (640 * u32::from(font_size)).div_ceil(14);
     let (name, x, width, height) = match index {
-        PANEL_GUIDE => return crate::overlay::guide_rect(client, saved("guide"), guide_height),
-        PANEL_DEBUG => ("debug", w - 664, 640, debug_height),
+        PANEL_GUIDE => {
+            return crate::overlay::guide_rect(client, saved("guide"), guide_height, font_size);
+        }
+        PANEL_DEBUG => ("debug", w - i64::from(debug_width) - 24, debug_width, debug_height),
         PANEL_GUIDE_SELECT => unreachable!("guide select size depends on its content"),
         _ => unreachable!("not a fixed panel"),
     };
@@ -156,6 +160,7 @@ pub(super) struct Windows {
     pub(super) debug_height: u32,
     pub(super) select_size: (u32, u32),
     pub(super) menu_rect: PhysicalRect,
+    pub(super) font_size: u8,
 }
 
 impl Windows {
@@ -169,7 +174,14 @@ impl Windows {
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
             PANEL_GUIDE_SELECT => guide_select_rect(client, self.select_size),
-            _ => panel_rect(state, client, index, self.guide_height, self.debug_height),
+            _ => panel_rect(
+                state,
+                client,
+                index,
+                self.guide_height,
+                self.debug_height,
+                self.font_size,
+            ),
         }
     }
 

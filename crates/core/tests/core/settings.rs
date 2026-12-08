@@ -1650,3 +1650,32 @@ fn editing_array_round_trips_across_table_forms_and_line_endings() {
         }
     }
 }
+
+#[test]
+fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
+    use exile_core::settings::{default_font_size_for_dpi, default_settings_toml};
+
+    assert_eq!(default_font_size_for_dpi(1.0), 14);
+    assert_eq!(default_font_size_for_dpi(1.25), 18);
+    assert_eq!(default_font_size_for_dpi(1.5), 21);
+    assert_eq!(default_font_size_for_dpi(2.0), 28);
+    assert_eq!(default_font_size_for_dpi(0.0), 14);
+    assert_eq!(default_font_size_for_dpi(-1.5), 14);
+    assert_eq!(default_font_size_for_dpi(f32::NAN), 14);
+    assert_eq!(default_font_size_for_dpi(5.0), 48);
+
+    let toml_21 = default_settings_toml(21);
+    let parsed = Settings::parse(Path::new("settings.toml"), &toml_21).unwrap();
+    assert_eq!(parsed.ui.font_size, 21);
+
+    let dir = TestDir::new();
+    let file = dir.file();
+    Settings::ensure_file_with_font_size(&file, 21).unwrap();
+    let created = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(created.ui.font_size, 21);
+
+    // Existing file must not be overwritten on subsequent runs.
+    Settings::ensure_file_with_font_size(&file, 28).unwrap();
+    let preserved = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(preserved.ui.font_size, 21);
+}

@@ -473,9 +473,9 @@ impl SettingsWindow {
     }
 
     /// Keep navigation steady while leaving room to scroll the longest forms on a 1080p screen.
-    pub fn content_size(font_size: u8, scale: f32) -> (u32, u32) {
-        let ratio = f32::from(font_size) / super::theme::FONT_SIZE * scale;
-        ((780. * ratio).ceil() as u32, (620. * ratio).ceil() as u32)
+    pub fn content_size(font_size: u8) -> (u32, u32) {
+        let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+        (scaled(780), scaled(620))
     }
 
     pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {

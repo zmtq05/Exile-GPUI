@@ -62,7 +62,9 @@ impl Coordinator {
         let mut tray_overlay_key = None;
         loop {
             let prev_select_size = self.windows.select_size;
+            let prev_font_size = self.windows.font_size;
             let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+            self.windows.font_size = font_size;
             let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
             let key = (font_size, rows);
             if select_size_key != Some(key) {
@@ -80,6 +82,7 @@ impl Coordinator {
             let now = Instant::now();
             let (mut refresh_targets, mut guide_client_changed) =
                 self.poll_attachment(cx, now).await;
+            guide_client_changed |= prev_font_size != font_size;
             let debug_open = self.app_state.debug_open;
             let restarting = self
                 .drain_menu_inputs(cx, &mut refresh_targets, &mut guide_client_changed)

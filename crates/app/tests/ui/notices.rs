@@ -68,7 +68,7 @@ fn same_key_replaces_without_extending_other_notice() {
     queue.first_shown(replaced, now + Duration::from_secs(1));
     assert!(queue.get(old).is_none());
     let mut rects = Vec::new();
-    queue.layout(client(), |_| Some((180, 24)), &mut rects);
+    queue.layout(client(), 14, |_| Some((180, 24)), &mut rects);
     assert_eq!(rects.len(), 2);
     assert_eq!(rects[0], (other, rect(-860, 328, 180, 24)));
     assert_eq!(rects[1].0, replaced);
@@ -103,9 +103,18 @@ fn short_notices_stay_inside_the_client_at_the_captured_cursor() {
         let mut queue = NoticeQueue::default();
         let id = queue.push(notice("info", NoticeLevel::Info), Some(cursor));
         let mut rects = Vec::new();
-        queue.layout(client(), |_| Some(measured_size), &mut rects);
+        queue.layout(client(), 14, |_| Some(measured_size), &mut rects);
         assert_eq!(rects, [(id, expected)]);
     }
+    let mut queue = NoticeQueue::default();
+    let id = queue.push(
+        notice("wide", NoticeLevel::Info),
+        Some(PhysicalPoint { x: -1100, y: 200 }),
+    );
+    let mut rects = Vec::new();
+    queue.layout(client(), 21, |_| Some((800, 48)), &mut rects);
+    assert_eq!(rects[0].0, id);
+    assert_eq!(rects[0].1.width, 720);
 }
 
 #[test]
@@ -115,7 +124,7 @@ fn short_stack_moves_inside_the_top_edge_without_overlapping() {
     let oldest = queue.push(notice("first", NoticeLevel::Info), cursor);
     let newest = queue.push(notice("second", NoticeLevel::Info), cursor);
     let mut rects = Vec::new();
-    queue.layout(client(), |_| Some((100, 20)), &mut rects);
+    queue.layout(client(), 14, |_| Some((100, 20)), &mut rects);
     assert_eq!(rects[0].0, oldest);
     assert_eq!(rects[1], (newest, rect(-960, 100, 100, 20)));
     assert!(rects[0].1.y >= 128);
@@ -151,6 +160,7 @@ fn choices_stack_at_twenty_two_percent_and_remain_until_selected() {
         let mut rects = Vec::new();
         queue.layout(
             client(),
+            14,
             |id| Some((300, if id == first { 80 } else { 55 })),
             &mut rects,
         );
@@ -161,7 +171,7 @@ fn choices_stack_at_twenty_two_percent_and_remain_until_selected() {
         assert_eq!(queue.choose(second, action), None);
         assert_eq!(queue.choose(first, action), Some(action));
         assert_eq!(queue.choose(first, action), None);
-        queue.layout(client(), |_| Some((300, 55)), &mut rects);
+        queue.layout(client(), 14, |_| Some((300, 55)), &mut rects);
         assert_eq!(rects, [(second, rect(-600, 232, 300, 55))]);
     }
 }
@@ -173,7 +183,7 @@ fn oversized_first_choice_moves_up_and_releases_the_next_choice() {
     let second = queue.push(choice(2), None);
     let mut rects = Vec::new();
     for (id, act) in [(first, 1), (second, 2)] {
-        queue.layout(rect(0, 0, 240, 120), |_| Some((240, 300)), &mut rects);
+        queue.layout(rect(0, 0, 240, 120), 14, |_| Some((240, 300)), &mut rects);
         assert_eq!(rects, [(id, rect(0, 0, 240, 120))]);
         let action = NoticeAction::KeepCopy { act };
         assert_eq!(queue.choose(id, action), Some(action));

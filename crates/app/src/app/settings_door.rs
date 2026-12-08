@@ -232,7 +232,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
         let close_requested = Rc::new(Cell::new(false));
         let (open, character, events, section, font_size) = self.cx.update(|cx| -> Result<_> {
             let font_size = wiring.settings.read(cx).ui().font_size;
-            let rect = settings_rect(work, SettingsWindow::content_size(font_size, scale), None);
+            let rect = settings_rect(work, SettingsWindow::content_size(font_size), None);
             let fonts = cx.text_system().all_font_names();
             let open = open_settings_window(cx, rect, scale, |window, cx| {
                 SettingsWindow::new(
@@ -279,14 +279,14 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
         let hwnd = open.hwnd();
         let handle = open.handle();
         if let Err(error) =
-            place_initial_settings(hwnd, work, SettingsWindow::content_size(font_size, scale))
+            place_initial_settings(hwnd, work, SettingsWindow::content_size(font_size))
         {
             open.close(self.cx);
             return Err(error);
         }
         let resize = self.cx.update(|cx| {
             cx.spawn(async move |cx| {
-                let mut applied = (work, scale, font_size);
+                let mut applied = (work, font_size);
                 loop {
                     // GPUI does not expose work-area-only changes, such as changes to the taskbar.
                     cx.background_executor()
@@ -296,14 +296,10 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                         break;
                     };
                     let update = || -> Result<_> {
-                        let (work, scale) = window::settings_work_area(Some(hwnd))?;
-                        let inputs = (work, scale, font_size);
+                        let (work, _) = window::settings_work_area(Some(hwnd))?;
+                        let inputs = (work, font_size);
                         if inputs != applied {
-                            resize_settings(
-                                hwnd,
-                                work,
-                                SettingsWindow::content_size(font_size, scale),
-                            )?;
+                            resize_settings(hwnd, work, SettingsWindow::content_size(font_size))?;
                         }
                         Ok(inputs)
                     };

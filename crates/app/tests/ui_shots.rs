@@ -87,7 +87,7 @@ fn capture_ui() -> Result<()> {
     exile_platform::dpi::enable_per_monitor_v2()?;
     let (work, _) = native_window::settings_work_area(None)?;
     // Hidden gallery windows render at scale 1, like the fixed sizes of the other shots.
-    let settings_content = SettingsWindow::content_size(FONT_SIZE, 1.);
+    let settings_content = SettingsWindow::content_size(FONT_SIZE);
     ensure!(
         settings_content == (780, 620),
         "expected a 780×620 settings window, got {settings_content:?}",
