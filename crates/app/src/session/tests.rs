@@ -446,7 +446,7 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
 }
 
 #[test]
-fn reimport_preserves_the_active_slots_level_and_tracked_gear() {
+fn reimport_preserves_the_active_slots_level() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
@@ -461,18 +461,6 @@ fn reimport_preserves_the_active_slots_level_and_tracked_gear() {
     );
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
     let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
-    session
-        .register_gear(
-            "아이템 종류: 반지\n아이템 희귀도: 일반\n견본\n--------\n요구사항:\n레벨: 21",
-        )
-        .unwrap();
-    let expected = session.active_state().gear_tracker.clone();
-    let saves = session.take_slot_saves();
-    assert_eq!(saves.len(), 1);
-    assert_eq!(
-        saves[0].bytes,
-        exile_core::state::to_json_bytes(session.active_state())
-    );
     let token = session.begin_import(ImportTarget::Current).unwrap();
     assert!(session.finish_import(
         token,
@@ -483,7 +471,6 @@ fn reimport_preserves_the_active_slots_level_and_tracked_gear() {
         "fixture"
     ));
     assert_eq!(session.active_state().last_level, Some(42));
-    assert_eq!(session.active_state().gear_tracker, expected);
 }
 
 #[test]

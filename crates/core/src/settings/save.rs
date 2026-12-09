@@ -112,7 +112,6 @@ guide_fade = false       # 가이드 자동 숨김
 guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60
 campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
-guide_gear_tracker = false  # 레벨링 장비 추적
 zone_layouts = true     # 지역 배치 그림
 lab_layout = false      # 미궁 배치 오버레이(PoE1)
 "#;
@@ -576,11 +575,6 @@ pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSave
             "guide_xp_penalty",
             previous.guide_xp_penalty != next.guide_xp_penalty,
             Value::from(next.guide_xp_penalty),
-        ),
-        (
-            "guide_gear_tracker",
-            previous.guide_gear_tracker != next.guide_gear_tracker,
-            Value::from(next.guide_gear_tracker),
         ),
         (
             "zone_layouts",

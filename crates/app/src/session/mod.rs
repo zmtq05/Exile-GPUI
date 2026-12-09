@@ -140,7 +140,6 @@ pub struct Session {
     vendor_alert_max_level: u32,
     vendor_level: Option<u32>,
     guide_xp_penalty_enabled: bool,
-    guide_gear_tracker_enabled: bool,
     current_area_level: Option<u32>,
     current_area_safe: bool,
     vendor_pending: bool,
@@ -256,7 +255,6 @@ impl Session {
             vendor_alert_max_level: settings.vendor_alert_max_level,
             vendor_level: None,
             guide_xp_penalty_enabled: settings.guide.enabled && settings.ui.guide_xp_penalty,
-            guide_gear_tracker_enabled: settings.guide.enabled && settings.ui.guide_gear_tracker,
             current_area_level: None,
             current_area_safe: false,
             vendor_pending: false,
@@ -543,7 +541,6 @@ impl Session {
             state.tree_stage = previous.tree_stage;
             state.campaign_timer.clone_from(&previous.campaign_timer);
             state.last_level = previous.last_level;
-            state.gear_tracker.clone_from(&previous.gear_tracker);
             state
                 .permanent_bonuses
                 .clone_from(&previous.permanent_bonuses);

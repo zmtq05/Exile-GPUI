@@ -277,15 +277,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             let model = wiring.model.clone();
             let slots = wiring.slots.clone();
             let tx = wiring.tx.clone();
-            let settings_view = view.downgrade();
             let edits = cx.subscribe(&character, move |character, event: &CharacterEvent, cx| {
-                if event.edits_gear()
-                    && !settings_view
-                        .upgrade()
-                        .is_some_and(|view| view.read(cx).guide_enabled())
-                {
-                    return;
-                }
                 let result = model.update(cx, |model, cx| {
                     apply_slot_event(
                         model,

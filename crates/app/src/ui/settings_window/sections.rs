@@ -521,19 +521,6 @@ impl SettingsWindow {
         );
     }
 
-    fn toggle_guide_gear_tracker(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().guide.enabled {
-            return;
-        }
-        self.change(
-            Ui {
-                guide_gear_tracker: !self.ui.guide_gear_tracker,
-                ..self.ui.clone()
-            },
-            cx,
-        );
-    }
-
     fn toggle_zone_layouts(&mut self, cx: &mut Context<Self>) {
         self.change(
             Ui {
@@ -1201,12 +1188,6 @@ impl SettingsWindow {
                 self.ui.guide_xp_penalty,
                 "settings-guide-xp-penalty",
                 Self::toggle_guide_xp_penalty,
-            ),
-            toggle_row(
-                "레벨링 장비 추적",
-                self.ui.guide_gear_tracker,
-                "settings-guide-gear-tracker",
-                Self::toggle_guide_gear_tracker,
             ),
             toggle_row(
                 "지역 배치 그림",

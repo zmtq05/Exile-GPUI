@@ -30,23 +30,23 @@ fn guide_xp_penalty_defaults_on_and_save_ui_round_trips() {
 }
 
 #[test]
-fn gear_tracker_and_essence_settings_round_trip_from_legacy_settings() {
+fn essence_setting_round_trips_from_settings_without_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
-    let legacy = "[ui]\nfont_size = 14 # keep\n[cheatsheets]\nenabled = true\n";
+    let legacy = "[ui]
+font_size = 14 # keep
+[cheatsheets]
+enabled = true
+";
     fs::write(&path, legacy).unwrap();
     let base = Settings::parse(&path, legacy).unwrap();
-    assert!(!base.ui.guide_gear_tracker);
     assert!(base.cheatsheets.essence_tooltip);
     let mut pending = base.clone();
-    pending.ui.guide_gear_tracker = true;
     pending.cheatsheets.essence_tooltip = false;
     save_settings(&path, &base, &pending, resolve).unwrap();
-    save_ui(&path, &base.ui, &pending.ui).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains("font_size = 14 # keep"));
     let loaded = Settings::parse(&path, &saved).unwrap();
-    assert!(loaded.ui.guide_gear_tracker);
     assert!(!loaded.cheatsheets.essence_tooltip);
 }
 
@@ -515,7 +515,6 @@ fn missing_ui_fields_use_physical_font_defaults() {
             guide_fade_seconds: 5,
             campaign_timer: false,
             guide_xp_penalty: true,
-            guide_gear_tracker: false,
             zone_layouts: true,
             lab_layout: false,
         }
@@ -670,7 +669,6 @@ fn custom_ui() -> Ui {
         guide_fade_seconds: 12,
         campaign_timer: true,
         guide_xp_penalty: true,
-        guide_gear_tracker: false,
         zone_layouts: false,
         lab_layout: true,
     }

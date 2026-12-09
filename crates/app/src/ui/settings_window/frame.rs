@@ -142,11 +142,6 @@ impl Render for SettingsWindow {
         self.update_search_focus(window, cx);
         let scale = window.scale_factor();
         let selected_section = self.section.get();
-        if selected_section == SettingsSection::Guide {
-            let enabled = self.guide_enabled();
-            self.character
-                .update(cx, |view, cx| view.set_guide_enabled(enabled, cx));
-        }
         let theme = cx.global::<Theme>();
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),

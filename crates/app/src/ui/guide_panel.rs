@@ -276,16 +276,6 @@ impl Render for GuidePanel {
                     ),
             );
         }
-        let ready_gear = model.session.guide_ready_gear_count();
-        if ready_gear > 0 {
-            let label = format!("장비 준비됨 ({ready_gear})");
-            body = body.child(
-                div().flex().child(
-                    theme::ledger_tag(label.clone(), theme::ACCENT_TEXT, theme, scale)
-                        .debug_selector(move || label.clone()),
-                ),
-            );
-        }
         let timer = model.session.campaign_timer_display();
         if step.page_count > 0 || timer.is_some() || badge.is_some() {
             let mut footer_left = div()

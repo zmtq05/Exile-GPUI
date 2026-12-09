@@ -401,7 +401,6 @@ pub(super) fn start(
         let ui = settings.read(cx).ui();
         let enabled = guide_enabled && ui.campaign_timer;
         let xp_enabled = guide_enabled && ui.guide_xp_penalty;
-        let gear_enabled = guide_enabled && ui.guide_gear_tracker;
         campaign_model.update(cx, |model, cx| {
             let timer_changed = model.session.campaign_timer_enabled() != enabled;
             if timer_changed {
@@ -409,8 +408,7 @@ pub(super) fn start(
                 model.session.set_campaign_timer_enabled(enabled);
             }
             let xp_changed = model.session.set_guide_xp_penalty_enabled(xp_enabled);
-            let gear_changed = model.session.set_guide_gear_tracker_enabled(gear_enabled);
-            if timer_changed || xp_changed || gear_changed {
+            if timer_changed || xp_changed {
                 cx.notify();
             }
         });

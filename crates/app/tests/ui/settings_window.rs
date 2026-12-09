@@ -674,16 +674,13 @@ fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
 #[test]
 fn guide_toggles_require_a_matched_left_click_outside_composition() {
     type ToggleCase = (&'static str, fn(&mut Ui));
-    let toggles: [ToggleCase; 6] = [
+    let toggles: [ToggleCase; 5] = [
         ("settings-guide-fade", |ui| ui.guide_fade = !ui.guide_fade),
         ("settings-campaign-timer", |ui| {
             ui.campaign_timer = !ui.campaign_timer
         }),
         ("settings-guide-xp-penalty", |ui| {
             ui.guide_xp_penalty = !ui.guide_xp_penalty
-        }),
-        ("settings-guide-gear-tracker", |ui| {
-            ui.guide_gear_tracker = !ui.guide_gear_tracker
         }),
         ("settings-zone-layouts", |ui| {
             ui.zone_layouts = !ui.zone_layouts
@@ -703,14 +700,6 @@ fn guide_toggles_require_a_matched_left_click_outside_composition() {
         opened.click(selector);
         assert_eq!(opened.changes(), [expected], "{selector}");
     }
-}
-
-#[test]
-fn gear_tracker_toggle_is_blocked_while_guide_is_disabled() {
-    let (mut opened, _dir, _) =
-        open_pending_on("[guide]\nenabled = false\n", SettingsSection::Guide);
-    opened.click("settings-guide-gear-tracker");
-    assert!(opened.changes().is_empty());
 }
 
 #[test]

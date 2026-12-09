@@ -218,20 +218,6 @@ impl Session {
         }
     }
 
-    pub(crate) fn set_guide_gear_tracker_enabled(&mut self, enabled: bool) -> bool {
-        let changed = self.guide_gear_tracker_enabled != enabled;
-        self.guide_gear_tracker_enabled = enabled;
-        changed
-    }
-
-    pub(crate) fn guide_ready_gear_count(&self) -> usize {
-        if self.guide_gear_tracker_enabled {
-            self.active_state().ready_gear_count()
-        } else {
-            0
-        }
-    }
-
     pub(crate) fn set_guide_xp_penalty_enabled(&mut self, enabled: bool) -> bool {
         let changed = self.guide_xp_penalty_enabled != enabled;
         self.guide_xp_penalty_enabled = enabled;

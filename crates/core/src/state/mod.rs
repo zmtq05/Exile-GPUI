@@ -16,9 +16,8 @@ pub use app_state::{
 };
 pub use guide_copies::{GuideCopies, GuideCopy};
 pub use slot::{
-    AddTrackedGearError, GemChoice, MAX_TRACKED_GEAR, PobRaw, SLOT_FORMAT, SlotProgress, SlotState,
-    TrackedGear, initial_skill_selection, initial_tree_selection, slot_path,
-    validate_skill_selection, validate_tree_selection,
+    GemChoice, PobRaw, SLOT_FORMAT, SlotProgress, SlotState, initial_skill_selection,
+    initial_tree_selection, slot_path, validate_skill_selection, validate_tree_selection,
 };
 pub use store::{
     Loaded, Notice, StoreError, load_or_default, save_atomic, save_atomic_bytes, to_json_bytes,
