@@ -10,6 +10,11 @@ id = "a3"
   area = "G3_1" # 모래에 휩쓸린 습지 / Sandswept Marsh
 
     [[section.page.step]]
+    id = "a3.G3_1.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 미가공 보조 젬"
+
+    [[section.page.step]]
     id = "a3.G3_1.rewards"
     when = { optionals = true }
     text = "{@kill}뿌리준설자: 미가공 스킬 젬 · 매달린 나무: 반지"
@@ -48,7 +53,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_3.rewards"
     when = { optionals = true }
-    text = "미가공 보조 젬(리그) · 곤경에 처한 야영지 체크포인트: 장갑"
+    text = "리그 보상: 미가공 보조 젬 / 연금술의 오브 · 곤경에 처한 야영지 체크포인트: 장갑"
 
     [[section.page.step]]
     id = "a3.G3_3.waypoint"
@@ -74,7 +79,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_4.rewards"
     when = { optionals = true }
-    text = "미가공 스킬 젬(리그) · 지하실 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 미가공 스킬 젬 / 마법 반지 · 지하실 체크포인트: 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a3.G3_4.abyss"
@@ -96,7 +101,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_3.rewards.2"
     when = { optionals = true }
-    text = "미가공 보조 젬(리그) · 곤경에 처한 야영지 체크포인트: 장갑"
+    text = "리그 보상: 미가공 보조 젬 / 연금술의 오브 · 곤경에 처한 야영지 체크포인트: 장갑"
 
     [[section.page.step]]
     id = "a3.G3_3.barrens"
@@ -109,7 +114,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_2_1.rewards"
     when = { optionals = true }
-    text = "곤경에 처한 야영지 체크포인트에서 장화"
+    text = "리그 보상: ? / 엑잘티드 오브 · 곤경에 처한 야영지 체크포인트에서 장화"
 
     [[section.page.step]]
     id = "a3.G3_2_1.wetlands"
@@ -154,7 +159,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_5.log"
     when = { optionals = true }
-    text = "황폐한 야영지 체크포인트에서 투구와 {@quest}사라진 사원 일지"
+    text = "리그 보상: ? / 미가공 스킬 젬 · 황폐한 야영지 체크포인트에서 투구와 {@quest}사라진 사원 일지"
     refs = { area = "area:G3_10_Airlock" }
     sub = ["일지를 읽으면 {area} 위치 표시"]
 
@@ -175,7 +180,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_6_1.rewards"
     when = { optionals = true }
-    text = "숙련공의 오브(리그)"
+    text = "리그 보상: 숙련공의 오브 / 숙련공의 오브"
 
     [[section.page.step]]
     id = "a3.G3_6_1.cores"
@@ -194,6 +199,11 @@ id = "a3"
 
   [[section.page]]
   area = "G3_6_2" # 지콰니의 지성소 / Jiquani's Sanctum
+
+    [[section.page.step]]
+    id = "a3.G3_6_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 엑잘티드 오브"
 
     [[section.page.step]]
     id = "a3.G3_6_2.cores"
@@ -231,7 +241,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_2_2.rewards"
     when = { optionals = true }
-    text = "미가공 정신력 젬(리그)"
+    text = "리그 보상: 미가공 정신력 젬 / 미가공 정신력 젬"
 
     [[section.page.step]]
     id = "a3.G3_2_2.gear"
@@ -251,9 +261,9 @@ id = "a3"
   area = "G3_7" # 아자크 습지대 / The Azak Bog
 
     [[section.page.step]]
-    id = "a3.G3_7.ritual"
+    id = "a3.G3_7.league"
     when = { optionals = true }
-    text = "{@quest}화염피부 의식 · 이 지역에서 화염 저항 +25%"
+    text = "리그 보상: ? / 룬"
 
     [[section.page.step]]
     id = "a3.G3_7.ignagduk"
@@ -294,7 +304,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_8.rewards"
     when = { optionals = true }
-    text = "메드베드의 원 문양(리그)"
+    text = "리그 보상: 문양 / 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a3.G3_8.vault-waypoint"
@@ -309,6 +319,11 @@ id = "a3"
 
   [[section.page]]
   area = "G3_11" # 오물의 정점 / Apex of Filth
+
+    [[section.page.step]]
+    id = "a3.G3_11.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 바알 오브"
 
     [[section.page.step]]
     id = "a3.G3_11.flasks"
@@ -351,11 +366,13 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_12.rewards"
     when = { optionals = true }
-    text = "미가공 정신력 젬(리그)"
+    text = "리그 보상: 미가공 정신력 젬 / 미가공 정신력 젬"
 
     [[section.page.step]]
     id = "a3.G3_12.ketzuli"
     text = "모서리의 전투 구역 출구를 찾아 {@kill}태양의 고위 사제 케출리"
+    sub = ["{@hint:중앙 주변 균열}을 확인"]
+    hint = "cracks_around_center"
 
     [[section.page.step]]
     id = "a3.G3_12.return"
@@ -379,6 +396,11 @@ id = "a3"
   area = "G3_14" # 웃자알 / Utzaal
 
     [[section.page.step]]
+    id = "a3.G3_14.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 주얼"
+
+    [[section.page.step]]
     id = "a3.G3_14.heart"
     text = "{@kill}골리앗 초월자, {@quest_item:희생의 심장}"
     sub = ["못 얻었으면 다음 지역 후반에서 찾기"]
@@ -399,7 +421,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_16.rewards"
     when = { optionals = true }
-    text = "미가공 스킬 젬(리그)"
+    text = "리그 보상: 미가공 스킬 젬 / 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a3.G3_16.heart"
@@ -417,6 +439,11 @@ id = "a3"
 
   [[section.page]]
   area = "G3_17" # 검은 내실 / The Black Chambers
+
+    [[section.page.step]]
+    id = "a3.G3_17.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 바알 오브"
 
     [[section.page.step]]
     id = "a3.G3_17.doryani"

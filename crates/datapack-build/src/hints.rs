@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::staging;
 
-const RAW_BASE: &str = "https://raw.githubusercontent.com/Lailloken/Exile-UI/f27519325a1b82ec7f75213f04689a88013d1b0f/img/GUI/leveling%20tracker";
+const RAW_BASE: &str = "https://raw.githubusercontent.com/Lailloken/Exile-UI/31fd5da391e34dee8bbdbf144ab09895e4a166cb/img/GUI/leveling%20tracker";
 const MAX_IMAGE_BYTES: u64 = 8 << 20;
 
 pub fn cache_dir(build_dir: &Path) -> PathBuf {

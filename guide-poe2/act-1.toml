@@ -24,8 +24,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.guide-info"
     text = "가이드 설정: ‘리그 시작’은 새 리그의 첫 캐릭터 경로로 바꿉니다."
-    sub = ["‘선택 항목’은 선택 퀘스트·보스와 추가 보상(젬, 룬, 화폐 등) 안내를 켜거나 끕니다.", "어디로 갈지 모르겠다면 {@hint:세계 지도를 열어 경로를 확인}하세요."]
-    hint = "use_world-map_for_guidance"
+    sub = ["‘선택 항목’은 선택 퀘스트·보스와 추가 보상(젬, 룬, 화폐 등) 안내를 켜거나 끕니다.", "선택 항목의 리그 보상은 ‘알두르의 룬 / 금단의 의식’ 순서로 적습니다. ?는 미확인이며 1.0에서는 완전히 달라질 수 있습니다.", "어디로 갈지 모르겠다면 {@hint:세계 지도로 대략적인 방향}을 확인하세요."]
+    hint = "rough_world-map_guidance"
 
     [[section.page.step]]
     id = "a1.G1_town.renly"
@@ -38,6 +38,11 @@ id = "a1"
 
   [[section.page]]
   area = "G1_2" # 클리어펠 / Clearfell
+
+    [[section.page.step]]
+    id = "a1.G1_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 진화의 오브"
 
     [[section.page.step]]
     id = "a1.G1_2.camp"
@@ -67,7 +72,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_4.rewards"
     when = { optionals = true }
-    text = "수호 룬(리그) · {@kill}가시나무망령: 미가공 스킬 젬"
+    text = "리그 보상: 수호 룬 / 진화의 오브 · {@kill}가시나무망령: 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_4.witch"
@@ -90,6 +95,11 @@ id = "a1"
 
   [[section.page]]
   area = "G1_5" # 붉은 계곡 / The Red Vale
+
+    [[section.page.step]]
+    id = "a1.G1_5.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_5.arms"
@@ -153,7 +163,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_6.rewards"
     when = { optionals = true }
-    text = "미가공 스킬 젬(리그) · {@kill}썩은 드루이드: 미가공 보조 젬"
+    text = "리그 보상: 미가공 스킬 젬 / 미가공 스킬 젬 · {@kill}썩은 드루이드: 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a1.G1_6.cemetery"
@@ -166,6 +176,11 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_7.waypoint"
     text = "{@waypoint}와 체크포인트 활성화"
+
+    [[section.page.step]]
+    id = "a1.G1_7.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 제왕의 오브"
 
     [[section.page.step]]
     id = "a1.G1_7.ring"
@@ -183,12 +198,14 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_9.rewards"
     when = { optionals = true }
-    text = "숙련공의 오브(리그)"
+    text = "리그 보상: 숙련공의 오브 / 목걸이"
 
     [[section.page.step]]
     id = "a1.G1_9.knight"
     when = { optionals = true }
     text = "보물 체크포인트의 기사에게 미가공 보조 젬 획득"
+    sub = ["{@hint:전투 구역 입구 근처}에 나타나기도 함"]
+    hint = "can_spawn_near"
 
     [[section.page.step]]
     id = "a1.G1_9.asinia"
@@ -201,6 +218,11 @@ id = "a1"
 
   [[section.page]]
   area = "G1_7" # 영원한 자의 공동묘지 / Cemetery of the Eternals
+
+    [[section.page.step]]
+    id = "a1.G1_7.league.2"
+    when = { optionals = true }
+    text = "리그 보상: ? / 제왕의 오브"
 
     [[section.page.step]]
     id = "a1.G1_7.ring.2"
@@ -218,11 +240,13 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_8.rewards"
     when = { optionals = true }
-    text = "제왕의 오브(리그) · 잊혀진 재물에서 미가공 보조 젬"
+    text = "리그 보상: 제왕의 오브 / 룬 · 잊혀진 재물에서 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a1.G1_8.draven"
     text = "{@kill}영원의 집정관 드레이븐, {@quest_item:드레이븐의 추모 열쇠 조각}"
+    sub = ["보통 {@hint:중앙 타일 건너편}"]
+    hint = "across_the_center-tile"
 
     [[section.page.step]]
     id = "a1.G1_8.cemetery"
@@ -284,7 +308,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_11.rewards"
     when = { optionals = true }
-    text = "엑잘티드 오브(리그) · 드라이어드의 의식: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
+    text = "리그 보상: 엑잘티드 오브 / 엑잘티드 오브 · 드라이어드의 의식: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_11.crowbell"
@@ -318,7 +342,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_13_1.crops"
     when = { optionals = true }
-    text = "수수께끼의 원무늬 체크포인트에서 미가공 스킬 젬"
+    text = "리그 보상: ? / 미가공 스킬 젬 · 수수께끼의 원무늬 체크포인트에서 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_13_1.village"
@@ -356,7 +380,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_12.rewards"
     when = { optionals = true }
-    text = "미가공 보조 젬(리그)"
+    text = "리그 보상: 미가공 보조 젬 / 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a1.G1_12.altars"
@@ -401,6 +425,11 @@ id = "a1"
 
   [[section.page]]
   area = "G1_13_2" # 오검 마을 / Ogham Village
+
+    [[section.page.step]]
+    id = "a1.G1_13_2.league"
+    when = { optionals = true }
+    text = "리그 보상: 합금 / 숙련공의 오브"
 
     [[section.page.step]]
     id = "a1.G1_13_2.tools"
@@ -460,7 +489,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_14.rewards"
     when = { optionals = true }
-    text = "미가공 스킬 젬(리그)"
+    text = "리그 보상: 미가공 스킬 젬 / 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_14.gallows"
@@ -478,7 +507,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_15.rewards"
     when = { optionals = true }
-    text = "연금술의 오브(리그)"
+    text = "리그 보상: 연금술의 오브 / 연금술의 오브"
 
     [[section.page.step]]
     id = "a1.G1_15.candlemass"

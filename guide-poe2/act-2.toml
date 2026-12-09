@@ -12,7 +12,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_1.rewards"
     when = { optionals = true }
-    text = "미가공 정신력 젬(리그) · 초토화된 야영지 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 미가공 정신력 젬 / 엑잘티드 오브 · 초토화된 야영지 체크포인트: 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a2.G2_1.rathbreaker"
@@ -54,6 +54,11 @@ id = "a2"
   area = "G2_10_1" # 모둔 채석장 / Mawdun Quarry
 
     [[section.page.step]]
+    id = "a2.G2_10_1.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 미가공 정신력 젬"
+
+    [[section.page.step]]
     id = "a2.G2_10_1.cache"
     when = { optionals = true }
     text = "외곽 파리둔 전쟁 은닉함 체크포인트에서 숙련공의 오브"
@@ -69,7 +74,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_10_2.rewards"
     when = { optionals = true }
-    text = "엑잘티드 오브(리그)"
+    text = "리그 보상: 엑잘티드 오브 / 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a2.G2_10_2.rudja"
@@ -103,7 +108,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_2.rewards"
     when = { optionals = true }
-    text = "종 상자 체크포인트에서 미가공 스킬 젬"
+    text = "리그 보상: ? / 숙련공의 오브 · 종 상자 체크포인트에서 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a2.G2_2.intersection"
@@ -126,7 +131,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_3.rewards"
     when = { optionals = true }
-    text = "세공사의 프리즘(리그) · 전방 지휘 막사 체크포인트: 공격 무기"
+    text = "리그 보상: 세공사의 프리즘 / 엑잘티드 오브 · 전방 지휘 막사 체크포인트: 공격 무기"
 
     [[section.page.step]]
     id = "a2.G2_3.jamanra"
@@ -166,7 +171,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_5_1.rewards"
     when = { optionals = true }
-    text = "하위 쥬얼러 오브(리그) · 화석 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 하위 쥬얼러 오브 / 제왕의 오브 · 화석 체크포인트: 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a2.G2_5_1.abyss"
@@ -187,6 +192,11 @@ id = "a2"
 
   [[section.page]]
   area = "G2_5_2" # 뼈 구덩이 / The Bone Pits
+
+    [[section.page.step]]
+    id = "a2.G2_5_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 엑잘티드 오브"
 
     [[section.page.step]]
     id = "a2.G2_5_2.relic"
@@ -222,9 +232,15 @@ id = "a2"
   area = "G2_4_1" # 케스 / Keth
 
     [[section.page.step]]
+    id = "a2.G2_4_1.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 세공사의 프리즘"
+
+    [[section.page.step]]
     id = "a2.G2_4_1.rewards"
     when = { optionals = true }
-    text = "계단이 있는 곳 2개 확인 · 목걸이"
+    text = "{@hint:건물 쪽} 전투 구역 계단에서 목걸이"
+    hint = "(to_building)"
 
     [[section.page.step]]
     id = "a2.G2_4_1.relic"
@@ -246,7 +262,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_4_2.rewards"
     when = { optionals = true }
-    text = "아켈리의 무덤 체크포인트에서 미가공 정신력 젬 · 치장된 갑충석: 주얼"
+    text = "리그 보상: ? / 연금술의 오브 · 아켈리의 무덤 체크포인트에서 미가공 정신력 젬 · 치장된 갑충석: 주얼"
 
     [[section.page.step]]
     id = "a2.G2_4_2.shrines"
@@ -261,7 +277,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_4_3.rewards"
     when = { optionals = true }
-    text = "원소 공물 체크포인트에서 저항 반지와 룬"
+    text = "리그 보상: ? / 하위 쥬얼러 오브 · 원소 공물 체크포인트에서 저항 반지와 룬"
 
     [[section.page.step]]
     id = "a2.G2_4_3.azarian"
@@ -299,7 +315,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_6.abyss"
     when = { optionals = true }
-    text = "심연에서 갉힌 갈비뼈"
+    text = "리그 보상: ? / 아이템 · 심연에서 갉힌 갈비뼈"
 
     [[section.page.step]]
     id = "a2.G2_6.seals"
@@ -317,7 +333,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_7.rewards"
     when = { optionals = true }
-    text = "미가공 보조 젬(리그) · 검이 있는 체크포인트: 룬"
+    text = "리그 보상: 미가공 보조 젬 / 기회의 파편 · 검이 있는 체크포인트: 룬"
 
     [[section.page.step]]
     id = "a2.G2_7.zalmarath"
@@ -368,7 +384,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_8.letter"
-    text = "데카라의 시신에서 {@quest_item:마지막 편지}"
+    text = "{@hint:탑 근처}의 데카라 시신에서 {@quest_item:마지막 편지}"
+    hint = "near_towers"
 
     [[section.page.step]]
     id = "a2.G2_8.mourning"
@@ -397,6 +414,11 @@ id = "a2"
 
   [[section.page]]
   area = "G2_9_2" # 데샤르의 첨탑 / The Spires of Deshar
+
+    [[section.page.step]]
+    id = "a2.G2_9_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 세공사의 프리즘"
 
     [[section.page.step]]
     id = "a2.G2_9_2.sisters"

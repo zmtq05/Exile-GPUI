@@ -36,7 +36,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_1_1.rewards"
     when = { optionals = true }
-    text = "세공사의 프리즘(리그) · 야수 우리 체크포인트: 미가공 스킬 젬과 미가공 보조 젬"
+    text = "리그 보상: 세공사의 프리즘 / 세공사의 프리즘 · 야수 우리 체크포인트: 미가공 스킬 젬과 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a4.G4_1_1.beast"
@@ -64,7 +64,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_1_2.rewards"
     when = { optionals = true }
-    text = "둥지 체크포인트에서 품질이 붙은 화염·번개 반지"
+    text = "리그 보상: ? / 미가공 보조 젬 · 둥지 체크포인트에서 품질이 붙은 화염·번개 반지"
     sub = ["마지막으로 잡은 골렘의 원소가 반지에 붙음 · 여러 원소 속성 부여 가능"]
 
     [[section.page.step]]
@@ -83,7 +83,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_2_1.rewards"
     when = { optionals = true }
-    text = "미가공 보조 젬(리그) · Tidal Cay 체크포인트: 연금술의 오브"
+    text = "리그 보상: 미가공 보조 젬 / 엑잘티드 오브 · Tidal Cay 체크포인트: 연금술의 오브"
 
     [[section.page.step]]
     id = "a4.G4_2_1.map"
@@ -106,6 +106,11 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_2_2.waypoint"
     text = "{@waypoint}활성화"
+
+    [[section.page.step]]
+    id = "a4.G4_2_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 연금술의 오브"
 
     [[section.page.step]]
     id = "a4.G4_2_2.hartlin"
@@ -168,7 +173,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_3_1.rewards"
     when = { optionals = true }
-    text = "Crabshell Cavern 체크포인트에서 미가공 보조 젬"
+    text = "리그 보상: ? / 숙련공의 오브 · Crabshell Cavern 체크포인트에서 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a4.G4_3_1.map"
@@ -233,6 +238,11 @@ id = "a4"
   area = "G4_5_1" # 버려진 감옥 / Abandoned Prison
 
     [[section.page.step]]
+    id = "a4.G4_5_1.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 엑잘티드 오브"
+
+    [[section.page.step]]
     id = "a4.G4_5_1.chapel"
     text = "{@kill}강령술사에게 {@quest_item:예배당 열쇠} 획득"
     sub = ["예배당 체크포인트 · 정의의 여신 석상 활성화", "영구 보상: 플라스크 회복량 30% 증가"]
@@ -246,6 +256,11 @@ id = "a4"
   area = "G4_5_2" # 독방 감금실 / Solitary Confinement
 
     [[section.page.step]]
+    id = "a4.G4_5_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 룬"
+
+    [[section.page.step]]
     id = "a4.G4_5_2.prisoner"
     text = "지역 끝 체크포인트에서 {@kill}포로"
     sub = ["마티키가 있으면 {@quest}구출"]
@@ -257,6 +272,11 @@ id = "a4"
 
   [[section.page]]
   area = "G4_7" # 때까치 섬 / Shrike Island
+
+    [[section.page.step]]
+    id = "a4.G4_7.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a4.G4_7.map"
@@ -291,17 +311,14 @@ id = "a4"
     text = "{@buy}상인 물품 확인"
 
     [[section.page.step]]
-    id = "a4.G4_town.plunder"
+    id = "a4.G4_town.map"
     when = { league_start = true }
-    text = "{@quest}킹스마치의 대닉에게 지도 조각 4개 제출 후 마코루의 배로 {area:로} 출항"
-    refs = { area = "area:G4_13" }
-    sub = ["탐험 인카운터 완료 · 외딴 초소 입장"]
+    text = "{@quest}대닉에게 지도 조각 4개 제출"
 
     [[section.page.step]]
-    id = "a4.G4_town.plunder.2"
+    id = "a4.G4_town.map.2"
     when = { league_start = false, optionals = true }
-    text = "{@quest}킹스마치의 대닉에게 지도 조각 4개 제출 후 마코루의 배로 {area:로} 출항 · 탐험 인카운터"
-    refs = { area = "area:G4_13" }
+    text = "{@quest}대닉에게 지도 조각 4개 제출"
 
     [[section.page.step]]
     id = "a4.G4_town.hinekora"
@@ -314,7 +331,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_4_1.rewards"
     when = { optionals = true }
-    text = "카오스 오브(리그)"
+    text = "리그 보상: 카오스 오브 / 카오스 오브"
 
     [[section.page.step]]
     id = "a4.G4_4_1.matiki"
@@ -359,6 +376,19 @@ id = "a4"
     text = "{@quest}나발리: {@quest_item:히네코라의 문신} 받아 사용"
 
     [[section.page.step]]
+    id = "a4.G4_4_3.plunder"
+    when = { league_start = true }
+    text = "마코루의 배 ➞ {area}"
+    refs = { area = "area:G4_13" }
+    sub = ["탐험 인카운터 완료 · 외딴 초소 입장"]
+
+    [[section.page.step]]
+    id = "a4.G4_4_3.plunder.2"
+    when = { league_start = false, optionals = true }
+    text = "마코루의 배 ➞ {area} · 탐험 인카운터"
+    refs = { area = "area:G4_13" }
+
+    [[section.page.step]]
     id = "a4.G4_4_3.arastas"
     text = "마코루의 배 ➞ {area}"
     refs = { area = "area:G4_8b" }
@@ -369,6 +399,11 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_8b.lorandis"
     text = "{@quest}전도사 로란디스와 대화 · 뒤를 따라가 역장을 파괴하고 매복 통과"
+
+    [[section.page.step]]
+    id = "a4.G4_8b.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a4.G4_8b.bells"
@@ -421,12 +456,12 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_11_1b.jeweller"
     when = { league_start = true }
-    text = "상위 쥬얼러 오브(리그)"
+    text = "리그 보상: 상위 쥬얼러 오브"
 
     [[section.page.step]]
     id = "a4.G4_11_1b.jeweller.2"
     when = { league_start = false, optionals = true }
-    text = "상위 쥬얼러 오브(리그)"
+    text = "리그 보상: 상위 쥬얼러 오브"
 
     [[section.page.step]]
     id = "a4.G4_11_1b.heart"
@@ -435,6 +470,11 @@ id = "a4"
 
   [[section.page]]
   area = "G4_11_2" # 부족의 심장부 / Heart of the Tribe
+
+    [[section.page.step]]
+    id = "a4.G4_11_2.league"
+    when = { optionals = true }
+    text = "리그 보상: ? / 미가공 정신력 젬"
 
     [[section.page.step]]
     id = "a4.G4_11_2.tavakai"

@@ -1,5 +1,5 @@
 원본: https://github.com/Lailloken/Exile-UI
-참조판: Exile-UI 16503 (https://github.com/zmtq05/Exile-UI-Korean 작업본)
+참조판: Exile-UI v1.66.5 (31fd5da391e34dee8bbdbf144ab09895e4a166cb)
 원본 경로: img/GUI/leveling tracker/hints 2/
 이 폴더의 그림 힌트 JPG는 원본 파일을 그대로 복사했습니다.
 
