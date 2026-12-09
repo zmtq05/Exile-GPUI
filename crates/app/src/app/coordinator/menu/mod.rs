@@ -294,8 +294,8 @@ impl Coordinator {
                     self.yield_for_forced_redraw(cx).await;
                     continue;
                 }
-                MenuInput::GuideHeight(height) => {
-                    self.windows.guide_height = height;
+                MenuInput::GuideSize(width, height) => {
+                    self.windows.guide_size = (width, height);
                     continue;
                 }
                 MenuInput::GuideHintLoaded { request, result } => {

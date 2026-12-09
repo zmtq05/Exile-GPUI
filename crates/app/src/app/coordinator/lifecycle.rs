@@ -149,7 +149,7 @@ impl Coordinator {
                 self.windows.select_size = guide_select::physical_size(font_size, rows);
                 select_size_key = Some(key);
             }
-            let prev_guide_height = self.windows.guide_height;
+            let prev_guide_size = self.windows.guide_size;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
             // A tray click can cancel a queued open before foreground events consume it.
@@ -210,7 +210,7 @@ impl Coordinator {
             let (next_fade_check, item_menu_waiting) = self.sync_panels(
                 cx,
                 prev_select_size,
-                prev_guide_height,
+                prev_guide_size,
                 prev_debug_height,
                 guide_client_changed,
             );

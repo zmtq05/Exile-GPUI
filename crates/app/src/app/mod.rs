@@ -460,7 +460,7 @@ enum MenuInput {
     },
     StartPatch(Option<String>),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
-    GuideHeight(u32),
+    GuideSize(u32, u32),
     GuideHintLoaded {
         request: u64,
         result: Option<crate::ui::guide_hint::LoadedHints>,

@@ -27,7 +27,7 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         height: 2160,
     };
     assert_eq!(
-        guide_rect(client, None, 174, 14),
+        guide_rect(client, None, (0, 174), 14),
         PhysicalRect {
             x: 1700,
             y: 1943,
@@ -35,8 +35,10 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
             height: 174
         }
     );
+    // Unsaved, a measured guide is as wide as its content and centred.
+    assert_eq!(guide_rect(client, None, (300, 174), 14).x, 1770);
     assert_eq!(
-        guide_rect(client, None, 174, 21),
+        guide_rect(client, None, (0, 174), 21),
         PhysicalRect {
             x: 1590,
             y: 1943,
@@ -56,15 +58,25 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         height: 100,
     };
     assert_eq!(
-        guide_rect(client, Some(saved), 200, 14),
+        guide_rect(client, Some(saved), (700, 200), 14),
         PhysicalRect {
             y: 300,
             height: 200,
             ..saved
         }
     );
+    // Saved on the right half: a narrower guide keeps its right edge.
     assert_eq!(
-        guide_rect(client, Some(saved), 900, 14),
+        guide_rect(client, Some(saved), (300, 200), 14),
+        PhysicalRect {
+            x: -345,
+            y: 300,
+            width: 300,
+            height: 200,
+        }
+    );
+    assert_eq!(
+        guide_rect(client, Some(saved), (700, 900), 14),
         PhysicalRect {
             y: 100,
             height: 400,
@@ -88,8 +100,10 @@ fn saved_bottom_at_or_above_client_uses_the_default_guide_anchor() {
             width: 700,
             height: 100,
         };
-        let placed = guide_rect(client, Some(saved), 200, 14);
-        assert_eq!(placed.y, guide_rect(client, None, 200, 14).y);
+        // Saved on the left half: the left edge stays as the width follows the content.
+        let placed = guide_rect(client, Some(saved), (700, 200), 14);
+        assert_eq!(guide_rect(client, Some(saved), (300, 200), 14).x, saved.x);
+        assert_eq!(placed.y, guide_rect(client, None, (700, 200), 14).y);
         assert_eq!(placed.height, 200);
         assert_eq!(placed.x, saved.x);
         assert_eq!(placed.width, saved.width);
@@ -109,7 +123,7 @@ fn guide(text: &str) -> Guide {
 fn xp_badge_renders_and_updates_without_a_recommended_level() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
-    let guide = guide("견본 목표");
+    let guide = guide("견본 목표 지역을 지나 다음 웨이포인트까지 이동합니다");
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     assert!(session.displayed().recommended_level.is_none());
@@ -149,14 +163,76 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
         cx.notify();
     });
     cx.run_until_parked();
-    let safe = cx.debug_bounds("guide-xp-badge").unwrap();
+    // Inside the safe zone the badge says nothing and is not drawn.
+    assert!(cx.debug_bounds("guide-xp-badge").is_none());
     model.update(cx, |model, cx| {
         model.session.apply_log(&area(25), 0);
         cx.notify();
     });
     cx.run_until_parked();
-    let penalty = cx.debug_bounds("guide-xp-badge").unwrap();
-    assert_ne!(safe.size.width, penalty.size.width);
+    assert!(cx.debug_bounds("guide-xp-badge").is_some());
+
+    // The footer is never cut: a short step keeps the badge, the window widens instead.
+    model.update(cx, |model, cx| {
+        model.session.reload_guide(self::guide("가")).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-xp-badge").is_some());
+}
+
+#[test]
+fn guide_width_follows_its_widest_line_up_to_a_cap() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let short = guide("가");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &short).unwrap();
+    let session = Session::new(pack, short, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let sink = sizes.clone();
+    let (_, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            let GuidePanelEvent::ContentSize(width, _) = *event;
+            sink.borrow_mut().push(width);
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    // The window is far narrower than the content: the measure must not depend on it.
+    cx.simulate_resize(size(px(50.), px(50.)));
+    cx.run_until_parked();
+    let width = |cx: &mut gpui::VisualTestContext, text: &str| {
+        model.update(cx, |m, cx| {
+            m.session.reload_guide(guide(text)).unwrap();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        *sizes.borrow().last().unwrap()
+    };
+    let short = width(cx, "가");
+    let medium = width(cx, "가나다라마바사아자차카타파하 가나다라마바사");
+    let long = width(cx, &"아주 긴 가이드 문장을 계속 이어 씁니다. ".repeat(20));
+    // The footer ("1막") sets a floor; text widens the guide until the cap wraps it.
+    assert!(
+        short > 20 && short < medium,
+        "short={short}, medium={medium}"
+    );
+    assert!(medium < long, "medium={medium}, long={long}");
+    assert!(long <= 642, "long={long}");
 }
 
 #[test]
@@ -179,7 +255,7 @@ id=\"test\"
 area=\"1_1_1\"
 [[section.page.step]]
 id=\"s1\"
-text=\"{area}\"
+text=\"{area} 지역을 지나 다음 웨이포인트까지 이동합니다\"
 refs={area=\"area:1_1_town\"}
 ";
     let guide = Guide::new(vec![parse_file(Path::new("act-1.toml"), source).unwrap()]);
@@ -255,7 +331,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let sink = heights.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentHeight(height) = *event;
+            let GuidePanelEvent::ContentSize(_, height) = *event;
             sink.borrow_mut().push(height);
         })
         .detach();
@@ -265,9 +341,9 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     cx.simulate_resize(size(px(320.), px(20.)));
     cx.run_until_parked();
     let short = *heights.borrow().last().unwrap();
-    assert!(short >= 100, "single-row physical height: {short}");
-    assert!(cx.debug_bounds("guide-step:현재 목표").is_some());
-    assert!(cx.debug_bounds("guide-step:다음").is_none());
+    assert!(short >= 40, "single-row physical height: {short}");
+    assert!(cx.debug_bounds("guide-line-current").is_some());
+    assert!(cx.debug_bounds("guide-line-1").is_none());
 
     let mut with_sub = guide("짧은 문장");
     with_sub.files[0].sections[0].pages[0].steps[0].sub = vec!["같은 길이".into()];
@@ -282,7 +358,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
             cx.notify();
         });
         cx.run_until_parked();
-        assert_eq!(cx.debug_bounds("guide-step:다음").is_some(), next_visible);
+        assert_eq!(cx.debug_bounds("guide-line-1").is_some(), next_visible);
         *heights.borrow().last().unwrap()
     };
     let sub_height = measure(with_sub, false);
@@ -330,7 +406,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
 }
 
 #[test]
-fn guide_progress_displays_current_page_and_act_total() {
+fn guide_shows_only_the_current_page_without_header_or_page_counter() {
     use exile_core::input::{Action, ActionKey, ActionPhase};
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
@@ -338,6 +414,7 @@ fn guide_progress_displays_current_page_and_act_total() {
     let mut guide = guide("첫 번째 목표");
     let mut second = guide.files[0].sections[0].pages[0].clone();
     second.steps[0].id.0 = "s2".into();
+    second.steps[0].text = "두 번째 목표".into();
     guide.files[0].sections[0].pages.push(second);
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
@@ -358,7 +435,10 @@ fn guide_progress_displays_current_page_and_act_total() {
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_resize(size(px(440.), px(250.)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-progress:1 / 2").is_some());
+    // No header row: the first step line sits at the top of the panel.
+    let line = cx.debug_bounds("guide-line-current").unwrap();
+    assert!(line.origin.y < px(16.), "{line:?}");
+    assert!(cx.debug_bounds("guide-line-1").is_none());
     model.update(cx, |model, cx| {
         model.session.apply_action(
             Action {
@@ -370,8 +450,8 @@ fn guide_progress_displays_current_page_and_act_total() {
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-progress:2 / 2").is_some());
-    assert!(cx.debug_bounds("guide-progress:1 / 2").is_none());
+    assert!(cx.debug_bounds("guide-line-current").is_some());
+    assert!(cx.debug_bounds("guide-line-1").is_none());
 }
 
 #[test]
@@ -410,4 +490,3 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
         "row height: {first:?} -> {large:?}"
     );
 }
-

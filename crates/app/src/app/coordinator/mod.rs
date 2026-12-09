@@ -166,8 +166,8 @@ pub(super) fn start(
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &GuidePanelEvent, _| {
-                let GuidePanelEvent::ContentHeight(height) = *event;
-                let _ = guide_tx.try_send(MenuInput::GuideHeight(height));
+                let GuidePanelEvent::ContentSize(width, height) = *event;
+                let _ = guide_tx.try_send(MenuInput::GuideSize(width, height));
             },
         ));
         GuidePanel::new(model.clone(), cx)
@@ -495,7 +495,7 @@ pub(super) fn start(
             notepad_rows: 0,
             notices: NoticeWindows::default(),
             select_size: guide_select::physical_size(14, 1),
-            guide_height: initial.height,
+            guide_size: (0, initial.height),
             guide_placement: None,
             debug_height: initial.height,
             menu_rect: initial,

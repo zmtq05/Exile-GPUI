@@ -128,7 +128,7 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         prev_select_size: (u32, u32),
-        prev_guide_height: u32,
+        prev_guide_size: (u32, u32),
         prev_debug_height: u32,
         guide_client_changed: bool,
     ) -> (Option<Instant>, bool) {
@@ -267,14 +267,14 @@ impl Coordinator {
             hook.set_acquire_rect(popup_input);
         }
         let placement_changed = [
-            guide_client_changed || prev_guide_height != self.windows.guide_height,
+            guide_client_changed || prev_guide_size != self.windows.guide_size,
             guide_client_changed || prev_debug_height != self.windows.debug_height,
             false,
             guide_client_changed,
             guide_client_changed || prev_select_size != self.windows.select_size,
             guide_client_changed
                 || old_note_rows != self.windows.notepad_rows
-                || prev_guide_height != self.windows.guide_height
+                || prev_guide_size != self.windows.guide_size
                 || desired.guide != self.shown.guide,
         ];
         let previous = self.shown;

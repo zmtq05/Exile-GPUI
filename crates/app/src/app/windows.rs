@@ -49,7 +49,7 @@ pub(super) fn panel_rect(
     state: &AppState,
     client: PhysicalRect,
     index: usize,
-    guide_height: u32,
+    guide_size: (u32, u32),
     debug_height: u32,
     font_size: u8,
 ) -> PhysicalRect {
@@ -58,7 +58,7 @@ pub(super) fn panel_rect(
     let debug_width = (640 * u32::from(font_size)).div_ceil(14);
     let (name, x, width, height) = match index {
         PANEL_GUIDE => {
-            return crate::overlay::guide_rect(client, saved("guide"), guide_height, font_size);
+            return crate::overlay::guide_rect(client, saved("guide"), guide_size, font_size);
         }
         PANEL_DEBUG => (
             "debug",
@@ -242,7 +242,7 @@ fn notepad_rect(
 pub(super) struct Windows {
     pub(super) hwnds: [Hwnd; 6],
     pub(super) notices: NoticeWindows,
-    pub(super) guide_height: u32,
+    pub(super) guide_size: (u32, u32),
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
@@ -267,7 +267,7 @@ impl Windows {
                         state,
                         client,
                         PANEL_GUIDE,
-                        self.guide_height,
+                        self.guide_size,
                         self.debug_height,
                         self.font_size,
                     )
@@ -282,7 +282,7 @@ impl Windows {
                 state,
                 client,
                 index,
-                self.guide_height,
+                self.guide_size,
                 self.debug_height,
                 self.font_size,
             ),
@@ -632,7 +632,7 @@ mod tests {
         let windows = Windows {
             hwnds: [Hwnd(0); 6],
             notices: NoticeWindows::default(),
-            guide_height: 220,
+            guide_size: (440, 220),
             guide_placement: None,
             debug_height: 0,
             notepad_rows: 2,

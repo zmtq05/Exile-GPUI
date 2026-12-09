@@ -18,21 +18,32 @@ thread_local! {
     static FLUSH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Keep the guide's bottom edge fixed as its wrapped content changes height.
+/// The guide is as large as its content. Its bottom edge stays fixed, and so does the side
+/// nearer the client's edge: the left edge on the left half, the right edge on the right
+/// half; unsaved, it is centred.
 pub fn guide_rect(
     client: PhysicalRect,
     saved: Option<PhysicalRect>,
-    content_height: u32,
+    (content_width, content_height): (u32, u32),
     font_size: u8,
 ) -> PhysicalRect {
     let top = i64::from(client.y);
     let bottom = top + i64::from(client.height);
     let default_width = (440 * u32::from(font_size)).div_ceil(14);
-    let width = saved.map_or(default_width, |r| r.width).min(client.width);
-    let x = saved.map_or(
-        i64::from(client.x) + i64::from(client.width - width) / 2,
-        |r| i64::from(r.x),
-    );
+    let width = if content_width == 0 {
+        default_width
+    } else {
+        content_width
+    }
+    .min(client.width);
+    let center = i64::from(client.x) + i64::from(client.width) / 2;
+    let x = match saved {
+        None => center - i64::from(width) / 2,
+        Some(r) if i64::from(r.center().x) >= center => {
+            i64::from(r.x) + i64::from(r.width) - i64::from(width)
+        }
+        Some(r) => i64::from(r.x),
+    };
     let anchor = saved
         .map(|r| i64::from(r.y) + i64::from(r.height))
         .filter(|&anchor| anchor > top)
@@ -63,7 +74,8 @@ pub(crate) fn guide_hint_rect(
     let above = i64::from(guide.center().y) >= top + i64::from(screen.height / 2);
     let anchor = (if above { guide_top } else { guide_bottom }).clamp(top, bottom);
     let room = (if above { anchor - top } else { bottom - anchor }) as u64;
-    let width = u64::from(guide.width.min(screen.width))
+    // The guide is only as wide as its text; a picture still gets a quarter of the screen.
+    let width = u64::from(guide.width.max(screen.width / 4).min(screen.width))
         .min(room * u64::from(image_width) / u64::from(image_height)) as u32;
     if width == 0 {
         log::debug!("그림 힌트를 둘 자리가 없습니다: 가이드 위·아래 여유 {room}px");
@@ -667,6 +679,14 @@ mod tests {
                 height: 200,
                 ..upper
             })
+        );
+        let narrow = PhysicalRect {
+            width: 100,
+            ..upper
+        };
+        assert_eq!(
+            guide_hint_rect(screen, narrow, (600, 300)).map(|rect| rect.width),
+            Some(200)
         );
         let lower = PhysicalRect { y: 380, ..upper };
         assert_eq!(

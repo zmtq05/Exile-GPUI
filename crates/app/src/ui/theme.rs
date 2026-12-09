@@ -368,51 +368,6 @@ pub(super) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
         .child(if active { "◆" } else { "◇" })
 }
 
-pub(super) fn segment_cells(
-    done: usize,
-    current: Option<usize>,
-    total: usize,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    let mut row = div()
-        .flex()
-        .flex_1()
-        .items_center()
-        .gap(theme.px(3., scale));
-    if total == 0 {
-        return row;
-    }
-    let cells = total.min(24);
-    let mapped_done = if total <= cells {
-        done
-    } else {
-        (done * cells) / total
-    };
-    let mapped_current = current.map(|idx| {
-        if total <= cells {
-            idx.min(cells - 1)
-        } else {
-            ((idx * cells) / total).min(cells - 1)
-        }
-    });
-    for idx in 0..cells {
-        let cell = div()
-            .flex_1()
-            .h(theme.px(6., scale))
-            .rounded(theme.px(1., scale));
-        let styled = if mapped_current == Some(idx) {
-            cell.bg(ACCENT)
-        } else if idx < mapped_done {
-            cell.bg(MUTED_TEXT)
-        } else {
-            cell.bg(FILL_STRONG)
-        };
-        row = row.child(styled);
-    }
-    row
-}
-
 pub(super) enum StatTone {
     Normal,
     Highlight,
