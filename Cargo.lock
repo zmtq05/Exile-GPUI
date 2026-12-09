@@ -1690,9 +1690,12 @@ dependencies = [
  "raw-window-handle",
  "reqwest_client",
  "same-file",
+ "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tray-icon",
+ "windows 0.62.2",
+ "zip",
 ]
 
 [[package]]

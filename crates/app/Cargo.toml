@@ -31,8 +31,12 @@ embed-resource = "3"
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 
+serde_json.workspace = true
+zip.workspace = true
+
 [target.'cfg(windows)'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [[bin]]
 name = "exile-gpui"

@@ -38,7 +38,8 @@ use crate::{
     session::{NoticeLevel, UiNotice},
 };
 
-const RELEASE_URL: &str = "https://github.com/zmtq05/Exile-GPUI/releases/download/datapack/";
+pub(crate) const RELEASE_URL: &str =
+    "https://github.com/zmtq05/Exile-GPUI/releases/download/datapack/";
 const MANIFEST_BYTES: u64 = 64 * 1024;
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
 const PACK_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,6 +51,7 @@ pub(crate) fn ensure(
     game: Game,
     client: &Arc<ReqwestClient>,
     user_agent: &str,
+    release_url: &str,
 ) -> Result<Option<Vec<UiNotice>>, PublicStartupError> {
     let recovery = install::recover(home, game);
     let meta = home.join(datapack_dir_name(game)).join("meta.json");
@@ -58,14 +60,14 @@ pub(crate) fn ensure(
         log::warn!("{error}");
         return update_failure(game, has_pack);
     }
-    let pack = match fetch_manifest(Arc::clone(client), game) {
+    let pack = match fetch_manifest(Arc::clone(client), game, release_url) {
         Ok(pack) => pack,
         Err(error) => return manifest_failure(game, has_pack, error),
     };
     if file_hash(&meta).is_ok_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256)) {
         return Ok(Some(Vec::new()));
     }
-    match download_and_install(home, &pack, user_agent) {
+    match download_and_install(home, &pack, user_agent, release_url) {
         Ok(()) => Ok(Some(vec![UiNotice::new(
             UPDATE_NOTICE,
             format!("데이터 팩을 패치 {}로 갱신했습니다", pack.patch),
@@ -124,8 +126,8 @@ fn startup_failure(game: Game, needs_newer: bool) -> PublicStartupError {
     PublicStartupError(message)
 }
 
-fn fetch_manifest(client: Arc<ReqwestClient>, game: Game) -> Result<Pack> {
-    let url = format!("{RELEASE_URL}manifest.json");
+fn fetch_manifest(client: Arc<ReqwestClient>, game: Game, release_url: &str) -> Result<Pack> {
+    let url = format!("{release_url}manifest.json");
     let (sender, receiver) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("datapack-manifest".into())
@@ -182,7 +184,12 @@ impl Drop for SignalDone<'_> {
     }
 }
 
-fn download_and_install(home: &Path, pack: &Pack, user_agent: &str) -> Result<()> {
+fn download_and_install(
+    home: &Path,
+    pack: &Pack,
+    user_agent: &str,
+    release_url: &str,
+) -> Result<()> {
     let received = AtomicU64::new(0);
     let done = AtomicBool::new(false);
     let cancel = AtomicBool::new(false);
@@ -207,7 +214,7 @@ fn download_and_install(home: &Path, pack: &Pack, user_agent: &str) -> Result<()
                 )
                 .map_err(|_| anyhow!("데이터 팩 HTTP 클라이언트를 초기화하지 못했습니다"))?;
                 block_on(Abortable::new(
-                    download_zip(&client, pack, &zip_path, received),
+                    download_zip(&client, release_url, pack, &zip_path, received),
                     registration,
                 ))
                 .map_err(|_| InstallError::Cancelled)??;
@@ -236,11 +243,12 @@ fn download_and_install(home: &Path, pack: &Pack, user_agent: &str) -> Result<()
 
 async fn download_zip(
     client: &ReqwestClient,
+    release_url: &str,
     pack: &Pack,
     destination: &Path,
     received: &AtomicU64,
 ) -> Result<()> {
-    let url = format!("{RELEASE_URL}{}", pack.file);
+    let url = format!("{release_url}{}", pack.file);
     let mut body = response_body(client, &url, None).await?.take(pack.size + 1);
     let mut file =
         File::create_new(destination).map_err(|_| anyhow!("데이터 팩 ZIP을 만들지 못했습니다"))?;
@@ -284,25 +292,4 @@ async fn download_zip(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn automatic_first_install_errors_omit_private_details() {
-        let error = manifest_failure(Game::Poe2, false, anyhow!("private-url private-os-error"))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("%APPDATA%\\Exile-GPUI\\datapack-poe2"));
-        assert!(!error.contains("private-"));
-
-        let error = manifest_failure(
-            Game::Poe2,
-            false,
-            anyhow::Error::new(ManifestError::NeedsNewerApp).context("private-manifest-path"),
-        )
-        .unwrap_err()
-        .to_string();
-        assert_eq!(error, "프로그램을 최신 버전으로 업데이트하세요");
-        assert!(!error.contains("private-"));
-    }
-}
+mod tests;

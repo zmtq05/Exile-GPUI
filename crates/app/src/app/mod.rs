@@ -626,7 +626,13 @@ pub fn run() -> Result<()> {
             .join(datapack_dir_name(game))
             .is_dir()
     {
-        let Some(notices) = datapack_update::ensure(&dirs.home, game, &http_client, &user_agent)?
+        let Some(notices) = datapack_update::ensure(
+            &dirs.home,
+            game,
+            &http_client,
+            &user_agent,
+            datapack_update::RELEASE_URL,
+        )?
         else {
             return Ok(());
         };
