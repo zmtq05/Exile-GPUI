@@ -31,6 +31,46 @@ pub(super) const PANEL_SEARCH: usize = 2;
 const PANEL_CALIBRATE: usize = 3;
 pub(super) const PANEL_GUIDE_SELECT: usize = 4;
 pub(super) const PANEL_NOTEPAD: usize = 5;
+pub(super) const PANEL_NOTES: usize = 6;
+const NOTES_GAP: i64 = 4;
+
+/// PoB notes sit on the guide's top-right corner, or below the guide when there is no room.
+pub(super) fn notes_rect(
+    client: PhysicalRect,
+    guide: PhysicalRect,
+    (width, height): (u32, u32),
+) -> PhysicalRect {
+    let right = i64::from(guide.x) + i64::from(guide.width);
+    let above = i64::from(guide.y) - NOTES_GAP - i64::from(height);
+    let y = if above >= i64::from(client.y) {
+        above
+    } else {
+        i64::from(guide.y) + i64::from(guide.height) + NOTES_GAP
+    };
+    clamp_into(
+        PhysicalRect {
+            x: (right - i64::from(width)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            y: y.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            width,
+            height,
+        },
+        client,
+    )
+}
+
+/// Open notes are as wide as the guide and as tall as the larger free side allows.
+pub(super) fn notes_limits(client: PhysicalRect, guide: PhysicalRect, font_size: u8) -> (u32, u32) {
+    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let above = i64::from(guide.y) - i64::from(client.y);
+    let below = i64::from(client.y) + i64::from(client.height)
+        - i64::from(guide.y)
+        - i64::from(guide.height);
+    let room = (above.max(below) - NOTES_GAP).clamp(0, i64::from(client.height)) as u32;
+    (
+        guide.width.max(scaled(360)).min(client.width),
+        room.min(client.height * 3 / 5).max(scaled(120)),
+    )
+}
 
 pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32)) -> PhysicalRect {
     let center = client.center();
@@ -89,6 +129,8 @@ pub struct PanelVisibilityInput {
     pub slots_open: bool,
     pub acquire_open: bool,
     pub notepad_pinned: bool,
+    /// The active PoB has notes to show.
+    pub pob_notes: bool,
 }
 
 impl PanelVisibilityInput {
@@ -106,10 +148,11 @@ pub struct PanelVisibility {
     pub guide_select: bool,
     pub acquire: bool,
     pub notepad: bool,
+    pub pob_notes: bool,
 }
 
 impl PanelVisibility {
-    pub(super) fn window_flags(self) -> [bool; 6] {
+    pub(super) fn window_flags(self) -> [bool; 7] {
         [
             self.guide,
             self.debug,
@@ -117,6 +160,7 @@ impl PanelVisibility {
             self.calibrate,
             self.guide_select,
             self.notepad,
+            self.pob_notes,
         ]
     }
 
@@ -136,15 +180,22 @@ impl PanelVisibility {
     ) -> Self {
         let desired = self.window_flags();
         let previous = previous.window_flags();
-        let [guide, debug, search, calibrate, guide_select, notepad] =
-            std::array::from_fn(|index| {
-                let was_shown = previous[index];
-                let shown = desired[index] && place(index, was_shown);
-                if was_shown && !shown {
-                    hide(index);
-                }
-                shown
-            });
+        let [
+            guide,
+            debug,
+            search,
+            calibrate,
+            guide_select,
+            notepad,
+            pob_notes,
+        ] = std::array::from_fn(|index| {
+            let was_shown = previous[index];
+            let shown = desired[index] && place(index, was_shown);
+            if was_shown && !shown {
+                hide(index);
+            }
+            shown
+        });
         Self {
             guide,
             debug,
@@ -152,6 +203,7 @@ impl PanelVisibility {
             calibrate,
             guide_select,
             notepad,
+            pob_notes,
             acquire: self.acquire,
         }
     }
@@ -167,6 +219,7 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         guide_select: visible && input.slots_open,
         acquire: visible && input.acquire_open,
         notepad: visible && input.notepad_pinned,
+        pob_notes: visible && input.guide_open && input.pob_notes,
     }
 }
 
@@ -240,13 +293,15 @@ fn notepad_rect(
 }
 
 pub(super) struct Windows {
-    pub(super) hwnds: [Hwnd; 6],
+    pub(super) hwnds: [Hwnd; 7],
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: (u32, u32),
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
     pub(super) select_size: (u32, u32),
+    /// Measured PoB notes panel, `None` when the active PoB has no notes.
+    pub(super) notes_size: Option<(u32, u32)>,
     pub(super) menu_rect: PhysicalRect,
     pub(super) font_size: u8,
 }
@@ -274,6 +329,18 @@ impl Windows {
                 }),
                 self.notepad_rows,
                 self.font_size,
+            ),
+            PANEL_NOTES => notes_rect(
+                client,
+                panel_rect(
+                    state,
+                    client,
+                    PANEL_GUIDE,
+                    self.guide_size,
+                    self.debug_height,
+                    self.font_size,
+                ),
+                self.notes_size.unwrap_or((1, 1)),
             ),
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
@@ -630,13 +697,14 @@ mod tests {
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), left.into());
         let windows = Windows {
-            hwnds: [Hwnd(0); 6],
+            hwnds: [Hwnd(0); 7],
             notices: NoticeWindows::default(),
             guide_size: (440, 220),
             guide_placement: None,
             debug_height: 0,
             notepad_rows: 2,
             select_size: (0, 0),
+            notes_size: None,
             menu_rect: client,
             font_size: 14,
         };
@@ -645,6 +713,50 @@ mod tests {
             PhysicalRect { x: -324, ..left }
         );
         assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+    }
+
+    #[test]
+    fn pob_notes_sit_above_the_guide_or_below_it_when_there_is_no_room() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: 800,
+        };
+        let low_guide = PhysicalRect {
+            x: 300,
+            y: 600,
+            width: 440,
+            height: 180,
+        };
+        assert_eq!(
+            notes_rect(client, low_guide, (80, 30)),
+            PhysicalRect {
+                x: 660,
+                y: 566,
+                width: 80,
+                height: 30,
+            }
+        );
+        let top_guide = PhysicalRect { y: 10, ..low_guide };
+        assert_eq!(notes_rect(client, top_guide, (80, 30)).y, 194);
+        assert_eq!(notes_limits(client, low_guide, 14), (440, 480));
+        assert_eq!(notes_limits(client, top_guide, 14), (440, 480));
+
+        let input = PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            pob_notes: true,
+            ..Default::default()
+        };
+        assert!(!panel_visibility(input).pob_notes);
+        assert!(
+            panel_visibility(PanelVisibilityInput {
+                guide_open: true,
+                ..input
+            })
+            .pob_notes
+        );
     }
 
     #[test]

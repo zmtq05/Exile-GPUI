@@ -298,6 +298,10 @@ impl Coordinator {
                     self.windows.guide_size = (width, height);
                     continue;
                 }
+                MenuInput::NotesSize(size) => {
+                    self.windows.notes_size = size;
+                    continue;
+                }
                 MenuInput::GuideHintLoaded { request, result } => {
                     self.overlays.guide_hint.loaded(request, result);
                     continue;

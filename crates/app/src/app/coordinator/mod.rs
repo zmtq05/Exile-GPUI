@@ -61,6 +61,7 @@ use crate::{
         debug_panel::DebugPanelEvent,
         guide_panel::GuidePanelEvent,
         guide_select::{self, GuideSelect, GuideSelectEvent},
+        pob_notes::{PobNotesEvent, PobNotesView},
         search_menu::{SearchMenu, SearchMenuEvent},
         settings_window::{ApplyResult, UiSettings},
         toast::{ChoiceClick, NoticeWindows, PublishedNotice},
@@ -83,6 +84,7 @@ struct Coordinator {
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
+    pob_notes: Entity<PobNotesView>,
     menu: Entity<SearchMenu>,
     calibration: Calibration,
     menu_hwnd: Hwnd,
@@ -226,6 +228,20 @@ pub(super) fn start(
     let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx)
     })?;
+    let notes_tx = menu_tx.clone();
+    let mut notes_entity = None;
+    let mut notes_subscription = None;
+    let notes_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+        notes_entity = Some(cx.entity());
+        notes_subscription = Some(cx.subscribe(
+            &cx.entity(),
+            move |_, _, &PobNotesEvent::Size(size), _| {
+                let _ = notes_tx.try_send(MenuInput::NotesSize(size));
+            },
+        ));
+        PobNotesView::new(model.clone(), cx)
+    })?;
+    let pob_notes = notes_entity.expect("PoB 노트 엔티티");
     let fixed_panels = [
         (guide.hwnd(), WindowMode::Passive, "가이드"),
         (debug.hwnd(), WindowMode::Passive, "디버그"),
@@ -233,6 +249,7 @@ pub(super) fn start(
         (calibrate_hwnd, WindowMode::Interactive, "보정"),
         (slot_panel.hwnd(), WindowMode::Interactive, "가이드 선택"),
         (notepad_panel.hwnd(), WindowMode::Passive, "고정 메모"),
+        (notes_panel.hwnd(), WindowMode::Interactive, "PoB 노트"),
     ];
     let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
@@ -431,6 +448,7 @@ pub(super) fn start(
         menu_subscription,
         calibrate_subscription,
         slot_subscription,
+        notes_subscription.expect("PoB 노트 크기 구독"),
     ];
     let tree_tx = menu_tx.clone();
     let tree = TreeOverlay::new(move |data| {
@@ -450,7 +468,8 @@ pub(super) fn start(
     map_tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
     map_tracker.set_track_league_mechanics(settings.map_tracker.track_league_mechanics);
     map_tracker.set_portal_reminder(settings.map_tracker.portal_reminder);
-    let build_coordinator = move |hwnds: [Hwnd; 6], tray| Coordinator {
+    let build_coordinator = move |hwnds: [Hwnd; 7], tray| Coordinator {
+        pob_notes,
         _subscriptions: subscriptions,
         dirs,
         app_file,
@@ -495,6 +514,7 @@ pub(super) fn start(
             notepad_rows: 0,
             notices: NoticeWindows::default(),
             select_size: guide_select::physical_size(14, 1),
+            notes_size: None,
             guide_size: (0, initial.height),
             guide_placement: None,
             debug_height: initial.height,
@@ -569,6 +589,7 @@ pub(super) fn start(
                     calibrate_panel.close(cx);
                     slot_panel.close(cx);
                     notepad_panel.close(cx);
+                    notes_panel.close(cx);
                     cx.quit();
                 });
                 return;

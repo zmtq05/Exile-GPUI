@@ -1143,3 +1143,59 @@ fn seeded_export_encodings_agree_and_errors_hide_input() {
         }
     }
 }
+
+#[test]
+fn pob_notes_split_by_act_and_level_headings_with_colors() {
+    use exile_core::pob::notes::{NoteSpan, SectionKey, notes_from_raw, notes_text, parse_notes};
+
+    let xml = "<PathOfBuilding><Build/><Notes>\n  Intro &amp; plan\n^xFF8000Act 1^7 - start\nUse ^2green^7 gem\n&#51088;\n## Acts 3-4 ##\nlevel 12 you should swap\n2~3막\n</Notes><Items><Notes>skip</Notes></Items></PathOfBuilding>";
+    let text = notes_text(xml.as_bytes()).unwrap();
+    assert!(text.contains("Intro & plan") && text.contains('자') && !text.contains("skip"));
+    let notes = parse_notes(&text).unwrap();
+    let keys: Vec<_> = notes.sections.iter().map(|section| section.key).collect();
+    assert_eq!(
+        keys,
+        [
+            None,
+            Some(SectionKey::Act(1)),
+            Some(SectionKey::Act(3)),
+            Some(SectionKey::Act(2)),
+        ]
+    );
+    // A long sentence starting with "level 12" stays in its section.
+    assert_eq!(notes.sections[2].lines.len(), 2);
+    assert_eq!(
+        notes.sections[1].lines[0],
+        [
+            NoteSpan {
+                color: Some(0xff_8000),
+                text: "Act 1".into(),
+            },
+            NoteSpan {
+                color: None,
+                text: " - start".into(),
+            },
+        ]
+    );
+    assert_eq!(notes.sections[1].lines[1][1].color, Some(0x00_ff00));
+    assert_eq!(notes.current_section(1, Some(5)), Some(1));
+    assert_eq!(notes.current_section(2, None), Some(3));
+    assert_eq!(notes.current_section(5, None), Some(3));
+
+    let levels = parse_notes("Lvl 1\na\nLevel 12:\nb\nLV 28\nc").unwrap();
+    assert_eq!(levels.current_section(1, Some(20)), Some(1));
+    assert_eq!(levels.current_section(1, None), None);
+    let none = parse_notes("plain notes only").unwrap();
+    assert_eq!(none.current_section(3, Some(30)), None);
+
+    assert!(parse_notes(" \n\n ").is_none());
+    assert!(
+        notes_from_raw("<PathOfBuilding><Build/><Notes>\n\n</Notes></PathOfBuilding>").is_none()
+    );
+    let encoded = STANDARD.encode({
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(xml.as_bytes()).unwrap();
+        encoder.finish().unwrap()
+    });
+    assert_eq!(notes_from_raw(&encoded), Some(notes));
+}

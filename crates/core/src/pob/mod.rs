@@ -6,6 +6,7 @@
 pub mod decode;
 pub mod gems;
 pub mod link;
+pub mod notes;
 pub mod xml;
 
 use std::collections::{BTreeMap, BTreeSet};

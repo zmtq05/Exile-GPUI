@@ -10,7 +10,8 @@ use crate::{
         MenuInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_SEARCH, PanelVisibilityInput, panel_visibility,
+            PANEL_GUIDE, PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH,
+            PanelVisibilityInput, notes_limits, panel_visibility,
         },
     },
     capture_worker::CaptureResult,
@@ -163,6 +164,7 @@ impl Coordinator {
             menu_open,
             slots_open,
             acquire_open: popup_open,
+            pob_notes: self.windows.notes_size.is_some(),
             notepad_pinned: self.settings.qol.notepad_enabled
                 && self.notepad_visible
                 && has_pins
@@ -172,6 +174,7 @@ impl Coordinator {
                     .is_some_and(|current| current.in_foreground()),
             ..Default::default()
         };
+        let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
         let (foreground, active_slot, fade_visible, next_fade_check) =
             self.model.read_with(cx, |model, _| {
                 let foreground = model.debug.game_foreground;
@@ -186,6 +189,7 @@ impl Coordinator {
                     || self.overlays.alarm.is_open()
                     || self.overlays.map_tracker.is_open()
                     || self.overlays.menu_widget.is_some()
+                    || notes_open
                     || self.overlays.guide_hint.holds_guide(self.shown.guide)
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
@@ -276,7 +280,19 @@ impl Coordinator {
                 || old_note_rows != self.windows.notepad_rows
                 || prev_guide_size != self.windows.guide_size
                 || desired.guide != self.shown.guide,
+            // Checked against the window's own rect below.
+            false,
         ];
+        if desired.pob_notes
+            && let Some(current) = &self.attached
+        {
+            let guide =
+                self.windows
+                    .rect(&self.app_state.saved.value, current.rect, PANEL_GUIDE, true);
+            let limits = notes_limits(current.rect, guide, self.windows.font_size);
+            self.pob_notes
+                .update(cx, |view, cx| view.set_limits(limits, cx));
+        }
         let previous = self.shown;
         let hwnds = self.windows.hwnds;
         let mut search_repositioned = false;
@@ -303,6 +319,10 @@ impl Coordinator {
                         let placed = self.windows.place_panel(index, rect);
                         search_repositioned = placed;
                         return placed;
+                    }
+                    if index == PANEL_NOTES {
+                        return window::outer_rect(hwnds[index]) == Some(rect)
+                            || self.windows.place_panel(index, rect);
                     }
                     return !placement_changed[index] || self.windows.place_panel(index, rect);
                 }

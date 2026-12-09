@@ -14,6 +14,7 @@ mod map_info;
 mod map_tracker;
 mod notepad;
 mod notices;
+mod pob_notes;
 mod search_editor;
 mod search_menu;
 mod settings_window;
