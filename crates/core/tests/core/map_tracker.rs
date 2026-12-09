@@ -69,6 +69,21 @@ fn classification_respects_precedence_and_run_location() {
         ("MapLeaguePortal", AreaKind::Other, AreaKind::Side),
         (MAP, AreaKind::Map, AreaKind::Map),
         ("가짜보조지역", AreaKind::Other, AreaKind::Side),
+        ("HeistBunker1", AreaKind::Map, AreaKind::Map),
+        ("SanctumFoyer_1_1", AreaKind::Hideout, AreaKind::Hideout),
+        ("HeistHub", AreaKind::Hideout, AreaKind::Hideout),
+        ("Menagerie_Hub", AreaKind::Hideout, AreaKind::Hideout),
+        ("ExpeditionRottingTemple", AreaKind::Map, AreaKind::Map),
+        ("MavenHub", AreaKind::Map, AreaKind::Map),
+        ("Synthesis_Main", AreaKind::Map, AreaKind::Map),
+        ("AtlasExilesBoss5", AreaKind::Map, AreaKind::Map),
+        ("AbyssLeague", AreaKind::Other, AreaKind::Side),
+        (
+            "EndGame_Labyrinth_trials_spikes",
+            AreaKind::Other,
+            AreaKind::Side,
+        ),
+        ("1_1_1", AreaKind::Other, AreaKind::Side),
     ] {
         assert_eq!(
             classify_area(exile_core::game::Game::Poe1, &id.into(), &names, false),
@@ -707,7 +722,13 @@ fn poe2_atlas_town_maps_and_side_areas_are_distinct() {
         ("MapAugury", AreaKind::Map),
         ("MapHideoutCanalClaimable", AreaKind::Map),
         ("HideoutCanal", AreaKind::Hideout),
-        ("AbyssDepths1", AreaKind::Side),
+        ("Abyss_Depths1", AreaKind::Side),
+        ("Abyss_Boss1", AreaKind::Side),
+        ("Abyss_Hub", AreaKind::Hideout),
+        ("BreachDomain_01", AreaKind::Map),
+        ("RitualLeagueBoss", AreaKind::Map),
+        ("ExpeditionLogBook_Atoll", AreaKind::Map),
+        ("ExpeditionSubArea_Kalguur_Act1", AreaKind::Side),
         ("G4_1_1", AreaKind::Other),
     ] {
         assert_eq!(classify_area(Game::Poe2, &id.into(), &names, true), kind);

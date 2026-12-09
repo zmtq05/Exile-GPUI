@@ -188,12 +188,48 @@ pub enum AreaKind {
     Other,
 }
 
+/// Non-`Map*` endgame content that Exile-UI tracks as its own run (`Maptracker_Check`).
+const POE1_RUN_PREFIXES: [&str; 17] = [
+    "maven",
+    "betrayal",
+    "incursion",
+    "heist",
+    "legionleague",
+    "expedition",
+    "atlasexilesboss",
+    "breachboss",
+    "affliction",
+    "bestiary",
+    "sanctum",
+    "synthesis",
+    "azmeri",
+    "harvestleagueboss",
+    "chayulaleaguetowerboss",
+    "faridunleagueboss",
+    "auguryleagueboss",
+];
+const POE2_RUN_PREFIXES: [&str; 4] = [
+    "breach",
+    "ritual",
+    "expeditionlogbook",
+    "expeditionleagueboss",
+];
+/// Hubs that Exile-UI treats like a hideout (`Maptracker_Towncheck`).
+const HUB_PREFIXES: [&str; 4] = ["heisthub", "menagerie", "sanctumfoyer", "abyss_hub"];
+
+fn starts_with_any(id: &str, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|prefix| {
+        id.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
+}
+
 pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool) -> AreaKind {
     let id = area.as_str();
     if game == Game::Poe2 && id.starts_with("MapHideout") && id.ends_with("Claimable") {
         return AreaKind::Map;
     }
-    if is_hideout(area) {
+    if is_hideout(area) || starts_with_any(id, &HUB_PREFIXES) {
         return AreaKind::Hideout;
     }
     if names.areas.get(area).is_some_and(|entry| entry.is_town)
@@ -208,11 +244,15 @@ pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool)
     };
     if id.starts_with("MapSideArea")
         || id == "MapLeaguePortal"
-        || (game == Game::Poe2 && id.starts_with("AbyssDepths"))
+        || (game == Game::Poe2 && starts_with_any(id, &["abyss_depths", "abyss_boss"]))
     {
         return fallback;
     }
-    if id.starts_with("Map") {
+    let content = match game {
+        Game::Poe1 => &POE1_RUN_PREFIXES[..],
+        Game::Poe2 => &POE2_RUN_PREFIXES[..],
+    };
+    if id.starts_with("Map") || starts_with_any(id, content) {
         AreaKind::Map
     } else if game == Game::Poe2 && id.starts_with('G') {
         AreaKind::Other
