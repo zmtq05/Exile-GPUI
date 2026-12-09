@@ -105,16 +105,6 @@ pub(crate) enum OverlayMenuState {
 }
 
 impl OverlayMenuState {
-    pub(crate) fn from_overlay(open: bool, pending: bool, attached: bool) -> Self {
-        if open {
-            Self::Open
-        } else if pending && attached {
-            Self::Queued
-        } else {
-            Self::Idle
-        }
-    }
-
     fn label(self, [idle, queued, open]: [&'static str; 3]) -> &'static str {
         match self {
             Self::Idle => idle,

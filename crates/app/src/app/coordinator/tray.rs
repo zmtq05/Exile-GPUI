@@ -8,30 +8,22 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET, map_tracker::tracker_status};
+use super::{
+    Coordinator, LOG_TARGET,
+    map_tracker::tracker_status,
+    overlays::{OverlaySlot, OverlayToggle},
+};
 use crate::{
     app::{
         MenuInput,
         pumps::DebugRecording,
-        request_cheatsheet_open,
         settings_door::{NativeSettings, settings_open_failed},
         windows::calibration_notice,
     },
     session::{NoticeLevel, UiNotice},
-    tray::{OverlayMenuState, TrayCommand, tray_status},
+    tray::{TrayCommand, tray_status},
     ui::settings_window::SettingsSection,
 };
-
-fn request_tray_overlay_open(
-    pending: &mut bool,
-    open: bool,
-    foreground: impl FnOnce() -> Option<bool>,
-) -> bool {
-    if std::mem::take(pending) || open {
-        return false;
-    }
-    request_cheatsheet_open(pending, false, foreground())
-}
 
 fn map_tracker_hidden_for_pause(settings: &MapTrackerSettings, paused: bool) -> bool {
     paused && settings.hide_when_paused
@@ -41,14 +33,14 @@ fn map_tracker_tray_enabled(settings: &MapTrackerSettings, paused: bool, attache
     attached && settings.enabled && !map_tracker_hidden_for_pause(settings, paused)
 }
 
-fn cancel_map_tracker_open_for_pause(
+fn cancel_map_tracker_open_for_pause<W>(
     settings: &MapTrackerSettings,
     paused: bool,
-    pending: &mut bool,
+    slot: &mut OverlaySlot<W>,
 ) -> bool {
     let hidden = map_tracker_hidden_for_pause(settings, paused);
     if hidden {
-        *pending = false;
+        slot.cancel_queued();
     }
     hidden
 }
@@ -58,7 +50,7 @@ impl Coordinator {
         cancel_map_tracker_open_for_pause(
             &self.settings.map_tracker,
             self.paused,
-            &mut self.pending_map_tracker_open,
+            &mut self.overlays.map_tracker,
         )
     }
 
@@ -95,24 +87,12 @@ impl Coordinator {
     pub(super) fn sync_tray_overlay_labels(&mut self) {
         let attached = self.attached.is_some();
         self.tray.sync_anoints(
-            OverlayMenuState::from_overlay(
-                self.overlays.anoints.is_some(),
-                self.pending_anoints_open,
-                attached,
-            ),
+            self.overlays.anoints.menu_state(attached),
             attached && self.settings.anoints.enabled,
         );
         self.tray.sync_overlays(
-            OverlayMenuState::from_overlay(
-                self.overlays.cheatsheet.is_some(),
-                self.pending_cheatsheet_open,
-                attached,
-            ),
-            OverlayMenuState::from_overlay(
-                self.overlays.map_tracker.is_some(),
-                self.pending_map_tracker_open,
-                attached,
-            ),
+            self.overlays.cheatsheet.menu_state(attached),
+            self.overlays.map_tracker.menu_state(attached),
             attached && self.settings.cheatsheets.enabled,
             map_tracker_tray_enabled(&self.settings.map_tracker, self.paused, attached),
             attached,
@@ -135,12 +115,20 @@ impl Coordinator {
             self.paused,
         );
         self.tray.set_status(status);
-        if let Some(popup) = &self.overlays.map_tracker {
+        if let Some(popup) = self.overlays.map_tracker.as_ref() {
             popup.sync_status(cx, tracker_status(self.paused, log_ok));
         }
     }
 
     pub(super) fn handle_tray_command(&mut self, cx: &mut AsyncApp, command: TrayCommand) -> bool {
+        let foreground = || {
+            self.attached.as_ref().map(|current| {
+                current.in_foreground()
+                    && self
+                        .model
+                        .read_with(cx, |model, _| model.debug.game_foreground)
+            })
+        };
         match command {
             TrayCommand::OpenSettings => {
                 let game = self.attached.as_ref().map(|current| current.game.hwnd);
@@ -190,63 +178,35 @@ impl Coordinator {
                 if !self.settings.anoints.enabled {
                     return false;
                 }
-                let open = self.overlays.anoints.is_some();
-                let foreground = || {
-                    self.attached.as_ref().map(|current| {
-                        current.in_foreground()
-                            && self
-                                .model
-                                .read_with(cx, |model, _| model.debug.game_foreground)
-                    })
-                };
-                let open_now =
-                    request_tray_overlay_open(&mut self.pending_anoints_open, open, foreground);
-                if open {
-                    self.close_anoints(cx);
-                } else if open_now {
-                    self.open_anoints(cx);
+                match self.overlays.anoints.request_tray_toggle(foreground) {
+                    OverlayToggle::Close => self.close_anoints(cx),
+                    OverlayToggle::OpenNow => self.open_anoints(cx),
+                    OverlayToggle::None => {}
                 }
             }
             TrayCommand::ToggleCheatSheet => {
                 if !self.settings.cheatsheets.enabled {
                     return false;
                 }
-                let open = self.overlays.cheatsheet.is_some();
-                let foreground = || {
-                    self.attached.as_ref().map(|current| {
-                        current.in_foreground()
-                            && self
-                                .model
-                                .read_with(cx, |model, _| model.debug.game_foreground)
-                    })
-                };
-                let open_now =
-                    request_tray_overlay_open(&mut self.pending_cheatsheet_open, open, foreground);
-                if open {
-                    self.close_cheatsheet(cx);
-                } else if open_now {
-                    self.open_cheatsheet(cx);
+                match self.overlays.cheatsheet.request_tray_toggle(foreground) {
+                    OverlayToggle::Close => self.close_cheatsheet(cx),
+                    OverlayToggle::OpenNow => self.open_cheatsheet(cx),
+                    OverlayToggle::None => {}
                 }
             }
             TrayCommand::ToggleMapTracker => {
-                if self.cancel_map_tracker_open_for_pause() || !self.settings.map_tracker.enabled {
+                if cancel_map_tracker_open_for_pause(
+                    &self.settings.map_tracker,
+                    self.paused,
+                    &mut self.overlays.map_tracker,
+                ) || !self.settings.map_tracker.enabled
+                {
                     return false;
                 }
-                let open = self.overlays.map_tracker.is_some();
-                let foreground = || {
-                    self.attached.as_ref().map(|current| {
-                        current.in_foreground()
-                            && self
-                                .model
-                                .read_with(cx, |model, _| model.debug.game_foreground)
-                    })
-                };
-                let open_now =
-                    request_tray_overlay_open(&mut self.pending_map_tracker_open, open, foreground);
-                if open {
-                    self.close_map_tracker(cx);
-                } else if open_now {
-                    self.open_map_tracker(cx);
+                match self.overlays.map_tracker.request_tray_toggle(foreground) {
+                    OverlayToggle::Close => self.close_map_tracker(cx),
+                    OverlayToggle::OpenNow => self.open_map_tracker(cx),
+                    OverlayToggle::None => {}
                 }
             }
             TrayCommand::ToggleLogPause => {
@@ -286,49 +246,38 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::take_pending_cheatsheet_open;
+    use crate::tray::OverlayMenuState;
 
     #[test]
-    fn queued_tray_open_can_be_canceled_even_after_foreground_returns() {
-        for foreground in [false, true] {
-            let mut pending = false;
-            let open_now = request_tray_overlay_open(&mut pending, false, || Some(false));
-            assert!(!open_now);
-            assert_eq!(
-                OverlayMenuState::from_overlay(false, pending, true),
-                OverlayMenuState::Queued
-            );
-            let open_now = request_tray_overlay_open(&mut pending, false, || Some(foreground));
-            assert!(!open_now);
-            assert!(!pending);
-            assert!(!take_pending_cheatsheet_open(&mut pending, true));
-            assert_eq!(
-                OverlayMenuState::from_overlay(false, pending, true),
-                OverlayMenuState::Idle
-            );
-        }
+    fn queued_tray_open_can_be_canceled_without_probing_foreground() {
+        let mut slot = OverlaySlot::<()>::default();
+        assert_eq!(
+            slot.request_tray_toggle(|| Some(false)),
+            OverlayToggle::None
+        );
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Queued);
+        assert_eq!(
+            slot.request_tray_toggle(|| panic!("queued toggle must cancel immediately")),
+            OverlayToggle::None
+        );
+        assert!(!slot.take_queued(|| panic!("request canceled")));
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Idle);
     }
 
     #[test]
     fn consumed_tray_open_shows_open_until_closed_and_idle_on_failure() {
-        let mut pending = false;
-        let open_now = request_tray_overlay_open(&mut pending, false, || Some(false));
-        assert!(!open_now);
-        assert!(take_pending_cheatsheet_open(&mut pending, true));
+        let mut slot = OverlaySlot::<()>::Queued;
+        assert!(slot.take_queued(|| true));
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Idle);
+
+        slot.set_open(());
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Open);
         assert_eq!(
-            OverlayMenuState::from_overlay(false, pending, true),
-            OverlayMenuState::Idle
+            slot.request_tray_toggle(|| panic!("open window must close immediately")),
+            OverlayToggle::Close
         );
-        assert_eq!(
-            OverlayMenuState::from_overlay(true, pending, true),
-            OverlayMenuState::Open
-        );
-        let open_now = request_tray_overlay_open(&mut pending, true, || Some(true));
-        assert!(!open_now);
-        assert_eq!(
-            OverlayMenuState::from_overlay(false, pending, true),
-            OverlayMenuState::Idle
-        );
+        assert_eq!(slot.take_open(), Some(()));
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Idle);
     }
 
     #[test]
@@ -340,12 +289,12 @@ mod tests {
                     ..Default::default()
                 };
                 let hidden = paused && hide_when_paused;
-                let mut pending = true;
+                let mut slot = OverlaySlot::<()>::Queued;
                 assert_eq!(
-                    cancel_map_tracker_open_for_pause(&settings, paused, &mut pending),
+                    cancel_map_tracker_open_for_pause(&settings, paused, &mut slot),
                     hidden
                 );
-                assert_eq!(pending, !hidden);
+                assert_eq!(slot.is_queued(), !hidden);
                 assert_eq!(map_tracker_tray_enabled(&settings, paused, true), !hidden);
                 assert!(!map_tracker_tray_enabled(&settings, paused, false));
             }
@@ -359,16 +308,11 @@ mod tests {
 
     #[test]
     fn detached_tray_overlay_shows_idle() {
-        let mut pending = false;
-        let open_now = request_tray_overlay_open(&mut pending, false, || Some(false));
-        assert!(!open_now);
-        assert_eq!(
-            OverlayMenuState::from_overlay(false, pending, true),
-            OverlayMenuState::Queued
-        );
-        assert_eq!(
-            OverlayMenuState::from_overlay(false, pending, false),
-            OverlayMenuState::Idle
-        );
+        let mut slot = OverlaySlot::<()>::Queued;
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Queued);
+        assert_eq!(slot.menu_state(false), OverlayMenuState::Idle);
+
+        slot.set_open(());
+        assert_eq!(slot.menu_state(false), OverlayMenuState::Idle);
     }
 }

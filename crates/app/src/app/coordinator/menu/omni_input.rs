@@ -118,7 +118,7 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("연결");
         self.menu_state.set_anoints_state(
             self.settings.anoints.enabled,
-            self.overlays.anoints.is_some(),
+            self.overlays.anoints.is_open(),
         );
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
@@ -177,7 +177,10 @@ impl Coordinator {
             self.paste_state.outcome(outcome)
         };
         if let Some(notice) = notice {
-            if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {
+            // 젬 링크 창이 열려 있으면 휠 모드로 다시 들어가지 않는다(창 휠과 경합).
+            if !was_wheel && self.overlays.gem_links.is_some() {
+                self.paste_state.wheel = None;
+            } else if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {
                 if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
                     self.overlays.tree.close(cx, Some(hook));
                     wheel.epoch = Some(wheel_epoch(hook.set_mode(Mode::Wheel)));

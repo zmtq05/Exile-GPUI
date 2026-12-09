@@ -17,6 +17,32 @@ use crate::{capture_worker::CaptureResult, paste::PasteOutcome};
 use super::press::{AnointsOmni, Decision, Hold, OmniJoin, decide_by, hold_after};
 use super::*;
 
+#[test]
+fn close_search_disarms_before_the_next_hook_prepare() {
+    let mut menu = MenuState {
+        open: Some(MenuRequest::All),
+        ..Default::default()
+    };
+    menu.set_search_opening(41);
+    menu.exit.entered = true;
+    let hook_request = Rc::new(Cell::new(Some(41)));
+    let disarm = hook_request.clone();
+    menu.arm_search_dismissal(41, move || disarm.set(None));
+
+    assert!(menu.close_search());
+    assert_eq!(hook_request.get(), None);
+    assert_eq!(menu.open, None);
+    assert_eq!(menu.exit.opening_id, None);
+    assert!(!menu.exit.entered);
+    assert_eq!(menu.search_dismissal(), None);
+
+    hook_request.set(Some(42));
+    menu.disarm_search_dismissal();
+    drop(menu);
+    assert_eq!(hook_request.get(), Some(42));
+}
+
+
 const ANOINTS_CLOSED: AnointsOmni = AnointsOmni {
     enabled: true,
     open: false,

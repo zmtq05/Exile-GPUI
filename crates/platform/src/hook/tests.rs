@@ -173,6 +173,41 @@ const ITEM_RECT: PhysicalRect = PhysicalRect {
 };
 
 #[test]
+fn menu_watch_updates_the_active_hit_test_rect() {
+    let menu = MenuWatch::default();
+    let old_point = PhysicalPoint { x: -190, y: 55 };
+    let new_point = PhysicalPoint { x: 40, y: 80 };
+    menu.activate(41, ITEM_RECT);
+    assert_eq!(menu.outside(old_point), None);
+    assert_eq!(menu.outside(new_point), Some(41));
+
+    menu.update_rect(
+        41,
+        PhysicalRect {
+            x: 10,
+            y: 75,
+            width: 50,
+            ..ITEM_RECT
+        },
+    );
+    assert_eq!(menu.outside(old_point), Some(41));
+    assert_eq!(menu.outside(new_point), None);
+}
+
+#[test]
+fn menu_watch_skips_hit_test_during_a_rect_write() {
+    let menu = MenuWatch::default();
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    menu.activate(41, ITEM_RECT);
+    assert_eq!(menu.outside(outside), Some(41));
+
+    menu.seq.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(menu.outside(outside), None);
+    menu.seq.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(menu.outside(outside), Some(41));
+}
+
+#[test]
 fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_armed() {
     let (controls, rx) = short_long_keyboard();
     let menu = &controls.item_menu;

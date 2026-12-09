@@ -10,7 +10,7 @@ use gpui::AsyncApp;
 use super::{
     Coordinator, LOG_TARGET,
     map_tracker::{enqueue_map_runs, finish_departing_tracker},
-    overlays::TransientOverlays,
+    overlays::{OverlaySlot, TransientOverlays},
 };
 use crate::{
     app::{
@@ -201,7 +201,7 @@ impl Coordinator {
                     self.windows.menu_rect,
                 )
             {
-                self.menu_state.open = None;
+                self.menu_state.close_search();
             }
             if refresh_targets {
                 self.refresh_calibration_targets(cx);
@@ -217,16 +217,21 @@ impl Coordinator {
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
             let has_pinned_tab = self.settings_wiring.qol.read_with(cx, |model, _| model.notes.has_pinned_tab());
-            let qol_key = (has_pinned_tab, self.notepad_visible, self.overlays.alarm.is_some(), self.pending_alarm_open);
+            let qol_key = (
+                has_pinned_tab,
+                self.notepad_visible,
+                self.overlays.alarm.is_open(),
+                self.overlays.alarm.is_queued(),
+            );
             let overlay_key = (
                 self.paused,
                 self.attached.is_some(),
-                self.overlays.cheatsheet.is_some(),
-                self.pending_cheatsheet_open,
-                self.overlays.anoints.is_some(),
-                self.pending_anoints_open,
-                self.overlays.map_tracker.is_some(),
-                self.pending_map_tracker_open,
+                self.overlays.cheatsheet.is_open(),
+                self.overlays.cheatsheet.is_queued(),
+                self.overlays.anoints.is_open(),
+                self.overlays.anoints.is_queued(),
+                self.overlays.map_tracker.is_open(),
+                self.overlays.map_tracker.is_queued(),
                 qol_key,
             );
             if tray_overlay_key != Some(overlay_key) {
@@ -283,7 +288,7 @@ impl Coordinator {
                     self.map_history_rx = None;
                     self.map_history_task = None;
                     if self.map_tracker.seed_history(runs)
-                        && let Some(popup) = &self.overlays.map_tracker
+                        && let Some(popup) = self.overlays.map_tracker.as_ref()
                     {
                         popup.sync_snapshot(cx, self.map_tracker.snapshot());
                     }
@@ -409,13 +414,13 @@ impl Coordinator {
         if let Some(popup) = menu_widget {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
-        if let Some(popup) = alarm {
+        if let OverlaySlot::Open(popup) = alarm {
             popup.close(cx);
         }
-        if let Some(popup) = anoints {
+        if let OverlaySlot::Open(popup) = anoints {
             popup.close(cx);
         }
-        let tab = if let Some(popup) = cheatsheet {
+        let tab = if let OverlaySlot::Open(popup) = cheatsheet {
             let tab = popup.active_tab(cx).unwrap_or(last_cheatsheet_tab);
             popup.close(cx);
             tab
@@ -423,7 +428,7 @@ impl Coordinator {
             last_cheatsheet_tab
         };
         app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
-        if let Some(popup) = map_tracker_window {
+        if let OverlaySlot::Open(popup) = map_tracker_window {
             popup.close(cx);
         }
         guide_hint.close(cx);

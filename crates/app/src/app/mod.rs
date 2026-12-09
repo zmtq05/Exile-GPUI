@@ -410,15 +410,6 @@ fn hook_inbox_drained(hooks: Option<&async_channel::Receiver<HookEvent>>) -> boo
     hooks.is_none_or(async_channel::Receiver::is_empty)
 }
 
-fn request_cheatsheet_open(pending: &mut bool, open: bool, foreground: Option<bool>) -> bool {
-    *pending = !open && foreground == Some(false);
-    !open && foreground == Some(true)
-}
-
-fn take_pending_cheatsheet_open(pending: &mut bool, foreground: bool) -> bool {
-    foreground && std::mem::take(pending)
-}
-
 fn take_menu_input(
     ready: &mut Option<MenuInput>,
     menu: &async_channel::Receiver<MenuInput>,

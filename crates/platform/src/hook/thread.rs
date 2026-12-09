@@ -231,6 +231,10 @@ impl HookHandle {
         self.controls.item_menu.activate(id, rect);
     }
 
+    pub fn update_item_menu_rect(&self, id: u64, rect: PhysicalRect) {
+        self.controls.item_menu.update_rect(id, rect);
+    }
+
     /// 숨겨진 창의 준비 취소와 보였던 창의 관찰 종료에 모두 쓴다.
     pub fn clear_item_menu(&self) {
         if self.controls.item_menu.clear() {

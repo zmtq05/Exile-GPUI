@@ -14,7 +14,7 @@ use gpui::{AsyncApp, WindowId};
 
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
-    app::{MenuInput, saved_at, take_pending_cheatsheet_open, windows::Attached},
+    app::{MenuInput, saved_at, windows::Attached},
     save_queue::SaveQueue,
     session::{NoticeLevel, UiNotice},
     ui::map_tracker::{MapTrackerEvent, MapTrackerWindow, session_summary},
@@ -145,14 +145,6 @@ fn toggle_tracker_log_pause(
     *paused && tracker.on_log_paused(observed_at, foreground, input_age)
 }
 
-fn take_pending_map_tracker_open(
-    pending: &mut bool,
-    open: bool,
-    foreground: impl FnOnce() -> bool,
-) -> bool {
-    *pending && !open && take_pending_cheatsheet_open(pending, foreground())
-}
-
 fn tracker_event_allowed(
     epoch_matches: bool,
     window_matches: bool,
@@ -188,8 +180,7 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             return;
         }
-        if self.overlays.map_tracker.is_some() {
-            self.pending_map_tracker_open = false;
+        if self.overlays.map_tracker.is_open() {
             self.close_map_tracker(cx);
         } else {
             self.open_map_tracker(cx);
@@ -206,7 +197,7 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        self.pending_map_tracker_open = false;
+        self.overlays.map_tracker.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let log_ok = self
@@ -227,7 +218,7 @@ impl Coordinator {
                 });
             },
         ) {
-            Ok(popup) => self.overlays.map_tracker = Some(popup),
+            Ok(popup) => self.overlays.map_tracker.set_open(popup),
             Err(_) => {
                 log::warn!("맵핑 트래커 창 열기 실패");
                 self.windows
@@ -238,7 +229,7 @@ impl Coordinator {
     }
 
     pub(super) fn close_map_tracker(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.map_tracker.take() {
+        if let Some(popup) = self.overlays.map_tracker.take_open() {
             popup.close(cx);
         }
     }
@@ -247,11 +238,11 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             return;
         }
-        if take_pending_map_tracker_open(
-            &mut self.pending_map_tracker_open,
-            self.overlays.map_tracker.is_some(),
-            || self.attached.as_ref().is_some_and(Attached::in_foreground),
-        ) {
+        if self
+            .overlays
+            .map_tracker
+            .take_queued(|| self.attached.as_ref().is_some_and(Attached::in_foreground))
+        {
             self.open_map_tracker(cx);
         }
     }
@@ -266,7 +257,7 @@ impl Coordinator {
     }
 
     fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
-        if let Some(popup) = &self.overlays.map_tracker {
+        if let Some(popup) = self.overlays.map_tracker.as_ref() {
             popup.sync_snapshot(cx, self.map_tracker.snapshot());
         }
     }
@@ -717,14 +708,15 @@ mod tests {
 
     #[test]
     fn pending_tray_open_reconciles_with_live_foreground_without_an_edge() {
-        let mut pending = false;
-        assert!(!crate::app::request_cheatsheet_open(
-            &mut pending,
-            false,
-            Some(false)
-        ));
-        assert!(take_pending_map_tracker_open(&mut pending, false, || true));
-        assert!(!take_pending_map_tracker_open(&mut pending, false, || true));
+        use super::super::overlays::{OverlaySlot, OverlayToggle};
+
+        let mut slot = OverlaySlot::<()>::default();
+        assert_eq!(
+            slot.request_tray_toggle(|| Some(false)),
+            OverlayToggle::None
+        );
+        assert!(slot.take_queued(|| true));
+        assert!(!slot.take_queued(|| panic!("request already consumed")));
     }
 
     #[test]

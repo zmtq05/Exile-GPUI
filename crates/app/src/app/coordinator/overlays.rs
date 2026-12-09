@@ -2,7 +2,10 @@ use exile_core::{cheatsheets::SheetTab, input::ActionPhase, item_menu::ItemMenu}
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
-use crate::session::{NoticeLevel, UiNotice};
+use crate::{
+    session::{NoticeLevel, UiNotice},
+    tray::OverlayMenuState,
+};
 
 use super::{
     super::{
@@ -34,22 +37,133 @@ pub(super) fn overlay_open_failed(name: &str) -> UiNotice {
     )
 }
 
+#[derive(Debug, Default)]
+pub(super) enum OverlaySlot<W> {
+    #[default]
+    Closed,
+    Queued,
+    Open(W),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OverlayToggle {
+    Close,
+    OpenNow,
+    None,
+}
+
+impl<W> OverlaySlot<W> {
+    pub(super) fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+
+    pub(super) fn is_queued(&self) -> bool {
+        matches!(self, Self::Queued)
+    }
+
+    pub(super) fn as_ref(&self) -> Option<&W> {
+        match self {
+            Self::Open(window) => Some(window),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_mut(&mut self) -> Option<&mut W> {
+        match self {
+            Self::Open(window) => Some(window),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_open(&mut self, window: W) {
+        *self = Self::Open(window);
+    }
+
+    pub(super) fn take_open(&mut self) -> Option<W> {
+        if self.is_open()
+            && let Self::Open(window) = std::mem::take(self)
+        {
+            return Some(window);
+        }
+        None
+    }
+
+    pub(super) fn cancel_queued(&mut self) {
+        if self.is_queued() {
+            *self = Self::Closed;
+        }
+    }
+
+    pub(super) fn queue(&mut self) {
+        if matches!(self, Self::Closed) {
+            *self = Self::Queued;
+        }
+    }
+
+    pub(super) fn menu_state(&self, attached: bool) -> OverlayMenuState {
+        if !attached {
+            return OverlayMenuState::Idle;
+        }
+        match self {
+            Self::Closed => OverlayMenuState::Idle,
+            Self::Queued => OverlayMenuState::Queued,
+            Self::Open(_) => OverlayMenuState::Open,
+        }
+    }
+
+    pub(super) fn request_tray_toggle(
+        &mut self,
+        foreground: impl FnOnce() -> Option<bool>,
+    ) -> OverlayToggle {
+        match self {
+            Self::Open(_) => OverlayToggle::Close,
+            Self::Queued => {
+                self.cancel_queued();
+                OverlayToggle::None
+            }
+            Self::Closed => match foreground() {
+                Some(true) => OverlayToggle::OpenNow,
+                Some(false) => {
+                    self.queue();
+                    OverlayToggle::None
+                }
+                None => OverlayToggle::None,
+            },
+        }
+    }
+
+    pub(super) fn take_queued(&mut self, foreground: impl FnOnce() -> bool) -> bool {
+        if self.is_queued() && foreground() {
+            *self = Self::Closed;
+            return true;
+        }
+        false
+    }
+}
+
 pub(super) struct TransientOverlays {
     pub(super) acquire: Option<AcquireWindow>,
     pub(super) gem_links: Option<GemLinksWindow>,
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
-    pub(super) cheatsheet: Option<CheatSheetWindow>,
-    pub(super) alarm: Option<crate::ui::notepad::AlarmWindow>,
-    pub(super) anoints: Option<crate::ui::anoints::AnointsWindow>,
-    pub(super) map_tracker: Option<MapTrackerWindow>,
+    pub(super) cheatsheet: OverlaySlot<CheatSheetWindow>,
+    pub(super) alarm: OverlaySlot<crate::ui::notepad::AlarmWindow>,
+    pub(super) anoints: OverlaySlot<crate::ui::anoints::AnointsWindow>,
+    pub(super) map_tracker: OverlaySlot<MapTrackerWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
     pub(super) guide_hint: GuideHint,
     pub(super) tree: TreeOverlay,
 }
 
 impl TransientOverlays {
+    pub(super) fn cancel_all_queued(&mut self) {
+        self.cheatsheet.cancel_queued();
+        self.anoints.cancel_queued();
+        self.map_tracker.cancel_queued();
+        self.alarm.cancel_queued();
+    }
+
     pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
         let (popup, links) = self.map_info.take()?;
         popup.close(cx);
@@ -57,18 +171,18 @@ impl TransientOverlays {
     }
 
     fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
-        let popup = self.cheatsheet.take()?;
+        let popup = self.cheatsheet.take_open()?;
         let tab = popup.active_tab(cx);
         popup.close(cx);
         tab
     }
 
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
-        if let Some(alarm) = self.alarm.take() {
+        if let Some(alarm) = self.alarm.take_open() {
             alarm.close(cx);
         }
         self.close_map_info(cx);
-        if let Some(popup) = self.map_tracker.take() {
+        if let Some(popup) = self.map_tracker.take_open() {
             popup.close(cx);
         }
         let Self {
@@ -359,6 +473,49 @@ mod tests {
     use exile_core::guide_fade::GuideFade;
 
     use super::*;
+
+    #[test]
+    fn queued_overlay_waits_for_foreground_and_consumes_the_request_once() {
+        let mut slot = OverlaySlot::<()>::Queued;
+        assert!(!slot.take_queued(|| false));
+        assert!(slot.is_queued());
+        assert!(slot.take_queued(|| true));
+        assert!(!slot.take_queued(|| panic!("request already consumed")));
+    }
+
+    #[test]
+    fn closed_overlay_only_requests_an_immediate_open_when_attached_and_foreground() {
+        let mut slot = OverlaySlot::<()>::default();
+        assert_eq!(slot.request_tray_toggle(|| None), OverlayToggle::None);
+        assert!(matches!(slot, OverlaySlot::Closed));
+        assert_eq!(
+            slot.request_tray_toggle(|| Some(true)),
+            OverlayToggle::OpenNow
+        );
+        assert!(matches!(slot, OverlaySlot::Closed));
+    }
+
+    #[test]
+    fn taking_an_open_window_preserves_a_queued_request() {
+        let mut slot = OverlaySlot::<()>::Queued;
+        assert_eq!(slot.take_open(), None);
+        assert!(slot.is_queued());
+    }
+
+    #[test]
+    fn setting_open_replaces_the_queue_and_canceling_only_clears_queued_requests() {
+        let mut slot = OverlaySlot::Queued;
+        slot.set_open(42);
+        slot.cancel_queued();
+        slot.queue();
+        assert_eq!(slot.take_open(), Some(42));
+        assert!(matches!(slot, OverlaySlot::Closed));
+
+        slot.queue();
+        slot.cancel_queued();
+        slot.cancel_queued();
+        assert!(matches!(slot, OverlaySlot::Closed));
+    }
 
     #[test]
     fn held_hint_keeps_the_visible_guide_until_a_full_idle_period_after_release() {

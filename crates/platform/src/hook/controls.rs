@@ -41,6 +41,7 @@ pub(super) struct MenuWatch {
     pub(super) ready: AtomicU64,
     pub(super) failed: AtomicU64,
     id: AtomicU64,
+    pub(super) seq: AtomicU64,
     origin: AtomicU64,
     size: AtomicU64,
 }
@@ -68,6 +69,20 @@ impl MenuWatch {
     pub(super) fn activate(&self, id: u64, rect: PhysicalRect) {
         debug_assert_ne!(id, 0);
         debug_assert_eq!(self.id(), 0);
+        self.store_rect(rect);
+        self.id.store(id, Ordering::SeqCst);
+    }
+
+    pub(super) fn update_rect(&self, id: u64, rect: PhysicalRect) {
+        debug_assert_ne!(id, 0);
+        debug_assert_eq!(self.id(), id);
+        if self.id() == id {
+            self.store_rect(rect);
+        }
+    }
+
+    fn store_rect(&self, rect: PhysicalRect) {
+        self.seq.fetch_add(1, Ordering::SeqCst);
         self.origin.store(
             u64::from(rect.x as u32) << 32 | u64::from(rect.y as u32),
             Ordering::SeqCst,
@@ -76,7 +91,7 @@ impl MenuWatch {
             u64::from(rect.width) << 32 | u64::from(rect.height),
             Ordering::SeqCst,
         );
-        self.id.store(id, Ordering::SeqCst);
+        self.seq.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(super) fn clear(&self) -> bool {
@@ -85,13 +100,17 @@ impl MenuWatch {
     }
 
     pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
+        let seq = self.seq.load(Ordering::SeqCst);
+        if seq & 1 != 0 {
+            return None;
+        }
         let id = self.id();
         if id == 0 {
             return None;
         }
         let origin = self.origin.load(Ordering::SeqCst);
         let size = self.size.load(Ordering::SeqCst);
-        if id != self.id() {
+        if id != self.id() || seq != self.seq.load(Ordering::SeqCst) {
             return None;
         }
         let rect = PhysicalRect {

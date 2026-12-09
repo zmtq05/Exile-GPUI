@@ -27,8 +27,8 @@ impl Coordinator {
         if !self.settings.anoints.enabled {
             return;
         }
-        self.pending_anoints_open = false;
-        if self.overlays.anoints.is_some() {
+        self.overlays.anoints.cancel_queued();
+        if self.overlays.anoints.is_open() {
             self.close_anoints(cx);
         } else {
             self.open_anoints(cx);
@@ -36,7 +36,7 @@ impl Coordinator {
     }
 
     pub(super) fn open_anoints(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.anoints.enabled || self.overlays.anoints.is_some() {
+        if !self.settings.anoints.enabled || self.overlays.anoints.is_open() {
             return;
         }
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
@@ -68,7 +68,7 @@ impl Coordinator {
                 });
             },
         ) {
-            Ok(popup) => self.overlays.anoints = Some(popup),
+            Ok(popup) => self.overlays.anoints.set_open(popup),
             Err(error) => {
                 log::warn!("성유 · 감정 창 열기 실패: {error}");
                 self.windows
@@ -79,7 +79,7 @@ impl Coordinator {
     }
 
     pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.anoints.take() {
+        if let Some(popup) = self.overlays.anoints.take_open() {
             if let Some(stock) = popup.stock(cx) {
                 self.anoints_stock = stock;
             }
@@ -94,7 +94,7 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        self.pending_cheatsheet_open = false;
+        self.overlays.cheatsheet.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
@@ -113,7 +113,7 @@ impl Coordinator {
                 });
             },
         ) {
-            Ok(popup) => self.overlays.cheatsheet = Some(popup),
+            Ok(popup) => self.overlays.cheatsheet.set_open(popup),
             Err(_) => {
                 log::warn!("치트시트 창 열기 실패");
                 self.windows.notices.push(overlay_open_failed("치트시트"));
@@ -167,10 +167,10 @@ impl Coordinator {
                     || self.overlays.gem_cut.is_some()
                     || self.overlays.item_menu.is_some()
                     || self.overlays.map_info.is_some()
-                    || self.overlays.cheatsheet.is_some()
-                    || self.overlays.anoints.is_some()
-                    || self.overlays.alarm.is_some()
-                    || self.overlays.map_tracker.is_some()
+                    || self.overlays.cheatsheet.is_open()
+                    || self.overlays.anoints.is_open()
+                    || self.overlays.alarm.is_open()
+                    || self.overlays.map_tracker.is_open()
                     || self.overlays.menu_widget.is_some()
                     || self.overlays.guide_hint.holds_guide(self.shown.guide)
                     || (placement.is_none() && !foreground);
@@ -307,7 +307,7 @@ impl Coordinator {
             |index| window::hide(hwnds[index]),
         );
         let alarm_shown = if let Some(current) = &self.attached
-            && let Some(alarm) = &mut self.overlays.alarm
+            && let Some(alarm) = self.overlays.alarm.as_mut()
         {
             alarm.place(current.rect, self.windows.font_size, || current.in_foreground())
         } else {
@@ -332,7 +332,7 @@ impl Coordinator {
                             Some(false) => self.menu_state.disarm_search_dismissal(),
                         }
                     } else if search_repositioned {
-                        hook.activate_item_menu(id, self.windows.menu_rect);
+                        hook.update_item_menu_rect(id, self.windows.menu_rect);
                     }
                 } else {
                     self.menu_state.disarm_search_dismissal();
@@ -353,12 +353,12 @@ impl Coordinator {
                     MapInfoPlacement::Unchanged => {}
                 }
             }
-            if let Some(popup) = &mut self.overlays.anoints {
+            if let Some(popup) = self.overlays.anoints.as_mut() {
                 anoints_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
             }
-            if let Some(popup) = &mut self.overlays.cheatsheet {
+            if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
@@ -368,7 +368,7 @@ impl Coordinator {
             self.close_cheatsheet(cx);
             self.close_anoints(cx);
         }
-        if let Some(popup) = &mut self.overlays.map_tracker {
+        if let Some(popup) = self.overlays.map_tracker.as_mut() {
             if let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) {
                 map_tracker_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()

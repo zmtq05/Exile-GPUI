@@ -930,6 +930,7 @@ impl SettingsWindow {
                 {
                     ready.confirm_reload = true;
                     ready.confirm_delete_list = false;
+                    ready.confirm_delete_entry = false;
                     cx.notify();
                     return;
                 }
@@ -956,6 +957,7 @@ impl SettingsWindow {
                 } else {
                     ready.confirm_overwrite = true;
                     ready.confirm_delete_list = false;
+                    ready.confirm_delete_entry = false;
                 }
                 cx.notify();
                 return;
@@ -1075,6 +1077,9 @@ impl SettingsWindow {
             }
             Action::ConfirmEntryDelete(confirm) => {
                 ready.confirm_delete_entry = confirm;
+                if confirm {
+                    ready.confirm_delete_list = false;
+                }
                 None
             }
             Action::List(action) => {
@@ -1182,6 +1187,9 @@ impl SettingsWindow {
             }
             Action::ConfirmListDelete(confirm) => {
                 ready.confirm_delete_list = confirm;
+                if confirm {
+                    ready.confirm_delete_entry = false;
+                }
                 None
             }
             Action::AddEntry(template) => {
@@ -1309,5 +1317,93 @@ impl SettingsWindow {
             window.focus(&self.focus_handle, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use exile_core::{datapack::DataPack, game::Game, guide, settings::Settings};
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::ui::{
+        SessionModel,
+        settings_window::{SettingsSection, UiSettings},
+        theme::Theme,
+    };
+
+    #[test]
+    fn search_confirmation_actions_keep_only_one_prompt_armed() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            });
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        let loaded = SearchStrings::parse(&path, DEFAULT_SEARCH_STRINGS_TOML).unwrap();
+        let base = Settings::default();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide =
+            guide::read_guide_files(&guide::guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let session = app.new(|_| SessionModel {
+            session: crate::session::Session::new(pack, guide, bank, &base).unwrap(),
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let settings =
+            app.new(|_| UiSettings::new(base, dir.path().join("settings.toml"), path, |_| Ok(())));
+        let handle = app.add_window(move |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Advanced,
+                window,
+                cx,
+            )
+        });
+
+        handle
+            .update(&mut app, |view, window, cx| {
+                use Action::{ConfirmEntryDelete, ConfirmListDelete, Overwrite, Reload};
+
+                let mut ready = ReadyState::new(loaded, None);
+                ready.draft.lists[0].name.push_str(" (edited)");
+                ready.status = Some(SearchStatus::Stale);
+                view.search.state = LoadState::Ready(Box::new(ready));
+
+                for (action, expected) in [
+                    (ConfirmListDelete(true), [true, false, false, false]),
+                    (ConfirmEntryDelete(true), [false, true, false, false]),
+                    (ConfirmListDelete(true), [true, false, false, false]),
+                    (ConfirmEntryDelete(true), [false, true, false, false]),
+                    (Reload, [false, false, true, false]),
+                    (ConfirmEntryDelete(true), [false, true, false, false]),
+                    (Overwrite, [false, false, false, true]),
+                ] {
+                    view.search_action(action, window, cx);
+                    let LoadState::Ready(ready) = &view.search.state else {
+                        panic!("search editor left the ready state");
+                    };
+                    assert_eq!(
+                        [
+                            ready.confirm_delete_list,
+                            ready.confirm_delete_entry,
+                            ready.confirm_reload,
+                            ready.confirm_overwrite,
+                        ],
+                        expected
+                    );
+                }
+            })
+            .unwrap();
     }
 }

@@ -36,11 +36,7 @@ impl Coordinator {
             notepad_enabled,
             notepad_enabled && self.notepad_visible,
             attached && self.settings.qol.alarm_enabled,
-            crate::tray::OverlayMenuState::from_overlay(
-                self.overlays.alarm.is_some(),
-                self.pending_alarm_open,
-                attached,
-            ),
+            self.overlays.alarm.menu_state(attached),
         );
     }
 
@@ -65,10 +61,16 @@ impl Coordinator {
     }
 
     pub(super) fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
-        if let Some(alarm) = self.overlays.alarm.take() {
+        if let Some(alarm) = self.overlays.alarm.take_open() {
             alarm.close(cx);
-        } else if self.settings.qol.alarm_enabled && self.attached.is_some() {
-            self.pending_alarm_open = !self.pending_alarm_open;
+        } else if self.overlays.alarm.is_queued()
+            || (self.settings.qol.alarm_enabled && self.attached.is_some())
+        {
+            if self.overlays.alarm.is_queued() {
+                self.overlays.alarm.cancel_queued();
+            } else {
+                self.overlays.alarm.queue();
+            }
             self.sync_alarm_foreground(cx);
         }
     }
@@ -80,12 +82,12 @@ impl Coordinator {
             self.windows.notices.push(notice);
         }
         if !foreground {
-            if let Some(alarm) = self.overlays.alarm.take() {
+            if let Some(alarm) = self.overlays.alarm.take_open() {
                 alarm.close(cx);
             }
             return;
         }
-        if std::mem::take(&mut self.pending_alarm_open)
+        if self.overlays.alarm.take_queued(|| foreground)
             && self.settings.qol.alarm_enabled
             && let Some(current) = &self.attached
         {
@@ -95,7 +97,7 @@ impl Coordinator {
                 current.rect,
                 current.scale,
             ) {
-                Ok(popup) => self.overlays.alarm = Some(popup),
+                Ok(popup) => self.overlays.alarm.set_open(popup),
                 Err(error) => self.windows.notices.push(UiNotice::new(
                     "alarm-window",
                     format!("알람 창을 열지 못했습니다: {error}"),
@@ -114,7 +116,7 @@ impl Coordinator {
         for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, expired, foreground) {
             self.windows.notices.push(notice);
         }
-        if let Some(alarm) = &self.overlays.alarm {
+        if let Some(alarm) = self.overlays.alarm.as_ref() {
             alarm.refresh(cx);
         }
     }

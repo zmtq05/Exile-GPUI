@@ -170,7 +170,7 @@ impl Coordinator {
                 if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
-                        self.menu_state.open = None;
+                        self.menu_state.close_search();
                         if self.calibration.context.is_some() {
                             let captured_size = self.calibration.view.read_with(cx, |view, _| {
                                 view.state
@@ -280,10 +280,7 @@ impl Coordinator {
         }
         self.flush_map_runs();
         self.close_map_tracker(cx);
-        self.pending_map_tracker_open = false;
-        self.pending_cheatsheet_open = false;
-        self.pending_anoints_open = false;
-        self.pending_alarm_open = false;
+        self.overlays.cancel_all_queued();
         self.windows.hide();
         self.app_state.tray_calibration = false;
         self.windows.notices.hide();

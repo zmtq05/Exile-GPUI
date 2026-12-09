@@ -6,7 +6,6 @@ use super::Coordinator;
 use crate::{
     app::{
         menu_widget::OpenMenuWidget,
-        take_pending_cheatsheet_open,
         windows::{Attached, reset_wheel, submit_search},
     },
     omni::{self, MenuEffect},
@@ -125,14 +124,11 @@ impl Coordinator {
     pub(super) fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
         let foreground = self.foreground_epoch.accepts(generation)
             && self.attached.as_ref().is_some_and(Attached::in_foreground);
-        if self.settings.cheatsheets.enabled
-            && take_pending_cheatsheet_open(&mut self.pending_cheatsheet_open, foreground)
+        if self.settings.cheatsheets.enabled && self.overlays.cheatsheet.take_queued(|| foreground)
         {
             self.open_cheatsheet(cx);
         }
-        if self.settings.anoints.enabled
-            && take_pending_cheatsheet_open(&mut self.pending_anoints_open, foreground)
-        {
+        if self.settings.anoints.enabled && self.overlays.anoints.take_queued(|| foreground) {
             self.open_anoints(cx);
         }
         if foreground {

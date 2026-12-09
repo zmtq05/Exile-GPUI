@@ -63,8 +63,7 @@ impl Coordinator {
         if !self.settings.cheatsheets.enabled {
             return;
         }
-        if self.overlays.cheatsheet.is_some() {
-            self.pending_cheatsheet_open = false;
+        if self.overlays.cheatsheet.is_open() {
             self.close_cheatsheet(cx);
         } else {
             self.open_cheatsheet(cx);
@@ -267,7 +266,7 @@ impl Coordinator {
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);
         }
-        self.menu_state.open = None;
+        self.menu_state.close_search();
         match OpenItemMenu::open_commands(cx, commands, current, generation, self.menu_tx.clone()) {
             Ok(popup) => self.overlays.item_menu = Some(popup),
             Err(_) => {
