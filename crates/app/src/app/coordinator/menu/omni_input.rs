@@ -116,6 +116,10 @@ impl Coordinator {
 
     pub(super) fn resolve_omni(&mut self, cx: &mut AsyncApp, generation: u64) -> MenuEffect {
         let current = self.attached.as_ref().expect("연결");
+        self.menu_state.set_anoints_state(
+            self.settings.anoints.enabled,
+            self.overlays.anoints.is_some(),
+        );
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
             self.menu_state.omni_effect(

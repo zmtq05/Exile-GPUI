@@ -125,7 +125,7 @@ impl AnointsView {
         self.reset_scroll();
     }
 
-    fn change_stock(&mut self, tier: usize, count: u32, status: Option<&'static str>) {
+    fn change_stock(&mut self, tier: usize, count: u32, status: Option<&'static str>) -> bool {
         let mut stock = self.stock.clone();
         stock[tier] = count;
         if let Some((_, path, load_status)) = &self.inventory
@@ -133,10 +133,22 @@ impl AnointsView {
         {
             log::warn!("성유 · 감정 재고 저장 실패: {error}");
             self.status = Some("재고를 저장할 수 없습니다");
-            return;
+            return false;
         }
         self.stock = stock;
         self.status = status;
+        true
+    }
+
+    pub fn set_stock(&mut self, tier: usize, count: u32) -> Result<Vec<u32>, &'static str> {
+        if tier >= self.stock.len() {
+            return Err("알 수 없는 성유 · 감정 등급입니다");
+        }
+        if self.change_stock(tier, count, Some("옴니 키로 재고를 반영했습니다")) {
+            Ok(self.stock.clone())
+        } else {
+            Err("재고를 저장할 수 없습니다")
+        }
     }
 
     fn stock_load_notice(&self) -> Option<&'static str> {
@@ -160,11 +172,7 @@ impl AnointsView {
             anoints::clipboard_stock(&text, pack)
         });
         if let Some((tier, amount)) = parsed {
-            self.change_stock(
-                tier,
-                self.stock[tier].saturating_add(amount),
-                Some("클립보드 재고를 더했습니다"),
-            );
+            self.change_stock(tier, amount, Some("클립보드 재고를 반영했습니다"));
         } else {
             self.status = Some("클립보드에 성유 · 감정 아이템이 없습니다");
         }
@@ -481,6 +489,22 @@ impl AnointsWindow {
         self.window
             .handle()
             .update(cx, |view, _, _| view.stock.clone())
+            .ok()
+    }
+
+    pub fn set_stock(
+        &self,
+        cx: &mut AsyncApp,
+        tier: usize,
+        count: u32,
+    ) -> Option<Result<Vec<u32>, &'static str>> {
+        self.window
+            .handle()
+            .update(cx, |view, _, cx| {
+                let result = view.set_stock(tier, count);
+                cx.notify();
+                result
+            })
             .ok()
     }
 

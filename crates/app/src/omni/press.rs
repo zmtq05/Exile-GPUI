@@ -63,11 +63,19 @@ pub(super) struct OmniJoin {
     pub(super) hold: Hold,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AnointsOmni {
+    pub(super) enabled: bool,
+    pub(super) open: bool,
+}
+
 pub(super) enum Decision<C> {
     Wait,
     WaitForGemHold,
     Gem(LinkTarget),
     GemCut { kind: GemKind, level: Option<u32> },
+    OpenAnoints,
+    AnointsStock { tier: usize, count: u32 },
     ItemMenu(ItemMenu),
     MapInfo { report: MapReport, links: ItemMenu },
     None,
@@ -77,12 +85,14 @@ pub(super) enum Decision<C> {
     GuideSelect,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn decide_by<'p, C>(
     game: Game,
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     map_info_settings: &MapInfoSettings,
     essence_tooltip: bool,
+    anoints: AnointsOmni,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
 ) -> Decision<C> {
@@ -114,6 +124,15 @@ pub(super) fn decide_by<'p, C>(
                         }
                         Hold::Short => {}
                     }
+                }
+                if anoints.enabled
+                    && let Some((tier, count)) = exile_core::anoints::clipboard_stock(clip, pack)
+                {
+                    return if anoints.open {
+                        Decision::AnointsStock { tier, count }
+                    } else {
+                        Decision::OpenAnoints
+                    };
                 }
                 if game == Game::Poe2 {
                     return Decision::None;
@@ -412,6 +431,10 @@ impl MenuState {
             parse,
             &self.map_info_settings,
             self.essence_tooltip,
+            AnointsOmni {
+                enabled: self.anoints_enabled,
+                open: self.anoints_open,
+            },
             press.fallback,
             |_| (),
         );
@@ -462,6 +485,8 @@ impl MenuState {
                 level,
                 cursor: press.cursor,
             },
+            Decision::OpenAnoints => MenuEffect::OpenAnoints,
+            Decision::AnointsStock { tier, count } => MenuEffect::AnointsStock { tier, count },
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
             Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
             Decision::None => MenuEffect::None,

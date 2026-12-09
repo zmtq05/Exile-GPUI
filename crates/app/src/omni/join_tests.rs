@@ -14,8 +14,13 @@ use exile_core::{
 
 use crate::{capture_worker::CaptureResult, paste::PasteOutcome};
 
-use super::press::{Decision, Hold, OmniJoin, decide_by, hold_after};
+use super::press::{AnointsOmni, Decision, Hold, OmniJoin, decide_by, hold_after};
 use super::*;
+
+const ANOINTS_CLOSED: AnointsOmni = AnointsOmni {
+    enabled: true,
+    open: false,
+};
 
 fn decide_for_test<'p>(
     join: &OmniJoin,
@@ -28,6 +33,7 @@ fn decide_for_test<'p>(
         parse,
         &MapInfoSettings::default(),
         true,
+        ANOINTS_CLOSED,
         fallback,
         |capture| match capture {
             CaptureResult::Detected { list_id } => CaptureResult::Detected {
@@ -80,6 +86,7 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
             item,
             &MapInfoSettings::default(),
             enabled,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| (),
         )
@@ -88,6 +95,116 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
         matches!(decide(true), Decision::ItemMenu(menu) if menu.entries.is_empty() && !menu.notes.is_empty())
     );
     assert!(matches!(decide(false), Decision::None));
+}
+
+#[test]
+fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
+    let poe1_clip =
+        "아이템 종류: 화폐\n아이템 희귀도: 화폐\nSepia Oil\n--------\n중첩 개수: 12/5000\n";
+    let request = join(OmniProfile::ShortLong, Some(poe1_clip), stash(), Hold::Down);
+    assert!(matches!(
+        decide_by(
+            Game::Poe1,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled: true,
+                open: false,
+            },
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::OpenAnoints
+    ));
+    assert!(matches!(
+        decide_by(
+            Game::Poe1,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled: true,
+                open: true,
+            },
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::AnointsStock { tier: 1, count: 12 }
+    ));
+    assert!(matches!(
+        decide_by(
+            Game::Poe1,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled: false,
+                open: false,
+            },
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::None | Decision::ItemMenu(_)
+    ));
+
+    let mut poe2_pack = PACK.clone();
+    poe2_pack.meta.game = Game::Poe2;
+    let poe2_clip =
+        "아이템 종류: 화폐\n아이템 희귀도: 화폐\nDistilled Greed\n--------\n중첩 개수: 7/100\n";
+    let poe2_request = join(OmniProfile::Immediate, Some(poe2_clip), stash(), Hold::Short);
+    let parse_poe2 = |clip: &str| item_text::parse(clip, &poe2_pack).map(|i| (i, &poe2_pack));
+    assert!(matches!(
+        decide_by(
+            Game::Poe2,
+            &poe2_request,
+            parse_poe2,
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled: true,
+                open: false,
+            },
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::OpenAnoints
+    ));
+    assert!(matches!(
+        decide_by(
+            Game::Poe2,
+            &poe2_request,
+            parse_poe2,
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled: true,
+                open: true,
+            },
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::AnointsStock { tier: 2, count: 7 }
+    ));
+    assert!(matches!(
+        decide_by(
+            Game::Poe2,
+            &poe2_request,
+            parse_poe2,
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled: false,
+                open: true,
+            },
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::None
+    ));
 }
 
 fn item(text: &str) -> Result<(ItemText, &'static DataPack), NotParsed> {
@@ -116,6 +233,7 @@ fn poe2_item_never_opens_link_menu_but_gem_hold_still_links() {
             item,
             &MapInfoSettings::default(),
             true,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| ()
         ),
@@ -124,7 +242,16 @@ fn poe2_item_never_opens_link_menu_but_gem_hold_still_links() {
 
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
     assert!(matches!(
-        decide_by(Game::Poe2, &request, item, &MapInfoSettings::default(), true, Fallback::Search, |_| ()),
+        decide_by(
+            Game::Poe2,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            true,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| ()
+        ),
         Decision::Gem(LinkTarget::Cut(gem)) if gem.as_str() == FIREBALL
     ));
 }
@@ -150,6 +277,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             parse,
             &MapInfoSettings::default(),
             true,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| ()
         ),
@@ -163,6 +291,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             parse,
             &MapInfoSettings::default(),
             true,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| ()
         ),
@@ -179,6 +308,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             parse,
             &MapInfoSettings::default(),
             true,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| ()
         ),
@@ -196,6 +326,7 @@ fn poe2_passive_tree_detection_does_not_open_diagram() {
             item,
             &MapInfoSettings::default(),
             true,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| ()
         ),
@@ -213,6 +344,7 @@ fn poe2_long_hold_never_buys() {
             item,
             &MapInfoSettings::default(),
             true,
+            ANOINTS_CLOSED,
             Fallback::Search,
             |_| ()
         ),

@@ -101,3 +101,42 @@ fn empty_poe2_anoints_show_the_data_notice_without_ring_tabs() {
     assert!(cx.debug_bounds("anoints-rings").is_none());
     assert!(cx.debug_bounds("anoints-amulets").is_none());
 }
+
+#[test]
+fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        AnointsView::new(
+            Game::Poe1,
+            Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap()),
+            vec![2, 0],
+        )
+    });
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    click(cx, "anoints-stock-only", MouseButton::Left);
+    assert!(cx.debug_bounds("anoints-recipe-Ward").is_none());
+    let updated = view.update(cx, |view, cx| {
+        let stock = view.set_stock(1, 1).unwrap();
+        cx.notify();
+        stock
+    });
+    cx.run_until_parked();
+    assert_eq!(updated[1], 1);
+    assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
+    let overwritten = view.update(cx, |view, cx| {
+        let stock = view.set_stock(1, 0).unwrap();
+        cx.notify();
+        stock
+    });
+    cx.run_until_parked();
+    assert_eq!(overwritten[1], 0);
+    assert!(cx.debug_bounds("anoints-recipe-Ward").is_none());
+}

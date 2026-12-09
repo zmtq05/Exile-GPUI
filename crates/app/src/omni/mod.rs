@@ -68,6 +68,8 @@ pub struct MenuState {
     game: Game,
     map_info_settings: MapInfoSettings,
     essence_tooltip: bool,
+    anoints_enabled: bool,
+    anoints_open: bool,
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
@@ -135,6 +137,11 @@ pub enum MenuEffect {
         cursor: Option<PhysicalPoint>,
     },
     ItemMenu(ItemMenu),
+    OpenAnoints,
+    AnointsStock {
+        tier: usize,
+        count: u32,
+    },
     MapInfo {
         report: MapReport,
         links: ItemMenu,
@@ -152,7 +159,12 @@ impl MenuEffect {
     pub fn closes_tree(&self) -> bool {
         matches!(
             self,
-            Self::Open(_) | Self::PasteNow { .. } | Self::GuideSelect | Self::Tree
+            Self::Open(_)
+                | Self::PasteNow { .. }
+                | Self::GuideSelect
+                | Self::Tree
+                | Self::OpenAnoints
+                | Self::AnointsStock { .. }
         )
     }
 }
@@ -166,11 +178,18 @@ impl MenuState {
         self.essence_tooltip = enabled;
     }
 
+    pub(crate) fn set_anoints_state(&mut self, enabled: bool, open: bool) {
+        self.anoints_enabled = enabled;
+        self.anoints_open = open;
+    }
+
     pub(crate) fn with_map_info_settings(game: Game, map_info_settings: MapInfoSettings) -> Self {
         Self {
             game,
             map_info_settings,
             essence_tooltip: true,
+            anoints_enabled: true,
+            anoints_open: false,
             ..Self::default()
         }
     }

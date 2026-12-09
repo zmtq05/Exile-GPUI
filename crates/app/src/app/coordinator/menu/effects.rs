@@ -58,6 +58,8 @@ impl Coordinator {
             MenuEffect::Open(_)
                 | MenuEffect::Tree
                 | MenuEffect::GuideSelect
+                | MenuEffect::OpenAnoints
+                | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
                 | MenuEffect::MapInfo { .. }
                 | MenuEffect::GemCut { .. }
@@ -67,7 +69,13 @@ impl Coordinator {
         {
             popup.close(cx, hook);
         }
-        if matches!(effect, MenuEffect::ItemMenu(_) | MenuEffect::MapInfo { .. }) {
+        if matches!(
+            effect,
+            MenuEffect::OpenAnoints
+                | MenuEffect::AnointsStock { .. }
+                | MenuEffect::ItemMenu(_)
+                | MenuEffect::MapInfo { .. }
+        ) {
             self.menu_state.close_search();
         }
         match effect {
@@ -269,6 +277,40 @@ impl Coordinator {
                         }
                     },
                     Err(notice) => self.windows.notices.push(notice),
+                }
+            }
+            MenuEffect::OpenAnoints => {
+                self.overlays.close_map_info(cx);
+                self.open_anoints(cx);
+            }
+            MenuEffect::AnointsStock { tier, count } => {
+                self.overlays.close_map_info(cx);
+                if let Some(popup) = self.overlays.anoints.as_ref() {
+                    match popup.set_stock(cx, tier, count) {
+                        Some(Ok(stock)) => {
+                            self.anoints_stock = stock;
+                            let game = self.model.read_with(cx, |model, _| model.session.game());
+                            let label = exile_core::anoints::tiers(game)
+                                .get(tier)
+                                .copied()
+                                .unwrap_or("성유");
+                            self.windows.notices.push(UiNotice::new(
+                                "anoints-stock",
+                                format!("{label} 재고: {count}"),
+                                NoticeLevel::Info,
+                            ));
+                        }
+                        Some(Err(message)) => {
+                            self.windows.notices.push(UiNotice::new(
+                                "anoints-stock",
+                                message,
+                                NoticeLevel::Error,
+                            ));
+                        }
+                        None => {}
+                    }
+                } else {
+                    self.open_anoints(cx);
                 }
             }
             MenuEffect::ItemMenu(menu) => {
