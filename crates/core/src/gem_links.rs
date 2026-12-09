@@ -13,9 +13,18 @@ pub enum LinkTarget {
     Uncut(GemKind),
 }
 
+/// 대상 젬이 든 묶음이 하나 이상 있는 스킬 세트.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkSet {
+    /// 원본 PoB `skill_sets` 위치. 이름이 같은 세트도 구분한다.
+    pub set_index: usize,
+    pub set_title: Arc<str>,
+    pub groups: Vec<LinkGroup>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkGroup {
-    pub set_title: Arc<str>,
+    pub slot: Option<String>,
     pub label: String,
     pub gems: Vec<LinkGem>,
 }
@@ -27,40 +36,17 @@ pub struct LinkGem {
     pub target: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinksError {
-    SelectionMismatch { expected: usize, actual: usize },
-    NoneSelected,
-}
-
-/// 선택한 스킬 세트에서 대상 젬이 든 활성 묶음을 문서 순서대로 돌려준다.
-/// 미가공 젬은 종류가 같은 모든 젬을 강조한다.
-pub fn links_for(
-    pob: &Pob,
-    skill_set_selection: &[bool],
-    target: &LinkTarget,
-    pack: &DataPack,
-) -> Result<Vec<LinkGroup>, LinksError> {
-    let expected = pob.skill_sets.len();
-    let actual = skill_set_selection.len();
-    if expected != actual {
-        return Err(LinksError::SelectionMismatch { expected, actual });
-    }
-    if !skill_set_selection.contains(&true) {
-        return Err(LinksError::NoneSelected);
-    }
-
+/// 모든 스킬 세트에서 대상 젬이 든 활성 묶음을 세트별로 문서 순서대로 돌려준다.
+/// 미가공 젬은 종류가 같은 모든 젬을 강조한다. 같은 세트 안의 같은 묶음은 한 번만 둔다.
+pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet> {
     let matches = |id: &GemId| match target {
         LinkTarget::Cut(gem) => gem == id,
         LinkTarget::Uncut(kind) => matches_kind(id, *kind, pack),
     };
-    let mut links = Vec::new();
-    let mut seen = HashSet::new();
-    for (set, &selected) in pob.skill_sets.iter().zip(skill_set_selection) {
-        if !selected {
-            continue;
-        }
-        let mut title = None;
+    let mut sets = Vec::new();
+    for (set_index, set) in pob.skill_sets.iter().enumerate() {
+        let mut seen = HashSet::new();
+        let mut groups = Vec::new();
         for group in set.groups.iter().filter(|group| group.enabled) {
             let enabled = group.gems.iter().filter(|entry| entry.enabled);
             if !enabled
@@ -73,22 +59,28 @@ pub fn links_for(
                 .clone()
                 .map(|entry| entry.gem.as_ref().ok_or(entry.name_spec.as_str()))
                 .collect::<Vec<_>>();
-            if seen.insert((group.label.as_str(), ids)) {
-                links.push(LinkGroup {
-                    set_title: Arc::clone(
-                        title.get_or_insert_with(|| Arc::from(set.title.as_str())),
-                    ),
-                    label: group.label.clone(),
-                    gems: enabled
-                        .map(|entry| LinkGem {
-                            gem: entry.gem.clone(),
-                            name_spec: entry.name_spec.clone(),
-                            target: entry.gem.as_ref().is_some_and(&matches),
-                        })
-                        .collect(),
-                });
+            if !seen.insert((group.slot.as_deref(), group.label.as_str(), ids)) {
+                continue;
             }
+            groups.push(LinkGroup {
+                slot: group.slot.clone(),
+                label: group.label.clone(),
+                gems: enabled
+                    .map(|entry| LinkGem {
+                        gem: entry.gem.clone(),
+                        name_spec: entry.name_spec.clone(),
+                        target: entry.gem.as_ref().is_some_and(&matches),
+                    })
+                    .collect(),
+            });
+        }
+        if !groups.is_empty() {
+            sets.push(LinkSet {
+                set_index,
+                set_title: Arc::from(set.title.as_str()),
+                groups,
+            });
         }
     }
-    Ok(links)
+    sets
 }

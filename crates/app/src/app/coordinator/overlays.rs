@@ -1,3 +1,5 @@
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+
 use exile_core::{cheatsheets::SheetTab, input::ActionPhase, item_menu::ItemMenu};
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -141,9 +143,37 @@ impl<W> OverlaySlot<W> {
     }
 }
 
+/// 같은 실행에서 슬롯별로 마지막으로 본 젬 링크 세트(원본 `set_index`). 저장하지 않는다.
+/// 세트 구성 지문이 달라진(같은 슬롯에 PoB를 다시 가져온) 기억은 쓰지 않는다.
+#[derive(Default)]
+pub(super) struct GemLinksSeen(BTreeMap<u8, (u64, Rc<Cell<usize>>)>);
+
+impl GemLinksSeen {
+    pub(super) fn get(&self, slot: u8, fingerprint: u64) -> Option<usize> {
+        self.0
+            .get(&slot)
+            .filter(|(seen, _)| *seen == fingerprint)
+            .map(|(_, cell)| cell.get())
+    }
+
+    /// `open`이 성공했을 때만 그 창의 세트 기억으로 바꾼다. 실패하면 이전 기억을 둔다.
+    pub(super) fn open_with<T, E>(
+        &mut self,
+        slot: u8,
+        fingerprint: u64,
+        seen: Rc<Cell<usize>>,
+        open: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let opened = open()?;
+        self.0.insert(slot, (fingerprint, seen));
+        Ok(opened)
+    }
+}
+
 pub(super) struct TransientOverlays {
     pub(super) acquire: Option<AcquireWindow>,
     pub(super) gem_links: Option<GemLinksWindow>,
+    pub(super) gem_links_seen: GemLinksSeen,
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
@@ -197,7 +227,7 @@ impl TransientOverlays {
         tree.close(cx, hook);
         reset_wheel(hook);
         if let Some(popup) = gem_links.take() {
-            popup.close(cx);
+            popup.close(cx, hook);
         }
         if let Some(popup) = gem_cut.take() {
             popup.close(cx, hook);
@@ -467,6 +497,38 @@ mod tests {
             notice.text,
             "치트시트 창을 열지 못했습니다. 다시 눌러 보세요"
         );
+    }
+
+    #[test]
+    fn gem_links_seen_is_kept_per_slot_and_dropped_when_the_sets_change() {
+        let mut seen = GemLinksSeen::default();
+        let open = |seen: &mut GemLinksSeen, slot, print, index| {
+            seen.open_with(slot, print, Rc::new(Cell::new(index)), || Ok::<_, ()>(()))
+        };
+        open(&mut seen, 0, 11, 3).unwrap();
+        // A→B→A: B를 열어도 A 기억은 남는다.
+        open(&mut seen, 1, 22, 5).unwrap();
+        assert_eq!(seen.get(0, 11), Some(3));
+        assert_eq!(seen.get(1, 22), Some(5));
+        // 같은 슬롯에 세트 구성이 다른 PoB를 가져오면 이전 위치를 쓰지 않는다.
+        assert_eq!(seen.get(0, 99), None);
+        open(&mut seen, 0, 99, 1).unwrap();
+        assert_eq!(seen.get(0, 99), Some(1));
+        assert_eq!(seen.get(0, 11), None);
+    }
+
+    #[test]
+    fn gem_links_seen_survives_a_failed_open() {
+        let mut seen = GemLinksSeen::default();
+        let cell = Rc::new(Cell::new(4));
+        seen.open_with(2, 7, Rc::clone(&cell), || Ok::<_, ()>(()))
+            .unwrap();
+        let failed = Rc::new(Cell::new(0));
+        assert!(seen.open_with(2, 7, failed, || Err::<(), _>(())).is_err());
+        assert_eq!(seen.get(2, 7), Some(4));
+        // 열린 창에서 세트를 넘기면 기억도 따라간다.
+        cell.set(6);
+        assert_eq!(seen.get(2, 7), Some(6));
     }
     use std::time::{Duration, Instant};
 

@@ -510,6 +510,7 @@ pub(super) fn start(
         overlays: TransientOverlays {
             acquire: None,
             gem_links: None,
+            gem_links_seen: Default::default(),
             gem_cut: None,
             item_menu: None,
             map_info: None,

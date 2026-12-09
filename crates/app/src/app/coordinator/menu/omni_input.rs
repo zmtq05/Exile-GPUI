@@ -60,7 +60,7 @@ impl Coordinator {
                 |command| match command {
                     OmniCommand::CloseLinks => {
                         if let Some(popup) = self.overlays.gem_links.take() {
-                            popup.close(cx);
+                            popup.close(cx, hook);
                         }
                         if let Some(popup) = self.overlays.gem_cut.take() {
                             popup.close(cx, hook);

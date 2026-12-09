@@ -4,7 +4,7 @@ use exile_core::{
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::CaptureContext,
     game::Game,
-    gem_links::{LinkGroup, LinkTarget, LinksError, links_for},
+    gem_links::{LinkSet, LinkTarget, links_for},
     geometry::PhysicalPoint,
     ids::AreaId,
     input::{ActionPhase, OmniProfile, elapsed_ticks},
@@ -201,27 +201,55 @@ pub(super) fn hold_after(pressed_at: u32, now: u32, released: bool, long_ms: u32
 
 pub(crate) fn gem_link_groups(
     pob: Option<&Pob>,
-    selection: &[bool],
     target: &LinkTarget,
     pack: &DataPack,
-) -> Result<Vec<LinkGroup>, UiNotice> {
+) -> Result<Vec<LinkSet>, UiNotice> {
     let notice = |text: &str| UiNotice::new("gem-links", text, NoticeLevel::Info);
     let pob = pob.ok_or_else(|| notice("PoB가 없습니다"))?;
-    match links_for(pob, selection, target, pack) {
-        Ok(groups) if groups.is_empty() => Err(match target {
-            LinkTarget::Cut(gem) => UiNotice::new(
-                "gem-links",
-                format!("PoB 링크에 없는 젬입니다: {}", pack.names.gems[gem].ko),
-                NoticeLevel::Info,
-            ),
-            LinkTarget::Uncut(_) => notice("선택한 스킬 세트에 이 종류의 젬 링크가 없습니다"),
-        }),
-        Ok(groups) => Ok(groups),
-        Err(LinksError::SelectionMismatch { .. }) => {
-            Err(notice("스킬 세트 선택이 PoB와 맞지 않습니다"))
-        }
-        Err(LinksError::NoneSelected) => Err(notice("선택한 스킬 세트가 없습니다")),
+    let sets = links_for(pob, target, pack);
+    if !sets.is_empty() {
+        return Ok(sets);
     }
+    Err(match target {
+        LinkTarget::Cut(gem) => UiNotice::new(
+            "gem-links",
+            format!("PoB 링크에 없는 젬입니다: {}", pack.names.gems[gem].ko),
+            NoticeLevel::Info,
+        ),
+        LinkTarget::Uncut(_) => notice("PoB에 이 종류의 젬 링크가 없습니다"),
+    })
+}
+
+/// PoB 스킬 세트 구성(개수·순서·ID·제목) 지문. 같은 슬롯에 다른 PoB를 가져와
+/// 구성이 바뀌면 달라져, 이전 PoB에서 기억한 세트 위치를 버리게 한다.
+pub(crate) fn skill_set_fingerprint(pob: &Pob) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    pob.skill_sets.len().hash(&mut hasher);
+    for set in &pob.skill_sets {
+        set.id.hash(&mut hasher);
+        set.title.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// 처음 보일 세트의 `sets` 위치. 같은 실행에서 마지막으로 본 세트, PoB 활성 세트,
+/// 스킬 세트 선택의 첫 세트 순으로 `sets`에 있는 후보를 고르고, 없으면 첫 세트다.
+pub(crate) fn initial_link_set(
+    sets: &[LinkSet],
+    pob: &Pob,
+    selection: &[bool],
+    last_seen: Option<usize>,
+) -> usize {
+    let active = pob
+        .active_skill_set
+        .and_then(|id| pob.skill_sets.iter().position(|set| set.id == id));
+    let selected = selection.iter().position(|&selected| selected);
+    [last_seen, active, selected]
+        .into_iter()
+        .flatten()
+        .find_map(|index| sets.iter().position(|set| set.set_index == index))
+        .unwrap_or(0)
 }
 
 pub(super) struct OmniPress {

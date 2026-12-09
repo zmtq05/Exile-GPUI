@@ -216,7 +216,10 @@ impl Coordinator {
             );
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
-            let has_pinned_tab = self.settings_wiring.qol.read_with(cx, |model, _| model.notes.has_pinned_tab());
+            let has_pinned_tab = self
+                .settings_wiring
+                .qol
+                .read_with(cx, |model, _| model.notes.has_pinned_tab());
             let qol_key = (
                 has_pinned_tab,
                 self.notepad_visible,
@@ -360,6 +363,7 @@ impl Coordinator {
                 TransientOverlays {
                     acquire,
                     gem_links,
+                    gem_links_seen: _,
                     gem_cut,
                     item_menu,
                     map_info,
@@ -437,7 +441,7 @@ impl Coordinator {
             popup.close(cx);
         }
         if let Some(popup) = gem_links {
-            popup.close(cx);
+            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
         if let Some(popup) = gem_cut {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));

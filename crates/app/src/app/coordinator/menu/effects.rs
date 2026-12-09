@@ -180,21 +180,35 @@ impl Coordinator {
                 );
             }
             MenuEffect::GemLinks { target, cursor } => {
+                let seen = &self.overlays.gem_links_seen;
                 let view = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
                     let pack = session.pack();
-                    let groups = omni::gem_link_groups(
-                        session.active_pob(),
-                        &session.active_state().skill_set_selection,
-                        &target,
-                        pack,
-                    )?;
-                    Ok::<_, UiNotice>(GemLinksView::new(pack, &target, groups))
+                    let pob = session.active_pob();
+                    let sets = omni::gem_link_groups(pob, &target, pack)?;
+                    let slot = session.active_slot();
+                    let fingerprint = pob.map_or(0, omni::skill_set_fingerprint);
+                    let selected = pob.map_or(0, |pob| {
+                        omni::initial_link_set(
+                            &sets,
+                            pob,
+                            &session.active_state().skill_set_selection,
+                            seen.get(slot, fingerprint),
+                        )
+                    });
+                    let view = GemLinksView::new(pack, &target, sets).with_selected(selected);
+                    Ok::<_, UiNotice>((slot, fingerprint, view))
                 });
                 match view {
-                    Ok(view) => {
+                    Ok((slot, fingerprint, view)) => {
                         let current = self.attached.as_ref().expect("연결");
-                        match GemLinksWindow::open(cx, view, current.rect, current.scale, cursor) {
+                        let opened = self.overlays.gem_links_seen.open_with(
+                            slot,
+                            fingerprint,
+                            view.seen(),
+                            || GemLinksWindow::open(cx, view, current.rect, current.scale, cursor),
+                        );
+                        match opened {
                             Ok(popup) => self.overlays.gem_links = Some(popup),
                             Err(_) => {
                                 log::warn!("젬 링크 창 열기 실패");
@@ -335,7 +349,7 @@ impl Coordinator {
             MenuEffect::MapInfo { report, links } => {
                 self.overlays.close_map_info(cx);
                 if let Some(popup) = self.overlays.gem_links.take() {
-                    popup.close(cx);
+                    popup.close(cx, hook);
                 }
                 let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
                     return;
@@ -379,7 +393,7 @@ impl Coordinator {
                     window::hide(self.menu_hwnd);
                 }
                 if let Some(popup) = self.overlays.gem_links.take() {
-                    popup.close(cx);
+                    popup.close(cx, hook);
                 }
                 if let Some(hook) = hook {
                     hook.set_acquire_rect(None);

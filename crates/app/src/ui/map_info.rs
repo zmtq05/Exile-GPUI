@@ -19,7 +19,7 @@ use super::{
     theme::{self, ButtonKind, StatTone, Theme},
 };
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, gem_links_rect, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -621,7 +621,7 @@ impl MapInfoWindow {
         let mut subscription = None;
         let (opened, font_size, limits) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_size;
-            let initial = gem_links_rect(client, font_size, max_height(font_size), cursor);
+            let initial = item_tooltip_rect(client, font_size, max_height(font_size), cursor);
             let limits = (initial.width, initial.height);
             view.limits = Some(limits);
             open_hidden_overlay(cx, initial, scale, |window, cx| {
@@ -673,7 +673,8 @@ impl MapInfoWindow {
         client: PhysicalRect,
         foreground: impl Fn() -> bool,
     ) -> MapInfoPlacement {
-        let rect = gem_links_rect(
+        // 젬 링크와 같은 아이템 툴팁 배치: 인벤토리 아이템이면 커서 왼쪽에 연다.
+        let rect = item_tooltip_rect(
             client,
             self.font_size,
             max_height(self.font_size),
@@ -687,7 +688,7 @@ impl MapInfoWindow {
                 cx.notify();
             });
         }
-        let rect = gem_links_rect(
+        let rect = item_tooltip_rect(
             client,
             self.font_size,
             self.measured.get().min(limits.1),

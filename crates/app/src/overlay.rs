@@ -131,24 +131,45 @@ pub(crate) fn layout_column_rect(client: PhysicalRect, sizes: &[(f32, f32)]) -> 
     })
 }
 
-/// 젬 링크 창은 커서 오른쪽 아래에 두고, 커서를 얻지 못하면 가운데에 둔다.
-pub fn gem_links_rect(
+/// 아이템 위에 띄우는 툴팁 창(젬 링크·지도 정보)의 공용 배치. 커서 아래, 게임 창 가운데에
+/// 가까운 쪽 옆에 두고 커서를 가리지 않는 쪽을 고른다. 인벤토리(화면 오른쪽) 아이템이면
+/// 커서 왼쪽에 열린다. 커서를 얻지 못하면 가운데에 둔다.
+pub fn item_tooltip_rect(
     client: PhysicalRect,
     font_size: u8,
     content_height: u32,
     cursor: Option<PhysicalPoint>,
 ) -> PhysicalRect {
+    const GAP: i32 = 16;
     let width = (400 * u32::from(font_size)).div_ceil(14).min(client.width);
     if let Some(cursor) = cursor {
-        return clamp_into(
-            PhysicalRect {
-                x: cursor.x.saturating_add(16),
-                y: cursor.y.saturating_add(16),
-                width,
-                height: content_height,
-            },
-            client,
-        );
+        let at = |x: i32| {
+            clamp_into(
+                PhysicalRect {
+                    x,
+                    y: cursor.y.saturating_add(GAP),
+                    width,
+                    height: content_height,
+                },
+                client,
+            )
+        };
+        let right = at(cursor.x.saturating_add(GAP));
+        let left = at(cursor.x.saturating_sub(GAP).saturating_sub_unsigned(width));
+        let cursor_x = i64::from(cursor.x);
+        let right_clear = i64::from(right.x) >= cursor_x + i64::from(GAP);
+        let left_clear = i64::from(left.x) + i64::from(left.width) <= cursor_x - i64::from(GAP);
+        let prefer_left = cursor_x - i64::from(client.x) >= i64::from(client.width / 2);
+        let (preferred, preferred_clear, other, other_clear) = if prefer_left {
+            (left, left_clear, right, right_clear)
+        } else {
+            (right, right_clear, left, left_clear)
+        };
+        return if !preferred_clear && other_clear {
+            other
+        } else {
+            preferred
+        };
     }
     let height = content_height.min(client.height);
     PhysicalRect {
@@ -886,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn gem_links_rect_is_centered_and_clamped() {
+    fn item_tooltip_rect_is_centered_and_clamped() {
         let client = PhysicalRect {
             x: -1200,
             y: 100,
@@ -894,7 +915,7 @@ mod tests {
             height: 600,
         };
         assert_eq!(
-            gem_links_rect(client, 14, 170, None),
+            item_tooltip_rect(client, 14, 170, None),
             PhysicalRect {
                 x: -900,
                 y: 315,
@@ -907,11 +928,11 @@ mod tests {
             height: 160,
             ..client
         };
-        assert_eq!(gem_links_rect(small, 28, 170, None), small);
+        assert_eq!(item_tooltip_rect(small, 28, 170, None), small);
     }
 
     #[test]
-    fn gem_links_rect_scales_and_clamps_at_the_first_press_cursor() {
+    fn item_tooltip_rect_scales_and_clamps_at_the_first_press_cursor() {
         let client = PhysicalRect {
             x: -1200,
             y: 100,
@@ -919,7 +940,7 @@ mod tests {
             height: 600,
         };
         let cursor = Some(PhysicalPoint { x: -1120, y: 175 });
-        let tall = gem_links_rect(client, 15, 170, cursor);
+        let tall = item_tooltip_rect(client, 15, 170, cursor);
         assert_eq!(
             tall,
             PhysicalRect {
@@ -930,18 +951,75 @@ mod tests {
             }
         );
         assert_eq!(
-            gem_links_rect(client, 15, 1, cursor),
+            item_tooltip_rect(client, 15, 1, cursor),
             PhysicalRect { height: 1, ..tall }
         );
         assert_eq!(
-            gem_links_rect(client, 28, 170, Some(PhysicalPoint { x: -201, y: 699 })),
+            item_tooltip_rect(client, 28, 170, Some(PhysicalPoint { x: -201, y: 699 })),
             PhysicalRect {
-                x: -1000,
+                x: -1017,
                 y: 530,
                 width: 800,
                 height: 170,
             }
         );
+    }
+
+    #[test]
+    fn item_tooltip_rect_opens_toward_the_client_center_and_avoids_the_cursor() {
+        let client = PhysicalRect {
+            x: 100,
+            y: 0,
+            width: 1000,
+            height: 800,
+        };
+        let rect = |x, y| item_tooltip_rect(client, 14, 200, Some(PhysicalPoint { x, y }));
+        // 오른쪽 절반: 커서 왼쪽에 16px 띄운다.
+        assert_eq!(
+            rect(900, 100),
+            PhysicalRect {
+                x: 484,
+                y: 116,
+                width: 400,
+                height: 200,
+            }
+        );
+        // 가운데 바로 오른쪽도 왼쪽 우선이다.
+        assert_eq!(rect(600, 100).x, 184);
+        // 왼쪽 절반: 커서 오른쪽에 16px 띄운다.
+        assert_eq!(rect(599, 100).x, 615);
+        // 커서가 게임 창 밖이어도 게임 창 안쪽으로 연다.
+        assert_eq!(rect(1200, 100).x, 700);
+        assert_eq!(rect(50, 100).x, 100);
+        // 양쪽 모두 커서를 덮으면 우선 쪽을 게임 창 안으로 민다.
+        let tight = PhysicalRect {
+            width: 600,
+            ..client
+        };
+        let tight_x = |x| item_tooltip_rect(tight, 14, 200, Some(PhysicalPoint { x, y: 100 })).x;
+        assert_eq!(tight_x(420), 100);
+        assert_eq!(tight_x(380), 300);
+        // 아래쪽 경계는 기존처럼 게임 창 안으로 올린다.
+        assert_eq!(rect(900, 790).y, 600);
+    }
+
+    #[test]
+    fn map_info_over_an_inventory_item_opens_left_of_the_cursor() {
+        // 지도 정보도 젬 링크와 같은 공용 배치를 쓴다. 인벤토리는 화면 오른쪽이므로
+        // 커서 왼쪽에 열려 아이템과 커서를 가리지 않는다.
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        for (x, y) in [(1300, 600), (1700, 620), (1890, 820)] {
+            let cursor = PhysicalPoint { x, y };
+            let rect = item_tooltip_rect(client, 14, 360, Some(cursor));
+            assert!(rect.x >= client.x, "{rect:?}");
+            assert!(rect.x + rect.width as i32 <= x - 16, "{x}: {rect:?}");
+            assert!(rect.y + rect.height as i32 <= 1080, "{rect:?}");
+        }
     }
 
     #[test]

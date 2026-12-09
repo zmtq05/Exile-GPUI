@@ -29,8 +29,8 @@ mod search;
 mod join_tests;
 
 pub use paste::ShownPurchase;
-pub(crate) use press::gem_link_groups;
 pub use press::{Fallback, omni_profile};
+pub(crate) use press::{gem_link_groups, initial_link_set, skill_set_fingerprint};
 pub use search::{
     CachedTemplate, CalibrationNeed, CalibrationTarget, TemplateCache, cache_templates,
     calibration_targets, capture_result, load_search_strings, open_calibration_targets,

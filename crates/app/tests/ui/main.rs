@@ -4,6 +4,7 @@ mod calibrate;
 mod character_settings;
 mod cheatsheets;
 mod debug_sections;
+mod gem_links;
 mod guide_panel;
 mod guide_select;
 mod icon_cell;

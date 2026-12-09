@@ -9,7 +9,9 @@ use crate::{
     app::{
         MenuInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
-        windows::{PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_SEARCH, PanelVisibilityInput, panel_visibility},
+        windows::{
+            PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_SEARCH, PanelVisibilityInput, panel_visibility,
+        },
     },
     capture_worker::CaptureResult,
     paste::PasteOutcome,
@@ -17,6 +19,7 @@ use crate::{
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow, scan_user_sheets},
+        gem_links::GemLinksWindow,
         guide_select::GuideSelect,
         map_info::MapInfoPlacement,
     },
@@ -147,15 +150,26 @@ impl Coordinator {
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
         let (has_pins, rows) = self.settings_wiring.qol.read_with(cx, |data, _| {
-            (data.notes.has_pinned_tab(), data.notes.pinned_tabs().map(|tab| tab.lines.len() + 1).sum())
+            (
+                data.notes.has_pinned_tab(),
+                data.notes
+                    .pinned_tabs()
+                    .map(|tab| tab.lines.len() + 1)
+                    .sum(),
+            )
         });
         self.windows.notepad_rows = rows;
         let panel_input = PanelVisibilityInput {
             menu_open,
             slots_open,
             acquire_open: popup_open,
-            notepad_pinned: self.settings.qol.notepad_enabled && self.notepad_visible && has_pins
-                && self.attached.as_ref().is_some_and(|current| current.in_foreground()),
+            notepad_pinned: self.settings.qol.notepad_enabled
+                && self.notepad_visible
+                && has_pins
+                && self
+                    .attached
+                    .as_ref()
+                    .is_some_and(|current| current.in_foreground()),
             ..Default::default()
         };
         let (foreground, active_slot, fade_visible, next_fade_check) =
@@ -258,7 +272,8 @@ impl Coordinator {
             false,
             guide_client_changed,
             guide_client_changed || prev_select_size != self.windows.select_size,
-            guide_client_changed || old_note_rows != self.windows.notepad_rows
+            guide_client_changed
+                || old_note_rows != self.windows.notepad_rows
                 || prev_guide_height != self.windows.guide_height
                 || desired.guide != self.shown.guide,
         ];
@@ -272,9 +287,12 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .expect("visible panels require attachment");
-                let rect = self
-                    .windows
-                    .rect(&self.app_state.saved.value, current.rect, index, desired.guide);
+                let rect = self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    index,
+                    desired.guide,
+                );
                 if index == PANEL_NOTEPAD && (rect.width == 0 || rect.height == 0) {
                     return false;
                 }
@@ -309,7 +327,9 @@ impl Coordinator {
         let alarm_shown = if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
-            alarm.place(current.rect, self.windows.font_size, || current.in_foreground())
+            alarm.place(current.rect, self.windows.font_size, || {
+                current.in_foreground()
+            })
         } else {
             false
         };
@@ -395,8 +415,16 @@ impl Coordinator {
                     .gem_links
                     .take()
                     .expect("열린 젬 링크 창")
-                    .close(cx);
+                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
+        }
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            hook.set_links_wheel(
+                self.overlays
+                    .gem_links
+                    .as_ref()
+                    .and_then(GemLinksWindow::wheel_watch),
+            );
         }
         let mut gem_cut_shown = false;
         if let Some(popup) = &mut self.overlays.gem_cut {

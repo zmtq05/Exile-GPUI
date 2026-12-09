@@ -21,6 +21,7 @@ use exile_app::{
         DebugPanel, GuidePanel,
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
+        gem_links::GemLinksView,
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
         item_menu::ItemMenuWindow,
@@ -266,6 +267,42 @@ fn capture_ui() -> Result<()> {
                         AlarmView::new(model, cx)
                     })
                     .await;
+                // 여러 세트(탭 줄, `Early Game` 선택)와 한 세트(탭 줄 생략) 결과.
+                for (name, height, many) in
+                    [("gem-links", 420, true), ("gem-links-compact", 300, false)]
+                {
+                    gallery
+                        .shot(cx, name, (400, height), |_, _| {
+                            use exile_core::{
+                                datapack::DataPack,
+                                game::Game,
+                                gem_links::{LinkTarget, links_for},
+                                ids::GemId,
+                                pob::xml::parse_xml,
+                            };
+                            // 추적된 축소 데이터팩만 써서 어느 환경에서나 같은 샷을 만든다.
+                            let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)
+                                .expect("datapack-mini fixture");
+                            let xml = std::fs::read(fixtures.join("pob/fixed_build.xml"))
+                                .expect("fixed_build.xml PoB fixture");
+                            let pob = parse_xml(&xml, &pack).expect("parse PoB fixture");
+                            let target = LinkTarget::Cut(GemId::from(
+                                "Metadata/Items/Gems/SupportGemArcaneSurge",
+                            ));
+                            let mut sets = links_for(&pob, &target, &pack);
+                            if !many {
+                                sets.retain(|set| set.set_index == 5);
+                            }
+                            let selected = sets
+                                .iter()
+                                .position(|set| set.set_index == 5)
+                                .expect("Early Game 세트");
+                            GemLinksView::new(&pack, &target, sets)
+                                .with_width(400)
+                                .with_selected(selected)
+                        })
+                        .await;
+                }
                 if gallery.select("acquire-popup") {
                     let purchase = cx.update(|cx| fixtures::purchase(model.read(cx)));
                     let captured = match purchase {

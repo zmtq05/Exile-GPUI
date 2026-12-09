@@ -42,7 +42,6 @@ fn close_search_disarms_before_the_next_hook_prepare() {
     assert_eq!(hook_request.get(), Some(42));
 }
 
-
 const ANOINTS_CLOSED: AnointsOmni = AnointsOmni {
     enabled: true,
     open: false,
@@ -181,7 +180,12 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
     poe2_pack.meta.game = Game::Poe2;
     let poe2_clip =
         "아이템 종류: 화폐\n아이템 희귀도: 화폐\nDistilled Greed\n--------\n중첩 개수: 7/100\n";
-    let poe2_request = join(OmniProfile::Immediate, Some(poe2_clip), stash(), Hold::Short);
+    let poe2_request = join(
+        OmniProfile::Immediate,
+        Some(poe2_clip),
+        stash(),
+        Hold::Short,
+    );
     let parse_poe2 = |clip: &str| item_text::parse(clip, &poe2_pack).map(|i| (i, &poe2_pack));
     assert!(matches!(
         decide_by(
@@ -483,11 +487,67 @@ fn gem_not_in_pob_is_notice_not_fallthrough() {
         warnings: Vec::new(),
     };
     assert_eq!(
-        gem_link_groups(Some(&pob), &[true], &target, &PACK)
+        gem_link_groups(Some(&pob), &target, &PACK)
             .unwrap_err()
             .text,
         "PoB 링크에 없는 젬입니다: 화염구"
     );
+}
+
+#[test]
+fn initial_link_set_prefers_last_seen_then_active_then_selection() {
+    use exile_core::gem_links::LinkSet;
+    let skill_set = |id: u32| exile_core::pob::SkillSet {
+        id,
+        title: format!("세트 {id}"),
+        groups: Vec::new(),
+    };
+    let mut pob = Pob {
+        game: Game::Poe1,
+        class: "Witch".into(),
+        ascendancy: None,
+        bandit: Bandit::None,
+        active_skill_set: Some(30),
+        skill_sets: vec![skill_set(10), skill_set(20), skill_set(30)],
+        active_spec: None,
+        specs: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let sets = [1, 2].map(|set_index| LinkSet {
+        set_index,
+        set_title: format!("세트 {set_index}").into(),
+        groups: Vec::new(),
+    });
+    let selection = [false, true, false];
+    // 마지막으로 본 세트가 결과에 있으면 그대로 연다.
+    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(1)), 0);
+    // 범위 밖·결과에 없는 기억은 무시하고 PoB 활성 세트(ID 30 → 위치 2)를 고른다.
+    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(0)), 1);
+    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(9)), 1);
+    // 활성 세트가 결과에 없으면 선택의 첫 세트, 그것도 없으면 첫 세트.
+    pob.active_skill_set = Some(10);
+    assert_eq!(initial_link_set(&sets, &pob, &selection, None), 0);
+    pob.active_skill_set = Some(99);
+    assert_eq!(
+        initial_link_set(&sets, &pob, &[false, false, true], None),
+        1
+    );
+    assert_eq!(initial_link_set(&sets, &pob, &[true], None), 0);
+    assert_eq!(initial_link_set(&sets, &pob, &[], None), 0);
+
+    // 세트 구성(개수·ID·제목)이 같으면 지문도 같고, 하나라도 바뀌면 달라진다.
+    let print = skill_set_fingerprint(&pob);
+    pob.active_skill_set = Some(10);
+    assert_eq!(skill_set_fingerprint(&pob), print);
+    let mut renamed = pob.clone();
+    renamed.skill_sets[1].title = "다른 세트".into();
+    let mut reordered = pob.clone();
+    reordered.skill_sets.swap(0, 1);
+    let mut shorter = pob.clone();
+    shorter.skill_sets.pop();
+    for changed in [renamed, reordered, shorter] {
+        assert_ne!(skill_set_fingerprint(&changed), print);
+    }
 }
 
 #[test]

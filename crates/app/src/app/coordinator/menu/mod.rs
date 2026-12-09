@@ -453,6 +453,17 @@ impl Coordinator {
                     self.handle_tree_wheel(cx, kind, up, generation);
                     continue;
                 }
+                MenuInput::Hook {
+                    event: HookEvent::Mouse(MouseEvent::LinksWheel { up }),
+                    generation,
+                } => {
+                    if self.foreground_epoch.accepts(generation)
+                        && let Some(popup) = self.overlays.gem_links.as_mut()
+                    {
+                        popup.step_set(cx, if up { -1 } else { 1 });
+                    }
+                    continue;
+                }
                 MenuInput::ToggleNotepad => {
                     self.toggle_notepad(cx);
                     continue;
