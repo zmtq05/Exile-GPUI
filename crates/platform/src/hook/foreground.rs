@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 use super::dispatch::HookEvent;
 use super::keyboard::{async_key_down, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, mode_from_token, sync_mode, sync_tree_alt};
-use super::mouse::{menu_needs_mouse, mouse_button_down, remove_mouse_hook};
+use super::mouse::{mouse_button_down, remove_mouse_hook};
 use super::state::{State, with_state};
 use super::thread::{install_hook, record_key_install, tick_ms};
 
@@ -99,7 +99,7 @@ pub(super) fn watch_foreground(s: &mut State, polling: bool) {
         && (was_game || (!game && (previous.is_none() || previous == Some(s.target_pid))))
     {
         reconcile_input(s, physical_modifier_sides());
-        if !game && !menu_needs_mouse(s) {
+        if !game && !s.controls.any_menu_requested() {
             remove_mouse_hook(s);
         }
     }
@@ -130,7 +130,7 @@ pub(super) fn set_foreground_with(
         let token = s.controls.mode.load(Ordering::Acquire);
         if mode_from_token(token) != Mode::Default {
             end_mode(s, token);
-        } else if !menu_needs_mouse(s) {
+        } else if !s.controls.any_menu_requested() {
             remove_mouse_hook(s);
         }
     }

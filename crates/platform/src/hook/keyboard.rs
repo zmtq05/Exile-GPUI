@@ -124,7 +124,7 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
     }
 
     // Zero records a press routed through the normal input path.
-    let id = state.controls.calibration.load(Ordering::Acquire);
+    let id = state.controls.calibration_id();
     let active = id != 0 && state.game_foreground;
     let repeat = pressed.is_some();
     let owner = *pressed.get_or_insert(if active { id } else { 0 });
@@ -171,10 +171,8 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
         if (2..=10).contains(&event.index) && event.pressed {
-            let digits = state.controls.digits.load(Ordering::Acquire);
-            state
-                .dispatcher
-                .set_acquire_digits((digits & 15) as u8, digits >> 4);
+            let (count, generation) = state.controls.acquire_digits();
+            state.dispatcher.set_acquire_digits(count, generation);
         }
         let (menu_id, escape_menu_id) = if event.index == ESC_SCAN {
             (
@@ -186,7 +184,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         };
         let alt = matches!(event.index, 0x38 | 0x138);
         let gem_cut_id = if event.index == ESC_SCAN || alt {
-            state.controls.gem_cut.load(Ordering::Acquire)
+            state.controls.gem_cut_id()
         } else {
             0
         };
@@ -312,11 +310,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         return;
     }
     let token = state.observe_mode();
-    if mode_from_token(token) != Mode::Default
-        || state.controls.item_menu.id() != 0
-        || state.controls.escape_menu.id() != 0
-        || state.controls.gem_cut.load(Ordering::Acquire) != 0
-    {
+    if mode_from_token(token) != Mode::Default || state.controls.has_active_overlay_blocker() {
         state.dispatcher.cancel_escape();
     } else if state.dispatcher.expire_escape(now) {
         state.emit(HookEvent::EscapeLongPress);

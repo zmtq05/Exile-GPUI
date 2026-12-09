@@ -5,7 +5,7 @@ use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
 use super::dispatch::{EndedMode, HookEvent};
 use super::mouse::{
-    finish_mouse_install, install_mouse_hook, menu_needs_mouse, publish_mouse_state,
+    finish_mouse_install, install_mouse_hook, links_wheel_needs_mouse, publish_mouse_state,
     remove_mouse_hook, uninstall_mouse_hook,
 };
 use super::state::State;
@@ -63,11 +63,11 @@ pub(super) fn mouse_watchdog(
     is_down: impl FnMut(super::wheel::MouseButton) -> bool,
 ) {
     let mode = load_mode(&s.controls.mode);
-    let menu_active = [&s.controls.item_menu, &s.controls.escape_menu]
-        .iter()
-        .any(|menu| menu.id() != 0);
+    let menu_active = s.controls.any_menu_active();
     let held_buttons = s.tree_mouse.needs_hook(Mode::Default);
-    let wanted = held_buttons || (s.game_foreground && (mode != Mode::Default || menu_active));
+    let wanted = held_buttons
+        || links_wheel_needs_mouse(s)
+        || (s.game_foreground && (mode != Mode::Default || menu_active));
     if wanted
         && (s.mouse_hook.is_none()
             || now.wrapping_sub(s.last_mouse_callback_ms) >= MOUSE_SILENCE_LIMIT_MS)
@@ -96,8 +96,8 @@ pub(super) fn sync_mode_at(
 ) {
     let token = s.observe_mode();
     let mode = mode_from_token(token);
-    let menu_requests = [&s.controls.item_menu, &s.controls.escape_menu].map(|menu| {
-        let id = menu.requested.load(Ordering::Acquire);
+    let menu_requests = s.controls.menus().map(|menu| {
+        let id = menu.requested_id();
         let prepared = if id == 0 { None } else { menu.prepared(id) };
         (id, prepared, id != 0 && menu.id() == id)
     });
@@ -113,7 +113,7 @@ pub(super) fn sync_mode_at(
     } else {
         s.wheel = None;
     }
-    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse {
+    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse && !links_wheel_needs_mouse(s) {
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
         finish_mouse_install(s, token, install());
@@ -122,13 +122,9 @@ pub(super) fn sync_mode_at(
         publish_mouse_state(s);
     }
     let installed = s.mouse_hook.is_some();
-    for (menu, (id, prepared, active)) in [&s.controls.item_menu, &s.controls.escape_menu]
-        .into_iter()
-        .zip(menu_requests)
-    {
+    for (menu, (id, prepared, active)) in s.controls.menus().into_iter().zip(menu_requests) {
         if id != 0 && (prepared.is_none() || (active && prepared != Some(installed))) {
-            let result = if installed { &menu.ready } else { &menu.failed };
-            result.store(id, Ordering::Release);
+            menu.report_prepared(id, installed);
         }
     }
 }
@@ -154,7 +150,7 @@ pub(super) fn end_mode(s: &mut State, token: u64) {
         return;
     }
     s.wheel = None;
-    if menu_needs_mouse(s) {
+    if s.controls.any_menu_requested() {
         publish_mouse_state(s);
     } else {
         remove_mouse_hook(s);
@@ -194,6 +190,8 @@ mod tests {
                 escape_menu: Default::default(),
                 gem_cut: Default::default(),
                 calibration: Default::default(),
+                links_wheel_active: Default::default(),
+                links_wheel: Default::default(),
             });
             let menu = if item {
                 &controls.item_menu
@@ -201,7 +199,7 @@ mod tests {
                 &controls.escape_menu
             };
             menu.prepare(id);
-            menu.ready.store(id, Ordering::Release);
+            menu.report_prepared(id, true);
             menu.activate(
                 id,
                 PhysicalRect {
@@ -246,6 +244,7 @@ mod tests {
                 wheel_token: 0,
                 wheel_throttle_ms: 300,
                 popup: None,
+                links_wheel_cache: None,
             };
 
             mouse_watchdog(

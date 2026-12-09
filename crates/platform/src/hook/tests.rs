@@ -66,6 +66,8 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
                 calibration: Default::default(),
+                links_wheel_active: Default::default(),
+                links_wheel: Default::default(),
             }),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
@@ -76,6 +78,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             wheel: Some(WheelGate::new(300, now)),
             wheel_throttle_ms: 300,
             popup: None,
+            links_wheel_cache: None,
         },
         rx,
     )
@@ -1882,6 +1885,43 @@ fn mouse_wheel_blocks_and_throttles_but_marked_input_passes() {
 }
 
 #[test]
+fn modified_wheel_passes_in_wheel_mode_and_plain_wheel_is_consumed_after_release() {
+    // Ctrl, Shift, Alt를 누른 휠은 게임의 창고 탭 전환 등으로 넘긴다.
+    for modifier in [0x1d, 0x2a, 0x38] {
+        let (mut state, rx) = wheel_state();
+        mock_foreground(&mut state, true);
+        let epoch = wheel_epoch(store_mode(&state.controls.mode, Mode::Wheel));
+        STATE.with(|slot| *slot.borrow_mut() = Some(state));
+        let wheel = |delta: i16| {
+            let mouse = MSLLHOOKSTRUCT {
+                mouseData: u32::from(delta as u16) << 16,
+                ..Default::default()
+            };
+            handle_mouse(
+                WPARAM(WM_MOUSEWHEEL as usize),
+                LPARAM(&mouse as *const _ as isize),
+            )
+        };
+
+        assert!(!key_input(modifier, true, 100));
+        assert!(!wheel(120));
+        assert!(!wheel(-120));
+        with_state(|s| assert_eq!(load_mode(&s.controls.mode), Mode::Wheel));
+        assert!(rx.try_recv().is_err());
+
+        assert!(!key_input(modifier, false, 101));
+        assert!(wheel(120));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::Wheel { up: true, epoch }))
+        );
+        assert!(rx.try_recv().is_err());
+        let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+        assert_eq!(load_mode(&state.controls.mode), Mode::Wheel);
+    }
+}
+
+#[test]
 fn mouse_buttons_pass_and_end_wheel_once() {
     for message in [
         WM_LBUTTONDOWN,
@@ -2124,4 +2164,185 @@ fn calibration_tracks_main_and_keypad_enter_until_each_release() {
     assert!(key_input(0x11c, false, 102));
     assert!(key_input(0x1c, false, 103));
     assert!(rx.try_recv().is_err());
+}
+
+const LINKS_RECT: PhysicalRect = PhysicalRect {
+    x: 100,
+    y: 100,
+    width: 200,
+    height: 300,
+};
+
+fn links_wheel_state(scrollable: bool) -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    assert!(
+        state
+            .controls
+            .set_links_wheel(Some((LINKS_RECT, scrollable)))
+    );
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    (controls, rx)
+}
+
+fn wheel_at(delta: i16, x: i32, y: i32) -> bool {
+    let mouse = MSLLHOOKSTRUCT {
+        pt: windows::Win32::Foundation::POINT { x, y },
+        mouseData: u32::from(delta as u16) << 16,
+        ..Default::default()
+    };
+    handle_mouse(
+        WPARAM(WM_MOUSEWHEEL as usize),
+        LPARAM(&mouse as *const _ as isize),
+    )
+}
+
+fn links_wheel_event(up: bool) -> Result<HookEvent, async_channel::TryRecvError> {
+    Ok(HookEvent::Mouse(MouseEvent::LinksWheel { up }))
+}
+
+#[test]
+fn plain_wheel_outside_gem_links_steps_sets_and_modified_wheel_passes() {
+    let (controls, rx) = links_wheel_state(false);
+    assert!(wheel_at(120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(true));
+    assert!(wheel_at(-120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(false));
+
+    // Ctrl, Shift, Alt
+    for (time, scan) in (200..).zip([0x1D, 0x2A, 0x38]) {
+        key_input(scan, true, time);
+        while rx.try_recv().is_ok() {}
+        assert!(!wheel_at(120, 0, 0));
+        assert!(!wheel_at(-120, 150, 150));
+        assert!(rx.try_recv().is_err());
+        key_input(scan, false, time + 10);
+        while rx.try_recv().is_ok() {}
+    }
+
+    // 클릭은 창고·소켓 조작이므로 감시를 끝내지 않는다.
+    assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+    assert!(wheel_at(-120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(false));
+    assert_eq!(load_mode(&controls.mode), Mode::Default);
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn plain_wheel_inside_unscrollable_gem_links_is_consumed_once() {
+    let (_, rx) = links_wheel_state(false);
+    assert!(wheel_at(120, 150, 150));
+    assert_eq!(rx.try_recv(), links_wheel_event(true));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn scrollable_gem_links_keeps_wheel_inside_the_window() {
+    let (_, rx) = links_wheel_state(true);
+    assert!(!wheel_at(-120, 150, 150));
+    assert!(rx.try_recv().is_err());
+    assert!(wheel_at(-120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(false));
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn clearing_gem_links_wheel_removes_mouse_hook_and_passes_wheel() {
+    let (controls, rx) = links_wheel_state(false);
+    with_state(|s| {
+        sync_mode_at(s, tick_ms(), || panic!("hook is already installed"));
+        assert!(s.mouse_hook.is_some());
+    });
+    assert!(controls.set_links_wheel(None));
+    assert!(!controls.set_links_wheel(None));
+    with_state(|s| {
+        sync_mode_at(s, tick_ms(), || panic!("links wheel is off"));
+        assert!(s.mouse_hook.is_none());
+    });
+    assert!(!wheel_at(120, 0, 0));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
+    let (mut state, _) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    state.unhook_mouse = |_| {};
+    state.last_mouse_callback_ms = 0;
+    let first = HHOOK(std::ptr::without_provenance_mut(2));
+    mouse_watchdog(&mut state, 1, || panic!("links wheel is off"), |_| false);
+    assert!(state.mouse_hook.is_none());
+
+    assert!(state.controls.set_links_wheel(Some((LINKS_RECT, false))));
+    mouse_watchdog(&mut state, 2, || Ok(first), |_| false);
+    assert_eq!(state.mouse_hook, Some(first));
+    assert_eq!(state.last_mouse_callback_ms, 2);
+
+    mouse_watchdog(&mut state, 3, || panic!("hook is live"), |_| false);
+    assert_eq!(state.mouse_hook, Some(first));
+
+    let second = HHOOK(std::ptr::without_provenance_mut(3));
+    mouse_watchdog(&mut state, 10_000, || Ok(second), |_| false);
+    assert_eq!(state.mouse_hook, Some(second));
+
+    set_foreground_with(&mut state, false, || [0; 4]);
+    assert!(state.mouse_hook.is_none());
+
+    mock_foreground(&mut state, true);
+    assert!(state.controls.set_links_wheel(None));
+    mouse_watchdog(
+        &mut state,
+        10_001,
+        || panic!("links wheel is off"),
+        |_| false,
+    );
+    assert!(state.mouse_hook.is_none());
+}
+
+#[test]
+fn links_wheel_lock_contention_passes_instead_of_using_a_stale_cache() {
+    let (state, _) = wheel_state();
+    let controls = state.controls;
+    assert!(controls.set_links_wheel(Some((LINKS_RECT, false))));
+    let mut stale = Some((LINKS_RECT, false));
+    let inside = PhysicalPoint { x: 150, y: 150 };
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    assert!(!controls.links_wheel_passes(&mut stale, outside));
+    {
+        let _writing = controls.links_wheel.write().unwrap();
+        // 낡은 캐시는 소비하라고 하지만, 감시를 바꾸는 중이면 게임에 넘긴다.
+        assert!(controls.links_wheel_passes(&mut stale, outside));
+        assert!(controls.links_wheel_passes(&mut stale, inside));
+    }
+    assert!(!controls.links_wheel_passes(&mut stale, inside));
+}
+
+#[test]
+fn links_wheel_first_install_failure_is_retried_by_the_mouse_watchdog() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    state.unhook_mouse = |_| {};
+    assert!(state.controls.set_links_wheel(Some((LINKS_RECT, false))));
+    sync_mode_at(&mut state, 1, || Err(mouse_install_error()));
+    assert!(state.mouse_hook.is_none());
+
+    let hook = HHOOK(std::ptr::without_provenance_mut(4));
+    mouse_watchdog(&mut state, 2, || Ok(hook), |_| false);
+    assert_eq!(state.mouse_hook, Some(hook));
+
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    assert!(wheel_at(-120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(false));
+    STATE.with(|slot| *slot.borrow_mut() = None);
 }

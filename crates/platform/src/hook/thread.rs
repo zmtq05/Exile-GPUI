@@ -153,6 +153,8 @@ impl HookThread {
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
             calibration: Default::default(),
+            links_wheel_active: Default::default(),
+            links_wheel: Default::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -210,8 +212,13 @@ impl HookHandle {
     }
 
     pub fn set_acquire_rect(&self, popup: Option<(PhysicalRect, bool)>) {
-        if *self.controls.popup.read().expect("popup rect") != popup {
-            *self.controls.popup.write().expect("popup rect") = popup;
+        self.controls.set_popup(popup);
+    }
+
+    /// 다중 세트 젬 링크의 창 영역과 본문 스크롤 여부. 켜고 끌 때 마우스 훅을 맞춘다.
+    pub fn set_links_wheel(&self, watch: Option<(PhysicalRect, bool)>) {
+        if self.controls.set_links_wheel(watch) {
+            self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
 
@@ -263,15 +270,11 @@ impl HookHandle {
 
     /// 젬 세공 패널이 열려 있는 동안 키보드 훅에 패널 ID를 알린다.
     pub fn watch_gem_cut(&self, id: Option<u64>) {
-        self.controls
-            .gem_cut
-            .store(id.unwrap_or(0), Ordering::Release);
+        self.controls.watch_gem_cut(id);
     }
 
     pub fn watch_calibration(&self, id: Option<u64>) {
-        self.controls
-            .calibration
-            .store(id.unwrap_or(0), Ordering::Release);
+        self.controls.watch_calibration(id);
     }
 
     /// 요청을 게시하고 이 전환에서 기록한 모드 토큰을 반환한다.
@@ -423,6 +426,7 @@ fn initialize(
         wheel_token: 0,
         wheel_throttle_ms,
         popup: None,
+        links_wheel_cache: None,
     };
     STATE.with(|slot| {
         let mut slot = slot.borrow_mut();

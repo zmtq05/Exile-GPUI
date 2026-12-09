@@ -35,6 +35,10 @@ pub enum MouseEvent {
         kind: TreeWheel,
         up: bool,
     },
+    /// 다중 세트 젬 링크가 보이는 동안 수정키 없는 휠로 세트를 넘긴다.
+    LinksWheel {
+        up: bool,
+    },
     Button {
         button: MouseButton,
         down: bool,

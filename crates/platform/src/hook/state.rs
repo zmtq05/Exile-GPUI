@@ -46,6 +46,7 @@ pub(super) struct State {
     pub(super) wheel_token: u64,
     pub(super) wheel_throttle_ms: u32,
     pub(super) popup: Option<(PhysicalRect, bool)>,
+    pub(super) links_wheel_cache: Option<(PhysicalRect, bool)>,
 }
 
 impl State {

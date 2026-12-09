@@ -1,5 +1,5 @@
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::OmniProfile;
@@ -15,6 +15,10 @@ pub(super) struct Controls {
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
     pub(super) calibration: AtomicU64,
+    /// 다중 세트 젬 링크가 보이는 동안 켠다. 모드 동기화가 잠금 없이 읽는다.
+    pub(super) links_wheel_active: AtomicBool,
+    /// `Some((창 영역, 본문 스크롤 가능))`.
+    pub(super) links_wheel: RwLock<Option<(PhysicalRect, bool)>>,
 }
 
 impl Controls {
@@ -24,6 +28,102 @@ impl Controls {
             (generation << 4) | u64::from(count.min(9)),
             Ordering::Release,
         );
+    }
+
+    /// `publish_digits`가 묶은 (개수, 세대)를 푼다.
+    pub(super) fn acquire_digits(&self) -> (u8, u64) {
+        let digits = self.digits.load(Ordering::Acquire);
+        ((digits & 15) as u8, digits >> 4)
+    }
+
+    pub(super) fn set_popup(&self, popup: Option<(PhysicalRect, bool)>) {
+        if *self.popup.read().expect("popup rect") != popup {
+            *self.popup.write().expect("popup rect") = popup;
+        }
+    }
+
+    /// 휠은 넘치는 팝업 위에서만, 왼쪽 클릭은 팝업 위면 항상 게임에 넘긴다.
+    /// 잠금을 얻지 못하면 훅 스레드가 마지막으로 본 `cache`로 판정한다.
+    pub(super) fn popup_passes(
+        &self,
+        cache: &mut Option<(PhysicalRect, bool)>,
+        point: PhysicalPoint,
+        click: bool,
+    ) -> bool {
+        if let Ok(popup) = self.popup.try_read() {
+            *cache = *popup;
+        }
+        cache.is_some_and(|(rect, overflow)| (overflow || click) && rect.contains(point))
+    }
+
+    /// 젬 링크 휠 감시를 갱신하고 켜짐/꺼짐이 바뀌었는지 돌려준다.
+    pub(super) fn set_links_wheel(&self, watch: Option<(PhysicalRect, bool)>) -> bool {
+        if *self.links_wheel.read().expect("links wheel") != watch {
+            *self.links_wheel.write().expect("links wheel") = watch;
+        }
+        self.links_wheel_active
+            .swap(watch.is_some(), Ordering::AcqRel)
+            != watch.is_some()
+    }
+
+    pub(super) fn links_wheel_active(&self) -> bool {
+        self.links_wheel_active.load(Ordering::Acquire)
+    }
+
+    /// 본문이 스크롤되는 젬 링크 창 위의 휠은 창이 직접 받도록 넘긴다.
+    /// 감시를 바꾸는 중이라 잠금을 얻지 못하면 낡은 `cache`로 소비하지 않고 넘긴다.
+    pub(super) fn links_wheel_passes(
+        &self,
+        cache: &mut Option<(PhysicalRect, bool)>,
+        point: PhysicalPoint,
+    ) -> bool {
+        let Ok(watch) = self.links_wheel.try_read() else {
+            return true;
+        };
+        *cache = *watch;
+        cache.is_some_and(|(rect, scrollable)| scrollable && rect.contains(point))
+    }
+
+    pub(super) fn menus(&self) -> [&MenuWatch; 2] {
+        [&self.item_menu, &self.escape_menu]
+    }
+
+    /// 마우스 훅 설치를 요청한 메뉴가 있다.
+    pub(super) fn any_menu_requested(&self) -> bool {
+        self.menus().into_iter().any(MenuWatch::is_requested)
+    }
+
+    /// 화면에 보이며 바깥 클릭을 관찰 중인 메뉴가 있다.
+    pub(super) fn any_menu_active(&self) -> bool {
+        self.menus().into_iter().any(|menu| menu.id() != 0)
+    }
+
+    /// 마우스 훅을 해제하면 설치 완료 표시를 지운다.
+    pub(super) fn clear_menu_ready(&self) {
+        for menu in self.menus() {
+            menu.ready.store(0, Ordering::Release);
+        }
+    }
+
+    pub(super) fn gem_cut_id(&self) -> u64 {
+        self.gem_cut.load(Ordering::Acquire)
+    }
+
+    pub(super) fn watch_gem_cut(&self, id: Option<u64>) {
+        self.gem_cut.store(id.unwrap_or(0), Ordering::Release);
+    }
+
+    pub(super) fn calibration_id(&self) -> u64 {
+        self.calibration.load(Ordering::Acquire)
+    }
+
+    pub(super) fn watch_calibration(&self, id: Option<u64>) {
+        self.calibration.store(id.unwrap_or(0), Ordering::Release);
+    }
+
+    /// 메뉴나 젬 세공 패널이 ESC를 먼저 가져가므로 길게 누르기를 열지 않는다.
+    pub(super) fn has_active_overlay_blocker(&self) -> bool {
+        self.any_menu_active() || self.gem_cut_id() != 0
     }
 
     pub(super) fn omni_profile(&self) -> OmniProfile {
@@ -49,6 +149,20 @@ pub(super) struct MenuWatch {
 impl MenuWatch {
     pub(super) fn id(&self) -> u64 {
         self.id.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn requested_id(&self) -> u64 {
+        self.requested.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_requested(&self) -> bool {
+        self.requested_id() != 0
+    }
+
+    /// 훅 스레드가 마우스 훅 설치 결과를 알린다.
+    pub(super) fn report_prepared(&self, id: u64, installed: bool) {
+        let result = if installed { &self.ready } else { &self.failed };
+        result.store(id, Ordering::Release);
     }
 
     pub(super) fn prepare(&self, id: u64) {

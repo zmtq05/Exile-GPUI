@@ -17,7 +17,7 @@ use super::foreground::refresh_foreground;
 use super::mode::{end_mode, load_mode, mode_from_token, refresh_wheel, wheel_epoch};
 use super::state::{State, with_state};
 use super::thread::tick_ms;
-use super::wheel::{MouseButton, TreeMouse};
+use super::wheel::{MouseButton, MouseEvent, TreeMouse};
 use crate::INPUT_MARK;
 
 pub(super) fn publish_mouse_state(s: &State) {
@@ -30,14 +30,13 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
     let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
-pub(super) fn menu_needs_mouse(s: &State) -> bool {
-    [&s.controls.item_menu, &s.controls.escape_menu]
-        .into_iter()
-        .any(|menu| menu.requested.load(Ordering::Acquire) != 0)
+/// 게임이 전경이고 다중 세트 젬 링크가 보이면 기본 모드에서도 휠을 본다.
+pub(super) fn links_wheel_needs_mouse(s: &State) -> bool {
+    s.game_foreground && s.controls.links_wheel_active()
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
-    if !s.tree_mouse.needs_hook(Mode::Default) {
+    if !s.tree_mouse.needs_hook(Mode::Default) && !links_wheel_needs_mouse(s) {
         uninstall_mouse_hook(s);
     }
     publish_mouse_state(s);
@@ -45,8 +44,7 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
 
 pub(super) fn uninstall_mouse_hook(s: &mut State) {
     if let Some(hook) = s.mouse_hook.take() {
-        s.controls.item_menu.ready.store(0, Ordering::Release);
-        s.controls.escape_menu.ready.store(0, Ordering::Release);
+        s.controls.clear_menu_ready();
         (s.unhook_mouse)(hook);
     }
 }
@@ -105,6 +103,10 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             return;
         }
         let message = wparam.0 as u32;
+        let point = PhysicalPoint {
+            x: mouse.pt.x,
+            y: mouse.pt.y,
+        };
         if message != WM_MOUSEMOVE
             && !refresh_foreground(s)
             && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP)
@@ -113,10 +115,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         }
         if message == WM_LBUTTONDOWN
             && s.game_foreground
-            && let Some(id) = s.controls.item_menu.outside(PhysicalPoint {
-                x: mouse.pt.x,
-                y: mouse.pt.y,
-            })
+            && let Some(id) = s.controls.item_menu.outside(point)
         {
             s.emit(HookEvent::DismissItemMenu { id });
         }
@@ -124,10 +123,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             message,
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
         ) && s.game_foreground
-            && let Some(id) = s.controls.escape_menu.outside(PhysicalPoint {
-                x: mouse.pt.x,
-                y: mouse.pt.y,
-            })
+            && let Some(id) = s.controls.escape_menu.outside(point)
         {
             s.emit(HookEvent::DismissEscapeMenu { id });
         }
@@ -144,10 +140,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 button,
                 down,
                 mode == Mode::Tree && s.game_foreground,
-                PhysicalPoint {
-                    x: mouse.pt.x,
-                    y: mouse.pt.y,
-                },
+                point,
                 || {
                     s.event_retry
                         .accepts_input(&s.tx, &s.stats, s.game_foreground)
@@ -161,7 +154,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             }
             if !down
                 && !s.tree_mouse.needs_hook(load_mode(&s.controls.mode))
-                && !menu_needs_mouse(s)
+                && !s.controls.any_menu_requested()
             {
                 remove_mouse_hook(s);
             }
@@ -185,6 +178,28 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 }
             }
         }
+        if message == WM_MOUSEWHEEL
+            && mode == Mode::Default
+            && s.game_foreground
+            && s.controls.links_wheel_active()
+        {
+            let delta = (mouse.mouseData >> 16) as u16 as i16;
+            // Ctrl+휠(창고 탭 전환)처럼 수정키가 눌린 휠은 게임 조작이므로 넘긴다.
+            if delta == 0
+                || s.dispatcher.modifier_bits() != 0
+                || s.controls
+                    .links_wheel_passes(&mut s.links_wheel_cache, point)
+            {
+                return;
+            }
+            consumed = s
+                .event_retry
+                .accepts_input(&s.tx, &s.stats, s.game_foreground);
+            if consumed {
+                s.emit(HookEvent::Mouse(MouseEvent::LinksWheel { up: delta > 0 }));
+            }
+            return;
+        }
         if mode != Mode::Wheel {
             return;
         }
@@ -192,20 +207,15 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             return;
         }
         refresh_wheel(s, token, now);
-        if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN) {
-            if let Ok(popup) = s.controls.popup.try_read() {
-                s.popup = *popup;
-            }
-            if let Some((rect, overflow)) = s.popup
-                && (overflow || message == WM_LBUTTONDOWN)
-                && (0..i64::from(rect.width)).contains(&(i64::from(mouse.pt.x) - i64::from(rect.x)))
-                && (0..i64::from(rect.height))
-                    .contains(&(i64::from(mouse.pt.y) - i64::from(rect.y)))
-            {
-                return;
-            }
+        if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN)
+            && s.controls
+                .popup_passes(&mut s.popup, point, message == WM_LBUTTONDOWN)
+        {
+            return;
         }
         match message {
+            // Ctrl+휠(창고 탭 전환)처럼 수정키가 눌린 휠은 게임 조작이므로 넘긴다.
+            WM_MOUSEWHEEL if s.dispatcher.modifier_bits() != 0 => {}
             WM_MOUSEWHEEL => {
                 let up = (mouse.mouseData >> 16) as u16 as i16 > 0;
                 let ready = s
