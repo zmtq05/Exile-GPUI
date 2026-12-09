@@ -1,4 +1,7 @@
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::PathBuf,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 
 use exile_core::{
     geometry::{PhysicalRect, clamp_into},
@@ -25,6 +28,8 @@ pub struct QolModel {
 impl QolModel {
     pub(crate) fn load(path: PathBuf) -> Self {
         let loaded = NotepadStore::load(&path);
+        let mut clock = AlarmClock::default();
+        clock.restore(&loaded.value.alarms, Instant::now(), unix_now());
         Self {
             notes: loaded.value,
             path: Some(path),
@@ -34,7 +39,16 @@ impl QolModel {
                 .into_iter()
                 .next()
                 .map(|notice| notice.message),
-            ..Self::default()
+            clock,
+        }
+    }
+
+    /// Stores the running alarms so a restart picks them up again.
+    pub(crate) fn persist_alarms(&mut self, now: Instant) {
+        let mut notes = self.notes.clone();
+        notes.alarms = self.clock.saved(now, unix_now());
+        if let Err(error) = self.save(notes) {
+            log::warn!("알람 저장 실패: {error}");
         }
     }
 
@@ -51,6 +65,12 @@ impl QolModel {
         self.notes = notes;
         Ok(true)
     }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 pub struct PinnedNotepadView {
@@ -130,7 +150,9 @@ impl Render for AlarmView {
                         button.on_click(cx.listener(move |this, click, _, cx| {
                             if super::map_info::is_left_click(click) {
                                 this.model.update(cx, |data, cx| {
-                                    if data.clock.start(Instant::now(), mins, None).is_some() {
+                                    let now = Instant::now();
+                                    if data.clock.start(now, mins, None).is_some() {
+                                        data.persist_alarms(now);
                                         cx.notify();
                                     }
                                 });
@@ -156,6 +178,7 @@ impl Render for AlarmView {
                             if super::map_info::is_left_click(click) {
                                 this.model.update(cx, |data, cx| {
                                     if data.clock.cancel(id) {
+                                        data.persist_alarms(Instant::now());
                                         cx.notify();
                                     }
                                 });
@@ -262,5 +285,35 @@ impl AlarmWindow {
     pub(crate) fn close(self, cx: &mut AsyncApp) {
         window::hide(self.window.hwnd());
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod persistence_tests {
+    use std::time::Instant;
+
+    use super::QolModel;
+
+    #[test]
+    fn running_alarms_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let mut model = QolModel::load(path.clone());
+        let now = Instant::now();
+        model.clock.start(now, 5, None).unwrap();
+        model.persist_alarms(now);
+
+        let reloaded = QolModel::load(path.clone());
+        let [alarm] = reloaded.clock.active() else {
+            panic!("restored {} alarms", reloaded.clock.active().len());
+        };
+        assert_eq!(alarm.label, "5분 알람");
+        assert!((298..=300).contains(&alarm.remaining_secs(Instant::now())));
+
+        let mut model = reloaded;
+        let id = model.clock.active()[0].id;
+        model.clock.cancel(id);
+        model.persist_alarms(Instant::now());
+        assert!(QolModel::load(path).clock.active().is_empty());
     }
 }

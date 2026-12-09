@@ -108,10 +108,13 @@ impl Coordinator {
     }
 
     pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
-        let expired = self
-            .settings_wiring
-            .qol
-            .update(cx, |model, _| model.clock.expired(now));
+        let expired = self.settings_wiring.qol.update(cx, |model, _| {
+            let expired = model.clock.expired(now);
+            if !expired.is_empty() {
+                model.persist_alarms(now);
+            }
+            expired
+        });
         let foreground = self.alarm_foreground(cx);
         for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, expired, foreground) {
             self.windows.notices.push(notice);

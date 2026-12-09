@@ -30,6 +30,16 @@ pub struct NotepadStore {
     pub tabs: Vec<NoteTab>,
     pub active_tab: usize,
     pub alarm_presets_mins: Vec<u16>,
+    /// Running alarms, kept so they survive a restart.
+    pub alarms: Vec<SavedAlarm>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAlarm {
+    pub label: String,
+    pub total_secs: u64,
+    /// Wall-clock end time in Unix seconds.
+    pub ends_at: u64,
 }
 
 impl Versioned for NotepadStore {}
@@ -40,6 +50,7 @@ impl Default for NotepadStore {
             tabs: Vec::new(),
             active_tab: 0,
             alarm_presets_mins: DEFAULT_PRESETS.into(),
+            alarms: Vec::new(),
         };
         store.add_tab();
         store
@@ -83,6 +94,10 @@ impl NotepadStore {
         self.alarm_presets_mins.retain(|&mins| valid_preset(mins));
         self.alarm_presets_mins.sort_unstable();
         self.alarm_presets_mins.dedup();
+        self.alarms.truncate(MAX_ACTIVE_ALARMS);
+        for alarm in &mut self.alarms {
+            alarm.label = single_line(&alarm.label);
+        }
     }
 
     pub fn add_tab(&mut self) {
@@ -233,6 +248,40 @@ impl AlarmClock {
         &self.active
     }
 
+    /// Restores saved alarms; one that ended while the app was closed is due at `now`.
+    pub fn restore(&mut self, saved: &[SavedAlarm], now: Instant, now_unix: u64) {
+        for alarm in saved {
+            if self.active.len() >= MAX_ACTIVE_ALARMS {
+                break;
+            }
+            let remaining = Duration::from_secs(alarm.ends_at.saturating_sub(now_unix));
+            let (Some(deadline), Some(id)) =
+                (now.checked_add(remaining), self.next_id.checked_add(1))
+            else {
+                break;
+            };
+            self.next_id = id;
+            self.active.push(ActiveAlarm {
+                id,
+                label: alarm.label.clone(),
+                total_secs: alarm.total_secs,
+                deadline,
+                notified: false,
+            });
+        }
+    }
+
+    pub fn saved(&self, now: Instant, now_unix: u64) -> Vec<SavedAlarm> {
+        self.active
+            .iter()
+            .map(|alarm| SavedAlarm {
+                label: alarm.label.clone(),
+                total_secs: alarm.total_secs,
+                ends_at: now_unix.saturating_add(alarm.remaining_secs(now)),
+            })
+            .collect()
+    }
+
     pub fn expired(&mut self, now: Instant) -> Vec<ExpiredAlarm> {
         let mut expired = Vec::new();
         self.active.retain_mut(|alarm| {
@@ -253,6 +302,44 @@ impl AlarmClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_alarms_restore_remaining_time_and_fire_if_ended_while_closed() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, 5, None).unwrap();
+        clock.start(now, 1, Some("플라스크".into())).unwrap();
+        let saved = clock.saved(now + Duration::from_secs(30), 1_000);
+        assert_eq!(
+            saved,
+            [
+                SavedAlarm {
+                    label: "5분 알람".into(),
+                    total_secs: 300,
+                    ends_at: 1_270
+                },
+                SavedAlarm {
+                    label: "플라스크".into(),
+                    total_secs: 60,
+                    ends_at: 1_030
+                },
+            ]
+        );
+
+        let later = Instant::now();
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, later, 1_100);
+        assert_eq!(restored.active()[0].remaining_secs(later), 170);
+        assert_eq!(
+            restored.expired(later),
+            [ExpiredAlarm {
+                id: 2,
+                label: "플라스크".into(),
+                total_secs: 60
+            }]
+        );
+        assert_eq!(restored.active().len(), 1);
+    }
 
     #[test]
     fn edits_enforce_note_limits_and_support_empty_store() {
@@ -302,6 +389,16 @@ mod tests {
             ],
             active_tab: 100,
             alarm_presets_mins: vec![720, 0, 25, 721, 25, 1],
+            alarms: vec![
+                SavedAlarm {
+                    label: "알
+람"
+                    .into(),
+                    total_secs: 60,
+                    ends_at: 1,
+                };
+                MAX_ACTIVE_ALARMS + 1
+            ],
         };
         store::save_atomic(&path, &untrusted).unwrap();
         let mut notes = NotepadStore::load(&path).value;
@@ -311,6 +408,8 @@ mod tests {
         assert_eq!(notes.tabs[0].lines.len(), MAX_NOTE_LINES);
         assert_eq!(notes.tabs[0].lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
         assert_eq!(notes.alarm_presets_mins, [1, 25, 720]);
+        assert_eq!(notes.alarms.len(), MAX_ACTIVE_ALARMS);
+        assert_eq!(notes.alarms[0].label, "알람");
         assert!(!notes.add_preset(25));
         assert!(!notes.add_preset(721));
         assert!(notes.add_preset(5));
