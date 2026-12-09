@@ -275,6 +275,8 @@ fn level_up_sets_character_once() {
     std::fs::write(&path, bytes).unwrap();
     let saved = load_or_default::<SlotState>(&path);
     assert_eq!(saved.value.character_name, "가짜");
+    assert_eq!(saved.value.last_level, Some(2));
+    // Every level-up of the same character persists the level for the XP panel.
     s.apply_log(
         &LogEvent::LevelUp {
             character: "가짜".into(),
@@ -282,7 +284,10 @@ fn level_up_sets_character_once() {
         },
         0,
     );
-    assert!(s.take_slot_saves().is_empty());
+    std::fs::write(&path, s.take_slot_saves().remove(0).bytes).unwrap();
+    let saved = load_or_default::<SlotState>(&path);
+    assert_eq!(saved.value.character_name, "가짜");
+    assert_eq!(saved.value.last_level, Some(3));
     s.apply_log(
         &LogEvent::LevelUp {
             character: "다른가짜".into(),
