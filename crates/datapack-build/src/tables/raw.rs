@@ -76,12 +76,19 @@ rows! {
         MinLevelReq: u32,
         IsSpiritGem: Option<bool>,
     } id = no;
-    Poe2WorldAreas { Id: String, Name: String, Act: i32, IsTown: bool } id = yes;
+    Poe2WorldAreas {
+        Id: String,
+        Name: String,
+        Act: i32,
+        IsTown: bool,
+        AreaLevel: Option<u32>,
+    } id = yes;
     WorldAreas {
         Id: String,
         Name: String,
         Act: i32,
         IsTown: bool,
+        AreaLevel: u32,
         Bosses_MonsterVarietiesKeys: Vec<usize>,
     } id = yes;
     Words { Wordlist: u32, Text: String, Text2: String } id = no;

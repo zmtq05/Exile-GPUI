@@ -68,6 +68,8 @@ pub(super) struct CachedDisplay {
     position: StepPos,
     step: DisplayedStep,
     hint: Option<PathBuf>,
+    /// 표시 페이지 본문이 마지막으로 가리키는 지역(Exile-UI `target_area`).
+    target_area: Option<AreaId>,
 }
 
 impl Session {
@@ -240,11 +242,17 @@ impl Session {
         if !self.guide_xp_penalty_enabled {
             return None;
         }
+        let next_area_level = self
+            .cached_display()
+            .target_area
+            .as_ref()
+            .and_then(|area| self.pack.names.areas.get(area)?.level);
         calculate_xp(
             self.game(),
             self.active_state().last_level?,
             self.current_area_level?,
             self.current_area_safe,
+            next_area_level,
         )
     }
 
@@ -463,19 +471,20 @@ impl Session {
             return Ref::map(cached, |cached| cached.as_ref().unwrap());
         }
         drop(cached);
-        let (step, hint) = self.build_display();
+        let (step, hint, target_area) = self.build_display();
         *self.display_cache.borrow_mut() = Some(CachedDisplay {
             generation,
             position: position.clone(),
             step,
             hint,
+            target_area,
         });
         Ref::map(self.display_cache.borrow(), |cached| {
             cached.as_ref().unwrap()
         })
     }
 
-    fn build_display(&self) -> (DisplayedStep, Option<PathBuf>) {
+    fn build_display(&self) -> (DisplayedStep, Option<PathBuf>, Option<AreaId>) {
         let runtime = self.bank.current();
         let view = visible_steps(
             &self.guide,
@@ -589,6 +598,20 @@ impl Session {
                 });
             }
         }
+        let target_area = steps
+            .iter()
+            .rev()
+            .find_map(|visible| {
+                let step = visible.step;
+                templates[&step.text]
+                    .iter()
+                    .rev()
+                    .find_map(|piece| match piece {
+                        Piece::Slot { name, .. } => step.refs.get(name)?.strip_prefix("area:"),
+                        _ => None,
+                    })
+            })
+            .map(AreaId::from);
         let step = DisplayedStep {
             act,
             page_index,
@@ -604,7 +627,7 @@ impl Session {
                 .and_then(|visible| self.pack.names.areas.get(&visible.page.area))
                 .map(|entry| entry.ko.clone()),
         };
-        (step, hint)
+        (step, hint, target_area)
     }
 
     pub fn max_and_display(&self) -> (String, String) {

@@ -44,6 +44,8 @@ pub const WARNING: Rgba = color(0xC4A870);
 pub const WARNING_TEXT: Rgba = color(0xD6BC88);
 pub const WARNING_BG: Rgba = Rgba { a: 0.11, ..WARNING };
 pub const WARNING_BORDER: Rgba = Rgba { a: 0.30, ..WARNING };
+/// 다음 목표 지역이 더 높은 저레벨 경험치 경고(Exile-UI Fuchsia).
+pub const XP_NEXT_HIGHER_TEXT: Rgba = color(0xE47AE4);
 
 pub const DANGER: Rgba = color(0xCC6666);
 pub const DANGER_TEXT: Rgba = color(0xE29494);

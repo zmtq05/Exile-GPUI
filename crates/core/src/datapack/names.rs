@@ -36,6 +36,9 @@ pub struct AreaEntry {
     pub ko: String,
     pub act: u8,
     pub is_town: bool,
+    /// `WorldAreas.AreaLevel`. 0이거나 예전 팩이면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -515,6 +515,81 @@ static RULES: &[MapModRule] = &[
             "Area contains # Unique Bosses",
         ],
     ),
+    // 3.30 "Area contains..." 콘텐츠 모드(Exile-UI 091~099). 한국어는 기존 "지역에 …" 문장 틀에
+    // 게임 표의 고유 명칭을 붙여, 같은 명사가 든 다른 문장은 잡지 않는다. 명칭을 확인하지
+    // 못한 신기루·환기자는 영어 문구만 둔다.
+    rule(
+        "area_pandemonium_sentinel",
+        "대혼란 파수꾼",
+        Area,
+        Info,
+        &[
+            "지역에 대혼란 파수꾼",
+            "Area contains a buried Pandemonium Sentinel",
+        ],
+    ),
+    rule(
+        "area_apex_sentinel",
+        "거물 파수꾼",
+        Area,
+        Info,
+        &["지역에 거물 파수꾼", "Area contains a buried Apex Sentinel"],
+    ),
+    rule(
+        "area_stalker_sentinel",
+        "추적자 파수꾼",
+        Area,
+        Info,
+        &[
+            "지역에 추적자 파수꾼",
+            "Area contains a buried Stalker Sentinel",
+        ],
+    ),
+    rule(
+        "area_mirage",
+        "허상",
+        Area,
+        Info,
+        &["Area contains a Mirage"],
+    ),
+    rule(
+        "area_wildwood",
+        "취록의 야생림",
+        Area,
+        Info,
+        &[
+            "지역에 취록의 야생림",
+            "Area contains the Viridian Wildwood",
+        ],
+    ),
+    rule(
+        "area_beidat_evocator",
+        "베이다트 환기자",
+        Area,
+        Info,
+        &["Area contains an Evocator of Beidat"],
+    ),
+    rule(
+        "area_ktash_evocator",
+        "크타쉬 환기자",
+        Area,
+        Info,
+        &["Area contains an Evocator of K'Tash"],
+    ),
+    rule(
+        "area_ghorr_evocator",
+        "고르 환기자",
+        Area,
+        Info,
+        &["Area contains an Evocator of Ghorr"],
+    ),
+    rule(
+        "area_delirium_mirror",
+        "환영의 거울",
+        Area,
+        Info,
+        &["지역에 환영의 거울", "Area contains a Mirror of Delirium"],
+    ),
     rule(
         "ground_effects",
         "지대 효과",
@@ -799,6 +874,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                     "완료 보상",
                     "requirements",
                     "요구 사항",
+                    "delirium reward type",
                 ]
                 .iter()
                 .any(|header| label.eq_ignore_ascii_case(header)) => {}

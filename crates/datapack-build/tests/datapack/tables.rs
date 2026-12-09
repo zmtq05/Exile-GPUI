@@ -78,8 +78,14 @@ fn extra_area_includes_raw_area_and_checks_exceptions() {
     let names: Names = read(out.join("game/names.json"));
     let area = &names.areas[&AreaId::from("PersonalHideout")];
     assert_eq!(
-        (area.ko.as_str(), area.en.as_str(), area.act, area.is_town),
-        ("은신처", "Your Hideout", 1, false)
+        (
+            area.ko.as_str(),
+            area.en.as_str(),
+            area.act,
+            area.is_town,
+            area.level
+        ),
+        ("은신처", "Your Hideout", 1, false, None)
     );
     let mut invalid = ex.clone();
     invalid.extra_area.push(ex.extra_area[0].clone());
@@ -161,9 +167,9 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
             (
                 "WorldAreas",
                 json!([
-                    {"_index":0, "Id":"G1_town", "Name":town, "Act":1, "IsTown":true},
+                    {"_index":0, "Id":"G1_town", "Name":town, "Act":1, "IsTown":true, "AreaLevel":0},
                     {"_index":1, "Id":"G1_other_town", "Name":"Other Town", "Act":1, "IsTown":true},
-                    {"_index":2, "Id":"G2_field", "Name":"Field", "Act":2, "IsTown":false},
+                    {"_index":2, "Id":"G2_field", "Name":"Field", "Act":2, "IsTown":false, "AreaLevel":15},
                 ]),
             ),
             (
@@ -226,6 +232,11 @@ fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
     let names: Names = read(out.join("game/names.json"));
     let class = &names.characters[&witch];
     assert_eq!((class.en.as_str(), class.ko.as_str()), ("Witch", "위치"));
+    let level = |id: &str| names.areas[&AreaId::from(id)].level;
+    assert_eq!(
+        [level("G1_town"), level("G1_other_town"), level("G2_field")],
+        [None, None, Some(15)]
+    );
     let ascendancy = &names.ascendancies[&AscendancyId::from("Witch1")];
     assert_eq!(
         (
@@ -293,6 +304,11 @@ fn builds_mini_tables() {
     let names: Names = read(out.join("game/names.json"));
     assert_eq!(names.areas[&AreaId::from("1_1_town")].ko, "라이온아이 초소");
     assert!(names.areas[&AreaId::from("1_1_town")].is_town);
+    let level = |id: &str| names.areas[&AreaId::from(id)].level;
+    assert_eq!(
+        [level("1_1_1"), level("1_1_town"), level("1_2_town")],
+        [Some(1), Some(13), Some(23)]
+    );
     assert_eq!(
         names.client_strings["ItemDisplayStringClass"].ko,
         "아이템 종류"

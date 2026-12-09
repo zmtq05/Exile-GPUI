@@ -43,6 +43,7 @@ fn add_area(names: &mut Names, id: &str, ko: &str, is_town: bool) {
             ko: ko.to_owned(),
             act: 0,
             is_town,
+            level: None,
         },
     );
 }

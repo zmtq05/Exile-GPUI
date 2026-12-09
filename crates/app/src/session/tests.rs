@@ -157,6 +157,7 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
             ko: "사안 야영지".into(),
             act: 3,
             is_town: true,
+            level: None,
         },
     );
     let pack = Arc::new(pack);
@@ -372,6 +373,79 @@ fn xp_tracks_active_character_without_invalidating_the_guide_page() {
 }
 
 #[test]
+fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area() {
+    use exile_core::{
+        input::{Action, ActionKey, ActionPhase},
+        xp::XpStatus,
+    };
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.names
+        .areas
+        .get_mut(&AreaId::from("1_1_town"))
+        .unwrap()
+        .level = Some(13);
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let slots = BTreeMap::from([(
+        1,
+        Loaded {
+            value: SlotState::default(),
+            writable: true,
+            notices: Vec::new(),
+        },
+    )]);
+    let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    let area = |level| LogEvent::AreaGenerated {
+        area: "SyntheticCombatArea".into(),
+        level,
+        seed: None,
+    };
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level: 1,
+        },
+        0,
+    );
+    // The first page ends with "Follow the beach to {area}", which points at 1_1_town (level 13).
+    session.apply_log(&area(10), 0);
+    let displayed = session.displayed();
+    let generation = session.guide_page_generation();
+    assert_eq!(
+        session.xp_status(),
+        Some(XpStatus::UnderleveledNextHigher {
+            multiplier_pct: 2,
+            safezone_diff: 6,
+        })
+    );
+    assert_eq!(session.displayed(), displayed);
+    assert_eq!(session.guide_page_generation(), generation);
+
+    session.apply_log(&area(13), 0);
+    assert!(matches!(
+        session.xp_status(),
+        Some(XpStatus::Penalty { .. })
+    ));
+
+    // The next page targets 1_1_2, whose level the mini pack does not know.
+    session.apply_log(&area(10), 0);
+    session.apply_action(
+        Action {
+            key: ActionKey::GuideNext,
+            phase: ActionPhase::Short,
+        },
+        0,
+    );
+    assert_ne!(session.displayed().step_id, displayed.step_id);
+    assert!(matches!(
+        session.xp_status(),
+        Some(XpStatus::Penalty { .. })
+    ));
+}
+
+#[test]
 fn reimport_preserves_the_active_slots_level_and_tracked_gear() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
@@ -426,6 +500,7 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
             ko: "합성 마을".into(),
             act: 1,
             is_town: true,
+            level: None,
         },
     );
     let pack = Arc::new(pack);

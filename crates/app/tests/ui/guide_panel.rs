@@ -160,6 +160,77 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
 }
 
 #[test]
+fn xp_badge_turns_purple_while_the_next_area_is_higher() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let mut pack = DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap();
+    pack.names
+        .areas
+        .get_mut(&exile_core::ids::AreaId::from("1_1_town"))
+        .unwrap()
+        .level = Some(13);
+    let pack = Arc::new(pack);
+    let source = "[meta]
+format_version=3
+act=1
+datapack_min=\"3.29\"
+[[section]]
+id=\"test\"
+[[section.page]]
+area=\"1_1_1\"
+[[section.page.step]]
+id=\"s1\"
+text=\"{area}\"
+refs={area=\"area:1_1_town\"}
+";
+    let guide = Guide::new(vec![parse_file(Path::new("act-1.toml"), source).unwrap()]);
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let area = |level| LogEvent::AreaGenerated {
+        area: "SyntheticCombatArea".into(),
+        level,
+        seed: None,
+    };
+    model.update(cx, |model, cx| {
+        model.session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 1,
+            },
+            0,
+        );
+        model.session.apply_log(&area(10), 0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-xp-badge-next-higher").is_some());
+    assert!(cx.debug_bounds("guide-xp-badge").is_none());
+
+    model.update(cx, |model, cx| {
+        model.session.apply_log(&area(13), 0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-xp-badge").is_some());
+    assert!(cx.debug_bounds("guide-xp-badge-next-higher").is_none());
+}
+
+#[test]
 fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());

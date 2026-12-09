@@ -41,6 +41,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             ko: ctx.ko("WorldAreas", &e.Id, &k.Name, &e.Name),
             act: act("WorldAreas", &e.Id, e.Act, &mut ctx),
             is_town: e.IsTown,
+            level: e.AreaLevel.filter(|&level| level > 0),
         };
         ctx.insert(
             "WorldAreas",

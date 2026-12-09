@@ -305,6 +305,13 @@ Travel to a Map by using this in a personal Map Device.";
 
 #[test]
 fn every_rule_is_unique_and_matches_in_both_languages() {
+    // 로컬 게임 표에서 한국어 명칭을 확인하지 못한 3.30 모드는 영어 문구만 둔다.
+    const ENGLISH_ONLY: [&str; 4] = [
+        "area_mirage",
+        "area_beidat_evocator",
+        "area_ktash_evocator",
+        "area_ghorr_evocator",
+    ];
     let rules = all_rules();
     assert!(rules.len() >= 25);
     let mut ids = HashSet::new();
@@ -331,7 +338,12 @@ fn every_rule_is_unique_and_matches_in_both_languages() {
                 );
                 count += 1;
             }
-            assert!(count > 0, "{}: english={english}", rule.id);
+            assert_eq!(
+                count > 0,
+                english || !ENGLISH_ONLY.contains(&rule.id),
+                "{}: english={english}",
+                rule.id
+            );
         }
     }
     assert_eq!(ModCategory::Monsters.label(), "몬스터");
@@ -373,4 +385,90 @@ Mirrored";
     let ko_report = parse_map(&map(), ko_clip, &settings).unwrap();
     assert_eq!(ko_report.explicit_lines, 1);
     assert!(!ko_report.unknown_mods.iter().any(|line| line == "복제됨"));
+}
+
+#[test]
+fn recognizes_330_area_content_mods_and_skips_rare_only_and_delirium_reward_lines() {
+    let settings = MapInfoSettings::default();
+    let clip = "Map Tier: 16
+--------
+{ Rare-only Prefix Modifier \"Synthetic\" }
+Area contains a buried Pandemonium Sentinel
+--------
+{ Rare-only Suffix Modifier \"of Synthetic\" }
+Area contains a buried Apex Sentinel
+Area contains a buried Stalker Sentinel
+Area contains a Mirage
+Area contains the Viridian Wildwood
+Area contains an Evocator of Beidat
+Area contains an Evocator of K'Tash
+Area contains an Evocator of Ghorr
+Area contains a Mirror of Delirium
+Delirium Reward Type: Currency";
+    let report = parse_map(&map(), clip, &settings).unwrap();
+    assert!(report.unknown_mods.is_empty(), "{:?}", report.unknown_mods);
+    assert_eq!(report.explicit_lines, 9);
+    let ids: Vec<_> = report.mods.iter().map(|modifier| modifier.id).collect();
+    assert_eq!(
+        ids,
+        [
+            "area_pandemonium_sentinel",
+            "area_apex_sentinel",
+            "area_stalker_sentinel",
+            "area_mirage",
+            "area_wildwood",
+            "area_beidat_evocator",
+            "area_ktash_evocator",
+            "area_ghorr_evocator",
+            "area_delirium_mirror",
+        ]
+    );
+    assert!(report.mods.iter().all(|modifier| {
+        modifier.category == ModCategory::Area && modifier.danger == ModDanger::Info
+    }));
+}
+
+#[test]
+fn korean_330_area_content_mods_need_the_area_sentence_frame() {
+    let settings = MapInfoSettings::default();
+    let ids = |clip: &str| {
+        let report = parse_map(&map(), clip, &settings).unwrap();
+        report
+            .mods
+            .iter()
+            .map(|modifier| modifier.id)
+            .collect::<Vec<_>>()
+    };
+    let positive = "지도 등급: 16
+--------
+{ 희귀 전용 접두어 속성 }
+지역에 대혼란 파수꾼 매장
+지역에 거물 파수꾼 매장
+지역에 추적자 파수꾼 매장
+지역에 취록의 야생림 존재
+지역에 환영의 거울 존재";
+    assert_eq!(
+        ids(positive),
+        [
+            "area_pandemonium_sentinel",
+            "area_apex_sentinel",
+            "area_stalker_sentinel",
+            "area_wildwood",
+            "area_delirium_mirror",
+        ]
+    );
+    // 같은 명사가 들어도 "지역에 …" 문장이 아니면 잡지 않는다.
+    let negative = "지도 등급: 16
+--------
+{ 접두어 속성 }
+대혼란 파수꾼 사용
+거물 파수꾼의 강화 효과 20% 증가
+추적자 파수꾼 사용 횟수 제한: 1
+취록의 야생림 보상 증가
+환영의 거울에서 나온 몬스터의 피해 30% 증가";
+    let matched = ids(negative);
+    assert!(
+        !matched.iter().any(|id| id.starts_with("area_")),
+        "{matched:?}"
+    );
 }

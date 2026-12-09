@@ -185,15 +185,22 @@ impl Render for GuidePanel {
                                         )
                                 })
                                 .when_some(xp, |column, status| {
-                                    let color = match status {
-                                        exile_core::xp::XpStatus::Safe { .. } => theme::ACCENT_TEXT,
-                                        exile_core::xp::XpStatus::Penalty { .. } => {
-                                            theme::WARNING_TEXT
+                                    use exile_core::xp::XpStatus;
+                                    let (color, selector) = match status {
+                                        XpStatus::Safe { .. } => {
+                                            (theme::ACCENT_TEXT, "guide-xp-badge")
                                         }
+                                        XpStatus::Penalty { .. } => {
+                                            (theme::WARNING_TEXT, "guide-xp-badge")
+                                        }
+                                        XpStatus::UnderleveledNextHigher { .. } => (
+                                            theme::XP_NEXT_HIGHER_TEXT,
+                                            "guide-xp-badge-next-higher",
+                                        ),
                                     };
                                     column.child(
                                         div()
-                                            .debug_selector(|| "guide-xp-badge".into())
+                                            .debug_selector(|| selector.into())
                                             .whitespace_nowrap()
                                             .flex_shrink_0()
                                             .text_color(color)

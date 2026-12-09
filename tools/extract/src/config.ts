@@ -6,7 +6,7 @@ export const LANGUAGES = ["English", "Korean"] as const;
 export type Game = "poe1" | "poe2";
 
 export const POE2_COLUMNS: Record<string, readonly string[]> = {
-  WorldAreas: ["Id", "Name", "Act", "IsTown"],
+  WorldAreas: ["Id", "Name", "Act", "IsTown", "AreaLevel"],
   ClientStrings: ["Id", "Text"],
   BaseItemTypes: ["Id", "Name", "ItemClass"],
   SkillGems: ["BaseItemType", "IsVaalVariant", "GemType", "GemColour", "MinLevelReq", "IsSpiritGem"],

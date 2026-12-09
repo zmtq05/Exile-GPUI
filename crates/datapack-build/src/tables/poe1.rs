@@ -93,6 +93,7 @@ pub fn run(
             ko,
             act,
             is_town: e.IsTown,
+            level: (e.AreaLevel > 0).then_some(e.AreaLevel),
         };
         ctx.insert(
             "WorldAreas",

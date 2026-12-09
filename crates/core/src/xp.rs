@@ -13,6 +13,11 @@ pub enum XpStatus {
         multiplier_pct: u8,
         safezone_diff: i32,
     },
+    /// 현재 지역이 안전 구간보다 높고 다음 목표 지역은 더 높다(Exile-UI 보라 경고).
+    UnderleveledNextHigher {
+        multiplier_pct: u8,
+        safezone_diff: i32,
+    },
 }
 
 impl fmt::Display for XpStatus {
@@ -30,16 +35,22 @@ impl fmt::Display for XpStatus {
             Self::Penalty {
                 multiplier_pct,
                 safezone_diff,
+            }
+            | Self::UnderleveledNextHigher {
+                multiplier_pct,
+                safezone_diff,
             } => write!(f, "{multiplier_pct}% ({safezone_diff:+})"),
         }
     }
 }
 
+/// `next_area_level`은 표시 페이지의 다음 목표 지역 레벨이다.
 pub fn calculate_xp(
     game: Game,
     char_level: u32,
     area_level: u32,
     in_safe_area: bool,
+    next_area_level: Option<u32>,
 ) -> Option<XpStatus> {
     if char_level == 0 || area_level == 0 {
         return None;
@@ -106,6 +117,11 @@ pub fn calculate_xp(
             safe_min,
             display_area: if in_safe_area { char_level } else { area_level },
             safe_max,
+        }
+    } else if safezone_diff > 0 && next_area_level.is_some_and(|next| next > area_level) {
+        XpStatus::UnderleveledNextHigher {
+            multiplier_pct,
+            safezone_diff,
         }
     } else {
         XpStatus::Penalty {
