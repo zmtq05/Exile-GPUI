@@ -55,17 +55,40 @@ fn poe2_emotion_clipboard_resolves_base_ids_and_liquid_names() {
     let mut pack = pack_with_bases();
     pack.meta.game = Game::Poe2;
     for (id, en, ko, tier, amount) in [
-        ("DistilledEmotion1", "Diluted Liquid Ire", "희석된 액체 진노", 0, 4),
+        (
+            "DistilledEmotion1",
+            "Diluted Liquid Ire",
+            "희석된 액체 진노",
+            0,
+            4,
+        ),
         ("DistilledEmotion5", "Liquid Envy", "액체 선망", 4, 7),
-        ("EndgameDistilledEmotion3", "Potent Liquid Contempt", "위력적인 액체 경멸", 12, 9),
+        (
+            "EndgameDistilledEmotion3",
+            "Potent Liquid Contempt",
+            "위력적인 액체 경멸",
+            12,
+            9,
+        ),
     ] {
-        for name in [format!("Metadata/Items/Currency/{id}"), en.into(), ko.into()] {
+        for name in [
+            format!("Metadata/Items/Currency/{id}"),
+            en.into(),
+            ko.into(),
+        ] {
             let clip = format!("{name}\n--------\n중첩 개수: {amount}/10");
-            assert_eq!(clipboard_stock(&clip, &pack), Some((tier, amount)), "{name}");
+            assert_eq!(
+                clipboard_stock(&clip, &pack),
+                Some((tier, amount)),
+                "{name}"
+            );
         }
     }
     assert_eq!(clipboard_stock("Renamed Emotion", &pack), Some((0, 1)));
-    assert_eq!(clipboard_stock("Concentrated Liquid Fear", &pack), Some((7, 1)));
+    assert_eq!(
+        clipboard_stock("Concentrated Liquid Fear", &pack),
+        Some((7, 1))
+    );
     assert_eq!(clipboard_stock("Distilled Contempt", &pack), Some((12, 1)));
     assert_eq!(clipboard_stock("DistilledEmotionTimeLost1", &pack), None);
 }

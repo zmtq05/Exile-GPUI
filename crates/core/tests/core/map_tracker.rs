@@ -894,7 +894,10 @@ fn map_notes_are_single_line_generation_checked_and_round_trip_mixed_csv() {
     assert_eq!(rows[0], tracker.snapshot().recent_runs[0]);
     assert!(rows[1].mechanics.is_empty() && rows[1].note.is_empty());
 
-    for (idx, quoted_note) in ["=1+1", "'=1+1", "''=1+1", "'일반 메모"].into_iter().enumerate() {
+    for (idx, quoted_note) in ["=1+1", "'=1+1", "''=1+1", "'일반 메모"]
+        .into_iter()
+        .enumerate()
+    {
         log(&mut tracker, &names, now, area(MAP, Some(10 + idx as u64)));
         let generation = tracker.snapshot().current.unwrap().generation;
         assert!(tracker.set_active_note(generation, quoted_note));

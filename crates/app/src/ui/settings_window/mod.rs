@@ -24,8 +24,8 @@ use super::{
 mod editing;
 mod frame;
 mod persistence;
-mod sections;
 mod qol;
+mod sections;
 
 use editing::{PendingInputFocus, SearchEdits, SettingsEdits};
 
@@ -513,7 +513,11 @@ impl SettingsWindow {
         &self.input
     }
 
-    pub fn with_qol(mut self, model: Entity<super::notepad::QolModel>, cx: &mut Context<Self>) -> Self {
+    pub fn with_qol(
+        mut self,
+        model: Entity<super::notepad::QolModel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         self.qol = model;
         self.rebuild_note_inputs(cx);
         self

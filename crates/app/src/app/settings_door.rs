@@ -259,7 +259,8 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                     section,
                     window,
                     cx,
-                ).with_qol(wiring.qol.clone(), cx)
+                )
+                .with_qol(wiring.qol.clone(), cx)
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
@@ -279,7 +280,9 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             let settings_view = view.downgrade();
             let edits = cx.subscribe(&character, move |character, event: &CharacterEvent, cx| {
                 if event.edits_gear()
-                    && !settings_view.upgrade().is_some_and(|view| view.read(cx).guide_enabled())
+                    && !settings_view
+                        .upgrade()
+                        .is_some_and(|view| view.read(cx).guide_enabled())
                 {
                     return;
                 }

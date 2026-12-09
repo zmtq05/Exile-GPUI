@@ -170,14 +170,17 @@ pub enum StockLoadStatus {
 }
 
 impl StockLoadStatus {
-    pub fn save(
-        &self,
-        path: &Path,
-        stock: &[u32],
-    ) -> Result<(), crate::state::store::StoreError> {
+    pub fn save(&self, path: &Path, stock: &[u32]) -> Result<(), crate::state::store::StoreError> {
         use crate::state::store::{StoreError, save_atomic};
 
-        if matches!(self, Self::ReadError(_) | Self::Corrupt { backup_saved: false, .. }) {
+        if matches!(
+            self,
+            Self::ReadError(_)
+                | Self::Corrupt {
+                    backup_saved: false,
+                    ..
+                }
+        ) {
             return Err(StoreError::NotWritable(path.to_owned()));
         }
         save_atomic(path, &stock)
@@ -192,7 +195,13 @@ pub fn load_stock(game: Game, path: &Path) -> (Vec<u32>, StockLoadStatus) {
                 let mut backup = path.as_os_str().to_owned();
                 backup.push(".corrupt");
                 let backup_saved = backup_corrupt_stock(path, Path::new(&backup), &bytes).is_ok();
-                (Vec::new(), StockLoadStatus::Corrupt { backup_saved, error: error.to_string() })
+                (
+                    Vec::new(),
+                    StockLoadStatus::Corrupt {
+                        backup_saved,
+                        error: error.to_string(),
+                    },
+                )
             }
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -211,11 +220,14 @@ fn backup_corrupt_stock(path: &Path, backup: &Path, bytes: &[u8]) -> io::Result<
     if fs::read(backup).is_ok_and(|saved| saved == bytes) {
         return Ok(());
     }
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
     let mut temp = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(backup).map_err(|error| error.error)?;
+    temp.persist_noclobber(backup)
+        .map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -420,17 +432,20 @@ pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, u32)> {
         .take_while(|line| *line != "--------");
     let tier = header.find_map(|name| {
         if game == Game::Poe2 {
-            let tier = poe2_emotion_tier(pack.base_id_by_ko(name).unwrap_or(name))
-                .or_else(|| {
-                    pack.items.bases.iter()
-                        .filter(|(_, base)| base.en == name)
-                        .find_map(|(id, _)| poe2_emotion_tier(id))
-                });
+            let tier = poe2_emotion_tier(pack.base_id_by_ko(name).unwrap_or(name)).or_else(|| {
+                pack.items
+                    .bases
+                    .iter()
+                    .filter(|(_, base)| base.en == name)
+                    .find_map(|(id, _)| poe2_emotion_tier(id))
+            });
             if tier.is_some() {
                 return tier;
             }
         }
-        let en = pack.base_by_ko(name).map_or(name, |entry| entry.en.as_str());
+        let en = pack
+            .base_by_ko(name)
+            .map_or(name, |entry| entry.en.as_str());
         let tier = match game {
             Game::Poe1 => en.strip_suffix(" Oil")?,
             Game::Poe2 => [

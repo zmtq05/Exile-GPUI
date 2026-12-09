@@ -221,7 +221,8 @@ pub(super) fn start(
     })?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
-    let qol = cx.new(|_| crate::ui::notepad::QolModel::load(dirs.home.join(exile_core::notepad::FILE)));
+    let qol =
+        cx.new(|_| crate::ui::notepad::QolModel::load(dirs.home.join(exile_core::notepad::FILE)));
     let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx)
     })?;

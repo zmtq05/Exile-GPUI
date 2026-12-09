@@ -144,7 +144,8 @@ impl Render for SettingsWindow {
         let selected_section = self.section.get();
         if selected_section == SettingsSection::Guide {
             let enabled = self.guide_enabled();
-            self.character.update(cx, |view, cx| view.set_guide_enabled(enabled, cx));
+            self.character
+                .update(cx, |view, cx| view.set_guide_enabled(enabled, cx));
         }
         let theme = cx.global::<Theme>();
         let content = match selected_section {

@@ -190,7 +190,10 @@ impl RuntimeAppState {
                 if !attached || !epoch.accepts(*generation) || !foreground() {
                     continue;
                 }
-                if matches!(action.key, ActionKey::ToggleNotepad | ActionKey::ToggleAlarm) {
+                if matches!(
+                    action.key,
+                    ActionKey::ToggleNotepad | ActionKey::ToggleAlarm
+                ) {
                     if action.phase == ActionPhase::Press {
                         return Some(match action.key {
                             ActionKey::ToggleNotepad => MenuInput::ToggleNotepad,

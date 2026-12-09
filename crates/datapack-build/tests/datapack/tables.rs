@@ -1143,20 +1143,60 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
         ("ItemRequirementsLabel", "Requires: ", "요구 사항: "),
     ];
     let bases = [
-        ("DistilledEmotion1", "Diluted Liquid Ire", "희석된 액체 진노"),
-        ("DistilledEmotion2", "Diluted Liquid Guilt", "희석된 액체 죄책감"),
-        ("DistilledEmotion3", "Diluted Liquid Greed", "희석된 액체 탐욕"),
+        (
+            "DistilledEmotion1",
+            "Diluted Liquid Ire",
+            "희석된 액체 진노",
+        ),
+        (
+            "DistilledEmotion2",
+            "Diluted Liquid Guilt",
+            "희석된 액체 죄책감",
+        ),
+        (
+            "DistilledEmotion3",
+            "Diluted Liquid Greed",
+            "희석된 액체 탐욕",
+        ),
         ("DistilledEmotion4", "Liquid Paranoia", "액체 집착"),
         ("DistilledEmotion5", "Liquid Envy", "액체 선망"),
         ("DistilledEmotion6", "Liquid Disgust", "액체 혐오"),
         ("DistilledEmotion7", "Liquid Despair", "액체 절망"),
-        ("DistilledEmotion8", "Concentrated Liquid Fear", "농축된 액체 두려움"),
-        ("DistilledEmotion9", "Concentrated Liquid Suffering", "농축된 액체 고통"),
-        ("DistilledEmotion10", "Concentrated Liquid Isolation", "농축된 액체 고립"),
-        ("EndgameDistilledEmotion1", "Potent Liquid Melancholy", "위력적인 액체 우울"),
-        ("EndgameDistilledEmotion2", "Potent Liquid Ferocity", "위력적인 액체 흉포함"),
-        ("EndgameDistilledEmotion3", "Potent Liquid Contempt", "위력적인 액체 경멸"),
-        ("DistilledEmotionTimeLost1", "Ancient Diluted Liquid Ire", "고대 희석된 액체 진노"),
+        (
+            "DistilledEmotion8",
+            "Concentrated Liquid Fear",
+            "농축된 액체 두려움",
+        ),
+        (
+            "DistilledEmotion9",
+            "Concentrated Liquid Suffering",
+            "농축된 액체 고통",
+        ),
+        (
+            "DistilledEmotion10",
+            "Concentrated Liquid Isolation",
+            "농축된 액체 고립",
+        ),
+        (
+            "EndgameDistilledEmotion1",
+            "Potent Liquid Melancholy",
+            "위력적인 액체 우울",
+        ),
+        (
+            "EndgameDistilledEmotion2",
+            "Potent Liquid Ferocity",
+            "위력적인 액체 흉포함",
+        ),
+        (
+            "EndgameDistilledEmotion3",
+            "Potent Liquid Contempt",
+            "위력적인 액체 경멸",
+        ),
+        (
+            "DistilledEmotionTimeLost1",
+            "Ancient Diluted Liquid Ire",
+            "고대 희석된 액체 진노",
+        ),
     ];
     for (id, _, _) in labels {
         assert!(shipped.client_strings.iter().any(|key| key == id), "{id}");
@@ -1194,7 +1234,11 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
         assert_eq!((entry.en.as_str(), entry.ko.as_str()), (*en, *ko));
         assert_eq!(entry.class.as_str(), "StackableCurrency");
     }
-    assert!(!items.bases.contains_key("Metadata/Items/Currency/DistilledEmotionTimeLost1"));
+    assert!(
+        !items
+            .bases
+            .contains_key("Metadata/Items/Currency/DistilledEmotionTimeLost1")
+    );
     let names: Names = read(out.join("game/names.json"));
     for (id, en, ko) in labels {
         let entry = &names.client_strings[id];

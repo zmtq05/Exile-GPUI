@@ -731,9 +731,11 @@ fn exercise_gear_buttons(guide_enabled: bool) {
     );
 
     if !guide_enabled {
-        session.register_gear(
-            "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n요구사항:\n레벨: 10",
-        ).unwrap();
+        session
+            .register_gear(
+                "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n요구사항:\n레벨: 10",
+            )
+            .unwrap();
     }
     let before = session.active_state().gear_tracker.clone();
 
@@ -778,7 +780,11 @@ fn exercise_gear_buttons(guide_enabled: bool) {
     cx.run_until_parked();
     if !guide_enabled {
         assert!(cx.debug_bounds("character-gear-0-ready-true").is_some());
-        for selector in ["character-register-gear", "character-remove-gear-0", "character-prune-gear"] {
+        for selector in [
+            "character-register-gear",
+            "character-remove-gear-0",
+            "character-prune-gear",
+        ] {
             let point = cx.debug_bounds(selector).unwrap().center();
             cx.simulate_click(point, Modifiers::default());
             cx.run_until_parked();

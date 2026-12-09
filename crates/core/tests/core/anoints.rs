@@ -129,7 +129,13 @@ fn corrupt_stock_is_preserved_before_first_edit() {
 
     fs::write(&backup, b"older backup").unwrap();
     let (mut stock, status) = load_stock(Game::Poe2, &path);
-    assert!(matches!(status, StockLoadStatus::Corrupt { backup_saved: false, .. }));
+    assert!(matches!(
+        status,
+        StockLoadStatus::Corrupt {
+            backup_saved: false,
+            ..
+        }
+    ));
     stock[0] += 1;
     assert!(status.save(&path, &stock).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -137,7 +143,13 @@ fn corrupt_stock_is_preserved_before_first_edit() {
 
     fs::remove_file(&backup).unwrap();
     let (mut stock, status) = load_stock(Game::Poe2, &path);
-    assert!(matches!(status, StockLoadStatus::Corrupt { backup_saved: true, .. }));
+    assert!(matches!(
+        status,
+        StockLoadStatus::Corrupt {
+            backup_saved: true,
+            ..
+        }
+    ));
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read(&backup).unwrap(), original);
     stock[0] += 1;
@@ -155,7 +167,11 @@ fn unreadable_stock_blocks_first_edit_even_after_handle_is_released() {
     let path = dir.path().join(STOCK_FILE);
     let original = b"[17,23]";
     fs::write(&path, original).unwrap();
-    let locked = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
     let (mut stock, status) = load_stock(Game::Poe2, &path);
     assert!(matches!(status, StockLoadStatus::ReadError(_)));
     drop(locked);

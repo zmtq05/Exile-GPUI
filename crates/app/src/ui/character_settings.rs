@@ -119,7 +119,10 @@ pub struct CharacterSettings {
 }
 impl CharacterEvent {
     pub(crate) fn edits_gear(&self) -> bool {
-        matches!(self, Self::RegisterGear | Self::RemoveGear(..) | Self::PruneReadyGear)
+        matches!(
+            self,
+            Self::RegisterGear | Self::RemoveGear(..) | Self::PruneReadyGear
+        )
     }
 }
 

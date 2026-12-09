@@ -1444,7 +1444,9 @@ fn clear_sets_optional_hotkey_to_none() {
 #[test]
 fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened.cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
     assert!(!opened.shows("settings-section-qol-off"));
 
     opened.click("qol-add-tab");

@@ -293,7 +293,13 @@ impl Tray {
         }
     }
 
-    pub(crate) fn sync_qol(&mut self, notepad_enabled: bool, notepad_visible: bool, alarm_enabled: bool, alarm: OverlayMenuState) {
+    pub(crate) fn sync_qol(
+        &mut self,
+        notepad_enabled: bool,
+        notepad_visible: bool,
+        alarm_enabled: bool,
+        alarm: OverlayMenuState,
+    ) {
         self.toggle_notepad.set_enabled(notepad_enabled);
         self.toggle_notepad.set_checked(notepad_visible);
         self.toggle_alarm.item.set_enabled(alarm_enabled);

@@ -65,7 +65,12 @@ impl AnointsView {
         }
     }
 
-    pub(crate) fn with_inventory(mut self, pack: Arc<DataPack>, path: PathBuf, status: anoints::StockLoadStatus) -> Self {
+    pub(crate) fn with_inventory(
+        mut self,
+        pack: Arc<DataPack>,
+        path: PathBuf,
+        status: anoints::StockLoadStatus,
+    ) -> Self {
         self.inventory = Some((pack, path, status));
         self
     }
@@ -156,12 +161,13 @@ impl AnointsView {
 
         match &self.inventory.as_ref()?.2 {
             StockLoadStatus::ReadError(_) => Some("재고 파일을 읽지 못해 저장할 수 없습니다"),
-            StockLoadStatus::Corrupt { backup_saved: false, .. } => {
-                Some("손상된 재고 파일을 백업하지 못해 저장할 수 없습니다")
-            }
-            StockLoadStatus::Corrupt { backup_saved: true, .. } => {
-                Some("손상된 재고를 anoints_stock.json.corrupt에 백업했습니다")
-            }
+            StockLoadStatus::Corrupt {
+                backup_saved: false,
+                ..
+            } => Some("손상된 재고 파일을 백업하지 못해 저장할 수 없습니다"),
+            StockLoadStatus::Corrupt {
+                backup_saved: true, ..
+            } => Some("손상된 재고를 anoints_stock.json.corrupt에 백업했습니다"),
             StockLoadStatus::Loaded | StockLoadStatus::Missing => None,
         }
     }
@@ -406,9 +412,9 @@ impl Render for AnointsView {
                                     })),
                             )
                             .children(
-                                self.stock_load_notice().into_iter().chain(self.status).map(|status| {
-                                    div().text_color(theme::MUTED_TEXT).child(status)
-                                }),
+                                self.stock_load_notice().into_iter().chain(self.status).map(
+                                    |status| div().text_color(theme::MUTED_TEXT).child(status),
+                                ),
                             ),
                     )
                     .child(inventory)

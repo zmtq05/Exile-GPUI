@@ -141,7 +141,9 @@ impl Render for MenuWidget {
             Some(Submenu::Settings) => [
                 None,
                 Some(("재시작", Some(Command::Restart))),
-                self.modules.notepad.then_some(("고정 메모", Some(Command::Notepad))),
+                self.modules
+                    .notepad
+                    .then_some(("고정 메모", Some(Command::Notepad))),
                 self.modules.alarm.then_some(("알람", Some(Command::Alarm))),
                 Some(("설정", None)),
                 None,

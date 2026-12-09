@@ -1,6 +1,5 @@
 pub mod acquire;
 pub mod anoints;
-pub mod notepad;
 pub mod chat_macros;
 pub mod cheatsheets;
 pub mod datapack;
@@ -22,6 +21,7 @@ pub mod layouts;
 pub mod log;
 pub mod map_info;
 pub mod map_tracker;
+pub mod notepad;
 pub mod patch;
 pub mod paths;
 pub mod permanent_bonuses;

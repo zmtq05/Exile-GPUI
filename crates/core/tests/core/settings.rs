@@ -122,18 +122,29 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
     pending.hotkeys.toggle_alarm = Some(Hotkey::parse("F12").unwrap());
     save_settings(&path, &base, &pending, resolve).unwrap();
     let loaded = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(loaded.hotkeys.toggle_notepad, pending.hotkeys.toggle_notepad);
+    assert_eq!(
+        loaded.hotkeys.toggle_notepad,
+        pending.hotkeys.toggle_notepad
+    );
     assert_eq!(loaded.hotkeys.toggle_alarm, pending.hotkeys.toggle_alarm);
     let note = resolve(&loaded.hotkeys.toggle_notepad.unwrap()).unwrap();
     let alarm = resolve(&loaded.hotkeys.toggle_alarm.unwrap()).unwrap();
-    for (notepad_enabled, alarm_enabled) in [(true, true), (false, true), (true, false), (false, false)] {
+    for (notepad_enabled, alarm_enabled) in
+        [(true, true), (false, true), (true, false), (false, false)]
+    {
         let mut settings = loaded.clone();
         settings.qol.notepad_enabled = notepad_enabled;
         settings.qol.alarm_enabled = alarm_enabled;
         let tables = build_tables(&settings, resolve).unwrap();
         let table = &tables[Mode::Default as usize];
-        assert_eq!(table.get(note.index(), note.modifiers).map(|b| b.action), notepad_enabled.then_some(ActionKey::ToggleNotepad));
-        assert_eq!(table.get(alarm.index(), alarm.modifiers).map(|b| b.action), alarm_enabled.then_some(ActionKey::ToggleAlarm));
+        assert_eq!(
+            table.get(note.index(), note.modifiers).map(|b| b.action),
+            notepad_enabled.then_some(ActionKey::ToggleNotepad)
+        );
+        assert_eq!(
+            table.get(alarm.index(), alarm.modifiers).map(|b| b.action),
+            alarm_enabled.then_some(ActionKey::ToggleAlarm)
+        );
         settings.hotkeys.toggle_notepad = Some(settings.hotkeys.omni);
         let errors = validate(&settings, Some(SettingKey::ToggleNotepad), resolve);
         assert_eq!(!errors.is_empty(), notepad_enabled);
