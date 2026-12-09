@@ -356,6 +356,11 @@ impl Coordinator {
                 };
                 let tx = self.menu_tx.clone();
                 let generation = self.foreground_epoch.current();
+                let mut report = report;
+                let overrides = self
+                    .model
+                    .read_with(cx, |m, _| m.session.active_state().map_mod_dangers.clone());
+                report.apply_overrides(&overrides);
                 let view = MapInfoView::new(report, !links.entries.is_empty())
                     .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
                 match MapInfoWindow::open(

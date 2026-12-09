@@ -14,6 +14,7 @@ use super::{StoreError, Versioned};
 use crate::{
     guide::Conditions,
     ids::{AreaId, GemId, StepId},
+    map_info::MapModOverrides,
     pob::Pob,
     progress::StepPos,
     timer::CampaignTimer,
@@ -115,6 +116,7 @@ pub struct SlotState {
     pub progress: Option<SlotProgress>,
     pub tree_stage: u32,
     pub campaign_timer: CampaignTimer,
+    pub map_mod_dangers: MapModOverrides,
 }
 
 impl Default for SlotState {
@@ -135,6 +137,7 @@ impl Default for SlotState {
             progress: None,
             tree_stage: 0,
             campaign_timer: CampaignTimer::default(),
+            map_mod_dangers: MapModOverrides::new(),
         }
     }
 }
@@ -161,6 +164,8 @@ struct StoredSlot {
     tree_stage: u32,
     #[serde(default)]
     campaign_timer: CampaignTimer,
+    #[serde(default)]
+    map_mod_dangers: MapModOverrides,
 }
 
 fn read_tree_selection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<bool>>, D::Error> {
@@ -189,6 +194,7 @@ impl<'de> Deserialize<'de> for SlotState {
             progress: s.progress,
             tree_stage: s.tree_stage,
             campaign_timer: s.campaign_timer,
+            map_mod_dangers: s.map_mod_dangers,
         })
     }
 }
@@ -200,7 +206,8 @@ impl Serialize for SlotState {
             10 + usize::from(!self.tree_selection_origin.0)
                 + usize::from(self.last_level.is_some())
                 + usize::from(!self.gear_tracker.is_empty())
-                + usize::from(!self.permanent_bonuses.is_empty()),
+                + usize::from(!self.permanent_bonuses.is_empty())
+                + usize::from(!self.map_mod_dangers.is_empty()),
         )?;
         slot.serialize_field("format_version", &self.format_version)?;
         slot.serialize_field("character_name", &self.character_name)?;
@@ -223,6 +230,9 @@ impl Serialize for SlotState {
         slot.serialize_field("campaign_timer", &self.campaign_timer)?;
         if !self.permanent_bonuses.is_empty() {
             slot.serialize_field("permanent_bonuses", &self.permanent_bonuses)?;
+        }
+        if !self.map_mod_dangers.is_empty() {
+            slot.serialize_field("map_mod_dangers", &self.map_mod_dangers)?;
         }
         slot.end()
     }

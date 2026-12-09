@@ -663,6 +663,27 @@ fn ambiguous_town_books_leave_the_manual_checklist_untouched() {
 }
 
 #[test]
+fn map_mod_dangers_are_set_per_character_and_reset_to_global() {
+    use exile_core::map_info::ModDanger;
+    let mut session = reward_test_session();
+    assert_eq!(
+        session.set_map_mod_danger("reflect_phys", Some(ModDanger::Safe)),
+        Ok(true)
+    );
+    assert_eq!(
+        session.set_map_mod_danger("reflect_phys", Some(ModDanger::Safe)),
+        Ok(false)
+    );
+    assert_eq!(
+        session.active_state().map_mod_dangers.get("reflect_phys"),
+        Some(&ModDanger::Safe)
+    );
+    assert_eq!(session.set_map_mod_danger("reflect_phys", None), Ok(true));
+    assert_eq!(session.set_map_mod_danger("reflect_phys", None), Ok(false));
+    assert!(session.active_state().map_mod_dangers.is_empty());
+}
+
+#[test]
 fn exclusive_rewards_replace_previous_choices_and_loss_targets_only_its_bonus() {
     let mut session = reward_test_session();
     session.set_permanent_bonus("charm-slot", true).unwrap();

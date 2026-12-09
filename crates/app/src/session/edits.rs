@@ -373,6 +373,25 @@ impl Session {
         Ok(())
     }
 
+    /// Sets the active character's danger for one map mod rule; `None` returns it to global.
+    pub(crate) fn set_map_mod_danger(
+        &mut self,
+        id: &str,
+        danger: Option<exile_core::map_info::ModDanger>,
+    ) -> Result<bool, UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        let dangers = &mut runtime.state.map_mod_dangers;
+        let changed = match danger {
+            Some(danger) => dangers.insert(id.to_owned(), danger) != Some(danger),
+            None => dangers.remove(id).is_some(),
+        };
+        runtime.dirty |= changed;
+        Ok(changed)
+    }
+
     pub fn set_acquired(&mut self, gem: &GemId, acquired: bool) -> Result<(), UiNotice> {
         self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, acquired)))
     }

@@ -197,6 +197,9 @@ impl TransientOverlays {
     pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
         let (popup, links) = self.map_info.take()?;
         popup.close(cx);
+        if let Some(acquire) = &self.acquire {
+            acquire.restore_digits();
+        }
         Some(links)
     }
 

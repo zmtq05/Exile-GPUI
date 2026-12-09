@@ -491,6 +491,29 @@ fn copy_emits_only_for_left_click_with_or_without_item_links() {
 }
 
 #[test]
+fn right_click_on_a_mod_row_resets_it_and_the_rank_keys_are_shown() {
+    let mut app = TestAppContext::single();
+    let report = MapReport {
+        mods: modifiers().to_vec(),
+        ..report()
+    };
+    let (view, cx) = open(&mut app, report, false);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    assert!(cx.debug_bounds("map-info-rank-hint").is_some());
+    let row = cx.debug_bounds("map-info-mod-Warn-regen").unwrap().center();
+    cx.simulate_mouse_move(row, None, Modifiers::default());
+    cx.simulate_click(row, Modifiers::default());
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    // The test window never reports itself hovered, so number keys are not taken.
+    assert_eq!(*events.borrow(), [MapInfoEvent::Rank("regen", None)]);
+}
+
+#[test]
 fn map_summary_includes_present_stats_and_dangerous_mods() {
     let report = MapReport {
         mods: modifiers().to_vec(),

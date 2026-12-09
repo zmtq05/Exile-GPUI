@@ -27,7 +27,22 @@ pub enum MapInfoEvent {
     Close,
     OpenItemLinks,
     Copy,
+    /// The rule row under the cursor, which number keys rank.
+    Hover(Option<&'static str>),
+    /// Right click returns the rule to the global setting.
+    Rank(&'static str, Option<ModDanger>),
 }
+
+/// Number-key owner id while a map mod row is hovered. Acquire popups count up from 1.
+pub const MAP_RANK_DIGITS: u64 = u64::MAX >> 4;
+
+/// Number keys over a mod row, least to most dangerous like Exile-UI's ranks 1-4.
+pub const RANK_KEYS: [ModDanger; 4] = [
+    ModDanger::Safe,
+    ModDanger::Info,
+    ModDanger::Warn,
+    ModDanger::Critical,
+];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MapRollThresholds {
@@ -51,6 +66,10 @@ pub struct MapInfoView {
     report: MapReport,
     has_item_links: bool,
     show_all_mods: bool,
+    /// Row hover as GPUI reports it. It survives leaving the window, so `ranked` also
+    /// requires the window to be hovered before number keys are taken.
+    row_hover: Option<&'static str>,
+    ranked: Option<&'static str>,
     scroll: ScrollHandle,
     limits: Option<(u32, u32)>,
     measured: Rc<Cell<u32>>,
@@ -63,6 +82,8 @@ impl MapInfoView {
             has_item_links,
             thresholds: MapRollThresholds::default(),
             show_all_mods: false,
+            row_hover: None,
+            ranked: None,
             scroll: ScrollHandle::new(),
             limits: None,
             measured: Rc::default(),
@@ -71,6 +92,25 @@ impl MapInfoView {
     pub fn with_thresholds(mut self, thresholds: MapRollThresholds) -> Self {
         self.thresholds = thresholds;
         self
+    }
+
+    fn hover(&mut self, id: &'static str, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.row_hover = Some(id);
+        } else if self.row_hover == Some(id) {
+            self.row_hover = None;
+        } else {
+            return;
+        }
+        cx.notify();
+    }
+
+    fn sync_ranked(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let ranked = self.row_hover.filter(|_| window.is_window_hovered());
+        if self.ranked != ranked {
+            self.ranked = ranked;
+            cx.emit(MapInfoEvent::Hover(ranked));
+        }
     }
 }
 
@@ -245,6 +285,8 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
 
 impl Render for MapInfoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Leaving the window refreshes it, so this also releases the keys then.
+        self.sync_ranked(window, cx);
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let report = &self.report;
@@ -492,7 +534,23 @@ impl Render for MapInfoView {
                                                         ModDanger::Critical | ModDanger::Warn
                                                     )
                                             })
-                                            .map(|modifier| mod_row(modifier, theme, scale)),
+                                            .enumerate()
+                                            .map(|(index, modifier)| {
+                                                let id = modifier.id;
+                                                mod_row(modifier, theme, scale)
+                                                    .id(("map-info-mod", index))
+                                                    .on_hover(cx.listener(
+                                                        move |view, hovered: &bool, _, cx| {
+                                                            view.hover(id, *hovered, cx);
+                                                        },
+                                                    ))
+                                                    .on_mouse_down(
+                                                        MouseButton::Right,
+                                                        cx.listener(move |_, _, _, cx| {
+                                                            cx.emit(MapInfoEvent::Rank(id, None));
+                                                        }),
+                                                    )
+                                            }),
                                     ),
                             )
                             .child(vertical_scrollbar_in_gutter(
@@ -531,7 +589,14 @@ impl Render for MapInfoView {
                     .py(theme.px(6., scale))
                     .border_t(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::LINE)
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_1()
+                            .debug_selector(|| "map-info-rank-hint".into())
+                            .text_size(theme.px(11., scale))
+                            .text_color(theme::DIM_TEXT)
+                            .child("모드 위 1 무해 · 2 참고 · 3 주의 · 4 치명 · 우클릭 기본값"),
+                    )
                     .child(
                         theme::button("복사", ButtonKind::Normal, theme, scale)
                             .px(theme.px(8., scale))
@@ -587,6 +652,9 @@ pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
     hook: Option<Rc<HookHandle>>,
+    /// Kept apart from `hook`, which placement drops when the click watch fails.
+    rank_hook: Option<Rc<HookHandle>>,
+    rank_hover: Option<&'static str>,
     dismiss_id: u64,
     watch_armed: bool,
     measured: Rc<Cell<u32>>,
@@ -648,6 +716,8 @@ impl MapInfoWindow {
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
+            rank_hook: hook.clone(),
+            rank_hover: None,
             hook,
             dismiss_id,
             watch_armed: false,
@@ -661,6 +731,31 @@ impl MapInfoWindow {
 
     pub fn id(&self) -> WindowId {
         self.window.handle().window_id()
+    }
+
+    pub(crate) fn rank_hover(&self) -> Option<&'static str> {
+        self.rank_hover
+    }
+
+    /// Number keys go to the hovered row; leaving every row releases them.
+    pub(crate) fn hover_rank(&mut self, id: Option<&'static str>) {
+        let was = std::mem::replace(&mut self.rank_hover, id);
+        if let Some(hook) = &self.rank_hook {
+            if id.is_some() {
+                hook.set_acquire_digits(RANK_KEYS.len() as u8, MAP_RANK_DIGITS);
+            } else if was.is_some() {
+                hook.set_acquire_digits(0, 0);
+            }
+        }
+    }
+
+    /// Redraws one rule's danger after a rank change.
+    pub(crate) fn set_danger(&self, cx: &mut AsyncApp, id: &str, danger: ModDanger) {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            if view.report.set_danger(id, danger) {
+                cx.notify();
+            }
+        });
     }
 
     pub fn dismiss_id(&self) -> u64 {
@@ -735,7 +830,8 @@ impl MapInfoWindow {
         }
     }
 
-    pub fn close(self, cx: &mut AsyncApp) {
+    pub fn close(mut self, cx: &mut AsyncApp) {
+        self.hover_rank(None);
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }

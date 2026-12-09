@@ -34,6 +34,27 @@ fn slot_level_round_trips_with_format_two_and_is_omitted_when_unknown() {
     assert_eq!(saved["last_level"], 42);
     assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
 }
+
+#[test]
+fn slot_map_mod_dangers_round_trip_and_are_omitted_when_empty() {
+    use exile_core::map_info::ModDanger;
+    let default = SlotState::default();
+    assert!(
+        serde_json::to_value(&default)
+            .unwrap()
+            .get("map_mod_dangers")
+            .is_none()
+    );
+    let mut slot = default;
+    slot.map_mod_dangers
+        .insert("reflect_phys".into(), ModDanger::Safe);
+    slot.map_mod_dangers
+        .insert("no_regen".into(), ModDanger::Critical);
+    let saved = serde_json::to_value(&slot).unwrap();
+    assert_eq!(saved["map_mod_dangers"]["reflect_phys"], "safe");
+    assert_eq!(saved["map_mod_dangers"]["no_regen"], "critical");
+    assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
+}
 impl TestDir {
     fn new() -> Self {
         Self(tempfile::tempdir().unwrap())

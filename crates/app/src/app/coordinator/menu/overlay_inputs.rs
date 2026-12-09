@@ -12,7 +12,7 @@ use crate::{
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::Input as AcquireInput,
-        map_info::MapInfoEvent,
+        map_info::{MAP_RANK_DIGITS, MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetCommand, WidgetModules},
     },
 };
@@ -233,6 +233,24 @@ impl Coordinator {
         {
             return None;
         }
+        match event {
+            MapInfoEvent::Hover(id) => {
+                if let Some((popup, _)) = &mut self.overlays.map_info {
+                    popup.hover_rank(id);
+                }
+                if id.is_none()
+                    && let Some(acquire) = &self.overlays.acquire
+                {
+                    acquire.restore_digits();
+                }
+                return None;
+            }
+            MapInfoEvent::Rank(id, danger) => {
+                self.rank_map_mod(cx, id, danger);
+                return None;
+            }
+            _ => {}
+        }
         if event == MapInfoEvent::Copy {
             if let Some(summary) = self
                 .overlays
@@ -298,6 +316,31 @@ impl Coordinator {
         }
     }
 
+    /// Saves a map mod danger for the active character and redraws the popup row.
+    fn rank_map_mod(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: &'static str,
+        danger: Option<exile_core::map_info::ModDanger>,
+    ) {
+        let result = self.model.update(cx, |model, cx| {
+            let result = model.session.set_map_mod_danger(id, danger);
+            if matches!(result, Ok(true)) {
+                cx.notify();
+            }
+            result
+        });
+        if let Err(notice) = result {
+            self.windows.notices.push(notice);
+            return;
+        }
+        let shown =
+            danger.or_else(|| exile_core::map_info::global_danger(id, &self.settings.map_info));
+        if let (Some(shown), Some((popup, _))) = (shown, &self.overlays.map_info) {
+            popup.set_danger(cx, id, shown);
+        }
+    }
+
     pub(super) fn handle_acquire_event(
         &mut self,
         cx: &mut AsyncApp,
@@ -305,6 +348,20 @@ impl Coordinator {
         event: AcquireInput,
         generation: u64,
     ) {
+        if id == MAP_RANK_DIGITS {
+            if self.foreground_epoch.accepts(generation)
+                && let AcquireInput::Toggle(index) = event
+                && let Some(&danger) = RANK_KEYS.get(index)
+                && let Some(hovered) = self
+                    .overlays
+                    .map_info
+                    .as_ref()
+                    .and_then(|(popup, _)| popup.rank_hover())
+            {
+                self.rank_map_mod(cx, hovered, Some(danger));
+            }
+            return;
+        }
         if self.foreground_epoch.accepts(generation)
             && self
                 .attached

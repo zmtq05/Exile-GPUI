@@ -1,9 +1,13 @@
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use crate::item_text::{ItemText, Rarity};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum ModDanger {
     Safe,
     Info,
@@ -75,6 +79,25 @@ impl MapReport {
             .map(|modifier| modifier.danger)
             .max()
             .unwrap_or(ModDanger::Safe)
+    }
+
+    /// Applies one character's choices over the global settings, most dangerous first.
+    pub fn apply_overrides(&mut self, overrides: &MapModOverrides) {
+        for modifier in &mut self.mods {
+            if let Some(&danger) = overrides.get(modifier.id) {
+                modifier.danger = danger;
+            }
+        }
+        self.mods.sort_by_key(|modifier| Reverse(modifier.danger));
+    }
+
+    /// Changes one rule in place, keeping row order so the row stays under the cursor.
+    pub fn set_danger(&mut self, id: &str, danger: ModDanger) -> bool {
+        let mut changed = false;
+        for modifier in self.mods.iter_mut().filter(|modifier| modifier.id == id) {
+            changed |= std::mem::replace(&mut modifier.danger, danger) != danger;
+        }
+        changed
     }
 
     pub fn critical_count(&self) -> usize {
@@ -639,6 +662,17 @@ static RULES: &[MapModRule] = &[
 
 pub fn all_rules() -> &'static [MapModRule] {
     RULES
+}
+
+/// Per-character danger choices keyed by rule id, made from the map info popup.
+pub type MapModOverrides = BTreeMap<String, ModDanger>;
+
+/// Danger of a rule when the character has no choice of its own.
+pub fn global_danger(id: &str, settings: &MapInfoSettings) -> Option<ModDanger> {
+    RULES
+        .iter()
+        .find(|rule| rule.id == id)
+        .map(|rule| effective_danger(rule, settings))
 }
 
 fn normalize(text: &str, normalized: &mut String) {
