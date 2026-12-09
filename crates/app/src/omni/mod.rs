@@ -67,6 +67,7 @@ pub struct LastDetect {
 pub struct MenuState {
     game: Game,
     map_info_settings: MapInfoSettings,
+    essence_tooltip: bool,
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
@@ -161,10 +162,15 @@ impl MenuState {
         Self::with_map_info_settings(game, MapInfoSettings::default())
     }
 
+    pub(crate) fn set_essence_tooltip(&mut self, enabled: bool) {
+        self.essence_tooltip = enabled;
+    }
+
     pub(crate) fn with_map_info_settings(game: Game, map_info_settings: MapInfoSettings) -> Self {
         Self {
             game,
             map_info_settings,
+            essence_tooltip: true,
             ..Self::default()
         }
     }

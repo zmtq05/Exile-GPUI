@@ -100,24 +100,17 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
 const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
 
 type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);
-const COMMON_HOTKEYS: [HotkeyField; 6] = [
+const COMMON_HOTKEYS: [HotkeyField; 2] = [
     (Omni, |keys| Some(keys.omni)),
-    (Universal, |keys| keys.universal),
     (ToggleSettings, |keys| keys.toggle_settings),
-    (ToggleDebug, |keys| keys.toggle_debug),
-    (ToggleCheatSheet, |keys| keys.toggle_cheatsheet),
-    (ToggleMapTracker, |keys| keys.toggle_map_tracker),
 ];
-const GUIDE_HOTKEYS: [HotkeyField; 5] = [
+const GUIDE_HOTKEYS: [HotkeyField; 6] = [
     (GuidePrev, |keys| Some(keys.guide_prev)),
     (GuideNext, |keys| Some(keys.guide_next)),
     (ToggleGuide, |keys| keys.toggle_guide),
     (ToggleGuideSelect, |keys| keys.toggle_guide_select),
     (GuideHint, |keys| keys.guide_hint),
-];
-const MACRO_HOTKEYS: [HotkeyField; 2] = [
-    (FastTravel, |keys| keys.fast_travel),
-    (CustomMacros, |keys| keys.custom_macros),
+    (GamePassiveTree, |keys| Some(keys.game_passive_tree)),
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
     [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];
@@ -140,9 +133,16 @@ impl SettingsWindow {
     pub(super) fn feature_is_off(&self, section: SettingsSection) -> bool {
         let settings = self.edits.pending.pending();
         match section {
+            SettingsSection::Guide => !settings.guide.enabled,
             SettingsSection::MapInfo => !settings.map_info.enabled,
+            SettingsSection::MapTracker => !settings.map_tracker.enabled,
+            SettingsSection::CheatSheets => !settings.cheatsheets.enabled,
+            SettingsSection::Qol => !settings.qol.notepad_enabled && !settings.qol.alarm_enabled,
+            SettingsSection::Anoints => !settings.anoints.enabled,
             SettingsSection::ChatMacros => {
-                settings.hotkeys.fast_travel.is_none() && settings.hotkeys.custom_macros.is_none()
+                !settings.chat_macros.enabled
+                    || (settings.hotkeys.fast_travel.is_none()
+                        && settings.hotkeys.custom_macros.is_none())
             }
             _ => false,
         }

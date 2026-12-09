@@ -201,6 +201,7 @@ fn open_notice<'a>(
         cx.set_global(exile_app::ui::theme::Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let mut queue = NoticeQueue::default();
@@ -310,6 +311,7 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
         cx.set_global(exile_app::ui::theme::Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let (_, cx) = app.add_window_view(|_, _| {

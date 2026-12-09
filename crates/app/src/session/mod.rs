@@ -116,7 +116,12 @@ impl SlotSummary {
 
 pub struct Session {
     pack: Arc<DataPack>,
+    pub(crate) anoints: (
+        Arc<exile_core::anoints::AnointDatabase>,
+        exile_core::anoints::LoadStatus,
+    ),
     guide: Guide,
+    guide_enabled: bool,
     display_cache: RefCell<Option<guide::CachedDisplay>>,
     template_cache: RefCell<guide::ParsedTemplates>,
     bank: SlotBank,
@@ -134,6 +139,10 @@ pub struct Session {
     vendor_alert: exile_core::settings::VendorAlert,
     vendor_alert_max_level: u32,
     vendor_level: Option<u32>,
+    guide_xp_penalty_enabled: bool,
+    guide_gear_tracker_enabled: bool,
+    current_area_level: Option<u32>,
+    current_area_safe: bool,
     vendor_pending: bool,
     vendor_visible_at: Option<u32>,
     campaign_timer_enabled: bool,
@@ -199,7 +208,8 @@ impl Session {
     ) -> Result<Session, UiNotice> {
         let game = pack.meta.game;
         for runtime in bank.entries.values() {
-            if !(game == Game::Poe2 && guide.files.is_empty())
+            if settings.guide.enabled
+                && !(game == Game::Poe2 && guide.files.is_empty())
                 && visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref())
                     .is_empty()
                 && !RuntimeSlot::has_acquired_guide_offer(
@@ -217,8 +227,14 @@ impl Session {
         }
         let notices = std::mem::take(&mut bank.notices);
         let mut session = Session {
+            anoints: {
+                let (db, status) =
+                    exile_core::anoints::AnointDatabase::load(pack.meta.game, &pack.dir);
+                (Arc::new(db), status)
+            },
             pack,
             guide,
+            guide_enabled: settings.guide.enabled,
             display_cache: RefCell::default(),
             template_cache: RefCell::default(),
             bank,
@@ -239,9 +255,13 @@ impl Session {
             vendor_alert: settings.vendor_alert,
             vendor_alert_max_level: settings.vendor_alert_max_level,
             vendor_level: None,
+            guide_xp_penalty_enabled: settings.guide.enabled && settings.ui.guide_xp_penalty,
+            guide_gear_tracker_enabled: settings.guide.enabled && settings.ui.guide_gear_tracker,
+            current_area_level: None,
+            current_area_safe: false,
             vendor_pending: false,
             vendor_visible_at: None,
-            campaign_timer_enabled: settings.ui.campaign_timer,
+            campaign_timer_enabled: settings.guide.enabled && settings.ui.campaign_timer,
             campaign_clock: CampaignClock::default(),
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
@@ -252,6 +272,10 @@ impl Session {
 
     pub fn game(&self) -> Game {
         self.pack.meta.game
+    }
+
+    pub(crate) fn guide_enabled(&self) -> bool {
+        self.guide_enabled
     }
 
     pub(crate) fn guide_missing(&self) -> bool {
@@ -417,6 +441,8 @@ impl Session {
             self.stop_campaign_timer();
             self.bank.active = slot;
             self.vendor_level = None;
+            self.current_area_level = None;
+            self.current_area_safe = false;
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
             self.advance_view();
@@ -516,6 +542,8 @@ impl Session {
             state.conditions = previous.conditions;
             state.tree_stage = previous.tree_stage;
             state.campaign_timer.clone_from(&previous.campaign_timer);
+            state.last_level = previous.last_level;
+            state.gear_tracker.clone_from(&previous.gear_tracker);
             state
                 .permanent_bonuses
                 .clone_from(&previous.permanent_bonuses);
@@ -536,6 +564,7 @@ impl Session {
             Some(imported.pob),
             &self.pack,
             &self.guide,
+            self.guide_enabled,
             &mut notices,
         );
         let mut runtime =
@@ -561,9 +590,12 @@ impl Session {
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
         let deleting_active = slot == self.bank.active;
-        self.bank.delete(slot, &self.pack, &self.guide)?;
+        self.bank
+            .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
         if deleting_active {
             self.vendor_level = None;
+            self.current_area_level = None;
+            self.current_area_safe = false;
             self.clear_vendor_alert();
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;

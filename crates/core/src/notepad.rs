@@ -1,0 +1,351 @@
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::state::{
+    Versioned,
+    store::{self, Loaded, StoreError},
+};
+
+pub const FILE: &str = "notepad.json";
+pub const MAX_NOTE_TABS: usize = 8;
+pub const MAX_NOTE_LINES: usize = 40;
+pub const MAX_NOTE_LINE_CHARS: usize = 200;
+pub const MAX_ACTIVE_ALARMS: usize = 4;
+pub const DEFAULT_PRESETS: [u16; 4] = [1, 5, 10, 30];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteTab {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotepadStore {
+    pub tabs: Vec<NoteTab>,
+    pub active_tab: usize,
+    pub alarm_presets_mins: Vec<u16>,
+}
+
+impl Versioned for NotepadStore {}
+
+impl Default for NotepadStore {
+    fn default() -> Self {
+        let mut store = Self {
+            tabs: Vec::new(),
+            active_tab: 0,
+            alarm_presets_mins: DEFAULT_PRESETS.into(),
+        };
+        store.add_tab();
+        store
+    }
+}
+
+pub fn single_line(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\r' | '\n'))
+        .take(MAX_NOTE_LINE_CHARS)
+        .collect()
+}
+
+fn valid_preset(mins: u16) -> bool {
+    (1..=720).contains(&mins)
+}
+
+impl NotepadStore {
+    pub fn load(path: &Path) -> Loaded<Self> {
+        let mut loaded = store::load_or_default::<Self>(path);
+        loaded.value.normalize();
+        loaded
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+        let mut value = self.clone();
+        value.normalize();
+        store::save_atomic(path, &value)
+    }
+
+    pub fn normalize(&mut self) {
+        self.tabs.truncate(MAX_NOTE_TABS);
+        for tab in &mut self.tabs {
+            tab.title = single_line(&tab.title);
+            tab.lines.truncate(MAX_NOTE_LINES);
+            for line in &mut tab.lines {
+                *line = single_line(line);
+            }
+        }
+        self.active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        self.alarm_presets_mins.retain(|&mins| valid_preset(mins));
+        self.alarm_presets_mins.sort_unstable();
+        self.alarm_presets_mins.dedup();
+    }
+
+    pub fn add_tab(&mut self) {
+        if self.tabs.len() < MAX_NOTE_TABS {
+            self.tabs.push(NoteTab {
+                title: "새 메모".into(),
+                lines: vec![String::new()],
+                pinned: false,
+            });
+            self.active_tab = self.tabs.len() - 1;
+        }
+    }
+
+    pub fn delete_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.tabs.remove(index);
+            if index < self.active_tab {
+                self.active_tab -= 1;
+            }
+            self.active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        }
+    }
+
+    pub fn select_tab(&mut self, index: usize) {
+        if index < self.tabs.len() {
+            self.active_tab = index;
+        }
+    }
+
+    pub fn rename_tab(&mut self, title: &str) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.title = single_line(title);
+        }
+    }
+
+    pub fn toggle_pin(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.pinned = !tab.pinned;
+        }
+    }
+
+    pub fn add_line(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab)
+            && tab.lines.len() < MAX_NOTE_LINES
+        {
+            tab.lines.push(String::new());
+        }
+    }
+
+    pub fn edit_line(&mut self, index: usize, value: &str) {
+        if let Some(line) = self
+            .tabs
+            .get_mut(self.active_tab)
+            .and_then(|tab| tab.lines.get_mut(index))
+        {
+            *line = single_line(value);
+        }
+    }
+
+    pub fn delete_line(&mut self, index: usize) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab)
+            && index < tab.lines.len()
+        {
+            tab.lines.remove(index);
+        }
+    }
+
+    pub fn add_preset(&mut self, mins: u16) -> bool {
+        if !valid_preset(mins) {
+            return false;
+        }
+        match self.alarm_presets_mins.binary_search(&mins) {
+            Ok(_) => false,
+            Err(index) => {
+                self.alarm_presets_mins.insert(index, mins);
+                true
+            }
+        }
+    }
+
+    pub fn delete_preset(&mut self, mins: u16) {
+        self.alarm_presets_mins.retain(|&preset| preset != mins);
+    }
+
+    pub fn pinned_tabs(&self) -> impl Iterator<Item = &NoteTab> {
+        self.tabs.iter().filter(|tab| tab.pinned)
+    }
+
+    pub fn has_pinned_tab(&self) -> bool {
+        self.pinned_tabs().next().is_some()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveAlarm {
+    pub id: u64,
+    pub label: String,
+    pub total_secs: u64,
+    pub deadline: Instant,
+    pub notified: bool,
+}
+
+impl ActiveAlarm {
+    pub fn remaining_secs(&self, now: Instant) -> u64 {
+        let remaining = self.deadline.saturating_duration_since(now);
+        remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ExpiredAlarm {
+    pub id: u64,
+    pub label: String,
+    pub total_secs: u64,
+}
+
+#[derive(Default)]
+pub struct AlarmClock {
+    active: Vec<ActiveAlarm>,
+    next_id: u64,
+}
+
+impl AlarmClock {
+    pub fn start(&mut self, now: Instant, mins: u16, label: Option<String>) -> Option<u64> {
+        if mins == 0 || self.active.len() >= MAX_ACTIVE_ALARMS {
+            return None;
+        }
+        let total_secs = u64::from(mins) * 60;
+        let deadline = now.checked_add(Duration::from_secs(total_secs))?;
+        self.next_id = self.next_id.checked_add(1)?;
+        self.active.push(ActiveAlarm {
+            id: self.next_id,
+            label: label.unwrap_or_else(|| format!("{mins}분 알람")),
+            total_secs,
+            deadline,
+            notified: false,
+        });
+        Some(self.next_id)
+    }
+
+    pub fn cancel(&mut self, id: u64) -> bool {
+        let count = self.active.len();
+        self.active.retain(|alarm| alarm.id != id);
+        self.active.len() != count
+    }
+
+    pub fn active(&self) -> &[ActiveAlarm] {
+        &self.active
+    }
+
+    pub fn expired(&mut self, now: Instant) -> Vec<ExpiredAlarm> {
+        let mut expired = Vec::new();
+        self.active.retain_mut(|alarm| {
+            if alarm.deadline <= now && !alarm.notified {
+                alarm.notified = true;
+                expired.push(ExpiredAlarm {
+                    id: alarm.id,
+                    label: std::mem::take(&mut alarm.label),
+                    total_secs: alarm.total_secs,
+                });
+            }
+            !alarm.notified
+        });
+        expired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_enforce_note_limits_and_support_empty_store() {
+        let mut notes = NotepadStore::default();
+        for _ in 0..MAX_NOTE_TABS {
+            notes.add_tab();
+        }
+        assert_eq!(notes.tabs.len(), MAX_NOTE_TABS);
+        assert_eq!(notes.active_tab, MAX_NOTE_TABS - 1);
+        notes.select_tab(1);
+        notes.rename_tab("준\n비");
+        notes.toggle_pin();
+        for _ in 0..MAX_NOTE_LINES {
+            notes.add_line();
+        }
+        notes.edit_line(0, &"한\r\n".repeat(220));
+        let pinned = notes.pinned_tabs().next().unwrap();
+        assert_eq!(pinned.title, "준비");
+        assert_eq!(pinned.lines.len(), MAX_NOTE_LINES);
+        assert_eq!(pinned.lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
+        notes.delete_line(0);
+        assert_eq!(notes.tabs[1].lines.len(), MAX_NOTE_LINES - 1);
+        notes.delete_tab(0);
+        assert_eq!(notes.active_tab, 0);
+        assert!(notes.tabs[0].pinned);
+        while !notes.tabs.is_empty() {
+            notes.delete_tab(0);
+        }
+        notes.edit_line(0, "ignored");
+        assert!(!notes.has_pinned_tab());
+        notes.add_tab();
+        assert_eq!(notes.active_tab, 0);
+    }
+
+    #[test]
+    fn load_normalizes_and_atomic_save_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let untrusted = NotepadStore {
+            tabs: vec![
+                NoteTab {
+                    title: "예\r\n시".into(),
+                    lines: vec!["한\n".repeat(210); 42],
+                    pinned: true
+                };
+                9
+            ],
+            active_tab: 100,
+            alarm_presets_mins: vec![720, 0, 25, 721, 25, 1],
+        };
+        store::save_atomic(&path, &untrusted).unwrap();
+        let mut notes = NotepadStore::load(&path).value;
+        assert_eq!(notes.tabs.len(), MAX_NOTE_TABS);
+        assert_eq!(notes.active_tab, MAX_NOTE_TABS - 1);
+        assert_eq!(notes.tabs[0].title, "예시");
+        assert_eq!(notes.tabs[0].lines.len(), MAX_NOTE_LINES);
+        assert_eq!(notes.tabs[0].lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
+        assert_eq!(notes.alarm_presets_mins, [1, 25, 720]);
+        assert!(!notes.add_preset(25));
+        assert!(!notes.add_preset(721));
+        assert!(notes.add_preset(5));
+        notes.delete_preset(25);
+        assert_eq!(notes.alarm_presets_mins, [1, 5, 720]);
+        notes.save(&path).unwrap();
+        assert_eq!(NotepadStore::load(&path).value, notes);
+    }
+
+    #[test]
+    fn deadline_expiration_is_exact_and_emitted_once() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        assert!(clock.start(now, 0, None).is_none());
+        let first = clock.start(now, 1, Some("예시".into())).unwrap();
+        let cancelled = clock.start(now, 1, None).unwrap();
+        clock.start(now, 5, None).unwrap();
+        clock.start(now, 10, None).unwrap();
+        assert!(clock.start(now, 30, None).is_none());
+        assert!(clock.cancel(cancelled));
+        assert!(!clock.cancel(cancelled));
+        assert!(clock.start(now, 30, None).is_some());
+        let deadline = now + Duration::from_secs(60);
+        let before = deadline - Duration::from_millis(1);
+        assert_eq!(clock.active()[0].remaining_secs(before), 1);
+        assert!(clock.expired(before).is_empty());
+        assert_eq!(
+            clock.expired(deadline),
+            [ExpiredAlarm {
+                id: first,
+                label: "예시".into(),
+                total_secs: 60
+            }]
+        );
+        assert!(clock.expired(deadline).is_empty());
+        assert_eq!(clock.active().len(), 3);
+    }
+}

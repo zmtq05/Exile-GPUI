@@ -258,15 +258,17 @@ impl Coordinator {
             ));
         });
         let was_paused = self.paused;
-        finish_departing_tracker(
-            &mut self.map_tracker,
-            &pack.names,
-            Some(detached_id),
-            &mut self.paused,
-            &mut pending,
-            closed_at,
-            input_age,
-        );
+        if self.settings.map_tracker.enabled {
+            finish_departing_tracker(
+                &mut self.map_tracker,
+                &pack.names,
+                Some(detached_id),
+                &mut self.paused,
+                &mut pending,
+                closed_at,
+                input_age,
+            );
+        }
         if was_paused != self.paused {
             self.sync_log_pause(cx);
         }
@@ -280,6 +282,8 @@ impl Coordinator {
         self.close_map_tracker(cx);
         self.pending_map_tracker_open = false;
         self.pending_cheatsheet_open = false;
+        self.pending_anoints_open = false;
+        self.pending_alarm_open = false;
         self.windows.hide();
         self.app_state.tray_calibration = false;
         self.windows.notices.hide();
@@ -301,6 +305,7 @@ impl Coordinator {
             popup.close(cx);
         }
         self.close_cheatsheet(cx);
+        self.close_anoints(cx);
         self.overlays.close_transient(cx, None);
         self.lab.disconnect();
         self.foreground_epoch.foreground(false);

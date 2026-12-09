@@ -52,6 +52,7 @@ fn restore_slot_bank(
     active_slot: u8,
     pack: &DataPack,
     guide: &Guide,
+    guide_enabled: bool,
 ) -> Result<SlotBank> {
     let mut loaded = load_slots(home)?;
     let mut notices = Vec::new();
@@ -63,7 +64,9 @@ fn restore_slot_bank(
                 .map(|notice| state_recovery_notice(format!("state-slot-{slot}"), &notice)),
         );
     }
-    let mut bank = SlotBank::new(loaded, active_slot, pack, guide).map_err(PublicStartupError)?;
+    let mut bank =
+        SlotBank::new_with_guide_enabled(loaded, active_slot, pack, guide, guide_enabled)
+            .map_err(PublicStartupError)?;
     notices.append(&mut bank.notices);
     bank.notices = notices;
     Ok(bank)
@@ -97,7 +100,13 @@ pub(super) fn restore_startup_session(
     settings: &Settings,
 ) -> Result<(RuntimeAppState, Session)> {
     let mut app_state = load_or_default::<AppState>(app_state_path);
-    let bank = restore_slot_bank(home, app_state.value.active_slot, &pack, &guide)?;
+    let bank = restore_slot_bank(
+        home,
+        app_state.value.active_slot,
+        &pack,
+        &guide,
+        settings.guide.enabled,
+    )?;
     let session = Session::new(pack, guide, bank, settings)
         .map_err(|notice| PublicStartupError(notice.text))?;
     app_state.value.active_slot = session.active_slot();
@@ -189,6 +198,7 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
             "settings.toml: 맵 모드 위험도 설정이 올바르지 않습니다".into()
         }
         InvalidFontSize(_) => "settings.toml: 글자 크기가 허용 범위를 벗어났습니다".into(),
+        InvalidOverlayOpacity(_) | InvalidAutoCloseMinutes(_) => error.to_string(),
         InvalidGuideFadeSeconds(_) => {
             "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
         }

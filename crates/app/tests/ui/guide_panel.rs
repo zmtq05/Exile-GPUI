@@ -13,6 +13,7 @@ use exile_core::{
     datapack::DataPack,
     geometry::PhysicalRect,
     guide::{Guide, parse_file},
+    log::LogEvent,
     settings::Settings,
 };
 use gpui::{AppContext, TestAppContext, px, size};
@@ -105,6 +106,60 @@ fn guide(text: &str) -> Guide {
 }
 
 #[test]
+fn xp_badge_renders_and_updates_without_a_recommended_level() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let guide = guide("견본 목표");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    assert!(session.displayed().recommended_level.is_none());
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-xp-badge").is_none());
+
+    let area = |level| LogEvent::AreaGenerated {
+        area: "SyntheticCombatArea".into(),
+        level,
+        seed: None,
+    };
+    model.update(cx, |model, cx| {
+        model.session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 10,
+            },
+            0,
+        );
+        model.session.apply_log(&area(10), 0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let safe = cx.debug_bounds("guide-xp-badge").unwrap();
+    model.update(cx, |model, cx| {
+        model.session.apply_log(&area(25), 0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let penalty = cx.debug_bounds("guide-xp-badge").unwrap();
+    assert_ne!(safe.size.width, penalty.size.width);
+}
+
+#[test]
 fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
@@ -116,6 +171,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -219,6 +275,7 @@ fn guide_progress_displays_current_page_and_act_total() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -259,6 +316,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let model = app.new(|_| SessionModel {
@@ -280,4 +338,53 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
         large > first + px(12.),
         "row height: {first:?} -> {large:?}"
     );
+}
+
+#[test]
+fn ready_gear_badge_requires_enabled_setting_and_sufficient_level() {
+    for enabled in [false, true] {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+        let guide = guide("견본 목표");
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut settings = Settings::default();
+        settings.ui.guide_gear_tracker = enabled;
+        let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+        session
+            .register_gear(
+                "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n요구사항:\n레벨: 10",
+            )
+            .unwrap();
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            });
+            cx.set_global(IconSet::load(&dir));
+        });
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("장비 준비됨 (1)").is_none());
+        model.update(cx, |model, cx| {
+            model.session.apply_log(
+                &LogEvent::LevelUp {
+                    character: "FixtureCharacter".into(),
+                    level: 10,
+                },
+                0,
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("장비 준비됨 (1)").is_some(), enabled);
+    }
 }

@@ -199,6 +199,11 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             elapsed_secs: 73,
             deaths: 0,
             portals: 2,
+            mechanics: vec![
+                exile_core::map_tracker::LeagueMechanic::Blight,
+                exile_core::map_tracker::LeagueMechanic::Expedition,
+            ],
+            note: "북쪽 제단 확인".into(),
             active: true,
         }),
         stats: MapSessionStats {
@@ -218,6 +223,8 @@ pub fn map_tracker() -> MapTrackerSnapshot {
                 elapsed_secs,
                 deaths,
                 portals,
+                mechanics: vec![exile_core::map_tracker::LeagueMechanic::Bestiary],
+                note: "보스 처치".into(),
             })
             .collect(),
     }

@@ -19,6 +19,7 @@ fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestCon
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let (view, cx) = app.add_window_view(|_, _| {
@@ -27,6 +28,7 @@ fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestCon
             "poe.db: 속성 부여".into(),
             "craft of exile".into(),
         ])
+        .with_notes(vec!["에센스 타락 안내".into()])
     });
     cx.run_until_parked();
     (view, cx)
@@ -36,9 +38,11 @@ fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestCon
 fn renders_entries_in_order() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app);
+    let note = cx.debug_bounds("item-note-0").unwrap();
     let wiki = cx.debug_bounds("wiki: 장비").unwrap();
     let mods = cx.debug_bounds("poe.db: 속성 부여").unwrap();
     let craft = cx.debug_bounds("craft of exile").unwrap();
+    assert!(note.bottom() <= wiki.top());
     assert!(wiki.bottom() <= mods.top() && mods.bottom() <= craft.top());
 }
 
@@ -73,6 +77,7 @@ fn long_label_fits_its_fixed_height_row() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let long = Box::leak("아주 긴 아이템 링크 메뉴 라벨 ".repeat(40).into_boxed_str()) as &str;
@@ -100,6 +105,9 @@ fn only_a_complete_left_click_emits_the_picked_index() {
             }
         })
     });
+    let note = cx.debug_bounds("item-note-0").unwrap().center();
+    cx.simulate_click(note, Modifiers::default());
+    assert!(picks.borrow().is_empty());
     for (clicks_before, label) in ["craft of exile", "wiki: 장비", "poe.db: 속성 부여"]
         .into_iter()
         .enumerate()

@@ -14,13 +14,13 @@ use crate::{Diagnostic, DiagnosticKind, line_col};
 mod fields;
 mod hotkey;
 mod save;
-mod validate;
+pub(crate) mod validate;
 
 use fields::SettingValue;
 use hotkey::optional_hotkey;
 use validate::{
-    copy_wait_ms, font_size, guide_fade_seconds, long_press_ms, lookahead_steps, paste_delay_ms,
-    tolerance, wheel_throttle_ms,
+    auto_close_minutes, copy_wait_ms, font_size, guide_fade_seconds, long_press_ms,
+    lookahead_steps, overlay_opacity, paste_delay_ms, tolerance, wheel_throttle_ms,
 };
 
 pub use fields::{changed_count, changed_edits};
@@ -120,6 +120,12 @@ pub struct Hotkeys {
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_cheatsheet: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_anoints: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_notepad: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub toggle_alarm: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_map_tracker: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub fast_travel: Option<Hotkey>,
@@ -133,6 +139,7 @@ pub const COPY_WAIT_MS_RANGE: RangeInclusive<u32> = 0..=2000;
 pub const PASTE_DELAY_MS_RANGE: RangeInclusive<u32> = 0..=2000;
 pub const WHEEL_THROTTLE_MS_RANGE: RangeInclusive<u32> = 0..=5000;
 pub const LOOKAHEAD_STEPS_RANGE: RangeInclusive<u32> = 0..=20;
+pub const MAP_ROLL_THRESHOLD_RANGE: RangeInclusive<u32> = 0..=999;
 pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -198,6 +205,9 @@ pub struct Debug {
 
 const FONT_SIZE_RANGE: std::ops::RangeInclusive<u8> = 8..=48;
 
+pub const OVERLAY_OPACITY_RANGE: RangeInclusive<u8> = 20..=100;
+pub const AUTO_CLOSE_MINUTES_RANGE: RangeInclusive<u16> = 0..=120;
+
 pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 1..=60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -206,10 +216,16 @@ pub struct Ui {
     pub font_family: String,
     #[serde(deserialize_with = "font_size")]
     pub font_size: u8,
+    #[serde(deserialize_with = "overlay_opacity")]
+    pub overlay_opacity: u8,
+    #[serde(deserialize_with = "auto_close_minutes")]
+    pub auto_close_minutes: u16,
     pub guide_fade: bool,
     #[serde(deserialize_with = "guide_fade_seconds")]
     pub guide_fade_seconds: u8,
     pub campaign_timer: bool,
+    pub guide_xp_penalty: bool,
+    pub guide_gear_tracker: bool,
     pub zone_layouts: bool,
     pub lab_layout: bool,
 }
@@ -219,9 +235,13 @@ impl Default for Ui {
         Self {
             font_family: "Spoqa Han Sans Neo".into(),
             font_size: 14,
+            overlay_opacity: 100,
+            auto_close_minutes: 0,
             guide_fade: false,
             guide_fade_seconds: 5,
             campaign_timer: false,
+            guide_xp_penalty: true,
+            guide_gear_tracker: false,
             zone_layouts: true,
             lab_layout: false,
         }
@@ -243,6 +263,84 @@ fn vendor_alert_max_level() -> u32 {
 
 pub const VENDOR_ALERT_MAX_LEVEL_RANGE: RangeInclusive<u32> = 1..=100;
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GuideSettings {
+    pub enabled: bool,
+}
+
+impl Default for GuideSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MapTrackerSettings {
+    pub enabled: bool,
+    pub hide_when_paused: bool,
+    pub track_side_areas: bool,
+    pub track_league_mechanics: bool,
+    pub portal_reminder: bool,
+}
+
+impl Default for MapTrackerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hide_when_paused: false,
+            track_side_areas: true,
+            track_league_mechanics: true,
+            portal_reminder: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CheatSheetsSettings {
+    pub enabled: bool,
+    pub essence_tooltip: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct QolSettings {
+    pub notepad_enabled: bool,
+    pub alarm_enabled: bool,
+}
+
+impl Default for QolSettings {
+    fn default() -> Self {
+        Self {
+            notepad_enabled: true,
+            alarm_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct AnointsSettings {
+    pub enabled: bool,
+}
+
+impl Default for AnointsSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+impl Default for CheatSheetsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            essence_tooltip: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -251,8 +349,13 @@ pub struct Settings {
     pub game: Game,
     pub paths: Paths,
     pub hotkeys: Hotkeys,
+    pub guide: GuideSettings,
     pub chat_macros: ChatMacros,
     pub map_info: MapInfoSettings,
+    pub map_tracker: MapTrackerSettings,
+    pub cheatsheets: CheatSheetsSettings,
+    pub anoints: AnointsSettings,
+    pub qol: QolSettings,
     pub timing: Timing,
     pub progress: Progress,
     pub capture: Capture,
@@ -269,8 +372,13 @@ impl Default for Settings {
             game: Game::default(),
             paths: Paths::default(),
             hotkeys: Hotkeys::default(),
+            guide: GuideSettings::default(),
             chat_macros: ChatMacros::default(),
             map_info: MapInfoSettings::default(),
+            map_tracker: MapTrackerSettings::default(),
+            cheatsheets: CheatSheetsSettings::default(),
+            anoints: AnointsSettings::default(),
+            qol: QolSettings::default(),
             timing: Timing::default(),
             progress: Progress::default(),
             capture: Capture::default(),
@@ -328,8 +436,23 @@ impl Settings {
             Settings::deserialize(TomlDeserializer::from(root)).map_err(diagnostic)?;
         let default_hint = settings.hotkeys.guide_hint;
         if !hint_explicit
+            && settings.guide.enabled
             && SettingKey::ALL.into_iter().any(|key| {
-                key != SettingKey::GuideHint
+                use SettingKey::*;
+                let enabled = match key {
+                    GuideHint => false,
+                    GuidePrev | GuideNext | ToggleGuide | ToggleGuideSelect => {
+                        settings.guide.enabled
+                    }
+                    ToggleMapTracker => settings.map_tracker.enabled,
+                    ToggleCheatSheet => settings.cheatsheets.enabled,
+                    ToggleAnoints => settings.anoints.enabled,
+                    ToggleNotepad => settings.qol.notepad_enabled,
+                    ToggleAlarm => settings.qol.alarm_enabled,
+                    FastTravel | CustomMacros => settings.chat_macros.enabled,
+                    _ => true,
+                };
+                enabled
                     && match key.value(&settings) {
                         SettingValue::Hotkey(other) => Some(*other) == default_hint,
                         SettingValue::OptionalHotkey(other) => *other == default_hint,
@@ -359,7 +482,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 37] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 55] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -409,11 +532,16 @@ setting_keys! {
         ToggleSettings => toggle_settings: OptionalHotkey,
         ToggleDebug => toggle_debug: OptionalHotkey,
         ToggleCheatSheet => toggle_cheatsheet: OptionalHotkey,
+        ToggleAnoints => toggle_anoints: OptionalHotkey,
+        ToggleNotepad => toggle_notepad: OptionalHotkey,
+        ToggleAlarm => toggle_alarm: OptionalHotkey,
         ToggleMapTracker => toggle_map_tracker: OptionalHotkey,
         FastTravel => fast_travel: OptionalHotkey,
         CustomMacros => custom_macros: OptionalHotkey,
     },
+    guide { GuideEnabled => enabled: Flag },
     chat_macros {
+        ChatMacrosEnabled => enabled: Flag,
         FastTravelDestinations => fast_travel: Strings,
         CustomMacroCommands => custom: Strings,
     },
@@ -422,6 +550,27 @@ setting_keys! {
         MapInfoCritical => critical: Strings,
         MapInfoWarn => warn: Strings,
         MapInfoIgnored => ignored: Strings,
+        MapInfoMinQuantity => min_quantity: Number,
+        MapInfoMinRarity => min_rarity: Number,
+        MapInfoMinPackSize => min_pack_size: Number,
+    },
+    map_tracker {
+        MapTrackerEnabled => enabled: Flag,
+        MapTrackerHideWhenPaused => hide_when_paused: Flag,
+        MapTrackerTrackSideAreas => track_side_areas: Flag,
+        MapTrackerTrackLeagueMechanics => track_league_mechanics: Flag,
+        MapTrackerPortalReminder => portal_reminder: Flag,
+    },
+    qol {
+        NotepadEnabled => notepad_enabled: Flag,
+        AlarmEnabled => alarm_enabled: Flag,
+    },
+    anoints {
+        AnointsEnabled => enabled: Flag,
+    },
+    cheatsheets {
+        CheatSheetsEnabled => enabled: Flag,
+        CheatSheetsEssenceTooltip => essence_tooltip: Flag,
     },
     timing {
         LongPressMs => long_press_ms: Number,
@@ -437,6 +586,34 @@ setting_keys! {
         ForceRedraw => force_redraw: Flag,
         SaveFailedCaptures => save_failed_captures: Flag,
     },
+}
+
+impl SettingKey {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GuideEnabled => "액트 가이드",
+            Self::MapInfoEnabled => "맵 모드 위험도",
+            Self::MapTrackerEnabled => "맵핑 트래커",
+            Self::MapInfoMinQuantity => "수량",
+            Self::MapInfoMinRarity => "희귀도",
+            Self::MapInfoMinPackSize => "무리 규모",
+            Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
+            Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
+            Self::MapTrackerTrackLeagueMechanics => "리그 콘텐츠 감지",
+            Self::MapTrackerPortalReminder => "복귀 시 콘텐츠 리마인더",
+            Self::CheatSheetsEnabled => "치트시트",
+            Self::NotepadEnabled => "메모장",
+            Self::AlarmEnabled => "알람",
+            Self::ToggleNotepad => "고정 메모 표시 전환",
+            Self::ToggleAlarm => "알람 열기",
+            Self::AnointsEnabled => "성유 · 감정",
+            Self::ToggleAnoints => "성유 · 감정 열기",
+            Self::CheatSheetsEssenceTooltip => "에센스 타락 안내",
+            Self::ChatMacrosEnabled => "채팅 매크로",
+            Self::FastTravelDestinations => "이동 목적지",
+            _ => binding_label(self.name()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -472,6 +649,10 @@ pub enum SettingsSaveError {
         max = FONT_SIZE_RANGE.end()
     )]
     InvalidFontSize(u8),
+    #[error("오버레이 불투명도 {0}%는 20~100% 사이여야 합니다")]
+    InvalidOverlayOpacity(u8),
+    #[error("자동 종료 시간 {0}분은 0~120분 사이여야 합니다")]
+    InvalidAutoCloseMinutes(u16),
     #[error(
         "{0}초는 허용 범위 {min}..={max}초 밖입니다",
         min = GUIDE_FADE_SECONDS_RANGE.start(),

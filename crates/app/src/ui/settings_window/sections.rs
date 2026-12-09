@@ -1,10 +1,18 @@
-use exile_core::settings::{GUIDE_FADE_SECONDS_RANGE, Ui};
+use std::path::{Path, PathBuf};
+
+use exile_core::{
+    cheatsheets::SheetTab,
+    settings::{
+        AUTO_CLOSE_MINUTES_RANGE, GUIDE_FADE_SECONDS_RANGE, OVERLAY_OPACITY_RANGE, SettingKey, Ui,
+    },
+};
+use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
     ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, div,
     prelude::*, uniform_list,
 };
 
-use super::{GuideTab, SettingsEvent, SettingsWindow};
+use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow};
 use crate::ui::{
     character_settings::CharacterViewMode,
     map_info::is_left_click,
@@ -22,6 +30,363 @@ fn font_family_installed(name: &str) -> bool {
 }
 
 impl SettingsWindow {
+    fn shortcut(
+        &self,
+        label: &'static str,
+        id: &'static str,
+        open: impl Fn(&Self, &Context<Self>) -> Result<(), String> + 'static,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        theme::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
+            .self_start()
+            .id(id)
+            .debug_selector(move || id.into())
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+            .on_click(cx.listener(move |this, click, _, cx| {
+                if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
+                    && !this.any_composing(cx)
+                {
+                    this.shortcut_error = open(this, cx)
+                        .err()
+                        .map(|error| format!("{label} 실패 · {error}"));
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn game_home(&self, cx: &Context<Self>) -> Result<PathBuf, String> {
+        self.settings
+            .read(cx)
+            .search_strings_file()
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "게임 설정 폴더를 찾을 수 없습니다".into())
+    }
+
+    pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(
+                SettingKey::MapTrackerEnabled,
+                settings.map_tracker.enabled,
+                scale,
+                cx,
+            ))
+            .child(
+                theme::settings_group(
+                    "표시와 추적",
+                    theme::settings_card_rows(
+                        [
+                            (
+                                SettingKey::MapTrackerHideWhenPaused,
+                                settings.map_tracker.hide_when_paused,
+                            ),
+                            (
+                                SettingKey::MapTrackerTrackSideAreas,
+                                settings.map_tracker.track_side_areas,
+                            ),
+                            (SettingKey::MapTrackerTrackLeagueMechanics, settings.map_tracker.track_league_mechanics),
+                            (SettingKey::MapTrackerPortalReminder, settings.map_tracker.portal_reminder),
+                        ]
+                        .map(|(key, checked)| {
+                            self.toggle_row_enabled(
+                                key,
+                                key.label(),
+                                checked,
+                                settings.map_tracker.enabled,
+                                scale,
+                                cx,
+                            )
+                        }).into_iter().chain([
+                            theme::settings_card_row(theme, scale)
+                                .text_size(theme.px(12., scale))
+                                .text_color(theme::DIM_TEXT)
+                                .child("콘텐츠 감지에는 production_Config.ini의 output_all_dialogue_to_chat=true 설정이 필요합니다."),
+                        ]),
+                        theme,
+                        scale,
+                    ),
+                    theme,
+                    scale,
+                )
+                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+            )
+            .child(
+                theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            SettingKey::ToggleMapTracker,
+                            settings.hotkeys.toggle_map_tracker,
+                            scale,
+                            cx,
+                        ),
+                        theme::settings_card_row(theme, scale).child(self.shortcut(
+                            "맵 기록 폴더 열기",
+                            "settings-open-map-runs",
+                            |this, cx| {
+                                let home = this.game_home(cx)?;
+                                reveal_file_or_folder(&home.join("map-runs.csv"), &home)
+                            },
+                            scale,
+                            cx,
+                        )),
+                    ],
+                    theme,
+                    scale,
+                )
+                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+            )
+    }
+
+    pub(super) fn refresh_user_sheets(&mut self, cx: &Context<Self>) {
+        self.user_sheets = self.game_home(cx).map_or_else(
+            |_| Vec::new(),
+            |home| crate::ui::cheatsheets::scan_user_sheets(&home.join("cheatsheets")),
+        );
+    }
+
+    pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let enabled = settings.anoints.enabled;
+        let status = self.session.read(cx).session.anoints.1.label();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(SettingKey::AnointsEnabled, enabled, scale, cx))
+            .child(theme::settings_card_rows(
+                [
+                    self.key_row(
+                        SettingKey::ToggleAnoints,
+                        settings.hotkeys.toggle_anoints,
+                        scale,
+                        cx,
+                    )
+                    .when(!enabled, |row| row.opacity(0.55)),
+                    theme::settings_card_row(theme, scale).child(
+                        theme::settings_secondary(theme, scale)
+                            .debug_selector({
+                                let status = status.clone();
+                                move || format!("settings-anoints-data:{status}")
+                            })
+                            .child(status),
+                    ),
+                ],
+                theme,
+                scale,
+            ))
+    }
+
+    pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let enabled = settings.cheatsheets.enabled;
+        let sheets = SheetTab::for_game(self.session.read(cx).session.game())
+            .iter()
+            .map(|sheet| sheet.label())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let kind = if enabled {
+            ButtonKind::Normal
+        } else {
+            ButtonKind::Disabled
+        };
+        let user_sheet_button =
+            |label: &'static str, id: &'static str, run: fn(&mut Self, &Context<Self>)| {
+                theme::settings_control(label, kind, theme, scale)
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .when(enabled, |button| {
+                        button
+                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                            .on_click(cx.listener(move |this, click, _, cx| {
+                                if this.edits.pending.pending().cheatsheets.enabled
+                                    && (is_left_click(click)
+                                        || matches!(click, ClickEvent::Keyboard(_)))
+                                    && !this.any_composing(cx)
+                                {
+                                    run(this, cx);
+                                    cx.notify();
+                                }
+                            }))
+                    })
+            };
+        let open = user_sheet_button(
+            "이미지 폴더 열기",
+            "settings-open-user-sheets",
+            |this, cx| {
+                let result = this.game_home(cx).and_then(|home| {
+                    let dir = home.join("cheatsheets");
+                    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                    open_folder(&dir)
+                });
+                this.shortcut_error = result
+                    .err()
+                    .map(|error| format!("이미지 폴더 열기 실패 · {error}"));
+            },
+        );
+        let refresh = user_sheet_button(
+            "다시 읽기",
+            "settings-refresh-user-sheets",
+            Self::refresh_user_sheets,
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(
+                SettingKey::CheatSheetsEnabled,
+                enabled,
+                scale,
+                cx,
+            ))
+            .child(
+                theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            SettingKey::ToggleCheatSheet,
+                            settings.hotkeys.toggle_cheatsheet,
+                            scale,
+                            cx,
+                        ),
+                        theme::settings_card_row(theme, scale)
+                            .child(theme::settings_secondary(theme, scale).child(sheets)),
+                        self.toggle_row_enabled(
+                            SettingKey::CheatSheetsEssenceTooltip,
+                            SettingKey::CheatSheetsEssenceTooltip.label(),
+                            settings.cheatsheets.essence_tooltip,
+                            enabled,
+                            scale,
+                            cx,
+                        ),
+                    ],
+                    theme,
+                    scale,
+                )
+                .when(!enabled, |group| group.opacity(0.55)),
+            )
+            .child(
+                theme::settings_group(
+                    "사용자 이미지 시트",
+                    theme::settings_card_rows(
+                        [
+                            theme::settings_card_row(theme, scale)
+                                .flex_row()
+                                .justify_start()
+                                .items_center()
+                                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                                .child(open.self_start())
+                                .child(refresh),
+                            theme::settings_card_row(theme, scale).child(
+                                theme::settings_secondary(theme, scale)
+                                    .flex()
+                                    .flex_col()
+                                    .when(self.user_sheets.is_empty(), |list| {
+                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣으면 치트시트 탭에 표시됩니다")
+                                    })
+                                    .children(self.user_sheets.iter().map(|sheet| {
+                                        let name = sheet
+                                            .path
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into_owned();
+                                        let selector = format!("settings-user-sheet-{name}");
+                                        div()
+                                            .truncate()
+                                            .debug_selector(move || selector)
+                                            .child(name)
+                                    })),
+                            ),
+                        ],
+                        theme,
+                        scale,
+                    ),
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "settings-user-sheets".into())
+                .when(!settings.cheatsheets.enabled, |group| group.opacity(0.55)),
+            )
+    }
+
+    pub(super) fn search_controls(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let (site, label) = if self.poe1 {
+            ("https://poe.re", "poe.re 열기")
+        } else {
+            ("https://poe2.re", "poe2.re 열기")
+        };
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .child(
+                self.key_row(
+                    SettingKey::Universal,
+                    self.edits.pending.pending().hotkeys.universal,
+                    scale,
+                    cx,
+                )
+                .flex_1(),
+            )
+            .child(div().child(self.shortcut(
+                label,
+                "settings-open-poe-re",
+                move |_, _| open_url(site),
+                scale,
+                cx,
+            )))
+    }
+
+    fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let total = self.search.calibration.len();
+        let ready = self
+            .search
+            .calibration
+            .values()
+            .filter(|(need, _)| *need == crate::omni::CalibrationNeed::Ready)
+            .count();
+        let summary = if !self.search.calibration_loaded {
+            "검색 목록에서 확인".into()
+        } else if total == 0 {
+            "보정 대상 없음".into()
+        } else {
+            format!("보정 완료 {ready}/{total}")
+        };
+        theme::settings_card_row(theme, scale).child(
+            theme::settings_single_row(theme, scale)
+                .child(
+                    theme::settings_secondary(theme, scale)
+                        .debug_selector(|| format!("settings-calibration-summary:{summary}"))
+                        .child(summary),
+                )
+                .child(
+                    theme::settings_control("검색 목록", ButtonKind::Normal, theme, scale)
+                        .id("settings-open-search-calibration")
+                        .debug_selector(|| "settings-open-search-calibration".into())
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                        .on_click(cx.listener(|this, click, window, cx| {
+                            if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
+                                && !this.any_composing(cx)
+                            {
+                                this.select_section(SettingsSection::SearchStrings, window, cx);
+                            }
+                        })),
+                ),
+        )
+    }
+
     pub(super) fn update_font_filter(&mut self, input: &TextInput) -> bool {
         if input.is_composing() || input.text() == self.font_query {
             return false;
@@ -146,6 +511,29 @@ impl SettingsWindow {
         );
     }
 
+    fn toggle_guide_xp_penalty(&mut self, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
+                guide_xp_penalty: !self.ui.guide_xp_penalty,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
+    fn toggle_guide_gear_tracker(&mut self, cx: &mut Context<Self>) {
+        if !self.edits.pending.pending().guide.enabled {
+            return;
+        }
+        self.change(
+            Ui {
+                guide_gear_tracker: !self.ui.guide_gear_tracker,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
     fn toggle_zone_layouts(&mut self, cx: &mut Context<Self>) {
         self.change(
             Ui {
@@ -187,6 +575,39 @@ impl SettingsWindow {
                 cx,
             );
         }
+    }
+
+    fn step_overlay_opacity(&mut self, delta: i8, cx: &mut Context<Self>) {
+        let overlay_opacity = self
+            .ui
+            .overlay_opacity
+            .saturating_add_signed(delta)
+            .clamp(*OVERLAY_OPACITY_RANGE.start(), *OVERLAY_OPACITY_RANGE.end());
+        self.change(
+            Ui {
+                overlay_opacity,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
+    fn step_auto_close(&mut self, delta: i8, cx: &mut Context<Self>) {
+        let auto_close_minutes = self
+            .ui
+            .auto_close_minutes
+            .saturating_add_signed(i16::from(delta))
+            .clamp(
+                *AUTO_CLOSE_MINUTES_RANGE.start(),
+                *AUTO_CLOSE_MINUTES_RANGE.end(),
+            );
+        self.change(
+            Ui {
+                auto_close_minutes,
+                ..self.ui.clone()
+            },
+            cx,
+        );
     }
 
     pub(super) fn step_button(
@@ -403,12 +824,84 @@ impl SettingsWindow {
                 .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
                 .child(self.font_size_control(scale, cx)),
         );
-        theme::settings_group(
-            "글꼴과 크기",
-            theme::settings_card_rows([font, size], theme, scale),
-            theme,
-            scale,
-        )
+        let opacity = self.ui.overlay_opacity;
+        let minutes = self.ui.auto_close_minutes;
+        let rows = [
+            (
+                "오버레이 불투명도",
+                format!("{opacity}%"),
+                opacity > *OVERLAY_OPACITY_RANGE.start(),
+                opacity < *OVERLAY_OPACITY_RANGE.end(),
+                [
+                    "settings-overlay-opacity-minus",
+                    "settings-overlay-opacity-plus",
+                ],
+                Self::step_overlay_opacity as fn(&mut Self, i8, &mut Context<Self>),
+            ),
+            (
+                "게임 종료 후 자동 종료",
+                if minutes == 0 {
+                    "끄기".into()
+                } else {
+                    format!("{minutes}분")
+                },
+                minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
+                minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
+                ["settings-auto-close-minus", "settings-auto-close-plus"],
+                Self::step_auto_close,
+            ),
+        ]
+        .map(
+            |(label, value, can_decrease, can_increase, [minus, plus], step)| {
+                theme::settings_card_row(theme, scale).child(
+                    theme::settings_single_row(theme, scale)
+                        .child(self.setting_label(label, None))
+                        .child(
+                            theme::settings_stepper(theme, scale)
+                                .child(Self::step_button(-5, can_decrease, minus, step, scale, cx))
+                                .child(theme::settings_stepper_value(theme, scale).child(value))
+                                .child(Self::step_button(5, can_increase, plus, step, scale, cx)),
+                        ),
+                )
+            },
+        );
+        let [opacity, auto_close] = rows;
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(theme::settings_group(
+                "화면과 오버레이",
+                theme::settings_card_rows([font, size, opacity, auto_close], theme, scale),
+                theme,
+                scale,
+            ))
+            .child(self.common_hotkeys(scale, cx))
+            .child(theme::settings_group(
+                "바로가기",
+                theme::settings_card_rows(
+                    [theme::settings_card_row(theme, scale).child(self.shortcut(
+                        "설정 폴더 열기",
+                        "settings-open-folder",
+                        |this, cx| {
+                            let dir = this
+                                .settings
+                                .read(cx)
+                                .path
+                                .parent()
+                                .filter(|path| !path.as_os_str().is_empty())
+                                .ok_or("설정 폴더를 찾을 수 없습니다")?;
+                            open_folder(dir)
+                        },
+                        scale,
+                        cx,
+                    ))],
+                    theme,
+                    scale,
+                ),
+                theme,
+                scale,
+            ))
     }
 
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -493,6 +986,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(gap)
+            .children(self.client_groups(scale, cx))
             .child(theme::settings_group(
                 "키 타이밍 (ms)",
                 theme::settings_card_rows(self.timing_fields(scale, cx), theme, scale),
@@ -507,8 +1001,14 @@ impl SettingsWindow {
                     .child(
                         theme::settings_group(
                             "화면 감지",
-                            theme::settings_card_rows(self.screen_fields(scale, cx), theme, scale)
-                                .flex_1(),
+                            theme::settings_card_rows(
+                                self.screen_fields(scale, cx)
+                                    .into_iter()
+                                    .chain([self.calibration_summary(scale, cx)]),
+                                theme,
+                                scale,
+                            )
+                            .flex_1(),
                             theme,
                             scale,
                         )
@@ -518,7 +1018,15 @@ impl SettingsWindow {
                         theme::settings_group(
                             "디버그",
                             theme::settings_card_rows(
-                                self.debug_flags(scale, cx).chain([diagnostics]),
+                                self.debug_flags(scale, cx).chain([
+                                    self.key_row(
+                                        SettingKey::ToggleDebug,
+                                        self.edits.pending.pending().hotkeys.toggle_debug,
+                                        scale,
+                                        cx,
+                                    ),
+                                    diagnostics,
+                                ]),
                                 theme,
                                 scale,
                             )
@@ -531,8 +1039,13 @@ impl SettingsWindow {
             )
     }
 
+    pub(crate) fn guide_enabled(&self) -> bool {
+        self.edits.pending.pending().guide.enabled
+    }
+
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        let enabled = self.guide_enabled();
         let selected = match self.section.guide_tab {
             GuideTab::Gems if !self.poe1 => GuideTab::General,
             tab => tab,
@@ -555,6 +1068,7 @@ impl SettingsWindow {
             .flex_col()
             .flex_shrink_0()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(SettingKey::GuideEnabled, enabled, scale, cx))
             .child(
                 div()
                     .flex()
@@ -601,7 +1115,10 @@ impl SettingsWindow {
                     ),
             )
             .when(selected == GuideTab::General, |content| {
-                content.child(self.guide_general(wide, scale, cx))
+                content.child(
+                    self.guide_general(wide, scale, cx)
+                        .when(!enabled, |group| group.opacity(0.55)),
+                )
             })
             .when(selected != GuideTab::General, |content| {
                 content.child(self.character.clone())
@@ -680,6 +1197,18 @@ impl SettingsWindow {
                 Self::toggle_campaign_timer,
             ),
             toggle_row(
+                "경험치 패널티",
+                self.ui.guide_xp_penalty,
+                "settings-guide-xp-penalty",
+                Self::toggle_guide_xp_penalty,
+            ),
+            toggle_row(
+                "레벨링 장비 추적",
+                self.ui.guide_gear_tracker,
+                "settings-guide-gear-tracker",
+                Self::toggle_guide_gear_tracker,
+            ),
+            toggle_row(
                 "지역 배치 그림",
                 self.ui.zone_layouts,
                 "settings-zone-layouts",
@@ -738,7 +1267,27 @@ impl SettingsWindow {
             )
             .child(theme::settings_group(
                 "가이드 폴더",
-                theme::settings_card_rows([self.guide_folder_row(scale, cx)], theme, scale),
+                theme::settings_card_rows(
+                    [
+                        self.guide_folder_row(scale, cx),
+                        theme::settings_card_row(theme, scale).child(self.shortcut(
+                            "폴더 열기",
+                            "settings-open-guide-folder",
+                            |this, cx| {
+                                let configured = &this.edits.pending.pending().paths.guide_dir;
+                                if configured.is_empty() {
+                                    open_folder(&this.game_home(cx)?.join("guide"))
+                                } else {
+                                    open_folder(Path::new(configured))
+                                }
+                            },
+                            scale,
+                            cx,
+                        )),
+                    ],
+                    theme,
+                    scale,
+                ),
                 theme,
                 scale,
             ))

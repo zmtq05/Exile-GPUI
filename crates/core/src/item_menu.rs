@@ -54,6 +54,7 @@ pub const EQUIPMENT_CLASSES: [&str; 39] = [
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemMenu {
     pub entries: Vec<MenuEntry>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,7 +268,23 @@ fn liquid_emotion(name: &str) -> bool {
 }
 
 pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
-    let mut menu = ItemMenu::default();
+    build_with_options(item, clip, pack, true)
+}
+
+pub fn build_with_options(
+    item: &ItemText,
+    clip: &str,
+    pack: &DataPack,
+    essence_tooltip: bool,
+) -> ItemMenu {
+    let mut menu = ItemMenu {
+        notes: if essence_tooltip {
+            crate::essence::notes(item, pack)
+        } else {
+            Vec::new()
+        },
+        ..ItemMenu::default()
+    };
     let base = item.base.as_deref().and_then(|ko| pack.base_by_ko(ko));
     let base_en = base.map(|b| b.en.as_str());
     let class = pack
@@ -339,7 +356,13 @@ pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
             if liquid_emotion(english_name) {
                 Some("Liquid emotion")
             } else {
-                special.or_else(|| (!contains_ci(class, "currency")).then_some(class))
+                special.or_else(|| {
+                    if class.eq_ignore_ascii_case("Corpses") {
+                        Some("Corpse item")
+                    } else {
+                        (!contains_ci(class, "currency")).then_some(class)
+                    }
+                })
             }
         });
         if let Some(target) = wiki_class {

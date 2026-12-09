@@ -63,6 +63,8 @@ impl SettingsWindow {
             .into_iter()
             .chain(self.edits.fields().map(|field| &field.entity))
             .chain(self.search.inputs())
+            .chain(self.note_inputs.iter())
+            .chain(std::iter::once(&self.preset_input))
     }
 
     fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {

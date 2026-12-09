@@ -1,11 +1,54 @@
 use exile_core::game::Game;
-use exile_core::input::bindings::{BindingError, ResolvedKey};
+use exile_core::input::bindings::{BindingError, Mode, ResolvedKey, build_tables};
+use exile_core::input::machine::ActionKey;
 use exile_core::settings::*;
 use exile_core::*;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+#[test]
+fn guide_xp_penalty_defaults_on_and_save_ui_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let legacy = "[ui]\nfont_size = 14 # keep\n";
+    fs::write(&path, legacy).unwrap();
+    let base = Settings::parse(&path, legacy).unwrap().ui;
+    assert!(base.guide_xp_penalty);
+    let off = Ui {
+        guide_xp_penalty: false,
+        ..base.clone()
+    };
+    save_ui(&path, &base, &off).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("font_size = 14 # keep"));
+    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, off);
+    save_ui(&path, &off, &base).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, base);
+}
+
+#[test]
+fn gear_tracker_and_essence_settings_round_trip_from_legacy_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let legacy = "[ui]\nfont_size = 14 # keep\n[cheatsheets]\nenabled = true\n";
+    fs::write(&path, legacy).unwrap();
+    let base = Settings::parse(&path, legacy).unwrap();
+    assert!(!base.ui.guide_gear_tracker);
+    assert!(base.cheatsheets.essence_tooltip);
+    let mut pending = base.clone();
+    pending.ui.guide_gear_tracker = true;
+    pending.cheatsheets.essence_tooltip = false;
+    save_settings(&path, &base, &pending, resolve).unwrap();
+    save_ui(&path, &base.ui, &pending.ui).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("font_size = 14 # keep"));
+    let loaded = Settings::parse(&path, &saved).unwrap();
+    assert!(loaded.ui.guide_gear_tracker);
+    assert!(!loaded.cheatsheets.essence_tooltip);
+}
 
 #[test]
 fn vendor_alert_root_edits_preserve_comments_and_sections() {
@@ -67,6 +110,104 @@ fn vendor_alert_level_bounds_apply_to_parse_and_save() {
 }
 
 #[test]
+fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, "").unwrap();
+    let base = Settings::parse(&path, "").unwrap();
+    assert!(base.qol.notepad_enabled && base.qol.alarm_enabled);
+    assert!(base.hotkeys.toggle_notepad.is_none() && base.hotkeys.toggle_alarm.is_none());
+    let mut pending = base.clone();
+    pending.hotkeys.toggle_notepad = Some(Hotkey::parse("F11").unwrap());
+    pending.hotkeys.toggle_alarm = Some(Hotkey::parse("F12").unwrap());
+    save_settings(&path, &base, &pending, resolve).unwrap();
+    let loaded = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(loaded.hotkeys.toggle_notepad, pending.hotkeys.toggle_notepad);
+    assert_eq!(loaded.hotkeys.toggle_alarm, pending.hotkeys.toggle_alarm);
+    let note = resolve(&loaded.hotkeys.toggle_notepad.unwrap()).unwrap();
+    let alarm = resolve(&loaded.hotkeys.toggle_alarm.unwrap()).unwrap();
+    for (notepad_enabled, alarm_enabled) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut settings = loaded.clone();
+        settings.qol.notepad_enabled = notepad_enabled;
+        settings.qol.alarm_enabled = alarm_enabled;
+        let tables = build_tables(&settings, resolve).unwrap();
+        let table = &tables[Mode::Default as usize];
+        assert_eq!(table.get(note.index(), note.modifiers).map(|b| b.action), notepad_enabled.then_some(ActionKey::ToggleNotepad));
+        assert_eq!(table.get(alarm.index(), alarm.modifiers).map(|b| b.action), alarm_enabled.then_some(ActionKey::ToggleAlarm));
+        settings.hotkeys.toggle_notepad = Some(settings.hotkeys.omni);
+        let errors = validate(&settings, Some(SettingKey::ToggleNotepad), resolve);
+        assert_eq!(!errors.is_empty(), notepad_enabled);
+        settings.hotkeys.toggle_notepad = loaded.hotkeys.toggle_notepad;
+        settings.hotkeys.toggle_alarm = Some(settings.hotkeys.omni);
+        let errors = validate(&settings, Some(SettingKey::ToggleAlarm), resolve);
+        assert_eq!(!errors.is_empty(), alarm_enabled);
+    }
+    pending.qol.notepad_enabled = false;
+    pending.qol.alarm_enabled = false;
+    save_settings(&path, &loaded, &pending, resolve).unwrap();
+    let disabled = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(disabled.qol, pending.qol);
+}
+
+#[test]
+fn anoints_settings_round_trip_and_disabled_hotkeys_are_omitted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, "").unwrap();
+    let base = Settings::parse(&path, "").unwrap();
+    assert!(base.anoints.enabled);
+    assert!(base.hotkeys.toggle_anoints.is_none());
+
+    let mut pending = base.clone();
+    pending.hotkeys.toggle_anoints = Some(Hotkey::parse("F11").unwrap());
+    save_settings(&path, &base, &pending, resolve).unwrap();
+    let loaded = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        loaded.hotkeys.toggle_anoints,
+        pending.hotkeys.toggle_anoints
+    );
+    let key = resolve(&loaded.hotkeys.toggle_anoints.unwrap()).unwrap();
+    let tables = build_tables(&loaded, resolve).unwrap();
+    assert_eq!(
+        tables[Mode::Default as usize]
+            .get(key.index(), key.modifiers)
+            .unwrap()
+            .action,
+        ActionKey::ToggleAnoints
+    );
+    pending.anoints.enabled = false;
+    save_settings(&path, &loaded, &pending, resolve).unwrap();
+    let disabled = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!disabled.anoints.enabled);
+    assert!(
+        build_tables(&disabled, resolve).unwrap()[Mode::Default as usize]
+            .get(key.index(), key.modifiers)
+            .is_none()
+    );
+    pending.hotkeys.toggle_anoints = Some(pending.hotkeys.omni);
+    assert!(validate(&pending, None, resolve).is_empty());
+    pending.anoints.enabled = true;
+    assert!(!validate(&pending, Some(SettingKey::ToggleAnoints), resolve).is_empty());
+}
+
+#[test]
+fn disabled_module_tab_keeps_the_implicit_guide_hint_until_reenabled() {
+    let (mut settings, warning) = Settings::parse_with_warning(
+        Path::new("settings.toml"),
+        "[cheatsheets]\nenabled = false\n[hotkeys]\ntoggle_cheatsheet = 'Tab'\n",
+    )
+    .unwrap();
+    assert_eq!(warning, None);
+    assert_eq!(settings.hotkeys.guide_hint, Hotkey::parse("Tab").ok());
+    assert!(validate(&settings, None, resolve).is_empty());
+    settings.cheatsheets.enabled = true;
+    let errors = validate(&settings, Some(SettingKey::ToggleCheatSheet), resolve);
+    assert!(errors.iter().any(|error| {
+        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("그림 힌트")
+    }));
+}
+
+#[test]
 fn hotkey_plain_and_case_insensitive() {
     assert_eq!(Hotkey::parse("F4").unwrap().key, KeyName::F(4));
     let h = Hotkey::parse("ctrl+shift+q").unwrap();
@@ -102,6 +243,65 @@ fn default_text_equals_default_struct() {
     assert_eq!(
         Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap(),
         Settings::default()
+    );
+}
+
+#[test]
+fn legacy_settings_enable_modules_without_explicit_flags() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        "[hotkeys]\nguide_next = 'F8'\n[chat_macros]\ncustom = ['/hideout']\n",
+    )
+    .unwrap();
+    assert!(settings.guide.enabled);
+    assert!(settings.map_tracker.enabled);
+    assert!(settings.cheatsheets.enabled);
+    assert!(settings.chat_macros.enabled);
+    assert_eq!(settings.hotkeys.guide_next, Hotkey::parse("F8").unwrap());
+    assert_eq!(settings.chat_macros.custom, ["/hideout"]);
+}
+
+#[test]
+fn module_switches_round_trip_through_save_settings() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let before = "[chat_macros]\ncustom = ['/hideout'] # keep\n";
+    fs::write(&path, before).unwrap();
+    let base = Settings::parse(&path, before).unwrap();
+    let mut disabled = base.clone();
+    disabled.guide.enabled = false;
+    disabled.map_tracker.enabled = false;
+    disabled.cheatsheets.enabled = false;
+    disabled.chat_macros.enabled = false;
+    assert_eq!(changed_count(&base, &disabled), 4);
+
+    for (previous, next) in [(&base, &disabled), (&disabled, &base)] {
+        assert_eq!(
+            save_settings(&path, previous, next, resolve).unwrap(),
+            *next
+        );
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(Settings::parse(&path, &saved).unwrap(), *next);
+        assert!(saved.contains(before));
+    }
+}
+
+#[test]
+fn enabled_settings_have_section_specific_labels() {
+    for (key, label) in [
+        (SettingKey::GuideEnabled, "액트 가이드"),
+        (SettingKey::MapInfoEnabled, "맵 모드 위험도"),
+        (SettingKey::MapTrackerEnabled, "맵핑 트래커"),
+        (SettingKey::CheatSheetsEnabled, "치트시트"),
+        (SettingKey::ChatMacrosEnabled, "채팅 매크로"),
+        (SettingKey::FastTravelDestinations, "이동 목적지"),
+    ] {
+        assert_eq!(key.label(), label);
+    }
+    assert_eq!(binding_label("enabled"), "enabled");
+    assert_eq!(
+        SettingKey::Omni.label(),
+        binding_label(SettingKey::Omni.name())
     );
 }
 
@@ -298,9 +498,13 @@ fn missing_ui_fields_use_physical_font_defaults() {
         Ui {
             font_family: "Spoqa Han Sans Neo".into(),
             font_size: 14,
+            overlay_opacity: 100,
+            auto_close_minutes: 0,
             guide_fade: false,
             guide_fade_seconds: 5,
             campaign_timer: false,
+            guide_xp_penalty: true,
+            guide_gear_tracker: false,
             zone_layouts: true,
             lab_layout: false,
         }
@@ -357,13 +561,105 @@ impl TestDir {
     }
 }
 
+#[test]
+fn overlay_settings_round_trip_with_legacy_ui_sections() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    for section in ["", "[ui] # empty\n", "[ui]\nfont_size = 19 # keep\n"] {
+        let before = format!("[debug]\npanel = true # keep\n{section}");
+        fs::write(&file, &before).unwrap();
+        let previous = Settings::parse(&file, &before).unwrap().ui;
+        for (opacity, minutes) in [(20, 120), (100, 0)] {
+            let next = Ui {
+                overlay_opacity: opacity,
+                auto_close_minutes: minutes,
+                ..previous.clone()
+            };
+            let current = fs::read_to_string(&file).unwrap();
+            save_ui(&file, &Settings::parse(&file, &current).unwrap().ui, &next).unwrap();
+            let saved = fs::read_to_string(&file).unwrap();
+            assert!(saved.starts_with(&before));
+            assert!(saved.contains(&format!("overlay_opacity = {opacity}")));
+            assert!(saved.contains(&format!("auto_close_minutes = {minutes}")));
+            let parsed = Settings::parse(&file, &saved).unwrap();
+            assert_eq!(parsed.ui, next);
+            assert!(parsed.debug.panel);
+        }
+    }
+}
+
+#[test]
+fn overlay_settings_reject_out_of_range_values_on_load_and_save() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let previous = Ui::default();
+    for opacity in [19, 101] {
+        let next = Ui {
+            overlay_opacity: opacity,
+            ..previous.clone()
+        };
+        assert!(Settings::parse(&file, &format!("[ui]\noverlay_opacity = {opacity}")).is_err());
+        assert!(matches!(save_ui(&file, &previous, &next),
+            Err(SettingsSaveError::InvalidOverlayOpacity(value)) if value == opacity));
+    }
+    let next = Ui {
+        auto_close_minutes: 121,
+        ..previous.clone()
+    };
+    for minutes in [-1, 121] {
+        assert!(Settings::parse(&file, &format!("[ui]\nauto_close_minutes = {minutes}")).is_err());
+    }
+    assert!(matches!(
+        save_ui(&file, &previous, &next),
+        Err(SettingsSaveError::InvalidAutoCloseMinutes(121))
+    ));
+    assert!(!file.exists());
+}
+
+#[test]
+fn cheatsheet_tab_tokens_round_trip_and_restore_only_tabs_for_the_game() {
+    use exile_core::{cheatsheets::SheetTab, state::app_state::AppState};
+
+    let mut legacy = serde_json::to_value(AppState::default()).unwrap();
+    legacy.as_object_mut().unwrap().remove("cheatsheet_tab");
+    let legacy = serde_json::from_value::<AppState>(legacy).unwrap();
+    assert_eq!(legacy.cheatsheet_tab, None);
+
+    for (game, other) in [(Game::Poe1, Game::Poe2), (Game::Poe2, Game::Poe1)] {
+        let tabs = SheetTab::for_game(game);
+        assert_eq!(legacy.restored_cheatsheet_tab(game), tabs[0]);
+        for token in ["unknown", SheetTab::for_game(other)[0].token()] {
+            let state = AppState {
+                cheatsheet_tab: Some(token.into()),
+                ..legacy.clone()
+            };
+            assert_eq!(state.restored_cheatsheet_tab(game), tabs[0]);
+        }
+        for &tab in tabs {
+            assert_eq!(SheetTab::from_token(tab.token()), Some(tab));
+            let state = AppState {
+                cheatsheet_tab: Some(tab.token().into()),
+                ..legacy.clone()
+            };
+            let loaded: AppState =
+                serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+            assert_eq!(loaded.restored_cheatsheet_tab(game), tab);
+        }
+    }
+    assert_eq!(SheetTab::from_token("unknown"), None);
+}
+
 fn custom_ui() -> Ui {
     Ui {
         font_family: "Malgun Gothic".into(),
         font_size: 21,
+        overlay_opacity: 100,
+        auto_close_minutes: 0,
         guide_fade: true,
         guide_fade_seconds: 12,
         campaign_timer: true,
+        guide_xp_penalty: true,
+        guide_gear_tracker: false,
         zone_layouts: false,
         lab_layout: true,
     }
@@ -806,6 +1102,85 @@ fn map_tracker_hotkey_saves_and_clears_in_existing_settings() {
 }
 
 #[test]
+fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(
+        &path,
+        "[map_info]\nenabled = true\n[map_tracker]\nenabled = true\n",
+    )
+    .unwrap();
+    let base = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(base.map_info, Default::default());
+    assert_eq!(base.map_tracker, Default::default());
+    assert!(!base.map_tracker.hide_when_paused);
+    assert!(base.map_tracker.track_side_areas);
+    assert!(base.map_tracker.track_league_mechanics);
+    assert!(!base.map_tracker.portal_reminder);
+
+    let mut pending = base.clone();
+    pending.map_info.min_quantity = 999;
+    pending.map_info.min_rarity = 1;
+    pending.map_info.min_pack_size = 55;
+    pending.map_tracker.hide_when_paused = true;
+    pending.map_tracker.track_side_areas = false;
+    pending.map_tracker.track_league_mechanics = false;
+    pending.map_tracker.portal_reminder = true;
+    assert_eq!(changed_count(&base, &pending), 7);
+    assert_eq!(
+        save_settings(&path, &base, &pending, resolve).unwrap(),
+        pending
+    );
+    assert_eq!(
+        Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap(),
+        pending
+    );
+    assert_eq!(
+        save_settings(&path, &pending, &base, resolve).unwrap(),
+        base
+    );
+}
+
+#[test]
+fn map_roll_thresholds_enforce_inclusive_bounds_on_load_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let before = "[map_info]\nenabled = true\n";
+    let base = Settings::parse(&path, before).unwrap();
+    for key in [
+        SettingKey::MapInfoMinQuantity,
+        SettingKey::MapInfoMinRarity,
+        SettingKey::MapInfoMinPackSize,
+    ] {
+        for value in [0, 999, 1000] {
+            let valid = value <= 999;
+            assert_eq!(
+                Settings::parse(&path, &format!("[map_info]\n{} = {value}", key.name())).is_ok(),
+                valid
+            );
+            let mut pending = base.clone();
+            match key {
+                SettingKey::MapInfoMinQuantity => pending.map_info.min_quantity = value,
+                SettingKey::MapInfoMinRarity => pending.map_info.min_rarity = value,
+                SettingKey::MapInfoMinPackSize => pending.map_info.min_pack_size = value,
+                _ => unreachable!(),
+            }
+            fs::write(&path, before).unwrap();
+            assert_eq!(
+                save_settings(&path, &base, &pending, resolve).is_ok(),
+                valid
+            );
+            if !valid {
+                let errors = validate(&pending, None, resolve);
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].key, Some(key));
+                assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            }
+        }
+    }
+}
+
+#[test]
 fn map_info_defaults_and_rejects_unknown_fields() {
     let path = Path::new("settings.toml");
     for text in ["", DEFAULT_SETTINGS_TOML, "[map_info]\n"] {
@@ -840,10 +1215,7 @@ fn saves_new_settings_without_rewriting_map_override_lists() {
         binding_label(SettingKey::ToggleCheatSheet.name()),
         "치트시트"
     );
-    assert_eq!(
-        binding_label(SettingKey::MapInfoEnabled.name()),
-        "맵 모드 위험도"
-    );
+    assert_eq!(SettingKey::MapInfoEnabled.label(), "맵 모드 위험도");
     assert_eq!(
         (
             SettingKey::MapInfoEnabled.section(),
@@ -998,6 +1370,113 @@ fn explicit_game_controls_tree_binding_validation() {
             .validate_for_game(Game::Poe2, None, resolve)
             .is_empty()
     );
+}
+
+#[test]
+fn disabled_module_hotkeys_skip_registration_resolution_and_conflicts() {
+    let file = Path::new("settings.toml");
+    let hotkey = Hotkey::parse("F9").unwrap();
+    let resolved = resolve(&hotkey).unwrap();
+    let reject_hotkey = |candidate: &Hotkey| {
+        if *candidate == hotkey {
+            Err("unresolved test key".into())
+        } else {
+            resolve(candidate)
+        }
+    };
+    for (module, key) in [
+        (SettingKey::GuideEnabled, SettingKey::GuidePrev),
+        (SettingKey::GuideEnabled, SettingKey::GuideNext),
+        (SettingKey::GuideEnabled, SettingKey::GuideHint),
+        (SettingKey::GuideEnabled, SettingKey::ToggleGuide),
+        (SettingKey::GuideEnabled, SettingKey::ToggleGuideSelect),
+        (SettingKey::MapTrackerEnabled, SettingKey::ToggleMapTracker),
+        (SettingKey::CheatSheetsEnabled, SettingKey::ToggleCheatSheet),
+        (SettingKey::ChatMacrosEnabled, SettingKey::FastTravel),
+        (SettingKey::ChatMacrosEnabled, SettingKey::CustomMacros),
+    ] {
+        let text = format!(
+            "[hotkeys]\n{} = 'F9'\n[{}]\nenabled = false\n",
+            key.name(),
+            module.section()
+        );
+        let mut disabled = Settings::parse(file, &text).unwrap();
+        let mut enabled = Settings::parse(file, &text.replace("false", "true")).unwrap();
+        for game in [Game::Poe1, Game::Poe2] {
+            disabled.game = game;
+            enabled.game = game;
+            let tables = build_tables(&disabled, reject_hotkey).unwrap();
+            assert!(
+                tables
+                    .iter()
+                    .all(|table| table.get(resolved.index(), resolved.modifiers).is_none()),
+                "{key:?}"
+            );
+            assert!(
+                validate(&disabled, None, reject_hotkey).is_empty(),
+                "{key:?}"
+            );
+            assert!(matches!(
+                build_tables(&enabled, reject_hotkey),
+                Err(BindingError::Resolve { setting, .. }) if setting == key.name()
+            ));
+            assert_eq!(validate(&enabled, None, reject_hotkey)[0].key, Some(key));
+
+            let mut disabled_with_conflict = disabled.clone();
+            disabled_with_conflict.hotkeys.toggle_settings = Some(hotkey);
+            let mut enabled_with_conflict = enabled.clone();
+            enabled_with_conflict.hotkeys.toggle_settings = Some(hotkey);
+            assert!(
+                build_tables(&disabled_with_conflict, resolve).is_ok(),
+                "{key:?}"
+            );
+            assert!(
+                validate(&disabled_with_conflict, None, resolve).is_empty(),
+                "{key:?}"
+            );
+            assert!(matches!(
+                build_tables(&enabled_with_conflict, resolve),
+                Err(BindingError::Conflict { first, second })
+                    if [first, second].contains(&key.name())
+                        && [first, second].contains(&SettingKey::ToggleSettings.name())
+            ));
+            let errors = validate(&enabled_with_conflict, Some(key), resolve);
+            assert_eq!(errors.len(), 1, "{key:?}");
+            assert_eq!(errors[0].key, Some(key));
+            assert!(!errors[0].warning);
+        }
+    }
+}
+
+#[test]
+fn disabled_guide_keeps_omni_and_tree_bindings() {
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let tables = build_tables(&settings, resolve).unwrap();
+    let passive_tree = resolve(&settings.hotkeys.game_passive_tree).unwrap();
+    let omni = resolve(&settings.hotkeys.omni).unwrap();
+    assert_eq!(
+        tables[Mode::Default as usize]
+            .get(omni.index(), omni.modifiers)
+            .unwrap()
+            .action,
+        ActionKey::Omni
+    );
+    let tree = &tables[Mode::Tree as usize];
+    for (index, action) in [
+        (passive_tree.index(), ActionKey::TreeClose),
+        (0x01, ActionKey::TreeClose),
+        (0x10, ActionKey::TreePrev),
+        (0x12, ActionKey::TreeNext),
+        (0x02, ActionKey::TreeAscendancy(1)),
+        (0x03, ActionKey::TreeAscendancy(2)),
+        (0x04, ActionKey::TreeAscendancy(3)),
+        (0x05, ActionKey::TreeAscendancy(4)),
+        (0x38, ActionKey::TreeHide),
+        (0x138, ActionKey::TreeHide),
+    ] {
+        assert_eq!(tree.get(index, 0).unwrap().action, action);
+    }
 }
 
 fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {

@@ -17,6 +17,7 @@ impl Session {
     }
 
     pub(crate) fn set_campaign_timer_enabled(&mut self, enabled: bool) {
+        let enabled = self.guide_enabled && enabled;
         if !enabled {
             self.stop_campaign_timer();
         }
@@ -103,6 +104,9 @@ impl Session {
         foreground: bool,
         input_age: Option<Duration>,
     ) -> bool {
+        if !self.campaign_timer_enabled() {
+            return false;
+        }
         let elapsed = self.campaign_clock.sample(now, foreground, input_age);
         if elapsed.is_zero() {
             return false;

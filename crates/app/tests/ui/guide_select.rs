@@ -114,6 +114,7 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
         cx.set_global(exile_app::ui::theme::Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let model = app.new(|_| SessionModel {
@@ -167,6 +168,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
         cx.set_global(exile_app::ui::theme::Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let model = app.new(|_| SessionModel {
@@ -475,6 +477,7 @@ fn selector_size_fits_its_rows_at_each_font_size() {
             cx.set_global(exile_app::ui::theme::Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size,
+                overlay_opacity: 100,
             })
         });
         let model = app.new(|_| SessionModel {

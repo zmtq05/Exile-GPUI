@@ -41,6 +41,8 @@ pub(super) struct TransientOverlays {
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
     pub(super) cheatsheet: Option<CheatSheetWindow>,
+    pub(super) alarm: Option<crate::ui::notepad::AlarmWindow>,
+    pub(super) anoints: Option<crate::ui::anoints::AnointsWindow>,
     pub(super) map_tracker: Option<MapTrackerWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
     pub(super) guide_hint: GuideHint,
@@ -62,8 +64,10 @@ impl TransientOverlays {
     }
 
     pub(super) fn close_transient(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        if let Some(alarm) = self.alarm.take() {
+            alarm.close(cx);
+        }
         self.close_map_info(cx);
-        self.close_cheatsheet(cx);
         if let Some(popup) = self.map_tracker.take() {
             popup.close(cx);
         }
@@ -178,10 +182,15 @@ impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.last_cheatsheet_tab = tab;
+            self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         }
     }
 
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
+        if !self.settings.guide.enabled {
+            self.overlays.guide_hint.close(cx);
+            return false;
+        }
         let Some(mut hold) = self.overlays.guide_hint.hold.take() else {
             return false;
         };

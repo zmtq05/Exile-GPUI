@@ -37,6 +37,8 @@ fn active_snapshot() -> MapTrackerSnapshot {
             elapsed_secs: 73,
             deaths: 4,
             portals: 5,
+            mechanics: Vec::new(),
+            note: String::new(),
             active: true,
         }),
         stats: MapSessionStats {
@@ -55,6 +57,8 @@ fn active_snapshot() -> MapTrackerSnapshot {
                 elapsed_secs: 94,
                 deaths: 2,
                 portals: 3,
+                mechanics: Vec::new(),
+                note: String::new(),
             },
             MapRunRecord {
                 started_at: "2000-01-01T00:00:00Z".into(),
@@ -64,6 +68,8 @@ fn active_snapshot() -> MapTrackerSnapshot {
                 elapsed_secs: 36,
                 deaths: 1,
                 portals: 1,
+                mechanics: Vec::new(),
+                note: String::new(),
             },
         ],
     }
@@ -77,6 +83,7 @@ fn open(
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
@@ -438,4 +445,38 @@ fn delta_formats_sign_minutes_and_zero_padded_seconds() {
     assert_eq!(format_delta(63), "+1:03");
     assert_eq!(format_delta(0), "+0:00");
     assert_eq!(format_delta(i64::MIN), "−153722867280912930:08");
+}
+
+#[test]
+fn map_tracker_shows_mechanics_and_emits_generation_scoped_note_actions() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let current = snapshot.current.as_mut().unwrap();
+    current.mechanics = vec![exile_core::map_tracker::LeagueMechanic::Blight];
+    current.note = "견본 메모".into();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    assert!(cx.debug_bounds("map-tracker-current-mechanics").is_some());
+    assert!(cx.debug_bounds("map-tracker-current-note").is_some());
+    for selector in ["map-tracker-attach-note", "map-tracker-clear-note"] {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        *events.borrow(),
+        [
+            MapTrackerEvent::AttachClipboardNote(1),
+            MapTrackerEvent::ClearNote(1)
+        ]
+    );
+    snapshot.current.as_mut().unwrap().note.clear();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("map-tracker-current-note").is_none());
+    assert!(cx.debug_bounds("map-tracker-clear-note").is_none());
 }

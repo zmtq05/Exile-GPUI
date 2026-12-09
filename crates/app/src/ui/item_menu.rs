@@ -15,6 +15,7 @@ pub enum ItemMenuEvent {
 
 pub struct ItemMenuWindow {
     labels: Vec<SharedString>,
+    notes: Vec<SharedString>,
     scroll: ScrollHandle,
 }
 
@@ -24,8 +25,14 @@ impl ItemMenuWindow {
     pub fn new(labels: Vec<SharedString>) -> Self {
         Self {
             labels,
+            notes: Vec::new(),
             scroll: ScrollHandle::new(),
         }
+    }
+
+    pub fn with_notes(mut self, notes: Vec<SharedString>) -> Self {
+        self.notes = notes;
+        self
     }
 
     pub fn width(font_size: u8, client_width: u32) -> u32 {
@@ -46,6 +53,18 @@ impl Render for ItemMenuWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let scale = window.scale_factor();
+        let notes = self.notes.iter().enumerate().map(|(index, note)| {
+            div()
+                .debug_selector(move || format!("item-note-{index}"))
+                .h(theme.px(ROW_HEIGHT, scale))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .px(theme.px(10., scale))
+                .text_size(theme.px(11., scale))
+                .text_color(theme::ACCENT_TEXT)
+                .child(note.clone())
+        });
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
             theme::rail_row(
@@ -120,6 +139,7 @@ impl Render for ItemMenuWindow {
                                 .flex_col()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
+                                .children(notes)
                                 .children(rows),
                         )
                         .child(vertical_scrollbar_in_gutter(

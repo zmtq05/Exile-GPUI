@@ -14,6 +14,9 @@ pub enum TrayCommand {
     OpenSettingsFolder,
     Calibrate,
     ToggleCheatSheet,
+    ToggleAnoints,
+    ToggleNotepad,
+    ToggleAlarm,
     ToggleMapTracker,
     OpenMapRunsFolder,
     ToggleDebug,
@@ -21,6 +24,11 @@ pub enum TrayCommand {
     Quit,
 }
 
+const ANOINTS_LABELS: [&str; 3] = [
+    "성유 · 감정",
+    "성유 · 감정 (열기 취소)",
+    "성유 · 감정 (닫기)",
+];
 const CHEATSHEET_LABELS: [&str; 3] = ["치트시트", "치트시트 (열기 취소)", "치트시트 (닫기)"];
 const MAP_TRACKER_LABELS: [&str; 3] = [
     "맵핑 트래커",
@@ -147,6 +155,9 @@ struct MenuIds {
     toggle_debug: MenuId,
     calibrate: MenuId,
     toggle_cheatsheet: MenuId,
+    toggle_anoints: MenuId,
+    toggle_notepad: MenuId,
+    toggle_alarm: MenuId,
     toggle_map_tracker: MenuId,
     open_map_runs_folder: MenuId,
     toggle_log_pause: MenuId,
@@ -161,6 +172,12 @@ impl MenuIds {
             Some(TrayCommand::OpenSettingsFolder)
         } else if id == &self.calibrate {
             Some(TrayCommand::Calibrate)
+        } else if id == &self.toggle_notepad {
+            Some(TrayCommand::ToggleNotepad)
+        } else if id == &self.toggle_alarm {
+            Some(TrayCommand::ToggleAlarm)
+        } else if id == &self.toggle_anoints {
+            Some(TrayCommand::ToggleAnoints)
         } else if id == &self.toggle_cheatsheet {
             Some(TrayCommand::ToggleCheatSheet)
         } else if id == &self.toggle_map_tracker {
@@ -185,9 +202,12 @@ pub struct Tray {
     status_item: MenuItem,
     status: TrayStatus,
     tooltip: TooltipStatus,
-    overlays_enabled: bool,
+    overlays_enabled: [bool; 3],
     calibrate: MenuItem,
     toggle_cheatsheet: OverlayMenuItem,
+    toggle_anoints: OverlayMenuItem,
+    toggle_notepad: CheckMenuItem,
+    toggle_alarm: OverlayMenuItem,
     toggle_map_tracker: OverlayMenuItem,
     toggle_debug: CheckMenuItem,
     toggle_log_pause: CheckMenuItem,
@@ -204,6 +224,9 @@ impl Tray {
         let open_settings = MenuItem::new("설정 폴더", true, None);
         let calibrate = MenuItem::new("화면 보정", false, None);
         let toggle_cheatsheet = OverlayMenuItem::new(CHEATSHEET_LABELS);
+        let toggle_notepad = CheckMenuItem::new("고정 메모", false, false, None);
+        let toggle_alarm = OverlayMenuItem::new(["알람 열기", "알람 열기 대기 중", "알람 닫기"]);
+        let toggle_anoints = OverlayMenuItem::new(ANOINTS_LABELS);
         let toggle_map_tracker = OverlayMenuItem::new(MAP_TRACKER_LABELS);
         let open_map_runs_folder = MenuItem::new("맵 기록 폴더 열기", true, None);
         let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
@@ -215,6 +238,9 @@ impl Tray {
             open_settings: open_settings.id().clone(),
             calibrate: calibrate.id().clone(),
             toggle_cheatsheet: toggle_cheatsheet.item.id().clone(),
+            toggle_anoints: toggle_anoints.item.id().clone(),
+            toggle_notepad: toggle_notepad.id().clone(),
+            toggle_alarm: toggle_alarm.item.id().clone(),
             toggle_map_tracker: toggle_map_tracker.item.id().clone(),
             open_map_runs_folder: open_map_runs_folder.id().clone(),
             toggle_debug: toggle_debug.id().clone(),
@@ -228,6 +254,9 @@ impl Tray {
             &open_settings,
             &calibrate,
             &toggle_cheatsheet.item,
+            &toggle_anoints.item,
+            &toggle_notepad,
+            &toggle_alarm.item,
             &toggle_map_tracker.item,
             &open_map_runs_folder,
             &toggle_debug,
@@ -251,9 +280,12 @@ impl Tray {
                 shown: status,
                 retry: None,
             },
-            overlays_enabled: false,
+            overlays_enabled: [false; 3],
             calibrate,
             toggle_cheatsheet,
+            toggle_anoints,
+            toggle_notepad,
+            toggle_alarm,
             toggle_map_tracker,
             toggle_debug,
             toggle_log_pause,
@@ -271,20 +303,42 @@ impl Tray {
         }
     }
 
+    pub(crate) fn sync_qol(&mut self, notepad_enabled: bool, notepad_visible: bool, alarm_enabled: bool, alarm: OverlayMenuState) {
+        self.toggle_notepad.set_enabled(notepad_enabled);
+        self.toggle_notepad.set_checked(notepad_visible);
+        self.toggle_alarm.item.set_enabled(alarm_enabled);
+        self.toggle_alarm.sync(alarm);
+    }
+
+    pub(crate) fn sync_anoints(&mut self, state: OverlayMenuState, enabled: bool) {
+        self.toggle_anoints.sync(state);
+        self.toggle_anoints.item.set_enabled(enabled);
+    }
+
     pub(crate) fn sync_overlays(
         &mut self,
         cheatsheet: OverlayMenuState,
         tracker: OverlayMenuState,
-        attached: bool,
+        cheatsheet_enabled: bool,
+        tracker_enabled: bool,
+        calibrate_enabled: bool,
     ) {
         self.toggle_cheatsheet.sync(cheatsheet);
         self.toggle_map_tracker.sync(tracker);
-        if self.overlays_enabled != attached {
-            self.toggle_cheatsheet.item.set_enabled(attached);
-            self.toggle_map_tracker.item.set_enabled(attached);
-            self.calibrate.set_enabled(attached);
-            self.overlays_enabled = attached;
+        let enabled = [cheatsheet_enabled, tracker_enabled, calibrate_enabled];
+        for (index, item) in [
+            &self.toggle_cheatsheet.item,
+            &self.toggle_map_tracker.item,
+            &self.calibrate,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if self.overlays_enabled[index] != enabled[index] {
+                item.set_enabled(enabled[index]);
+            }
         }
+        self.overlays_enabled = enabled;
     }
 
     pub(crate) fn set_status(&mut self, status: TrayStatus) {
@@ -516,6 +570,9 @@ mod tests {
             open_settings: MenuId::new("settings"),
             calibrate: MenuId::new("calibrate"),
             toggle_cheatsheet: MenuId::new("cheatsheet"),
+            toggle_anoints: MenuId::new("anoints"),
+            toggle_notepad: MenuId::new("notepad"),
+            toggle_alarm: MenuId::new("alarm"),
             toggle_map_tracker: MenuId::new("map-tracker"),
             open_map_runs_folder: MenuId::new("map-runs-folder"),
             toggle_debug: MenuId::new("debug"),
@@ -528,6 +585,7 @@ mod tests {
             ("slots", None),
             ("calibrate", Some(TrayCommand::Calibrate)),
             ("cheatsheet", Some(TrayCommand::ToggleCheatSheet)),
+            ("anoints", Some(TrayCommand::ToggleAnoints)),
             ("map-tracker", Some(TrayCommand::ToggleMapTracker)),
             ("map-runs-folder", Some(TrayCommand::OpenMapRunsFolder)),
             ("debug", Some(TrayCommand::ToggleDebug)),

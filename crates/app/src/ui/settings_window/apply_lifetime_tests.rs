@@ -42,6 +42,7 @@ fn setup(
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let settings = app.new(|_| {
@@ -88,6 +89,73 @@ fn open_window(
             cx,
         )
     })
+}
+
+#[test]
+fn theme_background_clamps_alpha_without_changing_rgb() {
+    let mut theme = Theme {
+        font_family: "Malgun Gothic".into(),
+        font_size: 14,
+        overlay_opacity: 100,
+    };
+    for (opacity, alpha) in [(0, 0.2), (20, 0.2), (55, 0.55), (100, 1.), (255, 1.)] {
+        theme.overlay_opacity = opacity;
+        assert_eq!(
+            theme.background(),
+            gpui::Rgba {
+                a: alpha,
+                ..crate::ui::theme::BACKGROUND
+            }
+        );
+    }
+}
+
+#[test]
+fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
+    use gpui::{IntoElement, Render, Styled as _};
+
+    struct Overlay(Rc<Cell<u8>>);
+    impl Render for Overlay {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let theme = cx.global::<Theme>();
+            self.0.set(theme.overlay_opacity);
+            crate::ui::theme::panel(theme, 1.).size_full()
+        }
+    }
+
+    let mut app = TestAppContext::single();
+    let (path, settings, _) = setup(&mut app, "opacity-refresh", |_| Ok(()));
+    let rendered = Rc::new(Cell::new(0));
+    let handle = app.add_window(|_, _| Overlay(rendered.clone()));
+    app.run_until_parked();
+    assert_eq!(rendered.get(), 100);
+    settings.update(&mut app, |settings, cx| {
+        let mut ui = settings.ui().clone();
+        ui.overlay_opacity = 45;
+        settings.apply(ui, cx);
+        assert_eq!(cx.global::<Theme>().overlay_opacity, 45);
+    });
+    app.run_until_parked();
+    assert_eq!(rendered.get(), 45);
+    handle
+        .update(&mut app, |_, window, _| {
+            assert!(window.painted_quads().iter().any(|quad| {
+                quad.background.as_solid()
+                    == Some(
+                        gpui::Rgba {
+                            a: 0.45,
+                            ..crate::ui::theme::BACKGROUND
+                        }
+                        .into(),
+                    )
+            }));
+        })
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -359,7 +427,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
             settings,
             session,
             Vec::new(),
-            SettingsSection::Client,
+            SettingsSection::Advanced,
             window,
             cx,
         )
@@ -385,16 +453,19 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= viewport.height);
 
-    let hotkeys = cx.debug_bounds("settings-section-단축키").unwrap().center();
+    let hotkeys = cx.debug_bounds("settings-section-일반").unwrap().center();
     cx.simulate_click(hotkeys, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
-    let last_key = cx.debug_bounds("settings-game_passive_tree").unwrap();
+    let last_key = cx.debug_bounds("settings-toggle_settings").unwrap();
     assert!(reset.right() <= viewport.width);
     assert!(last_key.bottom() <= reset.top());
 
-    let guide = cx.debug_bounds("settings-section-가이드").unwrap().center();
+    let guide = cx
+        .debug_bounds("settings-section-액트 가이드")
+        .unwrap()
+        .center();
     cx.simulate_click(guide, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);

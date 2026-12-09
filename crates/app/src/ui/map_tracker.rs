@@ -7,7 +7,9 @@ use std::{
 use exile_core::{
     game::Game,
     geometry::{PhysicalRect, physical_height_ceil},
-    map_tracker::{MapRunRecord, MapSessionStats, MapTrackerSnapshot, estimated_waystone_tier},
+    map_tracker::{
+        LeagueMechanic, MapRunRecord, MapSessionStats, MapTrackerSnapshot, estimated_waystone_tier,
+    },
     timer::format_time,
 };
 use exile_platform::window::{self, WindowMode};
@@ -29,6 +31,8 @@ use crate::overlay::{
 pub enum MapTrackerEvent {
     ResetSession,
     FinishCurrent(u64),
+    AttachClipboardNote(u64),
+    ClearNote(u64),
     CopySession,
     Close,
 }
@@ -174,28 +178,96 @@ impl MapTrackerView {
                             .child(label(clock_time(current.elapsed_secs))),
                     ),
             )
-            .child(
-                div().flex().child(
-                    theme::button(finish_label, finish_kind, theme, scale)
-                        .px(theme.px(8., scale))
-                        .text_size(theme.px(11., scale))
-                        .id("map-tracker-finish-current")
-                        .debug_selector(|| "map-tracker-finish-current".into())
-                        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                            if is_left_click(click) {
-                                cx.stop_propagation();
-                                if view.armed == Some(Armed::Finish) {
-                                    view.armed = None;
-                                    cx.emit(MapTrackerEvent::FinishCurrent(generation));
-                                } else {
-                                    view.armed = Some(Armed::Finish);
-                                }
-                                cx.notify();
-                            }
+            .when(!current.mechanics.is_empty(), |card| {
+                card.child(
+                    metrics_row(theme, scale)
+                        .gap(theme.px(4., scale))
+                        .debug_selector(|| "map-tracker-current-mechanics".into())
+                        .children(current.mechanics.iter().map(|mechanic| {
+                            label(mechanic.label())
+                                .px(theme.px(6., scale))
+                                .rounded(theme.px(3., scale))
+                                .border_1()
+                                .border_color(theme::LINE)
+                                .text_size(theme.px(11., scale))
+                                .text_color(theme::BODY_TEXT)
                         })),
-                ),
+                )
+            })
+            .when(!current.note.is_empty(), |card| {
+                card.child(
+                    label(current.note.clone())
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme.px(11., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .debug_selector(|| "map-tracker-current-note".into()),
+                )
+            })
+            .child(
+                metrics_row(theme, scale)
+                    .gap(theme.px(4., scale))
+                    .child(
+                        theme::button(finish_label, finish_kind, theme, scale)
+                            .px(theme.px(8., scale))
+                            .text_size(theme.px(11., scale))
+                            .id("map-tracker-finish-current")
+                            .debug_selector(|| "map-tracker-finish-current".into())
+                            .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                                if is_left_click(click) {
+                                    cx.stop_propagation();
+                                    if view.armed == Some(Armed::Finish) {
+                                        view.armed = None;
+                                        cx.emit(MapTrackerEvent::FinishCurrent(generation));
+                                    } else {
+                                        view.armed = Some(Armed::Finish);
+                                    }
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(note_button(
+                        "클립보드 메모",
+                        "map-tracker-attach-note",
+                        MapTrackerEvent::AttachClipboardNote(generation),
+                        theme,
+                        scale,
+                        cx,
+                    ))
+                    .when(!current.note.is_empty(), |row| {
+                        row.child(note_button(
+                            "지우기",
+                            "map-tracker-clear-note",
+                            MapTrackerEvent::ClearNote(generation),
+                            theme,
+                            scale,
+                            cx,
+                        ))
+                    }),
             )
     }
+}
+
+fn note_button(
+    text: &'static str,
+    id: &'static str,
+    event: MapTrackerEvent,
+    theme: &Theme,
+    scale: f32,
+    cx: &Context<MapTrackerView>,
+) -> impl IntoElement {
+    theme::button(text, ButtonKind::Normal, theme, scale)
+        .px(theme.px(8., scale))
+        .text_size(theme.px(11., scale))
+        .id(id)
+        .debug_selector(move || id.into())
+        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+            if is_left_click(click) {
+                cx.stop_propagation();
+                view.disarm(cx);
+                cx.emit(event);
+            }
+        }))
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
@@ -291,6 +363,13 @@ fn run_row(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    let summary = run
+        .mechanics
+        .iter()
+        .map(|mechanic: &LeagueMechanic| mechanic.label())
+        .chain((!run.note.is_empty()).then_some(run.note.as_str()))
+        .collect::<Vec<_>>()
+        .join(" · ");
     let diff = run.elapsed_secs as i128 - stats.avg_secs as i128;
     let diff = diff.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
     div()
@@ -313,22 +392,35 @@ fn run_row(
         .child(
             div()
                 .flex()
-                .items_baseline()
+                .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(theme.px(4., scale))
                 .child(
                     div()
-                        .truncate()
-                        .min_w_0()
-                        .text_color(theme::BODY_TEXT)
-                        .child(run.name.replace(['\r', '\n'], " ")),
+                        .flex()
+                        .items_baseline()
+                        .gap(theme.px(4., scale))
+                        .child(
+                            div()
+                                .truncate()
+                                .min_w_0()
+                                .text_color(theme::BODY_TEXT)
+                                .child(run.name.replace(['\r', '\n'], " ")),
+                        )
+                        .when(run.deaths > 0, |name| {
+                            name.child(
+                                label(format!("†{}", run.deaths))
+                                    .text_size(theme.px(10., scale))
+                                    .text_color(theme::DANGER),
+                            )
+                        }),
                 )
-                .when(run.deaths > 0, |name| {
-                    name.child(
-                        label(format!("†{}", run.deaths))
+                .when(!summary.is_empty(), |details| {
+                    details.child(
+                        label(summary)
+                            .truncate()
                             .text_size(theme.px(10., scale))
-                            .text_color(theme::DANGER),
+                            .text_color(theme::DIM_TEXT),
                     )
                 }),
         )
@@ -831,6 +923,7 @@ mod tests {
             cx.set_global(Theme {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: 14,
+                overlay_opacity: 100,
             });
         });
         let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
@@ -877,6 +970,8 @@ mod tests {
             elapsed_secs: 60,
             deaths: 0,
             portals: 1,
+            mechanics: Vec::new(),
+            note: String::new(),
         }
     }
 
@@ -1003,6 +1098,8 @@ mod tests {
                 elapsed_secs: 20,
                 deaths: 0,
                 portals: 1,
+                mechanics: Vec::new(),
+                note: String::new(),
                 active: true,
             }),
             ..Default::default()

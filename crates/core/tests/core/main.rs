@@ -1,4 +1,5 @@
 mod acquire;
+mod anoints;
 mod chat_macros;
 mod cheatsheets;
 mod datapack_load;
@@ -39,6 +40,7 @@ mod tree_layout;
 mod tree_sets;
 mod tree_stage;
 mod tree_version;
+mod xp;
 
 fn xorshift64(state: &mut u64) -> u64 {
     *state ^= *state << 13;

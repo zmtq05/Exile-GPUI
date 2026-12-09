@@ -16,8 +16,8 @@ use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomi
 use super::fields::changed_values;
 use super::validate::{check_game_executables, map_info_errors};
 use super::{
-    FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, SettingEdit, Settings, SettingsSaveError,
-    Ui, changed_edits,
+    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey,
+    OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, Ui, changed_edits,
 };
 
 pub const DEFAULT_SETTINGS_TOML: &str = r#"# PoE2 상점 갱신 표시: off / town / level_up
@@ -43,11 +43,18 @@ toggle_guide_select = ""
 toggle_settings = ""
 toggle_debug = ""
 toggle_cheatsheet = ""
+toggle_anoints = ""
+toggle_notepad = ""
+toggle_alarm = ""
 toggle_map_tracker = ""
 fast_travel = ""
 custom_macros = ""
 
+[guide]
+enabled = true
+
 [chat_macros]
+enabled = true
 fast_travel = ["kingsmarch", "monastery", "menagerie", "heist", "sanctum", "delve", "guild"]
 custom = ["/exit", "/dnd"]
 
@@ -56,6 +63,27 @@ enabled = true
 critical = []
 warn = []
 ignored = []
+min_quantity = 0
+min_rarity = 0
+min_pack_size = 0
+
+[map_tracker]
+enabled = true
+hide_when_paused = false
+track_side_areas = true
+track_league_mechanics = true
+portal_reminder = false
+
+[qol]
+notepad_enabled = true
+alarm_enabled = true
+
+[anoints]
+enabled = true
+
+[cheatsheets]
+enabled = true
+essence_tooltip = true
 
 [timing]
 long_press_ms = 1000
@@ -76,11 +104,15 @@ force_redraw = false
 save_failed_captures = false
 
 [ui]
+overlay_opacity = 100
+auto_close_minutes = 0
 font_family = "Spoqa Han Sans Neo"
 font_size = 14        # 물리 픽셀, 8~48
 guide_fade = false       # 가이드 자동 숨김
 guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60
 campaign_timer = false  # 캠페인 타이머
+guide_xp_penalty = true  # 경험치 패널티
+guide_gear_tracker = false  # 레벨링 장비 추적
 zone_layouts = true     # 지역 배치 그림
 lab_layout = false      # 미궁 배치 오버레이(PoE1)
 "#;
@@ -489,6 +521,16 @@ pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSave
     if !FONT_SIZE_RANGE.contains(&next.font_size) {
         return Err(SettingsSaveError::InvalidFontSize(next.font_size));
     }
+    if !OVERLAY_OPACITY_RANGE.contains(&next.overlay_opacity) {
+        return Err(SettingsSaveError::InvalidOverlayOpacity(
+            next.overlay_opacity,
+        ));
+    }
+    if !AUTO_CLOSE_MINUTES_RANGE.contains(&next.auto_close_minutes) {
+        return Err(SettingsSaveError::InvalidAutoCloseMinutes(
+            next.auto_close_minutes,
+        ));
+    }
     if !GUIDE_FADE_SECONDS_RANGE.contains(&next.guide_fade_seconds) {
         return Err(SettingsSaveError::InvalidGuideFadeSeconds(
             next.guide_fade_seconds,
@@ -506,6 +548,16 @@ pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSave
             Value::from(i64::from(next.font_size)),
         ),
         (
+            "overlay_opacity",
+            previous.overlay_opacity != next.overlay_opacity,
+            Value::from(i64::from(next.overlay_opacity)),
+        ),
+        (
+            "auto_close_minutes",
+            previous.auto_close_minutes != next.auto_close_minutes,
+            Value::from(i64::from(next.auto_close_minutes)),
+        ),
+        (
             "guide_fade",
             previous.guide_fade != next.guide_fade,
             Value::from(next.guide_fade),
@@ -519,6 +571,16 @@ pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSave
             "campaign_timer",
             previous.campaign_timer != next.campaign_timer,
             Value::from(next.campaign_timer),
+        ),
+        (
+            "guide_xp_penalty",
+            previous.guide_xp_penalty != next.guide_xp_penalty,
+            Value::from(next.guide_xp_penalty),
+        ),
+        (
+            "guide_gear_tracker",
+            previous.guide_gear_tracker != next.guide_gear_tracker,
+            Value::from(next.guide_gear_tracker),
         ),
         (
             "zone_layouts",

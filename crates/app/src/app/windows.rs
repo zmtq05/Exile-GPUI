@@ -30,6 +30,7 @@ pub(super) const PANEL_DEBUG: usize = 1;
 pub(super) const PANEL_SEARCH: usize = 2;
 const PANEL_CALIBRATE: usize = 3;
 pub(super) const PANEL_GUIDE_SELECT: usize = 4;
+pub(super) const PANEL_NOTEPAD: usize = 5;
 
 pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32)) -> PhysicalRect {
     let center = client.center();
@@ -82,6 +83,13 @@ pub struct PanelVisibilityInput {
     pub calibrating: bool,
     pub slots_open: bool,
     pub acquire_open: bool,
+    pub notepad_pinned: bool,
+}
+
+impl PanelVisibilityInput {
+    pub(super) fn holds_guide(self) -> bool {
+        self.menu_open || self.slots_open || self.acquire_open
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,16 +100,18 @@ pub struct PanelVisibility {
     pub calibrate: bool,
     pub guide_select: bool,
     pub acquire: bool,
+    pub notepad: bool,
 }
 
 impl PanelVisibility {
-    pub(super) fn window_flags(self) -> [bool; 5] {
+    pub(super) fn window_flags(self) -> [bool; 6] {
         [
             self.guide,
             self.debug,
             self.search,
             self.calibrate,
             self.guide_select,
+            self.notepad,
         ]
     }
 
@@ -121,7 +131,7 @@ impl PanelVisibility {
     ) -> Self {
         let desired = self.window_flags();
         let previous = previous.window_flags();
-        let [guide, debug, search, calibrate, guide_select] = std::array::from_fn(|index| {
+        let [guide, debug, search, calibrate, guide_select, notepad] = std::array::from_fn(|index| {
             let was_shown = previous[index];
             let shown = desired[index] && place(index, was_shown);
             if was_shown && !shown {
@@ -135,6 +145,7 @@ impl PanelVisibility {
             search,
             calibrate,
             guide_select,
+            notepad,
             acquire: self.acquire,
         }
     }
@@ -149,15 +160,69 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         calibrate: visible && input.calibrating && !input.slots_open,
         guide_select: visible && input.slots_open,
         acquire: visible && input.acquire_open,
+        notepad: visible && input.notepad_pinned,
     }
 }
 
+fn notepad_rect(
+    client: PhysicalRect,
+    guide: Option<PhysicalRect>,
+    rows: usize,
+    font_size: u8,
+) -> PhysicalRect {
+    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let left = clamp_into(
+        PhysicalRect {
+            x: client.x.saturating_add(24),
+            y: client.y.saturating_add(24),
+            width: scaled(300).min(client.width.saturating_sub(24)),
+            height: scaled(16 + 20 * rows as u32).min(client.height.saturating_sub(24)),
+        },
+        client,
+    );
+    let Some(guide) = guide.filter(|rect| rect.width > 0 && rect.height > 0) else {
+        return left;
+    };
+    let right_edge = |rect: PhysicalRect| i64::from(rect.x) + i64::from(rect.width);
+    let bottom = |rect: PhysicalRect| i64::from(rect.y) + i64::from(rect.height);
+    let overlaps = |rect: PhysicalRect| {
+        i64::from(rect.x) < right_edge(guide) + 8
+            && right_edge(rect) > i64::from(guide.x) - 8
+            && i64::from(rect.y) < bottom(guide) + 8
+            && bottom(rect) > i64::from(guide.y) - 8
+    };
+    if !overlaps(left) {
+        return left;
+    }
+    let right = clamp_into(
+        PhysicalRect { x: (right_edge(client) - 24 - i64::from(left.width)) as i32, ..left },
+        client,
+    );
+    if !overlaps(right) {
+        return right;
+    }
+
+    let fit = |space: i64, size: u32| space.clamp(0, i64::from(size)) as u32;
+    let right_width = fit(right_edge(right) - right_edge(guide) - 8, right.width);
+    let below = bottom(guide) + 8;
+    [
+        PhysicalRect { height: fit(i64::from(guide.y) - i64::from(left.y) - 8, left.height), ..left },
+        PhysicalRect { width: fit(i64::from(guide.x) - i64::from(left.x) - 8, left.width), ..left },
+        PhysicalRect { x: (right_edge(right) - i64::from(right_width)) as i32, width: right_width, ..right },
+        PhysicalRect { y: below.min(bottom(client)) as i32, height: fit(bottom(client) - below, left.height), ..left },
+    ]
+    .into_iter()
+    .max_by_key(|rect| u64::from(rect.width) * u64::from(rect.height))
+    .expect("four notepad candidates")
+}
+
 pub(super) struct Windows {
-    pub(super) hwnds: [Hwnd; 5],
+    pub(super) hwnds: [Hwnd; 6],
     pub(super) notices: NoticeWindows,
     pub(super) guide_height: u32,
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) debug_height: u32,
+    pub(super) notepad_rows: usize,
     pub(super) select_size: (u32, u32),
     pub(super) menu_rect: PhysicalRect,
     pub(super) font_size: u8,
@@ -169,8 +234,15 @@ impl Windows {
         state: &AppState,
         client: PhysicalRect,
         index: usize,
+        guide_visible: bool,
     ) -> PhysicalRect {
         match index {
+            PANEL_NOTEPAD => notepad_rect(
+                client,
+                guide_visible.then(|| panel_rect(state, client, PANEL_GUIDE, self.guide_height, self.debug_height, self.font_size)),
+                self.notepad_rows,
+                self.font_size,
+            ),
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
             PANEL_GUIDE_SELECT => guide_select_rect(client, self.select_size),
@@ -193,7 +265,7 @@ impl Windows {
         panels: &[usize],
     ) {
         for &index in panels {
-            request_place(cx, self.hwnds[index], self.rect(state, client, index));
+            request_place(cx, self.hwnds[index], self.rect(state, client, index, false));
         }
     }
 
@@ -450,6 +522,54 @@ pub(super) fn cursor_menu_rect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_notes_require_attach_and_foreground_and_never_hold_guide() {
+        for attached in [false, true] {
+            for foreground in [false, true] {
+                for notepad_pinned in [false, true] {
+                    let input = PanelVisibilityInput {
+                        attached, foreground, notepad_pinned, ..Default::default()
+                    };
+                    assert_eq!(panel_visibility(input).notepad, attached && foreground && notepad_pinned);
+                    assert!(!input.holds_guide());
+                }
+            }
+        }
+        assert!(PanelVisibilityInput { menu_open: true, ..Default::default() }.holds_guide());
+    }
+
+    #[test]
+    fn pinned_rect_stays_in_the_top_left_and_above_a_wide_guide() {
+        let client = PhysicalRect { x: -800, y: 100, width: 800, height: 600 };
+        let guide = PhysicalRect { x: -700, y: 500, width: 600, height: 180 };
+        let rect = notepad_rect(client, Some(guide), 40, 14);
+        assert_eq!(rect, PhysicalRect { x: -776, y: 124, width: 300, height: 368 });
+    }
+
+    #[test]
+    fn pinned_rect_uses_top_right_only_when_top_left_guide_is_visible() {
+        let client = PhysicalRect { x: -1000, y: 100, width: 1000, height: 600 };
+        let left = PhysicalRect { x: -976, y: 124, width: 300, height: 56 };
+        let mut state = AppState::default();
+        state.window_rects.insert("guide".into(), left.into());
+        let windows = Windows {
+            hwnds: [Hwnd(0); 6],
+            notices: NoticeWindows::default(),
+            guide_height: 220,
+            guide_placement: None,
+            debug_height: 0,
+            notepad_rows: 2,
+            select_size: (0, 0),
+            menu_rect: client,
+            font_size: 14,
+        };
+        assert_eq!(
+            windows.rect(&state, client, PANEL_NOTEPAD, true),
+            PhysicalRect { x: -324, ..left }
+        );
+        assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+    }
 
     #[test]
     fn guide_waits_for_matching_bounds_before_showing() {

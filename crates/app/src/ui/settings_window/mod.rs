@@ -25,6 +25,7 @@ mod editing;
 mod frame;
 mod persistence;
 mod sections;
+mod qol;
 
 use editing::{PendingInputFocus, SearchEdits, SettingsEdits};
 
@@ -61,26 +62,29 @@ impl ApplyResult {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
-    Client,
-    Hotkeys,
     Advanced,
     Guide,
     MapInfo,
+    MapTracker,
+    CheatSheets,
+    Anoints,
+    Qol,
     ChatMacros,
     SearchStrings,
 }
 
 impl SettingsSection {
-    const GROUPS: [(&str, [Self; 4]); 2] = [
-        (
-            "기본",
-            [Self::General, Self::Client, Self::Hotkeys, Self::Advanced],
-        ),
+    const GROUPS: [(&str, &[Self]); 2] = [
+        ("기본", &[Self::General, Self::Advanced]),
         (
             "기능",
-            [
+            &[
                 Self::Guide,
                 Self::MapInfo,
+                Self::MapTracker,
+                Self::CheatSheets,
+                Self::Anoints,
+                Self::Qol,
                 Self::ChatMacros,
                 Self::SearchStrings,
             ],
@@ -90,11 +94,13 @@ impl SettingsSection {
     pub fn token(self) -> &'static str {
         match self {
             Self::General => "general",
-            Self::Client => "client",
-            Self::Hotkeys => "hotkeys",
             Self::Advanced => "advanced",
             Self::Guide => "guide",
             Self::MapInfo => "map-info",
+            Self::MapTracker => "map-tracker",
+            Self::CheatSheets => "cheatsheets",
+            Self::Anoints => "anoints",
+            Self::Qol => "qol",
             Self::ChatMacros => "chat-macros",
             Self::SearchStrings => "search-strings",
         }
@@ -103,18 +109,20 @@ impl SettingsSection {
     pub fn from_token(token: &str) -> Option<Self> {
         Self::GROUPS
             .into_iter()
-            .flat_map(|(_, sections)| sections)
+            .flat_map(|(_, sections)| sections.iter().copied())
             .find(|section| section.token() == token)
     }
 
     fn label(self) -> &'static str {
         match self {
             Self::General => "일반",
-            Self::Client => "게임 연결",
-            Self::Hotkeys => "단축키",
             Self::Advanced => "고급",
-            Self::Guide => "가이드",
+            Self::Guide => "액트 가이드",
             Self::MapInfo => "지도 정보",
+            Self::MapTracker => "맵핑 트래커",
+            Self::CheatSheets => "치트시트",
+            Self::Anoints => "성유 · 감정",
+            Self::Qol => "편의 도구",
             Self::ChatMacros => "채팅 매크로",
             Self::SearchStrings => "검색 목록",
         }
@@ -245,8 +253,14 @@ pub struct SettingsWindow {
     font_open: bool,
     font_error: bool,
     copy_diagnostics_error: bool,
+    shortcut_error: Option<String>,
+    user_sheets: Vec<super::cheatsheets::UserSheetEntry>,
     copy_diagnostics_task: Option<Task<()>>,
     map_mod_search: Entity<TextInput>,
+    qol: Entity<super::notepad::QolModel>,
+    note_inputs: Vec<Entity<TextInput>>,
+    preset_input: Entity<TextInput>,
+    qol_error: Option<String>,
     map_mod_query: String,
     hotkey: Option<Hotkey>,
     capslock: bool,
@@ -348,7 +362,13 @@ impl SettingsWindow {
             let _ = view.update(cx, Self::request_close);
             false
         });
+        let qol = cx.new(|_| super::notepad::QolModel::default());
+        let preset_input = cx.new(|cx| TextInput::new("", cx));
         let mut this = Self {
+            qol,
+            note_inputs: Vec::new(),
+            preset_input,
+            qol_error: None,
             focus_handle,
             rendered_text_input: None,
             pending_input_focus: None,
@@ -366,6 +386,8 @@ impl SettingsWindow {
             font_open: false,
             font_error: false,
             copy_diagnostics_error: false,
+            shortcut_error: None,
+            user_sheets: Vec::new(),
             copy_diagnostics_task: None,
             map_mod_search,
             map_mod_query: String::new(),
@@ -394,6 +416,10 @@ impl SettingsWindow {
         if section == SettingsSection::SearchStrings {
             this.enter_search(cx);
         }
+        if section == SettingsSection::CheatSheets {
+            this.refresh_user_sheets(cx);
+        }
+        this.rebuild_note_inputs(cx);
         window.focus(&this.focus_handle, cx);
         this
     }
@@ -485,6 +511,12 @@ impl SettingsWindow {
 
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    pub fn with_qol(mut self, model: Entity<super::notepad::QolModel>, cx: &mut Context<Self>) -> Self {
+        self.qol = model;
+        self.rebuild_note_inputs(cx);
+        self
     }
 
     pub fn with_guide_tab(mut self, tab: GuideTab, cx: &mut Context<Self>) -> Self {

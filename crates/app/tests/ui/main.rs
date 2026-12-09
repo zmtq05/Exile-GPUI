@@ -1,4 +1,5 @@
 mod acquire_popup;
+mod anoints;
 mod calibrate;
 mod character_settings;
 mod cheatsheets;
@@ -11,6 +12,7 @@ mod item_menu;
 mod map_info;
 mod map_tracker;
 mod notices;
+mod notepad;
 mod search_editor;
 mod search_menu;
 mod settings_window;

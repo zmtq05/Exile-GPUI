@@ -17,7 +17,9 @@ impl Coordinator {
         event: &LogEvent,
         sample: Option<(Instant, bool, Option<Duration>)>,
     ) {
-        self.lab.on_log(event);
+        if self.settings.guide.enabled {
+            self.lab.on_log(event);
+        }
         let hook = self
             .attached
             .as_ref()
@@ -29,7 +31,7 @@ impl Coordinator {
             cx.notify();
             entered
         });
-        if entered_coast {
+        if self.settings.guide.enabled && entered_coast {
             debug_assert!(self.ready_menu.is_none());
             self.ready_menu = Some(MenuInput::CoastEntered);
         }

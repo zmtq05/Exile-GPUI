@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{STATE_FORMAT, Versioned};
-use crate::geometry::PhysicalRect;
+use crate::{cheatsheets::SheetTab, game::Game, geometry::PhysicalRect};
 
 pub const TREE_OPACITY_MIN: u8 = 20;
 pub const TREE_OPACITY_MAX: u8 = 100;
@@ -56,6 +56,8 @@ pub struct AppState {
     #[serde(deserialize_with = "read_window_rects")]
     pub window_rects: BTreeMap<String, RectJson>,
     pub dismissed_notices: Vec<String>,
+    #[serde(default)]
+    pub cheatsheet_tab: Option<String>,
     #[serde(
         default = "default_tree_opacity",
         deserialize_with = "deserialize_tree_opacity"
@@ -108,6 +110,17 @@ fn read_window_rects<'de, D: serde::Deserializer<'de>>(
     deserializer.deserialize_map(Positions)
 }
 
+impl AppState {
+    pub fn restored_cheatsheet_tab(&self, game: Game) -> SheetTab {
+        let tabs = SheetTab::for_game(game);
+        self.cheatsheet_tab
+            .as_deref()
+            .and_then(SheetTab::from_token)
+            .filter(|tab| tabs.contains(tab))
+            .unwrap_or(tabs[0])
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self {
@@ -115,6 +128,7 @@ impl Default for AppState {
             active_slot: 1,
             window_rects: BTreeMap::new(),
             dismissed_notices: Vec::new(),
+            cheatsheet_tab: None,
             tree_opacity: DEFAULT_TREE_OPACITY,
             tree_scale: DEFAULT_TREE_SCALE,
         }

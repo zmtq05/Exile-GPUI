@@ -4,7 +4,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use exile_core::{datapack::Names, log::LogEvent, map_tracker::MapTracker};
+use exile_core::{
+    datapack::Names,
+    log::LogEvent,
+    map_tracker::{MapTracker, sanitize_map_note},
+};
 use exile_platform::keys::last_input_age;
 use gpui::{AsyncApp, WindowId};
 
@@ -12,10 +16,19 @@ use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{MenuInput, saved_at, take_pending_cheatsheet_open, windows::Attached},
     save_queue::SaveQueue,
+    session::{NoticeLevel, UiNotice},
     ui::map_tracker::{MapTrackerEvent, MapTrackerWindow, session_summary},
 };
 
-pub(super) fn enqueue_map_runs(tracker: &mut MapTracker, path: &Path, queue: &SaveQueue) {
+pub(super) fn enqueue_map_runs(
+    tracker: &mut MapTracker,
+    path: &Path,
+    queue: &SaveQueue,
+    enabled: bool,
+) {
+    if !enabled {
+        return;
+    }
     for csv in tracker.take_finished_csv() {
         queue.append_csv(path.to_owned(), csv);
     }
@@ -31,8 +44,13 @@ pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str>
     }
 }
 
-fn accepts_tracker_input(current_id: Option<u64>, paused: bool, attachment_id: u64) -> bool {
-    !paused && current_id == Some(attachment_id)
+fn accepts_tracker_input(
+    enabled: bool,
+    current_id: Option<u64>,
+    paused: bool,
+    attachment_id: u64,
+) -> bool {
+    enabled && !paused && current_id == Some(attachment_id)
 }
 
 fn apply_tracker_log(
@@ -62,7 +80,7 @@ fn apply_queued_tracker_input(
             observed_at,
             foreground,
             input_age,
-        } if accepts_tracker_input(current_id, *paused, attachment_id) => {
+        } if accepts_tracker_input(true, current_id, *paused, attachment_id) => {
             apply_tracker_log(tracker, names, event, observed_at, foreground, input_age);
         }
         MenuInput::TrackerForeground {
@@ -70,7 +88,7 @@ fn apply_queued_tracker_input(
             on,
             observed_at,
             input_age,
-        } if accepts_tracker_input(current_id, *paused, attachment_id) => {
+        } if accepts_tracker_input(true, current_id, *paused, attachment_id) => {
             tracker.sample(observed_at, on, input_age);
         }
         MenuInput::ToggleTrackerLogPause {
@@ -158,12 +176,18 @@ fn apply_tracker_action(
             tracker.reset_session(now, true, input_age);
             true
         }
-        MapTrackerEvent::Close | MapTrackerEvent::CopySession => false,
+        MapTrackerEvent::ClearNote(run_generation) => tracker.clear_active_note(run_generation),
+        MapTrackerEvent::Close
+        | MapTrackerEvent::CopySession
+        | MapTrackerEvent::AttachClipboardNote(_) => false,
     }
 }
 
 impl Coordinator {
     pub(super) fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.map_tracker.enabled {
+            return;
+        }
         if self.overlays.map_tracker.is_some() {
             self.pending_map_tracker_open = false;
             self.close_map_tracker(cx);
@@ -173,6 +197,12 @@ impl Coordinator {
     }
 
     pub(super) fn open_map_tracker(&mut self, cx: &mut AsyncApp) {
+        if self.cancel_map_tracker_open_for_pause() {
+            return;
+        }
+        if !self.settings.map_tracker.enabled {
+            return;
+        }
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
@@ -214,6 +244,9 @@ impl Coordinator {
     }
 
     pub(super) fn sync_pending_map_tracker_open(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.map_tracker.enabled {
+            return;
+        }
         if take_pending_map_tracker_open(
             &mut self.pending_map_tracker_open,
             self.overlays.map_tracker.is_some(),
@@ -240,7 +273,12 @@ impl Coordinator {
 
     pub(super) fn flush_map_runs(&mut self) {
         if let Some(queue) = self.queue.borrow().as_ref() {
-            enqueue_map_runs(&mut self.map_tracker, &self.map_runs_file, queue);
+            enqueue_map_runs(
+                &mut self.map_tracker,
+                &self.map_runs_file,
+                queue,
+                self.settings.map_tracker.enabled,
+            );
         }
     }
 
@@ -254,6 +292,7 @@ impl Coordinator {
         input_age: Option<Duration>,
     ) {
         if !accepts_tracker_input(
+            self.settings.map_tracker.enabled,
             self.attached.as_ref().map(|a| a.attachment_id),
             self.paused,
             attachment_id,
@@ -271,6 +310,18 @@ impl Coordinator {
             foreground,
             input_age,
         );
+        if let Some(mechanics) = self.map_tracker.take_portal_reminder() {
+            let labels = mechanics
+                .iter()
+                .map(|mechanic| mechanic.label())
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.windows.notices.push(UiNotice::new(
+                "map-tracker-portal-reminder",
+                format!("맵에서 감지한 콘텐츠 · {labels}"),
+                NoticeLevel::Info,
+            ));
+        }
         self.flush_map_runs();
         if changed {
             self.sync_map_tracker_view(cx);
@@ -286,6 +337,7 @@ impl Coordinator {
         input_age: Option<Duration>,
     ) {
         if accepts_tracker_input(
+            self.settings.map_tracker.enabled,
             self.attached.as_ref().map(|a| a.attachment_id),
             self.paused,
             attachment_id,
@@ -302,7 +354,9 @@ impl Coordinator {
         foreground: bool,
         input_age: Option<Duration>,
     ) {
-        if toggle_tracker_log_pause(
+        if !self.settings.map_tracker.enabled {
+            self.paused = !self.paused;
+        } else if toggle_tracker_log_pause(
             &mut self.map_tracker,
             &mut self.paused,
             observed_at,
@@ -321,15 +375,17 @@ impl Coordinator {
         generation: u64,
         event: MapTrackerEvent,
     ) {
-        if !tracker_event_allowed(
-            self.foreground_epoch.accepts(generation),
-            self.overlays
-                .map_tracker
-                .as_ref()
-                .is_some_and(|popup| popup.id() == window_id),
-            event,
-            || self.attached.as_ref().is_some_and(Attached::in_foreground),
-        ) {
+        if !self.settings.map_tracker.enabled
+            || !tracker_event_allowed(
+                self.foreground_epoch.accepts(generation),
+                self.overlays
+                    .map_tracker
+                    .as_ref()
+                    .is_some_and(|popup| popup.id() == window_id),
+                event,
+                || self.attached.as_ref().is_some_and(Attached::in_foreground),
+            )
+        {
             return;
         }
         if event == MapTrackerEvent::Close {
@@ -339,6 +395,22 @@ impl Coordinator {
                 session_summary(&self.map_tracker.snapshot().stats),
                 "세션 요약을",
             );
+        } else if let MapTrackerEvent::AttachClipboardNote(run_generation) = event {
+            let message = match exile_platform::clipboard::try_read_text() {
+                Ok((_, Some(text))) if sanitize_map_note(&text).is_some() => {
+                    if self.map_tracker.set_active_note(run_generation, &text) {
+                        self.sync_map_tracker_view(cx);
+                    }
+                    return;
+                }
+                Ok(_) => "클립보드에 메모로 사용할 텍스트가 없습니다",
+                Err(_) => "클립보드 텍스트를 읽지 못했습니다",
+            };
+            self.windows.notices.push(UiNotice::new(
+                "map-tracker-clipboard-note",
+                message,
+                NoticeLevel::Info,
+            ));
         } else if apply_tracker_action(
             &mut self.map_tracker,
             event,
@@ -442,7 +514,11 @@ mod tests {
         ));
         let csv = tracker.take_finished_csv();
         assert_eq!(csv.len(), 1);
-        assert!(csv[0].row.ends_with("\"MapSyntheticDetached\",80,2,1,1\n"));
+        assert!(
+            csv[0]
+                .row
+                .ends_with("\"MapSyntheticDetached\",80,2,1,1,\"\",\"\"\n")
+        );
 
         for input in &pending {
             apply_queued_tracker_input(&mut tracker, &names, None, &mut paused, input);
@@ -533,7 +609,11 @@ mod tests {
             assert_eq!(snapshot.stats.total_deaths, 1);
             let csv = tracker.take_finished_csv();
             assert_eq!(csv.len(), 1);
-            assert!(csv[0].row.ends_with("\"MapSyntheticDeparture\",80,5,1,1\n"));
+            assert!(
+                csv[0]
+                    .row
+                    .ends_with("\"MapSyntheticDeparture\",80,5,1,1,\"\",\"\"\n")
+            );
         }
     }
 
@@ -586,12 +666,16 @@ mod tests {
         assert!(snapshot.current.is_none());
         assert_eq!(snapshot.stats.completed_runs, 2);
 
+        assert!(!accepts_tracker_input(false, Some(1), false, 1));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
         let (done, done_rx) = async_channel::unbounded();
         let queue = SaveQueue::start(done);
-        enqueue_map_runs(&mut tracker, &path, &queue);
-        enqueue_map_runs(&mut tracker, &path, &queue);
+        enqueue_map_runs(&mut tracker, &path, &queue, false);
+        assert!(done_rx.is_empty());
+        assert!(!path.exists());
+        enqueue_map_runs(&mut tracker, &path, &queue, true);
+        enqueue_map_runs(&mut tracker, &path, &queue, true);
         queue.shutdown();
         assert_eq!(done_rx.try_recv().unwrap().result, Ok(()));
         while let Ok(done) = done_rx.try_recv() {
@@ -599,8 +683,8 @@ mod tests {
         }
         let csv = std::fs::read_to_string(path).unwrap();
         assert_eq!(csv.lines().count(), 3);
-        assert!(csv.contains("\"MapSyntheticA\",\"MapSyntheticA\",80,2,0,1\n"));
-        assert!(csv.ends_with("\"MapSyntheticB\",\"MapSyntheticB\",80,1,0,1\n"));
+        assert!(csv.contains("\"MapSyntheticA\",\"MapSyntheticA\",80,2,0,1,\"\",\"\"\n"));
+        assert!(csv.ends_with("\"MapSyntheticB\",\"MapSyntheticB\",80,1,0,1,\"\",\"\"\n"));
 
         for input in [toggle(5), log(6, "MapSyntheticD")] {
             apply_queued_tracker_input(&mut tracker, &names, Some(1), &mut paused, &input);
@@ -617,6 +701,8 @@ mod tests {
             MapTrackerEvent::FinishCurrent(1),
             MapTrackerEvent::ResetSession,
             MapTrackerEvent::CopySession,
+            MapTrackerEvent::AttachClipboardNote(1),
+            MapTrackerEvent::ClearNote(1),
         ] {
             assert!(!tracker_event_allowed(true, true, event, || false));
             assert!(tracker_event_allowed(true, true, event, || true));
@@ -669,7 +755,7 @@ mod tests {
             now,
             Some(Duration::ZERO),
         ));
-        enqueue_map_runs(&mut tracker, &path, &queue);
+        enqueue_map_runs(&mut tracker, &path, &queue, true);
         assert!(tracker.snapshot().current.is_none());
         assert_eq!(tracker.snapshot().stats.completed_runs, 1);
         assert!(tracker.take_finished_csv().is_empty());
@@ -681,7 +767,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
             format!(
-                "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFinish\",\"MapSyntheticFinish\",80,0,0,1\n"
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFinish\",\"MapSyntheticFinish\",80,0,0,1,\"\",\"\"\n"
             )
         );
     }
@@ -730,7 +816,7 @@ mod tests {
         assert!(
             csv[0]
                 .row
-                .ends_with("\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1\n")
+                .ends_with("\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1,\"\",\"\"\n")
         );
     }
 
@@ -759,8 +845,8 @@ mod tests {
             );
         }
         tracker.finish_active(now, false, None);
-        enqueue_map_runs(&mut tracker, &path, &queue);
-        enqueue_map_runs(&mut tracker, &path, &queue);
+        enqueue_map_runs(&mut tracker, &path, &queue, true);
+        enqueue_map_runs(&mut tracker, &path, &queue, true);
         queue.shutdown();
 
         let done = done_rx.try_recv().unwrap();
@@ -773,7 +859,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
             format!(
-                "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1\n\"2026-01-01T00:00:00Z\",\"MapSyntheticSecond\",\"MapSyntheticSecond\",80,0,0,1\n"
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1,\"\",\"\"\n\"2026-01-01T00:00:00Z\",\"MapSyntheticSecond\",\"MapSyntheticSecond\",80,0,0,1,\"\",\"\"\n"
             )
         );
     }

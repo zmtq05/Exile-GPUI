@@ -58,12 +58,12 @@ mod tests {
     fn parse_accepts_pid_and_token() {
         for (encoded, section) in [
             ("12:general", SettingsSection::General),
-            ("12:client", SettingsSection::Client),
-            ("12:hotkeys", SettingsSection::Hotkeys),
             ("12:screen-checks", SettingsSection::Advanced),
             ("12:advanced", SettingsSection::Advanced),
             ("12:guide", SettingsSection::Guide),
             ("12:map-info", SettingsSection::MapInfo),
+            ("12:map-tracker", SettingsSection::MapTracker),
+            ("12:cheatsheets", SettingsSection::CheatSheets),
             ("12:chat-macros", SettingsSection::ChatMacros),
             ("12:search-strings", SettingsSection::SearchStrings),
         ] {
@@ -81,7 +81,14 @@ mod tests {
 
     #[test]
     fn parse_rejects_bad_values() {
-        for value in ["", "12", "x:general", "12:unknown", "12:general:guide"] {
+        for value in [
+            "",
+            "12",
+            "x:general",
+            "12:unknown",
+            "12:hotkeys",
+            "12:general:guide",
+        ] {
             assert!(parse(value).is_none(), "{value:?}");
         }
     }
@@ -89,7 +96,10 @@ mod tests {
     #[test]
     fn take_from_env_removes_variable() {
         for (value, expected) in [
-            ("12:hotkeys", Some((12, Some(SettingsSection::Hotkeys)))),
+            (
+                "12:map-tracker",
+                Some((12, Some(SettingsSection::MapTracker))),
+            ),
             ("12:", Some((12, None))),
             ("invalid", None),
         ] {

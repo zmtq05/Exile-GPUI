@@ -128,6 +128,7 @@ pub fn anonymize_range(
                     write!(output, " with seed {seed}").expect("writing to String");
                 }
             }
+            LogEvent::NpcDialogue { .. } => continue,
             LogEvent::AreaEntered { .. } => continue,
             LogEvent::PlayerDeath | LogEvent::PermanentReward { .. } => continue,
         }

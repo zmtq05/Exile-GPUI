@@ -27,6 +27,7 @@ fn decide_for_test<'p>(
         join,
         parse,
         &MapInfoSettings::default(),
+        true,
         fallback,
         |capture| match capture {
             CaptureResult::Detected { list_id } => CaptureResult::Detected {
@@ -68,6 +69,27 @@ fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: 
     }
 }
 
+#[test]
+fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    let request = join(OmniProfile::Immediate, Some(clip), tree(), Hold::Short);
+    let decide = |enabled| {
+        decide_by(
+            Game::Poe1,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            enabled,
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    assert!(
+        matches!(decide(true), Decision::ItemMenu(menu) if menu.entries.is_empty() && !menu.notes.is_empty())
+    );
+    assert!(matches!(decide(false), Decision::None));
+}
+
 fn item(text: &str) -> Result<(ItemText, &'static DataPack), NotParsed> {
     item_text::parse(text, &PACK).map(|item| (item, &*PACK))
 }
@@ -93,6 +115,7 @@ fn poe2_item_never_opens_link_menu_but_gem_hold_still_links() {
             &request,
             item,
             &MapInfoSettings::default(),
+            true,
             Fallback::Search,
             |_| ()
         ),
@@ -101,7 +124,7 @@ fn poe2_item_never_opens_link_menu_but_gem_hold_still_links() {
 
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
     assert!(matches!(
-        decide_by(Game::Poe2, &request, item, &MapInfoSettings::default(), Fallback::Search, |_| ()),
+        decide_by(Game::Poe2, &request, item, &MapInfoSettings::default(), true, Fallback::Search, |_| ()),
         Decision::Gem(LinkTarget::Cut(gem)) if gem.as_str() == FIREBALL
     ));
 }
@@ -126,6 +149,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             &request,
             parse,
             &MapInfoSettings::default(),
+            true,
             Fallback::Search,
             |_| ()
         ),
@@ -138,6 +162,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             &request,
             parse,
             &MapInfoSettings::default(),
+            true,
             Fallback::Search,
             |_| ()
         ),
@@ -153,6 +178,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             &request,
             parse,
             &MapInfoSettings::default(),
+            true,
             Fallback::Search,
             |_| ()
         ),
@@ -169,6 +195,7 @@ fn poe2_passive_tree_detection_does_not_open_diagram() {
             &request,
             item,
             &MapInfoSettings::default(),
+            true,
             Fallback::Search,
             |_| ()
         ),
@@ -185,6 +212,7 @@ fn poe2_long_hold_never_buys() {
             &request,
             item,
             &MapInfoSettings::default(),
+            true,
             Fallback::Search,
             |_| ()
         ),
@@ -266,7 +294,7 @@ fn gem_short_press_opens_menu() {
         let request = join(profile, Some(GEM), tree(), Hold::Short);
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
-            Decision::ItemMenu(ItemMenu { entries }) if entries == [MenuEntry {
+            Decision::ItemMenu(ItemMenu { entries, .. }) if entries == [MenuEntry {
                 label: "wiki: skill gems".into(),
                 urls: vec!["https://www.poewiki.net/wiki/Skill_Gems".into()],
                 clipboard_after: None,
@@ -397,7 +425,7 @@ fn gem_class_without_id_waits_then_menu_or_nothing() {
         assert!(matches!(decision(Hold::Down), Decision::WaitForGemHold));
         assert!(matches!(
             decision(Hold::Short),
-            Decision::ItemMenu(ItemMenu { entries }) if entries[0].label == "wiki: skill gems"
+            Decision::ItemMenu(ItemMenu { entries, .. }) if entries[0].label == "wiki: skill gems"
         ));
         assert!(matches!(decision(Hold::Long), Decision::None));
     }

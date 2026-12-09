@@ -23,10 +23,10 @@ const PICTURE_LIMIT: usize = 24;
 const PICTURE_BYTES_LIMIT: usize = 32 * 1024 * 1024;
 
 #[derive(Clone)]
-struct DecodedPicture {
-    image: Arc<RenderImage>,
-    width: u32,
-    height: u32,
+pub(super) struct DecodedPicture {
+    pub(super) image: Arc<RenderImage>,
+    pub(super) width: u32,
+    pub(super) height: u32,
 }
 
 impl DecodedPicture {
@@ -49,7 +49,11 @@ fn picture_stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((metadata.modified().ok()?, metadata.len()))
 }
 
-fn load_picture(path: &Path, kind: &str) -> anyhow::Result<DecodedPicture> {
+pub(super) fn load_picture(
+    path: &Path,
+    kind: &str,
+    limits: Option<image::Limits>,
+) -> anyhow::Result<DecodedPicture> {
     let stamp = picture_stamp(path);
     {
         let mut cache = PICTURES.lock().unwrap();
@@ -58,12 +62,31 @@ fn load_picture(path: &Path, kind: &str) -> anyhow::Result<DecodedPicture> {
             if stamp == Some(entry.stamp) {
                 let picture = entry.picture.clone();
                 cache.push_back(entry);
+                if let Some(limits) = &limits {
+                    anyhow::ensure!(
+                        picture.width <= limits.max_image_width.unwrap_or(u32::MAX)
+                            && picture.height <= limits.max_image_height.unwrap_or(u32::MAX),
+                        "{kind} 해석 실패"
+                    );
+                }
                 return Ok(picture);
             }
         }
     }
 
-    let mut pixels = image::open(path)
+    let decoded = if let Some(limits) = limits {
+        let read_error =
+            |error: std::io::Error| anyhow::anyhow!("{kind} 읽기 실패 ({:?})", error.kind());
+        let mut reader = image::ImageReader::open(path)
+            .map_err(read_error)?
+            .with_guessed_format()
+            .map_err(read_error)?;
+        reader.limits(limits);
+        reader.decode()
+    } else {
+        image::open(path)
+    };
+    let mut pixels = decoded
         .map_err(|error| match error {
             image::ImageError::IoError(error) => {
                 anyhow::anyhow!("{kind} 읽기 실패 ({:?})", error.kind())
@@ -126,7 +149,7 @@ impl GuideHintPictures {
         let items = files
             .iter()
             .map(|&(path, extra)| {
-                let picture = load_picture(path, kind)?;
+                let picture = load_picture(path, kind, None)?;
                 let weight = if extra { EXTRA_WEIGHT } else { 1. };
                 let (width, height) = (picture.width, picture.height);
                 Ok(Item {

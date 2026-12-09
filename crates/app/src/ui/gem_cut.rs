@@ -562,6 +562,7 @@ mod tests {
             cx.set_global(Theme {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         app

@@ -299,6 +299,7 @@ fn open_purchase(
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let model = app.new(|_| SessionModel {

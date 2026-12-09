@@ -57,6 +57,12 @@ fn keeps_only_allowlisted() {
 }
 
 #[test]
+fn npc_dialogue_never_reaches_anonymized_output() {
+    let input = format!("{SAMPLE}{HEADER} GFixtureSpeaker: Fixture dialogue\n");
+    assert_eq!(anonymize(&input).unwrap(), anonymize(SAMPLE).unwrap());
+}
+
+#[test]
 fn names_replaced_in_order() {
     let output = anonymize(SAMPLE).unwrap();
     assert!(output.contains(": 캐릭터1(위치)"));

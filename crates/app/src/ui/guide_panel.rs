@@ -71,6 +71,7 @@ impl Render for GuidePanel {
         }
         let model = self.session.read(cx);
         let step = model.session.displayed();
+        let xp = model.session.xp_status();
         let theme = cx.global::<Theme>();
         let icons = cx.global::<IconSet>();
         let mut body = div()
@@ -131,7 +132,7 @@ impl Render for GuidePanel {
                     .child("PoE2 가이드는 아직 없습니다"),
             );
         }
-        if step.area.is_some() || step.recommended_level.is_some() {
+        if step.area.is_some() || step.recommended_level.is_some() || xp.is_some() {
             body = body.child(
                 div()
                     .flex()
@@ -160,26 +161,45 @@ impl Render for GuidePanel {
                                 )
                             }),
                     )
-                    .when_some(step.recommended_level, |row, level| {
+                    .when(step.recommended_level.is_some() || xp.is_some(), |row| {
                         row.child(
                             div()
                                 .flex_shrink_0()
                                 .flex()
                                 .flex_col()
                                 .items_end()
-                                .child(
-                                    div()
-                                        .text_size(theme.px(10., scale))
-                                        .text_color(theme::DIM_TEXT)
-                                        .child("권장 레벨"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(theme.px(16., scale))
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme::BONE)
-                                        .child(format!("Lv.{level}")),
-                                ),
+                                .when_some(step.recommended_level, |column, level| {
+                                    column
+                                        .child(
+                                            div()
+                                                .text_size(theme.px(10., scale))
+                                                .text_color(theme::DIM_TEXT)
+                                                .child("권장 레벨"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(theme.px(16., scale))
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(theme::BONE)
+                                                .child(format!("Lv.{level}")),
+                                        )
+                                })
+                                .when_some(xp, |column, status| {
+                                    let color = match status {
+                                        exile_core::xp::XpStatus::Safe { .. } => theme::ACCENT_TEXT,
+                                        exile_core::xp::XpStatus::Penalty { .. } => {
+                                            theme::WARNING_TEXT
+                                        }
+                                    };
+                                    column.child(
+                                        div()
+                                            .debug_selector(|| "guide-xp-badge".into())
+                                            .whitespace_nowrap()
+                                            .flex_shrink_0()
+                                            .text_color(color)
+                                            .child(status.to_string()),
+                                    )
+                                }),
                         )
                     }),
             );
@@ -247,6 +267,16 @@ impl Render for GuidePanel {
                             .into_iter()
                             .map(|spans| rich_line(spans, true).ml(marker_width + gap)),
                     ),
+            );
+        }
+        let ready_gear = model.session.guide_ready_gear_count();
+        if ready_gear > 0 {
+            let label = format!("장비 준비됨 ({ready_gear})");
+            body = body.child(
+                div().flex().child(
+                    theme::ledger_tag(label.clone(), theme::ACCENT_TEXT, theme, scale)
+                        .debug_selector(move || label.clone()),
+                ),
             );
         }
         let timer = model.session.campaign_timer_display();

@@ -169,7 +169,7 @@ fn omni_opens_all_lists_with_item_categories() {
         ),
         MenuEffect::Open(MenuRequest::All)
     ));
-    let rows = rows_for(&MenuRequest::All, &data, &|_| false);
+    let rows = rows_for(&MenuRequest::All, &data, true, &|_| false);
     assert_eq!(
         rows,
         vec![
@@ -186,10 +186,25 @@ fn omni_opens_all_lists_with_item_categories() {
         "빈 목록(상인)과 빈 항목은 표시하지 않는다"
     );
     assert_eq!(
-        rows_for(&MenuRequest::Universal, &data, &|_| false).len(),
+        rows_for(&MenuRequest::Universal, &data, true, &|_| false).len(),
         1
     );
 }
+#[test]
+fn all_search_rows_keep_calibration_and_separator_when_guide_is_disabled() {
+    let data = search(&["a"]);
+    let rows = rows_for(&MenuRequest::All, &data, false, &|_| false);
+    assert!(matches!(
+        rows.as_slice(),
+        [MenuRow::Item { .. }, MenuRow::Separator, MenuRow::Calibrate]
+    ));
+    let empty = search(&[]);
+    assert_eq!(
+        rows_for(&MenuRequest::All, &empty, false, &|_| false),
+        [MenuRow::Calibrate],
+    );
+}
+
 #[test]
 fn omni_with_only_empty_lists_still_offers_calibration() {
     assert!(matches!(
@@ -757,7 +772,12 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
 fn detected_menu_has_only_its_items_and_no_header_or_calibrate() {
     let (mut data, _) = calibrated();
     data.lists.extend(search(&["x"]).lists);
-    let rows = rows_for(&MenuRequest::Detected("vendor".into()), &data, &|_| false);
+    let rows = rows_for(
+        &MenuRequest::Detected("vendor".into()),
+        &data,
+        true,
+        &|_| false,
+    );
     assert_eq!(rows.len(), 2);
     assert!(
         rows.iter()
@@ -1147,7 +1167,7 @@ fn universal_with(values: &[&str]) -> SearchStrings {
 fn hidden_entries_keep_their_original_indices() {
     let data = universal_with(&["", "b", "", "d"]);
     for request in [MenuRequest::Universal, MenuRequest::All] {
-        let items: Vec<_> = rows_for(&request, &data, &|_| false)
+        let items: Vec<_> = rows_for(&request, &data, true, &|_| false)
             .into_iter()
             .filter_map(|row| match row {
                 MenuRow::Item {
@@ -1176,10 +1196,10 @@ fn lists_with_nothing_to_show_lose_their_header_and_the_separator() {
         },
     );
     assert_eq!(
-        rows_for(&MenuRequest::All, &data, &|_| false),
+        rows_for(&MenuRequest::All, &data, true, &|_| false),
         [MenuRow::GuideSelect, MenuRow::Calibrate]
     );
-    assert!(rows_for(&MenuRequest::Universal, &data, &|_| false).is_empty());
+    assert!(rows_for(&MenuRequest::Universal, &data, true, &|_| false).is_empty());
 }
 
 #[test]
@@ -1191,7 +1211,12 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
         body: EntryBody::Strings(vec!["c".into()]),
     });
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["".into()]);
-    let rows = rows_for(&MenuRequest::Detected("vendor".into()), &data, &|_| false);
+    let rows = rows_for(
+        &MenuRequest::Detected("vendor".into()),
+        &data,
+        true,
+        &|_| false,
+    );
     assert_eq!(
         rows.iter()
             .map(|row| match row {
@@ -1293,9 +1318,12 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
     second.id = "stash".into();
     second.name = "보관함".into();
     data.lists.insert(1, second);
-    let rows = rows_for(&MenuRequest::CalibrationTargets(Game::Poe1), &data, &|id| {
-        id == "stash"
-    });
+    let rows = rows_for(
+        &MenuRequest::CalibrationTargets(Game::Poe1),
+        &data,
+        true,
+        &|id| id == "stash",
+    );
     assert_eq!(
         target_ids(&rows),
         [("vendor", false), ("stash", true), ("passive_tree", false)]
@@ -1304,9 +1332,12 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
         &rows[2],
         MenuRow::Target { name, .. } if name == "패시브 트리"
     ));
-    let poe2 = rows_for(&MenuRequest::CalibrationTargets(Game::Poe2), &data, &|id| {
-        id == "stash"
-    });
+    let poe2 = rows_for(
+        &MenuRequest::CalibrationTargets(Game::Poe2),
+        &data,
+        true,
+        &|id| id == "stash",
+    );
     assert_eq!(target_ids(&poe2), [("vendor", false), ("stash", true)]);
 }
 
@@ -1338,9 +1369,12 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
     let empty = omni::cache_templates([("vendor".into(), vec![])].into());
     assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
     let mut menu = exile_app::ui::search_menu::SearchMenu::default();
-    menu.rows = rows_for(&MenuRequest::CalibrationTargets(Game::Poe1), &data, &|_| {
-        false
-    });
+    menu.rows = rows_for(
+        &MenuRequest::CalibrationTargets(Game::Poe1),
+        &data,
+        true,
+        &|_| false,
+    );
     assert!(menu.refresh_calibration(&cache, None));
     assert!(target_ids(&menu.rows).contains(&("passive_tree", true)));
     assert!(target_ids(&menu.rows).contains(&("vendor", false)));
@@ -1392,7 +1426,7 @@ fn universal_only_search_has_no_calibration_targets_in_poe2() {
     assert_eq!(request, MenuRequest::CalibrationTargets(Game::Poe1));
     assert_eq!(poe1.open.as_ref(), Some(&request));
     assert_eq!(
-        target_ids(&rows_for(&request, &data, &|_| false)),
+        target_ids(&rows_for(&request, &data, true, &|_| false)),
         [("passive_tree", false)]
     );
 }
@@ -1464,6 +1498,7 @@ mod view {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
@@ -1560,7 +1595,7 @@ mod view {
                 }],
             },
         );
-        let rows = rows_for(&MenuRequest::All, &data, &|_| false);
+        let rows = rows_for(&MenuRequest::All, &data, true, &|_| false);
         assert_eq!(rows.len(), 6);
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
@@ -1597,9 +1632,12 @@ mod view {
     #[test]
     fn target_rows_emit_their_id_and_mark_needed_ones() {
         let (data, _) = calibrated();
-        let rows = rows_for(&MenuRequest::CalibrationTargets(Game::Poe1), &data, &|id| {
-            id == "passive_tree"
-        });
+        let rows = rows_for(
+            &MenuRequest::CalibrationTargets(Game::Poe1),
+            &data,
+            true,
+            &|id| id == "passive_tree",
+        );
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
         assert!(cx.debug_bounds(needed(0)).is_none());
@@ -1617,7 +1655,7 @@ mod view {
     #[test]
     fn search_pick_requires_left_down_and_left_up() {
         let mut app = TestAppContext::single();
-        let rows = rows_for(&MenuRequest::Universal, &search(&["a"]), &|_| false);
+        let rows = rows_for(&MenuRequest::Universal, &search(&["a"]), true, &|_| false);
         let (cx, events, _subscription) = open(&mut app, rows);
         let center = cx.debug_bounds(row(0)).unwrap().center();
         let modifiers = Modifiers::default();
@@ -1725,7 +1763,7 @@ mod view {
 
     #[test]
     fn all_menu_footer_stays_visible_and_clickable_while_scrolling_at_narrow_width() {
-        let rows = rows_for(&MenuRequest::All, &search(&["a"; 40]), &|_| false);
+        let rows = rows_for(&MenuRequest::All, &search(&["a"; 40]), true, &|_| false);
         let height = window_height(&rows, 14) as f32;
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
@@ -1805,8 +1843,28 @@ mod view {
     }
 
     #[test]
+    fn disabled_guide_keeps_calibration_in_the_fixed_footer() {
+        for count in [0, 40] {
+            let rows = rows_for(
+                &MenuRequest::All,
+                &search(&vec!["a"; count]),
+                false,
+                &|_| false,
+            );
+            let index = if count == 0 { 0 } else { count + 1 };
+            let mut app = TestAppContext::single();
+            let (cx, events, _subscription) = open(&mut app, rows);
+            let footer = cx.debug_bounds("search-menu-footer").unwrap();
+            let button = cx.debug_bounds(row(index)).unwrap();
+            assert!(button.top() >= footer.top() && button.bottom() <= footer.bottom());
+            cx.simulate_click(button.center(), Modifiers::default());
+            assert_eq!(*events.borrow(), ["calibrate"]);
+        }
+    }
+
+    #[test]
     fn all_menu_footer_requires_left_down_and_left_up() {
-        let rows = rows_for(&MenuRequest::All, &search(&[]), &|_| false);
+        let rows = rows_for(&MenuRequest::All, &search(&[]), true, &|_| false);
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
         let modifiers = Modifiers::default();
@@ -1832,7 +1890,7 @@ mod view {
         let rows = |title: &str| {
             let mut data = search(&["a"]);
             data.lists[0].name = title.into();
-            rows_for(&MenuRequest::All, &data, &|_| false)
+            rows_for(&MenuRequest::All, &data, true, &|_| false)
         };
         for (index, expected) in [(2, "guide"), (3, "calibrate")] {
             for repaint in [false, true] {
@@ -1877,7 +1935,7 @@ mod view {
             (MenuRequest::Detected("vendor".into()), "pick vendor 1"),
             (MenuRequest::Universal, "pick universal 1"),
         ] {
-            let rows = rows_for(&request, &data, &|_| false);
+            let rows = rows_for(&request, &data, true, &|_| false);
             let height = window_height(&rows, 14);
             assert_eq!(height, 208);
             let mut app = TestAppContext::single();
@@ -1903,7 +1961,7 @@ mod view {
     fn window_height_includes_the_fixed_footer() {
         let mut data = search(&["a", "b"]);
         data.lists[0].name = "범용".into();
-        let rows = rows_for(&MenuRequest::All, &data, &|_| false);
+        let rows = rows_for(&MenuRequest::All, &data, true, &|_| false);
         let height = window_height(&rows, 14);
         let mut app = TestAppContext::single();
         let (cx, _events, _subscription) = open(&mut app, rows.clone());
@@ -1948,7 +2006,7 @@ fn disabled_lists_are_excluded_from_every_search_menu_and_calibration() {
         MenuRequest::Universal,
     ] {
         assert!(
-            !rows_for(&mode, &data, &|_| false)
+            !rows_for(&mode, &data, true, &|_| false)
                 .iter()
                 .any(|row| matches!(row, MenuRow::Item { .. }))
         );

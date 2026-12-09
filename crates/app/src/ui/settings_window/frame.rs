@@ -14,12 +14,14 @@ use crate::ui::{
 impl SettingsSection {
     fn description(self) -> &'static str {
         match self {
-            Self::General => "오버레이에 표시할 글꼴과 글자 크기",
-            Self::Client => "게임 로그와 데이터 경로, 감지할 실행 파일",
-            Self::Hotkeys => "기능별 설정에 속하지 않는 공통 키와 게임 키",
-            Self::Advanced => "키 입력 간격, 화면 감지와 디버그 옵션",
+            Self::General => "오버레이 글꼴과 공통 단축키",
+            Self::Advanced => "게임 경로·실행 파일, 키 입력 간격, 화면 감지와 디버그 옵션",
             Self::Guide => "캠페인 진행 단계와 가이드 오버레이 표시 방식",
             Self::MapInfo => "지도 모드를 위험도별로 표시하는 방식",
+            Self::MapTracker => "맵핑 시간과 완료 기록",
+            Self::CheatSheets => "게임 내 참고표와 열기 단축키",
+            Self::Qol => "고정 메모와 알람 프리셋",
+            Self::Anoints => "보유 재고로 가능한 성유 · 감정 조합",
             Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
             Self::SearchStrings => "게임 검색창에 붙여넣을 문자열과 목록",
         }
@@ -27,6 +29,31 @@ impl SettingsSection {
 }
 
 impl SettingsWindow {
+    pub(super) fn select_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.character.update(cx, |view, _| view.reset());
+        self.edits.cancel_recording();
+        self.section.set(section);
+        self.content_scroll.set_offset(point(px(0.), px(0.)));
+        if section == SettingsSection::SearchStrings {
+            self.enter_search(cx);
+        }
+        if section == SettingsSection::CheatSheets {
+            self.refresh_user_sheets(cx);
+        }
+        self.copy_diagnostics_task = None;
+        self.copy_diagnostics_error = false;
+        self.shortcut_error = None;
+        self.font_open = false;
+        self.pending_input_focus = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
     fn handle_key(&mut self, key: LocalKey<'_>, window: &mut Window, cx: &mut Context<Self>) {
         if let LocalKey::Down { is_held, .. } = key {
             if self.consume_recorded_repeats && is_held {
@@ -115,11 +142,13 @@ impl Render for SettingsWindow {
         self.update_search_focus(window, cx);
         let scale = window.scale_factor();
         let selected_section = self.section.get();
+        if selected_section == SettingsSection::Guide {
+            let enabled = self.guide_enabled();
+            self.character.update(cx, |view, cx| view.set_guide_enabled(enabled, cx));
+        }
         let theme = cx.global::<Theme>();
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
-            SettingsSection::Client => self.client_section(scale, cx),
-            SettingsSection::Hotkeys => self.hotkey_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
             SettingsSection::Guide => self.guide_section(
                 window.viewport_size().width >= theme.px(770., scale),
@@ -127,6 +156,10 @@ impl Render for SettingsWindow {
                 cx,
             ),
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
+            SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
+            SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
+            SettingsSection::Anoints => self.anoints_section(scale, cx),
+            SettingsSection::Qol => self.qol_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
             SettingsSection::SearchStrings => self.search_section(scale, cx),
         };
@@ -176,7 +209,7 @@ impl Render for SettingsWindow {
                     .debug_selector(move || format!("settings-group-{label}"))
                     .child(label),
             );
-            for section in sections {
+            for &section in sections {
                 if section == SettingsSection::MapInfo && !self.poe1 {
                     continue;
                 }
@@ -227,22 +260,7 @@ impl Render for SettingsWindow {
                             {
                                 return;
                             }
-                            this.character.update(cx, |view, _| view.reset());
-                            this.edits.cancel_recording();
-                            this.section.set(section);
-                            this.content_scroll
-                                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                            if section == SettingsSection::SearchStrings {
-                                this.enter_search(cx);
-                            }
-                            if section == SettingsSection::General {
-                                this.copy_diagnostics_task = None;
-                                this.copy_diagnostics_error = false;
-                            }
-                            this.font_open = false;
-                            this.pending_input_focus = None;
-                            window.focus(&this.focus_handle, cx);
-                            cx.notify();
+                            this.select_section(section, window, cx);
                         }))
                         .child(
                             div()
@@ -266,6 +284,9 @@ impl Render for SettingsWindow {
                                     .text_size(theme.px(11., scale))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(theme::SETTINGS_PLACEHOLDER)
+                                    .debug_selector(move || {
+                                        format!("settings-section-{}-off", section.token())
+                                    })
                                     .child("끔"),
                             )
                         }),
@@ -421,6 +442,18 @@ impl Render for SettingsWindow {
                                             .child(selected_section.description()),
                                     ),
                             )
+                            .when(
+                                selected_section == SettingsSection::SearchStrings,
+                                |content| content.child(self.search_controls(scale, cx)),
+                            )
+                            .when_some(self.shortcut_error.as_ref(), |content, error| {
+                                content.child(
+                                    theme::settings_notice(false, theme, scale)
+                                        .flex_shrink_0()
+                                        .debug_selector(|| "settings-shortcut-error".into())
+                                        .child(error.clone()),
+                                )
+                            })
                             .child(content)
                             .when_some(save_error, |content, error| {
                                 content.child(
@@ -546,27 +579,6 @@ fn paint_section_icon(
             circle(&mut stroke, 9.8, 11.4, 1.9);
             line(&mut stroke, (11.7, 11.4), (14.2, 11.4));
         }
-        SettingsSection::Client => {
-            // 사슬 링크(게임 연결)
-            let rad = point(px(3.3 * u), px(3.3 * u));
-            stroke.move_to(p(6.8, 4.7));
-            stroke.line_to(p(5.2, 4.7));
-            stroke.arc_to(rad, px(0.), false, false, p(5.2, 11.3));
-            stroke.line_to(p(6.8, 11.3));
-            stroke.move_to(p(9.2, 4.7));
-            stroke.line_to(p(10.8, 4.7));
-            stroke.arc_to(rad, px(0.), false, true, p(10.8, 11.3));
-            stroke.line_to(p(9.2, 11.3));
-            line(&mut stroke, (5.5, 8.0), (10.5, 8.0));
-        }
-        SettingsSection::Hotkeys => {
-            // 키보드
-            rounded_rect(&mut stroke, 1.5, 3.2, 13.0, 9.6, 1.6);
-            line(&mut stroke, (3.8, 6.3), (5.4, 6.3));
-            line(&mut stroke, (7.2, 6.3), (8.8, 6.3));
-            line(&mut stroke, (10.6, 6.3), (12.2, 6.3));
-            line(&mut stroke, (4.6, 9.7), (11.4, 9.7));
-        }
         SettingsSection::Advanced => {
             // 정밀 육각 너트
             poly(
@@ -628,6 +640,37 @@ fn paint_section_icon(
             );
             line(&mut stroke, (6.0, 2.5), (6.0, 11.7));
             line(&mut stroke, (10.0, 4.3), (10.0, 13.5));
+        }
+        SettingsSection::MapTracker => {
+            circle(&mut stroke, 8.0, 9.0, 5.2);
+            line(&mut stroke, (5.9, 1.5), (10.1, 1.5));
+            line(&mut stroke, (8.0, 1.5), (8.0, 3.8));
+            poly(&mut stroke, &[(8.0, 6.2), (8.0, 9.0), (10.0, 10.5)], false);
+        }
+        SettingsSection::Qol => {
+            rounded_rect(&mut stroke, 2.7, 1.9, 10.6, 12.2, 1.3);
+            line(&mut stroke, (5.0, 5.4), (11.0, 5.4));
+            line(&mut stroke, (5.0, 8.3), (9.5, 8.3));
+        }
+        SettingsSection::Anoints => {
+            poly(
+                &mut stroke,
+                &[
+                    (8.0, 1.9),
+                    (13.0, 9.1),
+                    (11.0, 13.2),
+                    (5.0, 13.2),
+                    (3.0, 9.1),
+                ],
+                true,
+            );
+        }
+        SettingsSection::CheatSheets => {
+            rounded_rect(&mut stroke, 2.7, 1.9, 10.6, 12.2, 1.3);
+            line(&mut stroke, (4.8, 5.4), (11.2, 5.4));
+            line(&mut stroke, (4.8, 8.3), (11.2, 8.3));
+            line(&mut stroke, (4.8, 11.2), (11.2, 11.2));
+            line(&mut stroke, (7.1, 5.4), (7.1, 11.2));
         }
         SettingsSection::ChatMacros => {
             // 말풍선 + 대화 2줄

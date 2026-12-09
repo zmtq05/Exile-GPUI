@@ -6,6 +6,7 @@ mod map_tracker;
 mod menu;
 mod overlays;
 mod panels;
+mod qol;
 mod tray;
 
 use std::{
@@ -110,6 +111,9 @@ struct Coordinator {
     overlays: TransientOverlays,
     last_cheatsheet_tab: SheetTab,
     pending_cheatsheet_open: bool,
+    pending_anoints_open: bool,
+    anoints_stock: Vec<u32>,
+    anoints_stock_status: exile_core::anoints::StockLoadStatus,
     pending_map_tracker_open: bool,
     lab: LabState,
     detection_ticket: Option<u64>,
@@ -133,6 +137,9 @@ struct Coordinator {
     next_check: Instant,
     next_stats: Instant,
     next_campaign_tick: Instant,
+    notepad_visible: bool,
+    pending_alarm_open: bool,
+    pending_alarm_notices: Vec<crate::session::UiNotice>,
 }
 
 pub(super) fn start(
@@ -218,12 +225,17 @@ pub(super) fn start(
     })?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
+    let qol = cx.new(|_| crate::ui::notepad::QolModel::load(dirs.home.join(exile_core::notepad::FILE)));
+    let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+        crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx)
+    })?;
     let fixed_panels = [
         (guide.hwnd(), WindowMode::Passive, "가이드"),
         (debug.hwnd(), WindowMode::Passive, "디버그"),
         (menu_hwnd, WindowMode::Interactive, "검색"),
         (calibrate_hwnd, WindowMode::Interactive, "보정"),
         (slot_panel.hwnd(), WindowMode::Interactive, "가이드 선택"),
+        (notepad_panel.hwnd(), WindowMode::Passive, "고정 메모"),
     ];
     let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
@@ -250,13 +262,16 @@ pub(super) fn start(
     let map_runs_file = dirs.game_home.join("map-runs.csv");
     let map_history_path = map_runs_file.clone();
     let (map_history_tx, map_history_rx) = async_channel::bounded(1);
-    let map_history_task = cx.background_executor().spawn(async move {
-        match read_map_runs_tail(&map_history_path, 64 * 1024) {
-            Ok(runs) => {
-                let _ = map_history_tx.try_send(runs);
+    let map_tracker_enabled = settings.map_tracker.enabled;
+    let map_history_task = map_tracker_enabled.then(|| {
+        cx.background_executor().spawn(async move {
+            match read_map_runs_tail(&map_history_path, 64 * 1024) {
+                Ok(runs) => {
+                    let _ = map_history_tx.try_send(runs);
+                }
+                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
             }
-            Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
-        }
+        })
     });
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
@@ -370,6 +385,7 @@ pub(super) fn start(
         None => (None, None),
     };
     let settings_wiring = SettingsWiring {
+        qol,
         model: model.clone(),
         slots: slots.clone(),
         settings: cx.new(|_| {
@@ -383,12 +399,21 @@ pub(super) fn start(
         tx: menu_tx.clone(),
     };
     let campaign_model = model.clone();
+    let guide_enabled = settings.guide.enabled;
     let campaign_settings = cx.observe(&settings_wiring.settings, move |settings, cx| {
-        let enabled = settings.read(cx).ui().campaign_timer;
+        let ui = settings.read(cx).ui();
+        let enabled = guide_enabled && ui.campaign_timer;
+        let xp_enabled = guide_enabled && ui.guide_xp_penalty;
+        let gear_enabled = guide_enabled && ui.guide_gear_tracker;
         campaign_model.update(cx, |model, cx| {
-            if model.session.campaign_timer_enabled() != enabled {
+            let timer_changed = model.session.campaign_timer_enabled() != enabled;
+            if timer_changed {
                 sample_campaign_timer(model, model.debug.game_foreground);
                 model.session.set_campaign_timer_enabled(enabled);
+            }
+            let xp_changed = model.session.set_guide_xp_penalty_enabled(xp_enabled);
+            let gear_changed = model.session.set_guide_gear_tracker_enabled(gear_enabled);
+            if timer_changed || xp_changed || gear_changed {
                 cx.notify();
             }
         });
@@ -419,17 +444,26 @@ pub(super) fn start(
     let now = Instant::now();
     let app_file = dirs.state.join("app.json");
     let game = app_state.game;
+    let (anoints_stock, anoints_stock_status) =
+        exile_core::anoints::load_stock(game, &dirs.state.join(exile_core::anoints::STOCK_FILE));
+    let last_cheatsheet_tab = app_state.saved.value.restored_cheatsheet_tab(game);
     let lab = LabState::new(&dirs.game_home);
-    let menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
-    let build_coordinator = move |hwnds: [Hwnd; 5], tray| Coordinator {
+    let mut menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
+    menu_state
+        .set_essence_tooltip(settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip);
+    let mut map_tracker = MapTracker::for_game(game);
+    map_tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
+    map_tracker.set_track_league_mechanics(settings.map_tracker.track_league_mechanics);
+    map_tracker.set_portal_reminder(settings.map_tracker.portal_reminder);
+    let build_coordinator = move |hwnds: [Hwnd; 6], tray| Coordinator {
         _subscriptions: subscriptions,
         dirs,
         app_file,
         campaign_runs_file,
         map_runs_file,
-        map_tracker: MapTracker::for_game(game),
-        map_history_rx: Some(map_history_rx),
-        map_history_task: Some(map_history_task),
+        map_tracker,
+        map_history_rx: map_tracker_enabled.then_some(map_history_rx),
+        map_history_task,
         settings,
         tray,
         model,
@@ -463,6 +497,7 @@ pub(super) fn start(
         app_state,
         windows: Windows {
             hwnds,
+            notepad_rows: 0,
             notices: NoticeWindows::default(),
             select_size: guide_select::physical_size(14, 1),
             guide_height: initial.height,
@@ -483,13 +518,18 @@ pub(super) fn start(
             item_menu: None,
             map_info: None,
             cheatsheet: None,
+            anoints: None,
+            alarm: None,
             map_tracker: None,
             menu_widget: None,
             guide_hint: Default::default(),
             tree,
         },
-        last_cheatsheet_tab: SheetTab::for_game(game)[0],
+        last_cheatsheet_tab,
         pending_cheatsheet_open: false,
+        pending_anoints_open: false,
+        anoints_stock,
+        anoints_stock_status,
         pending_map_tracker_open: false,
         lab,
         detection_ticket: None,
@@ -513,6 +553,9 @@ pub(super) fn start(
         next_check: now,
         next_stats: now,
         next_campaign_tick: now,
+        notepad_visible: true,
+        pending_alarm_open: false,
+        pending_alarm_notices: Vec::new(),
     };
     cx.spawn(async move |cx| {
         let tray = Tray::create().and_then(|tray| {
@@ -533,6 +576,7 @@ pub(super) fn start(
                     menu_panel.close(cx);
                     calibrate_panel.close(cx);
                     slot_panel.close(cx);
+                    notepad_panel.close(cx);
                     cx.quit();
                 });
                 return;

@@ -98,6 +98,16 @@ impl SlotBank {
         pack: &DataPack,
         guide: &Guide,
     ) -> Result<SlotBank, String> {
+        Self::new_with_guide_enabled(loaded, active, pack, guide, true)
+    }
+
+    pub(crate) fn new_with_guide_enabled(
+        loaded: BTreeMap<u8, Loaded<SlotState>>,
+        active: u8,
+        pack: &DataPack,
+        guide: &Guide,
+        guide_enabled: bool,
+    ) -> Result<SlotBank, String> {
         let mut bank = Self {
             entries: BTreeMap::new(),
             active,
@@ -124,6 +134,7 @@ impl SlotBank {
                 pob,
                 pack,
                 guide,
+                guide_enabled,
                 &mut bank.notices,
             )?;
             bank.entries.insert(slot, runtime);
@@ -135,6 +146,7 @@ impl SlotBank {
                 None,
                 pack,
                 guide,
+                guide_enabled,
                 &mut bank.notices,
             )?;
             bank.entries.insert(1, runtime);
@@ -232,6 +244,7 @@ impl SlotBank {
         slot: u8,
         pack: &DataPack,
         guide: &Guide,
+        guide_enabled: bool,
     ) -> Result<(), UiNotice> {
         let runtime = self
             .entries
@@ -248,6 +261,7 @@ impl SlotBank {
                     None,
                     pack,
                     guide,
+                    guide_enabled,
                     &mut self.notices,
                 )
                 .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?,
@@ -307,6 +321,7 @@ impl RuntimeSlot {
         pob: Option<Pob>,
         pack: &DataPack,
         guide: &Guide,
+        guide_enabled: bool,
         notices: &mut Vec<UiNotice>,
     ) -> Result<Self, String> {
         if let Some(pob) = &pob {
@@ -322,7 +337,7 @@ impl RuntimeSlot {
         }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
-        let no_guide = pack.meta.game == Game::Poe2 && guide.files.is_empty();
+        let no_guide = !guide_enabled || (pack.meta.game == Game::Poe2 && guide.files.is_empty());
         if !no_guide
             && view.is_empty()
             && (state.progress.is_none()

@@ -119,11 +119,19 @@ pub(super) const LIFE_BAR_H: f32 = 2.;
 pub struct Theme {
     pub font_family: SharedString,
     pub font_size: u8,
+    pub overlay_opacity: u8,
 }
 
 impl Global for Theme {}
 
 impl Theme {
+    pub fn background(&self) -> Rgba {
+        Rgba {
+            a: f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
+            ..BACKGROUND
+        }
+    }
+
     pub fn px(&self, base: f32, scale: f32) -> Pixels {
         px(base * f32::from(self.font_size) / FONT_SIZE, scale)
     }
@@ -171,7 +179,7 @@ pub(super) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .gap(theme.px(6., scale))
-        .bg(BACKGROUND)
+        .bg(theme.background())
         .rounded(px(PANEL_RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(LINE_STRONG)
@@ -403,10 +411,17 @@ pub(super) fn segment_cells(
     row
 }
 
+pub(super) enum StatTone {
+    Normal,
+    Highlight,
+    Met,
+    Below,
+}
+
 pub(super) fn stat_value(
     value: impl Into<SharedString>,
     unit: Option<&str>,
-    hi: bool,
+    tone: StatTone,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -418,7 +433,12 @@ pub(super) fn stat_value(
                 .text_size(theme.px(24., scale))
                 .line_height(theme.px(26., scale))
                 .font_weight(FontWeight::BOLD)
-                .text_color(if hi { BONE } else { BODY_TEXT })
+                .text_color(match tone {
+                    StatTone::Normal => BODY_TEXT,
+                    StatTone::Highlight => BONE,
+                    StatTone::Met => ACCENT_TEXT,
+                    StatTone::Below => WARNING_TEXT,
+                })
                 .child(value.into()),
         )
         .when_some(unit, |row, u| {

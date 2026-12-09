@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
     item_text::Rarity,
-    map_info::{MapReport, MatchedMod, ModDanger},
+    map_info::{MapInfoSettings, MapReport, MatchedMod, ModDanger},
 };
 use exile_platform::{
     hook::HookHandle,
@@ -16,7 +16,7 @@ use gpui::{
 
 use super::{
     scrollbar::vertical_scrollbar_in_gutter,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, ButtonKind, StatTone, Theme},
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, gem_links_rect, open_hidden_overlay, place_overlay_and_measure,
@@ -29,7 +29,25 @@ pub enum MapInfoEvent {
     Copy,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MapRollThresholds {
+    pub min_quantity: u32,
+    pub min_rarity: u32,
+    pub min_pack_size: u32,
+}
+
+impl MapRollThresholds {
+    pub fn from_settings(settings: &MapInfoSettings) -> Self {
+        Self {
+            min_quantity: settings.min_quantity,
+            min_rarity: settings.min_rarity,
+            min_pack_size: settings.min_pack_size,
+        }
+    }
+}
+
 pub struct MapInfoView {
+    thresholds: MapRollThresholds,
     report: MapReport,
     has_item_links: bool,
     show_all_mods: bool,
@@ -43,11 +61,16 @@ impl MapInfoView {
         Self {
             report,
             has_item_links,
+            thresholds: MapRollThresholds::default(),
             show_all_mods: false,
             scroll: ScrollHandle::new(),
             limits: None,
             measured: Rc::default(),
         }
+    }
+    pub fn with_thresholds(mut self, thresholds: MapRollThresholds) -> Self {
+        self.thresholds = thresholds;
+        self
     }
 }
 
@@ -96,7 +119,7 @@ fn stat_cell(
     label: &'static str,
     short_label: &'static str,
     value: Option<i32>,
-    highlight: bool,
+    threshold: u32,
     first: bool,
     theme: &Theme,
     scale: f32,
@@ -107,6 +130,17 @@ fn stat_cell(
     );
     let unit = value.map(|_| "%");
     let number = value.map_or_else(|| "—".into(), |value| format!("{value:+}"));
+    let (tone, state) = if threshold > 0 {
+        if value.is_some_and(|v| v >= threshold as i32) {
+            (StatTone::Met, Some("met"))
+        } else {
+            (StatTone::Below, Some("below"))
+        }
+    } else if first {
+        (StatTone::Highlight, None)
+    } else {
+        (StatTone::Normal, None)
+    };
     div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -119,13 +153,20 @@ fn stat_cell(
             cell.border_l(theme::px(theme::BORDER_WIDTH, scale))
                 .border_color(theme::LINE)
         })
-        .child(theme::stat_value(number, unit, highlight, theme, scale))
+        .child(
+            theme::stat_value(number, unit, tone, theme, scale).when_some(state, |stat, state| {
+                stat.debug_selector(move || format!("map-info-threshold-{label}-{state}"))
+            }),
+        )
         .child(
             div()
                 .text_size(theme.px(11., scale))
                 .line_height(theme.px(14., scale))
                 .text_color(theme::DIM_TEXT)
-                .child(short_label),
+                .child(state.map_or_else(
+                    || short_label.to_owned(),
+                    |_| format!("{short_label} ≥{threshold}%"),
+                )),
         )
 }
 
@@ -210,15 +251,25 @@ impl Render for MapInfoView {
         let critical = report.critical_count();
         let warn = report.warn_count();
         let metric_values = [
-            ("수량", "아이템 수량", report.quantity, true),
-            ("희귀도", "아이템 희귀도", report.rarity, false),
-            ("무리 규모", "몬스터 무리 규모", report.pack_size, false),
             (
-                "아틀라스 획득물",
-                "아틀라스 획득물",
-                report.atlas_loot,
-                false,
+                "수량",
+                "아이템 수량",
+                report.quantity,
+                self.thresholds.min_quantity,
             ),
+            (
+                "희귀도",
+                "아이템 희귀도",
+                report.rarity,
+                self.thresholds.min_rarity,
+            ),
+            (
+                "무리 규모",
+                "몬스터 무리 규모",
+                report.pack_size,
+                self.thresholds.min_pack_size,
+            ),
+            ("아틀라스 획득물", "아틀라스 획득물", report.atlas_loot, 0),
         ];
 
         let has_danger = critical > 0 || warn > 0;
@@ -368,8 +419,8 @@ impl Render for MapInfoView {
                         .into_iter()
                         .take(if report.atlas_loot.is_some() { 4 } else { 3 })
                         .enumerate()
-                        .map(|(idx, (label, short, value, hi))| {
-                            stat_cell(label, short, value, hi, idx == 0, theme, scale)
+                        .map(|(idx, (label, short, value, threshold))| {
+                            stat_cell(label, short, value, threshold, idx == 0, theme, scale)
                         }),
                 ),
             )

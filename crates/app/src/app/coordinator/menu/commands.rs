@@ -60,6 +60,9 @@ fn manual_restart_failed(_: std::io::Error) -> UiNotice {
 
 impl Coordinator {
     pub(super) fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.cheatsheets.enabled {
+            return;
+        }
         if self.overlays.cheatsheet.is_some() {
             self.pending_cheatsheet_open = false;
             self.close_cheatsheet(cx);
@@ -74,11 +77,28 @@ impl Coordinator {
         command: WidgetCommand,
         generation: u64,
     ) -> bool {
+        let enabled = match command {
+            WidgetCommand::Guide
+            | WidgetCommand::GuideSelect
+            | WidgetCommand::VendorSearch
+            | WidgetCommand::ToggleTimer
+            | WidgetCommand::ResetTimer => self.settings.guide.enabled,
+            WidgetCommand::MapTracker => self.settings.map_tracker.enabled,
+            WidgetCommand::CheatSheet => self.settings.cheatsheets.enabled,
+            WidgetCommand::Anoints => self.settings.anoints.enabled,
+            _ => true,
+        };
+        if !enabled {
+            return false;
+        }
         let key = match command {
             WidgetCommand::Settings => ActionKey::ToggleSettings,
             WidgetCommand::Guide => ActionKey::ToggleGuide,
             WidgetCommand::GuideSelect => ActionKey::ToggleGuideSelect,
             WidgetCommand::CheatSheet => ActionKey::ToggleCheatSheet,
+            WidgetCommand::Notepad => ActionKey::ToggleNotepad,
+            WidgetCommand::Alarm => ActionKey::ToggleAlarm,
+            WidgetCommand::Anoints => ActionKey::ToggleAnoints,
             WidgetCommand::VendorSearch => {
                 if self.foreground_epoch.accepts(generation)
                     && self
@@ -203,6 +223,9 @@ impl Coordinator {
     }
 
     pub(super) fn handle_chat_macro(&mut self, cx: &mut AsyncApp, action: Action, generation: u64) {
+        if !self.settings.chat_macros.enabled {
+            return;
+        }
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
             return;
         };
@@ -318,6 +341,19 @@ mod tests {
             "앱을 다시 시작하지 못했습니다. 종료한 뒤 직접 실행하세요"
         );
         assert!(!notice.text.contains(sentinel));
+    }
+
+    #[test]
+    fn disabled_chat_macros_block_both_hook_actions_without_blocking_omni() {
+        let mut settings = Settings::default();
+        settings.chat_macros.enabled = false;
+        for key in [ActionKey::FastTravel, ActionKey::CustomMacros] {
+            assert!(!super::super::module_action_enabled(&settings, key));
+        }
+        assert!(super::super::module_action_enabled(
+            &settings,
+            ActionKey::Omni
+        ));
     }
 
     fn fixture() -> (SlotOverlay, Session) {

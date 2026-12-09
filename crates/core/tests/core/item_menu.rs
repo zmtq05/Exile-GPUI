@@ -142,6 +142,7 @@ fn fixture(version: u8) -> DataPack {
         ("MapFragment", "Map Fragments", "지도 조각"),
         ("MiscMapItem", "Misc Map Items", "기타 지도 아이템"),
         ("AnimalCharm", "Charms", "부적"),
+        ("Corpses", "Corpses", "시체"),
     ] {
         pack.names.item_classes.insert(
             id.into(),
@@ -162,6 +163,68 @@ fn menu_in(pack: &DataPack, class: &str, rarity: &str, header: &str, props: &str
 fn menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
     menu_in(&PACK, class, rarity, header, props)
 }
+#[test]
+fn essence_notes_preserve_links_and_resolve_special_names_by_english() {
+    use exile_core::{datapack::BaseEntry, game::Game, item_menu::build_with_options};
+
+    let mut pack = fixture(3);
+    for (id, english, korean) in [
+        ("a", "Shrieking Essence of Dread", "공포"),
+        ("b", "Essence of Horror", "공포"),
+        ("c", "Essence of Hysteria", "견본 히스테리"),
+    ] {
+        pack.items.bases.insert(
+            id.into(),
+            BaseEntry {
+                en: english.into(),
+                ko: korean.into(),
+                class: "Currency".into(),
+                armour: false,
+                evasion: false,
+                energy_shield: false,
+            },
+        );
+    }
+    for family in ["Misery", "Envy", "Dread", "Scorn"] {
+        let clip = format!(
+            "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of {family}\n--------"
+        );
+        let item = parse(&clip, &pack).unwrap();
+        let menu = build(&item, &clip, &pack);
+        assert_eq!(
+            menu.notes[2..],
+            [
+                "견본 히스테리",
+                "Essence of Insanity",
+                "공포",
+                "Essence of Delirium"
+            ]
+        );
+        let disabled = build_with_options(&item, &clip, &pack, false);
+        assert!(disabled.notes.is_empty());
+        assert_eq!(disabled.entries, menu.entries);
+    }
+    let ordinary = menu_in(&pack, "화폐", "화폐", "비애의 정수", "");
+    assert!(ordinary.notes[0].contains("Deafening"));
+    assert!(!ordinary.entries.is_empty());
+    for (name, expected) in [
+        ("Essence of Horror", 1),
+        ("Remnant of Corruption", 2),
+        ("Silver Flask", 0),
+    ] {
+        assert_eq!(
+            menu_in(&pack, "화폐", "화폐", name, "").notes.len(),
+            expected
+        );
+    }
+    pack.meta.game = Game::Poe2;
+    assert!(
+        menu_in(&pack, "화폐", "화폐", "비애의 정수", "")
+            .notes
+            .is_empty()
+    );
+}
+
 fn labels(menu: &ItemMenu) -> Vec<&str> {
     menu.entries
         .iter()
@@ -445,6 +508,22 @@ fn special_currency_class_names() {
         );
     }
 }
+#[test]
+fn normal_corpse_has_class_wiki_without_crafting_links() {
+    let menu = menu("시체", "일반", "견본 시체", "아이템 레벨: 80");
+    link(
+        &menu,
+        "wiki: corpse item",
+        "https://www.poewiki.net/wiki/Corpse_item",
+        None,
+    );
+    assert!(
+        !labels(&menu)
+            .iter()
+            .any(|label| { label.starts_with("poe.db") || label.contains("craft of exile") })
+    );
+}
+
 #[test]
 fn goddess_offering_poelab() {
     link(

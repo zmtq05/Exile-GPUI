@@ -1115,3 +1115,73 @@ fn valid_non_gem_reward_remains_filtered() {
         fs::read(changed.join("game/quest_rewards.json")).unwrap()
     );
 }
+
+#[test]
+fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
+    let (raw, mut cfg) = poe2_fixture("poe2_emotion_bases");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shipped = config::load(&repo, Game::Poe2).unwrap();
+    let labels = [
+        ("ItemPopupRequirements", "Requirements", "요구사항"),
+        ("Level", "Level", "레벨"),
+        ("ItemRequirementsLabel", "Requires: ", "요구 사항: "),
+    ];
+    let bases = [
+        ("DistilledEmotion1", "Diluted Liquid Ire", "희석된 액체 진노"),
+        ("DistilledEmotion2", "Diluted Liquid Guilt", "희석된 액체 죄책감"),
+        ("DistilledEmotion3", "Diluted Liquid Greed", "희석된 액체 탐욕"),
+        ("DistilledEmotion4", "Liquid Paranoia", "액체 집착"),
+        ("DistilledEmotion5", "Liquid Envy", "액체 선망"),
+        ("DistilledEmotion6", "Liquid Disgust", "액체 혐오"),
+        ("DistilledEmotion7", "Liquid Despair", "액체 절망"),
+        ("DistilledEmotion8", "Concentrated Liquid Fear", "농축된 액체 두려움"),
+        ("DistilledEmotion9", "Concentrated Liquid Suffering", "농축된 액체 고통"),
+        ("DistilledEmotion10", "Concentrated Liquid Isolation", "농축된 액체 고립"),
+        ("EndgameDistilledEmotion1", "Potent Liquid Melancholy", "위력적인 액체 우울"),
+        ("EndgameDistilledEmotion2", "Potent Liquid Ferocity", "위력적인 액체 흉포함"),
+        ("EndgameDistilledEmotion3", "Potent Liquid Contempt", "위력적인 액체 경멸"),
+        ("DistilledEmotionTimeLost1", "Ancient Diluted Liquid Ire", "고대 희석된 액체 진노"),
+    ];
+    for (id, _, _) in labels {
+        assert!(shipped.client_strings.iter().any(|key| key == id), "{id}");
+        cfg.client_strings.push(id.into());
+    }
+    for (lang, korean) in [("English", false), ("Korean", true)] {
+        let dir = raw.join("tables").join(lang);
+        let classes = dir.join("ItemClasses.json");
+        let mut rows: Vec<serde_json::Value> = read(classes.clone());
+        rows.push(json!({"_index":4, "Id":"StackableCurrency", "Name":"Currency"}));
+        fs::write(classes, json!(rows).to_string()).unwrap();
+
+        let path = dir.join("BaseItemTypes.json");
+        let mut rows: Vec<serde_json::Value> = read(path.clone());
+        for (id, en, ko) in bases {
+            rows.push(json!({
+                "_index": rows.len(), "Id": format!("Metadata/Items/Currency/{id}"),
+                "Name": if korean { ko } else { en }, "ItemClass":4
+            }));
+        }
+        fs::write(path, json!(rows).to_string()).unwrap();
+
+        let strings = dir.join("ClientStrings.json");
+        let mut rows: Vec<serde_json::Value> = read(strings.clone());
+        for (id, en, ko) in labels {
+            rows.push(json!({"_index":rows.len(), "Id":id, "Text":if korean { ko } else { en }}));
+        }
+        fs::write(strings, json!(rows).to_string()).unwrap();
+    }
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: exile_core::datapack::Items = read(out.join("game/items.json"));
+    for (id, en, ko) in &bases[..13] {
+        let entry = &items.bases[&format!("Metadata/Items/Currency/{id}")];
+        assert_eq!((entry.en.as_str(), entry.ko.as_str()), (*en, *ko));
+        assert_eq!(entry.class.as_str(), "StackableCurrency");
+    }
+    assert!(!items.bases.contains_key("Metadata/Items/Currency/DistilledEmotionTimeLost1"));
+    let names: Names = read(out.join("game/names.json"));
+    for (id, en, ko) in labels {
+        let entry = &names.client_strings[id];
+        assert_eq!((entry.en.as_str(), entry.ko.as_str()), (en, ko));
+    }
+}

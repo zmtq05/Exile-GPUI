@@ -4,6 +4,8 @@ pub mod icons;
 pub mod theme;
 
 pub mod acquire_popup;
+pub mod anoints;
+pub mod notepad;
 pub mod calibrate;
 pub mod character_settings;
 pub mod cheatsheets;

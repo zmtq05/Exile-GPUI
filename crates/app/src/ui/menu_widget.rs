@@ -20,6 +20,9 @@ pub(crate) enum WidgetCommand {
     Quit,
     GuideSelect,
     CheatSheet,
+    Anoints,
+    Notepad,
+    Alarm,
     MapTracker,
     VendorSearch,
     ToggleTimer,
@@ -36,19 +39,29 @@ enum Submenu {
 pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
 
 #[derive(Default)]
+pub(crate) struct WidgetModules {
+    pub guide: bool,
+    pub campaign_timer: bool,
+    pub vendor_search: bool,
+    pub cheatsheets: bool,
+    pub anoints: bool,
+    pub notepad: bool,
+    pub alarm: bool,
+    pub map_tracker: bool,
+}
+
+#[derive(Default)]
 pub(crate) struct MenuWidget {
     hold: Option<Task<()>>,
     submenu: Option<Submenu>,
     finished: bool,
-    campaign_timer: bool,
-    vendor_search: bool,
+    modules: WidgetModules,
 }
 
 impl MenuWidget {
-    pub(crate) fn new(campaign_timer: bool, vendor_search: bool) -> Self {
+    pub(crate) fn new(modules: WidgetModules) -> Self {
         Self {
-            campaign_timer,
-            vendor_search,
+            modules,
             ..Self::default()
         }
     }
@@ -106,22 +119,30 @@ impl Render for MenuWidget {
         let cells: [Option<(&str, Option<Command>)>; 9] = match self.submenu {
             None => [
                 None,
-                self.campaign_timer
+                (self.modules.guide && self.modules.campaign_timer)
                     .then_some(("타이머", Some(Command::ToggleTimer))),
-                self.vendor_search
+                (self.modules.guide && self.modules.vendor_search)
                     .then_some(("상점 검색", Some(Command::VendorSearch))),
-                Some(("가이드", Some(Command::Guide))),
+                self.modules
+                    .guide
+                    .then_some(("가이드", Some(Command::Guide))),
                 Some(("설정", Some(Command::Settings))),
                 Some(("화면 보정", Some(Command::Calibrate))),
-                None,
-                Some(("치트시트", Some(Command::CheatSheet))),
-                Some(("맵 기록", Some(Command::MapTracker))),
+                self.modules
+                    .anoints
+                    .then_some(("성유 · 감정", Some(Command::Anoints))),
+                self.modules
+                    .cheatsheets
+                    .then_some(("치트시트", Some(Command::CheatSheet))),
+                self.modules
+                    .map_tracker
+                    .then_some(("맵 기록", Some(Command::MapTracker))),
             ],
             Some(Submenu::Settings) => [
                 None,
                 Some(("재시작", Some(Command::Restart))),
-                None,
-                None,
+                self.modules.notepad.then_some(("고정 메모", Some(Command::Notepad))),
+                self.modules.alarm.then_some(("알람", Some(Command::Alarm))),
                 Some(("설정", None)),
                 None,
                 None,
@@ -165,7 +186,7 @@ impl Render for MenuWidget {
                     let button = theme::button(label, ButtonKind::Normal, theme, scale)
                         .size_full()
                         .px(theme.px(4., scale))
-                        .bg(theme::BACKGROUND)
+                        .bg(theme.background())
                         .border_color(theme::LINE_STRONG)
                         .id(label)
                         .debug_selector(move || label.into());
@@ -236,9 +257,14 @@ mod tests {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
-        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(false, false));
+        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+        for label in ["가이드", "타이머", "상점 검색", "치트시트", "맵 기록"] {
+            assert!(cx.debug_bounds(label).is_none(), "{label}");
+        }
+        assert!(cx.debug_bounds("화면 보정").is_some());
         let commands = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&commands);
         let _subscription = cx.update(|_, app| {

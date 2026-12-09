@@ -125,6 +125,10 @@ impl SlotOverlay {
         self.open
     }
 
+    pub(super) fn has_pending_import(&self) -> bool {
+        self.jobs.iter().any(Option::is_some)
+    }
+
     pub fn start_import(
         &mut self,
         session: &mut Session,
@@ -231,6 +235,9 @@ pub(super) fn guide_select_input(
     menu: &mut MenuState,
     paste: &mut PasteState,
 ) -> bool {
+    if !session.guide_enabled() {
+        return false;
+    }
     let toggle = match event {
         MenuInput::Hook {
             event:
@@ -286,6 +293,9 @@ pub(super) fn apply_slot_event(
     tx: &async_channel::Sender<MenuInput>,
 ) -> Result<(), UiNotice> {
     let session = &mut model.session;
+    if event.edits_gear() && !session.guide_enabled() {
+        return Ok(());
+    }
     match event {
         CharacterEvent::Select(slot) => session.select_slot(*slot)?,
         CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
@@ -300,6 +310,18 @@ pub(super) fn apply_slot_event(
         CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
         CharacterEvent::PermanentBonus(id, gained) => session.set_permanent_bonus(id, *gained)?,
+        CharacterEvent::RegisterGear => {
+            let clip = clipboard::read_text().ok_or_else(|| {
+                UiNotice::new(
+                    "gear-tracker",
+                    "클립보드에서 텍스트를 읽을 수 없습니다",
+                    NoticeLevel::Error,
+                )
+            })?;
+            session.register_gear(&clip)?;
+        }
+        CharacterEvent::RemoveGear(_, gear) => session.remove_gear(gear)?,
+        CharacterEvent::PruneReadyGear => session.prune_ready_gear()?,
         CharacterEvent::CopyPob { generation } => {
             let generation = *generation;
             if session.view_generation() != generation {

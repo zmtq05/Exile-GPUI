@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use exile_core::game::Game as GameKind;
 use exile_core::paths::install_game;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -76,47 +76,78 @@ pub fn find_game(exe_names: &[String]) -> Option<Game> {
     })
 }
 
+/// 일치하는 이름의 프로세스가 하나라도 실행 중인지 확인한다.
+/// 프로세스 열거가 실패하면 자동 종료를 막기 위해 생존으로 간주한다.
+pub fn is_process_running(exe_names: &[String]) -> bool {
+    scan_matching_processes(exe_names, |_| true).unwrap_or(true)
+}
+
 fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
+    let mut found = Vec::new();
+    let _ = scan_matching_processes(exe_names, |pid| {
+        if let Some(path) = image_path(pid)
+            && exe_name_matches(&path, exe_names)
+        {
+            found.push((pid, path));
+        }
+        false
+    });
+    found
+}
+
+fn scan_matching_processes(
+    exe_names: &[String],
+    mut stop_on_match: impl FnMut(u32) -> bool,
+) -> windows::core::Result<bool> {
+    if exe_names.is_empty() {
+        return Ok(false);
+    }
     let wide_names: Vec<Vec<u16>> = exe_names
         .iter()
         .map(|name| name.encode_utf16().collect())
         .collect();
     // SAFETY: 일반 인자. 성공한 스냅샷 핸들은 `Owned`가 닫는다.
-    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return Vec::new();
-    };
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }?;
     // SAFETY: 방금 성공해서 우리가 소유한 핸들이다.
     let snapshot = unsafe { Owned::new(snapshot) };
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
-    let mut found = Vec::new();
     // SAFETY: `entry.dwSize`를 채웠다.
-    let mut more = unsafe { Process32FirstW(*snapshot, &mut entry) }.is_ok();
-    while more {
-        let len = entry
-            .szExeFile
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(entry.szExeFile.len());
-        let file = &entry.szExeFile[..len];
-        let matches = wide_names.iter().any(|name| {
-            name.len() == file.len()
-                && name.iter().zip(file).all(|(&a, &b)| {
-                    a == b || (a <= 0x7f && b <= 0x7f && (a as u8).eq_ignore_ascii_case(&(b as u8)))
-                })
-        });
-        if matches
-            && let Some(path) = image_path(entry.th32ProcessID)
-            && exe_name_matches(&path, exe_names)
+    unsafe { Process32FirstW(*snapshot, &mut entry) }?;
+    loop {
+        if process_name_matches(&entry.szExeFile, &wide_names) && stop_on_match(entry.th32ProcessID)
         {
-            found.push((entry.th32ProcessID, path));
+            return Ok(true);
         }
         // SAFETY: 위와 같다.
-        more = unsafe { Process32NextW(*snapshot, &mut entry) }.is_ok();
+        if !process_next_continues(unsafe { Process32NextW(*snapshot, &mut entry) })? {
+            return Ok(false);
+        }
     }
-    found
+}
+
+fn process_next_continues(result: windows::core::Result<()>) -> windows::core::Result<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(err) if err.code() == ERROR_NO_MORE_FILES.to_hresult() => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+fn process_name_matches(exe_file: &[u16], names: &[Vec<u16>]) -> bool {
+    let len = exe_file
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(exe_file.len());
+    let file = &exe_file[..len];
+    names.iter().any(|name| {
+        name.len() == file.len()
+            && name.iter().zip(file).all(|(&a, &b)| {
+                a == b || (a <= 0x7f && b <= 0x7f && (a as u8).eq_ignore_ascii_case(&(b as u8)))
+            })
+    })
 }
 
 fn image_path(pid: u32) -> Option<PathBuf> {
@@ -230,4 +261,39 @@ pub fn foreground_pid() -> Option<u32> {
     // SAFETY: `pid`는 쓸 수 있는 자리다.
     unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
     (pid != 0).then_some(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_next_distinguishes_exhaustion_from_errors() {
+        use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+        use windows::core::Error;
+
+        assert!(process_next_continues(Ok(())).unwrap());
+        assert!(
+            !process_next_continues(Err(Error::from_hresult(ERROR_NO_MORE_FILES.to_hresult())))
+                .unwrap()
+        );
+
+        let code = ERROR_ACCESS_DENIED.to_hresult();
+        let error = process_next_continues(Err(Error::from_hresult(code))).unwrap_err();
+        assert_eq!(error.code(), code);
+    }
+
+    #[test]
+    fn detects_the_current_executable_by_name_without_a_window() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        assert!(is_process_running(&[name.to_ascii_uppercase()]));
+        assert!(is_process_running(&[name.to_ascii_lowercase()]));
+    }
+
+    #[test]
+    fn ignores_empty_lists_and_nonmatching_executable_names() {
+        assert!(!is_process_running(&[]));
+        assert!(!is_process_running(&[String::new()]));
+    }
 }

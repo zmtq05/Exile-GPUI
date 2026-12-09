@@ -67,7 +67,10 @@ fn web_root_preserves_poe2_patch_version() {
 
 #[test]
 fn ignores_others() {
-    assert_eq!(parse_line(BACKUP), None);
+    assert!(!matches!(
+        parse_line(BACKUP),
+        Some(LogEvent::WebRoot { .. })
+    ));
     assert_eq!(
         parse_line(
             "2026/10/30 05:03:00 1 a [INFO Client 1] #가짜: Generating level 1 area \"1_1_1\" with seed 1"
@@ -96,7 +99,10 @@ fn entered_area_requires_the_local_system_message() {
         "* (안내) : 가짜이름 님이 첫 번째로 가상의 회랑에 진입했습니다!",
         ": 가상의 회랑에 진입했습니다. (안내)",
     ] {
-        assert_eq!(parse_line(&format!("[INFO Client 1] {message}")), None);
+        assert!(!matches!(
+            parse_line(&format!("[INFO Client 1] {message}")),
+            Some(LogEvent::AreaEntered { .. })
+        ));
     }
 }
 
@@ -120,7 +126,10 @@ fn player_death_requires_the_entire_local_system_message() {
         ":  님이 사망했습니다.",
         ": 가짜인물 님이 사망했습니다",
     ] {
-        assert_eq!(parse_line(&format!("[INFO Client 1] {message}")), None);
+        assert!(!matches!(
+            parse_line(&format!("[INFO Client 1] {message}")),
+            Some(LogEvent::PlayerDeath)
+        ));
     }
     assert!(matches!(parse_line(LEVEL), Some(LogEvent::LevelUp { .. })));
     assert_eq!(
@@ -253,4 +262,37 @@ fn synthetic_event_payloads_survive_mixed_endings() {
             }
         }
     }
+}
+
+#[test]
+fn npc_dialogue_falls_back_and_redacts_speaker() {
+    for speaker in [
+        "Gwennen, the Gambler",
+        "Gravicius Reborn",
+        "West Fixture",
+        "가상 화자",
+    ] {
+        let event = parse_line(&format!("[synthetic] {speaker}: Example: text\r\n")).unwrap();
+        assert_eq!(
+            event,
+            LogEvent::NpcDialogue {
+                speaker: speaker.into()
+            }
+        );
+        assert!(!format!("{event:?}").contains(speaker));
+    }
+    for prefix in ['#', '@', '$', '%', '&', '[', '<', ':', '0', '１'] {
+        assert_eq!(
+            parse_line(&format!("[synthetic] {prefix}Fixture: Text")),
+            None
+        );
+    }
+    for speaker in ["", "Fixture\tNPC", "Fixture\nNPC", &"한".repeat(22)] {
+        assert_eq!(parse_line(&format!("[synthetic] {speaker}: Text")), None);
+    }
+    let boundary = "A".repeat(64);
+    assert!(matches!(
+        parse_line(&format!("[synthetic] {boundary}: Text")),
+        Some(LogEvent::NpcDialogue { .. })
+    ));
 }

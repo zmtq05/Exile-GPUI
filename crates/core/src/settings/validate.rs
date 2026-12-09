@@ -7,10 +7,12 @@ use crate::game::Game;
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables_for_game};
 use crate::map_info::{MapInfoSettings, all_rules};
 
+use super::MAP_ROLL_THRESHOLD_RANGE;
 use super::{
-    BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError, GUIDE_FADE_SECONDS_RANGE,
-    Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings,
-    SettingsSaveError, TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
+    AUTO_CLOSE_MINUTES_RANGE, BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError,
+    GUIDE_FADE_SECONDS_RANGE, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
+    OVERLAY_OPACITY_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings, SettingsSaveError,
+    TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 
 pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -37,6 +39,10 @@ fn in_range<'de, D: Deserializer<'de>>(d: D, range: RangeInclusive<u32>) -> Resu
     } else {
         Err(de::Error::custom(range_message(&range)))
     }
+}
+
+pub(crate) fn map_roll_threshold<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, MAP_ROLL_THRESHOLD_RANGE)
 }
 
 pub(super) fn copy_wait_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -76,6 +82,28 @@ pub(super) fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error>
     }
 }
 
+pub(super) fn overlay_opacity<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let opacity = u8::deserialize(d)?;
+    if OVERLAY_OPACITY_RANGE.contains(&opacity) {
+        Ok(opacity)
+    } else {
+        Err(de::Error::custom(SettingsSaveError::InvalidOverlayOpacity(
+            opacity,
+        )))
+    }
+}
+
+pub(super) fn auto_close_minutes<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let minutes = u16::deserialize(d)?;
+    if AUTO_CLOSE_MINUTES_RANGE.contains(&minutes) {
+        Ok(minutes)
+    } else {
+        Err(de::Error::custom(
+            SettingsSaveError::InvalidAutoCloseMinutes(minutes),
+        ))
+    }
+}
+
 pub(super) fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     let seconds = u8::deserialize(d)?;
     if GUIDE_FADE_SECONDS_RANGE.contains(&seconds) {
@@ -100,8 +128,10 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_settings" => "설정 창",
         "toggle_debug" => "디버그 패널",
         "toggle_cheatsheet" => "치트시트",
+        "toggle_notepad" => "고정 메모 표시 전환",
+        "toggle_alarm" => "알람 열기",
+        "toggle_anoints" => "성유 · 감정",
         "toggle_map_tracker" => "맵핑 트래커",
-        "enabled" => "맵 모드 위험도",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",
@@ -205,6 +235,21 @@ fn validate_for_game(
         Game::Poe2 => Vec::new(),
     };
     for (key, value, range) in [
+        (
+            MapInfoMinQuantity,
+            pending.map_info.min_quantity,
+            MAP_ROLL_THRESHOLD_RANGE,
+        ),
+        (
+            MapInfoMinRarity,
+            pending.map_info.min_rarity,
+            MAP_ROLL_THRESHOLD_RANGE,
+        ),
+        (
+            MapInfoMinPackSize,
+            pending.map_info.min_pack_size,
+            MAP_ROLL_THRESHOLD_RANGE,
+        ),
         (
             LongPressMs,
             pending.timing.long_press_ms,

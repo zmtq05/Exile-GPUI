@@ -137,6 +137,7 @@ impl SearchMenu {
 pub fn rows_for(
     request: &MenuRequest,
     search: &SearchStrings,
+    guide_enabled: bool,
     needs_calibration: &dyn Fn(&str) -> bool,
 ) -> Vec<MenuRow> {
     if let MenuRequest::CalibrationTargets(game) = *request {
@@ -175,7 +176,9 @@ pub fn rows_for(
         if !rows.is_empty() {
             rows.push(MenuRow::Separator);
         }
-        rows.push(MenuRow::GuideSelect);
+        if guide_enabled {
+            rows.push(MenuRow::GuideSelect);
+        }
         rows.push(MenuRow::Calibrate);
     }
     rows
@@ -189,7 +192,9 @@ fn tools_start(rows: &[MenuRow]) -> Option<usize> {
             MenuRow::GuideSelect,
             MenuRow::Calibrate,
         ]
-        | [rows @ .., MenuRow::GuideSelect, MenuRow::Calibrate] => Some(rows.len()),
+        | [rows @ .., MenuRow::GuideSelect, MenuRow::Calibrate]
+        | [rows @ .., MenuRow::Separator, MenuRow::Calibrate]
+        | [rows @ .., MenuRow::Calibrate] => Some(rows.len()),
         _ => None,
     }
 }

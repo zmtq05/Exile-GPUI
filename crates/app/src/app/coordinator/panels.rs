@@ -9,21 +9,88 @@ use crate::{
     app::{
         MenuInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
-        windows::{PANEL_GUIDE_SELECT, PANEL_SEARCH, PanelVisibilityInput, panel_visibility},
+        windows::{PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_SEARCH, PanelVisibilityInput, panel_visibility},
     },
     capture_worker::CaptureResult,
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
-        cheatsheets::CheatSheetWindow,
+        cheatsheets::{CheatSheetView, CheatSheetWindow, scan_user_sheets},
         guide_select::GuideSelect,
         map_info::MapInfoPlacement,
     },
 };
 
 impl Coordinator {
+    pub(super) fn toggle_anoints(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.anoints.enabled {
+            return;
+        }
+        self.pending_anoints_open = false;
+        if self.overlays.anoints.is_some() {
+            self.close_anoints(cx);
+        } else {
+            self.open_anoints(cx);
+        }
+    }
+
+    pub(super) fn open_anoints(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.anoints.enabled || self.overlays.anoints.is_some() {
+            return;
+        }
+        let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
+            return;
+        };
+        let (game, db, pack) = self.model.read_with(cx, |model, _| {
+            let session = &model.session;
+            (
+                session.game(),
+                session.anoints.0.clone(),
+                session.pack().clone(),
+            )
+        });
+        let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
+        let view = crate::ui::anoints::AnointsView::new(game, db, self.anoints_stock.clone())
+            .with_inventory(pack, path, self.anoints_stock_status.clone());
+        let tx = self.menu_tx.clone();
+        let generation = self.foreground_epoch.current();
+        match crate::ui::anoints::AnointsWindow::open(
+            cx,
+            view,
+            current.rect,
+            current.scale,
+            generation,
+            move |window_id, _| {
+                let _ = tx.try_send(MenuInput::CloseAnoints {
+                    window_id,
+                    generation,
+                });
+            },
+        ) {
+            Ok(popup) => self.overlays.anoints = Some(popup),
+            Err(error) => {
+                log::warn!("성유 · 감정 창 열기 실패: {error}");
+                self.windows
+                    .notices
+                    .push(overlay_open_failed("성유 · 감정"));
+            }
+        }
+    }
+
+    pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
+        if let Some(popup) = self.overlays.anoints.take() {
+            if let Some(stock) = popup.stock(cx) {
+                self.anoints_stock = stock;
+            }
+            popup.close(cx);
+        }
+    }
+
     pub(super) fn open_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.cheatsheets.enabled {
+            return;
+        }
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
@@ -31,10 +98,10 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
+        let sheets = scan_user_sheets(&self.dirs.game_home.join("cheatsheets"));
         match CheatSheetWindow::open(
             cx,
-            game,
-            self.last_cheatsheet_tab,
+            CheatSheetView::new(game, self.last_cheatsheet_tab).with_user_sheets(sheets),
             current.rect,
             current.scale,
             generation,
@@ -62,7 +129,10 @@ impl Coordinator {
         prev_debug_height: u32,
         guide_client_changed: bool,
     ) -> (Option<Instant>, bool) {
-        let fade_timeout = if self.attached.is_some() && self.app_state.guide_open {
+        let fade_timeout = if self.settings.guide.enabled
+            && self.attached.is_some()
+            && self.app_state.guide_open
+        {
             self.settings_wiring.settings.read_with(cx, |settings, _| {
                 let ui = settings.ui();
                 ui.guide_fade
@@ -75,18 +145,31 @@ impl Coordinator {
         let slots_open = self.slots.borrow().is_open();
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
+        let old_note_rows = self.windows.notepad_rows;
+        let (has_pins, rows) = self.settings_wiring.qol.read_with(cx, |data, _| {
+            (data.notes.has_pinned_tab(), data.notes.pinned_tabs().map(|tab| tab.lines.len() + 1).sum())
+        });
+        self.windows.notepad_rows = rows;
+        let panel_input = PanelVisibilityInput {
+            menu_open,
+            slots_open,
+            acquire_open: popup_open,
+            notepad_pinned: self.settings.qol.notepad_enabled && self.notepad_visible && has_pins
+                && self.attached.as_ref().is_some_and(|current| current.in_foreground()),
+            ..Default::default()
+        };
         let (foreground, active_slot, fade_visible, next_fade_check) =
             self.model.read_with(cx, |model, _| {
                 let foreground = model.debug.game_foreground;
                 let placement = self.windows.guide_placement;
-                let hold = menu_open
-                    || slots_open
-                    || popup_open
+                let hold = panel_input.holds_guide()
                     || gem_links_open
                     || self.overlays.gem_cut.is_some()
                     || self.overlays.item_menu.is_some()
                     || self.overlays.map_info.is_some()
                     || self.overlays.cheatsheet.is_some()
+                    || self.overlays.anoints.is_some()
+                    || self.overlays.alarm.is_some()
                     || self.overlays.map_tracker.is_some()
                     || self.overlays.menu_widget.is_some()
                     || self.overlays.guide_hint.holds_guide(self.shown.guide)
@@ -103,16 +186,15 @@ impl Coordinator {
         let desired = panel_visibility(PanelVisibilityInput {
             attached: self.attached.is_some(),
             foreground,
-            guide_open: self.app_state.guide_open && fade_visible,
+            guide_open: self.settings.guide.enabled && self.app_state.guide_open && fade_visible,
             debug: self.app_state.debug_open,
-            menu_open,
             calibrating: self.calibration.context.is_some(),
-            slots_open,
             acquire_open: self.paste_state.popup.is_some()
                 && self
                     .attached
                     .as_ref()
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
+            ..panel_input
         });
         let popup_input = if let Some(popup) = &mut self.overlays.acquire {
             if desired.acquire {
@@ -176,6 +258,9 @@ impl Coordinator {
             false,
             guide_client_changed,
             guide_client_changed || prev_select_size != self.windows.select_size,
+            guide_client_changed || old_note_rows != self.windows.notepad_rows
+                || prev_guide_height != self.windows.guide_height
+                || desired.guide != self.shown.guide,
         ];
         let previous = self.shown;
         let hwnds = self.windows.hwnds;
@@ -189,7 +274,10 @@ impl Coordinator {
                     .expect("visible panels require attachment");
                 let rect = self
                     .windows
-                    .rect(&self.app_state.saved.value, current.rect, index);
+                    .rect(&self.app_state.saved.value, current.rect, index, desired.guide);
+                if index == PANEL_NOTEPAD && (rect.width == 0 || rect.height == 0) {
+                    return false;
+                }
                 if was_shown {
                     let search_moved =
                         index == PANEL_SEARCH && window::outer_rect(hwnds[index]) != Some(rect);
@@ -218,9 +306,17 @@ impl Coordinator {
             },
             |index| window::hide(hwnds[index]),
         );
-        let raise_notices = self.shown.any_newly_shown(previous);
+        let alarm_shown = if let Some(current) = &self.attached
+            && let Some(alarm) = &mut self.overlays.alarm
+        {
+            alarm.place(current.rect, self.windows.font_size, || current.in_foreground())
+        } else {
+            false
+        };
+        let raise_notices = self.shown.any_newly_shown(previous) || alarm_shown;
         let mut map_info_shown = false;
         let mut cheatsheet_shown = false;
+        let mut anoints_shown = false;
         let mut map_tracker_shown = false;
         let mut item_menu_waiting = false;
         if self.shown.search {
@@ -257,6 +353,11 @@ impl Coordinator {
                     MapInfoPlacement::Unchanged => {}
                 }
             }
+            if let Some(popup) = &mut self.overlays.anoints {
+                anoints_shown = popup.place(cx, current.rect, self.windows.font_size, || {
+                    current.in_foreground()
+                });
+            }
             if let Some(popup) = &mut self.overlays.cheatsheet {
                 cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
@@ -265,6 +366,7 @@ impl Coordinator {
         } else {
             self.overlays.close_map_info(cx);
             self.close_cheatsheet(cx);
+            self.close_anoints(cx);
         }
         if let Some(popup) = &mut self.overlays.map_tracker {
             if let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) {
@@ -405,6 +507,7 @@ impl Coordinator {
                 || gem_cut_shown
                 || map_info_shown
                 || cheatsheet_shown
+                || anoints_shown
                 || map_tracker_shown
                 || guide_hint_shown
                 || item_menu_shown

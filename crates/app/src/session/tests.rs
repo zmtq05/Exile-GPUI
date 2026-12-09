@@ -255,6 +255,164 @@ fn set_tree_stage_saves_and_rejects_read_only() {
 }
 
 #[test]
+fn disabled_guide_preserves_omni_area_and_ignores_progress_and_timer() {
+    use exile_core::input::{Action, ActionKey, ActionPhase};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    settings.ui.campaign_timer = true;
+    let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+    let start = session.max_and_display();
+    let generation = session.area_generation();
+    let area = AreaId::from("1_1_town");
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 2,
+            area: area.clone(),
+            seed: None,
+        },
+        0,
+    );
+    assert_eq!(session.last_area_for_omni(), Some(&area));
+    assert_eq!(session.area_generation(), generation + 1);
+    assert!(session.last_area().is_none());
+    assert_eq!(session.max_and_display(), start);
+    for key in [ActionKey::GuideNext, ActionKey::GuidePrev] {
+        for phase in [ActionPhase::Short, ActionPhase::Long] {
+            session.apply_action(Action { key, phase }, 0);
+            assert_eq!(session.max_and_display(), start);
+        }
+    }
+    session.set_campaign_timer_enabled(true);
+    assert!(!session.campaign_timer_enabled());
+    assert!(!session.toggle_campaign_timer(|| unreachable!()).unwrap());
+    assert!(!session.reset_campaign_timer().unwrap());
+    assert!(!session.sample_campaign_timer(Instant::now(), true, Some(Duration::ZERO)));
+    assert!(session.campaign_timer_display().is_none());
+}
+
+#[test]
+fn xp_tracks_active_character_without_invalidating_the_guide_page() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    for game in [Game::Poe1, Game::Poe2] {
+        let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+        pack.meta.game = game;
+        let slots = (1..=2)
+            .map(|slot| {
+                (
+                    slot,
+                    Loaded {
+                        value: SlotState::default(),
+                        writable: true,
+                        notices: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+        let mut session =
+            Session::new(Arc::new(pack), guide.clone(), bank, &Settings::default()).unwrap();
+        let level_up = |character: &str, level| LogEvent::LevelUp {
+            character: character.into(),
+            level,
+        };
+        let area = |id: &str, level| LogEvent::AreaGenerated {
+            area: id.into(),
+            level,
+            seed: None,
+        };
+        let map = area("SyntheticCombatArea", 10);
+        session.apply_log(&map, 0);
+        assert!(session.xp_status().is_none());
+
+        let generation = session.guide_page_generation();
+        session.apply_log(&level_up("FixtureCharacter", 10), 0);
+        assert_eq!(session.active_state().character_name, "FixtureCharacter");
+        assert_eq!(session.active_state().last_level, Some(10));
+        let safe = session.xp_status().unwrap();
+        let saves = session.take_slot_saves();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slot-1.json");
+        std::fs::write(&path, &saves[0].bytes).unwrap();
+        let saved = exile_core::state::load_or_default::<SlotState>(&path);
+        assert_eq!(saved.value.last_level, Some(10));
+
+        session.apply_log(&level_up("OtherFixtureCharacter", 40), 0);
+        assert_eq!(session.xp_status(), Some(safe));
+        assert!(session.take_slot_saves().is_empty());
+        session.apply_log(&area("SyntheticCombatArea", 25), 0);
+        assert!(matches!(
+            session.xp_status(),
+            Some(exile_core::xp::XpStatus::Penalty { .. })
+        ));
+        assert!(session.set_guide_xp_penalty_enabled(false));
+        assert!(session.xp_status().is_none());
+        assert!(session.set_guide_xp_penalty_enabled(true));
+        assert_eq!(session.guide_page_generation(), generation);
+
+        session.apply_log(&area("SyntheticHideout", 1), 0);
+        assert_eq!(session.xp_status(), Some(safe));
+        session.reset_log_status();
+        assert!(session.xp_status().is_none());
+        session.apply_log(&map, 0);
+        assert_eq!(session.xp_status(), Some(safe));
+        session.select_slot(2).unwrap();
+        session.select_slot(1).unwrap();
+        assert_eq!(session.active_state().last_level, Some(10));
+        assert!(session.xp_status().is_none());
+        session.apply_log(&map, 0);
+        session.delete_slot(1).unwrap();
+        assert!(session.current_area_level.is_none());
+    }
+}
+
+#[test]
+fn reimport_preserves_the_active_slots_level_and_tracked_gear() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level: 42,
+        },
+        0,
+    );
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    session
+        .register_gear(
+            "아이템 종류: 반지\n아이템 희귀도: 일반\n견본\n--------\n요구사항:\n레벨: 21",
+        )
+        .unwrap();
+    let expected = session.active_state().gear_tracker.clone();
+    let saves = session.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    assert_eq!(
+        saves[0].bytes,
+        exile_core::state::to_json_bytes(session.active_state())
+    );
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(
+        token,
+        Ok(ImportedPob {
+            raw: raw.into(),
+            pob
+        }),
+        "fixture"
+    ));
+    assert_eq!(session.active_state().last_level, Some(42));
+    assert_eq!(session.active_state().gear_tracker, expected);
+}
+
+#[test]
 fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
     use exile_core::{datapack::AreaEntry, settings::VendorAlert};
 
@@ -334,6 +492,14 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
         session.apply_log(&level_up(66), 4_400);
         session.apply_log(&enter("SyntheticTown"), 4_500);
         assert_eq!(session.vendor_badge(4_500), None);
+
+        session.guide_enabled = false;
+        session.apply_log(&level_up(10), 4_600);
+        session.apply_log(&enter("SyntheticTown"), 4_700);
+        assert_eq!(session.vendor_level(), Some(10));
+        assert_eq!(session.vendor_badge(4_700), None);
+        assert!(!session.vendor_pending);
+        assert!(session.vendor_visible_at.is_none());
     }
 }
 

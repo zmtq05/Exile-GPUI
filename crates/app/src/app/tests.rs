@@ -166,6 +166,99 @@ fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
 }
 
 #[test]
+fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
+    let (pack, guide) = app_fixtures();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_1".into(),
+            level: 1,
+            seed: None,
+        },
+        0,
+    );
+    assert_eq!(omni_fallback(&session), omni::Fallback::Search);
+
+    let mut slots = SlotOverlay::default();
+    let mut menu = MenuState::default();
+    menu.open = Some(omni::MenuRequest::All);
+    let mut paste = PasteState::default();
+    for input in [
+        MenuInput::CoastEntered,
+        MenuInput::Ui {
+            event: SearchMenuEvent::GuideSelect,
+            generation: 1,
+        },
+    ] {
+        assert!(!guide_select_input(
+            &input,
+            &mut slots,
+            &mut session,
+            &mut menu,
+            &mut paste
+        ));
+        assert!(!slots.is_open());
+        assert_eq!(menu.open, Some(omni::MenuRequest::All));
+    }
+}
+
+#[test]
+fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
+    let (pack, _) = app_fixtures();
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    for contents in [None, Some("[meta]\nact = [\n")] {
+        if let Some(contents) = contents {
+            std::fs::write(dirs.user_guide.join("act-1.toml"), contents).unwrap();
+        }
+        let (startup, guide) = load_startup_files(
+            &dirs,
+            &pack,
+            Some(&dirs.user_guide),
+            settings.guide.enabled,
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert!(startup.watch.is_some());
+        assert!(startup.copy_files.is_none());
+        assert!(guide.files.is_empty());
+        let (_, mut session) = restore_startup_session(
+            &dirs.game_home,
+            &dirs.state.join("app.json"),
+            Arc::clone(&pack),
+            guide,
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(omni_fallback(&session), omni::Fallback::Search);
+
+        let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+        let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        let token = session.begin_import(ImportTarget::Current).unwrap();
+        assert!(session.finish_import(
+            token,
+            Ok(crate::slots::ImportedPob {
+                raw: raw.into(),
+                pob
+            }),
+            "fixture",
+        ));
+        assert!(session.build_plan().is_some());
+        session.delete_slot(session.active_slot()).unwrap();
+    }
+    assert!(
+        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), true, Vec::new(), None).is_err()
+    );
+}
+
+#[test]
 fn saved_coast_routes_omni_before_the_first_log() {
     let session = reconnect_session(slot_with_saved_area("1_1_1"));
     assert_eq!(omni_fallback(&session), omni::Fallback::GuideSelect);
@@ -242,8 +335,9 @@ fn initial_search_file_creation_is_queued_for_reload() {
     .unwrap();
     assert!(!dirs.search_strings_file.exists());
 
-    let (startup, _) =
-        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), Vec::new(), None).unwrap();
+    let (startup, guide) = load_startup_files(&dirs, &pack, None, false, Vec::new(), None).unwrap();
+    assert!(startup.copy_files.is_none());
+    assert!(!guide.files.is_empty());
     let (_watcher, results) = startup.watch.expect("시작 시 파일 감시가 필요합니다");
     let deadline = Instant::now() + Duration::from_secs(5);
     // The only search file write happened inside the initial load.
@@ -881,6 +975,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         // Keep a hidden window alive while the panel closes and the hook joins.
         let host = crate::overlay::open_hidden_overlay(cx, rect, 1., |_, _| {
@@ -1287,8 +1382,8 @@ impl SettingsHost for RecordingSettings {
 fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
     let mut door = SettingsDoor::default();
     let mut host = RecordingSettings::default();
-    door.open(&mut host, SettingsSection::Client).unwrap();
-    assert_eq!(host.0, ["open 1 client", "show 1"]);
+    door.open(&mut host, SettingsSection::Advanced).unwrap();
+    assert_eq!(host.0, ["open 1 advanced", "show 1"]);
     let (_, window) = door.open.as_ref().unwrap();
     host.section_handle(window).set(SettingsSection::Guide);
     door.close(&mut host, None);
@@ -1303,7 +1398,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
     for (section, draft) in [
         (SettingsSection::General, None),
         (
-            SettingsSection::Client,
+            SettingsSection::Advanced,
             Some(("settings-log_file", "settings-apply-band")),
         ),
         (
@@ -1316,6 +1411,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
             cx.set_global(crate::ui::theme::Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             });
         });
         let dir = tempfile::tempdir().unwrap();
@@ -1424,6 +1520,7 @@ fn active_settings_closes_on_its_own_hotkey() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let model = app.new(|_| SessionModel {
@@ -1908,6 +2005,43 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
     dispatcher.run_until_parked();
     assert!(edited.is_canceled());
     assert!(!other.is_canceled());
+}
+
+#[test]
+fn disabled_guide_rejects_all_gear_slot_events() {
+    use exile_core::{guide::{guide_files_in, read_guide_files}, log::LogEvent};
+    use gpui::{AppContext as _, TestAppContext};
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+    session.apply_log(
+        &LogEvent::LevelUp { character: "FixtureCharacter".into(), level: 10 },
+        0,
+    );
+    session.register_gear(
+        "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n요구사항:\n레벨: 10",
+    ).unwrap();
+    assert_eq!(session.active_state().ready_gear_count(), 1);
+    let before = session.active_state().gear_tracker.clone();
+    let mut app = TestAppContext::single();
+    let model = app.new(|_| SessionModel { session, debug: Default::default(), force_redraw: false });
+    let (tx, _rx) = async_channel::unbounded();
+    let mut slots = SlotOverlay::default();
+    model.update(&mut app, |model, cx| {
+        for event in [
+            CharacterEvent::RegisterGear,
+            CharacterEvent::RemoveGear(0, before[0].clone()),
+            CharacterEvent::PruneReadyGear,
+        ] {
+            apply_slot_event(model, cx, &mut slots, &event, ImportOrigin::Settings(1), &tx).unwrap();
+            assert_eq!(model.session.active_state().gear_tracker, before);
+        }
+    });
 }
 
 fn stale_fixture(name: &str) -> (PathBuf, AppDirs, PathBuf) {

@@ -22,7 +22,7 @@ use crate::{
     ui::{
         gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
-        map_info::{MapInfoView, MapInfoWindow},
+        map_info::{MapInfoView, MapInfoWindow, MapRollThresholds},
         search_menu::{SearchContext, menu_width, result_count, rows_for, window_height},
         theme,
     },
@@ -81,7 +81,7 @@ impl Coordinator {
                 } else {
                     None
                 };
-                let rows = rows_for(&request, &self.search, &|id| {
+                let rows = rows_for(&request, &self.search, self.settings.guide.enabled, &|id| {
                     self.templates.needs_calibration(id, context.as_ref())
                 });
                 if context.is_some() {
@@ -300,7 +300,8 @@ impl Coordinator {
                 };
                 let tx = self.menu_tx.clone();
                 let generation = self.foreground_epoch.current();
-                let view = MapInfoView::new(report, !links.entries.is_empty());
+                let view = MapInfoView::new(report, !links.entries.is_empty())
+                    .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
                 match MapInfoWindow::open(
                     cx,
                     view,

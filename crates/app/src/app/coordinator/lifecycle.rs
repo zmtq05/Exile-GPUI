@@ -42,6 +42,83 @@ fn shutdown_save_failure_message(message: &str) -> String {
     format!("종료 중 {message}")
 }
 
+const LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct AutoCloseTimer {
+    ever_attached: bool,
+    disconnected_since: Option<Instant>,
+    last_liveness_probe: Option<Instant>,
+    probing_process: bool,
+}
+
+impl AutoCloseTimer {
+    pub(super) fn tick(
+        &mut self,
+        now: Instant,
+        game_alive: bool,
+        minutes: u16,
+        blocked: bool,
+    ) -> bool {
+        if game_alive {
+            self.ever_attached = true;
+            self.disconnected_since = None;
+            return false;
+        }
+        if !self.ever_attached || minutes == 0 || blocked {
+            self.disconnected_since = None;
+            return false;
+        }
+        let since = *self.disconnected_since.get_or_insert(now);
+        now.duration_since(since) >= Duration::from_secs(u64::from(minutes) * 60)
+    }
+
+    fn should_quit(
+        &mut self,
+        now: Instant,
+        attached: bool,
+        minutes: u16,
+        blocked: bool,
+        attachment_unreliable: bool,
+        mut is_process_running: impl FnMut() -> bool,
+    ) -> bool {
+        if attached {
+            self.last_liveness_probe = None;
+            self.probing_process = false;
+            return self.tick(now, true, minutes, blocked);
+        }
+        if !self.ever_attached || minutes == 0 || blocked {
+            self.last_liveness_probe = None;
+            return self.tick(now, false, minutes, blocked);
+        }
+
+        let probe_due = (attachment_unreliable || self.probing_process)
+            && self
+                .last_liveness_probe
+                .is_none_or(|last| now.duration_since(last) >= LIVENESS_PROBE_INTERVAL);
+        if probe_due {
+            self.last_liveness_probe = Some(now);
+            if is_process_running() {
+                return self.tick(now, true, minutes, blocked);
+            }
+        } else if self.probing_process && self.disconnected_since.is_none() {
+            // A live process was observed. Start counting when a probe first sees it absent.
+            return false;
+        }
+        if !self.tick(now, false, minutes, blocked) {
+            return false;
+        }
+        if !probe_due {
+            self.last_liveness_probe = Some(now);
+            if is_process_running() {
+                self.probing_process = true;
+                return self.tick(now, true, minutes, blocked);
+            }
+        }
+        true
+    }
+}
+
 impl Coordinator {
     pub(super) async fn run(
         mut self,
@@ -60,6 +137,7 @@ impl Coordinator {
         self.tray.sync(self.app_state.debug_open, self.paused);
         let mut select_size_key = None;
         let mut tray_overlay_key = None;
+        let mut auto_close = AutoCloseTimer::default();
         loop {
             let prev_select_size = self.windows.select_size;
             let prev_font_size = self.windows.font_size;
@@ -93,9 +171,29 @@ impl Coordinator {
             if restarting {
                 break;
             }
+            let minutes = self
+                .settings_wiring
+                .settings
+                .read_with(cx, |settings, _| settings.ui().auto_close_minutes);
+            let blocked = self.settings_door.open.is_some() || {
+                let slots = self.slots.borrow();
+                slots.is_open() || slots.has_pending_import()
+            };
+            if auto_close.should_quit(
+                Instant::now(),
+                self.attached.is_some(),
+                minutes,
+                blocked,
+                self.hook_reconnect_blocked || self.game_restart_failed,
+                || game::is_process_running(&self.settings.paths.game_exe_names),
+            ) {
+                log::info!(target: LOG_TARGET, "auto-close after {minutes}m disconnected");
+                break;
+            }
             self.poll_settings_calibration(cx);
             self.sync_pending_map_tracker_open(cx);
             self.poll_campaign_timer(cx);
+            self.sync_alarm_foreground(cx);
             if self.shown.search
                 && self.menu_state.open.is_some()
                 && self.menu_state.exit.left(
@@ -118,15 +216,22 @@ impl Coordinator {
             );
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
+            let has_pinned_tab = self.settings_wiring.qol.read_with(cx, |model, _| model.notes.has_pinned_tab());
+            let qol_key = (has_pinned_tab, self.notepad_visible, self.overlays.alarm.is_some(), self.pending_alarm_open);
             let overlay_key = (
+                self.paused,
                 self.attached.is_some(),
                 self.overlays.cheatsheet.is_some(),
                 self.pending_cheatsheet_open,
+                self.overlays.anoints.is_some(),
+                self.pending_anoints_open,
                 self.overlays.map_tracker.is_some(),
                 self.pending_map_tracker_open,
+                qol_key,
             );
             if tray_overlay_key != Some(overlay_key) {
                 self.sync_tray_overlay_labels();
+                self.sync_qol_tray(has_pinned_tab);
                 tray_overlay_key = Some(overlay_key);
             }
             self.sync_tray_status(cx);
@@ -141,6 +246,7 @@ impl Coordinator {
             return;
         }
         self.next_campaign_tick = now + Duration::from_secs(1);
+        self.tick_alarms(now, cx);
         self.model.update(cx, |model, cx| {
             if model.debug.game_foreground && sample_campaign_timer(model, true) {
                 cx.notify();
@@ -163,6 +269,8 @@ impl Coordinator {
     }
 
     pub(super) fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
+        self.close_cheatsheet(cx);
+        self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays.close_transient(cx, hook);
         self.calibration.cancel(cx);
@@ -251,6 +359,8 @@ impl Coordinator {
                     item_menu,
                     map_info,
                     cheatsheet,
+                    anoints,
+                    alarm,
                     map_tracker: map_tracker_window,
                     menu_widget,
                     mut guide_hint,
@@ -272,11 +382,13 @@ impl Coordinator {
             queue,
             tracker,
             mut app_state,
+            last_cheatsheet_tab,
             dirs,
             app_file,
             campaign_runs_file,
             map_runs_file,
             mut map_tracker,
+            settings,
             map_history_rx,
             map_history_task,
             done_rx,
@@ -297,9 +409,20 @@ impl Coordinator {
         if let Some(popup) = menu_widget {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
-        if let Some(popup) = cheatsheet {
+        if let Some(popup) = alarm {
             popup.close(cx);
         }
+        if let Some(popup) = anoints {
+            popup.close(cx);
+        }
+        let tab = if let Some(popup) = cheatsheet {
+            let tab = popup.active_tab(cx).unwrap_or(last_cheatsheet_tab);
+            popup.close(cx);
+            tab
+        } else {
+            last_cheatsheet_tab
+        };
+        app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         if let Some(popup) = map_tracker_window {
             popup.close(cx);
         }
@@ -362,15 +485,17 @@ impl Coordinator {
                 closed_at,
                 input_age,
             ));
-            finish_departing_tracker(
-                &mut map_tracker,
-                &model.session.pack().names,
-                quit_attachment_id,
-                &mut paused,
-                &mut pending,
-                closed_at,
-                input_age,
-            );
+            if settings.map_tracker.enabled {
+                finish_departing_tracker(
+                    &mut map_tracker,
+                    &model.session.pack().names,
+                    quit_attachment_id,
+                    &mut paused,
+                    &mut pending,
+                    closed_at,
+                    input_age,
+                );
+            }
         });
         let worker = Rc::try_unwrap(worker)
             .ok()
@@ -402,7 +527,12 @@ impl Coordinator {
             })
         });
         if let Some(queue) = &queue {
-            enqueue_map_runs(&mut map_tracker, &map_runs_file, queue);
+            enqueue_map_runs(
+                &mut map_tracker,
+                &map_runs_file,
+                queue,
+                settings.map_tracker.enabled,
+            );
         }
         cx.background_executor()
             .spawn(async move {
@@ -432,6 +562,153 @@ impl Coordinator {
         }
         log::info!(target: LOG_TARGET, "graceful quit complete");
         cx.update(|cx| cx.quit());
+    }
+}
+
+#[cfg(test)]
+mod auto_close_tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_first_attachment_and_expires_at_the_boundary() {
+        let mut timer = AutoCloseTimer::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!timer.tick(at(0), false, 1, false));
+        assert!(!timer.tick(at(120), false, 1, false));
+        assert!(!timer.tick(at(121), true, 1, false));
+        assert!(!timer.tick(at(122), false, 1, false));
+        assert!(!timer.tick(at(181), false, 1, false));
+        assert!(timer.tick(at(182), false, 1, false));
+    }
+
+    #[test]
+    fn resets_on_reconnect_block_and_disable() {
+        for (alive, minutes, blocked) in [(true, 1, false), (false, 1, true), (false, 0, false)] {
+            let mut timer = AutoCloseTimer::default();
+            let start = Instant::now();
+            let at = |seconds| start + Duration::from_secs(seconds);
+            assert!(!timer.tick(at(0), true, 1, false));
+            assert!(!timer.tick(at(1), false, 1, false));
+            assert!(!timer.tick(at(60), alive, minutes, blocked));
+            assert!(!timer.tick(at(120), alive, minutes, blocked));
+            assert!(!timer.tick(at(121), false, 1, false));
+            assert!(!timer.tick(at(180), false, 1, false));
+            assert!(timer.tick(at(181), false, 1, false));
+        }
+    }
+
+    #[test]
+    fn normal_attachment_path_probes_at_expiry_and_resets_if_game_is_alive() {
+        let mut timer = AutoCloseTimer::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!timer.should_quit(at(0), true, 1, false, false, || panic!("attached")));
+        assert!(!timer.should_quit(at(1), false, 1, false, false, || panic!("too early")));
+        assert!(!timer.should_quit(at(60), false, 1, false, false, || panic!("too early")));
+        assert!(!timer.should_quit(at(61), false, 1, false, false, || true));
+        assert!(!timer.should_quit(at(62), false, 1, false, false, || panic!("reset")));
+        assert!(!timer.should_quit(at(64), false, 1, false, false, || false));
+        assert!(!timer.should_quit(at(123), false, 1, false, false, || false));
+        assert!(timer.should_quit(at(124), false, 1, false, false, || false));
+    }
+
+    #[test]
+    fn normal_path_counts_from_first_absence_after_unattached_game_exits() {
+        let mut timer = AutoCloseTimer::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!timer.should_quit(at(0), true, 5, false, false, || panic!("attached")));
+        assert!(!timer.should_quit(at(1), false, 5, false, false, || panic!("too early")));
+        assert!(!timer.should_quit(at(301), false, 5, false, false, || true));
+
+        // The game exits at t=600. The next scheduled probe sees it absent at t=601.
+        for seconds in 302..901 {
+            let mut probes = 0;
+            assert!(
+                !timer.should_quit(at(seconds), false, 5, false, false, || {
+                    probes += 1;
+                    seconds < 600
+                }),
+                "at {seconds}s"
+            );
+            assert_eq!(probes, u32::from((seconds - 301) % 3 == 0), "at {seconds}s");
+        }
+        assert!(timer.should_quit(at(901), false, 5, false, false, || false));
+    }
+
+    #[test]
+    fn blocked_attachment_probes_every_three_seconds_and_counts_from_game_exit() {
+        let mut timer = AutoCloseTimer::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!timer.should_quit(at(0), true, 5, false, true, || panic!("attached")));
+        for seconds in 1..599 {
+            let mut probes = 0;
+            assert!(!timer.should_quit(at(seconds), false, 5, false, true, || {
+                probes += 1;
+                seconds < 299
+            }));
+            assert_eq!(probes, u32::from((seconds - 1) % 3 == 0), "at {seconds}s");
+        }
+        let mut probes = 0;
+        assert!(timer.should_quit(at(599), false, 5, false, true, || {
+            probes += 1;
+            false
+        }));
+        assert_eq!(probes, 1);
+    }
+
+    #[test]
+    fn periodic_probe_is_reused_when_disconnection_expires() {
+        let mut timer = AutoCloseTimer::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!timer.should_quit(at(0), true, 1, false, true, || panic!("attached")));
+        assert!(!timer.should_quit(at(1), false, 1, false, true, || false));
+        let mut probes = 0;
+        assert!(timer.should_quit(at(61), false, 1, false, true, || {
+            probes += 1;
+            false
+        }));
+        assert_eq!(probes, 1);
+    }
+
+    #[test]
+    fn unblocking_or_reenabling_preserves_unattached_process_probing() {
+        for (pause_minutes, pause_blocked) in [(5, true), (0, false)] {
+            let mut timer = AutoCloseTimer::default();
+            let start = Instant::now();
+            let at = |seconds| start + Duration::from_secs(seconds);
+            assert!(!timer.should_quit(at(0), true, 5, false, false, || panic!("attached")));
+            assert!(!timer.should_quit(at(1), false, 5, false, false, || panic!("too early")));
+            assert!(!timer.should_quit(at(301), false, 5, false, false, || true));
+
+            // Opening settings or pausing auto-close must not drop process probing.
+            assert!(!timer.should_quit(
+                at(302),
+                false,
+                pause_minutes,
+                pause_blocked,
+                false,
+                || panic!("paused")
+            ));
+
+            // Resuming probes immediately at t=303 and keeps probing every 3s.
+            // The game exits at t=602; the next probe sees it absent at t=603.
+            for seconds in 303..903 {
+                let mut probes = 0;
+                assert!(
+                    !timer.should_quit(at(seconds), false, 5, false, false, || {
+                        probes += 1;
+                        seconds < 602
+                    }),
+                    "at {seconds}s"
+                );
+                assert_eq!(probes, u32::from((seconds - 303) % 3 == 0), "at {seconds}s");
+            }
+            assert!(timer.should_quit(at(903), false, 5, false, false, || false));
+        }
     }
 }
 

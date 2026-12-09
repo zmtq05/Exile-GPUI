@@ -1,8 +1,11 @@
 pub mod acquire;
+pub mod anoints;
+pub mod notepad;
 pub mod chat_macros;
 pub mod cheatsheets;
 pub mod datapack;
 pub mod detect;
+pub mod essence;
 pub mod game;
 pub mod gem_cut;
 pub mod gem_links;
@@ -32,6 +35,7 @@ pub mod state;
 pub mod timer;
 pub mod tree;
 mod url_encoding;
+pub mod xp;
 
 pub use settings::*;
 

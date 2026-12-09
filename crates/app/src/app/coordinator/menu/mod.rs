@@ -12,6 +12,7 @@ use std::time::Duration;
 use exile_core::{
     chat_macros,
     input::{ActionKey, ActionPhase},
+    settings::Settings,
 };
 use exile_platform::{
     game,
@@ -33,6 +34,21 @@ use crate::{
     ui::{cheatsheets::CheatSheetEvent, toast::PublishedNotice, tree_view::TreeOverlay},
     watch,
 };
+
+fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
+    match key {
+        ActionKey::ToggleGuide | ActionKey::ToggleGuideSelect | ActionKey::GuideHint => {
+            settings.guide.enabled
+        }
+        ActionKey::ToggleMapTracker => settings.map_tracker.enabled,
+        ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
+        ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
+        ActionKey::ToggleAnoints => settings.anoints.enabled,
+        ActionKey::ToggleCheatSheet => settings.cheatsheets.enabled,
+        ActionKey::FastTravel | ActionKey::CustomMacros => settings.chat_macros.enabled,
+        _ => true,
+    }
+}
 
 impl Coordinator {
     async fn yield_for_forced_redraw(&self, cx: &mut AsyncApp) {
@@ -67,7 +83,6 @@ impl Coordinator {
                 .menu_state
                 .sync_view_generation(&mut self.paste_state, generation)
             {
-                self.close_cheatsheet(cx);
                 self.close_transient_overlays(cx);
             }
             let Some(event) = self.app_state.next_menu_input(
@@ -107,6 +122,9 @@ impl Coordinator {
                 generation,
             } = &event
             {
+                if !module_action_enabled(&self.settings, action.key) {
+                    continue;
+                }
                 if action.key == ActionKey::GuideHint {
                     self.overlays.guide_hint.key(cx, action.phase, *generation);
                     continue;
@@ -175,25 +193,27 @@ impl Coordinator {
                 }
                 continue;
             }
-            if guide_select_allowed(
-                &event,
-                self.attached.is_some(),
-                self.calibration.is_active(),
-                self.model.read_with(cx, |m, _| m.debug.game_foreground),
-                &self.foreground_epoch,
-            ) && self.model.update(cx, |m, _| {
-                guide_select_input(
+            if self.settings.guide.enabled
+                && guide_select_allowed(
                     &event,
-                    &mut self.slots.borrow_mut(),
-                    &mut m.session,
-                    &mut self.menu_state,
-                    &mut self.paste_state,
+                    self.attached.is_some(),
+                    self.calibration.is_active(),
+                    self.model.read_with(cx, |m, _| m.debug.game_foreground),
+                    &self.foreground_epoch,
                 )
-            }) {
+                && self.model.update(cx, |m, _| {
+                    guide_select_input(
+                        &event,
+                        &mut self.slots.borrow_mut(),
+                        &mut m.session,
+                        &mut self.menu_state,
+                        &mut self.paste_state,
+                    )
+                })
+            {
                 self.worker.set_foreground(false);
                 self.worker
                     .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
-                self.close_cheatsheet(cx);
                 self.close_transient_overlays(cx);
                 continue;
             }
@@ -254,6 +274,9 @@ impl Coordinator {
                     continue;
                 }
                 MenuInput::GuideReload(result) => {
+                    if !self.settings.guide.enabled {
+                        continue;
+                    }
                     let (notice, applied) = self.model.update(cx, |model, cx| {
                         let before = model.session.view_generation();
                         let notice = watch::apply_guide_reload(&mut model.session, result);
@@ -428,6 +451,33 @@ impl Coordinator {
                     generation,
                 } => {
                     self.handle_tree_wheel(cx, kind, up, generation);
+                    continue;
+                }
+                MenuInput::ToggleNotepad => {
+                    self.toggle_notepad(cx);
+                    continue;
+                }
+                MenuInput::ToggleAlarm => {
+                    self.toggle_alarm(cx);
+                    continue;
+                }
+                MenuInput::ToggleAnoints => {
+                    self.toggle_anoints(cx);
+                    continue;
+                }
+                MenuInput::CloseAnoints {
+                    window_id,
+                    generation,
+                } => {
+                    if self.foreground_epoch.accepts(generation)
+                        && self
+                            .overlays
+                            .anoints
+                            .as_ref()
+                            .is_some_and(|popup| popup.id() == window_id)
+                    {
+                        self.close_anoints(cx);
+                    }
                     continue;
                 }
                 MenuInput::ToggleCheatSheet => {

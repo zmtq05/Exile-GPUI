@@ -106,6 +106,21 @@ pub struct MapInfoSettings {
     pub critical: Vec<String>,
     pub warn: Vec<String>,
     pub ignored: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::settings::validate::map_roll_threshold"
+    )]
+    pub min_quantity: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::settings::validate::map_roll_threshold"
+    )]
+    pub min_rarity: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::settings::validate::map_roll_threshold"
+    )]
+    pub min_pack_size: u32,
 }
 
 impl Default for MapInfoSettings {
@@ -115,6 +130,9 @@ impl Default for MapInfoSettings {
             critical: Vec::new(),
             warn: Vec::new(),
             ignored: Vec::new(),
+            min_quantity: 0,
+            min_rarity: 0,
+            min_pack_size: 0,
         }
     }
 }

@@ -379,7 +379,11 @@ impl DataPack {
     }
 
     pub fn base_by_ko(&self, ko: &str) -> Option<&BaseEntry> {
-        self.items.bases.get(self.base_id_by_ko.get(ko)?)
+        self.items.bases.get(self.base_id_by_ko(ko)?)
+    }
+
+    pub(crate) fn base_id_by_ko(&self, name: &str) -> Option<&str> {
+        self.base_id_by_ko.get(name).map(String::as_str)
     }
 
     /// `name`에 들어 있는 `class` 종류의 베이스 가운데 한국어 이름이 가장 긴 것.

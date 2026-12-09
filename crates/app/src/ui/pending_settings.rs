@@ -83,6 +83,17 @@ impl PendingSettings {
             (GuideDir, Text(path)) => pending.paths.guide_dir = path,
             (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
             (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
+            (GuideEnabled, Bool(value)) => pending.guide.enabled = value,
+            (MapTrackerEnabled, Bool(value)) => pending.map_tracker.enabled = value,
+            (MapTrackerHideWhenPaused, Bool(value)) => pending.map_tracker.hide_when_paused = value,
+            (MapTrackerTrackSideAreas, Bool(value)) => pending.map_tracker.track_side_areas = value,
+            (MapTrackerTrackLeagueMechanics, Bool(value)) => {
+                pending.map_tracker.track_league_mechanics = value
+            }
+            (MapTrackerPortalReminder, Bool(value)) => pending.map_tracker.portal_reminder = value,
+            (CheatSheetsEnabled, Bool(value)) => pending.cheatsheets.enabled = value,
+            (CheatSheetsEssenceTooltip, Bool(value)) => pending.cheatsheets.essence_tooltip = value,
+            (ChatMacrosEnabled, Bool(value)) => pending.chat_macros.enabled = value,
             (GuideHint, Hotkey(key)) => pending.hotkeys.guide_hint = key,
             (Omni, Hotkey(Some(key))) => pending.hotkeys.omni = key,
             (GamePassiveTree, Hotkey(Some(key))) => pending.hotkeys.game_passive_tree = key,
@@ -92,6 +103,12 @@ impl PendingSettings {
             (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
             (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
             (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
+            (ToggleAnoints, Hotkey(key)) => pending.hotkeys.toggle_anoints = key,
+            (ToggleNotepad, Hotkey(key)) => pending.hotkeys.toggle_notepad = key,
+            (ToggleAlarm, Hotkey(key)) => pending.hotkeys.toggle_alarm = key,
+            (NotepadEnabled, Bool(value)) => pending.qol.notepad_enabled = value,
+            (AlarmEnabled, Bool(value)) => pending.qol.alarm_enabled = value,
+            (AnointsEnabled, Bool(value)) => pending.anoints.enabled = value,
             (ToggleMapTracker, Hotkey(key)) => pending.hotkeys.toggle_map_tracker = key,
             (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
             (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
@@ -108,6 +125,9 @@ impl PendingSettings {
             (ForceRedraw, Bool(value)) => pending.debug.force_redraw = value,
             (SaveFailedCaptures, Bool(value)) => pending.debug.save_failed_captures = value,
             (MapInfoEnabled, Bool(value)) => pending.map_info.enabled = value,
+            (MapInfoMinQuantity, Number(value)) => pending.map_info.min_quantity = value,
+            (MapInfoMinRarity, Number(value)) => pending.map_info.min_rarity = value,
+            (MapInfoMinPackSize, Number(value)) => pending.map_info.min_pack_size = value,
             _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
         }
         self.clear_invalid_text(key);

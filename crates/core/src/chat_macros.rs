@@ -16,6 +16,7 @@ pub const MAX_CUSTOM_COMMANDS: usize = 9;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChatMacros {
+    pub enabled: bool,
     #[serde(deserialize_with = "fast_travel_destinations")]
     pub fast_travel: Vec<String>,
     #[serde(deserialize_with = "custom_commands")]
@@ -25,6 +26,7 @@ pub struct ChatMacros {
 impl Default for ChatMacros {
     fn default() -> Self {
         Self {
+            enabled: true,
             fast_travel: FAST_TRAVEL_DESTINATIONS.map(str::to_owned).into(),
             custom: vec!["/exit".into(), "/dnd".into()],
         }

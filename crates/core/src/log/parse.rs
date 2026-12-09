@@ -2,8 +2,9 @@ use std::borrow::Cow;
 
 use crate::{ids::AreaId, permanent_bonuses::RewardKind};
 
-/// 주의: `Debug`에 캐릭터명이 나오므로 로그 기록에 쓰지 않는다.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 캐릭터명과 일반 채팅의 캐릭터명일 수 있는 `speaker`는 로그에 남기지 않는다.
+/// 이 필드들은 `Debug` 출력에서도 숨긴다.
+#[derive(Clone, PartialEq, Eq)]
 pub enum LogEvent {
     AreaGenerated {
         level: u32,
@@ -24,9 +25,46 @@ pub enum LogEvent {
         delta: u32,
         gained: bool,
     },
+    NpcDialogue {
+        speaker: String,
+    },
     WebRoot {
         patch: String,
     },
+}
+
+impl std::fmt::Debug for LogEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AreaGenerated { level, area, seed } => f
+                .debug_struct("AreaGenerated")
+                .field("level", level)
+                .field("area", area)
+                .field("seed", seed)
+                .finish(),
+            Self::AreaEntered { name } => {
+                f.debug_struct("AreaEntered").field("name", name).finish()
+            }
+            Self::LevelUp { level, .. } => f
+                .debug_struct("LevelUp")
+                .field("level", level)
+                .finish_non_exhaustive(),
+            Self::PlayerDeath => f.write_str("PlayerDeath"),
+            Self::PermanentReward {
+                kind,
+                delta,
+                gained,
+                ..
+            } => f
+                .debug_struct("PermanentReward")
+                .field("kind", kind)
+                .field("delta", delta)
+                .field("gained", gained)
+                .finish_non_exhaustive(),
+            Self::NpcDialogue { .. } => f.debug_struct("NpcDialogue").finish_non_exhaustive(),
+            Self::WebRoot { patch } => f.debug_struct("WebRoot").field("patch", patch).finish(),
+        }
+    }
 }
 
 /// 로그 한 줄에서 첫 `"] "` 뒤의 문장만 보고 이벤트를 뽑는다.
@@ -39,13 +77,31 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
     let trimmed = &line[..end];
     let (_, msg) = trimmed.split_once("] ")?;
     match *msg.as_bytes().first()? {
-        b'G' => parse_area(msg),
+        b'G' => parse_area(msg).or_else(|| parse_npc_dialogue(msg)),
         b':' => parse_notice(msg.strip_prefix(": ")?),
-        b'W' => Some(LogEvent::WebRoot {
-            patch: web_root_patch(msg)?.to_owned(),
-        }),
-        _ => None,
+        b'W' => web_root_patch(msg)
+            .map(|patch| LogEvent::WebRoot {
+                patch: patch.to_owned(),
+            })
+            .or_else(|| parse_npc_dialogue(msg)),
+        _ => parse_npc_dialogue(msg),
     }
+}
+
+fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
+    if msg.starts_with(['#', '@', '$', '%', '&', '[', '<']) {
+        return None;
+    }
+    let (speaker, _) = msg.split_once(": ")?;
+    if !(1..=64).contains(&speaker.len())
+        || speaker.chars().next().is_none_or(char::is_numeric)
+        || speaker.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(LogEvent::NpcDialogue {
+        speaker: speaker.to_owned(),
+    })
 }
 
 fn parse_area(msg: &str) -> Option<LogEvent> {

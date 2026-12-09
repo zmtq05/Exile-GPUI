@@ -1,0 +1,68 @@
+use exile_app::ui::{
+    notepad::{AlarmView, PinnedNotepadView, QolModel},
+    theme::{self, Theme},
+};
+use gpui::{AppContext, Modifiers, TestAppContext, px, size};
+
+fn app() -> TestAppContext {
+    let app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 75,
+        })
+    });
+    app
+}
+
+#[test]
+fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        model.notes.rename_tab("목표");
+        model.notes.edit_line(0, "저항 확인");
+        model.notes.toggle_pin();
+        model.notes.add_tab();
+        model.notes.rename_tab("개인 메모");
+        model
+    });
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    cx.simulate_resize(size(px(300.), px(100.)));
+    assert!(cx.debug_bounds("pinned-note:목표").is_some());
+    assert!(cx.debug_bounds("pinned-line:저항 확인").is_some());
+    assert!(cx.debug_bounds("pinned-note:개인 메모").is_none());
+    model.update(cx, |model, cx| {
+        model.notes.select_tab(0);
+        model.notes.edit_line(0, "보상 확인");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pinned-line:보상 확인").is_some());
+    assert!(cx.debug_bounds("pinned-line:저항 확인").is_none());
+}
+
+#[test]
+fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_resize(size(px(380.), px(260.)));
+    let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
+    cx.simulate_click(preset, Modifiers::default());
+    cx.run_until_parked();
+    model.read_with(cx, |data, _| {
+        let active = data.clock.active();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].total_secs, 300);
+        assert_eq!(active[0].label, "5분 알람");
+    });
+    let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
+    cx.simulate_click(cancel, Modifiers::default());
+    cx.run_until_parked();
+    assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+    assert!(cx.debug_bounds("alarm-cancel-1").is_none());
+}

@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
     Hwnd,
     instance::{open_folder, reveal_file_or_folder},
@@ -32,7 +33,35 @@ fn request_tray_overlay_open(
     request_cheatsheet_open(pending, false, foreground())
 }
 
+fn map_tracker_hidden_for_pause(settings: &MapTrackerSettings, paused: bool) -> bool {
+    paused && settings.hide_when_paused
+}
+
+fn map_tracker_tray_enabled(settings: &MapTrackerSettings, paused: bool, attached: bool) -> bool {
+    attached && settings.enabled && !map_tracker_hidden_for_pause(settings, paused)
+}
+
+fn cancel_map_tracker_open_for_pause(
+    settings: &MapTrackerSettings,
+    paused: bool,
+    pending: &mut bool,
+) -> bool {
+    let hidden = map_tracker_hidden_for_pause(settings, paused);
+    if hidden {
+        *pending = false;
+    }
+    hidden
+}
+
 impl Coordinator {
+    pub(super) fn cancel_map_tracker_open_for_pause(&mut self) -> bool {
+        cancel_map_tracker_open_for_pause(
+            &self.settings.map_tracker,
+            self.paused,
+            &mut self.pending_map_tracker_open,
+        )
+    }
+
     pub(super) fn open_settings(
         &mut self,
         cx: &mut AsyncApp,
@@ -65,6 +94,14 @@ impl Coordinator {
 
     pub(super) fn sync_tray_overlay_labels(&mut self) {
         let attached = self.attached.is_some();
+        self.tray.sync_anoints(
+            OverlayMenuState::from_overlay(
+                self.overlays.anoints.is_some(),
+                self.pending_anoints_open,
+                attached,
+            ),
+            attached && self.settings.anoints.enabled,
+        );
         self.tray.sync_overlays(
             OverlayMenuState::from_overlay(
                 self.overlays.cheatsheet.is_some(),
@@ -76,6 +113,8 @@ impl Coordinator {
                 self.pending_map_tracker_open,
                 attached,
             ),
+            attached && self.settings.cheatsheets.enabled,
+            map_tracker_tray_enabled(&self.settings.map_tracker, self.paused, attached),
             attached,
         );
     }
@@ -145,7 +184,33 @@ impl Coordinator {
                     .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
                 log::info!(target: LOG_TARGET, "debug visible={on}");
             }
+            TrayCommand::ToggleNotepad => self.toggle_notepad(cx),
+            TrayCommand::ToggleAlarm => self.toggle_alarm(cx),
+            TrayCommand::ToggleAnoints => {
+                if !self.settings.anoints.enabled {
+                    return false;
+                }
+                let open = self.overlays.anoints.is_some();
+                let foreground = || {
+                    self.attached.as_ref().map(|current| {
+                        current.in_foreground()
+                            && self
+                                .model
+                                .read_with(cx, |model, _| model.debug.game_foreground)
+                    })
+                };
+                let open_now =
+                    request_tray_overlay_open(&mut self.pending_anoints_open, open, foreground);
+                if open {
+                    self.close_anoints(cx);
+                } else if open_now {
+                    self.open_anoints(cx);
+                }
+            }
             TrayCommand::ToggleCheatSheet => {
+                if !self.settings.cheatsheets.enabled {
+                    return false;
+                }
                 let open = self.overlays.cheatsheet.is_some();
                 let foreground = || {
                     self.attached.as_ref().map(|current| {
@@ -164,6 +229,9 @@ impl Coordinator {
                 }
             }
             TrayCommand::ToggleMapTracker => {
+                if self.cancel_map_tracker_open_for_pause() || !self.settings.map_tracker.enabled {
+                    return false;
+                }
                 let open = self.overlays.map_tracker.is_some();
                 let foreground = || {
                     self.attached.as_ref().map(|current| {
@@ -207,6 +275,10 @@ impl Coordinator {
             cx.notify();
         });
         self.tray.sync(self.app_state.debug_open, self.paused);
+        if self.cancel_map_tracker_open_for_pause() {
+            self.close_map_tracker(cx);
+        }
+        self.sync_tray_overlay_labels();
         log::info!(target: LOG_TARGET, "log paused={}", self.paused);
     }
 }
@@ -257,6 +329,32 @@ mod tests {
             OverlayMenuState::from_overlay(false, pending, true),
             OverlayMenuState::Idle
         );
+    }
+
+    #[test]
+    fn tracker_pause_cancels_queued_open_and_disables_the_attached_tray_entry() {
+        for paused in [false, true] {
+            for hide_when_paused in [false, true] {
+                let settings = MapTrackerSettings {
+                    hide_when_paused,
+                    ..Default::default()
+                };
+                let hidden = paused && hide_when_paused;
+                let mut pending = true;
+                assert_eq!(
+                    cancel_map_tracker_open_for_pause(&settings, paused, &mut pending),
+                    hidden
+                );
+                assert_eq!(pending, !hidden);
+                assert_eq!(map_tracker_tray_enabled(&settings, paused, true), !hidden);
+                assert!(!map_tracker_tray_enabled(&settings, paused, false));
+            }
+        }
+        let disabled = MapTrackerSettings {
+            enabled: false,
+            ..Default::default()
+        };
+        assert!(!map_tracker_tray_enabled(&disabled, false, true));
     }
 
     #[test]

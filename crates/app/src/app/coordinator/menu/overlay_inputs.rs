@@ -12,7 +12,9 @@ use crate::{
     omni::{self, MenuEffect},
     session::{NoticeLevel, UiNotice},
     ui::{
-        acquire_popup::Input as AcquireInput, map_info::MapInfoEvent, menu_widget::WidgetCommand,
+        acquire_popup::Input as AcquireInput,
+        map_info::MapInfoEvent,
+        menu_widget::{WidgetCommand, WidgetModules},
     },
 };
 
@@ -40,8 +42,16 @@ impl Coordinator {
                 cx,
                 current,
                 generation,
-                campaign_timer,
-                vendor_search,
+                WidgetModules {
+                    guide: self.settings.guide.enabled,
+                    campaign_timer,
+                    vendor_search,
+                    cheatsheets: self.settings.cheatsheets.enabled,
+                    anoints: self.settings.anoints.enabled,
+                    notepad: self.settings.qol.notepad_enabled,
+                    alarm: self.settings.qol.alarm_enabled,
+                    map_tracker: self.settings.map_tracker.enabled,
+                },
                 self.menu_tx.clone(),
             ) {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),
@@ -115,8 +125,15 @@ impl Coordinator {
     pub(super) fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
         let foreground = self.foreground_epoch.accepts(generation)
             && self.attached.as_ref().is_some_and(Attached::in_foreground);
-        if take_pending_cheatsheet_open(&mut self.pending_cheatsheet_open, foreground) {
+        if self.settings.cheatsheets.enabled
+            && take_pending_cheatsheet_open(&mut self.pending_cheatsheet_open, foreground)
+        {
             self.open_cheatsheet(cx);
+        }
+        if self.settings.anoints.enabled
+            && take_pending_cheatsheet_open(&mut self.pending_anoints_open, foreground)
+        {
+            self.open_anoints(cx);
         }
         if foreground {
             self.sync_pending_map_tracker_open(cx);
@@ -125,6 +142,12 @@ impl Coordinator {
 
     pub(super) fn handle_foreground_lost(&mut self, cx: &mut AsyncApp) {
         self.map_tracker_foreground_lost(cx);
+        if self.overlays.anoints.as_ref().is_some_and(|popup| {
+            popup.generation != self.foreground_epoch.current()
+                || !self.attached.as_ref().is_some_and(Attached::in_foreground)
+        }) {
+            self.close_anoints(cx);
+        }
         self.overlays.guide_hint.close(cx);
         self.overlays.close_map_info(cx);
         if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {

@@ -14,6 +14,74 @@ fn pack() -> DataPack {
     DataPack::load(Path::new(MINI_PACK), Game::Poe1).unwrap()
 }
 
+#[test]
+fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
+    use exile_core::anoints::clipboard_stock;
+
+    let mut pack = pack_with_bases();
+    pack.names.client_strings.insert(
+        "ItemDisplayStackSize".into(),
+        NameEntry {
+            en: "Stack Size".into(),
+            ko: "합성 수량: {0}/{1}".into(),
+        },
+    );
+    assert_eq!(
+        clipboard_stock(
+            "희귀도: 화폐\n합성 오일\n--------\n합성 수량: 1,234/10",
+            &pack
+        ),
+        Some((0, 1234))
+    );
+    assert_eq!(
+        clipboard_stock("Black Oil\n--------\nStack Size: 12/10", &pack),
+        Some((9, 12))
+    );
+    assert_eq!(clipboard_stock("Golden Oil", &pack), Some((12, 1)));
+    assert_eq!(clipboard_stock("Gold Ring", &pack), None);
+    pack.meta.game = Game::Poe2;
+    assert_eq!(
+        clipboard_stock("합성 감정\n--------\n중첩 크기: 10/10", &pack),
+        Some((0, 10))
+    );
+    assert_eq!(clipboard_stock("Distilled Contempt", &pack), Some((12, 1)));
+    assert_eq!(clipboard_stock("합성 오일", &pack), None);
+}
+
+#[test]
+fn poe2_emotion_clipboard_resolves_base_ids_and_liquid_names() {
+    use exile_core::anoints::clipboard_stock;
+
+    let mut pack = pack_with_bases();
+    pack.meta.game = Game::Poe2;
+    for (id, en, ko, tier, amount) in [
+        ("DistilledEmotion1", "Diluted Liquid Ire", "희석된 액체 진노", 0, 4),
+        ("DistilledEmotion5", "Liquid Envy", "액체 선망", 4, 7),
+        ("EndgameDistilledEmotion3", "Potent Liquid Contempt", "위력적인 액체 경멸", 12, 9),
+    ] {
+        for name in [format!("Metadata/Items/Currency/{id}"), en.into(), ko.into()] {
+            let clip = format!("{name}\n--------\n중첩 개수: {amount}/10");
+            assert_eq!(clipboard_stock(&clip, &pack), Some((tier, amount)), "{name}");
+        }
+    }
+    assert_eq!(clipboard_stock("Renamed Emotion", &pack), Some((0, 1)));
+    assert_eq!(clipboard_stock("Concentrated Liquid Fear", &pack), Some((7, 1)));
+    assert_eq!(clipboard_stock("Distilled Contempt", &pack), Some((12, 1)));
+    assert_eq!(clipboard_stock("DistilledEmotionTimeLost1", &pack), None);
+}
+
+#[test]
+fn poe1_legacy_pack_parses_korean_stack_count() {
+    let mut pack = pack_with_bases();
+    for key in ["ItemDisplayStackSize", "ItemDisplayStackSizeValue"] {
+        pack.names.client_strings.remove(key);
+    }
+    assert_eq!(
+        exile_core::anoints::clipboard_stock("합성 오일\n--------\n중첩 개수: 7/10", &pack),
+        Some((0, 7))
+    );
+}
+
 fn pack_with_bases() -> DataPack {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("guide")).unwrap();
@@ -35,6 +103,26 @@ fn pack_with_bases() -> DataPack {
         temp.path().join("game/items.json"),
         r#"{
             "bases": {
+                "ClearOil": {
+                    "en": "Clear Oil", "ko": "합성 오일", "class": "Currency",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "DistilledIre": {
+                    "en": "Distilled Ire", "ko": "합성 감정", "class": "Currency",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "Metadata/Items/Currency/DistilledEmotion1": {
+                    "en": "Renamed Emotion", "ko": "희석된 액체 진노", "class": "StackableCurrency",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "Metadata/Items/Currency/DistilledEmotion5": {
+                    "en": "Liquid Envy", "ko": "액체 선망", "class": "StackableCurrency",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
+                "Metadata/Items/Currency/EndgameDistilledEmotion3": {
+                    "en": "Potent Liquid Contempt", "ko": "위력적인 액체 경멸", "class": "StackableCurrency",
+                    "armour": false, "evasion": false, "energy_shield": false
+                },
                 "GoldRing": {
                     "en": "Gold Ring", "ko": "금반지", "class": "Ring",
                     "armour": false, "evasion": false, "energy_shield": false
@@ -446,6 +534,59 @@ fn poe2_clip(pack: &DataPack, class_line: Option<&str>, rarity_id: &str, name: &
         "{class}{}: {}\n{name}\n--------\n레벨: 5",
         strings["ItemDisplayStringRarity"].ko, strings[rarity_id].ko,
     )
+}
+
+#[test]
+fn required_level_stays_inside_the_requirements_section() {
+    let header = "아이템 종류: 반지\n아이템 희귀도: 일반\n견본\n--------\n";
+    for (pack, body, expected) in [
+        (
+            pack(),
+            "레벨: 3\n--------\n요구사항:\n레벨: 20 (미충족)\n--------\n아이템 레벨: 83",
+            Some(20),
+        ),
+        (
+            poe2_pack(),
+            "요구 사항: 민첩 12, 레벨 24 (미충족)\n--------",
+            Some(24),
+        ),
+        (
+            poe2_pack(),
+            "Requirements: Level 30 (unmet), 12 Dexterity",
+            Some(30),
+        ),
+        (
+            pack(),
+            "요구사항:\n힘: 12\n--------\n레벨: 99\n아이템 레벨: 83",
+            None,
+        ),
+    ] {
+        let clip = format!("{header}{body}");
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.required_level, expected)
+        });
+    }
+    let mut pack = pack();
+    for (key, ko) in [
+        ("ItemPopupRequirements", "합성 조건: {0}"),
+        ("Level", "합성 레벨"),
+        ("ItemRequirementsLabel", "합성 요구: {0}"),
+    ] {
+        pack.names.client_strings.insert(
+            key.into(),
+            NameEntry {
+                en: String::new(),
+                ko: ko.into(),
+            },
+        );
+    }
+    for requirements in [
+        "합성 조건:\n합성 레벨: 27 (미충족)",
+        "합성 요구 합성 레벨 27 (미충족)",
+    ] {
+        let clip = format!("{header}{requirements}");
+        assert_eq!(parse(&clip, &pack).unwrap().required_level, Some(27));
+    }
 }
 
 #[test]

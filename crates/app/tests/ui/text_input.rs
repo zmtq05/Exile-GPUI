@@ -28,6 +28,7 @@ fn install_theme(app: &mut TestAppContext) {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
 }

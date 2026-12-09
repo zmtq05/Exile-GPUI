@@ -262,9 +262,11 @@ impl Coordinator {
             return;
         };
         let _ = settings.handle().update(cx, |view, _, cx| {
-            if view.section_handle().get()
-                != crate::ui::settings_window::SettingsSection::SearchStrings
-            {
+            use crate::ui::settings_window::SettingsSection;
+            if !matches!(
+                view.section_handle().get(),
+                SettingsSection::SearchStrings | SettingsSection::Advanced
+            ) {
                 return;
             }
             if let Some(current) = &self.attached {

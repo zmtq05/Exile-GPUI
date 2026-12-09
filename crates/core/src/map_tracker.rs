@@ -5,14 +5,179 @@ use std::time::{Duration, Instant};
 use crate::{
     datapack::{Names, is_hideout},
     game::Game,
-    ids::AreaId,
+    ids::{AreaId, NpcId},
     log::LogEvent,
     timer::{CampaignClock, CampaignCsv},
 };
 
 pub const MAP_RUNS_CSV_HEADER: &str =
-    "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털\n";
+    "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n";
 pub const MAX_RECENT_RUNS: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeagueMechanic {
+    Blight,
+    Delirium,
+    Expedition,
+    Incursion,
+    Bestiary,
+    Betrayal,
+    Delve,
+    Ultimatum,
+    Maven,
+    Harvest,
+}
+
+impl LeagueMechanic {
+    const ALL: [Self; 10] = [
+        Self::Blight,
+        Self::Delirium,
+        Self::Expedition,
+        Self::Incursion,
+        Self::Bestiary,
+        Self::Betrayal,
+        Self::Delve,
+        Self::Ultimatum,
+        Self::Maven,
+        Self::Harvest,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blight => "역병",
+            Self::Delirium => "환영",
+            Self::Expedition => "탐험",
+            Self::Incursion => "기습",
+            Self::Bestiary => "야수",
+            Self::Betrayal => "배신",
+            Self::Delve => "탐광",
+            Self::Ultimatum => "결전",
+            Self::Maven => "메이븐",
+            Self::Harvest => "수확",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mechanic| mechanic.label() == label)
+    }
+
+    pub fn is_reminder_eligible(self) -> bool {
+        !matches!(self, Self::Maven | Self::Harvest | Self::Delirium)
+    }
+}
+
+const LEAGUE_NPCS: &[(&str, LeagueMechanic)] = {
+    use LeagueMechanic::*;
+    &[
+        ("Metadata/NPC/League/Bestiary/Einhar", Bestiary),
+        ("Metadata/NPC/League/Incursion/TreasureHunter", Incursion),
+        ("Metadata/NPC/League/Delve/DelveMiner", Delve),
+        ("Metadata/NPC/League/Betrayal/BetrayalNinjaCop", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalAislin", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalBreach", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalCameria", Betrayal),
+        (
+            "Metadata/Monsters/LeagueBetrayal/BetrayalCatarina1",
+            Betrayal,
+        ),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalElreon", Betrayal),
+        (
+            "Metadata/Monsters/LeagueBetrayal/BetrayalGravicius",
+            Betrayal,
+        ),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalGrenn", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalHaku", Betrayal),
+        (
+            "Metadata/Monsters/LeagueBetrayal/BetrayalHillock_",
+            Betrayal,
+        ),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalJanus", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalKeema", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalLeo", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalRiker", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalRin", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalThane", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalTora", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalVagan", Betrayal),
+        ("Metadata/Monsters/LeagueBetrayal/BetrayalVorici", Betrayal),
+        ("Metadata/NPC/League/Blight/BlightBuilder", Blight),
+        ("Metadata/NPC/League/Expedition/Saga", Expedition),
+        ("Metadata/NPC/League/Expedition/Gambler", Expedition),
+        ("Metadata/NPC/League/Expedition/Haggler", Expedition),
+        ("Metadata/NPC/League/Expedition/Dealer", Expedition),
+        (
+            "Metadata/Monsters/LeagueExpedition/NPC/ExpeditionDannig",
+            Expedition,
+        ),
+        (
+            "Metadata/Monsters/LeagueExpedition/NPC/ExpeditionGwennen_",
+            Expedition,
+        ),
+        (
+            "Metadata/Monsters/LeagueExpedition/NPC/ExpeditionRog",
+            Expedition,
+        ),
+        (
+            "Metadata/Monsters/LeagueExpedition/NPC/ExpeditionTujen",
+            Expedition,
+        ),
+        (
+            "Metadata/NPC/League/Harvest/HarvestNPCGardenTutorial",
+            Harvest,
+        ),
+        (
+            "Metadata/Monsters/LeagueUltimatum/TrialMaster/TrialMasterBoss",
+            Ultimatum,
+        ),
+        ("Metadata/NPC/League/Ultimatum/UltimatumNPC", Ultimatum),
+        ("Metadata/NPC/Epilogue/Maven", Maven),
+        ("Metadata/NPC/League/Affliction/StrangeVoice", Delirium),
+    ]
+};
+
+fn league_mechanic(names: &Names, speaker: &str) -> Option<LeagueMechanic> {
+    LEAGUE_NPCS
+        .iter()
+        .find_map(|&(id, mechanic)| {
+            let entry = names.npcs.get(&NpcId::from(id))?;
+            [&entry.ko, &entry.en]
+                .into_iter()
+                .any(|name| !name.is_empty() && name == speaker)
+                .then_some(mechanic)
+        })
+        .or_else(|| {
+            matches!(speaker, "Strange Voice" | "The Raven").then_some(LeagueMechanic::Delirium)
+        })
+}
+
+fn is_league_area(area_id: &str) -> bool {
+    let id = area_id.to_ascii_lowercase();
+    [
+        "affliction",
+        "heist",
+        "sanctum",
+        "primordialboss",
+        "blight",
+        "expedition",
+        "harvestleagueboss",
+        "maven",
+    ]
+    .iter()
+    .any(|part| id.contains(part))
+}
+
+pub fn sanitize_map_note(raw: &str) -> Option<String> {
+    let line = raw.split(['\r', '\n']).next()?.trim();
+    let note: String = line
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(120)
+        .collect();
+    let note = note.trim();
+    (!note.is_empty()).then(|| note.to_owned())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AreaKind {
@@ -70,6 +235,8 @@ pub struct ActiveMapSnapshot {
     pub elapsed_secs: u64,
     pub deaths: u32,
     pub portals: u32,
+    pub mechanics: Vec<LeagueMechanic>,
+    pub note: String,
     pub active: bool,
 }
 
@@ -82,6 +249,8 @@ pub struct MapRunRecord {
     pub elapsed_secs: u64,
     pub deaths: u32,
     pub portals: u32,
+    pub mechanics: Vec<LeagueMechanic>,
+    pub note: String,
 }
 
 pub fn parse_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
@@ -110,9 +279,22 @@ fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
         *field = value;
         rest = next;
     }
-    if rest.is_some() {
-        return None;
-    }
+    let (mechanics, note) = if let Some(rest) = rest {
+        let (mechanics, rest) = parse_csv_field(rest)?;
+        let (note, extra) = parse_csv_field(rest?)?;
+        if extra.is_some() {
+            return None;
+        }
+        (
+            mechanics
+                .split(',')
+                .filter_map(|label| LeagueMechanic::from_label(label.trim()))
+                .collect(),
+            restore_csv_note(note),
+        )
+    } else {
+        (Vec::new(), String::new())
+    };
 
     let [
         started_at,
@@ -131,6 +313,8 @@ fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
         elapsed_secs: elapsed_secs.parse().ok()?,
         deaths: deaths.parse().ok()?,
         portals: portals.parse().ok()?,
+        mechanics,
+        note,
     })
 }
 
@@ -192,12 +376,18 @@ struct ActiveMap {
     elapsed: Duration,
     deaths: u32,
     portals: u32,
+    mechanics: Vec<LeagueMechanic>,
+    note: String,
     location: Location,
 }
 
-#[derive(Default)]
 pub struct MapTracker {
     game: Game,
+    track_side_areas: bool,
+    track_league_mechanics: bool,
+    portal_reminder: bool,
+    reminded_generation: Option<u64>,
+    pending_reminder: Option<Vec<LeagueMechanic>>,
     active: Option<ActiveMap>,
     completed_instance: Option<(String, u64)>,
     run_generation: u64,
@@ -208,7 +398,91 @@ pub struct MapTracker {
     finished_csv: Vec<CampaignCsv>,
 }
 
+impl Default for MapTracker {
+    fn default() -> Self {
+        Self {
+            game: Game::default(),
+            track_side_areas: true,
+            track_league_mechanics: true,
+            portal_reminder: false,
+            reminded_generation: None,
+            pending_reminder: None,
+            active: None,
+            completed_instance: None,
+            run_generation: 0,
+            clock: CampaignClock::default(),
+            stats: MapSessionStats::default(),
+            recent_runs: Vec::new(),
+            history_seeded_or_reset: false,
+            finished_csv: Vec::new(),
+        }
+    }
+}
+
 impl MapTracker {
+    pub fn set_track_side_areas(&mut self, enabled: bool) {
+        if self.track_side_areas == enabled {
+            return;
+        }
+        self.track_side_areas = enabled;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.location == Location::InSide)
+        {
+            if !enabled {
+                self.clock.stop();
+            } else if !self.clock.running() {
+                self.clock.start();
+            }
+        }
+    }
+
+    pub fn set_track_league_mechanics(&mut self, enabled: bool) {
+        self.track_league_mechanics = enabled;
+    }
+
+    pub fn set_portal_reminder(&mut self, enabled: bool) {
+        self.portal_reminder = enabled;
+        if !enabled {
+            self.pending_reminder = None;
+        }
+    }
+
+    pub fn take_portal_reminder(&mut self) -> Option<Vec<LeagueMechanic>> {
+        self.pending_reminder.take()
+    }
+
+    pub fn set_active_note(&mut self, generation: u64, raw: &str) -> bool {
+        let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|active| active.run_generation == generation)
+        else {
+            return false;
+        };
+        let Some(note) = sanitize_map_note(raw) else {
+            return false;
+        };
+        if active.note == note {
+            return false;
+        }
+        active.note = note;
+        true
+    }
+
+    pub fn clear_active_note(&mut self, generation: u64) -> bool {
+        let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|active| active.run_generation == generation && !active.note.is_empty())
+        else {
+            return false;
+        };
+        active.note.clear();
+        true
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -243,7 +517,8 @@ impl MapTracker {
             LogEvent::AreaGenerated { level, area, seed } => {
                 let was_ticking = self.is_ticking();
                 let mut changed = self.sample(now, foreground, input_age);
-                match classify_area(self.game, area, names, was_ticking) {
+                let kind = classify_area(self.game, area, names, was_ticking);
+                match kind {
                     AreaKind::Map => {
                         if self
                             .completed_instance
@@ -281,6 +556,8 @@ impl MapTracker {
                                 elapsed: Duration::ZERO,
                                 deaths: 0,
                                 portals: 1,
+                                mechanics: Vec::new(),
+                                note: String::new(),
                                 location: Location::InMap,
                             });
                             changed = true;
@@ -292,6 +569,12 @@ impl MapTracker {
                         changed
                     }
                     AreaKind::Side => {
+                        if !self.track_side_areas {
+                            self.clock.stop();
+                        } else if self.active.is_some() && !self.clock.running() {
+                            self.clock.start();
+                            self.sample(now, foreground, input_age);
+                        }
                         if let Some(active) = self.active.as_mut() {
                             active.location = Location::InSide;
                             active.awaiting_name = false;
@@ -300,6 +583,22 @@ impl MapTracker {
                     }
                     AreaKind::Hideout | AreaKind::Town | AreaKind::Other => {
                         if let Some(active) = &mut self.active {
+                            if was_ticking
+                                && matches!(kind, AreaKind::Hideout | AreaKind::Town)
+                                && self.portal_reminder
+                                && self.reminded_generation != Some(active.run_generation)
+                            {
+                                let mechanics: Vec<_> = active
+                                    .mechanics
+                                    .iter()
+                                    .copied()
+                                    .filter(|mechanic| mechanic.is_reminder_eligible())
+                                    .collect();
+                                if !mechanics.is_empty() {
+                                    self.reminded_generation = Some(active.run_generation);
+                                    self.pending_reminder = Some(mechanics);
+                                }
+                            }
                             active.location = Location::Outside;
                             active.awaiting_name = false;
                         }
@@ -333,7 +632,23 @@ impl MapTracker {
                 active.deaths = previous.saturating_add(1);
                 active.deaths != previous
             }
-            LogEvent::PermanentReward { .. }
+            LogEvent::NpcDialogue { speaker } if self.track_league_mechanics => {
+                let Some(active) = self.active.as_mut().filter(|active| {
+                    active.location == Location::InMap && !is_league_area(&active.area_id)
+                }) else {
+                    return false;
+                };
+                let Some(mechanic) = league_mechanic(names, speaker) else {
+                    return false;
+                };
+                if active.mechanics.contains(&mechanic) {
+                    return false;
+                }
+                active.mechanics.push(mechanic);
+                true
+            }
+            LogEvent::NpcDialogue { .. }
+            | LogEvent::PermanentReward { .. }
             | LogEvent::LevelUp { .. }
             | LogEvent::WebRoot { .. } => false,
         }
@@ -400,6 +715,7 @@ impl MapTracker {
     }
 
     fn finalize_active(&mut self) -> bool {
+        self.pending_reminder = None;
         let Some(active) = self.active.take() else {
             return false;
         };
@@ -412,6 +728,8 @@ impl MapTracker {
             elapsed_secs: active.elapsed.as_secs(),
             deaths: active.deaths,
             portals: active.portals,
+            mechanics: active.mechanics,
+            note: active.note,
         };
         let stats = &mut self.stats;
         stats.completed_runs = stats.completed_runs.saturating_add(1);
@@ -422,7 +740,7 @@ impl MapTracker {
         self.finished_csv.push(CampaignCsv {
             header: MAP_RUNS_CSV_HEADER.to_owned(),
             row: format!(
-                "\"{}\",\"{}\",\"{}\",{},{},{},{}\n",
+                "\"{}\",\"{}\",\"{}\",{},{},{},{},\"{}\",\"{}\"\n",
                 escape_csv(&run.started_at),
                 escape_csv(&run.area_id),
                 escape_csv(&run.name),
@@ -430,6 +748,14 @@ impl MapTracker {
                 run.elapsed_secs,
                 run.deaths,
                 run.portals,
+                escape_csv(
+                    &run.mechanics
+                        .iter()
+                        .map(|mechanic| mechanic.label())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                escape_csv_note(&run.note),
             ),
         });
         self.recent_runs.insert(0, run);
@@ -438,6 +764,7 @@ impl MapTracker {
     }
 
     pub fn reset_session(&mut self, now: Instant, foreground: bool, input_age: Option<Duration>) {
+        self.pending_reminder = None;
         if !self.is_ticking()
             && let Some(active) = &self.active
         {
@@ -472,6 +799,8 @@ impl MapTracker {
                 elapsed_secs: active.elapsed.as_secs(),
                 deaths: active.deaths,
                 portals: active.portals,
+                mechanics: active.mechanics.clone(),
+                note: active.note.clone(),
                 active: active.location != Location::Outside,
             }),
             stats: self.stats.clone(),
@@ -493,6 +822,28 @@ fn restore_csv_text(mut text: String) -> String {
         text.remove(0);
     }
     text
+}
+
+fn escape_csv_note(text: &str) -> String {
+    let mut sanitized = text.replace(['\r', '\n'], " ");
+    if needs_note_formula_escape(&sanitized) {
+        sanitized.insert(0, '\'');
+    }
+    sanitized.replace('"', "\"\"")
+}
+
+fn restore_csv_note(mut text: String) -> String {
+    if text
+        .strip_prefix('\'')
+        .is_some_and(needs_note_formula_escape)
+    {
+        text.remove(0);
+    }
+    text
+}
+
+fn needs_note_formula_escape(text: &str) -> bool {
+    starts_with_csv_formula(text.trim_start_matches('\''))
 }
 
 fn starts_with_csv_formula(text: &str) -> bool {

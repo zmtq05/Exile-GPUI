@@ -414,6 +414,7 @@ impl Render for CalibrateView {
         });
         root.child(
             theme::panel(theme, scale)
+                .bg(theme::BACKGROUND)
                 .id("calibrate-controls")
                 .absolute()
                 .debug_selector(|| "calibrate-controls".into())
@@ -559,6 +560,7 @@ mod tests {
             cx.set_global(Theme {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: 14,
+                overlay_opacity: 100,
             });
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());

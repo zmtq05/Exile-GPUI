@@ -102,7 +102,7 @@ pub(crate) fn build_tables_for_game(
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 13;
+    const COMMON_BINDINGS: usize = 16;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -114,78 +114,112 @@ pub(crate) fn build_tables_for_game(
     let entries: [_; COMMON_BINDINGS] = [
         (
             "guide_prev",
+            settings.guide.enabled,
             Some(&settings.hotkeys.guide_prev),
             ActionKey::GuidePrev,
             BindingKind::ShortLong,
         ),
         (
             "guide_next",
+            settings.guide.enabled,
             Some(&settings.hotkeys.guide_next),
             ActionKey::GuideNext,
             BindingKind::ShortLong,
         ),
         (
             "guide_hint",
+            settings.guide.enabled,
             settings.hotkeys.guide_hint.as_ref(),
             ActionKey::GuideHint,
             BindingKind::HoldTap,
         ),
         (
             "omni",
+            true,
             Some(&settings.hotkeys.omni),
             ActionKey::Omni,
             BindingKind::PressRelease,
         ),
         (
             "universal",
+            true,
             settings.hotkeys.universal.as_ref(),
             ActionKey::Universal,
             BindingKind::PressRelease,
         ),
         (
             "toggle_guide",
+            settings.guide.enabled,
             settings.hotkeys.toggle_guide.as_ref(),
             ActionKey::ToggleGuide,
             BindingKind::PressRelease,
         ),
         (
             "toggle_guide_select",
+            settings.guide.enabled,
             settings.hotkeys.toggle_guide_select.as_ref(),
             ActionKey::ToggleGuideSelect,
             BindingKind::PressRelease,
         ),
         (
             "toggle_settings",
+            true,
             settings.hotkeys.toggle_settings.as_ref(),
             ActionKey::ToggleSettings,
             BindingKind::PressRelease,
         ),
         (
             "toggle_debug",
+            true,
             settings.hotkeys.toggle_debug.as_ref(),
             ActionKey::ToggleDebug,
             BindingKind::PressRelease,
         ),
         (
             "toggle_cheatsheet",
+            settings.cheatsheets.enabled,
             settings.hotkeys.toggle_cheatsheet.as_ref(),
             ActionKey::ToggleCheatSheet,
             BindingKind::PressRelease,
         ),
         (
+            "toggle_notepad",
+            settings.qol.notepad_enabled,
+            settings.hotkeys.toggle_notepad.as_ref(),
+            ActionKey::ToggleNotepad,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_alarm",
+            settings.qol.alarm_enabled,
+            settings.hotkeys.toggle_alarm.as_ref(),
+            ActionKey::ToggleAlarm,
+            BindingKind::PressRelease,
+        ),
+        (
+            "toggle_anoints",
+            settings.anoints.enabled,
+            settings.hotkeys.toggle_anoints.as_ref(),
+            ActionKey::ToggleAnoints,
+            BindingKind::PressRelease,
+        ),
+        (
             "toggle_map_tracker",
+            settings.map_tracker.enabled,
             settings.hotkeys.toggle_map_tracker.as_ref(),
             ActionKey::ToggleMapTracker,
             BindingKind::PressRelease,
         ),
         (
             "fast_travel",
+            settings.chat_macros.enabled,
             settings.hotkeys.fast_travel.as_ref(),
             ActionKey::FastTravel,
             BindingKind::ShortLong,
         ),
         (
             "custom_macros",
+            settings.chat_macros.enabled,
             settings.hotkeys.custom_macros.as_ref(),
             ActionKey::CustomMacros,
             BindingKind::ShortLong,
@@ -232,8 +266,8 @@ pub(crate) fn build_tables_for_game(
         Ok(())
     };
     let mut default = Bindings::empty();
-    for (setting, hotkey, action, kind) in entries {
-        if let Some(hotkey) = hotkey {
+    for (setting, enabled, hotkey, action, kind) in entries {
+        if enabled && let Some(hotkey) = hotkey {
             insert(
                 &mut default,
                 Mode::Default,

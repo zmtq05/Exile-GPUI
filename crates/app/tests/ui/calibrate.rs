@@ -245,6 +245,7 @@ mod view {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -320,6 +321,7 @@ mod view {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -365,6 +367,7 @@ mod view {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -417,6 +420,7 @@ mod view {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -467,6 +471,7 @@ mod view {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());

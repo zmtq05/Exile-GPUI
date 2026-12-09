@@ -660,6 +660,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
     let model = app.new(|_| SessionModel {

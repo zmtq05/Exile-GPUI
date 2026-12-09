@@ -267,6 +267,76 @@ impl Session {
         })
     }
 
+    pub fn register_gear(&mut self, clip: &str) -> Result<(), UiNotice> {
+        use exile_core::{
+            item_text,
+            state::{AddTrackedGearError, MAX_TRACKED_GEAR, TrackedGear},
+        };
+        let error = |message| UiNotice::new("gear-tracker", message, NoticeLevel::Error);
+        if !self.bank.current().writable {
+            return Err(read_only());
+        }
+        let item = item_text::parse(clip, self.pack())
+            .map_err(|_| error("클립보드에서 아이템을 읽을 수 없습니다"))?;
+        let required_level = item
+            .required_level
+            .ok_or_else(|| error("아이템에 요구 레벨이 없습니다"))?;
+        let name = if item.name.trim().is_empty() {
+            item.base.unwrap_or_default()
+        } else {
+            item.name
+        };
+        if name.trim().is_empty() {
+            return Err(error("아이템 이름을 읽을 수 없습니다"));
+        }
+        let runtime = self.bank.current_mut();
+        runtime
+            .state
+            .add_tracked_gear(TrackedGear {
+                name,
+                required_level,
+            })
+            .map_err(|reason| {
+                UiNotice::new(
+                    "gear-tracker",
+                    match reason {
+                        AddTrackedGearError::Duplicate => "이미 등록한 장비입니다".into(),
+                        AddTrackedGearError::Full => {
+                            format!("장비는 최대 {MAX_TRACKED_GEAR}개까지 등록할 수 있습니다")
+                        }
+                    },
+                    NoticeLevel::Error,
+                )
+            })?;
+        runtime.dirty = true;
+        Ok(())
+    }
+
+    pub fn remove_gear(&mut self, gear: &exile_core::state::TrackedGear) -> Result<(), UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        if let Some(index) = runtime
+            .state
+            .gear_tracker
+            .iter()
+            .position(|item| item == gear)
+        {
+            runtime.dirty |= runtime.state.remove_tracked_gear(index);
+        }
+        Ok(())
+    }
+
+    pub fn prune_ready_gear(&mut self) -> Result<(), UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        runtime.dirty |= runtime.state.prune_ready_gear() > 0;
+        Ok(())
+    }
+
     pub(crate) fn set_permanent_bonus(
         &mut self,
         id: &'static str,

@@ -92,7 +92,7 @@ pub(super) struct Recording {
 }
 
 pub(in crate::ui::settings_window) struct SettingsEdits {
-    pub(super) pending: PendingSettings,
+    pub(in crate::ui::settings_window) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
     list_drafts: [EditInput; 2],
     timings: [EditInput; TIMINGS.len()],

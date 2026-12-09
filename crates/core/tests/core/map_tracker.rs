@@ -1,11 +1,12 @@
 use std::time::{Duration, Instant};
 
 use exile_core::{
-    datapack::{AreaEntry, Names},
+    datapack::{AreaEntry, NameEntry, Names},
     log::LogEvent,
     map_tracker::{
-        ActiveMapSnapshot, AreaKind, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS, MapRunRecord,
-        MapSessionStats, MapTracker, MapTrackerSnapshot, classify_area, parse_map_runs_csv,
+        ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS,
+        MapRunRecord, MapSessionStats, MapTracker, MapTrackerSnapshot, classify_area,
+        parse_map_runs_csv, sanitize_map_note,
     },
 };
 
@@ -154,6 +155,8 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
             elapsed_secs: 6,
             deaths: 2,
             portals: 2,
+            mechanics: Vec::new(),
+            note: String::new(),
             active: true,
         })
     );
@@ -169,8 +172,79 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
             elapsed_secs: 7,
             deaths: 2,
             portals: 2,
+            mechanics: Vec::new(),
+            note: String::new(),
         }]
     );
+}
+
+#[test]
+fn excluding_side_time_keeps_nested_areas_deaths_reset_and_same_seed_reentry() {
+    let names = Names::default();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    for disable_inside in [false, true] {
+        let mut tracker = MapTracker::new();
+        tracker.set_track_side_areas(disable_inside);
+        log(&mut tracker, &names, at(0), area(MAP, Some(1)));
+        log(&mut tracker, &names, at(5), area(SIDE, None));
+        if disable_inside {
+            tracker.set_track_side_areas(false);
+        }
+
+        log(&mut tracker, &names, at(15), area("MapLeaguePortal", None));
+        assert!(tracker.is_ticking());
+        assert!(log(&mut tracker, &names, at(20), LogEvent::PlayerDeath));
+        let side = tracker.snapshot().current.unwrap();
+        assert!(side.active);
+        assert_eq!(side.deaths, 1);
+        assert_eq!(side.elapsed_secs, 5);
+        tracker.reset_session(at(25), true, INPUT);
+        assert_eq!(tracker.snapshot().current, Some(side));
+        assert!(tracker.take_finished_csv().is_empty());
+
+        log(&mut tracker, &names, at(30), area(MAP, Some(1)));
+        assert!(tracker.sample(at(32), true, INPUT));
+        let returned = tracker.snapshot().current.unwrap();
+        assert!(returned.active);
+        assert_eq!(returned.portals, 1);
+        assert_eq!(returned.deaths, 1);
+        assert_eq!(returned.elapsed_secs, 7);
+    }
+}
+
+#[test]
+fn toggling_side_time_inside_a_side_area_resumes_and_stops_the_clock() {
+    let names = Names::default();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let mut tracker = MapTracker::new();
+    tracker.set_track_side_areas(false);
+    log(&mut tracker, &names, at(0), area(MAP, Some(1)));
+    log(&mut tracker, &names, at(5), area(SIDE, None));
+    assert!(!tracker.sample(at(10), true, INPUT));
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 5);
+
+    tracker.set_track_side_areas(true);
+    assert!(!tracker.sample(at(15), true, INPUT));
+    tracker.set_track_side_areas(true);
+    assert!(tracker.sample(at(17), true, INPUT));
+    assert!(log(
+        &mut tracker,
+        &names,
+        at(18),
+        area("MapLeaguePortal", None)
+    ));
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 8);
+
+    tracker.set_track_side_areas(false);
+    assert!(!tracker.sample(at(25), true, INPUT));
+    assert_eq!(tracker.snapshot().current.unwrap().elapsed_secs, 8);
+    log(&mut tracker, &names, at(30), area(MAP, Some(1)));
+    assert!(tracker.sample(at(32), true, INPUT));
+    let returned = tracker.snapshot().current.unwrap();
+    assert_eq!(returned.portals, 1);
+    assert_eq!(returned.elapsed_secs, 10);
 }
 
 #[test]
@@ -365,17 +439,17 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
     assert_eq!(csv.len(), 2);
     assert_eq!(
         MAP_RUNS_CSV_HEADER,
-        "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털\n"
+        "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n"
     );
     assert_eq!(csv[0].header, MAP_RUNS_CSV_HEADER);
     assert_eq!(
         csv[0].row,
-        format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,1,0,1\n")
+        format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,1,0,1,\"\",\"\"\n")
     );
     assert_eq!(csv[1].header, MAP_RUNS_CSV_HEADER);
     assert_eq!(
         csv[1].row,
-        "\"가짜,\"\"시각  끝\",\"Map가짜,\"\"ID  끝\",\"가짜,\"\"이름  끝\",80,2,1,1\n"
+        "\"가짜,\"\"시각  끝\",\"Map가짜,\"\"ID  끝\",\"가짜,\"\"이름  끝\",80,2,1,1,\"\",\"\"\n"
     );
     assert!(tracker.take_finished_csv().is_empty());
 }
@@ -414,7 +488,7 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
     assert_eq!(csv.len(), 1);
     assert_eq!(
         csv[0].row,
-        format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,6,1,1\n")
+        format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,6,1,1,\"\",\"\"\n")
     );
     assert_eq!(tracker.snapshot().stats.completed_runs, 1);
 }
@@ -460,7 +534,7 @@ fn csv_protects_formula_prefixes_and_keeps_snapshot_names_literal() {
         let csv = tracker.take_finished_csv();
         assert_eq!(
             csv[0].row,
-            format!("\"{STAMP}\",\"{MAP}\",\"'{name}\",80,0,0,1\n")
+            format!("\"{STAMP}\",\"{MAP}\",\"'{name}\",80,0,0,1,\"\",\"\"\n")
         );
     }
 }
@@ -563,6 +637,8 @@ fn csv_skips_truncated_and_malformed_rows() {
             elapsed_secs: 10,
             deaths: 0,
             portals: 1,
+            mechanics: Vec::new(),
+            note: String::new(),
         }]
     );
 }
@@ -638,4 +714,193 @@ fn poe2_atlas_town_maps_and_side_areas_are_distinct() {
     assert_eq!(estimated_waystone_tier(65), Some(1));
     assert_eq!(estimated_waystone_tier(80), Some(16));
     assert_eq!(estimated_waystone_tier(64), None);
+}
+
+fn league_names() -> Names {
+    let mut names = Names::default();
+    add_area(&mut names, TOWN, "견본 마을", true);
+    for (id, en, ko) in [
+        (
+            "Metadata/NPC/League/Bestiary/Einhar",
+            "Fixture Hunter",
+            "견본 사냥꾼",
+        ),
+        (
+            "Metadata/Monsters/LeagueBetrayal/BetrayalGravicius",
+            "Fixture Agent",
+            "",
+        ),
+        (
+            "Metadata/NPC/League/Harvest/HarvestNPCGardenTutorial",
+            "Fixture Gardner",
+            "",
+        ),
+        ("Metadata/NPC/Epilogue/Maven", "Fixture Witness", ""),
+        ("Metadata/NPC/Unknown", "Fixture Unknown", ""),
+    ] {
+        names.npcs.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: ko.into(),
+            },
+        );
+    }
+    names
+}
+
+fn dialogue(speaker: &str) -> LogEvent {
+    LogEvent::NpcDialogue {
+        speaker: speaker.into(),
+    }
+}
+
+#[test]
+fn league_mechanics_require_exact_known_names_in_an_ordinary_map() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    assert!(!log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
+    for area_id in [
+        "MapAffliction",
+        "MapHEIST",
+        "MapSanctum",
+        "MapPrimordialBoss",
+        "MapBlight",
+        "MapExpedition",
+        "MapHarvestLeagueBoss",
+        "MapMaven",
+    ] {
+        assert!(log(&mut tracker, &names, now, area(area_id, Some(42))));
+        assert!(!log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
+    }
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
+    tracker.set_track_league_mechanics(false);
+    assert!(!log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
+    tracker.set_track_league_mechanics(true);
+    for speaker in [
+        "Fixture Hunter Extra",
+        "fixture hunter",
+        "Fixture Unknown",
+        "",
+        "견본 사냥",
+    ] {
+        assert!(!log(&mut tracker, &names, now, dialogue(speaker)));
+    }
+    for speaker in ["견본 사냥꾼", "Fixture Agent", "The Raven"] {
+        assert!(log(&mut tracker, &names, now, dialogue(speaker)));
+    }
+    for speaker in ["Fixture Hunter", "Strange Voice"] {
+        assert!(!log(&mut tracker, &names, now, dialogue(speaker)));
+    }
+    log(&mut tracker, &names, now, area(SIDE, None));
+    assert!(!log(&mut tracker, &names, now, dialogue("Fixture Witness")));
+    assert_eq!(
+        tracker.snapshot().current.unwrap().mechanics,
+        vec![Bestiary, Betrayal, Delirium]
+    );
+}
+
+#[test]
+fn portal_reminder_filters_mechanics_and_fires_once_per_run() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let hideout = "HideoutSynthetic";
+    let mut tracker = MapTracker::for_game(exile_core::game::Game::Poe2);
+    let now = Instant::now();
+    log(&mut tracker, &names, now, area(MAP, Some(1)));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    log(&mut tracker, &names, now, area(hideout, None));
+    assert_eq!(tracker.take_portal_reminder(), None);
+    tracker.set_portal_reminder(true);
+    log(&mut tracker, &names, now, area(MAP, Some(1)));
+    log(&mut tracker, &names, now, area("G_SyntheticOther", None));
+    assert_eq!(tracker.take_portal_reminder(), None);
+
+    log(&mut tracker, &names, now, area(MAP, Some(2)));
+    for speaker in ["Fixture Witness", "Fixture Gardner", "Strange Voice"] {
+        log(&mut tracker, &names, now, dialogue(speaker));
+    }
+    log(&mut tracker, &names, now, area(TOWN, None));
+    assert_eq!(tracker.take_portal_reminder(), None);
+    log(&mut tracker, &names, now, area(MAP, Some(2)));
+    for speaker in ["Fixture Agent", "Fixture Hunter"] {
+        log(&mut tracker, &names, now, dialogue(speaker));
+    }
+    tracker.set_track_side_areas(false);
+    log(&mut tracker, &names, now, area(SIDE, None));
+    log(&mut tracker, &names, now, area(hideout, None));
+    assert_eq!(
+        tracker.take_portal_reminder(),
+        Some(vec![Betrayal, Bestiary])
+    );
+    log(&mut tracker, &names, now, area(MAP, Some(2)));
+    log(&mut tracker, &names, now, area(TOWN, None));
+    assert_eq!(tracker.take_portal_reminder(), None);
+    for (seed, reset) in [(3, false), (4, true)] {
+        log(&mut tracker, &names, now, area(MAP, Some(seed)));
+        log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+        log(&mut tracker, &names, now, area(hideout, None));
+        if reset {
+            tracker.reset_session(now, true, INPUT);
+        } else {
+            assert!(tracker.finish_active(now, true, INPUT));
+        }
+        assert_eq!(tracker.take_portal_reminder(), None);
+    }
+}
+
+#[test]
+fn map_notes_are_single_line_generation_checked_and_round_trip_mixed_csv() {
+    assert_eq!(sanitize_map_note(" \r\n  견본\t메모  \r\n건너뜀"), None);
+    assert_eq!(
+        sanitize_map_note("  견본\t메모  \r\n건너뜀").as_deref(),
+        Some("견본메모")
+    );
+    assert_eq!(sanitize_map_note(&"한".repeat(121)), Some("한".repeat(120)));
+    assert_eq!(sanitize_map_note(" \r\n\t"), None);
+    assert_eq!(sanitize_map_note("\0"), None);
+
+    let names = league_names();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    log(&mut tracker, &names, now, area(MAP, Some(1)));
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    let generation = tracker.snapshot().current.unwrap().generation;
+    assert!(!tracker.set_active_note(generation + 1, "무시"));
+    assert!(tracker.set_active_note(generation, "견본"));
+    assert!(!tracker.set_active_note(generation, " \r\n둘째 줄 무시"));
+    assert_eq!(tracker.snapshot().current.unwrap().note, "견본");
+    assert!(!tracker.clear_active_note(generation + 1));
+    assert!(tracker.clear_active_note(generation));
+    assert!(!tracker.clear_active_note(generation));
+    let note = "=견본, \"메모\"";
+    assert!(tracker.set_active_note(generation, &format!("{note}\n무시")));
+    assert!(tracker.finish_active(now, true, INPUT));
+    let mut csv = tracker.take_finished_csv().pop().unwrap();
+    assert!(
+        csv.row
+            .ends_with("\"배신, 야수\",\"'=견본, \"\"메모\"\"\"\n")
+    );
+    csv.header
+        .push_str("stamp,MapLegacy,Name,80,10,0,1\nstamp,MapEight,Name,80,10,0,1,extra\n");
+    csv.row
+        .push_str("stamp,MapTen,Name,80,10,0,1,extra,note,extra\n");
+    let rows = parse_map_runs_csv(&(csv.header + &csv.row));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], tracker.snapshot().recent_runs[0]);
+    assert!(rows[1].mechanics.is_empty() && rows[1].note.is_empty());
+
+    for (idx, quoted_note) in ["=1+1", "'=1+1", "''=1+1", "'일반 메모"].into_iter().enumerate() {
+        log(&mut tracker, &names, now, area(MAP, Some(10 + idx as u64)));
+        let generation = tracker.snapshot().current.unwrap().generation;
+        assert!(tracker.set_active_note(generation, quoted_note));
+        assert!(tracker.finish_active(now, true, INPUT));
+        let csv = tracker.take_finished_csv().pop().unwrap();
+        let parsed = parse_map_runs_csv(&(csv.header + &csv.row));
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].note, quoted_note, "note={quoted_note:?}");
+    }
 }

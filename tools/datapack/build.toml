@@ -6,6 +6,9 @@ tree_leagues = 2
 tree_legacy_leagues = 3
 exile_leveling_commit = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba"
 client_strings = [
+    "ItemPopupRequirements",
+    "Level",
+    "ItemRequirementsLabel",
     "ItemDisplayStringClass",
     "ItemDisplayStringRarity",
     "ItemDisplayStringNormal",
@@ -15,6 +18,8 @@ client_strings = [
     "ItemDisplayStringCurrency",
     "ItemDisplayStringGem",
     "ItemDisplayStringItemLevel",
+    "ItemDisplayStackSize",
+    "ItemDisplayStackSizeValue",
     "ItemPopupUnidentified",
     "QualityItem",
     "SynthesisedItem",

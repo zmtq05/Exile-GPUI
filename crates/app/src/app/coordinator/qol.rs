@@ -1,0 +1,152 @@
+use std::time::Instant;
+
+use exile_core::notepad::ExpiredAlarm;
+use gpui::AsyncApp;
+
+use super::Coordinator;
+use crate::{
+    session::{NoticeLevel, UiNotice},
+    ui::notepad::AlarmWindow,
+};
+
+fn deliver_alarm_notices(
+    pending: &mut Vec<UiNotice>,
+    expired: Vec<ExpiredAlarm>,
+    foreground: bool,
+) -> Vec<UiNotice> {
+    pending.extend(expired.into_iter().map(|alarm| {
+        UiNotice::new(
+            format!("alarm-{}", alarm.id),
+            format!("{} 완료", alarm.label),
+            NoticeLevel::Info,
+        )
+    }));
+    if foreground {
+        std::mem::take(pending)
+    } else {
+        Vec::new()
+    }
+}
+
+impl Coordinator {
+    pub(super) fn sync_qol_tray(&mut self, has_pinned_tab: bool) {
+        let attached = self.attached.is_some();
+        let notepad_enabled = attached && self.settings.qol.notepad_enabled && has_pinned_tab;
+        self.tray.sync_qol(
+            notepad_enabled,
+            notepad_enabled && self.notepad_visible,
+            attached && self.settings.qol.alarm_enabled,
+            crate::tray::OverlayMenuState::from_overlay(
+                self.overlays.alarm.is_some(),
+                self.pending_alarm_open,
+                attached,
+            ),
+        );
+    }
+
+    pub(super) fn toggle_notepad(&mut self, cx: &mut AsyncApp) {
+        if self.settings.qol.notepad_enabled
+            && self
+                .settings_wiring
+                .qol
+                .read_with(cx, |model, _| model.notes.has_pinned_tab())
+        {
+            self.notepad_visible = !self.notepad_visible;
+        }
+    }
+
+    fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
+        self.attached
+            .as_ref()
+            .is_some_and(|current| current.in_foreground())
+            && self
+                .model
+                .read_with(cx, |model, _| model.debug.game_foreground)
+    }
+
+    pub(super) fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
+        if let Some(alarm) = self.overlays.alarm.take() {
+            alarm.close(cx);
+        } else if self.settings.qol.alarm_enabled && self.attached.is_some() {
+            self.pending_alarm_open = !self.pending_alarm_open;
+            self.sync_alarm_foreground(cx);
+        }
+    }
+
+    pub(super) fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
+        let foreground = self.alarm_foreground(cx);
+        for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, Vec::new(), foreground)
+        {
+            self.windows.notices.push(notice);
+        }
+        if !foreground {
+            if let Some(alarm) = self.overlays.alarm.take() {
+                alarm.close(cx);
+            }
+            return;
+        }
+        if std::mem::take(&mut self.pending_alarm_open)
+            && self.settings.qol.alarm_enabled
+            && let Some(current) = &self.attached
+        {
+            match AlarmWindow::open(
+                cx,
+                self.settings_wiring.qol.clone(),
+                current.rect,
+                current.scale,
+            ) {
+                Ok(popup) => self.overlays.alarm = Some(popup),
+                Err(error) => self.windows.notices.push(UiNotice::new(
+                    "alarm-window",
+                    format!("알람 창을 열지 못했습니다: {error}"),
+                    NoticeLevel::Error,
+                )),
+            }
+        }
+    }
+
+    pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
+        let expired = self
+            .settings_wiring
+            .qol
+            .update(cx, |model, _| model.clock.expired(now));
+        let foreground = self.alarm_foreground(cx);
+        for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, expired, foreground) {
+            self.windows.notices.push(notice);
+        }
+        if let Some(alarm) = &self.overlays.alarm {
+            alarm.refresh(cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exile_core::notepad::AlarmClock;
+    use std::time::Duration;
+
+    #[test]
+    fn background_expiration_is_delivered_once_on_foreground_return() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        let first = clock.start(now, 1, None).unwrap();
+        let second = clock.start(now, 1, None).unwrap();
+        let mut pending = Vec::new();
+        let deadline = now + Duration::from_secs(60);
+        for tick in [deadline, deadline + Duration::from_secs(1)] {
+            assert!(deliver_alarm_notices(&mut pending, clock.expired(tick), false).is_empty());
+        }
+        assert_eq!(pending.len(), 2);
+        let notices = deliver_alarm_notices(&mut pending, clock.expired(deadline), true);
+        assert_eq!(
+            notices
+                .iter()
+                .map(|notice| notice.key.clone())
+                .collect::<Vec<_>>(),
+            [format!("alarm-{first}"), format!("alarm-{second}"),]
+        );
+        assert!(pending.is_empty());
+        assert!(deliver_alarm_notices(&mut pending, clock.expired(deadline), true).is_empty());
+    }
+}

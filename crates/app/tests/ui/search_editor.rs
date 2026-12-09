@@ -77,6 +77,7 @@ impl Editor {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             });
         });
         let settings = app
@@ -417,12 +418,52 @@ fn reloading_requires_confirmation_when_only_the_add_list_form_has_text() {
 }
 
 #[test]
+fn advanced_calibration_summary_distinguishes_pending_and_empty_status() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-고급");
+    assert!(editor.shows("settings-calibration-summary:검색 목록에서 확인"));
+
+    let view = editor.view.clone();
+    view.update(editor.cx, |view, cx| {
+        view.update_search_calibration(
+            &SearchStrings::parse(&editor.path, "").unwrap(),
+            &Default::default(),
+            false,
+            false,
+            None,
+            cx,
+        );
+    });
+    editor.cx.run_until_parked();
+    assert!(editor.shows("settings-calibration-summary:보정 대상 없음"));
+
+    let saved = editor.parsed_disk();
+    view.update(editor.cx, |view, cx| {
+        view.update_search_calibration(&saved, &Default::default(), true, true, None, cx);
+    });
+    editor.cx.run_until_parked();
+    assert!(editor.shows("settings-calibration-summary:보정 완료 0/2"));
+}
+
+#[test]
 fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-게임 연결");
+    editor.cx.simulate_resize(gpui::size(px(780.), px(620.)));
+    editor.cx.run_until_parked();
+    editor.click("settings-section-고급");
     editor.replace("settings-log_file", "test-client.log");
     assert!(editor.shows("settings-apply"));
-    editor.click("settings-section-검색 목록");
+    editor.click("settings-open-search-calibration");
+
+    let shortcut = editor.bounds("settings-open-poe-re");
+    let editor_bounds = editor.bounds("search-editor");
+    let search_save = editor.bounds("search-save");
+    let apply = editor.bounds("settings-apply");
+    assert!(shortcut.right() <= px(780.));
+    assert!(shortcut.bottom() <= editor_bounds.top());
+    assert!(editor_bounds.bottom() <= search_save.top());
+    assert!(search_save.bottom() <= apply.top());
+    assert!(apply.bottom() <= px(620.));
 
     for (value, action) in [("discard", "search-revert"), ("saved", "search-save")] {
         editor.replace("search-value", value);

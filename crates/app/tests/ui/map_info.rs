@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
-    map_info::{MapInfoEvent, MapInfoView, map_summary},
+    map_info::{MapInfoEvent, MapInfoView, MapRollThresholds, map_summary},
     theme::{self, Theme},
 };
 use exile_core::map_info::{MapReport, MatchedMod, ModCategory, ModDanger};
@@ -29,13 +29,21 @@ fn open(
     report: MapReport,
     has_item_links: bool,
 ) -> (Entity<MapInfoView>, &mut VisualTestContext) {
+    open_view(app, MapInfoView::new(report, has_item_links))
+}
+
+fn open_view(
+    app: &mut TestAppContext,
+    view: MapInfoView,
+) -> (Entity<MapInfoView>, &mut VisualTestContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
-    let (view, cx) = app.add_window_view(|_, _| MapInfoView::new(report, has_item_links));
+    let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(480.)));
     cx.run_until_parked();
     (view, cx)
@@ -60,6 +68,54 @@ fn modifiers() -> [MatchedMod; 4] {
         danger,
         raw_line: format!("Test map modifier {id}"),
     })
+}
+
+#[test]
+fn map_roll_thresholds_cover_equal_negative_and_missing_values() {
+    let report = MapReport {
+        pack_size: None,
+        ..report()
+    };
+    for enabled in [false, true] {
+        let mut app = TestAppContext::single();
+        let thresholds = if enabled {
+            MapRollThresholds {
+                min_quantity: 72,
+                min_rarity: 1,
+                min_pack_size: 25,
+            }
+        } else {
+            MapRollThresholds::default()
+        };
+        let (_, cx) = open_view(
+            &mut app,
+            MapInfoView::new(report.clone(), false).with_thresholds(thresholds),
+        );
+        for selector in [
+            "수량 +72%",
+            "희귀도 -5%",
+            "무리 규모 —",
+            "아틀라스 획득물 +15%",
+        ] {
+            assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        }
+        for (selector, expected) in [
+            ("map-info-threshold-수량-met", true),
+            ("map-info-threshold-수량-below", false),
+            ("map-info-threshold-희귀도-met", false),
+            ("map-info-threshold-희귀도-below", true),
+            ("map-info-threshold-무리 규모-met", false),
+            ("map-info-threshold-무리 규모-below", true),
+            ("map-info-threshold-아틀라스 획득물-met", false),
+            ("map-info-threshold-아틀라스 획득물-below", false),
+        ] {
+            assert_eq!(
+                cx.debug_bounds(selector).is_some(),
+                enabled && expected,
+                "{selector}"
+            );
+        }
+    }
 }
 
 #[test]

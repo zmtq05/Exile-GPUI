@@ -82,6 +82,7 @@ pub(super) fn decide_by<'p, C>(
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     map_info_settings: &MapInfoSettings,
+    essence_tooltip: bool,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
 ) -> Decision<C> {
@@ -122,11 +123,11 @@ pub(super) fn decide_by<'p, C>(
                 {
                     return Decision::MapInfo {
                         report,
-                        links: item_menu::build(&item, clip, pack),
+                        links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
                     };
                 }
-                let menu = item_menu::build(&item, clip, pack);
-                return if menu.entries.is_empty() {
+                let menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
+                return if menu.entries.is_empty() && menu.notes.is_empty() {
                     Decision::None
                 } else {
                     Decision::ItemMenu(menu)
@@ -410,6 +411,7 @@ impl MenuState {
             &press.join,
             parse,
             &self.map_info_settings,
+            self.essence_tooltip,
             press.fallback,
             |_| (),
         );

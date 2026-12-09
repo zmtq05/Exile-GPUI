@@ -97,6 +97,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
@@ -226,6 +227,7 @@ fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
@@ -352,6 +354,7 @@ fn reset_controls_require_a_matched_left_click() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
@@ -449,6 +452,7 @@ fn poe2_hides_bandit_library_and_gem_plan_controls() {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
+                overlay_opacity: 100,
             });
             cx.set_global(IconSet::load(&root.join("datapack-mini")));
         });
@@ -521,6 +525,7 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
+            overlay_opacity: 100,
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
@@ -670,4 +675,131 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
             CharacterEvent::Tree(8, false)
         ]
     ));
+}
+
+#[test]
+fn gear_buttons_register_remove_and_prune_active_slot_items() {
+    exercise_gear_buttons(true);
+}
+
+#[test]
+fn disabled_guide_gear_buttons_ignore_clicks_on_a_writable_slot() {
+    exercise_gear_buttons(false);
+}
+
+fn exercise_gear_buttons(guide_enabled: bool) {
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        log::LogEvent,
+        settings::Settings,
+    };
+    use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+    use std::{cell::Cell, path::Path, rc::Rc, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack_dir = root.join("datapack-mini");
+    let pack = Arc::new(DataPack::load(&pack_dir, Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = guide_enabled;
+    let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level: 10,
+        },
+        0,
+    );
+    assert!(session.register_gear("invalid clipboard").is_err());
+    assert!(
+        session
+            .register_gear("아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지")
+            .is_err()
+    );
+
+    if !guide_enabled {
+        session.register_gear(
+            "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n요구사항:\n레벨: 10",
+        ).unwrap();
+    }
+    let before = session.active_state().gear_tracker.clone();
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&pack_dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    let level = Rc::new(Cell::new(10));
+    let next = level.clone();
+    let _sub = cx.update(|_, app| {
+        let model = model.clone();
+        app.subscribe(&view, move |_, event, cx| {
+            model.update(cx, |model, cx| {
+                assert!(guide_enabled, "disabled button emitted {event:?}");
+                match event {
+                    CharacterEvent::RegisterGear => {
+                        let level = next.get();
+                        model.session.register_gear(&format!(
+                            "아이템 종류: 반지\n아이템 희귀도: 일반\n견본 반지\n--------\n요구사항:\n레벨: {level}"
+                        )).unwrap();
+                    }
+                    CharacterEvent::RemoveGear(_, gear) => model.session.remove_gear(gear).unwrap(),
+                    CharacterEvent::PruneReadyGear => model.session.prune_ready_gear().unwrap(),
+                    event => panic!("unexpected character event {event:?}"),
+                }
+                cx.notify();
+            });
+        })
+    });
+    cx.simulate_resize(size(px(1060.), px(1250.)));
+    cx.run_until_parked();
+    if !guide_enabled {
+        assert!(cx.debug_bounds("character-gear-0-ready-true").is_some());
+        for selector in ["character-register-gear", "character-remove-gear-0", "character-prune-gear"] {
+            let point = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(point, Modifiers::default());
+            cx.run_until_parked();
+        }
+        cx.update(|_, app| assert_eq!(model.read(app).session.active_state().gear_tracker, before));
+        return;
+    }
+    for selector in ["character-register-gear", "character-register-gear"] {
+        let point = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(point, Modifiers::default());
+        cx.run_until_parked();
+        level.set(20);
+    }
+    assert!(cx.debug_bounds("character-gear-0-ready-true").is_some());
+    assert!(cx.debug_bounds("character-gear-1-ready-false").is_some());
+    let prune = cx.debug_bounds("character-prune-gear").unwrap().center();
+    cx.simulate_click(prune, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("character-gear-0-ready-false").is_some());
+    let remove = cx.debug_bounds("character-remove-gear-0").unwrap().center();
+    cx.simulate_click(remove, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("character-gear-0-ready-false").is_none());
 }

@@ -26,7 +26,9 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     lists_scroll: ScrollHandle,
     editor_scroll: ScrollHandle,
     string_inputs: Vec<SearchInput>,
-    calibration: HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
+    pub(in crate::ui::settings_window) calibration_loaded: bool,
+    pub(in crate::ui::settings_window) calibration:
+        HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
     game_connected: bool,
     calibration_hook_ready: bool,
     issues_scroll: ScrollHandle,
@@ -489,6 +491,7 @@ impl SearchEdits {
             lists_scroll: ScrollHandle::new(),
             editor_scroll: ScrollHandle::new(),
             string_inputs: Vec::new(),
+            calibration_loaded: false,
             calibration: HashMap::new(),
             game_connected: false,
             calibration_hook_ready: false,
@@ -716,10 +719,12 @@ impl SettingsWindow {
                 (list.id.clone(), (status, size))
             })
             .collect();
-        if self.search.game_connected != connected
+        if !self.search.calibration_loaded
+            || self.search.game_connected != connected
             || self.search.calibration_hook_ready != keyboard_ready
             || self.search.calibration != statuses
         {
+            self.search.calibration_loaded = true;
             self.search.calibration_hook_ready = keyboard_ready;
             self.search.game_connected = connected;
             self.search.calibration = statuses;

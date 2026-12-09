@@ -21,6 +21,7 @@ use exile_core::{
     map_tracker::{AreaKind, classify_area},
     patch::{PatchMatch, PatchVersion, compare},
     progress::{Progress, ProgressChange, ProgressNotice, StepPos},
+    xp::{XpStatus, calculate_xp},
 };
 use exile_platform::log_reader::LogStatus;
 
@@ -150,6 +151,9 @@ impl Session {
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
+        if !self.guide_enabled {
+            return;
+        }
         match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => {
                 self.navigate(|progress, view, _| progress.next(view, now));
@@ -187,6 +191,9 @@ impl Session {
     }
 
     pub(crate) fn vendor_badge(&self, now: u32) -> Option<(u32, f32, VendorBadgeUpdate)> {
+        if !self.guide_enabled {
+            return None;
+        }
         let level = self.vendor_level?;
         let shown = self.vendor_visible_at?;
         if self.vendor_alert == exile_core::settings::VendorAlert::LevelUp {
@@ -209,17 +216,54 @@ impl Session {
         }
     }
 
+    pub(crate) fn set_guide_gear_tracker_enabled(&mut self, enabled: bool) -> bool {
+        let changed = self.guide_gear_tracker_enabled != enabled;
+        self.guide_gear_tracker_enabled = enabled;
+        changed
+    }
+
+    pub(crate) fn guide_ready_gear_count(&self) -> usize {
+        if self.guide_gear_tracker_enabled {
+            self.active_state().ready_gear_count()
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn set_guide_xp_penalty_enabled(&mut self, enabled: bool) -> bool {
+        let changed = self.guide_xp_penalty_enabled != enabled;
+        self.guide_xp_penalty_enabled = enabled;
+        changed
+    }
+
+    pub fn xp_status(&self) -> Option<XpStatus> {
+        if !self.guide_xp_penalty_enabled {
+            return None;
+        }
+        calculate_xp(
+            self.game(),
+            self.active_state().last_level?,
+            self.current_area_level?,
+            self.current_area_safe,
+        )
+    }
+
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
-            LogEvent::AreaGenerated { area, .. } => {
-                self.campaign_enter_area(area);
+            LogEvent::AreaGenerated { area, level, .. } => {
                 self.area_generation += 1;
+                let kind = classify_area(self.game(), area, &self.pack.names, false);
+                self.current_area_level = Some(*level);
+                self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
                     None => self.last_observed_area = Some(area.clone()),
                 }
-                let kind = classify_area(self.game(), area, &self.pack.names, false);
+                if !self.guide_enabled {
+                    return;
+                }
+                self.campaign_enter_area(area);
                 if self.vendor_pending && kind == AreaKind::Town {
                     self.vendor_pending = false;
                     self.vendor_visible_at = Some(now);
@@ -241,7 +285,7 @@ impl Session {
                 }
                 runtime.dirty = true;
             }
-            LogEvent::AreaEntered { .. } => {}
+            LogEvent::AreaEntered { .. } | LogEvent::NpcDialogue { .. } => {}
             LogEvent::PlayerDeath => {}
             LogEvent::PermanentReward {
                 character,
@@ -264,16 +308,21 @@ impl Session {
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() {
                     runtime.state.character_name.clone_from(character);
-                    runtime.dirty = true;
                 } else if runtime.state.character_name != *character {
                     self.notices.push(UiNotice::new(
                         "different-character",
                         "다른 캐릭터가 레벨업했습니다",
                         NoticeLevel::Info,
                     ));
+                    return;
                 }
-                if self.game() == Game::Poe2 && self.active_state().character_name == *character {
+                runtime.state.last_level = Some(*level);
+                runtime.dirty = true;
+                if self.game() == Game::Poe2 {
                     self.vendor_level = Some(*level);
+                    if !self.guide_enabled {
+                        return;
+                    }
                     self.clear_vendor_alert();
                     if *level <= self.vendor_alert_max_level {
                         match self.vendor_alert {
@@ -587,6 +636,8 @@ impl Session {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.vendor_level = None;
+        self.current_area_level = None;
+        self.current_area_safe = false;
         self.clear_vendor_alert();
     }
 

@@ -18,7 +18,7 @@ use super::{
 use crate::{
     overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
     ui::{
-        menu_widget::{MenuWidget, WidgetEvent},
+        menu_widget::{MenuWidget, WidgetEvent, WidgetModules},
         theme::Theme,
     },
 };
@@ -36,8 +36,7 @@ impl OpenMenuWidget {
         cx: &mut AsyncApp,
         current: &Attached,
         generation: u64,
-        campaign_timer: bool,
-        vendor_search: bool,
+        modules: WidgetModules,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
         let hook = current
@@ -66,7 +65,7 @@ impl OpenMenuWidget {
                         let _ = tx.try_send(MenuInput::MenuWidgetPicked { window, command });
                     },
                 ));
-                MenuWidget::new(campaign_timer, vendor_search)
+                MenuWidget::new(modules)
             })?;
             Ok::<_, anyhow::Error>((window, rect))
         })?;

@@ -20,11 +20,67 @@ use crate::{
 };
 
 pub const SLOT_FORMAT: u32 = 2;
+pub const MAX_TRACKED_GEAR: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackedGear {
+    pub name: String,
+    pub required_level: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddTrackedGearError {
+    Duplicate,
+    Full,
+}
+
+fn compare_gear(a: &TrackedGear, b: &TrackedGear) -> std::cmp::Ordering {
+    (a.required_level, &a.name).cmp(&(b.required_level, &b.name))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TreeSelectionOrigin(bool);
 
 impl SlotState {
+    pub fn add_tracked_gear(&mut self, gear: TrackedGear) -> Result<(), AddTrackedGearError> {
+        let index = self
+            .gear_tracker
+            .binary_search_by(|item| compare_gear(item, &gear))
+            .err()
+            .ok_or(AddTrackedGearError::Duplicate)?;
+        if self.gear_tracker.len() >= MAX_TRACKED_GEAR {
+            return Err(AddTrackedGearError::Full);
+        }
+        self.gear_tracker.insert(index, gear);
+        Ok(())
+    }
+
+    pub fn remove_tracked_gear(&mut self, index: usize) -> bool {
+        if index >= self.gear_tracker.len() {
+            return false;
+        }
+        self.gear_tracker.remove(index);
+        true
+    }
+
+    pub fn ready_gear_count(&self) -> usize {
+        self.last_level.map_or(0, |level| {
+            self.gear_tracker
+                .iter()
+                .filter(|gear| gear.required_level <= level)
+                .count()
+        })
+    }
+
+    pub fn prune_ready_gear(&mut self) -> usize {
+        let Some(level) = self.last_level else {
+            return 0;
+        };
+        let before = self.gear_tracker.len();
+        self.gear_tracker.retain(|gear| gear.required_level > level);
+        before - self.gear_tracker.len()
+    }
+
     /// True while the file had no `tree_selection` and its PoB is still unparsed.
     pub fn tree_selection_missing(&self) -> bool {
         self.tree_selection_origin.0
@@ -44,6 +100,8 @@ impl SlotState {
 pub struct SlotState {
     pub format_version: u32,
     pub character_name: String,
+    pub last_level: Option<u32>,
+    pub gear_tracker: Vec<TrackedGear>,
     pub conditions: Conditions,
     pub pob: Option<PobRaw>,
     pub skill_set_selection: Vec<bool>,
@@ -64,6 +122,8 @@ impl Default for SlotState {
         Self {
             format_version: SLOT_FORMAT,
             character_name: String::new(),
+            last_level: None,
+            gear_tracker: Vec::new(),
             conditions: Conditions::default(),
             pob: None,
             skill_set_selection: Vec::new(),
@@ -84,6 +144,10 @@ struct StoredSlot {
     #[serde(deserialize_with = "deserialize_slot_format")]
     format_version: u32,
     character_name: String,
+    #[serde(default)]
+    last_level: Option<u32>,
+    #[serde(default)]
+    gear_tracker: Vec<TrackedGear>,
     conditions: Conditions,
     pob: Option<PobRaw>,
     skill_set_selection: Vec<bool>,
@@ -105,10 +169,15 @@ fn read_tree_selection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<boo
 
 impl<'de> Deserialize<'de> for SlotState {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = StoredSlot::deserialize(d)?;
+        let mut s = StoredSlot::deserialize(d)?;
+        s.gear_tracker.sort_by(compare_gear);
+        s.gear_tracker.dedup();
+        s.gear_tracker.truncate(MAX_TRACKED_GEAR);
         Ok(Self {
             format_version: s.format_version,
             character_name: s.character_name,
+            last_level: s.last_level,
+            gear_tracker: s.gear_tracker,
             conditions: s.conditions,
             pob: s.pob,
             skill_set_selection: s.skill_set_selection,
@@ -129,10 +198,18 @@ impl Serialize for SlotState {
         let mut slot = serializer.serialize_struct(
             "SlotState",
             10 + usize::from(!self.tree_selection_origin.0)
+                + usize::from(self.last_level.is_some())
+                + usize::from(!self.gear_tracker.is_empty())
                 + usize::from(!self.permanent_bonuses.is_empty()),
         )?;
         slot.serialize_field("format_version", &self.format_version)?;
         slot.serialize_field("character_name", &self.character_name)?;
+        if let Some(level) = self.last_level {
+            slot.serialize_field("last_level", &level)?;
+        }
+        if !self.gear_tracker.is_empty() {
+            slot.serialize_field("gear_tracker", &self.gear_tracker)?;
+        }
         slot.serialize_field("conditions", &self.conditions)?;
         slot.serialize_field("pob", &self.pob)?;
         slot.serialize_field("skill_set_selection", &self.skill_set_selection)?;

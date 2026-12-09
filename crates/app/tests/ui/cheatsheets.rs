@@ -1,7 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, fs, rc::Rc};
 
 use exile_app::ui::{
-    cheatsheets::{CheatSheetEvent, CheatSheetView},
+    cheatsheets::{CheatSheetEvent, CheatSheetView, UserSheetEntry, scan_user_sheets},
     theme::{self, Theme},
 };
 use exile_core::{cheatsheets::SheetTab, game::Game};
@@ -12,16 +12,208 @@ fn open(
     game: Game,
     initial_tab: SheetTab,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+    open_with_user_sheets(app, game, initial_tab, Vec::new())
+}
+
+fn open_with_user_sheets(
+    app: &mut TestAppContext,
+    game: Game,
+    initial_tab: SheetTab,
+    sheets: Vec<UserSheetEntry>,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
+            overlay_opacity: 100,
         })
     });
-    let (view, cx) = app.add_window_view(|_, _| CheatSheetView::new(game, initial_tab));
+    let (view, cx) =
+        app.add_window_view(|_, _| CheatSheetView::new(game, initial_tab).with_user_sheets(sheets));
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked();
     (view, cx)
+}
+
+#[test]
+fn user_sheet_scan_filters_entries_and_sorts_before_truncating() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    assert!(scan_user_sheets(&dir.join("missing")).is_empty());
+    for name in [
+        "Alpha.PNG",
+        "Alpha.jpg",
+        "Beta.JpEg",
+        "ignored.webp",
+        "ignored.txt",
+    ] {
+        fs::write(dir.join(name), []).unwrap();
+    }
+    fs::create_dir(dir.join("folder.png")).unwrap();
+    fs::write(dir.join("folder.png/nested.jpg"), []).unwrap();
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    for (name, size) in [
+        ("00-too-large.png", MAX_BYTES + 1),
+        ("Gamma.png", MAX_BYTES),
+    ] {
+        fs::File::create(dir.join(name))
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+    let names = || {
+        scan_user_sheets(dir)
+            .into_iter()
+            .map(|sheet| sheet.path.file_name().unwrap().to_os_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(),
+        ["Alpha.PNG", "Alpha.jpg", "Beta.JpEg", "Gamma.png"]
+    );
+    for index in (0..20).rev() {
+        fs::write(dir.join(format!("sheet-{index:02}.jpeg")), []).unwrap();
+    }
+    let files = names();
+    assert_eq!(files.len(), 16);
+    for (index, file) in files[4..].iter().enumerate() {
+        assert_eq!(file, format!("sheet-{index:02}.jpeg").as_str());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn user_sheet_scan_rejects_windows_file_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("target.png");
+    fs::write(&target, []).unwrap();
+    let link = temp.path().join("link.png");
+    if let Err(error) = std::os::windows::fs::symlink_file(&target, &link) {
+        if error.raw_os_error() == Some(1314)
+            || error.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            eprintln!("Windows 심볼릭 링크 생성 권한 부족으로 검사 건너뜀");
+            return;
+        }
+        panic!("심볼릭 링크 생성 실패: {error}");
+    }
+    let sheets = scan_user_sheets(temp.path());
+    assert_eq!(sheets.len(), 1);
+    assert_eq!(sheets[0].path, target);
+}
+
+#[test]
+fn user_tabs_decode_images_and_keep_the_last_builtin_tab() {
+    let temp = tempfile::Builder::new()
+        .prefix("private-sheet-path-")
+        .tempdir()
+        .unwrap();
+    for (filename, width, height) in [
+        ("a.png", 2000, 500),
+        ("b.jpg", 80, 40),
+        ("wide.png", 4097, 1),
+    ] {
+        image::RgbImage::from_pixel(width, height, image::Rgb([18, 36, 72]))
+            .save(temp.path().join(filename))
+            .unwrap();
+    }
+    fs::write(temp.path().join("broken.png"), b"corrupt").unwrap();
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_with_user_sheets(
+        &mut app,
+        Game::Poe1,
+        SheetTab::VendorRecipes,
+        scan_user_sheets(temp.path()),
+    );
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    click(cx, "cheat-sheet-tab-배신");
+    click(cx, "cheat-sheet-user-tab-0");
+    let png = cx.debug_bounds("cheatsheet-user-image").unwrap().size;
+    assert!(png.width > px(600.) && png.width < px(760.));
+    assert!(
+        (f32::from(png.height - png.width / 4.)).abs() <= 1.,
+        "{png:?}"
+    );
+    assert!(cx.debug_bounds("cheatsheet-legend").is_none());
+    assert!(cx.debug_bounds("cheatsheet-filter-high").is_none());
+    click(cx, "cheat-sheet-user-tab-1");
+    let jpeg = cx.debug_bounds("cheatsheet-user-image").unwrap().size;
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert_eq!(jpeg, size(px(80. / scale), px(40. / scale)));
+    for selector in ["cheat-sheet-user-tab-2", "cheat-sheet-user-tab-3"] {
+        click(cx, selector);
+        assert!(cx.debug_bounds("cheatsheet-user-error").is_some());
+        // The rendered message itself is the selector, so a path suffix fails the lookup.
+        assert!(cx.debug_bounds("사용자 시트 이미지 해석 실패").is_some());
+        assert!(cx.debug_bounds("cheatsheet-user-image").is_none());
+    }
+    assert_eq!(cx.read(|cx| view.read(cx).active_tab()), SheetTab::Betrayal);
+    click(cx, "cheat-sheet-tab-배신");
+    assert!(cx.debug_bounds("cheatsheet-legend").is_some());
+}
+
+#[test]
+fn rapid_user_tab_switch_keeps_the_last_image_and_reselection_refreshes_changed_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let a_path = temp.path().join("a.png");
+    let b_path = temp.path().join("b.png");
+    image::RgbImage::from_pixel(24, 16, image::Rgb([18, 36, 72]))
+        .save(&a_path)
+        .unwrap();
+    image::RgbImage::from_pixel(80, 40, image::Rgb([18, 36, 72]))
+        .save(&b_path)
+        .unwrap();
+    let mut app = TestAppContext::single();
+    let (_, cx) = open_with_user_sheets(
+        &mut app,
+        Game::Poe1,
+        SheetTab::VendorRecipes,
+        scan_user_sheets(temp.path()),
+    );
+    let a = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap().center();
+    let b = cx.debug_bounds("cheat-sheet-user-tab-1").unwrap().center();
+    let modifiers = Modifiers::default();
+    let scale = cx.update(|window, _| window.scale_factor());
+    let image_size =
+        |cx: &mut VisualTestContext| cx.debug_bounds("cheatsheet-user-image").unwrap().size;
+
+    cx.simulate_click(a, modifiers);
+    cx.simulate_click(b, modifiers);
+    cx.run_until_parked();
+    let original = size(px(80. / scale), px(40. / scale));
+    assert_eq!(image_size(cx), original);
+
+    cx.simulate_click(a, modifiers);
+    cx.run_until_parked();
+    assert_eq!(image_size(cx), size(px(24. / scale), px(16. / scale)));
+
+    // Keep the file stamp unchanged so a fresh decode would fail but a cache hit succeeds.
+    let metadata = fs::metadata(&b_path).unwrap();
+    let original_len = metadata.len();
+    fs::write(&b_path, vec![0; original_len as usize]).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&b_path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(metadata.modified().unwrap()))
+        .unwrap();
+    cx.simulate_click(b, modifiers);
+    cx.run_until_parked();
+    assert_eq!(image_size(cx), original);
+
+    image::RgbImage::from_pixel(160, 96, image::Rgb([72, 36, 18]))
+        .save(&b_path)
+        .unwrap();
+    assert_ne!(fs::metadata(&b_path).unwrap().len(), original_len);
+    cx.simulate_click(a, modifiers);
+    cx.run_until_parked();
+    cx.simulate_click(b, modifiers);
+    cx.run_until_parked();
+    assert_eq!(image_size(cx), size(px(160. / scale), px(96. / scale)));
 }
 
 #[test]

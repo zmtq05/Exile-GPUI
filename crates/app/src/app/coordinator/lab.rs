@@ -155,7 +155,8 @@ impl Drop for LabState {
 
 impl Coordinator {
     pub(super) fn sync_lab(&mut self, cx: &mut AsyncApp) {
-        let enabled = self.app_state.game == Game::Poe1
+        let enabled = self.settings.guide.enabled
+            && self.app_state.game == Game::Poe1
             && self
                 .settings_wiring
                 .settings

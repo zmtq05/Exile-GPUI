@@ -15,7 +15,7 @@ use exile_core::{
     game::Game,
     guide::{Bandit, Conditions, Icon, SpanKind},
     ids::GemId,
-    state::GemChoice,
+    state::{GemChoice, TrackedGear},
 };
 use exile_platform::hook::tick_ms;
 use gpui::{
@@ -39,6 +39,9 @@ pub enum CharacterEvent {
     TreesAll(bool),
     Choice(GemId, Option<GemChoice>),
     Acquired(GemId, bool),
+    RegisterGear,
+    RemoveGear(usize, TrackedGear),
+    PruneReadyGear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,13 +113,21 @@ pub struct CharacterSettings {
     draft: Option<Conditions>,
     error: Option<String>,
     mode: CharacterViewMode,
+    guide_enabled: bool,
     standalone_scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
+impl CharacterEvent {
+    pub(crate) fn edits_gear(&self) -> bool {
+        matches!(self, Self::RegisterGear | Self::RemoveGear(..) | Self::PruneReadyGear)
+    }
+}
+
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
 impl CharacterSettings {
     pub fn new(model: Entity<SessionModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut generation = model.read(cx).session.view_generation();
+        let guide_enabled = model.read(cx).session.guide_enabled();
         let subscriptions = [
             cx.observe(&model, move |this, model, cx| {
                 let current = model.read(cx).session.view_generation();
@@ -142,10 +153,18 @@ impl CharacterSettings {
             draft: None,
             error: None,
             mode: CharacterViewMode::default(),
+            guide_enabled,
             standalone_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
+    pub(crate) fn set_guide_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.guide_enabled != enabled {
+            self.guide_enabled = enabled;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_mode(&mut self, mode: CharacterViewMode, cx: &mut Context<Self>) {
         self.mode = mode;
         cx.notify();
@@ -192,6 +211,9 @@ impl CharacterSettings {
             CharacterEvent::SkillSet(i, _) => ("set", *i).into(),
             CharacterEvent::SkillSetsAll(selected) => ("sets-all", *selected as usize).into(),
             CharacterEvent::PermanentBonus(id, _) => (*id).into(),
+            CharacterEvent::RegisterGear => "register-gear".into(),
+            CharacterEvent::RemoveGear(index, _) => ("remove-gear", *index).into(),
+            CharacterEvent::PruneReadyGear => "prune-ready-gear".into(),
             CharacterEvent::Acquired(..) => "acquired".into(),
             CharacterEvent::Choice(_, choice) => match choice {
                 None => "auto".into(),
@@ -202,6 +224,7 @@ impl CharacterSettings {
         item.id(id).when(enabled, |item| {
             item.on_click(cx.listener(move |view, click, _, cx| {
                 if is_action_click(click)
+                    && (!event.edits_gear() || view.guide_enabled)
                     && view.model.read(cx).session.view_generation() == generation
                 {
                     cx.emit(event.clone());
@@ -382,6 +405,14 @@ fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: 
         .gap(theme.px(8., scale))
         .child(label)
 }
+fn button_kind(enabled: bool) -> ButtonKind {
+    if enabled {
+        ButtonKind::Normal
+    } else {
+        ButtonKind::Disabled
+    }
+}
+
 fn column() -> Div {
     div().flex().flex_col().min_w_0().flex_1()
 }
@@ -430,13 +461,6 @@ impl CharacterSettings {
                         }
                     }))
                 })
-        };
-        let button_kind = |enabled| {
-            if enabled {
-                ButtonKind::Normal
-            } else {
-                ButtonKind::Disabled
-            }
         };
         let import_button = |label, target, enabled| {
             Self::action(
@@ -802,7 +826,9 @@ impl Render for CharacterSettings {
         let content = column()
             .flex_shrink_0()
             .when(self.mode != CharacterViewMode::Gems, |content| {
-                content.child(self.character_section(session, writable, generation, scale, cx))
+                content
+                    .child(self.character_section(session, writable, generation, scale, cx))
+                    .child(self.gear_section(session, writable, generation, scale, cx))
             })
             .when(
                 poe1 && self.mode != CharacterViewMode::Character,
@@ -868,6 +894,72 @@ impl Render for CharacterSettings {
 }
 
 impl CharacterSettings {
+    fn gear_section(
+        &self,
+        session: &Session,
+        writable: bool,
+        generation: u64,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let state = session.active_state();
+        let writable = writable && self.guide_enabled && session.guide_enabled();
+        let action = |label, event, enabled| {
+            Self::action(
+                theme::settings_control(label, button_kind(enabled), theme, scale),
+                event,
+                generation,
+                enabled,
+                cx,
+            )
+        };
+        column()
+            .child(theme::section_rule("레벨링 장비", theme, scale))
+            .child(
+                row(theme, scale)
+                    .child(
+                        action("클립보드 장비 등록", CharacterEvent::RegisterGear, writable)
+                            .debug_selector(|| "character-register-gear".into()),
+                    )
+                    .child(
+                        action(
+                            "착용 완료 정리",
+                            CharacterEvent::PruneReadyGear,
+                            writable && state.ready_gear_count() > 0,
+                        )
+                        .debug_selector(|| "character-prune-gear".into()),
+                    ),
+            )
+            .children(state.gear_tracker.iter().enumerate().map(|(index, gear)| {
+                let ready = state
+                    .last_level
+                    .is_some_and(|level| level >= gear.required_level);
+                row(theme, scale)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if ready {
+                                theme::ACCENT_TEXT
+                            } else {
+                                theme::BONE
+                            })
+                            .debug_selector(move || format!("character-gear-{index}-ready-{ready}"))
+                            .child(format!("{} · Lv.{}", gear.name, gear.required_level)),
+                    )
+                    .child(
+                        action(
+                            "제거",
+                            CharacterEvent::RemoveGear(index, gear.clone()),
+                            writable,
+                        )
+                        .debug_selector(move || format!("character-remove-gear-{index}")),
+                    )
+            }))
+    }
+
     fn gem_section(
         &self,
         session: &Session,

@@ -13,6 +13,7 @@ fn map() -> ItemText {
         gem: None,
         base: None,
         unidentified: Some(false),
+        required_level: None,
         item_level: Some(83),
         sockets: 0,
         map_reward: None,

@@ -1,0 +1,522 @@
+use std::{path::PathBuf, sync::Arc};
+
+use exile_core::{
+    anoints::{self, AnointDatabase, AnointRecipe, KEYWORDS},
+    datapack::DataPack,
+    game::Game,
+    geometry::PhysicalRect,
+};
+use exile_platform::window::{self, WindowMode};
+use gpui::{
+    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
+    ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
+};
+
+use super::{
+    map_info::is_left_click,
+    theme::{self, ButtonKind, Theme},
+};
+use crate::overlay::{
+    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
+};
+
+#[derive(Clone, Copy)]
+pub(crate) struct AnointsClose;
+
+pub struct AnointsView {
+    game: Game,
+    db: Arc<AnointDatabase>,
+    stock: Vec<u32>,
+    inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
+    rings: bool,
+    upgrade: bool,
+    stock_only: bool,
+    descending: bool,
+    include: Vec<usize>,
+    exclude: Vec<usize>,
+    keywords: [Vec<usize>; 2],
+    status: Option<&'static str>,
+    results_scroll: ScrollHandle,
+}
+
+impl EventEmitter<AnointsClose> for AnointsView {}
+
+impl AnointsView {
+    pub fn new(game: Game, db: Arc<AnointDatabase>, mut stock: Vec<u32>) -> Self {
+        stock.resize(anoints::tiers(game).len(), 0);
+        let keywords = [
+            anoints::available_keywords(&db.amulets),
+            anoints::available_keywords(&db.rings),
+        ];
+        Self {
+            game,
+            db,
+            stock,
+            inventory: None,
+            rings: false,
+            upgrade: false,
+            stock_only: false,
+            descending: false,
+            include: Vec::new(),
+            exclude: Vec::new(),
+            keywords,
+            status: None,
+            results_scroll: ScrollHandle::new(),
+        }
+    }
+
+    pub(crate) fn with_inventory(mut self, pack: Arc<DataPack>, path: PathBuf, status: anoints::StockLoadStatus) -> Self {
+        self.inventory = Some((pack, path, status));
+        self
+    }
+
+    fn results(&self) -> Vec<&AnointRecipe> {
+        let recipes = if self.rings {
+            &self.db.rings
+        } else {
+            &self.db.amulets
+        };
+        let mut rows: Vec<_> = recipes
+            .iter()
+            .filter(|recipe| {
+                anoints::matches_keywords(recipe, &self.include, &self.exclude)
+                    && (!self.stock_only
+                        || anoints::can_craft(
+                            &recipe.oils,
+                            &self.stock,
+                            self.upgrade,
+                            anoints::max_craftable_tier(self.game),
+                        ))
+            })
+            .collect();
+        rows.sort_by_key(|recipe| {
+            let cost = anoints::recipe_cost(&recipe.oils);
+            if self.descending {
+                u64::MAX - cost
+            } else {
+                cost
+            }
+        });
+        rows
+    }
+
+    fn reset_scroll(&self) {
+        self.results_scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn toggle_keyword(&mut self, index: usize, exclude: bool) {
+        let (active, other) = if exclude {
+            (&mut self.exclude, &mut self.include)
+        } else {
+            (&mut self.include, &mut self.exclude)
+        };
+        other.retain(|&value| value != index);
+        if let Some(pos) = active.iter().position(|&value| value == index) {
+            active.remove(pos);
+        } else {
+            active.push(index);
+        }
+        self.reset_scroll();
+    }
+
+    fn reset_keywords(&mut self) {
+        self.include.clear();
+        self.exclude.clear();
+        self.reset_scroll();
+    }
+
+    fn change_stock(&mut self, tier: usize, count: u32, status: Option<&'static str>) {
+        let mut stock = self.stock.clone();
+        stock[tier] = count;
+        if let Some((_, path, load_status)) = &self.inventory
+            && let Err(error) = load_status.save(path, &stock)
+        {
+            log::warn!("성유 · 감정 재고 저장 실패: {error}");
+            self.status = Some("재고를 저장할 수 없습니다");
+            return;
+        }
+        self.stock = stock;
+        self.status = status;
+    }
+
+    fn stock_load_notice(&self) -> Option<&'static str> {
+        use anoints::StockLoadStatus;
+
+        match &self.inventory.as_ref()?.2 {
+            StockLoadStatus::ReadError(_) => Some("재고 파일을 읽지 못해 저장할 수 없습니다"),
+            StockLoadStatus::Corrupt { backup_saved: false, .. } => {
+                Some("손상된 재고 파일을 백업하지 못해 저장할 수 없습니다")
+            }
+            StockLoadStatus::Corrupt { backup_saved: true, .. } => {
+                Some("손상된 재고를 anoints_stock.json.corrupt에 백업했습니다")
+            }
+            StockLoadStatus::Loaded | StockLoadStatus::Missing => None,
+        }
+    }
+
+    fn clipboard(&mut self, cx: &mut Context<Self>) {
+        let parsed = self.inventory.as_ref().and_then(|(pack, _, _)| {
+            let text = cx.read_from_clipboard()?.text()?;
+            anoints::clipboard_stock(&text, pack)
+        });
+        if let Some((tier, amount)) = parsed {
+            self.change_stock(
+                tier,
+                self.stock[tier].saturating_add(amount),
+                Some("클립보드 재고를 더했습니다"),
+            );
+        } else {
+            self.status = Some("클립보드에 성유 · 감정 아이템이 없습니다");
+        }
+    }
+}
+
+fn wrap(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(theme.px(5., scale))
+}
+
+impl Render for AnointsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        let tiers = anoints::tiers(self.game);
+        let inventory =
+            wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, &name)| {
+                let step = |label, add| {
+                    theme::button(label, ButtonKind::Quiet, theme, scale)
+                        .id((label, index))
+                        .debug_selector(move || format!("anoints-{index}-{label}"))
+                        .on_click(cx.listener(move |view, click, _, cx| {
+                            if is_left_click(click) {
+                                let stock = view.stock[index];
+                                let count = if add {
+                                    stock.saturating_add(1)
+                                } else {
+                                    stock.saturating_sub(1)
+                                };
+                                if count != stock {
+                                    view.change_stock(index, count, None);
+                                    cx.notify();
+                                }
+                            }
+                        }))
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(3., scale))
+                    .rounded(theme.px(4., scale))
+                    .bg(theme::FILL)
+                    .px(theme.px(5., scale))
+                    .child(name)
+                    .child(step("-", false))
+                    .child(
+                        div()
+                            .min_w(theme.px(15., scale))
+                            .text_center()
+                            .child(self.stock[index].to_string())
+                            .debug_selector(move || format!("anoints-stock-{index}")),
+                    )
+                    .child(step("+", true))
+            }));
+        let control = |id: &'static str, label, active, action: fn(&mut Self)| {
+            theme::ledger_tab(label, active, theme, scale)
+                .id(id)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |view, click, _, cx| {
+                    if is_left_click(click) {
+                        action(view);
+                        view.reset_scroll();
+                        cx.notify();
+                    }
+                }))
+        };
+        let options = wrap(theme, scale)
+            .when(self.game == Game::Poe1, |bar| {
+                bar.child(control("anoints-amulets", "목걸이", !self.rings, |v| {
+                    if v.rings {
+                        v.rings = false;
+                        v.reset_keywords();
+                    }
+                }))
+                .child(control("anoints-rings", "반지", self.rings, |v| {
+                    if !v.rings {
+                        v.rings = true;
+                        v.reset_keywords();
+                    }
+                }))
+            })
+            .child(control(
+                "anoints-upgrade",
+                "3:1 업그레이드",
+                self.upgrade,
+                |v| v.upgrade = !v.upgrade,
+            ))
+            .child(control(
+                "anoints-stock-only",
+                "보유 재고만 보기",
+                self.stock_only,
+                |v| v.stock_only = !v.stock_only,
+            ))
+            .child(control(
+                "anoints-cost",
+                if self.descending {
+                    "비용 높은순"
+                } else {
+                    "비용 낮은순"
+                },
+                false,
+                |v| v.descending = !v.descending,
+            ));
+        let chips = wrap(theme, scale)
+            .children(self.keywords[usize::from(self.rings)].iter().map(|&index| {
+                let included = self.include.contains(&index);
+                let excluded = self.exclude.contains(&index);
+                let marker = if included {
+                    "include"
+                } else if excluded {
+                    "exclude"
+                } else {
+                    "off"
+                };
+                theme::ledger_tab(KEYWORDS[index].label, included, theme, scale)
+                    .id(("anoints-keyword", index))
+                    .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
+                    .when(excluded, |chip| {
+                        chip.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
+                    })
+                    .on_click(cx.listener(move |view, click, _, cx| {
+                        if is_left_click(click) {
+                            view.toggle_keyword(index, false);
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |view, _, _, cx| {
+                            view.toggle_keyword(index, true);
+                            cx.notify();
+                        }),
+                    )
+            }))
+            .when(!self.keywords[usize::from(self.rings)].is_empty(), |bar| {
+                bar.child(control(
+                    "anoints-reset",
+                    "초기화",
+                    false,
+                    Self::reset_keywords,
+                ))
+            });
+        let rows = self.results();
+        let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
+            "데이터 팩에 성유/감정 자료가 없습니다".to_owned()
+        } else if rows.is_empty() {
+            "조건에 맞는 조합이 없습니다".to_owned()
+        } else {
+            format!("조합 {}개", rows.len())
+        };
+        let results = div()
+            .id("anoints-results")
+            .flex()
+            .flex_col()
+            .gap(theme.px(5., scale))
+            .min_h(theme.px(100., scale))
+            .flex_1()
+            .overflow_y_scroll()
+            .track_scroll(&self.results_scroll)
+            .children(rows.into_iter().map(|recipe| {
+                let oils: Vec<_> = recipe
+                    .oils
+                    .iter()
+                    .filter_map(|&tier| tiers.get(usize::from(tier.saturating_sub(1))).copied())
+                    .collect();
+                let title = recipe.name.clone().unwrap_or_else(|| oils.join(" + "));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.px(4., scale))
+                    .bg(theme::FILL)
+                    .p(theme.px(7., scale))
+                    .rounded(theme.px(4., scale))
+                    .debug_selector({
+                        let title = title.clone();
+                        move || format!("anoints-recipe-{title}")
+                    })
+                    .child(div().font_weight(FontWeight::BOLD).child(title))
+                    .child(wrap(theme, scale).children(oils.into_iter().map(|oil| {
+                        div()
+                            .bg(theme::ACCENT_BG)
+                            .text_color(theme::ACCENT_TEXT)
+                            .px(theme.px(5., scale))
+                            .rounded(theme.px(3., scale))
+                            .child(oil)
+                    })))
+                    .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
+            }));
+        theme::panel_frame(theme, scale)
+            .gap_0()
+            .size_full()
+            .overflow_hidden()
+            .child(
+                theme::overlay_header("성유 · 감정", None, theme, scale)
+                    .child(div().flex_1())
+                    .child(
+                        theme::header_close(theme, scale)
+                            .id("anoints-close")
+                            .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                                if is_left_click(click) {
+                                    cx.emit(AnointsClose);
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("anoints-body")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(theme.px(12., scale))
+                    .gap(theme.px(7., scale))
+                    .text_size(theme.px(12., scale))
+                    .child(
+                        wrap(theme, scale)
+                            .child(
+                                theme::button("클립보드 반영", ButtonKind::Normal, theme, scale)
+                                    .id("anoints-clipboard")
+                                    .on_click(cx.listener(|view, click, _, cx| {
+                                        if is_left_click(click) {
+                                            view.clipboard(cx);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .children(
+                                self.stock_load_notice().into_iter().chain(self.status).map(|status| {
+                                    div().text_color(theme::MUTED_TEXT).child(status)
+                                }),
+                            ),
+                    )
+                    .child(inventory)
+                    .child(options)
+                    .child(chips)
+                    .child(
+                        div()
+                            .text_color(theme::MUTED_TEXT)
+                            .debug_selector({
+                                let result_header = result_header.clone();
+                                move || format!("anoints-result-status:{result_header}")
+                            })
+                            .child(result_header),
+                    )
+                    .child(results),
+            )
+    }
+}
+
+pub(crate) struct AnointsWindow {
+    window: OverlayWindow<AnointsView>,
+    _subscription: Subscription,
+    pub(crate) generation: u64,
+    placed: Option<PhysicalRect>,
+}
+
+fn anoints_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
+    let width = (780 * u32::from(font_size)).div_ceil(14).min(client.width);
+    let height = (620 * u32::from(font_size)).div_ceil(14).min(client.height);
+    PhysicalRect {
+        x: client.x.saturating_add_unsigned((client.width - width) / 2),
+        y: client
+            .y
+            .saturating_add_unsigned((client.height - height) / 2),
+        width,
+        height,
+    }
+}
+
+impl AnointsWindow {
+    pub fn open(
+        cx: &mut AsyncApp,
+        view: AnointsView,
+        client: PhysicalRect,
+        scale: f32,
+        generation: u64,
+        mut on_event: impl FnMut(WindowId, AnointsClose) + 'static,
+    ) -> anyhow::Result<Self> {
+        let mut subscription = None;
+        let opened = cx.update(|cx| {
+            let font_size = cx.global::<Theme>().font_size;
+            let rect = anoints_rect(client, font_size);
+            open_hidden_overlay(cx, rect, scale, |window, cx| {
+                let id = window.window_handle().window_id();
+                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
+                    on_event(id, event);
+                }));
+                view
+            })
+        })?;
+        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
+            opened.close(cx);
+            return Err(error);
+        }
+        Ok(Self {
+            window: opened,
+            _subscription: subscription.expect("성유 · 감정 창 이벤트 구독"),
+            generation,
+            placed: None,
+        })
+    }
+
+    pub fn id(&self) -> WindowId {
+        self.window.handle().window_id()
+    }
+
+    pub fn stock(&self, cx: &mut AsyncApp) -> Option<Vec<u32>> {
+        self.window
+            .handle()
+            .update(cx, |view, _, _| view.stock.clone())
+            .ok()
+    }
+
+    pub fn place(
+        &mut self,
+        _cx: &mut AsyncApp,
+        client: PhysicalRect,
+        font_size: u8,
+        foreground: impl Fn() -> bool,
+    ) -> bool {
+        let rect = anoints_rect(client, font_size);
+        let hwnd = self.window.hwnd();
+        if rect.width == 0
+            || rect.height == 0
+            || self.placed == Some(rect)
+            || !foreground()
+            || place_overlay_and_measure(hwnd, rect) != Some(rect)
+        {
+            return false;
+        }
+        if self.placed.is_some() {
+            self.placed = Some(rect);
+            return false;
+        }
+        if !foreground() {
+            return false;
+        }
+        window::show(hwnd);
+        self.placed = Some(rect);
+        true
+    }
+
+    pub fn close(self, cx: &mut AsyncApp) {
+        if self.placed.is_some() {
+            window::hide(self.window.hwnd());
+        }
+        self.window.close(cx);
+    }
+}

@@ -30,6 +30,26 @@ impl SheetTab {
         }
     }
 
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Betrayal => "betrayal",
+            Self::Incursion => "incursion",
+            Self::VendorRecipes => "vendor_recipes",
+            Self::HeistExpedition => "heist_expedition",
+            Self::SocketAugments => "socket_augments",
+            Self::AscendancyTrials => "ascendancy_trials",
+            Self::CampaignRewards => "campaign_rewards",
+        }
+    }
+
+    pub fn from_token(token: &str) -> Option<Self> {
+        Self::for_game(Game::Poe1)
+            .iter()
+            .chain(Self::for_game(Game::Poe2))
+            .copied()
+            .find(|tab| tab.token() == token)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Betrayal => "배신",

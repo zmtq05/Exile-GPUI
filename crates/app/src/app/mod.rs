@@ -190,6 +190,21 @@ impl RuntimeAppState {
                 if !attached || !epoch.accepts(*generation) || !foreground() {
                     continue;
                 }
+                if matches!(action.key, ActionKey::ToggleNotepad | ActionKey::ToggleAlarm) {
+                    if action.phase == ActionPhase::Press {
+                        return Some(match action.key {
+                            ActionKey::ToggleNotepad => MenuInput::ToggleNotepad,
+                            _ => MenuInput::ToggleAlarm,
+                        });
+                    }
+                    continue;
+                }
+                if action.key == ActionKey::ToggleAnoints {
+                    if action.phase == ActionPhase::Press {
+                        return Some(MenuInput::ToggleAnoints);
+                    }
+                    continue;
+                }
                 if action.key == ActionKey::ToggleCheatSheet {
                     if action.phase == ActionPhase::Press {
                         return Some(MenuInput::ToggleCheatSheet);
@@ -303,9 +318,10 @@ impl RuntimeAppState {
 }
 
 fn omni_fallback(session: &Session) -> omni::Fallback {
-    if session
-        .last_area_for_omni()
-        .is_some_and(|area| area.as_str() == "1_1_1")
+    if session.guide_enabled()
+        && session
+            .last_area_for_omni()
+            .is_some_and(|area| area.as_str() == "1_1_1")
     {
         omni::Fallback::GuideSelect
     } else {
@@ -481,6 +497,13 @@ enum MenuInput {
         generation: u64,
         event: crate::ui::map_info::MapInfoEvent,
     },
+    ToggleAnoints,
+    ToggleNotepad,
+    ToggleAlarm,
+    CloseAnoints {
+        window_id: gpui::WindowId,
+        generation: u64,
+    },
     ToggleCheatSheet,
     CheatSheet {
         window_id: WindowId,
@@ -631,6 +654,7 @@ pub fn run() -> Result<()> {
         &dirs,
         &pack,
         guide_dir,
+        settings.guide.enabled,
         startup_notices,
         restart_request.and_then(|request| request.section),
     )?;
@@ -694,6 +718,7 @@ fn load_startup_files(
     dirs: &AppDirs,
     pack: &Arc<DataPack>,
     guide_dir: Option<&Path>,
+    guide_enabled: bool,
     mut notices: Vec<PublishedNotice>,
     restart_section: Option<SettingsSection>,
 ) -> Result<(Startup, Guide)> {
@@ -724,12 +749,23 @@ fn load_startup_files(
     };
     let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
     notices.extend(search_notice.map(PublishedNotice::capture));
-    let (guide, warnings) = load_guide(&source_dirs, pack)
-        .map_err(|diagnostics| anyhow::anyhow!(diagnostics_text(&diagnostics)))?;
+    let (guide, warnings) = match load_guide(&source_dirs, pack) {
+        Ok(loaded) => loaded,
+        Err(diagnostics) if guide_enabled => {
+            return Err(anyhow::anyhow!(diagnostics_text(&diagnostics)));
+        }
+        Err(diagnostics) => {
+            log::warn!(
+                "비활성 가이드를 읽지 못했습니다 (진단 {}건)",
+                diagnostics.len()
+            );
+            (Guide::new(Vec::new()), Vec::new())
+        }
+    };
     for warning in warnings {
         log::warn!("{}", diagnostics_text(&[warning]));
     }
-    let copy_files = guide_dir.is_none().then(|| CopyNoticeFiles {
+    let copy_files = (guide_enabled && guide_dir.is_none()).then(|| CopyNoticeFiles {
         user_dir: dirs.user_guide.clone(),
         pack_dir: pack.dir.clone(),
         copies_file: dirs.guide_copies_file.clone(),

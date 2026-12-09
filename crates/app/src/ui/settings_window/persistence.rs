@@ -84,12 +84,16 @@ impl UiSettings {
 
     pub fn apply(&mut self, ui: Ui, cx: &mut Context<Self>) {
         let font_changed = ui.font_family != self.ui.font_family;
-        if font_changed || ui.font_size != self.ui.font_size {
+        if font_changed
+            || ui.font_size != self.ui.font_size
+            || ui.overlay_opacity != self.ui.overlay_opacity
+        {
             let theme = cx.global_mut::<Theme>();
             if font_changed {
                 theme.font_family = ui.font_family.clone().into();
             }
             theme.font_size = ui.font_size;
+            theme.overlay_opacity = ui.overlay_opacity;
             cx.refresh_windows();
         }
         self.ui = ui.clone();

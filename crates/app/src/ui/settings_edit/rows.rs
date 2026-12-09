@@ -2,8 +2,8 @@ use exile_core::{
     chat_macros::{FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, normalize_command},
     map_info::{ModDanger, all_rules, effective_danger},
     settings::{
-        FieldError, Hotkey, SettingKey, SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE,
-        VendorAlert as VendorAlertMode, binding_label,
+        FieldError, Hotkey, MAP_ROLL_THRESHOLD_RANGE, SettingKey, SettingKey::*,
+        VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
     },
 };
 use gpui::{
@@ -15,7 +15,7 @@ use super::{
     super::SettingsWindow,
     CAPTURE_TOLERANCE, CLIENT_PATHS, COMMON_HOTKEYS, CUSTOM_MACRO_LABEL, DEBUG_FLAGS,
     FAST_TRAVEL_LABEL, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH, HotkeyField, LOOKAHEAD,
-    MACRO_HOTKEYS, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, issue,
+    NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, issue,
     reorder::{self, DraggedRow},
     state::Recording,
 };
@@ -27,12 +27,11 @@ use crate::ui::{
 };
 
 impl SettingsWindow {
-    pub(in crate::ui::settings_window) fn hotkey_section(
+    pub(in crate::ui::settings_window) fn common_hotkeys(
         &self,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let keys = &self.edits.pending.pending().hotkeys;
         let theme = cx.global::<Theme>();
         let can_reset = self.edits.can_restore_hotkey_defaults();
         let reset = div().flex().flex_wrap().child(edit_button(
@@ -60,24 +59,14 @@ impl SettingsWindow {
             .child(theme::settings_group(
                 "공통 단축키",
                 theme::settings_card_rows(
-                    self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
+                    self.hotkey_rows(&COMMON_HOTKEYS, scale, cx)
+                        .chain([theme::settings_card_row(theme, scale).child(reset)]),
                     theme,
                     scale,
                 ),
                 theme,
                 scale,
             ))
-            .child(theme::settings_group(
-                "게임 키",
-                theme::settings_card_rows(
-                    [self.key_row(GamePassiveTree, Some(keys.game_passive_tree), scale, cx)],
-                    theme,
-                    scale,
-                ),
-                theme,
-                scale,
-            ))
-            .child(reset)
     }
 
     pub(in crate::ui::settings_window) fn chat_macro_section(
@@ -86,12 +75,16 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let enabled = settings.chat_macros.enabled;
+        let keys = &settings.hotkeys;
         div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(ChatMacrosEnabled, enabled, scale, cx))
             .when(
-                self.feature_is_off(super::SettingsSection::ChatMacros),
+                enabled && keys.fast_travel.is_none() && keys.custom_macros.is_none(),
                 |section| {
                     section.child(
                         theme::settings_secondary(theme, scale)
@@ -99,29 +92,39 @@ impl SettingsWindow {
                     )
                 },
             )
-            .child(theme::settings_group(
-                "매크로 단축키",
-                theme::settings_card_rows(
-                    self.hotkey_rows(&MACRO_HOTKEYS, scale, cx),
-                    theme,
-                    scale,
-                ),
-                theme,
-                scale,
-            ))
-            .child(theme::settings_group(
-                "명령 편집",
-                theme::settings_card_rows(
-                    [
-                        self.fast_travel_row(scale, cx),
-                        self.custom_macro_row(scale, cx),
-                    ],
-                    theme,
-                    scale,
-                ),
-                theme,
-                scale,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+                    .when(!enabled, |group| group.opacity(0.55))
+                    .child(theme::settings_group(
+                        "빠른 이동",
+                        theme::settings_card_rows(
+                            [
+                                self.key_row(FastTravel, keys.fast_travel, scale, cx),
+                                self.fast_travel_row(scale, cx),
+                            ],
+                            theme,
+                            scale,
+                        ),
+                        theme,
+                        scale,
+                    ))
+                    .child(theme::settings_group(
+                        "사용자 매크로",
+                        theme::settings_card_rows(
+                            [
+                                self.key_row(CustomMacros, keys.custom_macros, scale, cx),
+                                self.custom_macro_row(scale, cx),
+                            ],
+                            theme,
+                            scale,
+                        ),
+                        theme,
+                        scale,
+                    )),
+            )
     }
 
     fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
@@ -553,30 +556,42 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .when(settings.enabled, |controls| controls.flex_1())
+            .flex_1()
             .min_h_0()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
             .child(
                 theme::settings_group(
-                    "기능",
+                    "수치 기준치 (%, 0=끔)",
                     theme::settings_card_rows(
-                        [self.toggle_row(
-                            MapInfoEnabled,
-                            binding_label(MapInfoEnabled.name()),
-                            settings.enabled,
-                            scale,
-                            cx,
+                        [theme::settings_card_row(theme, scale).child(
+                            div().flex().gap(theme.px(8., scale)).children(
+                                [
+                                    (MapInfoMinQuantity, settings.min_quantity),
+                                    (MapInfoMinRarity, settings.min_rarity),
+                                    (MapInfoMinPackSize, settings.min_pack_size),
+                                ]
+                                .map(|(key, value)| {
+                                    self.map_roll_stepper(
+                                        key,
+                                        value,
+                                        ready && settings.enabled,
+                                        scale,
+                                        cx,
+                                    )
+                                }),
+                            ),
                         )],
                         theme,
                         scale,
-                    )
-                    .flex_shrink_0(),
+                    ),
                     theme,
                     scale,
                 )
-                .flex_shrink_0(),
+                .flex_shrink_0()
+                .when(!settings.enabled, |group| group.opacity(0.55)),
             )
-            .when(settings.enabled, |controls| {
+            .child({
                 let customized = all_rules()
                     .iter()
                     .filter(|rule| effective_danger(rule, settings) != rule.default_danger)
@@ -795,44 +810,43 @@ impl SettingsWindow {
                             ),
                         )
                     }));
-                controls.child(
-                    theme::settings_group(
-                        "모드 위험도",
-                        theme::settings_card(theme, scale)
-                            .flex_1()
-                            .min_h_0()
-                            .child(toolbar)
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(list)
-                                    .child(vertical_scrollbar(
-                                        &self.map_mod_scroll,
-                                        "settings-map-mods",
-                                        scale,
-                                    )),
+                theme::settings_group(
+                    "모드 위험도",
+                    theme::settings_card(theme, scale)
+                        .flex_1()
+                        .min_h_0()
+                        .child(toolbar)
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .child(list)
+                                .child(vertical_scrollbar(
+                                    &self.map_mod_scroll,
+                                    "settings-map-mods",
+                                    scale,
+                                )),
+                        )
+                        .when(!empty, |card| {
+                            card.child(
+                                theme::settings_secondary(theme, scale)
+                                    .flex_shrink_0()
+                                    .px(theme.px(14., scale))
+                                    .py(theme.px(4., scale))
+                                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                    .border_color(theme::SETTINGS_DIVIDER)
+                                    .child("스크롤하여 모드 더 보기"),
                             )
-                            .when(!empty, |card| {
-                                card.child(
-                                    theme::settings_secondary(theme, scale)
-                                        .flex_shrink_0()
-                                        .px(theme.px(14., scale))
-                                        .py(theme.px(4., scale))
-                                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                                        .border_color(theme::SETTINGS_DIVIDER)
-                                        .child("스크롤하여 모드 더 보기"),
-                                )
-                            }),
-                        theme,
-                        scale,
-                    )
-                    .flex_1()
-                    .min_h_0(),
+                        }),
+                    theme,
+                    scale,
                 )
+                .flex_1()
+                .min_h_0()
+                .when(!settings.enabled, |group| group.opacity(0.55))
             })
             .children(
                 self.edits
@@ -884,17 +898,14 @@ impl SettingsWindow {
             })
     }
 
-    pub(in crate::ui::settings_window) fn client_section(
+    pub(in crate::ui::settings_window) fn client_groups(
         &self,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(theme::settings_group(
+        [
+            theme::settings_group(
                 "경로",
                 theme::settings_card_rows(
                     CLIENT_PATHS.iter().map(|&(key, label, placeholder)| {
@@ -905,13 +916,14 @@ impl SettingsWindow {
                 ),
                 theme,
                 scale,
-            ))
-            .child(theme::settings_group(
+            ),
+            theme::settings_group(
                 GAME_EXE_NAMES_LABEL,
                 theme::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
                 theme,
                 scale,
-            ))
+            ),
+        ]
     }
 
     fn game_exe_names_row(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -1031,7 +1043,22 @@ impl SettingsWindow {
         self.field_row(key, Some(label), control, scale, cx)
     }
 
-    fn toggle_row(
+    pub(in crate::ui::settings_window) fn module_switch(
+        &self,
+        key: SettingKey,
+        checked: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        theme::settings_card_rows(
+            [self.toggle_row(key, key.label(), checked, scale, cx)],
+            cx.global::<Theme>(),
+            scale,
+        )
+        .flex_shrink_0()
+    }
+
+    pub(in crate::ui::settings_window) fn toggle_row(
         &self,
         key: SettingKey,
         label: &'static str,
@@ -1039,13 +1066,31 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        self.toggle_row_enabled(key, label, checked, true, scale, cx)
+    }
+
+    pub(in crate::ui::settings_window) fn toggle_row_enabled(
+        &self,
+        key: SettingKey,
+        label: &'static str,
+        checked: bool,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
-        let ready = !self.edits.is_saving();
+        let ready = enabled && !self.edits.is_saving();
         let toggle = theme::settings_toggle(checked, theme, scale)
             .when(ready, |toggle| theme::settings_control_hover(toggle, false))
             .when(!ready, |toggle| toggle.opacity(0.65))
-            .id(key.name())
-            .debug_selector(move || format!("settings-{}", key.name()))
+            .id((gpui::ElementId::from(key.section()), key.name()))
+            .debug_selector(move || {
+                if key.name() == "enabled" {
+                    format!("settings-{}-enabled", key.section())
+                } else {
+                    format!("settings-{}", key.name())
+                }
+            })
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 if this.any_composing(cx) {
                     window.prevent_default();
@@ -1063,7 +1108,7 @@ impl SettingsWindow {
         self.field_row(key, Some(label), div().flex().child(toggle), scale, cx)
     }
 
-    fn key_row(
+    pub(in crate::ui::settings_window) fn key_row(
         &self,
         key: SettingKey,
         value: Option<Hotkey>,
@@ -1078,7 +1123,10 @@ impl SettingsWindow {
         } else {
             label.clone().unwrap_or_else(|| "(없음)".to_owned())
         };
-        let ready = !self.edits.is_saving();
+        let ready = !self.edits.is_saving()
+            && (key != ToggleAnoints || self.edits.pending.pending().anoints.enabled)
+            && (key != ToggleNotepad || self.edits.pending.pending().qol.notepad_enabled)
+            && (key != ToggleAlarm || self.edits.pending.pending().qol.alarm_enabled);
         let control = theme::settings_key(label.as_deref(), editing, ready, theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
@@ -1124,6 +1172,9 @@ impl SettingsWindow {
                         | ToggleSettings
                         | ToggleDebug
                         | ToggleCheatSheet
+                        | ToggleNotepad
+                        | ToggleAlarm
+                        | ToggleAnoints
                         | ToggleMapTracker
                         | FastTravel
                         | CustomMacros
@@ -1146,7 +1197,69 @@ impl SettingsWindow {
                 },
                 |row| row.child(theme::settings_clear(false, theme, scale).opacity(0.)),
             );
-        self.field_row(key, Some(binding_label(key.name())), control, scale, cx)
+        let label = if key == FastTravel {
+            "빠른 이동"
+        } else {
+            binding_label(key.name())
+        };
+        self.field_row(key, Some(label), control, scale, cx)
+    }
+
+    fn map_roll_stepper(
+        &self,
+        key: SettingKey,
+        value: u32,
+        ready: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let button = |suffix, delta| {
+            let next = value.saturating_add_signed(delta).clamp(
+                *MAP_ROLL_THRESHOLD_RANGE.start(),
+                *MAP_ROLL_THRESHOLD_RANGE.end(),
+            );
+            let enabled = ready && next != value;
+            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
+                .id((key.name(), u32::from(delta > 0)))
+                .debug_selector(move || {
+                    let state = if enabled { "" } else { "-disabled" };
+                    format!("settings-{}-{suffix}{state}", key.name())
+                })
+                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                .when(enabled, |button| {
+                    button.on_click(cx.listener(move |this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.edits.set(key, PendingValue::Number(next));
+                            cx.notify();
+                        }
+                    }))
+                })
+        };
+        let label = if value == 0 {
+            "끔".to_owned()
+        } else {
+            format!("{value}%")
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .gap(theme.px(4., scale))
+            .child(theme::settings_secondary(theme, scale).child(key.label()))
+            .child(
+                theme::settings_stepper(theme, scale)
+                    .child(button("minus", -5))
+                    .child(
+                        theme::settings_stepper_value(theme, scale)
+                            .child(label.clone())
+                            .debug_selector(move || {
+                                format!("settings-{}-value:{label}", key.name())
+                            }),
+                    )
+                    .child(button("plus", 5)),
+            )
     }
 
     fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {

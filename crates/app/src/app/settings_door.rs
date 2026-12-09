@@ -211,6 +211,7 @@ impl OpenSettings {
 }
 
 pub(super) struct SettingsWiring {
+    pub(super) qol: Entity<crate::ui::notepad::QolModel>,
     pub(super) model: Entity<SessionModel>,
     pub(super) slots: Rc<RefCell<SlotOverlay>>,
     pub(super) settings: Entity<UiSettings>,
@@ -258,7 +259,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                     section,
                     window,
                     cx,
-                )
+                ).with_qol(wiring.qol.clone(), cx)
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
@@ -275,7 +276,13 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             let model = wiring.model.clone();
             let slots = wiring.slots.clone();
             let tx = wiring.tx.clone();
+            let settings_view = view.downgrade();
             let edits = cx.subscribe(&character, move |character, event: &CharacterEvent, cx| {
+                if event.edits_gear()
+                    && !settings_view.upgrade().is_some_and(|view| view.read(cx).guide_enabled())
+                {
+                    return;
+                }
                 let result = model.update(cx, |model, cx| {
                     apply_slot_event(
                         model,

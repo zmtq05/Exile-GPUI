@@ -32,6 +32,7 @@ pub struct ItemText {
     pub base: Option<String>,
     /// 팩에 미확인 라벨이 없으면 `None`(확인 여부를 알 수 없다).
     pub unidentified: Option<bool>,
+    pub required_level: Option<u32>,
     pub item_level: Option<u32>,
     pub sockets: u8,
     pub map_reward: Option<String>,
@@ -183,11 +184,76 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         gem,
         base: base.map(str::to_owned),
         unidentified,
+        required_level: required_level(clip, pack),
         item_level,
         sockets,
         map_reward: map_reward.map(str::to_owned),
         unique_modifier,
     })
+}
+
+fn required_level(clip: &str, pack: &DataPack) -> Option<u32> {
+    let labels = |key| {
+        pack.names
+            .client_strings
+            .get(key)
+            .into_iter()
+            .flat_map(|entry| {
+                [&entry.ko, &entry.en].map(|label| {
+                    label
+                        .split("{0}")
+                        .next()
+                        .unwrap_or("")
+                        .trim_end_matches([':', ' '])
+                })
+            })
+            .filter(|label| !label.is_empty())
+    };
+    let headings = labels("ItemPopupRequirements")
+        .chain(labels("ItemRequirementsLabel"))
+        .chain(["요구사항", "요구 사항", "Requirements"]);
+    let levels = labels("Level").chain(["레벨", "Level"]);
+    let parse_level = |line: &str| {
+        levels.clone().find_map(|label| {
+            let value = line.strip_prefix(label)?;
+            let value = value
+                .strip_prefix(':')
+                .or_else(|| value.strip_prefix(char::is_whitespace))?
+                .trim_start();
+            value
+                .split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse()
+                .ok()
+        })
+    };
+    let mut in_requirements = false;
+    for line in clip
+        .lines()
+        .map(str::trim)
+        .skip_while(|&line| line != "--------")
+    {
+        if line == "--------" {
+            in_requirements = false;
+        } else if let Some(rest) = headings.clone().find_map(|label| {
+            let rest = line.strip_prefix(label)?;
+            if rest.is_empty() {
+                Some(rest)
+            } else {
+                rest.trim_start()
+                    .strip_prefix(':')
+                    .or_else(|| rest.strip_prefix(char::is_whitespace))
+            }
+        }) {
+            in_requirements = rest.trim().is_empty();
+            if let Some(level) = rest.split(',').find_map(|part| parse_level(part.trim())) {
+                return Some(level);
+            }
+        } else if in_requirements && let Some(level) = parse_level(line) {
+            return Some(level);
+        }
+    }
+    None
 }
 
 fn uncut_rank(clip: &str, name: &str) -> Option<u32> {

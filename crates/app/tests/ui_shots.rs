@@ -45,13 +45,15 @@ use gpui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const FONT_SIZE: u8 = 14;
-const SETTINGS: [SettingsSection; 8] = [
+const SETTINGS: [SettingsSection; 10] = [
     SettingsSection::General,
-    SettingsSection::Client,
-    SettingsSection::Hotkeys,
     SettingsSection::Advanced,
     SettingsSection::Guide,
     SettingsSection::MapInfo,
+    SettingsSection::MapTracker,
+    SettingsSection::CheatSheets,
+    SettingsSection::Anoints,
+    SettingsSection::Qol,
     SettingsSection::ChatMacros,
     SettingsSection::SearchStrings,
 ];
@@ -109,6 +111,7 @@ fn capture_ui() -> Result<()> {
             cx.set_global(Theme {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: FONT_SIZE,
+                overlay_opacity: base.ui.overlay_opacity,
             });
             cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
             let model = cx.new(|_| model);
@@ -186,13 +189,14 @@ fn capture_ui() -> Result<()> {
                     .shot(
                         cx,
                         "item-menu",
-                        (ItemMenuWindow::width(FONT_SIZE, 640), 158),
+                        (ItemMenuWindow::width(FONT_SIZE, 640), 192),
                         |_, _| {
                             ItemMenuWindow::new(vec![
                                 "아이템 위키".into(),
                                 "거래소 검색".into(),
                                 "빌드 참고".into(),
                             ])
+                            .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()])
                         },
                     )
                     .await;
@@ -220,6 +224,46 @@ fn capture_ui() -> Result<()> {
                 gallery
                     .shot(cx, "cheatsheets", (760, 540), |_, _| {
                         CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "anoints", (780, 620), |_, _| {
+                        use exile_core::{anoints::AnointDatabase, game::Game};
+                        let db = AnointDatabase::parse(Game::Poe1, r#"{
+                          "amulets": {
+                            "Swift Steps": {"recipe":"2,1,1","stats":["5% increased Movement Speed"]},
+                            "Vital Ward": {"recipe":"4,2,4","stats":["10% increased maximum Life","8% increased Armour"]},
+                            "Ember Guard": {"recipe":"7,3,2","stats":["+10% to Fire Resistance"]}
+                          },
+                          "rings": [{"recipe":"1,2","stats":["Your Fireball Towers deal 10% increased Damage"]}]
+                        }"#).unwrap();
+                        exile_app::ui::anoints::AnointsView::new(Game::Poe1, std::sync::Arc::new(db), vec![9, 4])
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "notepad-pinned", (300, 76), |_, cx| {
+                        use exile_app::ui::notepad::{PinnedNotepadView, QolModel};
+                        let model = cx.new(|_| {
+                            let mut model = QolModel::default();
+                            model.notes.rename_tab("다음 목표");
+                            model.notes.edit_line(0, "저항 확인");
+                            model.notes.add_line();
+                            model.notes.edit_line(1, "보상 젬 받기");
+                            model.notes.toggle_pin();
+                            model
+                        });
+                        PinnedNotepadView::new(model, cx)
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "alarm", (380, 260), |_, cx| {
+                        use exile_app::ui::notepad::{AlarmView, QolModel};
+                        let model = cx.new(|_| {
+                            let mut model = QolModel::default();
+                            model.clock.start(std::time::Instant::now(), 5, None);
+                            model
+                        });
+                        AlarmView::new(model, cx)
                     })
                     .await;
                 if gallery.select("acquire-popup") {
