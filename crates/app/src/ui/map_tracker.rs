@@ -9,6 +9,7 @@ use exile_core::{
     geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{
         LeagueMechanic, MapRunRecord, MapSessionStats, MapTrackerSnapshot, estimated_waystone_tier,
+        mechanic_stats,
     },
     timer::format_time,
 };
@@ -461,6 +462,7 @@ impl Render for MapTrackerView {
         let stats = &self.snapshot.stats;
         let visible_runs = self.visible_runs();
         let run_count = visible_runs.clone().count();
+        let mechanics = mechanic_stats(&self.snapshot.recent_runs);
         let now = cx.background_executor().now();
         let (reset_label, reset_kind) = if matches!(self.armed, Some(Armed::Reset(until)) if now < until)
         {
@@ -668,7 +670,24 @@ impl Render for MapTrackerView {
                                     .child(label(format!("사망 {}", stats.total_deaths)))
                                     .child(label(format!("포털 {}", stats.total_portals))),
                             ),
-                    ),
+                    )
+                    .when(!mechanics.is_empty(), |summary| {
+                        summary.child(
+                            metrics_row(theme, scale)
+                                .debug_selector(|| "map-tracker-mechanics".into())
+                                .text_size(theme.px(11.5, scale))
+                                .text_color(theme::DIM_TEXT)
+                                .child(label("최근 기록 메카닉").text_color(theme::MUTED_TEXT))
+                                .children(mechanics.iter().map(|stat| {
+                                    label(format!(
+                                        "{} {}회 · 평균 {}",
+                                        stat.mechanic.label(),
+                                        stat.runs,
+                                        clock_time(stat.avg_secs)
+                                    ))
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -997,6 +1016,34 @@ mod tests {
             session_summary(&snapshot.stats),
             "완료 맵 2\n추적 시간 0:00\n속도 —/시간\n사망 3"
         );
+    }
+
+    #[test]
+    fn mechanic_row_appears_only_when_recent_runs_have_mechanics() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = open(
+            &mut app,
+            MapTrackerSnapshot {
+                recent_runs: vec![completed_run()],
+                ..Default::default()
+            },
+        );
+        assert!(cx.debug_bounds("map-tracker-mechanics").is_none());
+
+        let mut app = TestAppContext::single();
+        let with_mechanic = MapRunRecord {
+            mechanics: vec![LeagueMechanic::Expedition],
+            ..completed_run()
+        };
+        let (_, cx) = open(
+            &mut app,
+            MapTrackerSnapshot {
+                recent_runs: vec![with_mechanic, completed_run()],
+                ..Default::default()
+            },
+        );
+        assert!(cx.debug_bounds("map-tracker-mechanics").is_some());
+        assert!(cx.debug_bounds("탐험 1회 · 평균 01:00").is_some());
     }
 
     #[test]

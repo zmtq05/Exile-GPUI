@@ -351,6 +351,35 @@ pub struct MapSessionStats {
     pub total_portals: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MechanicStat {
+    pub mechanic: LeagueMechanic,
+    pub runs: u32,
+    pub avg_secs: u64,
+}
+
+/// Per-mechanic run counts over `runs`, most frequent first; ties keep the mechanic order.
+pub fn mechanic_stats(runs: &[MapRunRecord]) -> Vec<MechanicStat> {
+    let mut stats: Vec<MechanicStat> = LeagueMechanic::ALL
+        .into_iter()
+        .filter_map(|mechanic| {
+            let (count, total) = runs
+                .iter()
+                .filter(|run| run.mechanics.contains(&mechanic))
+                .fold((0u32, 0u64), |(count, total), run| {
+                    (count + 1, total.saturating_add(run.elapsed_secs))
+                });
+            (count > 0).then(|| MechanicStat {
+                mechanic,
+                runs: count,
+                avg_secs: total / u64::from(count),
+            })
+        })
+        .collect();
+    stats.sort_by_key(|stat| std::cmp::Reverse(stat.runs));
+    stats
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapTrackerSnapshot {
     pub current: Option<ActiveMapSnapshot>,

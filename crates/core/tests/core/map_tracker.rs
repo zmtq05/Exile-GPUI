@@ -5,8 +5,8 @@ use exile_core::{
     log::LogEvent,
     map_tracker::{
         ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS,
-        MapRunRecord, MapSessionStats, MapTracker, MapTrackerSnapshot, classify_area,
-        parse_map_runs_csv, sanitize_map_note,
+        MapRunRecord, MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, classify_area,
+        mechanic_stats, parse_map_runs_csv, sanitize_map_note,
     },
 };
 
@@ -907,4 +907,52 @@ fn map_notes_are_single_line_generation_checked_and_round_trip_mixed_csv() {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].note, quoted_note, "note={quoted_note:?}");
     }
+}
+
+fn run_with(elapsed_secs: u64, mechanics: &[LeagueMechanic]) -> MapRunRecord {
+    MapRunRecord {
+        started_at: STAMP.into(),
+        area_id: MAP.into(),
+        name: "가짜 회랑".into(),
+        level: 80,
+        elapsed_secs,
+        deaths: 0,
+        portals: 0,
+        mechanics: mechanics.to_vec(),
+        note: String::new(),
+    }
+}
+
+#[test]
+fn mechanic_stats_count_runs_and_average_time_most_frequent_first() {
+    use LeagueMechanic::{Blight, Delirium, Expedition};
+    let runs = [
+        run_with(100, &[Blight]),
+        run_with(300, &[Expedition, Blight]),
+        run_with(200, &[]),
+        run_with(500, &[Expedition]),
+        run_with(61, &[Delirium, Expedition]),
+    ];
+    assert_eq!(
+        mechanic_stats(&runs),
+        [
+            MechanicStat {
+                mechanic: Expedition,
+                runs: 3,
+                avg_secs: 287
+            },
+            MechanicStat {
+                mechanic: Blight,
+                runs: 2,
+                avg_secs: 200
+            },
+            MechanicStat {
+                mechanic: Delirium,
+                runs: 1,
+                avg_secs: 61
+            },
+        ]
+    );
+    assert!(mechanic_stats(&[run_with(10, &[])]).is_empty());
+    assert!(mechanic_stats(&[]).is_empty());
 }
