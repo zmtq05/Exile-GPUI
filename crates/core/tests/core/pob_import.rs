@@ -1265,12 +1265,12 @@ fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     assert_eq!(
         pob.level_milestones(12, &[true, false, true], &[true, true, true]),
         LevelMilestones {
-            trees: vec!["12-30"],
-            skill_sets: vec!["Level 12"],
+            trees: vec![(0, "12-30")],
+            skill_sets: vec![(1, "Level 12")],
         }
     );
     let stale = pob.level_milestones(12, &[], &[true]);
-    assert_eq!(stale.trees, ["12-30", "Level 12 alt"]);
-    assert_eq!(stale.skill_sets, ["Level 12"]);
+    assert_eq!(stale.trees, [(0, "12-30"), (1, "Level 12 alt")]);
+    assert_eq!(stale.skill_sets, [(1, "Level 12")]);
     assert!(pob.level_milestones(13, &[], &[]).is_empty());
 }

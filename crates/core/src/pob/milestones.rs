@@ -48,8 +48,9 @@ fn trailing_number(text: &str) -> Option<u32> {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct LevelMilestones<'a> {
-    pub trees: Vec<&'a str>,
-    pub skill_sets: Vec<&'a str>,
+    /// Document index and title of each tree spec.
+    pub trees: Vec<(usize, &'a str)>,
+    pub skill_sets: Vec<(usize, &'a str)>,
 }
 
 impl LevelMilestones<'_> {
@@ -72,15 +73,16 @@ impl Pob {
             selection: &[bool],
             title: fn(&T) -> &str,
             level: u32,
-        ) -> Vec<&'a str> {
+        ) -> Vec<(usize, &'a str)> {
             let all = selection.len() != items.len();
             items
                 .iter()
                 .zip(selection.iter().copied().chain(std::iter::repeat(true)))
-                .filter(|&(item, checked)| {
+                .enumerate()
+                .filter(|&(_, (item, checked))| {
                     (all || checked) && title_level(title(item)) == Some(level)
                 })
-                .map(|(item, _)| title(item).trim())
+                .map(|(index, (item, _))| (index, title(item).trim()))
                 .collect()
         }
         LevelMilestones {

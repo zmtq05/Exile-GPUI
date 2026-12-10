@@ -71,7 +71,9 @@ pub(crate) struct VendorBadge {
 
 pub(super) type ParsedTemplates = HashMap<String, Vec<Piece>>;
 
-fn pob_level_notice(runtime: &RuntimeSlot, level: u32) -> Option<UiNotice> {
+/// Names the PoB trees, skill sets and note heading that start at `level`, and moves the tree view
+/// forward to the first such tree.
+fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
     let state = &runtime.state;
     let milestones = runtime.pob.as_ref()?.level_milestones(
         level,
@@ -82,10 +84,21 @@ fn pob_level_notice(runtime: &RuntimeSlot, level: u32) -> Option<UiNotice> {
         .pob
         .as_ref()
         .and_then(|pob| notes_from_raw(&pob.raw)?.level_heading(level));
+    let stage = milestones
+        .trees
+        .first()
+        .and_then(|&(index, _)| u32::try_from(index).ok())
+        .filter(|&stage| stage > state.tree_stage);
+    let titles = |entries: Vec<(usize, &str)>| -> Vec<String> {
+        entries
+            .into_iter()
+            .map(|(_, title)| title.to_owned())
+            .collect()
+    };
     let parts: Vec<String> = [
-        ("트리", milestones.trees),
-        ("스킬 세트", milestones.skill_sets),
-        ("노트", note.as_deref().into_iter().collect()),
+        ("트리", titles(milestones.trees)),
+        ("스킬 세트", titles(milestones.skill_sets)),
+        ("노트", note.into_iter().collect()),
     ]
     .into_iter()
     .filter(|(_, titles)| !titles.is_empty())
@@ -94,6 +107,12 @@ fn pob_level_notice(runtime: &RuntimeSlot, level: u32) -> Option<UiNotice> {
         format!("{label} {}", quoted.join(", "))
     })
     .collect();
+    if let Some(stage) = stage
+        && runtime.writable
+    {
+        runtime.state.tree_stage = stage;
+        runtime.dirty = true;
+    }
     (!parts.is_empty()).then(|| {
         UiNotice::new(
             "pob-level",
@@ -355,7 +374,7 @@ impl Session {
                 }
                 runtime.state.last_level = Some(*level);
                 runtime.dirty = true;
-                if let Some(notice) = pob_level_notice(runtime, *level) {
+                if let Some(notice) = pob_level_up(runtime, *level) {
                     self.notices.push(notice);
                 }
                 if self.game() == Game::Poe2 {

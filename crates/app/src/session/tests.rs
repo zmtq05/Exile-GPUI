@@ -760,7 +760,7 @@ fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
     let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills>
 <SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"/>
-</Skills><Tree><Spec title="12-30" classId="2" ascendClassId="0"/></Tree>
+</Skills><Tree><Spec title="Lvl 1-11" classId="2" ascendClassId="0"/><Spec title="12-30" classId="2" ascendClassId="0"/></Tree>
 <Notes>Lvl 1
 start
 Level 12:
@@ -773,6 +773,7 @@ town</Notes></PathOfBuilding>"#;
             raw: raw.into(),
             imported_at: "synthetic".into(),
         }),
+        tree_selection: vec![true, true],
         ..Default::default()
     };
     let loaded = Loaded {
@@ -790,6 +791,7 @@ town</Notes></PathOfBuilding>"#;
 
     session.apply_log(&level_up(11), 0);
     assert!(session.take_notices().is_empty());
+    assert_eq!(session.active_state().tree_stage, 0);
     session.apply_log(&level_up(12), 0);
     let notices = session.take_notices();
     assert_eq!(notices.len(), 1);
@@ -798,4 +800,11 @@ town</Notes></PathOfBuilding>"#;
         notices[0].text,
         "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」 · 노트 「Level 12」"
     );
+    assert_eq!(session.active_state().tree_stage, 1);
+    session.set_tree_stage(0).unwrap();
+    session.apply_log(&level_up(12), 0);
+    assert_eq!(session.active_state().tree_stage, 1);
+    session.set_tree_stage(3).unwrap();
+    session.apply_log(&level_up(12), 0);
+    assert_eq!(session.active_state().tree_stage, 3);
 }
