@@ -7,7 +7,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::icon_set::IconSet;
+use super::{icon_set::IconSet, keep_all::push_keep_all};
 
 const fn color(hex: u32) -> Rgba {
     Rgba {
@@ -1188,11 +1188,7 @@ fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
     let mut highlights = Vec::new();
     for span in spans {
         let start = text.len();
-        if start == 0 {
-            text = span.text;
-        } else {
-            text.push_str(&span.text);
-        }
+        push_keep_all(&mut text, &span.text);
         if let Some(style) = span_highlight(span.kind, muted) {
             highlights.push((start..text.len(), style));
         }

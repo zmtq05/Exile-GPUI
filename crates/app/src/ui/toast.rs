@@ -13,6 +13,7 @@ use exile_platform::{
 use gpui::{AsyncApp, Context, ScrollHandle, SharedString, Window, div, prelude::*};
 
 use super::{
+    keep_all::keep_all,
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, ButtonKind, Theme},
@@ -616,7 +617,7 @@ impl Render for NoticeView {
                                         .pr(theme::px(TRACK_WIDTH, scale))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme::BONE)
-                                        .child(self.text.clone()),
+                                        .child(keep_all(&self.text)),
                                 ),
                         )
                         .child(vertical_scrollbar(&self.scroll, "notice", scale)),
@@ -698,7 +699,7 @@ impl Render for NoticeView {
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme::BONE)
                                         .text_size(theme.px(13.5, scale))
-                                        .child(self.text.clone()),
+                                        .child(keep_all(&self.text)),
                                 )
                                 .when_some(self.detail.clone(), |column, detail| {
                                     column.child(
@@ -706,7 +707,7 @@ impl Render for NoticeView {
                                             .debug_selector(|| format!("notice-detail:{detail}"))
                                             .text_size(theme.px(11.5, scale))
                                             .text_color(theme::DIM_TEXT)
-                                            .child(detail),
+                                            .child(keep_all(&detail)),
                                     )
                                 }),
                         ),

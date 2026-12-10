@@ -15,6 +15,7 @@ use gpui::{
 
 use super::{
     SessionModel,
+    keep_all::keep_all,
     map_info::is_left_click,
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
@@ -121,7 +122,7 @@ fn note_line(line: &NoteLine, heading: bool, theme: &Theme, scale: f32) -> gpui:
             div.children(line.iter().map(|span| {
                 gpui::div()
                     .when_some(span.rgb, |span, color| span.text_color(rgb(color)))
-                    .child(span.text.clone())
+                    .child(keep_all(&span.text))
             }))
         })
 }

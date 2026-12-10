@@ -19,6 +19,7 @@ use gpui::{
 
 use super::{
     guide_hint::{DecodedPicture, load_picture},
+    keep_all::keep_all,
     map_info::is_left_click,
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
@@ -277,7 +278,7 @@ fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
             div()
                 .min_w_0()
                 .text_size(theme.px(12., scale))
-                .child(cell.text),
+                .child(keep_all(cell.text)),
         )
 }
 

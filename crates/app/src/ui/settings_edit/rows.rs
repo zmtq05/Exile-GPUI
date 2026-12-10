@@ -591,12 +591,7 @@ impl SettingsWindow {
         self.field_row(key, Some(label), control, scale, cx)
     }
 
-    fn number_row(
-        &self,
-        field: &'static NumberField,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
         let key = field.key;
         let theme = cx.global::<Theme>();
         let value = (field.value)(self.edits.pending.pending());

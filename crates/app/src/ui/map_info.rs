@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use super::{
+    keep_all::keep_all,
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, StatTone, Theme},
 };
@@ -257,7 +258,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme::BONE)
                         .text_size(theme.px(14., scale))
-                        .child(modifier.label),
+                        .child(keep_all(modifier.label)),
                 )
                 .child(
                     div()
@@ -265,7 +266,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                         .text_size(theme.px(11.5, scale))
                         .line_height(theme.px(15., scale))
                         .text_color(theme::BODY_TEXT)
-                        .child(modifier.raw_line.clone()),
+                        .child(keep_all(&modifier.raw_line)),
                 ),
         )
         .child(

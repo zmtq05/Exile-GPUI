@@ -17,6 +17,7 @@ pub mod guide_panel;
 pub mod guide_select;
 pub mod hotkey_record;
 pub mod item_menu;
+pub mod keep_all;
 pub(crate) mod lab;
 pub mod map_info;
 pub mod map_tracker;
