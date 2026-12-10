@@ -909,10 +909,19 @@ town</Notes></PathOfBuilding>"#;
             imported_at: "synthetic".into(),
         }),
         tree_selection: vec![true, true],
-        acquired: vec![
+        acquired: [
             GemId::from("Metadata/Items/Gems/SkillGemPowerSiphon"),
             GemId::from("Metadata/Items/Gems/SkillGemArcticArmour"),
-        ],
+        ]
+        .into_iter()
+        .chain(
+            pack.gems
+                .iter()
+                .filter(|(_, gem)| gem.required_level == 5)
+                .map(|(id, _)| id.clone())
+                .take(6),
+        )
+        .collect(),
         ..Default::default()
     };
     let loaded = Loaded {
@@ -957,6 +966,10 @@ town</Notes></PathOfBuilding>"#;
         notices[0].detail.as_deref(),
         Some("쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「한기의\u{a0}방어구」")
     );
+    session.apply_log(&level_up(5), 0);
+    let detail = session.take_notices()[0].detail.clone().unwrap();
+    assert_eq!(detail.matches('「').count(), 4, "{detail}");
+    assert!(detail.ends_with(" 외\u{a0}2개"), "{detail}");
 }
 
 #[test]

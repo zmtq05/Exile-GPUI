@@ -4,6 +4,9 @@ use crate::slots::RuntimeSlot;
 
 use super::{NoticeLevel, Session, UiNotice};
 
+/// Usable gems named in one level-up toast; the rest are counted.
+const MAX_USABLE_GEMS: usize = 4;
+
 /// Names the PoB trees, skill sets and note heading that start at `level` and the acquired gems
 /// that become usable at it, and moves the tree view forward to the first such tree.
 pub(super) fn pob_level_up(
@@ -26,7 +29,7 @@ pub(super) fn pob_level_up(
         .first()
         .and_then(|&(index, _)| u32::try_from(index).ok())
         .filter(|&stage| stage > state.tree_stage);
-    let usable: Vec<String> = state
+    let mut usable: Vec<String> = state
         .acquired
         .iter()
         .filter(|gem| {
@@ -36,6 +39,8 @@ pub(super) fn pob_level_up(
         })
         .filter_map(|gem| pack.names.gems.get(gem).map(|name| name.ko.clone()))
         .collect();
+    let more_usable = usable.len().saturating_sub(MAX_USABLE_GEMS);
+    usable.truncate(MAX_USABLE_GEMS);
     let switch = !milestones.is_empty() || note.is_some();
     let titles = |entries: Vec<(usize, &str)>| -> Vec<String> {
         entries
@@ -43,7 +48,7 @@ pub(super) fn pob_level_up(
             .map(|(_, title)| title.to_owned())
             .collect()
     };
-    let parts: Vec<String> = [
+    let mut parts: Vec<String> = [
         ("트리", titles(milestones.trees)),
         ("스킬\u{a0}세트", titles(milestones.skill_sets)),
         (
@@ -64,6 +69,12 @@ pub(super) fn pob_level_up(
         format!("{label}\u{a0}{}", quoted.join(", "))
     })
     .collect();
+    if more_usable > 0
+        && let Some(gems) = parts.last_mut()
+    {
+        // The usable gems come last, so the count closes their list.
+        gems.push_str(&format!(" 외\u{a0}{more_usable}개"));
+    }
     if let Some(stage) = stage
         && runtime.writable
     {
