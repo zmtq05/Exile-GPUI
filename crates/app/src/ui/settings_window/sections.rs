@@ -166,24 +166,29 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(SettingKey::AnointsEnabled, enabled, scale, cx))
-            .child(theme::settings_card_rows(
-                [
-                    self.key_row(
-                        SettingKey::ToggleAnoints,
-                        settings.hotkeys.toggle_anoints,
-                        scale,
-                        cx,
-                    )
-                    .when(!enabled, |row| row.opacity(0.55)),
-                    theme::settings_card_row(theme, scale).child(
-                        theme::settings_secondary(theme, scale)
-                            .debug_selector({
-                                let status = status.clone();
-                                move || format!("settings-anoints-data:{status}")
-                            })
-                            .child(status),
-                    ),
-                ],
+            .child(theme::settings_group(
+                "단축키와 자료",
+                theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            SettingKey::ToggleAnoints,
+                            settings.hotkeys.toggle_anoints,
+                            scale,
+                            cx,
+                        )
+                        .when(!enabled, |row| row.opacity(0.55)),
+                        theme::settings_card_row(theme, scale).child(
+                            theme::settings_secondary(theme, scale)
+                                .debug_selector({
+                                    let status = status.clone();
+                                    move || format!("settings-anoints-data:{status}")
+                                })
+                                .child(status),
+                        ),
+                    ],
+                    theme,
+                    scale,
+                ),
                 theme,
                 scale,
             ))
@@ -254,7 +259,9 @@ impl SettingsWindow {
                 cx,
             ))
             .child(
-                theme::settings_card_rows(
+                theme::settings_group(
+                    "단축키와 표",
+                    theme::settings_card_rows(
                     [
                         self.key_row(
                             SettingKey::ToggleCheatSheet,
@@ -273,6 +280,9 @@ impl SettingsWindow {
                             cx,
                         ),
                     ],
+                    theme,
+                    scale,
+                    ),
                     theme,
                     scale,
                 )
