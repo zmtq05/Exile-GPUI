@@ -74,7 +74,7 @@ $archiveRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot 'docs\archive'
 $reviewsRoot = [System.IO.Path]::GetFullPath((Join-Path $repoRoot 'docs\reviews')) + [System.IO.Path]::DirectorySeparatorChar
 
 $livingDocs = [System.Collections.Generic.List[string]]::new()
-foreach ($rootDoc in @('AGENTS.md', 'README.md')) {
+foreach ($rootDoc in @('AGENTS.md', 'README.md', 'THIRD_PARTY_NOTICES.md')) {
     $full = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $rootDoc))
     if (Test-Path -LiteralPath $full) {
         $livingDocs.Add($full)
