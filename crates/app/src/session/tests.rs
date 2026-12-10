@@ -7,7 +7,7 @@ use exile_core::{
     state::Loaded,
 };
 
-use super::*;
+use super::{guide::VendorBadge, *};
 
 #[test]
 fn import_summary_reports_availability_or_just_success_without_a_build() {
@@ -500,17 +500,20 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
         character: "FixtureCharacter".into(),
         level,
     };
+    let badge = |opacity, update| {
+        Some(VendorBadge {
+            level: 10,
+            opacity,
+            update,
+        })
+    };
 
     for (mode, initial, town) in [
-        (
-            VendorAlert::Town,
-            None,
-            Some((10, 1., VendorBadgeUpdate::Idle)),
-        ),
+        (VendorAlert::Town, None, badge(1., VendorBadgeUpdate::Idle)),
         (
             VendorAlert::LevelUp,
-            Some((10, 1., VendorBadgeUpdate::WakeAt(3_200))),
-            Some((10, 1., VendorBadgeUpdate::WakeAt(3_200))),
+            badge(1., VendorBadgeUpdate::WakeAt(3_200)),
+            badge(1., VendorBadgeUpdate::WakeAt(3_200)),
         ),
         (VendorAlert::Off, None, None),
     ] {
@@ -529,19 +532,19 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
         if mode == VendorAlert::LevelUp {
             assert_eq!(
                 session.vendor_badge(3_199),
-                Some((10, 1., VendorBadgeUpdate::WakeAt(3_200)))
+                badge(1., VendorBadgeUpdate::WakeAt(3_200))
             );
             assert_eq!(
                 session.vendor_badge(3_200),
-                Some((10, 1., VendorBadgeUpdate::Animate))
+                badge(1., VendorBadgeUpdate::Animate)
             );
             assert_eq!(
                 session.vendor_badge(3_700),
-                Some((10, 0.5, VendorBadgeUpdate::Animate))
+                badge(0.5, VendorBadgeUpdate::Animate)
             );
             assert_eq!(
                 session.vendor_badge(4_199),
-                Some((10, 0.001, VendorBadgeUpdate::Animate))
+                badge(0.001, VendorBadgeUpdate::Animate)
             );
             assert_eq!(session.vendor_badge(4_200), None);
         }

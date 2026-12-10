@@ -303,7 +303,6 @@ impl Session {
         Ok(())
     }
 
-    /// Sets the active character's danger for one map mod rule; `None` returns it to global.
     pub(crate) fn set_map_mod_danger(
         &mut self,
         id: &str,

@@ -81,8 +81,7 @@ impl MapReport {
             .unwrap_or(ModDanger::Safe)
     }
 
-    /// Applies one character's choices over the global settings, most dangerous first.
-    pub fn apply_overrides(&mut self, overrides: &MapModOverrides) {
+    pub fn apply_overrides_and_sort(&mut self, overrides: &MapModOverrides) {
         for modifier in &mut self.mods {
             if let Some(&danger) = overrides.get(modifier.id) {
                 modifier.danger = danger;
@@ -91,8 +90,7 @@ impl MapReport {
         self.mods.sort_by_key(|modifier| Reverse(modifier.danger));
     }
 
-    /// Changes one rule in place, keeping row order so the row stays under the cursor.
-    pub fn set_danger(&mut self, id: &str, danger: ModDanger) -> bool {
+    pub fn set_danger_in_place(&mut self, id: &str, danger: ModDanger) -> bool {
         let mut changed = false;
         for modifier in self.mods.iter_mut().filter(|modifier| modifier.id == id) {
             changed |= std::mem::replace(&mut modifier.danger, danger) != danger;
@@ -664,10 +662,8 @@ pub fn all_rules() -> &'static [MapModRule] {
     RULES
 }
 
-/// Per-character danger choices keyed by rule id, made from the map info popup.
 pub type MapModOverrides = BTreeMap<String, ModDanger>;
 
-/// Danger of a rule when the character has no choice of its own.
 pub fn global_danger(id: &str, settings: &MapInfoSettings) -> Option<ModDanger> {
     RULES
         .iter()

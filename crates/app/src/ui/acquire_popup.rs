@@ -518,7 +518,6 @@ impl AcquireWindow {
     pub fn visible(&self) -> bool {
         self.placed.is_some()
     }
-    /// Takes the number keys back after another popup borrowed them.
     pub fn restore_digits(&self) {
         if self.visible()
             && let Some(hook) = self.hook.as_ref().and_then(std::rc::Weak::upgrade)

@@ -12,7 +12,7 @@ use crate::{
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::Input as AcquireInput,
-        map_info::{MAP_RANK_DIGITS, MapInfoEvent, RANK_KEYS},
+        map_info::{MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetCommand, WidgetModules},
     },
 };
@@ -316,7 +316,6 @@ impl Coordinator {
         }
     }
 
-    /// Saves a map mod danger for the active character and redraws the popup row.
     fn rank_map_mod(
         &mut self,
         cx: &mut AsyncApp,
@@ -341,6 +340,24 @@ impl Coordinator {
         }
     }
 
+    pub(super) fn handle_map_rank_digit(
+        &mut self,
+        cx: &mut AsyncApp,
+        index: usize,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && let Some(&danger) = RANK_KEYS.get(index)
+            && let Some(hovered) = self
+                .overlays
+                .map_info
+                .as_ref()
+                .and_then(|(popup, _)| popup.rank_hover())
+        {
+            self.rank_map_mod(cx, hovered, Some(danger));
+        }
+    }
+
     pub(super) fn handle_acquire_event(
         &mut self,
         cx: &mut AsyncApp,
@@ -348,20 +365,6 @@ impl Coordinator {
         event: AcquireInput,
         generation: u64,
     ) {
-        if id == MAP_RANK_DIGITS {
-            if self.foreground_epoch.accepts(generation)
-                && let AcquireInput::Toggle(index) = event
-                && let Some(&danger) = RANK_KEYS.get(index)
-                && let Some(hovered) = self
-                    .overlays
-                    .map_info
-                    .as_ref()
-                    .and_then(|(popup, _)| popup.rank_hover())
-            {
-                self.rank_map_mod(cx, hovered, Some(danger));
-            }
-            return;
-        }
         if self.foreground_epoch.accepts(generation)
             && self
                 .attached

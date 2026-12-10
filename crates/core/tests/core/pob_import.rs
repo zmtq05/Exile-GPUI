@@ -1145,6 +1145,21 @@ fn seeded_export_encodings_agree_and_errors_hide_input() {
 }
 
 #[test]
+fn pob_notes_debug_output_hides_note_text() {
+    let notes = exile_core::pob::notes::parse_notes(
+        "Act 1
+secret route",
+    )
+    .unwrap();
+    let debug = format!("{notes:?}");
+    assert!(
+        !debug.contains("secret") && !debug.contains("Act 1"),
+        "{debug}"
+    );
+    assert!(debug.contains("<12 chars>"), "{debug}");
+}
+
+#[test]
 fn pob_notes_split_by_act_and_level_headings_with_colors() {
     use exile_core::pob::notes::{NoteSpan, SectionKey, notes_from_raw, notes_text, parse_notes};
 
@@ -1162,22 +1177,21 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
             Some(SectionKey::Act(2)),
         ]
     );
-    // A long sentence starting with "level 12" stays in its section.
     assert_eq!(notes.sections[2].lines.len(), 2);
     assert_eq!(
         notes.sections[1].lines[0],
         [
             NoteSpan {
-                color: Some(0xff_8000),
+                rgb: Some(0xff_8000),
                 text: "Act 1".into(),
             },
             NoteSpan {
-                color: None,
+                rgb: None,
                 text: " - start".into(),
             },
         ]
     );
-    assert_eq!(notes.sections[1].lines[1][1].color, Some(0x00_ff00));
+    assert_eq!(notes.sections[1].lines[1][1].rgb, Some(0x00_ff00));
     assert_eq!(notes.current_section(1, Some(5)), Some(1));
     assert_eq!(notes.current_section(2, None), Some(3));
     assert_eq!(notes.current_section(5, None), Some(3));

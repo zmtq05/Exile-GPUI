@@ -3,7 +3,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use exile_core::{
     detect::{CaptureContext, CaptureMethod},
-    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into},
     state::AppState,
 };
 use exile_platform::{
@@ -34,11 +34,10 @@ pub(super) const PANEL_NOTEPAD: usize = 5;
 pub(super) const PANEL_NOTES: usize = 6;
 const NOTES_GAP: i64 = 4;
 
-/// PoB notes sit on the guide's top-right corner, or below the guide when there is no room.
 pub(super) fn notes_rect(
     client: PhysicalRect,
     guide: PhysicalRect,
-    (width, height): (u32, u32),
+    PhysicalSize { width, height }: PhysicalSize,
 ) -> PhysicalRect {
     let right = i64::from(guide.x) + i64::from(guide.width);
     let above = i64::from(guide.y) - NOTES_GAP - i64::from(height);
@@ -58,18 +57,21 @@ pub(super) fn notes_rect(
     )
 }
 
-/// Open notes are as wide as the guide and as tall as the larger free side allows.
-pub(super) fn notes_limits(client: PhysicalRect, guide: PhysicalRect, font_size: u8) -> (u32, u32) {
+pub(super) fn notes_limits(
+    client: PhysicalRect,
+    guide: PhysicalRect,
+    font_size: u8,
+) -> PhysicalSize {
     let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
     let above = i64::from(guide.y) - i64::from(client.y);
     let below = i64::from(client.y) + i64::from(client.height)
         - i64::from(guide.y)
         - i64::from(guide.height);
     let room = (above.max(below) - NOTES_GAP).clamp(0, i64::from(client.height)) as u32;
-    (
-        guide.width.max(scaled(360)).min(client.width),
-        room.min(client.height * 3 / 5).max(scaled(120)),
-    )
+    PhysicalSize {
+        width: guide.width.max(scaled(360)).min(client.width),
+        height: room.min(client.height * 3 / 5).max(scaled(120)),
+    }
 }
 
 pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32)) -> PhysicalRect {
@@ -89,7 +91,7 @@ pub(super) fn panel_rect(
     state: &AppState,
     client: PhysicalRect,
     index: usize,
-    guide_size: (u32, u32),
+    guide_size: PhysicalSize,
     debug_height: u32,
     font_size: u8,
 ) -> PhysicalRect {
@@ -129,8 +131,7 @@ pub struct PanelVisibilityInput {
     pub slots_open: bool,
     pub acquire_open: bool,
     pub notepad_pinned: bool,
-    /// The active PoB has notes to show.
-    pub pob_notes: bool,
+    pub has_pob_notes: bool,
 }
 
 impl PanelVisibilityInput {
@@ -219,7 +220,7 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         guide_select: visible && input.slots_open,
         acquire: visible && input.acquire_open,
         notepad: visible && input.notepad_pinned,
-        pob_notes: visible && input.guide_open && input.pob_notes,
+        pob_notes: visible && input.guide_open && input.has_pob_notes,
     }
 }
 
@@ -295,13 +296,12 @@ fn notepad_rect(
 pub(super) struct Windows {
     pub(super) hwnds: [Hwnd; 7],
     pub(super) notices: NoticeWindows,
-    pub(super) guide_size: (u32, u32),
+    pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
     pub(super) select_size: (u32, u32),
-    /// Measured PoB notes panel, `None` when the active PoB has no notes.
-    pub(super) notes_size: Option<(u32, u32)>,
+    pub(super) notes_size: Option<PhysicalSize>,
     pub(super) menu_rect: PhysicalRect,
     pub(super) font_size: u8,
 }
@@ -340,7 +340,10 @@ impl Windows {
                     self.debug_height,
                     self.font_size,
                 ),
-                self.notes_size.unwrap_or((1, 1)),
+                self.notes_size.unwrap_or(PhysicalSize {
+                    width: 1,
+                    height: 1,
+                }),
             ),
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
@@ -699,7 +702,10 @@ mod tests {
         let windows = Windows {
             hwnds: [Hwnd(0); 7],
             notices: NoticeWindows::default(),
-            guide_size: (440, 220),
+            guide_size: PhysicalSize {
+                width: 440,
+                height: 220,
+            },
             guide_placement: None,
             debug_height: 0,
             notepad_rows: 2,
@@ -729,8 +735,12 @@ mod tests {
             width: 440,
             height: 180,
         };
+        let measured = PhysicalSize {
+            width: 80,
+            height: 30,
+        };
         assert_eq!(
-            notes_rect(client, low_guide, (80, 30)),
+            notes_rect(client, low_guide, measured),
             PhysicalRect {
                 x: 660,
                 y: 566,
@@ -739,14 +749,18 @@ mod tests {
             }
         );
         let top_guide = PhysicalRect { y: 10, ..low_guide };
-        assert_eq!(notes_rect(client, top_guide, (80, 30)).y, 194);
-        assert_eq!(notes_limits(client, low_guide, 14), (440, 480));
-        assert_eq!(notes_limits(client, top_guide, 14), (440, 480));
+        assert_eq!(notes_rect(client, top_guide, measured).y, 194);
+        let limits = PhysicalSize {
+            width: 440,
+            height: 480,
+        };
+        assert_eq!(notes_limits(client, low_guide, 14), limits);
+        assert_eq!(notes_limits(client, top_guide, 14), limits);
 
         let input = PanelVisibilityInput {
             attached: true,
             foreground: true,
-            pob_notes: true,
+            has_pob_notes: true,
             ..Default::default()
         };
         assert!(!panel_visibility(input).pob_notes);

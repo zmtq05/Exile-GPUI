@@ -1,6 +1,7 @@
 use std::{borrow::Cow, cell::Cell, rc::Rc, time::Duration};
 
 use exile_core::{
+    geometry::PhysicalSize,
     guide::Icon,
     timer::{TimerStatus, format_time},
 };
@@ -16,16 +17,14 @@ use super::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuidePanelEvent {
-    /// Physical (width, height) of the content, frame border included.
-    ContentSize(u32, u32),
+    ContentSize(PhysicalSize),
 }
 
-/// Lines wider than this (logical px at font 14) wrap; the window otherwise fits its text.
 const MAX_WIDTH: f32 = 640.;
 
 pub struct GuidePanel {
     session: Entity<SessionModel>,
-    content_size: (u32, u32),
+    content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -39,7 +38,7 @@ impl GuidePanel {
             _session_subscription: cx.observe(&session, |_, _, cx| cx.notify()),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             session,
-            content_size: (0, 0),
+            content_size: PhysicalSize::default(),
             vendor_wake: None,
         }
     }
@@ -50,7 +49,7 @@ impl Render for GuidePanel {
         let scale = window.scale_factor();
         let now = exile_platform::hook::tick_ms();
         let badge = self.session.read(cx).session.vendor_badge(now);
-        match badge.map(|(_, _, update)| update) {
+        match badge.map(|badge| badge.update) {
             Some(VendorBadgeUpdate::WakeAt(deadline)) => {
                 if self
                     .vendor_wake
@@ -81,11 +80,8 @@ impl Render for GuidePanel {
         let xp = model.session.xp_status();
         let theme = cx.global::<Theme>();
         let icons = cx.global::<IconSet>();
-        // Children are only as wide as their text; the widest one sets the window width.
         let pad_x = theme.px(10., scale);
         let content_width = Rc::new(Cell::new(Pixels::ZERO));
-        let separator = Rc::new(Cell::new(usize::MAX));
-        let mut children = 0;
         let mut body = div()
             .flex()
             .flex_col()
@@ -105,14 +101,12 @@ impl Render for GuidePanel {
                 .border(theme::px(theme::BORDER_WIDTH, scale))
                 .border_color(theme::WARNING_BORDER)
                 .text_color(theme::WARNING_TEXT);
-            children += 1;
             body = body.child(match warning {
                 Cow::Borrowed(text) => banner.child(text),
                 Cow::Owned(text) => banner.child(text),
             });
         }
         if model.session.guide_missing() {
-            children += 1;
             body = body.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
@@ -168,7 +162,6 @@ impl Render for GuidePanel {
             );
         }
         body = body.child(lines);
-        children += 1;
         let small = |color| {
             div()
                 .flex_shrink_0()
@@ -193,7 +186,6 @@ impl Render for GuidePanel {
         } else {
             footer = footer.child(small(theme::DIM_TEXT).child(format!("{}막", step.act)));
         }
-        // In the safe zone there is nothing to say; outside it, only how far out.
         if let Some(status) = xp {
             use exile_core::xp::XpStatus;
             let shown = match status {
@@ -215,8 +207,7 @@ impl Render for GuidePanel {
                 );
             }
         }
-        if let Some((level, opacity, _)) = badge {
-            // Vendor stock refreshed: the shop icon and the level it unlocked at.
+        if let Some(badge) = badge {
             let height = theme.px(14., scale);
             footer = footer.child(
                 small(theme::WARNING_TEXT)
@@ -224,16 +215,14 @@ impl Render for GuidePanel {
                     .flex()
                     .items_center()
                     .gap(theme.px(2., scale))
-                    .opacity(opacity)
+                    .opacity(badge.opacity)
                     .child(icons.inline(Icon::Buy, height).map_or_else(
                         || div().child("¤").into_any_element(),
                         |icon| icon.into_any_element(),
                     ))
-                    .child(level.to_string()),
+                    .child(badge.level.to_string()),
             );
         }
-        // Spans the whole body; clipped to the window, so it is left out of the width.
-        separator.set(children);
         body = body
             .child(
                 div()
@@ -243,15 +232,15 @@ impl Render for GuidePanel {
             )
             .child(footer);
         let measured = content_width.clone();
-        let skip = separator.clone();
         body = body.on_children_prepainted(move |bounds, _, _| {
             let Some(left) = bounds.iter().map(|b| b.left()).reduce(Pixels::min) else {
                 return;
             };
+            let separator = bounds.len() - 2;
             let right = bounds
                 .iter()
                 .enumerate()
-                .filter(|&(i, _)| i != skip.get())
+                .filter(|&(i, _)| i != separator)
                 .map(|(_, b)| b.right())
                 .fold(left, Pixels::max);
             measured.set(right - left + pad_x * 2.);
@@ -269,12 +258,14 @@ impl Render for GuidePanel {
                     return;
                 }
                 let border = 2. * theme::BORDER_WIDTH;
-                let height = (f32::from(bounds[0].size.height) * scale + border).ceil() as u32;
-                let width = (f32::from(content_width.get()) * scale + border).ceil() as u32;
+                let size = PhysicalSize {
+                    width: (f32::from(content_width.get()) * scale + border).ceil() as u32,
+                    height: (f32::from(bounds[0].size.height) * scale + border).ceil() as u32,
+                };
                 let _ = view.update(cx, |panel, cx| {
-                    if (width, height) != panel.content_size {
-                        panel.content_size = (width, height);
-                        cx.emit(GuidePanelEvent::ContentSize(width, height));
+                    if size != panel.content_size {
+                        panel.content_size = size;
+                        cx.emit(GuidePanelEvent::ContentSize(size));
                     }
                 });
             });

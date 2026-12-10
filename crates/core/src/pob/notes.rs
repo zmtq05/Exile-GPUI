@@ -1,22 +1,27 @@
-//! PoB "Notes" tab text, split into colored lines and act or level sections for display.
-//!
-//! Notes are the user's own build text. They are shown on screen only and never logged.
-
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use super::decode::decode;
 
-/// Longest note text kept, in characters. Longer notes are cut.
 pub const MAX_NOTE_CHARS: usize = 64 * 1024;
-/// A heading is a short line, so body sentences that start with "Level 12 …" stay body text.
 const MAX_HEADING_CHARS: usize = 40;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NoteSpan {
-    /// `0xRRGGBB` from a PoB color code; `None` is the normal text color.
-    pub color: Option<u32>,
+    pub rgb: Option<u32>,
     pub text: String,
+}
+
+impl std::fmt::Debug for NoteSpan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NoteSpan")
+            .field("rgb", &self.rgb)
+            .field(
+                "text",
+                &format_args!("<{} chars>", self.text.chars().count()),
+            )
+            .finish()
+    }
 }
 
 pub type NoteLine = Vec<NoteSpan>;
@@ -29,7 +34,6 @@ pub enum SectionKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteSection {
-    /// Set when the first line is an act or level heading.
     pub key: Option<SectionKey>,
     pub lines: Vec<NoteLine>,
 }
@@ -39,45 +43,48 @@ pub struct PobNotes {
     pub sections: Vec<NoteSection>,
 }
 
-impl PobNotes {
-    /// The section to show for the current act and character level.
-    ///
-    /// Act headings win over level headings. `None` means start at the top.
-    pub fn current_section(&self, act: u8, level: Option<u32>) -> Option<usize> {
-        let last_at_or_before = |matches: &dyn Fn(SectionKey) -> Option<bool>| {
-            let mut any = false;
-            let mut found = None;
-            for (index, section) in self.sections.iter().enumerate() {
-                if let Some(reached) = section.key.and_then(matches) {
-                    any = true;
-                    if reached {
-                        found = Some(index);
-                    }
-                }
-            }
-            any.then_some(found)
-        };
-        if let Some(found) = last_at_or_before(&|key| match key {
-            SectionKey::Act(start) => Some(start <= act),
-            SectionKey::Level(_) => None,
-        }) {
-            return found;
+impl SectionKey {
+    fn act(self) -> Option<u32> {
+        match self {
+            Self::Act(act) => Some(u32::from(act)),
+            Self::Level(_) => None,
         }
-        let level = level?;
-        last_at_or_before(&|key| match key {
-            SectionKey::Level(start) => Some(start <= level),
-            SectionKey::Act(_) => None,
-        })
-        .flatten()
+    }
+
+    fn level(self) -> Option<u32> {
+        match self {
+            Self::Level(level) => Some(level),
+            Self::Act(_) => None,
+        }
     }
 }
 
-/// Notes of a stored PoB (raw XML or an export code). `None` when there are none.
+impl PobNotes {
+    pub fn current_section(&self, act: u8, level: Option<u32>) -> Option<usize> {
+        let last_reached = |start: fn(SectionKey) -> Option<u32>, reached: u32| {
+            self.sections.iter().rposition(|section| {
+                section
+                    .key
+                    .and_then(start)
+                    .is_some_and(|start| start <= reached)
+            })
+        };
+        let has_act_headings = self
+            .sections
+            .iter()
+            .any(|section| section.key.and_then(SectionKey::act).is_some());
+        if has_act_headings {
+            last_reached(SectionKey::act, u32::from(act))
+        } else {
+            last_reached(SectionKey::level, level?)
+        }
+    }
+}
+
 pub fn notes_from_raw(raw: &str) -> Option<PobNotes> {
     parse_notes(&notes_text(&decode(raw).ok()?)?)
 }
 
-/// Text inside the root's `<Notes>` element, with entities resolved.
 pub fn notes_text(xml: &[u8]) -> Option<String> {
     let mut reader = Reader::from_reader(xml);
     let mut depth = 0usize;
@@ -120,7 +127,6 @@ pub fn notes_text(xml: &[u8]) -> Option<String> {
     Some(text)
 }
 
-/// Splits note text into sections at act or level heading lines.
 pub fn parse_notes(text: &str) -> Option<PobNotes> {
     let text: String = text.chars().take(MAX_NOTE_CHARS).collect();
     let mut lines: Vec<NoteLine> = text
@@ -201,7 +207,7 @@ fn colored_spans(line: &str) -> NoteLine {
             Some((next, len)) => {
                 if !text.is_empty() {
                     spans.push(NoteSpan {
-                        color,
+                        rgb: color,
                         text: std::mem::take(&mut text),
                     });
                 }
@@ -216,12 +222,11 @@ fn colored_spans(line: &str) -> NoteLine {
     }
     text.push_str(rest);
     if !text.is_empty() || spans.is_empty() {
-        spans.push(NoteSpan { color, text });
+        spans.push(NoteSpan { rgb: color, text });
     }
     spans
 }
 
-/// Reads "Act 3", "Acts 1-3", "3막", "Level 12", "Lvl 28", "레벨 12" style headings.
 fn heading_key(line: &str) -> Option<SectionKey> {
     let trimmed = line.trim_matches(|ch: char| {
         ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '[' | ']' | '|' | ':')
@@ -235,7 +240,6 @@ fn heading_key(line: &str) -> Option<SectionKey> {
             .strip_prefix(prefix)?
             .trim_start_matches([' ', '.', ':']);
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        // "Act 1 - start" and "Level 12-28" are headings; "level 12 you should" is a sentence.
         let after = rest[digits.len()..].trim_start();
         let heading_end = after.is_empty()
             || after.starts_with(['-', '~', ':', '–', '—', '(', '|', '/', '+'])

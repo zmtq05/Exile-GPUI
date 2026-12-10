@@ -43,7 +43,6 @@ impl QolModel {
         }
     }
 
-    /// Stores the running alarms so a restart picks them up again.
     pub(crate) fn persist_alarms(&mut self, now: Instant) {
         let mut notes = self.notes.clone();
         notes.alarms = self.clock.saved(now, unix_now());

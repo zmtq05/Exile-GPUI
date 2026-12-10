@@ -61,6 +61,13 @@ pub(crate) enum VendorBadgeUpdate {
     Animate,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VendorBadge {
+    pub(crate) level: u32,
+    pub(crate) opacity: f32,
+    pub(crate) update: VendorBadgeUpdate,
+}
+
 pub(super) type ParsedTemplates = HashMap<String, Vec<Piece>>;
 
 pub(super) struct CachedDisplay {
@@ -192,29 +199,32 @@ impl Session {
         self.vendor_visible_at = None;
     }
 
-    pub(crate) fn vendor_badge(&self, now: u32) -> Option<(u32, f32, VendorBadgeUpdate)> {
+    pub(crate) fn vendor_badge(&self, now: u32) -> Option<VendorBadge> {
         if !self.guide_enabled {
             return None;
         }
         let level = self.vendor_level?;
         let shown = self.vendor_visible_at?;
+        let badge = |opacity, update| VendorBadge {
+            level,
+            opacity,
+            update,
+        };
         if self.vendor_alert == exile_core::settings::VendorAlert::LevelUp {
             let elapsed = now.wrapping_sub(shown);
             match elapsed {
-                0..3_000 => Some((
-                    level,
+                0..3_000 => Some(badge(
                     1.,
                     VendorBadgeUpdate::WakeAt(shown.wrapping_add(3_000)),
                 )),
-                3_000..4_000 => Some((
-                    level,
+                3_000..4_000 => Some(badge(
                     (4_000 - elapsed) as f32 / 1_000.,
                     VendorBadgeUpdate::Animate,
                 )),
                 _ => None,
             }
         } else {
-            Some((level, 1., VendorBadgeUpdate::Idle))
+            Some(badge(1., VendorBadgeUpdate::Idle))
         }
     }
 

@@ -27,7 +27,10 @@ use crate::{
     omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
     paste::PasteWorker,
     session::{NoticeAction, NoticeLevel, Session, UiNotice},
-    ui::{DebugState, SessionModel, acquire_popup::Input as AcquireInput, toast::PublishedNotice},
+    ui::{
+        DebugState, SessionModel, acquire_popup::Input as AcquireInput, map_info::MAP_RANK_DIGITS,
+        toast::PublishedNotice,
+    },
     watch::WatchResult,
 };
 
@@ -401,10 +404,16 @@ pub(super) fn hook_pump(
                             row,
                             generation: id,
                         } => {
-                            let _ = menu_tx.try_send(MenuInput::Acquire {
-                                id,
-                                event: AcquireInput::Toggle(usize::from(row - 1)),
-                                generation: foreground_epoch.current(),
+                            let index = usize::from(row - 1);
+                            let generation = foreground_epoch.current();
+                            let _ = menu_tx.try_send(if id == MAP_RANK_DIGITS {
+                                MenuInput::MapRankDigit { index, generation }
+                            } else {
+                                MenuInput::Acquire {
+                                    id,
+                                    event: AcquireInput::Toggle(index),
+                                    generation,
+                                }
                             });
                         }
                         HookEvent::Action {

@@ -1,13 +1,13 @@
-//! PoB notes beside the guide: a tab that opens into the notes, starting at the current act
-//! or level section. Notes are shown here only and never logged.
-
 use std::{
     cell::Cell,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
 
-use exile_core::pob::notes::{NoteLine, PobNotes, notes_from_raw};
+use exile_core::{
+    geometry::PhysicalSize,
+    pob::notes::{NoteLine, PobNotes, notes_from_raw},
+};
 use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FontWeight, Point, ScrollHandle, Subscription,
     Window, div, prelude::*, px, rgb,
@@ -22,12 +22,8 @@ use super::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PobNotesEvent {
-    /// Physical size of the panel, or `None` when the active PoB has no notes.
-    Size(Option<(u32, u32)>),
+    Size(Option<PhysicalSize>),
 }
-
-/// Last size sent, so a frame with the same size sends nothing. Outer `None`: none sent yet.
-type Reported = Rc<Cell<Option<Option<(u32, u32)>>>>;
 
 pub struct PobNotesView {
     session: Entity<SessionModel>,
@@ -35,11 +31,10 @@ pub struct PobNotesView {
     notes: Option<Rc<PobNotes>>,
     current: Option<usize>,
     expanded: bool,
-    /// Physical `(width, max height)` set from the guide and game window.
-    limits: (u32, u32),
+    limits: PhysicalSize,
     scroll: ScrollHandle,
     scroll_to: Rc<Cell<Option<usize>>>,
-    reported: Reported,
+    reported: Rc<Cell<Option<PhysicalSize>>>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
 }
@@ -56,14 +51,17 @@ impl PobNotesView {
             notes: None,
             current: None,
             expanded: false,
-            limits: (440, 400),
+            limits: PhysicalSize {
+                width: 440,
+                height: 400,
+            },
             scroll: ScrollHandle::new(),
             scroll_to: Rc::default(),
             reported: Rc::default(),
         }
     }
 
-    pub fn set_limits(&mut self, limits: (u32, u32), cx: &mut Context<Self>) {
+    pub fn set_limits(&mut self, limits: PhysicalSize, cx: &mut Context<Self>) {
         if self.limits != limits {
             self.limits = limits;
             cx.notify();
@@ -117,7 +115,7 @@ fn note_line(line: &NoteLine, heading: bool, theme: &Theme, scale: f32) -> gpui:
         .when(!empty, |div| {
             div.children(line.iter().map(|span| {
                 gpui::div()
-                    .when_some(span.color, |span, color| span.text_color(rgb(color)))
+                    .when_some(span.rgb, |span, color| span.text_color(rgb(color)))
                     .child(span.text.clone())
             }))
         })
@@ -129,15 +127,15 @@ impl Render for PobNotesView {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let reported = Rc::clone(&self.reported);
-        let measure = move |size: (u32, u32), cx: &mut gpui::App, view: &Entity<Self>| {
-            if reported.replace(Some(Some(size))) != Some(Some(size)) {
+        let measure = move |size: PhysicalSize, cx: &mut gpui::App, view: &Entity<Self>| {
+            if reported.replace(Some(size)) != Some(size) {
                 view.update(cx, |_, cx| cx.emit(PobNotesEvent::Size(Some(size))));
             }
         };
         let entity = cx.entity();
         let Some(notes) = self.notes.clone() else {
             // Rendering holds this entity, so emit directly rather than through `measure`.
-            if self.reported.replace(Some(None)) != Some(None) {
+            if self.reported.take().is_some() {
                 cx.emit(PobNotesEvent::Size(None));
             }
             return div().size_full();
@@ -163,7 +161,7 @@ impl Render for PobNotesView {
                 }
             }));
 
-        let (width, max_height) = self.limits;
+        let limits = self.limits;
         let panel = if self.expanded {
             let current = self.current;
             let scroll_to = Rc::clone(&self.scroll_to);
@@ -213,8 +211,8 @@ impl Render for PobNotesView {
                 .overflow_hidden()
                 .debug_selector(|| "pob-notes-panel".into())
                 .flex_shrink_0()
-                .w(theme::px(width as f32, scale))
-                .max_h(theme::px(max_height as f32, scale))
+                .w(theme::px(limits.width as f32, scale))
+                .max_h(theme::px(limits.height as f32, scale))
                 .child(
                     div()
                         .flex()
@@ -268,10 +266,10 @@ impl Render for PobNotesView {
             .on_children_prepainted(move |bounds, window, cx| {
                 let scale = window.scale_factor();
                 if let Some(panel) = bounds.first() {
-                    let size = (
-                        (f32::from(panel.size.width) * scale).ceil() as u32,
-                        (f32::from(panel.size.height) * scale).ceil() as u32,
-                    );
+                    let size = PhysicalSize {
+                        width: (f32::from(panel.size.width) * scale).ceil() as u32,
+                        height: (f32::from(panel.size.height) * scale).ceil() as u32,
+                    };
                     measure(size, cx, &entity);
                 }
             })

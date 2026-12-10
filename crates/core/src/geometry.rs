@@ -12,6 +12,12 @@ pub struct PhysicalRect {
     pub height: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 impl PhysicalRect {
     pub fn center(&self) -> PhysicalPoint {
         PhysicalPoint {

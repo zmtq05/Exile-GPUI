@@ -188,7 +188,6 @@ pub enum AreaKind {
     Other,
 }
 
-/// Non-`Map*` endgame content that Exile-UI tracks as its own run (`Maptracker_Check`).
 const POE1_RUN_PREFIXES: [&str; 17] = [
     "maven",
     "betrayal",
@@ -214,7 +213,6 @@ const POE2_RUN_PREFIXES: [&str; 4] = [
     "expeditionlogbook",
     "expeditionleagueboss",
 ];
-/// Hubs that Exile-UI treats like a hideout (`Maptracker_Towncheck`).
 const HUB_PREFIXES: [&str; 4] = ["heisthub", "menagerie", "sanctumfoyer", "abyss_hub"];
 
 fn starts_with_any(id: &str, prefixes: &[&str]) -> bool {
@@ -398,7 +396,6 @@ pub struct MechanicStat {
     pub avg_secs: u64,
 }
 
-/// Per-mechanic run counts over `runs`, most frequent first; ties keep the mechanic order.
 pub fn mechanic_stats(runs: &[MapRunRecord]) -> Vec<MechanicStat> {
     let mut stats: Vec<MechanicStat> = LeagueMechanic::ALL
         .into_iter()

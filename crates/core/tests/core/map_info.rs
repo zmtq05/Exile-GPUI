@@ -184,9 +184,8 @@ Maps can only be used once.";
     assert_eq!(report.critical_count(), 2);
     assert_eq!(report.warn_count(), 1);
 
-    // A character's choices win over the global lists and reorder by danger.
     let mut character = report.clone();
-    character.apply_overrides(&MapModOverrides::from([
+    character.apply_overrides_and_sort(&MapModOverrides::from([
         ("reflect_phys".into(), ModDanger::Critical),
         ("crit".into(), ModDanger::Safe),
         ("not_a_rule".into(), ModDanger::Warn),
@@ -205,9 +204,8 @@ Maps can only be used once.";
             ("crit", ModDanger::Safe),
         ]
     );
-    // A live change keeps the row where it is.
-    assert!(character.set_danger("no_regen", ModDanger::Safe));
-    assert!(!character.set_danger("no_regen", ModDanger::Safe));
+    assert!(character.set_danger_in_place("no_regen", ModDanger::Safe));
+    assert!(!character.set_danger_in_place("no_regen", ModDanger::Safe));
     assert_eq!(character.mods[2].id, "no_regen");
     assert_eq!(character.warn_count(), 0);
     assert_eq!(

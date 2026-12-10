@@ -27,16 +27,12 @@ pub enum MapInfoEvent {
     Close,
     OpenItemLinks,
     Copy,
-    /// The rule row under the cursor, which number keys rank.
     Hover(Option<&'static str>),
-    /// Right click returns the rule to the global setting.
     Rank(&'static str, Option<ModDanger>),
 }
 
-/// Number-key owner id while a map mod row is hovered. Acquire popups count up from 1.
 pub const MAP_RANK_DIGITS: u64 = u64::MAX >> 4;
 
-/// Number keys over a mod row, least to most dangerous like Exile-UI's ranks 1-4.
 pub const RANK_KEYS: [ModDanger; 4] = [
     ModDanger::Safe,
     ModDanger::Info,
@@ -648,15 +644,20 @@ pub(crate) enum MapInfoPlacement {
     Unchanged,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClickWatch {
+    Unarmed,
+    Armed,
+    Off,
+}
+
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
     hook: Option<Rc<HookHandle>>,
-    /// Kept apart from `hook`, which placement drops when the click watch fails.
-    rank_hook: Option<Rc<HookHandle>>,
     rank_hover: Option<&'static str>,
     dismiss_id: u64,
-    watch_armed: bool,
+    click_watch: ClickWatch,
     measured: Rc<Cell<u32>>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
@@ -716,11 +717,14 @@ impl MapInfoWindow {
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
-            rank_hook: hook.clone(),
             rank_hover: None,
+            click_watch: if hook.is_some() {
+                ClickWatch::Unarmed
+            } else {
+                ClickWatch::Off
+            },
             hook,
             dismiss_id,
-            watch_armed: false,
             measured,
             font_size,
             cursor,
@@ -737,10 +741,9 @@ impl MapInfoWindow {
         self.rank_hover
     }
 
-    /// Number keys go to the hovered row; leaving every row releases them.
     pub(crate) fn hover_rank(&mut self, id: Option<&'static str>) {
         let was = std::mem::replace(&mut self.rank_hover, id);
-        if let Some(hook) = &self.rank_hook {
+        if let Some(hook) = &self.hook {
             if id.is_some() {
                 hook.set_acquire_digits(RANK_KEYS.len() as u8, MAP_RANK_DIGITS);
             } else if was.is_some() {
@@ -749,10 +752,9 @@ impl MapInfoWindow {
         }
     }
 
-    /// Redraws one rule's danger after a rank change.
     pub(crate) fn set_danger(&self, cx: &mut AsyncApp, id: &str, danger: ModDanger) {
         let _ = self.window.handle().update(cx, |view, _, cx| {
-            if view.report.set_danger(id, danger) {
+            if view.report.set_danger_in_place(id, danger) {
                 cx.notify();
             }
         });
@@ -793,15 +795,17 @@ impl MapInfoWindow {
         let moved = self.placed != Some(rect);
         if rect.width == 0
             || rect.height == 0
-            || (!moved && (self.watch_armed || self.hook.is_none()))
+            || (!moved && self.click_watch != ClickWatch::Unarmed)
             || !foreground()
         {
             return MapInfoPlacement::Unchanged;
         }
-        if let Some(hook) = &self.hook {
-            if moved && self.watch_armed {
+        if self.click_watch != ClickWatch::Off
+            && let Some(hook) = &self.hook
+        {
+            if moved && self.click_watch == ClickWatch::Armed {
                 // The hook has a single rectangle. Disarm it before moving the window.
-                self.watch_armed = false;
+                self.click_watch = ClickWatch::Unarmed;
                 hook.clear_item_menu();
                 hook.prepare_item_menu(self.dismiss_id);
             }
@@ -810,7 +814,7 @@ impl MapInfoWindow {
                 Some(false) => {
                     log::warn!("지도 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
                     hook.clear_item_menu();
-                    self.hook = None;
+                    self.click_watch = ClickWatch::Off;
                 }
                 Some(true) => {}
             }
@@ -818,9 +822,11 @@ impl MapInfoWindow {
         if place_overlay_and_measure(hwnd, rect) != Some(rect) || !foreground() {
             return MapInfoPlacement::Unchanged;
         }
-        if let Some(hook) = &self.hook {
+        if self.click_watch != ClickWatch::Off
+            && let Some(hook) = &self.hook
+        {
             hook.activate_item_menu(self.dismiss_id, rect);
-            self.watch_armed = true;
+            self.click_watch = ClickWatch::Armed;
         }
         if self.placed.replace(rect).is_none() {
             window::show(hwnd);
@@ -835,7 +841,9 @@ impl MapInfoWindow {
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }
-        if let Some(hook) = &self.hook {
+        if self.click_watch != ClickWatch::Off
+            && let Some(hook) = &self.hook
+        {
             hook.clear_item_menu();
         }
         self.window.close(cx);

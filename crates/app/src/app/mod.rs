@@ -29,7 +29,7 @@ use exile_core::{
     datapack::DataPack,
     detect::CaptureContext,
     game::Game,
-    geometry::{PhysicalPoint, PhysicalRect},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
     guide::{
         Guide,
         sources::{SourceDirs, file_hash, load_guide},
@@ -460,8 +460,8 @@ enum MenuInput {
     },
     StartPatch(Option<String>),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
-    GuideSize(u32, u32),
-    NotesSize(Option<(u32, u32)>),
+    GuideSize(PhysicalSize),
+    NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         request: u64,
         result: Option<crate::ui::guide_hint::LoadedHints>,
@@ -535,6 +535,10 @@ enum MenuInput {
     Acquire {
         id: u64,
         event: AcquireInput,
+        generation: u64,
+    },
+    MapRankDigit {
+        index: usize,
         generation: u64,
     },
     Calibration {

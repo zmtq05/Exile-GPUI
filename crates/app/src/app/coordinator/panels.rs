@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use exile_core::input::Mode;
+use exile_core::{geometry::PhysicalSize, input::Mode};
 use exile_platform::{game, hook::tick_ms, window};
 use gpui::AsyncApp;
 
@@ -129,7 +129,7 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         prev_select_size: (u32, u32),
-        prev_guide_size: (u32, u32),
+        prev_guide_size: PhysicalSize,
         prev_debug_height: u32,
         guide_client_changed: bool,
     ) -> (Option<Instant>, bool) {
@@ -164,7 +164,7 @@ impl Coordinator {
             menu_open,
             slots_open,
             acquire_open: popup_open,
-            pob_notes: self.windows.notes_size.is_some(),
+            has_pob_notes: self.windows.notes_size.is_some(),
             notepad_pinned: self.settings.qol.notepad_enabled
                 && self.notepad_visible
                 && has_pins
@@ -280,7 +280,6 @@ impl Coordinator {
                 || old_note_rows != self.windows.notepad_rows
                 || prev_guide_size != self.windows.guide_size
                 || desired.guide != self.shown.guide,
-            // Checked against the window's own rect below.
             false,
         ];
         if desired.pob_notes

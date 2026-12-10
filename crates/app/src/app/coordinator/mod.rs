@@ -22,7 +22,7 @@ use std::{
 use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
-    geometry::PhysicalRect,
+    geometry::{PhysicalRect, PhysicalSize},
     map_tracker::{MapRunRecord, MapTracker, parse_map_runs_csv},
     search_strings::SearchStrings,
     settings::Settings,
@@ -168,8 +168,8 @@ pub(super) fn start(
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &GuidePanelEvent, _| {
-                let GuidePanelEvent::ContentSize(width, height) = *event;
-                let _ = guide_tx.try_send(MenuInput::GuideSize(width, height));
+                let GuidePanelEvent::ContentSize(size) = *event;
+                let _ = guide_tx.try_send(MenuInput::GuideSize(size));
             },
         ));
         GuidePanel::new(model.clone(), cx)
@@ -515,7 +515,10 @@ pub(super) fn start(
             notices: NoticeWindows::default(),
             select_size: guide_select::physical_size(14, 1),
             notes_size: None,
-            guide_size: (0, initial.height),
+            guide_size: PhysicalSize {
+                width: 0,
+                height: initial.height,
+            },
             guide_placement: None,
             debug_height: initial.height,
             menu_rect: initial,

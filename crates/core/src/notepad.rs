@@ -30,7 +30,6 @@ pub struct NotepadStore {
     pub tabs: Vec<NoteTab>,
     pub active_tab: usize,
     pub alarm_presets_mins: Vec<u16>,
-    /// Running alarms, kept so they survive a restart.
     pub alarms: Vec<SavedAlarm>,
 }
 
@@ -38,8 +37,7 @@ pub struct NotepadStore {
 pub struct SavedAlarm {
     pub label: String,
     pub total_secs: u64,
-    /// Wall-clock end time in Unix seconds.
-    pub ends_at: u64,
+    pub ends_at_unix_secs: u64,
 }
 
 impl Versioned for NotepadStore {}
@@ -248,13 +246,12 @@ impl AlarmClock {
         &self.active
     }
 
-    /// Restores saved alarms; one that ended while the app was closed is due at `now`.
     pub fn restore(&mut self, saved: &[SavedAlarm], now: Instant, now_unix: u64) {
         for alarm in saved {
             if self.active.len() >= MAX_ACTIVE_ALARMS {
                 break;
             }
-            let remaining = Duration::from_secs(alarm.ends_at.saturating_sub(now_unix));
+            let remaining = Duration::from_secs(alarm.ends_at_unix_secs.saturating_sub(now_unix));
             let (Some(deadline), Some(id)) =
                 (now.checked_add(remaining), self.next_id.checked_add(1))
             else {
@@ -277,7 +274,7 @@ impl AlarmClock {
             .map(|alarm| SavedAlarm {
                 label: alarm.label.clone(),
                 total_secs: alarm.total_secs,
-                ends_at: now_unix.saturating_add(alarm.remaining_secs(now)),
+                ends_at_unix_secs: now_unix.saturating_add(alarm.remaining_secs(now)),
             })
             .collect()
     }
@@ -316,12 +313,12 @@ mod tests {
                 SavedAlarm {
                     label: "5분 알람".into(),
                     total_secs: 300,
-                    ends_at: 1_270
+                    ends_at_unix_secs: 1_270
                 },
                 SavedAlarm {
                     label: "플라스크".into(),
                     total_secs: 60,
-                    ends_at: 1_030
+                    ends_at_unix_secs: 1_030
                 },
             ]
         );
@@ -395,7 +392,7 @@ mod tests {
 람"
                     .into(),
                     total_secs: 60,
-                    ends_at: 1,
+                    ends_at_unix_secs: 1,
                 };
                 MAX_ACTIVE_ALARMS + 1
             ],

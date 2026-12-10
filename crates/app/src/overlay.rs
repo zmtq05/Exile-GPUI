@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use anyhow::{Result, bail};
 use exile_core::{
-    geometry::{PhysicalPoint, PhysicalRect, clamp_into, to_logical},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into, to_logical},
     tree::layout::{Bounds as TreeBounds, fit as tree_fit},
 };
 use exile_platform::window::{self, WindowMode};
@@ -18,13 +18,13 @@ thread_local! {
     static FLUSH_SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The guide is as large as its content. Its bottom edge stays fixed, and so does the side
-/// nearer the client's edge: the left edge on the left half, the right edge on the right
-/// half; unsaved, it is centred.
 pub fn guide_rect(
     client: PhysicalRect,
     saved: Option<PhysicalRect>,
-    (content_width, content_height): (u32, u32),
+    PhysicalSize {
+        width: content_width,
+        height: content_height,
+    }: PhysicalSize,
     font_size: u8,
 ) -> PhysicalRect {
     let top = i64::from(client.y);
@@ -74,8 +74,8 @@ pub(crate) fn guide_hint_rect(
     let above = i64::from(guide.center().y) >= top + i64::from(screen.height / 2);
     let anchor = (if above { guide_top } else { guide_bottom }).clamp(top, bottom);
     let room = (if above { anchor - top } else { bottom - anchor }) as u64;
-    // The guide is only as wide as its text; a picture still gets a quarter of the screen.
-    let width = u64::from(guide.width.max(screen.width / 4).min(screen.width))
+    let min_width = screen.width / 4;
+    let width = u64::from(guide.width.max(min_width).min(screen.width))
         .min(room * u64::from(image_width) / u64::from(image_height)) as u32;
     if width == 0 {
         log::debug!("그림 힌트를 둘 자리가 없습니다: 가이드 위·아래 여유 {room}px");

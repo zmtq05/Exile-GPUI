@@ -360,7 +360,7 @@ impl Coordinator {
                 let overrides = self
                     .model
                     .read_with(cx, |m, _| m.session.active_state().map_mod_dangers.clone());
-                report.apply_overrides(&overrides);
+                report.apply_overrides_and_sort(&overrides);
                 let view = MapInfoView::new(report, !links.entries.is_empty())
                     .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
                 match MapInfoWindow::open(

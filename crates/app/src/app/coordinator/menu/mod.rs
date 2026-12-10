@@ -294,8 +294,8 @@ impl Coordinator {
                     self.yield_for_forced_redraw(cx).await;
                     continue;
                 }
-                MenuInput::GuideSize(width, height) => {
-                    self.windows.guide_size = (width, height);
+                MenuInput::GuideSize(size) => {
+                    self.windows.guide_size = size;
                     continue;
                 }
                 MenuInput::NotesSize(size) => {
@@ -548,6 +548,10 @@ impl Coordinator {
                     generation,
                 } => {
                     self.handle_acquire_event(cx, id, event, generation);
+                    continue;
+                }
+                MenuInput::MapRankDigit { index, generation } => {
+                    self.handle_map_rank_digit(cx, index, generation);
                     continue;
                 }
                 event => {

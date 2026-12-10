@@ -106,7 +106,6 @@ fn tab_opens_notes_at_the_current_act_section() {
     let current = cx.debug_bounds("pob-notes-current").unwrap();
     let act_two = cx.debug_bounds("pob-notes-section-2").unwrap();
     assert!(act_two.contains(&current.center()));
-    // Act 2 starts 40 lines down; opening scrolls it to the top of the note body.
     let panel = cx.debug_bounds("pob-notes-panel").unwrap();
     assert!(
         act_two.origin.y - panel.origin.y < px(80.),
@@ -124,6 +123,11 @@ fn tab_opens_notes_at_the_current_act_section() {
 fn a_pob_without_notes_reports_no_panel() {
     let mut app = TestAppContext::single();
     let (_, cx, events) = open(&mut app, "\n  \n");
-    assert_eq!(events.borrow().last(), Some(&PobNotesEvent::Size(None)));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|event| *event == PobNotesEvent::Size(None))
+    );
     assert!(cx.debug_bounds("pob-notes-toggle").is_none());
 }

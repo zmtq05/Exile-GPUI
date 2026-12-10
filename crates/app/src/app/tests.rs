@@ -13,7 +13,7 @@ use crate::{
 };
 use exile_core::{
     detect::{CalibrationEntry, CaptureMethod},
-    geometry::PhysicalRect,
+    geometry::{PhysicalRect, PhysicalSize},
     guide::{guide_files_in, read_guide_files},
     ids::{AreaId, StepId},
     input::Action,
@@ -3051,7 +3051,19 @@ fn default_panels_are_client_relative_and_clamped() {
         width: 1200,
         height: 800,
     };
-    let rects = [0, 1].map(|i| panel_rect(&AppState::default(), client, i, (0, 240), 360, 14));
+    let rects = [0, 1].map(|i| {
+        panel_rect(
+            &AppState::default(),
+            client,
+            i,
+            PhysicalSize {
+                width: 0,
+                height: 240,
+            },
+            360,
+            14,
+        )
+    });
     assert_eq!(
         rects[0],
         PhysicalRect {
@@ -3096,7 +3108,19 @@ fn default_panels_are_client_relative_and_clamped() {
         width: 320,
         height: 200,
     };
-    for rect in [0, 1].map(|i| panel_rect(&AppState::default(), tiny, i, (0, 240), 360, 14)) {
+    for rect in [0, 1].map(|i| {
+        panel_rect(
+            &AppState::default(),
+            tiny,
+            i,
+            PhysicalSize {
+                width: 0,
+                height: 240,
+            },
+            360,
+            14,
+        )
+    }) {
         assert!(rect.x >= tiny.x && rect.y >= tiny.y);
         assert!(rect.x + rect.width as i32 <= tiny.x + tiny.width as i32);
         assert!(rect.y + rect.height as i32 <= tiny.y + tiny.height as i32);
@@ -3121,7 +3145,20 @@ fn saved_rectangles_are_clamped_without_mutating_state() {
         width: 500,
         height: 400,
     };
-    assert_eq!(panel_rect(&state, client, 0, (900, 1000), 360, 14), client);
+    assert_eq!(
+        panel_rect(
+            &state,
+            client,
+            0,
+            PhysicalSize {
+                width: 900,
+                height: 1000
+            },
+            360,
+            14
+        ),
+        client
+    );
     assert_eq!(state.window_rects["guide"].x, 50);
 }
 
@@ -3133,12 +3170,32 @@ fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
         width: 1200,
         height: 800,
     };
-    let default = panel_rect(&AppState::default(), client, 1, (0, 240), 310, 14);
+    let default = panel_rect(
+        &AppState::default(),
+        client,
+        1,
+        PhysicalSize {
+            width: 0,
+            height: 240,
+        },
+        310,
+        14,
+    );
     assert_eq!(
         (default.x, default.y, default.width, default.height),
         (536, 24, 640, 310)
     );
-    let large_font = panel_rect(&AppState::default(), client, 1, (0, 240), 310, 21);
+    let large_font = panel_rect(
+        &AppState::default(),
+        client,
+        1,
+        PhysicalSize {
+            width: 0,
+            height: 240,
+        },
+        310,
+        21,
+    );
     assert_eq!(
         (
             large_font.x,
@@ -3159,7 +3216,17 @@ fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
         },
     );
     assert_eq!(
-        panel_rect(&state, client, 1, (0, 240), 520, 14),
+        panel_rect(
+            &state,
+            client,
+            1,
+            PhysicalSize {
+                width: 0,
+                height: 240
+            },
+            520,
+            14
+        ),
         PhysicalRect {
             x: 100,
             y: 50,
@@ -3167,7 +3234,17 @@ fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
             height: 520
         }
     );
-    let tall = panel_rect(&state, client, 1, (0, 240), 2000, 14);
+    let tall = panel_rect(
+        &state,
+        client,
+        1,
+        PhysicalSize {
+            width: 0,
+            height: 240,
+        },
+        2000,
+        14,
+    );
     assert_eq!((tall.y, tall.height), (0, 800));
 }
 

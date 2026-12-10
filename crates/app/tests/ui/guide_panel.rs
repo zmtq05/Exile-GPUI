@@ -11,23 +11,29 @@ use exile_app::{
 };
 use exile_core::{
     datapack::DataPack,
-    geometry::PhysicalRect,
+    geometry::{PhysicalRect, PhysicalSize},
     guide::{Guide, parse_file},
     log::LogEvent,
     settings::Settings,
 };
 use gpui::{AppContext, TestAppContext, px, size};
 
+fn content(width: u32, height: u32) -> PhysicalSize {
+    PhysicalSize { width, height }
+}
+
+const UHD: PhysicalRect = PhysicalRect {
+    x: 0,
+    y: 0,
+    width: 3840,
+    height: 2160,
+};
+
 #[test]
-fn guide_grows_up_to_client_top_from_fixed_bottom() {
-    let client = PhysicalRect {
-        x: 0,
-        y: 0,
-        width: 3840,
-        height: 2160,
-    };
+fn unsaved_guide_is_as_wide_as_its_content_and_centered() {
+    let client = UHD;
     assert_eq!(
-        guide_rect(client, None, (0, 174), 14),
+        guide_rect(client, None, content(0, 174), 14),
         PhysicalRect {
             x: 1700,
             y: 1943,
@@ -35,10 +41,9 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
             height: 174
         }
     );
-    // Unsaved, a measured guide is as wide as its content and centred.
-    assert_eq!(guide_rect(client, None, (300, 174), 14).x, 1770);
+    assert_eq!(guide_rect(client, None, content(300, 174), 14).x, 1770);
     assert_eq!(
-        guide_rect(client, None, (0, 174), 21),
+        guide_rect(client, None, content(0, 174), 21),
         PhysicalRect {
             x: 1590,
             y: 1943,
@@ -46,10 +51,14 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
             height: 174
         }
     );
+}
+
+#[test]
+fn saved_guide_keeps_its_outer_edge_and_grows_up_to_client_top() {
     let client = PhysicalRect {
         x: -3840,
         y: 100,
-        ..client
+        ..UHD
     };
     let saved = PhysicalRect {
         x: -745,
@@ -58,16 +67,15 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         height: 100,
     };
     assert_eq!(
-        guide_rect(client, Some(saved), (700, 200), 14),
+        guide_rect(client, Some(saved), content(700, 200), 14),
         PhysicalRect {
             y: 300,
             height: 200,
             ..saved
         }
     );
-    // Saved on the right half: a narrower guide keeps its right edge.
     assert_eq!(
-        guide_rect(client, Some(saved), (300, 200), 14),
+        guide_rect(client, Some(saved), content(300, 200), 14),
         PhysicalRect {
             x: -345,
             y: 300,
@@ -76,7 +84,7 @@ fn guide_grows_up_to_client_top_from_fixed_bottom() {
         }
     );
     assert_eq!(
-        guide_rect(client, Some(saved), (700, 900), 14),
+        guide_rect(client, Some(saved), content(700, 900), 14),
         PhysicalRect {
             y: 100,
             height: 400,
@@ -100,10 +108,12 @@ fn saved_bottom_at_or_above_client_uses_the_default_guide_anchor() {
             width: 700,
             height: 100,
         };
-        // Saved on the left half: the left edge stays as the width follows the content.
-        let placed = guide_rect(client, Some(saved), (700, 200), 14);
-        assert_eq!(guide_rect(client, Some(saved), (300, 200), 14).x, saved.x);
-        assert_eq!(placed.y, guide_rect(client, None, (700, 200), 14).y);
+        let placed = guide_rect(client, Some(saved), content(700, 200), 14);
+        assert_eq!(
+            guide_rect(client, Some(saved), content(300, 200), 14).x,
+            saved.x
+        );
+        assert_eq!(placed.y, guide_rect(client, None, content(700, 200), 14).y);
         assert_eq!(placed.height, 200);
         assert_eq!(placed.x, saved.x);
         assert_eq!(placed.width, saved.width);
@@ -163,7 +173,6 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
         cx.notify();
     });
     cx.run_until_parked();
-    // Inside the safe zone the badge says nothing and is not drawn.
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
     model.update(cx, |model, cx| {
         model.session.apply_log(&area(25), 0);
@@ -172,7 +181,6 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
 
-    // The footer is never cut: a short step keeps the badge, the window widens instead.
     model.update(cx, |model, cx| {
         model.session.reload_guide(self::guide("가")).unwrap();
         cx.notify();
@@ -206,13 +214,12 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
     let sink = sizes.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentSize(width, _) = *event;
-            sink.borrow_mut().push(width);
+            let GuidePanelEvent::ContentSize(size) = *event;
+            sink.borrow_mut().push(size.width);
         })
         .detach();
         GuidePanel::new(model.clone(), cx)
     });
-    // The window is far narrower than the content: the measure must not depend on it.
     cx.simulate_resize(size(px(50.), px(50.)));
     cx.run_until_parked();
     let width = |cx: &mut gpui::VisualTestContext, text: &str| {
@@ -226,7 +233,6 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
     let short = width(cx, "가");
     let medium = width(cx, "가나다라마바사아자차카타파하 가나다라마바사");
     let long = width(cx, &"아주 긴 가이드 문장을 계속 이어 씁니다. ".repeat(20));
-    // The footer ("1막") sets a floor; text widens the guide until the cap wraps it.
     assert!(
         short > 20 && short < medium,
         "short={short}, medium={medium}"
@@ -331,7 +337,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let sink = heights.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentSize(_, height) = *event;
+            let GuidePanelEvent::ContentSize(PhysicalSize { height, .. }) = *event;
             sink.borrow_mut().push(height);
         })
         .detach();
@@ -435,7 +441,6 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_resize(size(px(440.), px(250.)));
     cx.run_until_parked();
-    // No header row: the first step line sits at the top of the panel.
     let line = cx.debug_bounds("guide-line-current").unwrap();
     assert!(line.origin.y < px(16.), "{line:?}");
     assert!(cx.debug_bounds("guide-line-1").is_none());
