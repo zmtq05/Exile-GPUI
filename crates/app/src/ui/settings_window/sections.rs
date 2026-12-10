@@ -1183,6 +1183,21 @@ impl SettingsWindow {
                 "settings-campaign-timer",
                 Self::toggle_campaign_timer,
             ),
+        ]
+        .into_iter()
+        .chain(self.ui.campaign_timer.then(|| {
+            theme::settings_card_row(theme, scale).child(self.shortcut(
+                "캠페인 기록 폴더 열기",
+                "settings-open-campaign-runs",
+                |this, cx| {
+                    let home = this.game_home(cx)?;
+                    reveal_file_or_folder(&home.join("campaign-runs.csv"), &home)
+                },
+                scale,
+                cx,
+            ))
+        }))
+        .chain([
             toggle_row(
                 "경험치 패널티",
                 self.ui.guide_xp_penalty,
@@ -1195,8 +1210,7 @@ impl SettingsWindow {
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
             ),
-        ]
-        .into_iter()
+        ])
         .chain(self.poe1.then(|| {
             toggle_row(
                 "미궁 배치 오버레이",

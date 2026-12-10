@@ -703,6 +703,15 @@ fn guide_toggles_require_a_matched_left_click_outside_composition() {
 }
 
 #[test]
+fn campaign_records_shortcut_shows_only_while_the_timer_is_on() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    opened.click("settings-section-액트 가이드");
+    assert!(!opened.shows("settings-open-campaign-runs"));
+    opened.click("settings-campaign-timer");
+    assert!(opened.shows("settings-open-campaign-runs"));
+}
+
+#[test]
 fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
