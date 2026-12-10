@@ -317,7 +317,7 @@ fn capture_ui() -> Result<()> {
                     let captured = match purchase {
                         Ok(purchase) => {
                             gallery
-                                .capture(cx, "acquire-popup", (240, 92), |_, cx| {
+                                .capture(cx, "acquire-popup", (240, 96), |_, cx| {
                                     AcquireView::new(
                                         model.clone(),
                                         purchase,
