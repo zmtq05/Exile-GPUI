@@ -322,10 +322,15 @@ impl CharacterSettings {
                                 .top_0()
                                 .h_full()
                                 .w(gpui::relative(fill))
-                                .bg(theme::BUTTON_BORDER)
+                                .bg(theme::DANGER_BG)
                                 .debug_selector(move || format!("character-delete-hold-{number}"))
                         }))
-                        .child(div().relative().child("삭제"))
+                        .child(
+                            div()
+                                .relative()
+                                .text_color(theme::DANGER_TEXT)
+                                .child("삭제"),
+                        )
                         .id(("delete", index))
                         .debug_selector(move || format!("character-delete-{number}"))
                         .on_mouse_down(
