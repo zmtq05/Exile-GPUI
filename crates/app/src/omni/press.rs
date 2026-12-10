@@ -11,7 +11,7 @@ use exile_core::{
     item_menu::{self, ItemMenu},
     item_text::{GemItem, ItemText, NotParsed},
     map_info::{MapInfoSettings, MapReport, parse_map},
-    pob::Pob,
+    pob::{Pob, milestones::title_level},
     search_strings::{PASSIVE_TREE_ID, SearchStrings},
 };
 
@@ -233,19 +233,30 @@ pub(crate) fn skill_set_fingerprint(pob: &Pob) -> u64 {
     hasher.finish()
 }
 
-/// 처음 보일 세트의 `sets` 위치. 같은 실행에서 마지막으로 본 세트, PoB 활성 세트,
-/// 스킬 세트 선택의 첫 세트 순으로 `sets`에 있는 후보를 고르고, 없으면 첫 세트다.
+/// 처음 보일 세트의 `sets` 위치. 같은 실행에서 마지막으로 본 세트, 캐릭터 레벨에 맞는
+/// 세트(제목 `Level 12` 등), PoB 활성 세트, 스킬 세트 선택의 첫 세트 순으로 `sets`에 있는
+/// 후보를 고르고, 없으면 첫 세트다. 마지막으로 본 세트가 레벨에 맞는 세트보다 앞 단계면
+/// 레벨에 맞는 세트를 먼저 연다.
 pub(crate) fn initial_link_set(
     sets: &[LinkSet],
     pob: &Pob,
     selection: &[bool],
     last_seen: Option<usize>,
+    level: Option<u32>,
 ) -> usize {
     let active = pob
         .active_skill_set
         .and_then(|id| pob.skill_sets.iter().position(|set| set.id == id));
     let selected = selection.iter().position(|&selected| selected);
-    [last_seen, active, selected]
+    let for_level = level.and_then(|level| pob.skill_set_for_level(level, selection));
+    let start = |index: usize| {
+        pob.skill_sets
+            .get(index)
+            .and_then(|set| title_level(set.title.trim()))
+            .unwrap_or(0)
+    };
+    let last_seen = last_seen.filter(|&seen| for_level.is_none_or(|set| start(seen) >= start(set)));
+    [last_seen, for_level, active, selected]
         .into_iter()
         .flatten()
         .find_map(|index| sets.iter().position(|set| set.set_index == index))

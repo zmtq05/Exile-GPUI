@@ -1290,4 +1290,7 @@ fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     assert_eq!(pob.tree_for_level(11, &[]), None);
     assert_eq!(pob.tree_for_level(40, &[]), Some(1));
     assert_eq!(pob.tree_for_level(40, &[true, false, true]), Some(0));
+    assert_eq!(pob.skill_set_for_level(11, &[]), Some(0));
+    assert_eq!(pob.skill_set_for_level(40, &[]), Some(1));
+    assert_eq!(pob.skill_set_for_level(40, &[true, false, true]), Some(0));
 }

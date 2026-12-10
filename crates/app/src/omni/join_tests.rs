@@ -520,20 +520,20 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     });
     let selection = [false, true, false];
     // 마지막으로 본 세트가 결과에 있으면 그대로 연다.
-    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(1)), 0);
+    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(1), None), 0);
     // 범위 밖·결과에 없는 기억은 무시하고 PoB 활성 세트(ID 30 → 위치 2)를 고른다.
-    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(0)), 1);
-    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(9)), 1);
+    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(0), None), 1);
+    assert_eq!(initial_link_set(&sets, &pob, &selection, Some(9), None), 1);
     // 활성 세트가 결과에 없으면 선택의 첫 세트, 그것도 없으면 첫 세트.
     pob.active_skill_set = Some(10);
-    assert_eq!(initial_link_set(&sets, &pob, &selection, None), 0);
+    assert_eq!(initial_link_set(&sets, &pob, &selection, None, None), 0);
     pob.active_skill_set = Some(99);
     assert_eq!(
-        initial_link_set(&sets, &pob, &[false, false, true], None),
+        initial_link_set(&sets, &pob, &[false, false, true], None, None),
         1
     );
-    assert_eq!(initial_link_set(&sets, &pob, &[true], None), 0);
-    assert_eq!(initial_link_set(&sets, &pob, &[], None), 0);
+    assert_eq!(initial_link_set(&sets, &pob, &[true], None, None), 0);
+    assert_eq!(initial_link_set(&sets, &pob, &[], None, None), 0);
 
     // 세트 구성(개수·ID·제목)이 같으면 지문도 같고, 하나라도 바뀌면 달라진다.
     let print = skill_set_fingerprint(&pob);
@@ -548,6 +548,20 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     for changed in [renamed, reordered, shorter] {
         assert_ne!(skill_set_fingerprint(&changed), print);
     }
+
+    // 레벨에 맞는 세트(제목 Level N)는 더 앞 단계를 마지막으로 본 기억보다 먼저 연다.
+    for (set, title) in pob
+        .skill_sets
+        .iter_mut()
+        .zip(["Level 1", "Level 12", "Level 30"])
+    {
+        set.title = title.into();
+    }
+    let all = [true; 3];
+    assert_eq!(initial_link_set(&sets, &pob, &all, Some(1), Some(35)), 1);
+    assert_eq!(initial_link_set(&sets, &pob, &all, Some(2), Some(15)), 1);
+    assert_eq!(initial_link_set(&sets, &pob, &all, None, Some(40)), 1);
+    assert_eq!(initial_link_set(&sets, &pob, &all, Some(2), Some(5)), 1);
 }
 
 #[test]

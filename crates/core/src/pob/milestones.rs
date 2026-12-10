@@ -71,6 +71,14 @@ fn checked<'a, T>(items: &'a [T], selection: &'a [bool]) -> impl Iterator<Item =
         .filter(move |&(index, _)| all || selection[index])
 }
 
+fn latest_started<'a>(titles: impl Iterator<Item = (usize, &'a str)>, level: u32) -> Option<usize> {
+    titles
+        .filter_map(|(index, title)| Some((title_level(title.trim())?, index)))
+        .filter(|&(start, _)| start <= level)
+        .max()
+        .map(|(_, index)| index)
+}
+
 impl Pob {
     fn titled<'a>(
         &'a self,
@@ -117,11 +125,18 @@ impl Pob {
     /// Document index of the checked tree in use at `level`: the latest whose title starts at or
     /// below it.
     pub fn tree_for_level(&self, level: u32, tree_selection: &[bool]) -> Option<usize> {
-        checked(&self.specs, tree_selection)
-            .filter_map(|(index, spec)| Some((title_level(spec.title.trim())?, index)))
-            .filter(|&(start, _)| start <= level)
-            .max()
-            .map(|(_, index)| index)
+        latest_started(
+            checked(&self.specs, tree_selection).map(|(i, spec)| (i, spec.title.as_str())),
+            level,
+        )
+    }
+
+    /// Document index of the checked skill set in use at `level`, like [`Self::tree_for_level`].
+    pub fn skill_set_for_level(&self, level: u32, skill_selection: &[bool]) -> Option<usize> {
+        latest_started(
+            checked(&self.skill_sets, skill_selection).map(|(i, set)| (i, set.title.as_str())),
+            level,
+        )
     }
 
     /// The lowest milestone level above `level`.

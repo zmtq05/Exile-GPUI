@@ -194,6 +194,7 @@ impl Coordinator {
                             pob,
                             &session.active_state().skill_set_selection,
                             seen.get(slot, fingerprint),
+                            session.active_state().last_level,
                         )
                     });
                     let view = GemLinksView::new(pack, &target, sets)
