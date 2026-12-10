@@ -81,6 +81,17 @@ impl PobNotes {
     }
 }
 
+impl PobNotes {
+    /// The heading text of a section that starts exactly at `level`.
+    pub fn level_heading(&self, level: u32) -> Option<String> {
+        let section = self
+            .sections
+            .iter()
+            .find(|section| section.key == Some(SectionKey::Level(level)))?;
+        Some(trim_heading(&plain(section.lines.first()?)).to_owned())
+    }
+}
+
 pub fn notes_from_raw(raw: &str) -> Option<PobNotes> {
     parse_notes(&notes_text(&decode(raw).ok()?)?)
 }
@@ -230,10 +241,14 @@ fn colored_spans(line: &str) -> NoteLine {
     spans
 }
 
-fn heading_key(line: &str) -> Option<SectionKey> {
-    let trimmed = line.trim_matches(|ch: char| {
+fn trim_heading(line: &str) -> &str {
+    line.trim_matches(|ch: char| {
         ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '[' | ']' | '|' | ':')
-    });
+    })
+}
+
+fn heading_key(line: &str) -> Option<SectionKey> {
+    let trimmed = trim_heading(line);
     if trimmed.is_empty() || trimmed.chars().count() > MAX_HEADING_CHARS {
         return None;
     }

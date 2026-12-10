@@ -760,7 +760,13 @@ fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
     let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills>
 <SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"/>
-</Skills><Tree><Spec title="12-30" classId="2" ascendClassId="0"/></Tree></PathOfBuilding>"#;
+</Skills><Tree><Spec title="12-30" classId="2" ascendClassId="0"/></Tree>
+<Notes>Lvl 1
+start
+Level 12:
+swap links
+Act 2
+town</Notes></PathOfBuilding>"#;
     let state = SlotState {
         character_name: "FixtureCharacter".into(),
         pob: Some(exile_core::state::PobRaw {
@@ -790,6 +796,6 @@ fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
     assert_eq!(notices[0].key, "pob-level");
     assert_eq!(
         notices[0].text,
-        "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」로 바꿀 때입니다"
+        "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」 · 노트 「Level 12」"
     );
 }

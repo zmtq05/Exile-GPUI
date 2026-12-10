@@ -20,6 +20,7 @@ use exile_core::{
     log::LogEvent,
     map_tracker::{AreaKind, classify_area},
     patch::{PatchMatch, PatchVersion, compare},
+    pob::notes::notes_from_raw,
     progress::{Progress, ProgressChange, ProgressNotice, StepPos},
     xp::{XpStatus, calculate_xp},
 };
@@ -77,9 +78,14 @@ fn pob_level_notice(runtime: &RuntimeSlot, level: u32) -> Option<UiNotice> {
         &state.tree_selection,
         &state.skill_set_selection,
     );
+    let note = state
+        .pob
+        .as_ref()
+        .and_then(|pob| notes_from_raw(&pob.raw)?.level_heading(level));
     let parts: Vec<String> = [
-        ("트리", &milestones.trees),
-        ("스킬 세트", &milestones.skill_sets),
+        ("트리", milestones.trees),
+        ("스킬 세트", milestones.skill_sets),
+        ("노트", note.as_deref().into_iter().collect()),
     ]
     .into_iter()
     .filter(|(_, titles)| !titles.is_empty())
@@ -91,7 +97,7 @@ fn pob_level_notice(runtime: &RuntimeSlot, level: u32) -> Option<UiNotice> {
     (!parts.is_empty()).then(|| {
         UiNotice::new(
             "pob-level",
-            format!("레벨 {level} · PoB {}로 바꿀 때입니다", parts.join(" · ")),
+            format!("레벨 {level} · PoB {}", parts.join(" · ")),
             NoticeLevel::Info,
         )
     })
