@@ -79,13 +79,22 @@ impl SettingsWindow {
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
+        self.qol_button_kind(id, label, ButtonKind::Normal, enabled, scale, cx, action)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn qol_button_kind(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        kind: ButtonKind,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
         let id = id.into();
-        let kind = if enabled {
-            ButtonKind::Normal
-        } else {
-            ButtonKind::Disabled
-        };
-        theme::button(label, kind, cx.global::<Theme>(), scale)
+        theme::button(label, kind.enabled(enabled), cx.global::<Theme>(), scale)
             .id(id.clone())
             .debug_selector(move || id.to_string())
             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -211,9 +220,10 @@ impl SettingsWindow {
                                 this.edit_qol(cx, NotepadStore::toggle_pin);
                             },
                         ))
-                        .child(self.qol_button(
+                        .child(self.qol_button_kind(
                             "qol-delete-tab",
                             "탭 삭제",
+                            ButtonKind::Danger,
                             notepad,
                             scale,
                             cx,
@@ -239,9 +249,10 @@ impl SettingsWindow {
                                     scale,
                                     cx,
                                 ))
-                                .child(self.qol_button(
+                                .child(self.qol_button_kind(
                                     format!("qol-delete-line-{index}"),
                                     "삭제",
+                                    ButtonKind::Danger,
                                     notepad,
                                     scale,
                                     cx,
