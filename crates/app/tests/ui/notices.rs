@@ -55,6 +55,18 @@ fn notice_ttl_starts_when_first_visible() {
 }
 
 #[test]
+fn notices_with_a_detail_line_stay_longer() {
+    let mut queue = NoticeQueue::default();
+    let shown = Instant::now();
+    let detailed = queue.push(notice("pob", NoticeLevel::Info).with_detail("트리"), None);
+    queue.first_shown(detailed, shown);
+    queue.expire(shown + Duration::from_millis(5999));
+    assert!(queue.get(detailed).is_some());
+    queue.expire(shown + Duration::from_secs(6));
+    assert!(queue.get(detailed).is_none());
+}
+
+#[test]
 fn same_key_replaces_without_extending_other_notice() {
     let mut queue = NoticeQueue::default();
     let now = Instant::now();
@@ -331,10 +343,10 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
     );
     let full = cx.debug_bounds("notice-life").unwrap();
     let now = Instant::now();
-    queue.first_shown(id, now - Duration::from_secs(1));
+    queue.first_shown(id, now - Duration::from_secs(3));
     assert_eq!(
         life.get(),
-        Some((now - Duration::from_secs(1), Duration::from_secs(2)))
+        Some((now - Duration::from_secs(3), Duration::from_secs(6)))
     );
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();

@@ -103,10 +103,12 @@ impl NoticeQueue {
             && entry.notice.actions.is_empty()
             && entry.expires.is_none()
         {
-            let seconds = match entry.notice.level {
+            let base = match entry.notice.level {
                 NoticeLevel::Info => 2,
                 NoticeLevel::Error => 4,
             };
+            // A detail line (PoB level switches, import summaries) needs time to read mid-fight.
+            let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
             let duration = Duration::from_secs(seconds);
             entry.expires = Some(now + duration);
             entry.life.set(Some((now, duration)));
