@@ -26,6 +26,7 @@ use exile_core::{
     map_tracker::{MapRunRecord, MapTracker, parse_map_runs_csv},
     search_strings::SearchStrings,
     settings::Settings,
+    timer::best_run,
 };
 use exile_platform::{
     Hwnd,
@@ -273,6 +274,13 @@ pub(super) fn start(
     let observer_tracker = tracker.clone();
     let observer_home = dirs.game_home.clone();
     let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
+    if settings.ui.campaign_timer {
+        // One short row per finished campaign, so a direct read is cheap.
+        let best = std::fs::read_to_string(&campaign_runs_file)
+            .ok()
+            .and_then(|csv| best_run(&csv, model.read(cx).session.game()));
+        model.update(cx, |model, _| model.session.set_campaign_best(best));
+    }
     let map_runs_file = dirs.game_home.join("map-runs.csv");
     let map_history_path = map_runs_file.clone();
     let (map_history_tx, map_history_rx) = async_channel::bounded(1);

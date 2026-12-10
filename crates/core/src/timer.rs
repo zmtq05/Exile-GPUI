@@ -179,6 +179,24 @@ impl CampaignTimer {
         }
     }
 
+    /// Running total, in whole seconds, at the end of each finished act.
+    pub fn cumulative_splits(&self) -> Vec<u64> {
+        self.splits
+            .iter()
+            .scan(0, |total, split| {
+                *total = split.as_secs().saturating_add(*total);
+                Some(*total)
+            })
+            .collect()
+    }
+
+    /// The act just finished and the running total at its end.
+    pub fn last_split(&self, game: Game) -> Option<(&'static str, u64)> {
+        let index = self.splits.len().checked_sub(1)?;
+        let &(_, label) = campaign(game).acts.get(index)?;
+        Some((label, *self.cumulative_splits().last()?))
+    }
+
     pub fn csv(&self, game: Game) -> Option<CampaignCsv> {
         let name = self.started_at.as_deref().filter(|_| self.completed)?;
         let mut header = String::from("시작 시각(UTC)");
@@ -241,6 +259,47 @@ impl CampaignClock {
             });
         old + new
     }
+}
+
+/// Running totals at the end of each act of the fastest finished run in `campaign-runs.csv`.
+/// Rows written for another act list (a different game or an older layout) are skipped.
+pub fn best_run(csv: &str, game: Game) -> Option<Vec<u64>> {
+    let acts = campaign(game).acts.len();
+    csv.lines()
+        .skip(1)
+        .filter_map(|row| {
+            // Times hold no commas, so read them from the right past the quoted start stamp.
+            let mut fields: Vec<&str> = row.trim_end().rsplitn(acts + 2, ',').collect();
+            if fields.len() != acts + 2 {
+                return None;
+            }
+            fields.pop();
+            fields.reverse();
+            let total = parse_time(fields.pop()?)?;
+            let cumulative = fields
+                .iter()
+                .scan(0, |sum, field| {
+                    *sum = parse_time(field)?.saturating_add(*sum);
+                    Some(*sum)
+                })
+                .collect::<Vec<_>>();
+            (cumulative.len() == acts).then_some((total, cumulative))
+        })
+        .min_by_key(|&(total, _)| total)
+        .map(|(_, cumulative)| cumulative)
+}
+
+fn parse_time(text: &str) -> Option<u64> {
+    let mut seconds = 0u64;
+    let mut parts = 0;
+    for part in text.trim().split(':') {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        seconds = seconds.checked_mul(60)?.checked_add(part.parse().ok()?)?;
+        parts += 1;
+    }
+    (2..=3).contains(&parts).then_some(seconds)
 }
 
 pub fn format_time(total: u64) -> impl fmt::Display {

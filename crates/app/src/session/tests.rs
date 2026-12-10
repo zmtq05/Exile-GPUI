@@ -145,6 +145,131 @@ fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
 }
 
 #[test]
+fn act_splits_report_the_running_total_against_the_best_run() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let observe = |session: &mut Session, area: &str| {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 0,
+                area: AreaId::from(area),
+                seed: None,
+            },
+            0,
+        );
+    };
+    for (best, detail) in [
+        (
+            Some(vec![100, 200]),
+            Some("최고 기록 대비 +0:30 · 최고 1:40"),
+        ),
+        (Some(vec![200]), Some("최고 기록 대비 −1:10 · 최고 3:20")),
+        (None, None),
+    ] {
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut session =
+            Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
+        session.set_campaign_timer_enabled(true);
+        session.set_campaign_best(best);
+        observe(&mut session, "1_1_town");
+        assert!(
+            session
+                .toggle_campaign_timer(|| "synthetic".into())
+                .unwrap()
+        );
+        let now = Instant::now();
+        for second in 0..=130 {
+            session.sample_campaign_timer(
+                now + Duration::from_secs(second),
+                true,
+                Some(Duration::ZERO),
+            );
+        }
+        session.take_notices();
+        observe(&mut session, "1_2_town");
+        let notices = session.take_notices();
+        let split = notices
+            .iter()
+            .find(|notice| notice.key == "campaign-split")
+            .unwrap();
+        assert_eq!(split.text, "1막 완료 · 2:10");
+        assert_eq!(split.detail.as_deref(), detail);
+    }
+}
+
+#[test]
+fn a_finished_campaign_becomes_the_best_run_to_beat() {
+    use exile_core::datapack::AreaEntry;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    for act in 2..=11 {
+        pack.names.areas.insert(
+            AreaId::from(format!("synthetic_act_{act}").as_str()),
+            AreaEntry {
+                en: format!("Synthetic {act}"),
+                ko: format!("합성 {act}"),
+                act,
+                is_town: false,
+                level: None,
+            },
+        );
+    }
+    let pack = Arc::new(pack);
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.set_campaign_timer_enabled(true);
+    let observe = |session: &mut Session, area: &str| {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 0,
+                area: AreaId::from(area),
+                seed: None,
+            },
+            0,
+        );
+    };
+    let first_split = |session: &mut Session, seconds: u64| {
+        observe(session, "1_1_town");
+        assert!(
+            session
+                .toggle_campaign_timer(|| "synthetic".into())
+                .unwrap()
+        );
+        let now = Instant::now();
+        for second in 0..=seconds {
+            session.sample_campaign_timer(
+                now + Duration::from_secs(second),
+                true,
+                Some(Duration::ZERO),
+            );
+        }
+        session.take_notices();
+        observe(session, "synthetic_act_2");
+        session.take_notices()
+    };
+    let notices = first_split(&mut session, 130);
+    assert_eq!(notices[0].detail, None);
+    for act in 3..=11 {
+        observe(&mut session, &format!("synthetic_act_{act}"));
+    }
+    assert!(
+        session
+            .take_notices()
+            .iter()
+            .any(|n| n.text == "10막 완료 · 2:10")
+    );
+    assert!(session.reset_campaign_timer().unwrap());
+    let notices = first_split(&mut session, 100);
+    assert_eq!(
+        notices[0].detail.as_deref(),
+        Some("최고 기록 대비 −0:30 · 최고 2:10")
+    );
+}
+
+#[test]
 fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     use exile_core::{datapack::AreaEntry, timer::TimerStatus};
 

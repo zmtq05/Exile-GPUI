@@ -4,12 +4,35 @@ use exile_core::{
     datapack::is_hideout,
     game::Game,
     ids::AreaId,
-    timer::{CampaignCsv, CampaignTimer, Split, TimerDisplay},
+    timer::{CampaignCsv, CampaignTimer, Split, TimerDisplay, format_time},
 };
 
 use crate::slots::read_only;
 
 use super::{NoticeLevel, Session, UiNotice};
+
+fn split_notice(act: &str, total: u64, best: Option<u64>) -> UiNotice {
+    let notice = UiNotice::new(
+        "campaign-split",
+        format!("{act} 완료 · {}", format_time(total)),
+        NoticeLevel::Info,
+    );
+    match best {
+        Some(best) => {
+            let (sign, gap) = if total <= best {
+                ("−", best - total)
+            } else {
+                ("+", total - best)
+            };
+            notice.with_detail(format!(
+                "최고 기록 대비 {sign}{} · 최고 {}",
+                format_time(gap),
+                format_time(best)
+            ))
+        }
+        None => notice,
+    }
+}
 
 impl Session {
     pub(crate) fn campaign_timer_enabled(&self) -> bool {
@@ -134,16 +157,38 @@ impl Session {
         };
         let game = self.game();
         let timer = &mut self.bank.current_mut().state.campaign_timer;
-        match timer.enter_area(game, entry.act, is_hideout(area)) {
-            Split::Unchanged => {}
-            Split::Advanced => self.mark_campaign_dirty(),
-            Split::Completed => {
-                if let Some(csv) = timer.csv(game) {
-                    self.campaign_runs.push(csv);
-                }
-                self.stop_campaign_timer();
-            }
+        let split = timer.enter_area(game, entry.act, is_hideout(area));
+        if split == Split::Unchanged {
+            return;
         }
+        if let Some((act, total)) = timer.last_split(game) {
+            let best = self
+                .campaign_best
+                .as_ref()
+                .and_then(|best| best.get(timer.cumulative_splits().len() - 1));
+            self.notices.push(split_notice(act, total, best.copied()));
+        }
+        if split == Split::Advanced {
+            self.mark_campaign_dirty();
+            return;
+        }
+        if let Some(csv) = timer.csv(game) {
+            self.campaign_runs.push(csv);
+        }
+        let run = timer.cumulative_splits();
+        if self
+            .campaign_best
+            .as_ref()
+            .is_none_or(|best| run.last() < best.last())
+        {
+            self.campaign_best = Some(run);
+        }
+        self.stop_campaign_timer();
+    }
+
+    /// Seeds the act-by-act comparison from the saved `campaign-runs.csv`.
+    pub(crate) fn set_campaign_best(&mut self, best: Option<Vec<u64>>) {
+        self.campaign_best = best;
     }
 
     pub(crate) fn take_campaign_runs(&mut self) -> Vec<CampaignCsv> {

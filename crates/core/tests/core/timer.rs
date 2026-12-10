@@ -71,6 +71,35 @@ fn campaign_poe1_requires_epilogue_after_act_ten() {
 }
 
 #[test]
+fn best_run_reads_the_fastest_finished_row_back_from_the_csv() {
+    let mut timer = CampaignTimer::default();
+    timer.start(|| "2026-01-01T00:00:00Z, \"quoted\"".into());
+    assert_eq!(timer.last_split(Game::Poe2), None);
+    for (act, seconds) in [(2, 60), (3, 70), (4, 80), (6, 90), (10, 3_600)] {
+        timer.elapse(Duration::from_secs(seconds));
+        timer.enter_area(Game::Poe2, act, false);
+        if act == 2 {
+            assert_eq!(timer.last_split(Game::Poe2), Some(("1막", 60)));
+        }
+    }
+    assert_eq!(timer.last_split(Game::Poe2), Some(("인터루드", 3_900)));
+    let csv = timer.csv(Game::Poe2).unwrap();
+    let slower = "\"slower\",2:00,1:00,1:00,1:00,1:05:00,1:10:00\n";
+    let other_layout = "\"poe1\",0:01,0:01,0:01\n";
+    let broken = "\"broken\",1:00,x,1:00,1:00,1:00,0:30\n";
+    let file = format!(
+        "\u{FEFF}{}{slower}{}{other_layout}{broken}",
+        csv.header, csv.row
+    );
+    assert_eq!(
+        exile_core::timer::best_run(&file, Game::Poe2),
+        Some(vec![60, 130, 210, 300, 3_900])
+    );
+    assert_eq!(exile_core::timer::best_run(&csv.header, Game::Poe2), None);
+    assert_eq!(exile_core::timer::best_run(&file, Game::Poe1), None);
+}
+
+#[test]
 fn timer_runtime_saturates_current_and_completed_csv() {
     let game = Game::Poe2;
     let mut timer = CampaignTimer::default();

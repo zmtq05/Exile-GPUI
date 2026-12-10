@@ -148,6 +148,8 @@ pub struct Session {
     campaign_clock: CampaignClock,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
+    /// Running totals per act of the fastest finished run, from `campaign-runs.csv`.
+    campaign_best: Option<Vec<u64>>,
 }
 
 fn import_summary(
@@ -263,6 +265,7 @@ impl Session {
             campaign_clock: CampaignClock::default(),
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
+            campaign_best: None,
         };
         session.refresh_guide_page_warning();
         Ok(session)
