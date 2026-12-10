@@ -30,7 +30,11 @@ pub struct CliEnv {
 }
 
 #[derive(Parser)]
-#[command(name = "exile-gpui", about = "이름 Id 검색과 사용자 가이드 관리")]
+#[command(
+    name = "exile-gpui",
+    version,
+    about = "이름 Id 검색과 사용자 가이드 관리"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -237,6 +241,18 @@ fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) ->
             Ok(code)
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cli_version_prints_package_version_and_exits_successfully() {
+    let mut out = Vec::new();
+    let args = ["exile-gpui", "--version"].map(OsString::from);
+    assert!(matches!(parse_command(args, &mut out), Err(0)));
+    assert_eq!(
+        out,
+        concat!("exile-gpui ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
 }
 
 fn find_id(query: &str, names: &Names, out: &mut dyn Write) -> io::Result<i32> {

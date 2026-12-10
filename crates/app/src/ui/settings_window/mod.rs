@@ -465,9 +465,15 @@ impl SettingsWindow {
             Some(DetectOutcome::NeedsCalibration(_)) => "needs_calibration",
             Some(DetectOutcome::CaptureError) => "capture_error",
         };
+        let pack = model.session.pack();
+        let pack_patch = pack
+            .patch()
+            .map_or_else(|_| "invalid".into(), |patch| patch.to_string());
         let summary = format!(
-            "version={}\ngame={game}\nlog_reader={log_reader}\nlog_paused={}\ninput_hook={input_hook}\nscreen_detection={screen_detection}",
+            "version={}\ncommit={}\ngame={game}\npack_patch={pack_patch}\npack_format={}\nlog_reader={log_reader}\nlog_paused={}\ninput_hook={input_hook}\nscreen_detection={screen_detection}",
             env!("CARGO_PKG_VERSION"),
+            crate::logging::BUILD_COMMIT,
+            pack.meta.format_version,
             debug.log_paused,
         );
         let written = TextInputClipboard::copy_text(summary, cx);

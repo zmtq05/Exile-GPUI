@@ -197,11 +197,11 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some(concat!(
-            "version=",
+        Some(format!(
+            "version={}\ncommit={}\ngame=poe1\npack_patch=3.29.3.4\npack_format=1\nlog_reader=error\nlog_paused=false\ninput_hook=error\nscreen_detection=matched",
             env!("CARGO_PKG_VERSION"),
-            "\ngame=poe1\nlog_reader=error\nlog_paused=false\ninput_hook=error\nscreen_detection=matched",
-        )),
+            crate::logging::BUILD_COMMIT,
+        ).as_str()),
     );
 
     session.update(cx, |model, _| {
@@ -214,11 +214,11 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some(concat!(
-            "version=",
+        Some(format!(
+            "version={}\ncommit={}\ngame=poe1\npack_patch=3.29.3.4\npack_format=1\nlog_reader=error\nlog_paused=false\ninput_hook=ready\nscreen_detection=matched",
             env!("CARGO_PKG_VERSION"),
-            "\ngame=poe1\nlog_reader=error\nlog_paused=false\ninput_hook=ready\nscreen_detection=matched",
-        )),
+            crate::logging::BUILD_COMMIT,
+        ).as_str()),
     );
 
     session.update(cx, |model, _| {
@@ -238,11 +238,11 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some(concat!(
-            "version=",
+        Some(format!(
+            "version={}\ncommit={}\ngame=poe1\npack_patch=3.29.3.4\npack_format=1\nlog_reader=missing\nlog_paused=true\ninput_hook=waiting\nscreen_detection=not_found",
             env!("CARGO_PKG_VERSION"),
-            "\ngame=poe1\nlog_reader=missing\nlog_paused=true\ninput_hook=waiting\nscreen_detection=not_found",
-        )),
+            crate::logging::BUILD_COMMIT,
+        ).as_str()),
     );
     std::fs::remove_file(path).unwrap();
 }
@@ -313,10 +313,10 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
     }
     assert_eq!(
         writes.try_recv().unwrap(),
-        concat!(
-            "version=",
+        format!(
+            "version={}\ncommit={}\ngame=poe1\npack_patch=3.29.3.4\npack_format=1\nlog_reader=error\nlog_paused=false\ninput_hook=error\nscreen_detection=not_run",
             env!("CARGO_PKG_VERSION"),
-            "\ngame=poe1\nlog_reader=error\nlog_paused=false\ninput_hook=error\nscreen_detection=not_run",
+            crate::logging::BUILD_COMMIT,
         )
     );
     std::fs::remove_file(path).unwrap();
