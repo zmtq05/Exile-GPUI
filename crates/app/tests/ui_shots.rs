@@ -366,6 +366,18 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
                 gallery
+                    .shot(cx, "toast-campaign-split", (432, 76), |_, _| {
+                        let notice = UiNotice::new(
+                            "campaign-split",
+                            "3막 완료 · 1:12:40",
+                            NoticeLevel::Info,
+                        )
+                        .with_detail("최고 기록 대비 −2:05 · 최고 1:14:45");
+                        let id = NoticeQueue::default().push(notice.clone(), None);
+                        NoticeView::new(id, &notice, None, (432, 76), Rc::default())
+                    })
+                    .await;
+                gallery
                     .shot(cx, "toast-plain", (432, 56), |_, _| {
                         let notice = UiNotice::new(
                             "sample-plain",
