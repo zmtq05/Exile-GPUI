@@ -288,7 +288,7 @@ impl Render for SettingsWindow {
             .bg(theme::SETTINGS_CHROME)
             .border_r(border)
             .border_color(theme::SETTINGS_DIVIDER)
-            .w(theme.px(164., scale))
+            .w(theme.px(184., scale))
             .py(theme.px(12., scale))
             .flex()
             .flex_col()
@@ -335,6 +335,7 @@ impl Render for SettingsWindow {
                         .flex()
                         .items_center()
                         .justify_between()
+                        .gap(theme.px(4., scale))
                         .flex_shrink_0()
                         .h(theme.px(30., scale))
                         .mx(theme.px(8., scale))
@@ -380,6 +381,7 @@ impl Render for SettingsWindow {
                             div()
                                 .flex()
                                 .items_center()
+                                .min_w_0()
                                 .child(section_icon(
                                     section,
                                     if selected {
@@ -390,11 +392,12 @@ impl Render for SettingsWindow {
                                     theme,
                                     scale,
                                 ))
-                                .child(section.label()),
+                                .child(div().min_w_0().truncate().child(section.label())),
                         )
                         .when(off || no_hotkey, |row| {
                             row.child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_size(theme.px(11., scale))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(if no_hotkey {
@@ -406,7 +409,7 @@ impl Render for SettingsWindow {
                                         let state = if no_hotkey { "no-hotkey" } else { "off" };
                                         format!("settings-section-{}-{state}", section.token())
                                     })
-                                    .child(if no_hotkey { "단축키 없음" } else { "끔" }),
+                                    .child(if no_hotkey { "키 없음" } else { "끔" }),
                             )
                         }),
                 );

@@ -77,7 +77,9 @@ impl UpdateFailureKind {
             return failure.kind;
         }
         match error.downcast_ref::<InstallError>() {
-            Some(InstallError::Replace | InstallError::Write) => Self::LocalInstall,
+            Some(InstallError::Replace | InstallError::Write | InstallError::Open) => {
+                Self::LocalInstall
+            }
             Some(_) => Self::InvalidPack,
             None if error.downcast_ref::<ManifestError>().is_some() => Self::InvalidPack,
             None => Self::Network,

@@ -594,13 +594,9 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
     assert!(!opened.shows("settings-font-input"));
     assert!(!opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
-    // The fixture binds Esc even though it conflicts with a reserved game key.
+    // No edits were made, so the second Esc invokes the settings close hotkey directly.
     opened.cx.simulate_keystrokes("escape");
-    assert!(opened.shows("settings-close-warning"));
-    opened.cx.simulate_keystrokes("escape");
-    assert!(opened.shows("settings-close-warning"));
-    assert!(opened.events.borrow().is_empty());
-    opened.click("settings-close-discard");
+    assert!(!opened.shows("settings-close-warning"));
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
 

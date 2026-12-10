@@ -342,6 +342,10 @@ impl SettingsEdits {
         self.changed != 0 || self.pending.has_errors() || self.save_error.is_some() || self.saving
     }
 
+    pub(in crate::ui::settings_window) fn has_unsaved_changes(&self) -> bool {
+        self.changed != 0 || self.pending.has_invalid_text()
+    }
+
     pub(in crate::ui::settings_window) fn is_saving(&self) -> bool {
         self.saving
     }

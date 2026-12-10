@@ -509,10 +509,7 @@ impl SettingsWindow {
     }
 
     fn has_unsaved_edits(&self) -> bool {
-        // RestartFailed leaves a notice in the apply band after saving and rebasing the draft.
-        let unsaved_settings = self.edits.show_band()
-            && !self.edits.is_saving()
-            && self.apply_save_error() != ApplyResult::RestartFailed.error_message();
+        let unsaved_settings = self.edits.has_unsaved_changes() && !self.edits.is_saving();
         unsaved_settings || self.search.has_unsaved_changes()
     }
 

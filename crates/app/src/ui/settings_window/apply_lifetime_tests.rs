@@ -938,6 +938,15 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
         settings.base.vendor_alert_max_level = 0
     });
     let handle = open_window(&mut app, &settings, &session);
+    let closed = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&closed);
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&handle.entity(cx).unwrap(), move |_, event, _| {
+            if matches!(event, super::SettingsEvent::Close) {
+                seen.set(true);
+            }
+        })
+    });
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     assert!(
@@ -945,6 +954,9 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
             .is_some()
     );
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
+    click(cx, "settings-close");
+    assert!(closed.get());
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
     std::fs::remove_file(path).unwrap();
 }
 

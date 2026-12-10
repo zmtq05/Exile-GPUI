@@ -34,6 +34,8 @@ pub enum InstallError {
     NewerFormat,
     #[error("데이터 팩 폴더를 교체하거나 복구하지 못했습니다")]
     Replace,
+    #[error("데이터 팩 ZIP 파일을 열 수 없습니다")]
+    Open,
     #[error("데이터 팩 파일을 디스크에 쓰지 못했습니다")]
     Write,
     #[error("데이터 팩 설치가 취소되었습니다")]
@@ -161,7 +163,7 @@ fn extract(
     root: &str,
     cancel: &AtomicBool,
 ) -> Result<HashMap<String, String>, InstallError> {
-    let zip = File::open(zip_path).map_err(|_| InstallError::Archive)?;
+    let zip = File::open(zip_path).map_err(|_| InstallError::Open)?;
     let mut archive = ZipArchive::new(zip).map_err(|_| InstallError::Archive)?;
     if archive.has_duplicate_names() {
         return Err(InstallError::Entry);

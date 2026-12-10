@@ -299,6 +299,10 @@ impl PendingSettings {
     pub fn has_errors(&self) -> bool {
         self.errors.iter().any(|error| !error.warning)
     }
+
+    pub fn has_invalid_text(&self) -> bool {
+        !self.invalid_text.is_empty()
+    }
 }
 
 #[cfg(test)]
