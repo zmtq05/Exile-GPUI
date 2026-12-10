@@ -274,19 +274,18 @@ pub(super) fn start(
     let observer_tracker = tracker.clone();
     let observer_home = dirs.game_home.clone();
     let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
-    if settings.ui.campaign_timer {
-        // One short row per finished campaign, so a direct read is cheap.
-        let best = match std::fs::read_to_string(&campaign_runs_file) {
-            Ok(csv) => best_run(&csv, model.read(cx).session.game()),
-            Err(error) => {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!(target: LOG_TARGET, "캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
-                }
-                None
+    // One short row per finished campaign, so a direct read is cheap. Read it even with
+    // the timer off, so turning the timer on later still compares against the best run.
+    let best = match std::fs::read_to_string(&campaign_runs_file) {
+        Ok(csv) => best_run(&csv, model.read(cx).session.game()),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!(target: LOG_TARGET, "캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
             }
-        };
-        model.update(cx, |model, _| model.session.set_campaign_best(best));
-    }
+            None
+        }
+    };
+    model.update(cx, |model, _| model.session.set_campaign_best(best));
     let map_runs_file = dirs.game_home.join("map-runs.csv");
     let map_history_path = map_runs_file.clone();
     let (map_history_tx, map_history_rx) = async_channel::bounded(1);
