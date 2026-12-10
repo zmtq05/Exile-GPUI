@@ -12,7 +12,9 @@ use crate::ui::theme::{self, ButtonKind, Theme};
 use SettingKey::*;
 
 mod apply;
+mod chat_macro_rows;
 mod focus;
+mod map_info_rows;
 mod reorder;
 mod rows;
 mod search;
