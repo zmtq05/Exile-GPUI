@@ -35,7 +35,10 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $version = $tag.Substring(1)
-          gh release create $tag --verify-tag `
+          # '-'가 들어간 태그(v1.0.0-rc.1 등)는 프리릴리스로 올려 Latest 정식 릴리스가 되지 않게 한다.
+          $flags = @()
+          if ($version.Contains('-')) { $flags = @('--prerelease', '--latest=false') } else { $flags = @('--latest') }
+          gh release create $tag --verify-tag @flags `
             "release/exile-gpui-$version-windows-x64.zip" `
             "release/exile-gpui-$version-symbols.zip" `
             'release/SHA256SUMS.txt' `

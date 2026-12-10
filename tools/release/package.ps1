@@ -40,7 +40,10 @@ $licenseApache = Join-Path $repo 'LICENSE-APACHE'
 $notices = Join-Path $repo 'THIRD_PARTY_NOTICES.md'
 $stagingDir = $null
 try {
-    if ($AboutFile -and (Test-Path -LiteralPath $AboutFile -PathType Leaf)) {
+    if ($AboutFile) {
+        if (-not (Test-Path -LiteralPath $AboutFile -PathType Leaf)) {
+            throw "AboutFile을 찾을 수 없습니다: $AboutFile"
+        }
         $manualNotices = Get-Content -LiteralPath $notices -Raw -Encoding UTF8
         $crateNotices = Get-Content -LiteralPath $AboutFile -Raw -Encoding UTF8
         $stagingDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "exile-gpui-package-$([guid]::NewGuid())")
