@@ -71,7 +71,7 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let vendor = pack.vendor.as_mut().context("sample vendor data")?;
     vendor.rewards.truncate(3);
     let mut raw = String::from(
-        "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"><Skill>",
+        "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\" title=\"Level 1-12\"><Skill>",
     );
     for offer in &mut vendor.rewards {
         offer.act = 1;
@@ -80,7 +80,7 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
         raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
     }
     raw.push_str(
-        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="초반 트리"/></Tree><Notes>^xE0C070레벨링 요약^7
+        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="레벨 1-30 초반 트리"/></Tree><Notes>^xE0C070레벨링 요약^7
 불꽃 화살로 시작하고 ^2이동 속도^7 장화를 챙긴다.
 
 1막
