@@ -20,6 +20,7 @@ use crate::slots::{
 mod campaign;
 mod edits;
 mod guide;
+mod pob_level;
 
 #[cfg(test)]
 mod tests;
