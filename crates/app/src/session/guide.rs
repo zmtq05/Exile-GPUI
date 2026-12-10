@@ -97,7 +97,7 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
     };
     let parts: Vec<String> = [
         ("트리", titles(milestones.trees)),
-        ("스킬 세트", titles(milestones.skill_sets)),
+        ("스킬\u{a0}세트", titles(milestones.skill_sets)),
         (
             "묶음",
             milestones.groups.into_iter().map(str::to_owned).collect(),
@@ -107,8 +107,12 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
     .into_iter()
     .filter(|(_, titles)| !titles.is_empty())
     .map(|(label, titles)| {
-        let quoted: Vec<String> = titles.iter().map(|title| format!("「{title}」")).collect();
-        format!("{label} {}", quoted.join(", "))
+        // Each item stays on one line; the toast wraps only between items.
+        let quoted: Vec<String> = titles
+            .iter()
+            .map(|title| format!("「{}」", title.replace(' ', "\u{a0}")))
+            .collect();
+        format!("{label}\u{a0}{}", quoted.join(", "))
     })
     .collect();
     if let Some(stage) = stage
@@ -120,9 +124,10 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
     (!parts.is_empty()).then(|| {
         UiNotice::new(
             "pob-level",
-            format!("레벨 {level} · PoB {}", parts.join(" · ")),
+            format!("레벨 {level} · PoB 전환"),
             NoticeLevel::Info,
         )
+        .with_detail(parts.join(" · "))
     })
 }
 

@@ -796,9 +796,12 @@ town</Notes></PathOfBuilding>"#;
     let notices = session.take_notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].key, "pob-level");
+    assert_eq!(notices[0].text, "레벨 12 · PoB 전환");
     assert_eq!(
-        notices[0].text,
-        "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」 · 묶음 「Lvl 12 Arc」 · 노트 「Level 12」"
+        notices[0].detail.as_deref(),
+        Some(
+            "트리\u{a0}「12-30」 · 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 · 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 · 노트\u{a0}「Level\u{a0}12」"
+        )
     );
     assert_eq!(session.active_state().tree_stage, 1);
     session.set_tree_stage(0).unwrap();
