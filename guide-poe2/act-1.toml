@@ -104,7 +104,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_5.arms"
     when = { optionals = true }
-    text = "Refined Arms에서 공격 무기"
+    text = "제련된 병기에서 공격 무기"
 
     [[section.page.step]]
     id = "a1.G1_5.obelisks"

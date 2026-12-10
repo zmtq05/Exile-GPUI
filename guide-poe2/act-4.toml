@@ -83,7 +83,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_2_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 보조 젬 / 엑잘티드 오브 · Tidal Cay 체크포인트: 연금술의 오브"
+    text = "리그 보상: 미가공 보조 젬 / 엑잘티드 오브 · 해일 암초 체크포인트: 연금술의 오브"
 
     [[section.page.step]]
     id = "a4.G4_2_1.map"
@@ -173,7 +173,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_3_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 숙련공의 오브 · Crabshell Cavern 체크포인트에서 미가공 보조 젬"
+    text = "리그 보상: ? / 숙련공의 오브 · 게딱지 암굴 체크포인트에서 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a4.G4_3_1.map"

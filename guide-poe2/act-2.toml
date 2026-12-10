@@ -405,7 +405,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_9_1.rewards"
     when = { optionals = true }
-    text = "Hushed Urn 체크포인트에서 미가공 보조 젬과 장비"
+    text = "침묵하는 단지 체크포인트에서 미가공 보조 젬과 장비"
 
     [[section.page.step]]
     id = "a2.G2_9_1.spires"
