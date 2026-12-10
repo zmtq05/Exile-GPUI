@@ -1275,4 +1275,13 @@ fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     assert_eq!(stale.skill_sets, [(1, "Level 12")]);
     assert_eq!(stale.groups, ["Lvl 12 Arc", "12-20 Aura"]);
     assert!(pob.level_milestones(13, &[], &[]).is_empty());
+    assert_eq!(
+        pob.next_milestone_level(1, &[false, false, false], &[true, false, false]),
+        Some(12)
+    );
+    assert_eq!(pob.next_milestone_level(12, &[], &[]), None);
+    assert_eq!(
+        pob.next_milestone_level(11, &[false, true, false], &[false, false, false]),
+        Some(12)
+    );
 }

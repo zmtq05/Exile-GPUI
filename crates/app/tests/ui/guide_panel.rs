@@ -495,3 +495,61 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
         "row height: {first:?} -> {large:?}"
     );
 }
+
+#[test]
+fn footer_shows_the_next_pob_milestone_level() {
+    use exile_core::state::{Loaded, PobRaw, SlotState};
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let guide = guide("가");
+    let state = SlotState {
+        pob: Some(PobRaw {
+            raw: r#"<PathOfBuilding><Build className="Ranger"/><Skills><SkillSet id="1" title="Lvl 1"/></Skills><Tree><Spec title="Level 30" classId="2" ascendClassId="0"/></Tree></PathOfBuilding>"#.into(),
+            imported_at: "synthetic".into(),
+        }),
+        ..Default::default()
+    };
+    let loaded = Loaded {
+        value: state,
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-next-pob").is_none());
+
+    let level_up = |level| LogEvent::LevelUp {
+        character: "FixtureCharacter".into(),
+        level,
+    };
+    model.update(cx, |model, cx| {
+        model.session.apply_log(&level_up(10), 0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-next-pob").is_some());
+    model.update(cx, |model, cx| {
+        model.session.apply_log(&level_up(30), 0);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-next-pob").is_none());
+}

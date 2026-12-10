@@ -61,41 +61,46 @@ impl LevelMilestones<'_> {
     }
 }
 
+/// Entries the user checked. A selection that does not match the PoB (an older save) counts every
+/// entry as checked.
+fn checked<'a, T>(items: &'a [T], selection: &'a [bool]) -> impl Iterator<Item = (usize, &'a T)> {
+    let all = selection.len() != items.len();
+    items
+        .iter()
+        .enumerate()
+        .filter(move |&(index, _)| all || selection[index])
+}
+
 impl Pob {
-    /// Checked trees, skill sets and socket groups whose titles start at `level`. A selection that does not match
-    /// the PoB (an older save) counts every entry as checked.
-    pub fn level_milestones(
-        &self,
-        level: u32,
-        tree_selection: &[bool],
-        skill_selection: &[bool],
-    ) -> LevelMilestones<'_> {
-        fn pick<'a, T>(
-            items: &'a [T],
-            selection: &[bool],
-            title: fn(&T) -> &str,
-            level: u32,
-        ) -> Vec<(usize, &'a str)> {
-            let all = selection.len() != items.len();
-            items
-                .iter()
-                .zip(selection.iter().copied().chain(std::iter::repeat(true)))
-                .enumerate()
-                .filter(|&(_, (item, checked))| {
-                    (all || checked) && title_level(title(item)) == Some(level)
-                })
-                .map(|(index, (item, _))| (index, title(item).trim()))
-                .collect()
-        }
-        let all_sets = skill_selection.len() != self.skill_sets.len();
-        let groups = self
-            .skill_sets
-            .iter()
-            .enumerate()
-            .filter(|&(index, _)| all_sets || skill_selection[index])
+    fn titled<'a>(
+        &'a self,
+        tree_selection: &'a [bool],
+        skill_selection: &'a [bool],
+    ) -> (
+        impl Iterator<Item = (usize, &'a str)>,
+        impl Iterator<Item = (usize, &'a str)>,
+        impl Iterator<Item = &'a str>,
+    ) {
+        let trees = checked(&self.specs, tree_selection).map(|(i, spec)| (i, spec.title.trim()));
+        let sets = checked(&self.skill_sets, skill_selection).map(|(i, set)| (i, set.title.trim()));
+        let groups = checked(&self.skill_sets, skill_selection)
             .flat_map(|(_, set)| &set.groups)
-            .filter(|group| group.enabled && title_level(&group.label) == Some(level))
-            .map(|group| group.label.trim())
+            .filter(|group| group.enabled)
+            .map(|group| group.label.trim());
+        (trees, sets, groups)
+    }
+
+    /// Checked trees, skill sets and enabled socket groups whose titles start at `level`.
+    pub fn level_milestones<'a>(
+        &'a self,
+        level: u32,
+        tree_selection: &'a [bool],
+        skill_selection: &'a [bool],
+    ) -> LevelMilestones<'a> {
+        let at = |&(_, title): &(usize, &str)| title_level(title) == Some(level);
+        let (trees, sets, groups) = self.titled(tree_selection, skill_selection);
+        let groups = groups
+            .filter(|title| title_level(title) == Some(level))
             .fold(Vec::new(), |mut labels, label| {
                 if !labels.contains(&label) {
                     labels.push(label);
@@ -103,9 +108,26 @@ impl Pob {
                 labels
             });
         LevelMilestones {
-            trees: pick(&self.specs, tree_selection, |spec| &spec.title, level),
-            skill_sets: pick(&self.skill_sets, skill_selection, |set| &set.title, level),
+            trees: trees.filter(at).collect(),
+            skill_sets: sets.filter(at).collect(),
             groups,
         }
+    }
+
+    /// The lowest milestone level above `level`.
+    pub fn next_milestone_level(
+        &self,
+        level: u32,
+        tree_selection: &[bool],
+        skill_selection: &[bool],
+    ) -> Option<u32> {
+        let (trees, sets, groups) = self.titled(tree_selection, skill_selection);
+        trees
+            .chain(sets)
+            .map(|(_, title)| title)
+            .chain(groups)
+            .filter_map(title_level)
+            .filter(|&start| start > level)
+            .min()
     }
 }

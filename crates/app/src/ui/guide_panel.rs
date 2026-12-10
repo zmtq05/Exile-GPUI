@@ -78,6 +78,7 @@ impl Render for GuidePanel {
         let model = self.session.read(cx);
         let step = model.session.displayed();
         let xp = model.session.xp_status();
+        let next_pob = model.session.next_pob_milestone();
         let theme = cx.global::<Theme>();
         let icons = cx.global::<IconSet>();
         let pad_x = theme.px(10., scale);
@@ -206,6 +207,13 @@ impl Render for GuidePanel {
                         .child(format!("{diff:+}")),
                 );
             }
+        }
+        if let Some(level) = next_pob {
+            footer = footer.child(
+                small(theme::DIM_TEXT)
+                    .debug_selector(|| "guide-next-pob".into())
+                    .child(format!("PoB Lv {level}")),
+            );
         }
         if let Some(badge) = badge {
             let height = theme.px(14., scale);

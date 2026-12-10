@@ -295,6 +295,16 @@ impl Session {
         changed
     }
 
+    /// The next level at which a checked PoB tree, skill set or socket group starts.
+    pub fn next_pob_milestone(&self) -> Option<u32> {
+        let state = self.active_state();
+        self.active_pob()?.next_milestone_level(
+            state.last_level?,
+            &state.tree_selection,
+            &state.skill_set_selection,
+        )
+    }
+
     pub fn xp_status(&self) -> Option<XpStatus> {
         if !self.guide_xp_penalty_enabled {
             return None;
