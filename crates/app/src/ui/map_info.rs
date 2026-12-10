@@ -135,7 +135,7 @@ pub fn map_summary(report: &MapReport) -> String {
     if !stats.is_empty() {
         lines.push(stats.join(" · "));
     }
-    for (danger, label) in [(ModDanger::Critical, "치명적"), (ModDanger::Warn, "주의")] {
+    for (danger, label) in [(ModDanger::Critical, "치명"), (ModDanger::Warn, "주의")] {
         let mods = report
             .mods
             .iter()
@@ -210,7 +210,7 @@ fn stat_cell(
 fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
     let (rail, sev_label, sev_color) = match danger {
-        ModDanger::Critical => (theme::DANGER, "치명적", theme::DANGER),
+        ModDanger::Critical => (theme::DANGER, "치명", theme::DANGER),
         ModDanger::Warn => (theme::WARNING, "주의", theme::WARNING),
         ModDanger::Info => (theme::INFO, "참고", theme::INFO),
         ModDanger::Safe => (theme::DIM_TEXT, "무해", theme::DIM_TEXT),
@@ -331,7 +331,7 @@ impl Render for MapInfoView {
                     .text_size(theme.px(12., scale))
                     .children(
                         [
-                            ("치명적", critical, theme::DANGER),
+                            ("치명", critical, theme::DANGER),
                             ("주의", warn, theme::WARNING),
                             ("무해", report.safe_count(), theme::BONE),
                         ]
