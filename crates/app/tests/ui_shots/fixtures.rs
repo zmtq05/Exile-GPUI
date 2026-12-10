@@ -207,7 +207,7 @@ pub fn map_tracker() -> MapTrackerSnapshot {
         current: Some(ActiveMapSnapshot {
             generation: 1,
             area_id: "sample-current".into(),
-            name: "견본 성채".into(),
+            name: "견본 사원".into(),
             level: 83,
             elapsed_secs: 73,
             deaths: 0,
@@ -226,11 +226,16 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             total_deaths: 1,
             total_portals: 3,
         },
-        recent_runs: [("견본 숲", 94, 1, 2), ("견본 사원", 36, 0, 1)]
-            .into_iter()
-            .map(|(name, elapsed_secs, deaths, portals)| MapRunRecord {
+        // The temple run matches the current map, so its time shows as the best.
+        recent_runs: [
+            ("sample-forest", "견본 숲", 94, 1, 2),
+            ("sample-current", "견본 사원", 36, 0, 1),
+        ]
+        .into_iter()
+        .map(
+            |(area_id, name, elapsed_secs, deaths, portals)| MapRunRecord {
                 started_at: "2000-01-01T00:02:00Z".into(),
-                area_id: "sample-finished".into(),
+                area_id: area_id.into(),
                 name: name.into(),
                 level: 82,
                 elapsed_secs,
@@ -238,8 +243,9 @@ pub fn map_tracker() -> MapTrackerSnapshot {
                 portals,
                 mechanics: vec![exile_core::map_tracker::LeagueMechanic::Bestiary],
                 note: "보스 처치".into(),
-            })
-            .collect(),
+            },
+        )
+        .collect(),
     }
 }
 
