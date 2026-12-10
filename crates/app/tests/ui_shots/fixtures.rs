@@ -80,7 +80,7 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
         raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
     }
     raw.push_str(
-        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="레벨 1-30 초반 트리"/></Tree><Notes>^xE0C070레벨링 요약^7
+        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="레벨 12-30 초반 트리"/></Tree><Notes>^xE0C070레벨링 요약^7
 불꽃 화살로 시작하고 ^2이동 속도^7 장화를 챙긴다.
 
 1막
@@ -106,6 +106,7 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
         }),
         skill_set_selection: vec![true],
         tree_selection: vec![true],
+        last_level: Some(8),
         progress: Some(SlotProgress {
             display: pos.clone(),
             max: pos,
