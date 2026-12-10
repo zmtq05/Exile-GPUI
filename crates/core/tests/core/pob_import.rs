@@ -1199,6 +1199,12 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
     let levels = parse_notes("Lvl 1\na\nLevel 12:\nb\nLV 28\nc").unwrap();
     assert_eq!(levels.current_section(1, Some(20)), Some(1));
     assert_eq!(levels.current_section(1, None), None);
+    let korean = parse_notes("액트 1\na\n액트2 - 보스\nb\n액트 팁\nc").unwrap();
+    let korean_keys: Vec<_> = korean.sections.iter().map(|section| section.key).collect();
+    assert_eq!(
+        korean_keys,
+        [Some(SectionKey::Act(1)), Some(SectionKey::Act(2))]
+    );
     let none = parse_notes("plain notes only").unwrap();
     assert_eq!(none.current_section(3, Some(30)), None);
 

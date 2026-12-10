@@ -249,7 +249,7 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         }
         digits.parse().ok()
     };
-    for prefix in ["acts", "act"] {
+    for prefix in ["acts", "act", "액트"] {
         if let Some(act) = number_after(prefix) {
             return u8::try_from(act).ok().map(SectionKey::Act);
         }
