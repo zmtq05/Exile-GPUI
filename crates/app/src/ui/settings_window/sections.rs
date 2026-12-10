@@ -118,7 +118,9 @@ impl SettingsWindow {
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
             .child(
-                theme::settings_card_rows(
+                theme::settings_group(
+                    "단축키와 기록",
+                    theme::settings_card_rows(
                     [
                         self.key_row(
                             SettingKey::ToggleMapTracker,
@@ -137,6 +139,9 @@ impl SettingsWindow {
                             cx,
                         )),
                     ],
+                    theme,
+                    scale,
+                    ),
                     theme,
                     scale,
                 )
