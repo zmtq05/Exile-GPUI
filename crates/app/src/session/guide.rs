@@ -71,9 +71,9 @@ pub(crate) struct VendorBadge {
 
 pub(super) type ParsedTemplates = HashMap<String, Vec<Piece>>;
 
-/// Names the PoB trees, skill sets and note heading that start at `level`, and moves the tree view
-/// forward to the first such tree.
-fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
+/// Names the PoB trees, skill sets and note heading that start at `level` and the acquired gems
+/// that become usable at it, and moves the tree view forward to the first such tree.
+fn pob_level_up(runtime: &mut RuntimeSlot, pack: &DataPack, level: u32) -> Option<UiNotice> {
     let state = &runtime.state;
     let milestones = runtime.pob.as_ref()?.level_milestones(
         level,
@@ -89,6 +89,17 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
         .first()
         .and_then(|&(index, _)| u32::try_from(index).ok())
         .filter(|&stage| stage > state.tree_stage);
+    let usable: Vec<String> = state
+        .acquired
+        .iter()
+        .filter(|gem| {
+            pack.gems
+                .get(*gem)
+                .is_some_and(|entry| entry.required_level == level)
+        })
+        .filter_map(|gem| pack.names.gems.get(gem).map(|name| name.ko.clone()))
+        .collect();
+    let switch = !milestones.is_empty() || note.is_some();
     let titles = |entries: Vec<(usize, &str)>| -> Vec<String> {
         entries
             .into_iter()
@@ -103,6 +114,7 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
             milestones.groups.into_iter().map(str::to_owned).collect(),
         ),
         ("노트", note.into_iter().collect()),
+        ("쓸\u{a0}수\u{a0}있는\u{a0}젬", usable),
     ]
     .into_iter()
     .filter(|(_, titles)| !titles.is_empty())
@@ -122,9 +134,14 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
         runtime.dirty = true;
     }
     (!parts.is_empty()).then(|| {
+        let what = if switch {
+            "PoB 전환"
+        } else {
+            "젬 사용 가능"
+        };
         UiNotice::new(
             "pob-level",
-            format!("레벨 {level} · PoB 전환"),
+            format!("레벨 {level} · {what}"),
             NoticeLevel::Info,
         )
         .with_detail(parts.join(" · "))
@@ -393,7 +410,7 @@ impl Session {
                 }
                 runtime.state.last_level = Some(*level);
                 runtime.dirty = true;
-                if let Some(notice) = pob_level_up(runtime, *level) {
+                if let Some(notice) = pob_level_up(runtime, &self.pack, *level) {
                     self.notices.push(notice);
                 }
                 if self.game() == Game::Poe2 {

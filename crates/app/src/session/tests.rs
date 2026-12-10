@@ -901,6 +901,10 @@ town</Notes></PathOfBuilding>"#;
             imported_at: "synthetic".into(),
         }),
         tree_selection: vec![true, true],
+        acquired: vec![
+            GemId::from("Metadata/Items/Gems/SkillGemPowerSiphon"),
+            GemId::from("Metadata/Items/Gems/SkillGemArcticArmour"),
+        ],
         ..Default::default()
     };
     let loaded = Loaded {
@@ -927,7 +931,7 @@ town</Notes></PathOfBuilding>"#;
     assert_eq!(
         notices[0].detail.as_deref(),
         Some(
-            "트리\u{a0}「12-30」 · 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 · 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 · 노트\u{a0}「Level\u{a0}12」"
+            "트리\u{a0}「12-30」 · 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 · 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 · 노트\u{a0}「Level\u{a0}12」 · 쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「권능\u{a0}착취」"
         )
     );
     assert_eq!(session.active_state().tree_stage, 1);
@@ -937,4 +941,12 @@ town</Notes></PathOfBuilding>"#;
     session.set_tree_stage(3).unwrap();
     session.apply_log(&level_up(12), 0);
     assert_eq!(session.active_state().tree_stage, 3);
+    session.take_notices();
+    session.apply_log(&level_up(16), 0);
+    let notices = session.take_notices();
+    assert_eq!(notices[0].text, "레벨 16 · 젬 사용 가능");
+    assert_eq!(
+        notices[0].detail.as_deref(),
+        Some("쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「한기의\u{a0}방어구」")
+    );
 }
