@@ -1241,6 +1241,9 @@ fn pob_titles_name_the_level_they_start_at() {
         ("Leveling", None),
         ("1 Fire Trap", None),
         ("Evolve 3", None),
+        ("3.25 build", None),
+        ("100% crit", None),
+        ("Solv 3", None),
         ("Default", None),
         ("", None),
     ] {
