@@ -1,4 +1,4 @@
-use super::Pob;
+use super::{Pob, notes::LEVEL_WORDS};
 
 const MAX_TITLE_CHARS: usize = 60;
 
@@ -8,7 +8,7 @@ pub fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.to_lowercase();
-    for keyword in ["levels", "level", "lvls", "lvl", "lv", "레벨"] {
+    for keyword in LEVEL_WORDS {
         let mut from = 0;
         while let Some(found) = lower[from..].find(keyword) {
             let start = from + found;

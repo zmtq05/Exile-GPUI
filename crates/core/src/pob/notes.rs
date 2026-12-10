@@ -5,6 +5,8 @@ use super::decode::decode;
 
 pub const MAX_NOTE_CHARS: usize = 64 * 1024;
 const MAX_HEADING_CHARS: usize = 40;
+/// Words that introduce a character level, longest first so `lvl` wins over `lv`.
+pub(super) const LEVEL_WORDS: [&str; 6] = ["levels", "level", "lvls", "lvl", "lv", "레벨"];
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NoteSpan {
@@ -272,7 +274,7 @@ fn heading_key(line: &str) -> Option<SectionKey> {
             return u8::try_from(act).ok().map(SectionKey::Act);
         }
     }
-    for prefix in ["levels", "level", "lvls", "lvl", "lv", "레벨"] {
+    for prefix in LEVEL_WORDS {
         if let Some(level) = number_after(prefix) {
             return Some(SectionKey::Level(level));
         }
