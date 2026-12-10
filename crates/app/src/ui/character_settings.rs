@@ -15,6 +15,7 @@ use exile_core::{
     game::Game,
     guide::{Bandit, Conditions, Icon, SpanKind},
     ids::GemId,
+    pob::milestones::title_level,
     state::GemChoice,
 };
 use exile_platform::hook::tick_ms;
@@ -673,6 +674,31 @@ impl CharacterSettings {
                             )),
                     )
             };
+            // Shows the level a title switches at, so users see which titles the level alert reads.
+            let label = |title: &str, fallback: String, selector: String| {
+                let shown = if title.trim().is_empty() {
+                    fallback
+                } else {
+                    title.to_owned()
+                };
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .child(div().min_w_0().truncate().child(shown))
+                    .when_some(title_level(title), |label, level| {
+                        label.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(theme.px(11., scale))
+                                .text_color(theme::DIM_TEXT)
+                                .debug_selector(move || selector)
+                                .child(format!("Lv {level}")),
+                        )
+                    })
+            };
             let sets_enabled = writable && state.skill_set_selection.len() == pob.skill_sets.len();
             let sets = column()
                 .child(selection_header(
@@ -683,13 +709,12 @@ impl CharacterSettings {
                 ))
                 .children(pob.skill_sets.iter().enumerate().map(|(i, set)| {
                     let checked = state.skill_set_selection.get(i).copied().unwrap_or(false);
-                    let title = if set.title.trim().is_empty() {
-                        format!("스킬 세트 {}", i + 1)
-                    } else {
-                        set.title.clone()
-                    };
                     let item = checkbox(
-                        div().flex_1().min_w_0().truncate().child(title),
+                        label(
+                            &set.title,
+                            format!("스킬 세트 {}", i + 1),
+                            format!("character-set-level-{i}"),
+                        ),
                         checked,
                         theme,
                         scale,
@@ -724,13 +749,12 @@ impl CharacterSettings {
                             ))
                             .children(pob.specs.iter().enumerate().map(|(i, tree)| {
                                 let checked = selected.get(i).copied().unwrap_or(false);
-                                let title = if tree.title.trim().is_empty() {
-                                    format!("트리 {}", i + 1)
-                                } else {
-                                    tree.title.clone()
-                                };
                                 let item = checkbox(
-                                    div().flex_1().min_w_0().truncate().child(title),
+                                    label(
+                                        &tree.title,
+                                        format!("트리 {}", i + 1),
+                                        format!("character-tree-level-{i}"),
+                                    ),
                                     checked,
                                     theme,
                                     scale,

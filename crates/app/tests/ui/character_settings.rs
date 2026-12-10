@@ -552,6 +552,13 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
     assert!(set.bottom() <= gems.top() && tree.bottom() <= gems.top());
     assert!(gems.left() <= set.left() && gems.right() >= tree.right());
     assert!(gems.top() < px(1040.), "{gems:?}");
+    // Titles the PoB level alert reads show their level; others show none.
+    for selector in ["character-set-level-1", "character-tree-level-3"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    for selector in ["character-set-level-2", "character-tree-level-4"] {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector}");
+    }
     cx.simulate_click(set.center(), Modifiers::default());
     cx.simulate_click(tree.center(), Modifiers::default());
     assert!(matches!(
