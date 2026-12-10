@@ -166,7 +166,11 @@ impl Session {
                 .campaign_best
                 .as_ref()
                 .and_then(|best| best.get(timer.cumulative_splits().len() - 1));
-            self.notices.push(split_notice(act, total, best.copied()));
+            let mut notice = split_notice(act, total, best.copied());
+            if split != Split::Advanced && best.is_none_or(|&best| total < best) {
+                notice.text.push_str(" · 새 최고 기록");
+            }
+            self.notices.push(notice);
         }
         if split == Split::Advanced {
             self.mark_campaign_dirty();

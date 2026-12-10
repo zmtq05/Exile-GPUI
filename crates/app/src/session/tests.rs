@@ -268,7 +268,7 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
         session
             .take_notices()
             .iter()
-            .any(|n| n.text == "10막 완료 · 2:10")
+            .any(|n| n.text == "10막 완료 · 2:10 · 새 최고 기록")
     );
     assert!(session.reset_campaign_timer().unwrap());
     let notices = first_split(&mut session, 100);
