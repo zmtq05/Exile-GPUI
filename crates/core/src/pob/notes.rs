@@ -255,16 +255,17 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         return None;
     }
     let lower = trimmed.to_lowercase();
+    let heading_end = |after: &str| {
+        after.is_empty()
+            || after.starts_with(['-', '~', ':', '–', '—', '(', '|', '/', '+'])
+            || after.starts_with("to ")
+    };
     let number_after = |prefix: &str| -> Option<u32> {
         let rest = lower
             .strip_prefix(prefix)?
             .trim_start_matches([' ', '.', ':']);
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        let after = rest[digits.len()..].trim_start();
-        let heading_end = after.is_empty()
-            || after.starts_with(['-', '~', ':', '–', '—', '(', '|', '/', '+'])
-            || after.starts_with("to ");
-        if digits.is_empty() || !heading_end {
+        if digits.is_empty() || !heading_end(rest[digits.len()..].trim_start()) {
             return None;
         }
         digits.parse().ok()
@@ -290,7 +291,15 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         })
         .unwrap_or(rest)
         .trim_start();
-    (!digits.is_empty() && rest.starts_with('막'))
-        .then(|| digits.parse().ok().map(SectionKey::Act))
+    if digits.is_empty() {
+        return None;
+    }
+    if rest.starts_with('막') {
+        return digits.parse().ok().map(SectionKey::Act);
+    }
+    // `30레벨`, `12~24레벨`: Korean puts the number before the word.
+    let after = rest.strip_prefix("레벨")?.trim_start();
+    heading_end(after)
+        .then(|| digits.parse().ok().map(SectionKey::Level))
         .flatten()
 }
