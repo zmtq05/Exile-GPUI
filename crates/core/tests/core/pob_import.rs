@@ -1222,3 +1222,55 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
     });
     assert_eq!(notes_from_raw(&encoded), Some(notes));
 }
+
+#[test]
+fn pob_titles_name_the_level_they_start_at() {
+    use exile_core::pob::milestones::title_level;
+
+    for (title, level) in [
+        ("Level 30", Some(30)),
+        ("lvl 12-24", Some(12)),
+        ("LV.68 maps", Some(68)),
+        ("Act 3 (lvl 30)", Some(30)),
+        ("30레벨 트리", Some(30)),
+        ("레벨 45~", Some(45)),
+        ("초반레벨 20", Some(20)),
+        ("12-24", Some(12)),
+        ("90+", Some(90)),
+        ("55", Some(55)),
+        ("Leveling", None),
+        ("1 Fire Trap", None),
+        ("Evolve 3", None),
+        ("Default", None),
+        ("", None),
+    ] {
+        assert_eq!(title_level(title), level, "{title:?}");
+    }
+}
+
+#[test]
+fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
+    use exile_core::pob::milestones::LevelMilestones;
+
+    let pack = pack();
+    let pob = pob::parse(
+        r#"<PathOfBuilding><Build className="Ranger"/><Skills>
+<SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"/><SkillSet id="3" title="12 backup"/>
+</Skills><Tree>
+<Spec title="12-30" classId="2" ascendClassId="0"/><Spec title="Level 12 alt" classId="2" ascendClassId="0"/><Spec title="Endgame" classId="2" ascendClassId="0"/>
+</Tree></PathOfBuilding>"#,
+        &pack,
+    )
+    .unwrap();
+    assert_eq!(
+        pob.level_milestones(12, &[true, false, true], &[true, true, true]),
+        LevelMilestones {
+            trees: vec!["12-30"],
+            skill_sets: vec!["Level 12"],
+        }
+    );
+    let stale = pob.level_milestones(12, &[], &[true]);
+    assert_eq!(stale.trees, ["12-30", "Level 12 alt"]);
+    assert_eq!(stale.skill_sets, ["Level 12"]);
+    assert!(pob.level_milestones(13, &[], &[]).is_empty());
+}

@@ -70,6 +70,33 @@ pub(crate) struct VendorBadge {
 
 pub(super) type ParsedTemplates = HashMap<String, Vec<Piece>>;
 
+fn pob_level_notice(runtime: &RuntimeSlot, level: u32) -> Option<UiNotice> {
+    let state = &runtime.state;
+    let milestones = runtime.pob.as_ref()?.level_milestones(
+        level,
+        &state.tree_selection,
+        &state.skill_set_selection,
+    );
+    let parts: Vec<String> = [
+        ("트리", &milestones.trees),
+        ("스킬 세트", &milestones.skill_sets),
+    ]
+    .into_iter()
+    .filter(|(_, titles)| !titles.is_empty())
+    .map(|(label, titles)| {
+        let quoted: Vec<String> = titles.iter().map(|title| format!("「{title}」")).collect();
+        format!("{label} {}", quoted.join(", "))
+    })
+    .collect();
+    (!parts.is_empty()).then(|| {
+        UiNotice::new(
+            "pob-level",
+            format!("레벨 {level} · PoB {}로 바꿀 때입니다", parts.join(" · ")),
+            NoticeLevel::Info,
+        )
+    })
+}
+
 pub(super) struct CachedDisplay {
     generation: u64,
     position: StepPos,
@@ -322,6 +349,9 @@ impl Session {
                 }
                 runtime.state.last_level = Some(*level);
                 runtime.dirty = true;
+                if let Some(notice) = pob_level_notice(runtime, *level) {
+                    self.notices.push(notice);
+                }
                 if self.game() == Game::Poe2 {
                     self.vendor_level = Some(*level);
                     if !self.guide_enabled {

@@ -752,3 +752,44 @@ fn act_four_tattoo_alternatives_and_manual_shark_fin_can_be_checked() {
             .contains("shark-fin")
     );
 }
+
+#[test]
+fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills>
+<SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"/>
+</Skills><Tree><Spec title="12-30" classId="2" ascendClassId="0"/></Tree></PathOfBuilding>"#;
+    let state = SlotState {
+        character_name: "FixtureCharacter".into(),
+        pob: Some(exile_core::state::PobRaw {
+            raw: raw.into(),
+            imported_at: "synthetic".into(),
+        }),
+        ..Default::default()
+    };
+    let loaded = Loaded {
+        value: state,
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    session.take_notices();
+    let level_up = |level| LogEvent::LevelUp {
+        character: "FixtureCharacter".into(),
+        level,
+    };
+
+    session.apply_log(&level_up(11), 0);
+    assert!(session.take_notices().is_empty());
+    session.apply_log(&level_up(12), 0);
+    let notices = session.take_notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].key, "pob-level");
+    assert_eq!(
+        notices[0].text,
+        "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」로 바꿀 때입니다"
+    );
+}
