@@ -276,9 +276,15 @@ pub(super) fn start(
     let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
     if settings.ui.campaign_timer {
         // One short row per finished campaign, so a direct read is cheap.
-        let best = std::fs::read_to_string(&campaign_runs_file)
-            .ok()
-            .and_then(|csv| best_run(&csv, model.read(cx).session.game()));
+        let best = match std::fs::read_to_string(&campaign_runs_file) {
+            Ok(csv) => best_run(&csv, model.read(cx).session.game()),
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!(target: LOG_TARGET, "캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
+                }
+                None
+            }
+        };
         model.update(cx, |model, _| model.session.set_campaign_best(best));
     }
     let map_runs_file = dirs.game_home.join("map-runs.csv");
