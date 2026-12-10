@@ -575,7 +575,7 @@ impl ButtonKind {
         }
     }
 
-    fn interactive(self) -> bool {
+    pub fn interactive(self) -> bool {
         !matches!(self, Self::Disabled | Self::Inert)
     }
 

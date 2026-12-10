@@ -79,26 +79,27 @@ impl SettingsWindow {
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
-        self.qol_button_kind(id, label, ButtonKind::Normal, enabled, scale, cx, action)
+        let kind = ButtonKind::Normal.enabled(enabled);
+        self.qol_button_kind(id, label, kind, scale, cx, action)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// `kind` already carries the disabled look (`ButtonKind::enabled`); only an interactive kind
+    /// takes clicks.
     fn qol_button_kind(
         &self,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         kind: ButtonKind,
-        enabled: bool,
         scale: f32,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let id = id.into();
-        theme::button(label, kind.enabled(enabled), cx.global::<Theme>(), scale)
+        theme::button(label, kind, cx.global::<Theme>(), scale)
             .id(id.clone())
             .debug_selector(move || id.to_string())
             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-            .when(enabled, |button| {
+            .when(kind.interactive(), |button| {
                 button.on_click(cx.listener(move |this, click, _, cx| {
                     if is_left_click(click) && !this.any_composing(cx) {
                         action(this, cx);
@@ -223,8 +224,7 @@ impl SettingsWindow {
                         .child(self.qol_button_kind(
                             "qol-delete-tab",
                             "탭 삭제",
-                            ButtonKind::Danger,
-                            notepad,
+                            ButtonKind::Danger.enabled(notepad),
                             scale,
                             cx,
                             move |this, cx| {
@@ -252,8 +252,7 @@ impl SettingsWindow {
                                 .child(self.qol_button_kind(
                                     format!("qol-delete-line-{index}"),
                                     "삭제",
-                                    ButtonKind::Danger,
-                                    notepad,
+                                    ButtonKind::Danger.enabled(notepad),
                                     scale,
                                     cx,
                                     move |this, cx| {
