@@ -13,6 +13,7 @@ use crate::staging::check_file;
 
 pub(crate) const VENDOR_JSON: &str = "vendor/vendor_rewards.ko.json";
 pub(crate) const VENDOR_NOTICE: &str = "vendor/LICENSE-vendor-data";
+pub(crate) const POB_NOTICE: &str = "NOTICE-PathOfBuilding.txt";
 const ID_DIFF_FILES: [&str; 2] = ["game/names.json", "game/gems.json"];
 const ID_DIFF_SAMPLES: usize = 10;
 
@@ -72,9 +73,11 @@ impl<'a> ContentHashes<'a> {
         self.files.iter().filter_map(|(path, hash)| {
             let path = path.as_str();
             let hash = match path {
-                "meta.json" | "NOTICE-GGG.txt" | "NOTICE-exile-leveling.txt" | VENDOR_NOTICE => {
-                    return None;
-                }
+                "meta.json"
+                | "NOTICE-GGG.txt"
+                | "NOTICE-exile-leveling.txt"
+                | POB_NOTICE
+                | VENDOR_NOTICE => return None,
                 VENDOR_JSON => self.vendor_hash.as_deref()?,
                 _ => hash.as_str(),
             };

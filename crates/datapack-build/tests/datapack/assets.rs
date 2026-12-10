@@ -8,8 +8,6 @@ use serde_json::{Value, json};
 
 const PATCH: &str = "3.29.3.4";
 const SOURCE_PATCH: &str = "3.29.3.3";
-const FONT: &str = "fonts/spoqahansansneo-regular-poe.ttf";
-const FAMILY: &str = "Spoqa Han Sans Neo";
 const CLEAR: [u8; 4] = [248, 4, 16, 0];
 const TOP: [u8; 4] = [214, 42, 120, 198];
 const BOTTOM: [u8; 4] = [22, 186, 68, 254];
@@ -34,10 +32,8 @@ impl Build {
         )
         .unwrap();
         fs::create_dir_all(build.raw().join("icons/sheets")).unwrap();
-        fs::create_dir_all(build.raw().join("fonts")).unwrap();
         build.write_manifest(&manifest());
         fs::write(build.raw().join("icons/sheets/test.dds"), dds(98)).unwrap();
-        fs::write(build.raw().join(FONT), ttf(FAMILY)).unwrap();
         build
     }
 
@@ -225,39 +221,6 @@ fn solid_bc7(rgba: [u8; 4]) -> [u8; 16] {
     block.to_le_bytes()
 }
 
-fn ttf(family: &str) -> Vec<u8> {
-    let mut head = [0_u8; 54];
-    head[18..20].copy_from_slice(&1000_u16.to_be_bytes());
-    let hhea = [0_u8; 36];
-    let maxp = [0, 1, 0, 0, 0, 1];
-    let text: Vec<_> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
-    let mut name: Vec<_> = [0_u16, 1, 18, 3, 1, 0x0409, 1, text.len() as u16, 0]
-        .into_iter()
-        .flat_map(u16::to_be_bytes)
-        .collect();
-    name.extend(text);
-    let tables: [(&[u8; 4], &[u8]); 4] = [
-        (b"head", &head),
-        (b"hhea", &hhea),
-        (b"maxp", &maxp),
-        (b"name", &name),
-    ];
-    let mut bytes = vec![0, 1, 0, 0, 0, 4, 0, 64, 0, 2, 0, 0];
-    let mut offset = 12 + 16 * tables.len() as u32;
-    for (tag, data) in tables {
-        bytes.extend_from_slice(tag);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&offset.to_be_bytes());
-        bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        offset += data.len().next_multiple_of(4) as u32;
-    }
-    for (_, data) in tables {
-        bytes.extend_from_slice(data);
-        bytes.resize(bytes.len().next_multiple_of(4), 0);
-    }
-    bytes
-}
-
 #[test]
 fn each_named_sprite_uses_its_own_source_rect() {
     let build = Build::new();
@@ -382,10 +345,6 @@ fn stages_assets_from_an_earlier_patch_under_the_pack_patch() {
     );
     assert_eq!(build.png("quest").dimensions(), (4, 8));
     assert_eq!(
-        fs::read(build.staging().join(FONT)).unwrap(),
-        fs::read(source.join(FONT)).unwrap()
-    );
-    assert_eq!(
         fs::read_to_string(build.staging().join("build-cache/assets_patch.txt")).unwrap(),
         SOURCE_PATCH
     );
@@ -430,20 +389,6 @@ fn manifest_must_include_required_icons() {
 }
 
 #[test]
-fn stages_only_the_expected_font_family_without_rewriting_it() {
-    let build = Build::new();
-    build.stage();
-    assert_eq!(
-        fs::read(build.staging().join(FONT)).unwrap(),
-        fs::read(build.raw().join(FONT)).unwrap()
-    );
-    fs::write(build.raw().join(FONT), ttf("Not the Korean game font")).unwrap();
-    build.assert_rejected("Not the Korean game font");
-    fs::remove_file(build.raw().join(FONT)).unwrap();
-    build.assert_rejected("spoqahansansneo-regular-poe.ttf");
-}
-
-#[test]
 fn legacy_staged_gems_cannot_be_published_without_colors() {
     let build = Build::new();
     build.prepare_pack();
@@ -468,7 +413,7 @@ fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
         .open(&lock)
         .unwrap();
     owner.try_lock().unwrap();
-    fs::remove_file(build.raw().join(FONT)).unwrap();
+    fs::remove_file(build.raw().join("icons/sheets/test.dds")).unwrap();
     for command in ["assets", "pack"] {
         let output = build.run(&[command]);
         assert!(!output.status.success());
@@ -477,7 +422,7 @@ fn competing_asset_or_pack_command_cannot_touch_owned_staging() {
     }
     owner.unlock().unwrap();
     drop(owner);
-    build.assert_rejected("spoqahansansneo-regular-poe.ttf");
+    build.assert_rejected("test.dds");
     build.assert_pack_failure(build.run(&["pack"]), Some(&published));
 }
 
@@ -544,11 +489,11 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     build.prepare_pack();
     let published = build.stage_and_pack();
 
-    fs::remove_file(build.raw().join(FONT)).unwrap();
-    build.assert_rejected("spoqahansansneo-regular-poe.ttf");
+    fs::remove_file(build.raw().join("icons/sheets/test.dds")).unwrap();
+    build.assert_rejected("test.dds");
     build.assert_pack_failure(build.run(&["pack"]), Some(&published));
 
-    fs::write(build.raw().join(FONT), ttf(FAMILY)).unwrap();
+    fs::write(build.raw().join("icons/sheets/test.dds"), dds(98)).unwrap();
     assert_eq!(build.stage_and_pack(), published);
 
     fs::write(build.raw().join("icons/sheets/z-invalid.dds"), dds(98)).unwrap();
@@ -563,39 +508,4 @@ fn a_failed_asset_rebuild_cannot_publish_stale_or_partial_assets() {
     build.write_manifest(&bad_crop);
     build.assert_rejected("direction");
     build.assert_pack_failure(build.run(&["pack"]), Some(&published));
-}
-
-#[cfg(windows)]
-#[test]
-fn read_only_staged_font_cannot_bypass_a_failed_asset_rebuild() {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    let build = Build::new();
-    build.prepare_pack();
-    let published = build.stage_and_pack();
-
-    let staged_font = build.staging().join(FONT);
-    let original_permissions = fs::metadata(&staged_font).unwrap().permissions();
-    let mut read_only = original_permissions.clone();
-    read_only.set_readonly(true);
-    fs::remove_file(build.raw().join(FONT)).unwrap();
-    fs::set_permissions(&staged_font, read_only).unwrap();
-    // A read-only attribute alone does not prevent unlinking on every Windows filesystem.
-    let deny_delete = fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
-        .open(&staged_font)
-        .unwrap();
-    let assets = build.run(&["assets"]);
-    let pack = build.run(&["pack"]);
-    drop(deny_delete);
-    fs::set_permissions(&staged_font, original_permissions).unwrap();
-
-    assert_eq!(
-        assets.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&assets.stderr)
-    );
-    build.assert_pack_failure(pack, Some(&published));
 }

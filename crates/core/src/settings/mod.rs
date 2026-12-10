@@ -232,7 +232,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            font_family: "Spoqa Han Sans Neo".into(),
+            font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
             auto_close_minutes: 0,

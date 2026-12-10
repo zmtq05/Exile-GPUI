@@ -106,7 +106,7 @@ save_failed_captures = false
 [ui]
 overlay_opacity = 100
 auto_close_minutes = 0
-font_family = "Spoqa Han Sans Neo"
+font_family = "Malgun Gothic"
 font_size = 14        # 물리 픽셀, 8~48
 guide_fade = false       # 가이드 자동 숨김
 guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60

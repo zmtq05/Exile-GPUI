@@ -43,7 +43,6 @@ const ICON_NAMES: [&str; 18] = [
     "dir_6",
     "dir_7",
 ];
-const FONT_PATH: &str = "fonts/spoqahansansneo-regular-poe.ttf";
 const ASSETS_PATCH_PATH: &str = "build-cache/assets_patch.txt";
 const ASSETS_PATCH: &str = "3.29.3.3";
 const VENDOR_JSON: &str = r#"{
@@ -113,18 +112,12 @@ impl Repo {
         .unwrap();
         let staging = root.join("build/pack-staging/3.29.3.4");
         fs::create_dir_all(staging.join("icons")).unwrap();
-        fs::create_dir_all(staging.join("fonts")).unwrap();
         fs::write(staging.join(ASSETS_PATCH_PATH), ASSETS_PATCH).unwrap();
         for (i, name) in ICON_NAMES.iter().enumerate() {
             image::RgbaImage::from_pixel(1, 1, image::Rgba([i as u8, 20, 30, 255]))
                 .save(staging.join(format!("icons/{name}.png")))
                 .unwrap();
         }
-        fs::write(
-            staging.join(FONT_PATH),
-            b"\x00\x01\x00\x00synthetic staging bytes",
-        )
-        .unwrap();
         for path in &TREE_FILES[..2] {
             let path = staging.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -219,7 +212,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert!(!folder.join("build-cache").exists());
     assert_eq!(
         data.meta.files.len(),
-        10 + ICON_NAMES.len() + 1 + TREE_FILES.len()
+        11 + ICON_NAMES.len() + TREE_FILES.len()
     );
     assert!(data.meta.files.contains_key("game/regex_ko.json"));
     assert!(data.meta.files.contains_key("game/items.json"));
@@ -468,11 +461,7 @@ fn all_staged_assets_reach_pack_zip_and_meta() {
     let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
     let mut archive =
         zip::ZipArchive::new(fs::File::open(folder.with_added_extension("zip")).unwrap()).unwrap();
-    for path in ICON_NAMES
-        .iter()
-        .map(|name| format!("icons/{name}.png"))
-        .chain([FONT_PATH.to_owned()])
-    {
+    for path in ICON_NAMES.iter().map(|name| format!("icons/{name}.png")) {
         let expected = fs::read(staging.join(&path)).unwrap();
         assert_eq!(fs::read(folder.join(&path)).unwrap(), expected, "{path}");
         let mut archived = Vec::new();
@@ -499,7 +488,7 @@ fn all_staged_assets_reach_pack_zip_and_meta() {
     );
     let notice = fs::read_to_string(folder.join("NOTICE-GGG.txt")).unwrap();
     let pack_patch_line = format!("패치: {}", data.meta.patch);
-    let assets_patch_line = format!("아이콘·글꼴 추출 패치: {ASSETS_PATCH}");
+    let assets_patch_line = format!("아이콘 추출 패치: {ASSETS_PATCH}");
     assert!(notice.lines().any(|line| line == pack_patch_line));
     assert!(notice.lines().any(|line| line == assets_patch_line));
 }
@@ -509,17 +498,10 @@ fn missing_staged_asset_cannot_publish_pack() {
     let repo = Repo::new();
     let published = repo.run().unwrap();
     let icon = repo.staging().join("icons/dir_7.png");
-    for path in [&icon, &repo.staging().join(FONT_PATH)] {
-        let bytes = fs::read(path).unwrap();
-        fs::remove_file(path).unwrap();
-        let error = format!("{:#}", repo.run().unwrap_err());
-        assert!(
-            error.contains(path.file_name().unwrap().to_str().unwrap()),
-            "{error}"
-        );
-        repo.assert_only_pack(&published);
-        fs::write(path, bytes).unwrap();
-    }
+    fs::remove_file(icon).unwrap();
+    let error = format!("{:#}", repo.run().unwrap_err());
+    assert!(error.contains("dir_7.png"), "{error}");
+    repo.assert_only_pack(&published);
 }
 
 #[test]

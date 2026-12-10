@@ -507,7 +507,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
     assert_eq!(
         settings.ui,
         Ui {
-            font_family: "Spoqa Han Sans Neo".into(),
+            font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
             auto_close_minutes: 0,
@@ -736,15 +736,18 @@ fn save_ui_adds_missing_section_without_replacing_legacy_settings() {
 fn save_ui_creates_full_default_file_with_selected_font() {
     let dir = TestDir::new();
     let file = dir.file();
-    let ui = custom_ui();
+    let ui = Ui {
+        font_family: "Spoqa Han Sans Neo".into(),
+        ..custom_ui()
+    };
     save_ui(&file, &Ui::default(), &ui).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
         DEFAULT_SETTINGS_TOML
             .replace(
-                "font_family = \"Spoqa Han Sans Neo\"",
-                "font_family = \"Malgun Gothic\""
+                "font_family = \"Malgun Gothic\"",
+                "font_family = \"Spoqa Han Sans Neo\""
             )
             .replace("font_size = 14", "font_size = 21")
             .replace("guide_fade = false", "guide_fade = true")
@@ -888,12 +891,15 @@ fn save_ui_preserves_external_font_edit_between_toggle_saves() {
 fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
     let dir = TestDir::new();
     let file = dir.file();
-    let ui = custom_ui();
+    let ui = Ui {
+        font_family: "Segoe UI".into(),
+        ..custom_ui()
+    };
     for (before, expected) in [
         (
             "[ui] # 화면\r\n[debug]\npanel = true\n",
             concat!(
-                "[ui] # 화면\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+                "[ui] # 화면\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
                 "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
                 "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
@@ -902,7 +908,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
         (
             "[ui]\nfont_family = 'Original' # 글꼴\r\n[debug]\npanel = true\n",
             concat!(
-                "[ui]\nfont_family = \"Malgun Gothic\" # 글꼴\r\nfont_size = 21\r\n",
+                "[ui]\nfont_family = \"Segoe UI\" # 글꼴\r\nfont_size = 21\r\n",
                 "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
                 "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
@@ -911,7 +917,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
         (
             "[debug]\npanel = true\r\n",
             concat!(
-                "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Malgun Gothic\"\r\nfont_size = 21\r\n",
+                "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
                 "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
                 "lab_layout = true\r\n",
             ),
@@ -919,7 +925,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
         (
             "ui.font_size = 17 # 크기\r\n[debug]\npanel = true\n",
             concat!(
-                "ui.font_size = 21 # 크기\r\nui.font_family = \"Malgun Gothic\"\r\n",
+                "ui.font_size = 21 # 크기\r\nui.font_family = \"Segoe UI\"\r\n",
                 "ui.guide_fade = true\r\nui.guide_fade_seconds = 12\r\nui.campaign_timer = true\r\nui.zone_layouts = false\r\n",
                 "ui.lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
@@ -928,7 +934,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
         (
             "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
             concat!(
-                "ui = { font_size = 21, font_family = \"Malgun Gothic\", ",
+                "ui = { font_size = 21, font_family = \"Segoe UI\", ",
                 "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true } # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
@@ -936,7 +942,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
         (
             "ui = {} # 화면\r\n[debug]\npanel = true\n",
             concat!(
-                "ui = {font_family = \"Malgun Gothic\", font_size = 21, ",
+                "ui = {font_family = \"Segoe UI\", font_size = 21, ",
                 "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true} # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),

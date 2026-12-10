@@ -15,7 +15,8 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 앱은 GitHub의 `datapack` 릴리스에서 데이터 팩을 내려받습니다.
 
 - **PoE Wiki 상인 판매 자료 (`vendor/vendor_rewards.ko.json`):** [Path of Exile Wiki](https://www.poewiki.net/) Cargo 자료를 변환했으며 [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode)이 적용됩니다. 이 자료를 포함한 배포판은 **비상업용**이며, 재배포 시 `vendor/LICENSE-vendor-data`의 출처·변환 고지와 동일조건변경허락(SA) 조건을 지켜야 합니다.
-- **게임 추출 자료 · 패시브 트리:** 이름 사전, 아이콘(`icons/`), 글꼴(`fonts/`), 패시브 트리(`skilltree-export`)의 권리는 **Grinding Gear Games(GGG)**에 있으며 데이터 팩 루트의 `NOTICE-GGG.txt`에 출처를 표기합니다. (GGG·트리 자료의 공개 재배포 권리 확인은 공개 전 검토 과제입니다.)
+- **게임 추출 자료 · 패시브 트리:** 이름 사전, 아이콘(`icons/`), 패시브 트리(`skilltree-export`)는 **Grinding Gear Games(GGG)** 자료이며 데이터 팩 루트의 `NOTICE-GGG.txt`에 출처를 표기합니다. (GGG·트리 자료의 공개 재배포 권리 확인은 공개 전 검토 과제입니다.)
+- **Path of Building 궤도 각도:** PoE1 팩의 `tree/orbits.json`에 사용하는 40칸 궤도 각도 표는 [Path of Building Community의 `PassiveTree.lua`](https://github.com/PathOfBuildingCommunity/PathOfBuilding/blob/3dbca4463c0a59079d9f7f032d8240cf868e09da/src/Classes/PassiveTree.lua)에서 가져왔습니다. 저작권 고지와 MIT 라이선스 전문은 `NOTICE-PathOfBuilding.txt`에 포함합니다.
 - **캠페인 가이드 · 그림 힌트 · 지역 배치 그림:** [Exile-UI](https://github.com/Lailloken/Exile-UI) 및 u/xebtria 자료(MIT)를 바탕으로 하며, `NOTICE-Exile-UI.txt`·`NOTICE-Exile-UI-hints.txt`·`NOTICE-Exile-UI-layouts.txt`·`NOTICE-exile-leveling.txt`를 데이터 팩 루트에 포함합니다.
 
 ## 제3자 크레이트 고지

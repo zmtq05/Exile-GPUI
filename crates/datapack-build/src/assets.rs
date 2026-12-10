@@ -25,8 +25,6 @@ const ICON_KINDS: [&str; 10] = [
     "crafting",
 ];
 const DIRECTION_STEPS: std::ops::Range<i32> = 0..8;
-const FONT_PATH: &str = "fonts/spoqahansansneo-regular-poe.ttf";
-const FONT_FAMILY: &str = "Spoqa Han Sans Neo";
 pub(crate) const INCOMPLETE_FILE: &str = ".assets-incomplete";
 pub(crate) const SOURCE_PATCH_FILE: &str = "build-cache/assets_patch.txt";
 
@@ -52,7 +50,6 @@ pub(crate) fn staged_files() -> impl Iterator<Item = String> {
         .into_iter()
         .map(icon_path)
         .chain(DIRECTION_STEPS.map(direction_path))
-        .chain([FONT_PATH.to_owned()])
 }
 
 fn icon_path(kind: &str) -> String {
@@ -65,18 +62,14 @@ fn direction_path(step: i32) -> String {
 
 pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::Result<()> {
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    let staged_font = staging.join(FONT_PATH);
     let _lock = staging::Lock::acquire(&staging)?;
     let incomplete = staging.join(INCOMPLETE_FILE);
     staging::mark_incomplete(&incomplete)?;
-    let pending_font = staged_font.with_extension("ttf.tmp");
     let source_patch_file = staging.join(SOURCE_PATCH_FILE);
     for relative in staged_files() {
         staging::metadata_if_present(&staging.join(relative))?;
     }
-    for path in [&pending_font, &source_patch_file] {
-        staging::metadata_if_present(path)?;
-    }
+    staging::metadata_if_present(&source_patch_file)?;
 
     let raw = build_dir.join("raw").join(source_patch);
     let icons_dir = raw.join("icons");
@@ -92,13 +85,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
         manifest.patch
     );
     validate_icons(&manifest.icons)?;
-    let font_path = raw.join(FONT_PATH);
-    let font =
-        fs::read(&font_path).with_context(|| format!("{} 읽기 실패", font_path.display()))?;
-    verify_font_family(&font).with_context(|| format!("{} 글꼴 확인 실패", font_path.display()))?;
-
     fs::create_dir_all(staging.join("icons"))?;
-    fs::create_dir_all(staging.join("fonts"))?;
     manifest
         .icons
         .sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
@@ -123,12 +110,6 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
         }
         Ok::<(), anyhow::Error>(())
     })?;
-    let result =
-        fs::write(&pending_font, font).and_then(|()| fs::rename(&pending_font, &staged_font));
-    if result.is_err() {
-        let _ = fs::remove_file(&pending_font);
-    }
-    result.with_context(|| format!("{} 확정 실패", staged_font.display()))?;
     fs::create_dir_all(source_patch_file.parent().unwrap())?;
     fs::write(&source_patch_file, source_patch)
         .with_context(|| format!("{} 쓰기 실패", source_patch_file.display()))?;
@@ -184,23 +165,6 @@ fn validate_icons(icons: &[Icon]) -> anyhow::Result<()> {
     for kind in ICON_KINDS.into_iter().chain(["direction"]) {
         ensure!(kinds.contains(kind), "필수 아이콘 누락: {kind}");
     }
-    Ok(())
-}
-
-fn verify_font_family(bytes: &[u8]) -> anyhow::Result<()> {
-    let face = ttf_parser::Face::parse(bytes, 0)?;
-    let mut families = face
-        .names()
-        .into_iter()
-        .filter(|name| name.name_id == ttf_parser::name_id::FAMILY)
-        .filter_map(|name| name.to_string());
-    let first = families
-        .next()
-        .context("글꼴 family 이름(ID 1)이 없습니다")?;
-    ensure!(
-        first == FONT_FAMILY || families.any(|family| family == FONT_FAMILY),
-        "글꼴 family 이름 {first:?} != {FONT_FAMILY:?}"
-    );
     Ok(())
 }
 

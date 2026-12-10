@@ -19,29 +19,23 @@ fn missing_asset_does_not_remove_other_icons() {
 }
 
 #[test]
-fn installed_game_font_precedes_pack_and_custom_choice_is_independent() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    let path = dir.join("fonts/spoqahansansneo-regular-poe.ttf");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let ui = Ui::default();
-    let theme = resolve_theme(&ui, dir, &[], |_| panic!("missing asset must not register"));
-    assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
-    std::fs::write(path, b"test font bytes").unwrap();
-    let theme = resolve_theme(&ui, dir, std::slice::from_ref(&ui.font_family), |_| {
-        panic!("duplicate registration")
-    });
+fn theme_uses_the_configured_system_font_or_malgun_gothic() {
+    let ui = Ui {
+        font_family: "Spoqa Han Sans Neo".into(),
+        ..Ui::default()
+    };
+    let theme = resolve_theme(&ui, &["spoqa han sans neo".into()]);
     assert_eq!(theme.font_family.as_ref(), "Spoqa Han Sans Neo");
-    let theme = resolve_theme(&ui, dir, &[], |data| data == b"test font bytes");
-    assert_eq!(theme.font_family.as_ref(), "Spoqa Han Sans Neo");
-    let theme = resolve_theme(&ui, dir, &[], |_| false);
+    let theme = resolve_theme(&ui, &[]);
     assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
     let custom = Ui {
         font_family: "Custom".into(),
         font_size: 28,
         ..ui
     };
-    let theme = resolve_theme(&custom, dir, &["Custom".into()], |_| false);
+    let theme = resolve_theme(&custom, &["Custom".into()]);
     assert_eq!(theme.font_family.as_ref(), "Custom");
     assert_eq!(theme.px(24., 1.5), gpui::px(32.));
+    let theme = resolve_theme(&custom, &["Spoqa Han Sans Neo".into()]);
+    assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
 }

@@ -18,7 +18,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::assets;
 use crate::config::BuildConfig;
-use crate::content::{ContentHashes, VENDOR_JSON, VENDOR_NOTICE};
+use crate::content::{ContentHashes, POB_NOTICE, VENDOR_JSON, VENDOR_NOTICE};
 use crate::staging::{self, check_file, checked_metadata, metadata_if_present, reject_link};
 
 const WIKI_SOURCE: &str = "https://www.poewiki.net/w/api.php";
@@ -28,6 +28,33 @@ const WIKI_LICENSE_NOTICE: &str =
     "Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)";
 const WIKI_LEGALCODE: &str = "https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode";
 const WIKI_COPYRIGHTS: &str = "https://www.poewiki.net/wiki/Project:Copyrights";
+
+const POB_LICENSE: &str = r#"Path of Building Community
+Source: https://github.com/PathOfBuildingCommunity/PathOfBuilding/blob/3dbca4463c0a59079d9f7f032d8240cf868e09da/src/Classes/PassiveTree.lua
+The 40-slot orbit angle table is used in tree/orbits.json.
+
+MIT License
+
+Copyright (c) 2016 David Gowor
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"#;
 
 #[derive(Deserialize)]
 struct ExtractMeta {
@@ -213,7 +240,6 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
         )
     })?;
     fs::create_dir(output.join("icons"))?;
-    fs::create_dir(output.join("fonts"))?;
     for relative in assets::staged_files() {
         let source = staging.join(&relative);
         copy_file(&source, &output.join(relative))
@@ -712,6 +738,7 @@ fn build(
             .context("Exile-UI MIT 고지 파일을 복사하지 못했습니다")?;
     }
     if cfg.game == Game::Poe1 {
+        fs::write(output.join(POB_NOTICE), POB_LICENSE)?;
         let license_path = repo.join("tools/extract/vendor/exile-leveling/LICENSE");
         check_file(&license_path)?;
         let license = fs::read_to_string(license_path)
@@ -732,12 +759,12 @@ fn build(
                 tree_tags.join(", ")
             };
             format!(
-                "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘과 글꼴 또한 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n아이콘·글꼴 추출 패치: {assets_patch}\n트리 태그: {tags}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸)\n",
+                "Path of Exile의 이름, 문구, 패시브 트리 데이터는 Grinding Gear Games의 권리다. 이 파일들은 게임 데이터에서 추출했다.\n아이콘 또한 게임 데이터에서 추출했다.\n추출 도구: {}\n패치: {}\n아이콘 추출 패치: {assets_patch}\n트리 태그: {tags}\n지난 리그 비교 태그: {legacy_tags}\n패시브 트리 자료: https://github.com/grindinggear/skilltree-export (태그별 data.json 원본 바이트)\n궤도 각도 출처: GGG skilltree-export 3.29.1 README (16칸), Path of Building PassiveTree.lua (3dbca44, MIT, 40칸, {POB_NOTICE})\n",
                 extract.tool, cfg.patch,
             )
         }
         Game::Poe2 => format!(
-            "Path of Exile 2의 이름, 문구, 아이콘, 글꼴은 Grinding Gear Games의 권리다.\n이름·문구·아이콘·글꼴 원본: https://patch-poe2.poecdn.com\n추출 도구: {}\n패치: {}\n아이콘·글꼴 추출 패치: {assets_patch}\n",
+            "Path of Exile 2의 이름, 문구, 아이콘은 Grinding Gear Games의 권리다.\n추출 원본: https://patch-poe2.poecdn.com\n추출 도구: {}\n패치: {}\n아이콘 추출 패치: {assets_patch}\n",
             extract.tool, cfg.patch,
         ),
     };
@@ -802,6 +829,95 @@ fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_packs_exclude_legacy_fonts_and_only_poe1_has_pob_notice() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        for game in [Game::Poe1, Game::Poe2] {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path();
+            let build_dir = repo.join("build");
+            let cfg = BuildConfig {
+                game,
+                patch: "3.29.3.4".into(),
+                tree_leagues: 0,
+                tree_legacy_leagues: 0,
+                exile_leveling_commit: String::new(),
+                client_strings: Vec::new(),
+            };
+            let raw = build_dir.join("raw").join(&cfg.patch);
+            fs::create_dir_all(&raw).unwrap();
+            fs::write(
+                raw.join("extract-meta.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "game": game.token(), "tool": "fixture",
+                    "schema_sha256": "abc", "index_sha256": "def",
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            let staging = build_dir.join("pack-staging").join(&cfg.patch);
+            copy_staged_dir(&fixtures.join("datapack-mini"), &staging, "game").unwrap();
+            let gems = staging.join("game/gems.json");
+            let table: exile_core::datapack::Gems =
+                serde_json::from_slice(&fs::read(&gems).unwrap()).unwrap();
+            fs::write(gems, serde_json::to_vec(&table).unwrap()).unwrap();
+            fs::write(
+                staging.join("game/items.json"),
+                r#"{"bases":{},"uniques":[]}"#,
+            )
+            .unwrap();
+            for relative in assets::staged_files().chain([assets::SOURCE_PATCH_FILE.into()]) {
+                let path = staging.join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, &cfg.patch).unwrap();
+            }
+            fs::create_dir(staging.join("fonts")).unwrap();
+            fs::write(staging.join("fonts/legacy.ttf"), "stale staging file").unwrap();
+            if game == Game::Poe1 {
+                fs::create_dir(repo.join("guide")).unwrap();
+                fs::copy(
+                    fixtures.join("guide/valid/act-1.toml"),
+                    repo.join("guide/act-1.toml"),
+                )
+                .unwrap();
+                fs::write(repo.join("guide/NOTICE-Exile-UI.txt"), "fixture notice").unwrap();
+                let license_dir = repo.join("tools/extract/vendor/exile-leveling");
+                fs::create_dir_all(&license_dir).unwrap();
+                fs::write(license_dir.join("LICENSE"), "fixture license").unwrap();
+            }
+
+            let output = repo.join("pack");
+            let zip_path = repo.join("pack.zip");
+            fs::create_dir(&output).unwrap();
+            let id = build(&build_dir, repo, &cfg, (3, 29), &output, &zip_path, "pack").unwrap();
+            assert!(!output.join("fonts").exists());
+            let mut zip = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
+            let mut meta: Meta =
+                serde_json::from_reader(zip.by_name("pack/meta.json").unwrap()).unwrap();
+            assert!(!meta.files.keys().any(|name| name.starts_with("fonts/")));
+            assert!(
+                !zip.file_names()
+                    .any(|name| name.unwrap().starts_with("pack/fonts/"))
+            );
+            let entry = zip.by_name(&format!("pack/{POB_NOTICE}"));
+            if game == Game::Poe1 {
+                let mut notice = String::new();
+                entry.unwrap().read_to_string(&mut notice).unwrap();
+                assert_eq!(notice, POB_LICENSE);
+                let path = output.join(POB_NOTICE);
+                assert_eq!(notice, fs::read_to_string(&path).unwrap());
+                assert_eq!(
+                    meta.files.remove(POB_NOTICE).unwrap(),
+                    hash_file(&path).unwrap()
+                );
+            } else {
+                assert!(matches!(entry, Err(zip::result::ZipError::FileNotFound)));
+                assert!(!meta.files.contains_key(POB_NOTICE));
+            }
+            assert_eq!(ContentHashes::read(&output, &meta.files).unwrap().id(), id);
+        }
+    }
 
     #[test]
     fn normalized_member_collision_preserves_the_first_path() {

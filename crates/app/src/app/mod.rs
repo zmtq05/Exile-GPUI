@@ -705,7 +705,7 @@ pub fn run() -> Result<()> {
     let callback_error = Rc::clone(&startup_error);
     gpui_platform::application().run(move |cx| {
         cx.set_http_client(http_client);
-        fonts::install(&settings.ui, &pack_dir, cx);
+        fonts::install(&settings.ui, cx);
         cx.set_global(IconSet::load(&pack_dir));
         cx.set_global(TextInputClipboard::platform());
         if let Err(error) = coordinator::start(

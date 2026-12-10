@@ -33,7 +33,7 @@ struct Cli {
 enum Command {
     /// 추출한 표를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
     Tables,
-    /// 추출한 DDS 시트와 글꼴로 `icons/*.png`와 `fonts/*.ttf`를 만든다.
+    /// 추출한 DDS 시트로 `icons/*.png`를 만든다.
     Assets {
         /// 에셋 원본을 읽을 `build/raw/<패치>`의 패치 번호. 없으면 `--patch`와 같다.
         #[arg(long)]
