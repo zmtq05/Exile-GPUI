@@ -114,6 +114,16 @@ impl Pob {
         }
     }
 
+    /// Document index of the checked tree in use at `level`: the latest whose title starts at or
+    /// below it.
+    pub fn tree_for_level(&self, level: u32, tree_selection: &[bool]) -> Option<usize> {
+        checked(&self.specs, tree_selection)
+            .filter_map(|(index, spec)| Some((title_level(spec.title.trim())?, index)))
+            .filter(|&(start, _)| start <= level)
+            .max()
+            .map(|(_, index)| index)
+    }
+
     /// The lowest milestone level above `level`.
     pub fn next_milestone_level(
         &self,

@@ -446,7 +446,7 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
 }
 
 #[test]
-fn reimport_preserves_the_active_slots_level() {
+fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
@@ -459,7 +459,8 @@ fn reimport_preserves_the_active_slots_level() {
         },
         0,
     );
-    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+    session.set_tree_stage(5).unwrap();
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/><Spec title="Level 30" classId="3" ascendClassId="0"/><Spec title="Level 60" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
     let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
     assert!(session.finish_import(
@@ -471,6 +472,7 @@ fn reimport_preserves_the_active_slots_level() {
         "fixture"
     ));
     assert_eq!(session.active_state().last_level, Some(42));
+    assert_eq!(session.active_state().tree_stage, 1);
 }
 
 #[test]

@@ -550,6 +550,14 @@ impl Session {
         }
         state.skill_set_selection = initial_skill_selection(&imported.pob);
         state.tree_selection = initial_tree_selection(&imported.pob);
+        // A stage from the previous PoB names another tree list; follow the character level.
+        if let Some(stage) = state
+            .last_level
+            .and_then(|level| imported.pob.tree_for_level(level, &state.tree_selection))
+            .and_then(|index| u32::try_from(index).ok())
+        {
+            state.tree_stage = stage;
+        }
         state.pob = Some(PobRaw {
             raw: imported.raw,
             imported_at: stamp.into(),
