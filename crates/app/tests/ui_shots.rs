@@ -27,6 +27,7 @@ use exile_app::{
         item_menu::ItemMenuWindow,
         map_info::MapInfoView,
         map_tracker::MapTrackerView,
+        pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
         settings_window::{SettingsSection, SettingsWindow, UiSettings},
         theme::{self, Theme},
@@ -35,7 +36,7 @@ use exile_app::{
 };
 use exile_core::{
     cheatsheets::SheetTab,
-    geometry::PhysicalRect,
+    geometry::{PhysicalRect, PhysicalSize},
     settings::{Hotkey, Settings},
 };
 use exile_platform::{Hwnd, window as native_window};
@@ -166,6 +167,13 @@ fn capture_ui() -> Result<()> {
                 gallery
                     .shot(cx, "guide-panel", (440, 232), |_, cx| {
                         GuidePanel::new(model.clone(), cx)
+                    })
+                    .await;
+                gallery
+                    .shot(cx, "pob-notes", (440, 300), |_, cx| {
+                        let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
+                        view.set_limits(PhysicalSize { width: 440, height: 300 }, cx);
+                        view
                     })
                     .await;
                 gallery

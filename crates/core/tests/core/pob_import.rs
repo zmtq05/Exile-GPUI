@@ -1205,6 +1205,9 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
         korean_keys,
         [Some(SectionKey::Act(1)), Some(SectionKey::Act(2))]
     );
+    let spaced = parse_notes("Intro\n\nAct 1\n\na\n\n\nAct 2\nb").unwrap();
+    let line_counts: Vec<_> = spaced.sections.iter().map(|s| s.lines.len()).collect();
+    assert_eq!(line_counts, [1, 3, 2]);
     let none = parse_notes("plain notes only").unwrap();
     assert_eq!(none.current_section(3, Some(30)), None);
 

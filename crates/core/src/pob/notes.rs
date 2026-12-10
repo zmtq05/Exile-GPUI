@@ -140,12 +140,6 @@ pub fn parse_notes(text: &str) -> Option<PobNotes> {
     {
         lines.remove(0);
     }
-    while lines
-        .last()
-        .is_some_and(|line| plain(line).trim().is_empty())
-    {
-        lines.pop();
-    }
     if lines.is_empty() {
         return None;
     }
@@ -158,6 +152,15 @@ pub fn parse_notes(text: &str) -> Option<PobNotes> {
                 key,
                 lines: vec![line],
             }),
+        }
+    }
+    for section in &mut sections {
+        while section
+            .lines
+            .last()
+            .is_some_and(|line| plain(line).trim().is_empty())
+        {
+            section.lines.pop();
         }
     }
     Some(PobNotes { sections })

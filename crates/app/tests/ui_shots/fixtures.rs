@@ -80,7 +80,19 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
         raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
     }
     raw.push_str(
-        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="초반 트리"/></Tree></PathOfBuilding>"#,
+        r#"</Skill></SkillSet></Skills><Tree><Spec classId="2" ascendClassId="0" title="초반 트리"/></Tree><Notes>^xE0C070레벨링 요약^7
+불꽃 화살로 시작하고 ^2이동 속도^7 장화를 챙긴다.
+
+1막
+힐록 전에 ^4화염 저항^7 30%를 맞춘다.
+상인에게서 보조 젬을 산다.
+
+액트 2 - 숲
+도적은 모두 처치한다.
+^1주의:^7 바알 유적은 건너뛴다.
+
+3막
+라이온아이 초소에서 다음 트리로 바꾼다.</Notes></PathOfBuilding>"#,
     );
     let pos = StepPos {
         act: 1,

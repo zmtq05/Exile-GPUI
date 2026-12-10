@@ -61,6 +61,11 @@ impl PobNotesView {
         }
     }
 
+    pub fn with_expanded(mut self) -> Self {
+        self.expanded = true;
+        self
+    }
+
     pub fn set_limits(&mut self, limits: PhysicalSize, cx: &mut Context<Self>) {
         if self.limits != limits {
             self.limits = limits;
