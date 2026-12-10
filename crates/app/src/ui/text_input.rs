@@ -249,6 +249,14 @@ impl TextInput {
             .map_or(self.content.len(), |ch| offset + ch.len_utf8())
     }
 
+    fn word_boundary_before(&self, offset: usize) -> usize {
+        word_boundary_before(&self.content, offset)
+    }
+
+    fn word_boundary_after(&self, offset: usize) -> usize {
+        word_boundary_after(&self.content, offset)
+    }
+
     fn delete_toward(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.select_to(offset, cx);
@@ -331,6 +339,22 @@ impl TextInput {
             ("delete", false) if !shift => {
                 let to = self.next_boundary(self.cursor_offset());
                 self.delete_toward(to, window, cx);
+            }
+            ("left", true) if shift => {
+                let to = self.word_boundary_before(self.cursor_offset());
+                self.select_to(to, cx);
+            }
+            ("left", true) => {
+                let to = self.word_boundary_before(self.cursor_offset());
+                self.move_to(to, cx);
+            }
+            ("right", true) if shift => {
+                let to = self.word_boundary_after(self.cursor_offset());
+                self.select_to(to, cx);
+            }
+            ("right", true) => {
+                let to = self.word_boundary_after(self.cursor_offset());
+                self.move_to(to, cx);
             }
             ("left", false) => {
                 let to = self.previous_boundary(self.cursor_offset());
@@ -434,6 +458,45 @@ fn utf8_offset(text: &str, utf16: usize) -> usize {
         units += ch.len_utf16();
     }
     text.len()
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// End of the next word run after `offset`. Separators skip first, then the
+/// word run skips. All returned offsets sit on char boundaries.
+fn word_boundary_after(text: &str, offset: usize) -> usize {
+    let offset = text.floor_char_boundary(offset.min(text.len()));
+    let mut chars = text[offset..].char_indices().peekable();
+    while chars.peek().is_some_and(|&(_, ch)| !is_word_char(ch)) {
+        chars.next();
+    }
+    while chars.peek().is_some_and(|&(_, ch)| is_word_char(ch)) {
+        chars.next();
+    }
+    chars
+        .peek()
+        .map_or(text.len(), |&(index, _)| offset + index)
+}
+
+/// Start of the previous word run before `offset`. Separators skip first,
+/// then the word run skips backwards.
+fn word_boundary_before(text: &str, offset: usize) -> usize {
+    let offset = text.floor_char_boundary(offset.min(text.len()));
+    let mut start = 0;
+    let mut chars = text[..offset].char_indices().rev().peekable();
+    while chars.peek().is_some_and(|&(_, ch)| !is_word_char(ch)) {
+        chars.next();
+    }
+    while let Some(&(index, ch)) = chars.peek() {
+        if !is_word_char(ch) {
+            break;
+        }
+        start = index;
+        chars.next();
+    }
+    start
 }
 
 fn single_line(text: &str) -> Cow<'_, str> {
@@ -815,5 +878,242 @@ impl Element for TextElement {
                 window.invalidate_character_coordinates();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn assert_boundaries(text: &str) {
+        // Repeated jumps visit only char boundaries and reach both ends.
+        let mut offset = 0;
+        while offset < text.len() {
+            assert!(text.is_char_boundary(offset), "{text:?} at {offset}");
+            let next = word_boundary_after(text, offset);
+            assert!(next > offset, "{text:?} stuck at {offset}");
+            assert!(text.is_char_boundary(next), "{text:?} at {next}");
+            offset = next;
+        }
+        assert_eq!(word_boundary_after(text, text.len()), text.len());
+        let mut offset = text.len();
+        while offset > 0 {
+            assert!(text.is_char_boundary(offset), "{text:?} at {offset}");
+            let prev = word_boundary_before(text, offset);
+            assert!(prev < offset, "{text:?} stuck at {offset}");
+            assert!(text.is_char_boundary(prev), "{text:?} at {prev}");
+            offset = prev;
+        }
+        assert_eq!(word_boundary_before(text, 0), 0);
+    }
+
+    #[test]
+    fn word_boundaries_cover_ascii_words_and_spaces() {
+        let text = "foo bar baz";
+        assert_eq!(word_boundary_after(text, 0), 3);
+        assert_eq!(word_boundary_after(text, 2), 3);
+        assert_eq!(word_boundary_after(text, 3), 7);
+        assert_eq!(word_boundary_after(text, 4), 7);
+        assert_eq!(word_boundary_after(text, 7), 11);
+        assert_eq!(word_boundary_before(text, 11), 8);
+        assert_eq!(word_boundary_before(text, 9), 8);
+        assert_eq!(word_boundary_before(text, 8), 4);
+        assert_eq!(word_boundary_before(text, 4), 0);
+        assert_eq!(word_boundary_before(text, 3), 0);
+        let spaced = "a   b";
+        assert_eq!(word_boundary_after(spaced, 1), 5);
+        assert_eq!(word_boundary_before(spaced, 5), 4);
+        assert_eq!(word_boundary_before(spaced, 4), 0);
+        assert_boundaries(text);
+        assert_boundaries(spaced);
+    }
+
+    #[test]
+    fn word_boundaries_treat_underscore_and_digits_as_word_chars() {
+        let text = "foo_bar1 baz2";
+        assert_eq!(word_boundary_after(text, 0), 8);
+        assert_eq!(word_boundary_after(text, 8), 13);
+        assert_eq!(word_boundary_before(text, 13), 9);
+        assert_eq!(word_boundary_before(text, 9), 0);
+        assert_boundaries(text);
+    }
+
+    #[test]
+    fn word_boundaries_skip_punctuation_paths_and_symbols() {
+        let macro_path = "/hideout";
+        assert_eq!(word_boundary_after(macro_path, 0), 8);
+        assert_eq!(word_boundary_before(macro_path, 8), 1);
+        assert_eq!(word_boundary_before(macro_path, 1), 0);
+
+        let pipe = "a|b";
+        assert_eq!(word_boundary_after(pipe, 0), 1);
+        assert_eq!(word_boundary_after(pipe, 1), 3);
+        assert_eq!(word_boundary_before(pipe, 3), 2);
+        assert_eq!(word_boundary_before(pipe, 2), 0);
+
+        let path = "foo/bar-baz";
+        assert_eq!(word_boundary_after(path, 0), 3);
+        assert_eq!(word_boundary_after(path, 3), 7);
+        assert_eq!(word_boundary_after(path, 7), 11);
+        assert_eq!(word_boundary_before(path, 11), 8);
+        assert_eq!(word_boundary_before(path, 8), 4);
+        assert_eq!(word_boundary_before(path, 4), 0);
+
+        let regex = "^foo.*bar$";
+        assert_eq!(word_boundary_after(regex, 0), 4);
+        assert_eq!(word_boundary_after(regex, 4), 9);
+        assert_eq!(word_boundary_before(regex, 10), 6);
+        assert_eq!(word_boundary_before(regex, 6), 1);
+
+        assert_boundaries(macro_path);
+        assert_boundaries(pipe);
+        assert_boundaries(path);
+        assert_boundaries(regex);
+    }
+
+    #[test]
+    fn word_boundaries_cover_hangul_and_mixed_text() {
+        let hangul = "한글 단어";
+        assert_eq!(hangul.len(), 13);
+        assert_eq!(word_boundary_after(hangul, 0), 6);
+        assert_eq!(word_boundary_after(hangul, 6), 13);
+        assert_eq!(word_boundary_before(hangul, 13), 7);
+        assert_eq!(word_boundary_before(hangul, 7), 0);
+
+        let mixed = "abc 한글12 x";
+        assert_eq!(mixed.len(), 14);
+        assert_eq!(word_boundary_after(mixed, 0), 3);
+        assert_eq!(word_boundary_after(mixed, 3), 12);
+        assert_eq!(word_boundary_after(mixed, 12), 14);
+        assert_eq!(word_boundary_before(mixed, 14), 13);
+        assert_eq!(word_boundary_before(mixed, 13), 4);
+        assert_eq!(word_boundary_before(mixed, 4), 0);
+
+        // Latin and Hangul letters form one run with no separator between them.
+        let joined = "abc한글";
+        assert_eq!(word_boundary_after(joined, 0), joined.len());
+        assert_eq!(word_boundary_before(joined, joined.len()), 0);
+
+        assert_boundaries(hangul);
+        assert_boundaries(mixed);
+        assert_boundaries(joined);
+    }
+
+    #[test]
+    fn word_boundaries_stay_on_char_boundaries_around_multibyte_symbols() {
+        let text = "a😀가 b";
+        assert_eq!(word_boundary_after(text, 0), 1);
+        assert_eq!(word_boundary_after(text, 1), 8);
+        assert_eq!(word_boundary_before(text, 8), 5);
+        assert_eq!(word_boundary_before(text, 5), 0);
+        assert_boundaries(text);
+        assert_boundaries("😀가😀나");
+        assert_boundaries("");
+        assert_boundaries("   ");
+        assert_eq!(word_boundary_after("", 0), 0);
+        assert_eq!(word_boundary_before("   ", 3), 0);
+        assert_eq!(word_boundary_after("   ", 0), 3);
+    }
+
+    fn open_input(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(theme::Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            });
+        });
+        let text = text.to_owned();
+        let handle = app.add_window(|_, cx| TextInput::new(text, cx));
+        let input = handle.root(&mut app).unwrap();
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+        cx.run_until_parked();
+        (input, cx)
+    }
+
+    fn selection(input: &Entity<TextInput>, cx: &VisualTestContext) -> Range<usize> {
+        input.read_with(cx, |input, _| input.selection())
+    }
+
+    #[test]
+    fn ctrl_arrow_keys_move_by_words_and_clear_the_selection() {
+        let (input, cx) = open_input("foo bar baz");
+        // Ctrl+Left clears the select-all range and lands on the word before the cursor.
+        cx.simulate_keystrokes("home ctrl-a ctrl-left");
+        assert_eq!(selection(&input, cx), 8..8);
+        cx.simulate_keystrokes("ctrl-left ctrl-left");
+        assert_eq!(selection(&input, cx), 0..0);
+        cx.simulate_keystrokes("ctrl-right");
+        assert_eq!(selection(&input, cx), 3..3);
+        cx.simulate_keystrokes("ctrl-right ctrl-right");
+        assert_eq!(selection(&input, cx), 11..11);
+    }
+
+    #[test]
+    fn ctrl_shift_right_extends_a_forward_selection_by_words() {
+        let (input, cx) = open_input("foo bar baz");
+        cx.simulate_keystrokes("home ctrl-shift-right");
+        assert_eq!(selection(&input, cx), 0..3);
+        cx.simulate_keystrokes("ctrl-shift-right");
+        assert_eq!(selection(&input, cx), 0..7);
+        cx.simulate_keystrokes("ctrl-shift-left");
+        assert_eq!(selection(&input, cx), 0..4);
+        assert_eq!(
+            &input.read_with(cx, |input, _| input.text().to_owned())[0..4],
+            "foo "
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_left_extends_and_shrinks_a_reversed_selection() {
+        let (input, cx) = open_input("foo bar baz");
+        // Cursor starts at the end. Extending left selects backwards from there.
+        cx.simulate_keystrokes("ctrl-shift-left");
+        assert_eq!(selection(&input, cx), 8..11);
+        cx.simulate_keystrokes("ctrl-shift-left");
+        assert_eq!(selection(&input, cx), 4..11);
+        // The anchor is still at the end, so extending right shrinks the range.
+        cx.simulate_keystrokes("ctrl-shift-right");
+        assert_eq!(selection(&input, cx), 7..11);
+        cx.simulate_keystrokes("ctrl-shift-right");
+        assert_eq!(selection(&input, cx), 11..11);
+        // Extending left again from the collapsed end selects backwards again.
+        cx.simulate_keystrokes("ctrl-shift-left");
+        assert_eq!(selection(&input, cx), 8..11);
+    }
+
+    #[test]
+    fn ctrl_shift_left_crosses_the_anchor_of_a_forward_selection() {
+        let (input, cx) = open_input("foo bar baz");
+        cx.simulate_keystrokes("home right right right right ctrl-shift-left");
+        assert_eq!(selection(&input, cx), 0..4);
+        // Extending right past the anchor at 4 flips the selection forward again.
+        cx.simulate_keystrokes("ctrl-shift-right");
+        assert_eq!(selection(&input, cx), 3..4);
+        cx.simulate_keystrokes("ctrl-shift-right");
+        assert_eq!(selection(&input, cx), 4..7);
+    }
+
+    #[test]
+    fn word_navigation_is_ignored_while_composing() {
+        let (input, cx) = open_input("한글 단어");
+        input.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+        });
+        assert!(input.read_with(cx, |input, _| input.is_composing()));
+        let before = selection(&input, cx);
+        cx.simulate_keystrokes("ctrl-left ctrl-shift-left ctrl-right ctrl-shift-right");
+        assert_eq!(selection(&input, cx), before);
+        assert!(input.read_with(cx, |input, _| input.is_composing()));
+
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "체", window, cx);
+        });
+        cx.simulate_keystrokes("ctrl-left");
+        // 단어체 starts after "한글 " byte offset 7 in the committed text.
+        assert_eq!(selection(&input, cx), 7..7);
     }
 }

@@ -41,19 +41,36 @@ impl CharacterSettings {
         };
         column()
             .debug_selector(|| "character-gems".into())
-            .child(theme::section_rule(label, theme, scale).children(
-                [("전체", false), ("미획득", true)].map(|(label, unacquired_only)| {
-                    theme::filter_chip(label, self.unacquired_only == unacquired_only, theme, scale)
-                        .id(("gem-filter", unacquired_only as usize))
-                        .debug_selector(move || format!("character-gem-filter-{unacquired_only}"))
-                        .on_click(cx.listener(move |this, click, _, cx| {
-                            if is_action_click(click) && this.unacquired_only != unacquired_only {
-                                this.unacquired_only = unacquired_only;
-                                cx.notify();
-                            }
-                        }))
-                }),
-            ))
+            .child(theme::section_rule(label, theme, scale))
+            .child(
+                row(theme, scale)
+                    .justify_end()
+                    .debug_selector(|| "character-gem-filter-toolbar".into())
+                    .children([("전체", false), ("미획득", true)].map(
+                        |(text, unacquired_only)| {
+                            theme::filter_chip(
+                                text,
+                                self.unacquired_only == unacquired_only,
+                                theme,
+                                scale,
+                            )
+                            .id(("gem-filter", unacquired_only as usize))
+                            .debug_selector(move || {
+                                format!("character-gem-filter-{unacquired_only}")
+                            })
+                            .on_click(cx.listener(
+                                move |this, click, _, cx| {
+                                    if is_action_click(click)
+                                        && this.unacquired_only != unacquired_only
+                                    {
+                                        this.unacquired_only = unacquired_only;
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                        },
+                    )),
+            )
             .when(no_unacquired, |list| {
                 list.child(
                     div()
@@ -136,7 +153,7 @@ fn gem_row(
             div()
                 .flex_shrink_0()
                 .text_size(theme.px(11., scale))
-                .text_color(theme::DIM_TEXT)
+                .text_color(theme::MUTED_TEXT)
                 .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
                 .child(format!("Lv {level}"))
         }))
@@ -160,6 +177,8 @@ fn gem_row(
             .flex()
             .items_center()
             .flex_shrink_0()
+            .gap(theme.px(8., scale))
+            .pr(theme.px(8., scale))
             .child("획득")
             .child(theme::settings_toggle(gem.acquired, theme, scale))
             .when(writable, |item| theme::settings_control_hover(item, false)),

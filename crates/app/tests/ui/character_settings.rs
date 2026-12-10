@@ -128,6 +128,16 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     let read_only = "character-slot-status-2:읽기 전용 · 1막";
     assert!(cx.debug_bounds(active).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
+    assert!(cx.debug_bounds("character-slot-3").is_none());
+    let toggle = cx
+        .debug_bounds("character-empty-slots-toggle:빈 슬롯 7개 펼치기")
+        .expect("collapsed empty slots offer an expand row");
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("character-empty-slots-toggle:빈 슬롯 접기")
+            .is_some()
+    );
     assert!(cx.debug_bounds("character-slot-name-3:빈 슬롯").is_some());
     assert!(cx.debug_bounds("character-slot-status-3").is_none());
 

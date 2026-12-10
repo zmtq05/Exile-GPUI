@@ -106,6 +106,7 @@ pub struct CharacterSettings {
     bounds: Rc<[Cell<Option<Bounds<Pixels>>>; 9]>,
     delete_hint: bool,
     confirm_reset: bool,
+    show_empty_slots: bool,
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
@@ -138,6 +139,7 @@ impl CharacterSettings {
             bounds: Rc::new(Default::default()),
             delete_hint: false,
             confirm_reset: false,
+            show_empty_slots: false,
             unacquired_only: false,
             draft: None,
             error: None,
@@ -238,7 +240,11 @@ impl CharacterSettings {
         } else {
             "빈 슬롯".into()
         };
-        let pick = theme::settings_choice(selected, theme, scale)
+        let pick = div()
+            .flex()
+            .items_center()
+            .self_stretch()
+            .pl(theme.px(8., scale))
             .when(row.occupied, |pick| {
                 theme::settings_control_hover(pick, selected)
             })
@@ -279,10 +285,10 @@ impl CharacterSettings {
                         ),
                 )
             });
-        let row = div()
-            .flex()
-            .min_h(theme.px(28., scale))
-            .items_center()
+        let row = theme::settings_choice(selected, theme, scale)
+            .pl_0()
+            .w_full()
+            .min_w_0()
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(Self::action(
                 pick,
@@ -378,6 +384,41 @@ impl CharacterSettings {
                 ),
         )
     }
+
+    fn empty_slots_toggle(
+        &self,
+        label: String,
+        generation: u64,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        let selector_label = label.clone();
+        theme::settings_control_hover(theme::settings_choice(false, theme, scale), false)
+            .w_full()
+            .min_w_0()
+            .id("character-empty-slots-toggle")
+            .debug_selector(|| "character-empty-slots-toggle".into())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme::MUTED_TEXT)
+                    .debug_selector(move || {
+                        format!("character-empty-slots-toggle:{selector_label}")
+                    })
+                    .child(label),
+            )
+            .on_click(cx.listener(move |this, click, _, cx| {
+                if is_action_click(click)
+                    && this.model.read(cx).session.view_generation() == generation
+                {
+                    this.show_empty_slots = !this.show_empty_slots;
+                    cx.notify();
+                }
+            }))
+    }
 }
 fn is_action_click(click: &ClickEvent) -> bool {
     matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
@@ -393,6 +434,50 @@ fn button_kind(enabled: bool) -> ButtonKind {
     } else {
         ButtonKind::Disabled
     }
+}
+
+fn current_slot_import_label(active: u8) -> String {
+    format!("PoB → {active}번 슬롯")
+}
+
+/// Slots are `(number, occupied)`. Populated slots and the active slot always
+/// show. Other empty slots show only when `show_empty` is set.
+fn visible_slot_numbers(slots: &[(u8, bool)], active: u8, show_empty: bool) -> Vec<u8> {
+    slots
+        .iter()
+        .filter(|&&(number, occupied)| occupied || number == active || show_empty)
+        .map(|&(number, _)| number)
+        .collect()
+}
+
+/// Empty slots other than the active one; these are what the toggle hides.
+fn collapsible_empty_slot_count(slots: &[(u8, bool)], active: u8) -> usize {
+    slots
+        .iter()
+        .filter(|&&(number, occupied)| !occupied && number != active)
+        .count()
+}
+
+fn empty_slots_toggle_label(collapsible: usize, show_empty: bool) -> Option<String> {
+    if collapsible == 0 {
+        None
+    } else if show_empty {
+        Some("빈 슬롯 접기".into())
+    } else {
+        Some(format!("빈 슬롯 {collapsible}개 펼치기"))
+    }
+}
+
+fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .flex_1()
+        .min_w_0()
+        .gap(theme.px(theme::SETTINGS_GAP, scale))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(theme::settings_toggle(checked, theme, scale))
 }
 
 fn column() -> Div {
@@ -453,6 +538,16 @@ impl CharacterSettings {
                 cx,
             )
         };
+        let summaries = session.slot_summaries();
+        let slot_flags: Vec<(u8, bool)> = summaries
+            .iter()
+            .map(|summary| (summary.number, summary.occupied))
+            .collect();
+        let visible_slots = visible_slot_numbers(&slot_flags, active, self.show_empty_slots);
+        let empty_toggle_label = empty_slots_toggle_label(
+            collapsible_empty_slot_count(&slot_flags, active),
+            self.show_empty_slots,
+        );
         let mut character = column()
             .flex_shrink_0()
             .child(theme::section_rule("캐릭터 슬롯", theme, scale))
@@ -464,8 +559,12 @@ impl CharacterSettings {
                             .debug_selector(|| "character-import-new".into()),
                     )
                     .child(
-                        import_button("PoB → 현재", ImportTarget::Current, writable)
-                            .debug_selector(|| "character-import-current".into()),
+                        import_button(
+                            &current_slot_import_label(active),
+                            ImportTarget::Current,
+                            writable,
+                        )
+                        .debug_selector(|| "character-import-current".into()),
                     )
                     .child(
                         Self::action(
@@ -549,11 +648,19 @@ impl CharacterSettings {
                     .child(notice.text.clone())
             }))
             .children(
-                session
-                    .slot_summaries()
+                summaries
                     .into_iter()
+                    .filter(|r| visible_slots.contains(&r.number))
                     .map(|r| self.slot_row(r, active, generation, scale, cx)),
             )
+            .when(empty_toggle_label.is_some(), |left| {
+                left.child(self.empty_slots_toggle(
+                    empty_toggle_label.unwrap_or_default(),
+                    generation,
+                    scale,
+                    cx,
+                ))
+            })
             .when(self.delete_hint, |left| {
                 left.child(
                     div()
@@ -564,28 +671,38 @@ impl CharacterSettings {
             .child(theme::section_rule("가이드 조건", theme, scale))
             .when(poe1, |left| {
                 left.child(
-                    ruled_row(theme, scale).child("도적").children(
-                        [
-                            (Bandit::None, "모두 처치"),
-                            (Bandit::Alira, "알리라"),
-                            (Bandit::Kraityn, "크레이틴"),
-                            (Bandit::Oak, "오크"),
-                        ]
-                        .into_iter()
-                        .map(|(bandit, label)| {
-                            let selected = bandit == draft.bandit;
-                            stage(
-                                label,
-                                theme::settings_choice(selected, theme, scale).child(label),
-                                Conditions { bandit, ..draft },
-                            )
-                        }),
-                    ),
+                    ruled_row(theme, scale)
+                        .justify_between()
+                        .child(div().flex_shrink_0().child("도적"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                                .children(
+                                    [
+                                        (Bandit::None, "모두 처치"),
+                                        (Bandit::Alira, "알리라"),
+                                        (Bandit::Kraityn, "크레이틴"),
+                                        (Bandit::Oak, "오크"),
+                                    ]
+                                    .into_iter()
+                                    .map(|(bandit, label)| {
+                                        let selected = bandit == draft.bandit;
+                                        stage(
+                                            label,
+                                            theme::settings_choice(selected, theme, scale)
+                                                .child(label),
+                                            Conditions { bandit, ..draft },
+                                        )
+                                    }),
+                                ),
+                        ),
                 )
             })
             .child(ruled_row(theme, scale).child(stage(
                 "league-start",
-                checkbox("리그 시작", draft.league_start, theme, scale),
+                condition_toggle("리그 시작", draft.league_start, theme, scale),
                 Conditions {
                     league_start: !draft.league_start,
                     ..draft
@@ -594,7 +711,7 @@ impl CharacterSettings {
             .when(session.guide_uses_optionals(), |section| {
                 section.child(ruled_row(theme, scale).child(stage(
                     "optionals",
-                    checkbox("선택 항목", draft.optionals, theme, scale),
+                    condition_toggle("선택 항목", draft.optionals, theme, scale),
                     Conditions {
                         optionals: !draft.optionals,
                         ..draft
@@ -604,7 +721,7 @@ impl CharacterSettings {
             .when(poe1, |section| {
                 section.child(ruled_row(theme, scale).child(stage(
                     "library",
-                    checkbox("도서관", draft.library, theme, scale),
+                    condition_toggle("도서관", draft.library, theme, scale),
                     Conditions {
                         library: !draft.library,
                         ..draft
@@ -893,5 +1010,85 @@ impl Render for CharacterSettings {
             .absolute()
             .size_0(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flags(occupied: &[u8]) -> Vec<(u8, bool)> {
+        (1..=9)
+            .map(|number| (number, occupied.contains(&number)))
+            .collect()
+    }
+
+    #[test]
+    fn current_slot_import_label_names_the_active_slot() {
+        assert_eq!(current_slot_import_label(1), "PoB → 1번 슬롯");
+        assert_eq!(current_slot_import_label(3), "PoB → 3번 슬롯");
+        assert_eq!(current_slot_import_label(9), "PoB → 9번 슬롯");
+        assert_ne!(current_slot_import_label(3), "PoB → 새 슬롯");
+        assert_ne!(current_slot_import_label(3), "PoB → 현재");
+    }
+
+    #[test]
+    fn collapsed_slots_hide_empty_slots_except_the_active_one() {
+        let slots = flags(&[1, 2]);
+        assert_eq!(visible_slot_numbers(&slots, 1, false), vec![1, 2]);
+        assert_eq!(collapsible_empty_slot_count(&slots, 1), 7);
+        assert_eq!(
+            empty_slots_toggle_label(7, false).as_deref(),
+            Some("빈 슬롯 7개 펼치기")
+        );
+    }
+
+    #[test]
+    fn collapsed_slots_keep_an_empty_active_slot_visible() {
+        let slots = flags(&[2]);
+        assert_eq!(visible_slot_numbers(&slots, 5, false), vec![2, 5]);
+        assert_eq!(collapsible_empty_slot_count(&slots, 5), 7);
+        assert_eq!(
+            empty_slots_toggle_label(collapsible_empty_slot_count(&slots, 5), false).as_deref(),
+            Some("빈 슬롯 7개 펼치기")
+        );
+    }
+
+    #[test]
+    fn expanded_slots_show_every_slot_and_offer_an_collapse_row() {
+        let slots = flags(&[1, 2]);
+        assert_eq!(
+            visible_slot_numbers(&slots, 1, true),
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+        assert_eq!(collapsible_empty_slot_count(&slots, 1), 7);
+        assert_eq!(
+            empty_slots_toggle_label(7, true).as_deref(),
+            Some("빈 슬롯 접기")
+        );
+    }
+
+    #[test]
+    fn no_toggle_row_when_every_slot_is_populated() {
+        let slots = flags(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(collapsible_empty_slot_count(&slots, 4), 0);
+        assert_eq!(empty_slots_toggle_label(0, false), None);
+    }
+
+    #[test]
+    fn no_collapse_row_when_expanded_but_only_the_active_slot_is_empty() {
+        let slots = flags(&[1, 2, 3, 4, 6, 7, 8, 9]);
+        assert_eq!(collapsible_empty_slot_count(&slots, 5), 0);
+        assert_eq!(
+            empty_slots_toggle_label(collapsible_empty_slot_count(&slots, 5), true),
+            None
+        );
+    }
+
+    #[test]
+    fn no_populated_slots_still_shows_only_the_active_slot_when_collapsed() {
+        let slots = flags(&[]);
+        assert_eq!(visible_slot_numbers(&slots, 1, false), vec![1]);
+        assert_eq!(collapsible_empty_slot_count(&slots, 1), 8);
     }
 }

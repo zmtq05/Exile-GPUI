@@ -475,15 +475,15 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         .center();
     cx.simulate_click(character_tab, Modifiers::default());
     cx.run_until_parked();
-    let short_viewport = size(viewport.width, px(200.));
+    let short_viewport = size(viewport.width, px(160.));
     cx.simulate_resize(short_viewport);
     cx.run_until_parked();
     let selector = "character-condition-league-start";
     let control = cx.debug_bounds(selector).unwrap();
     assert!(control.top() >= short_viewport.height, "{control:?}");
     cx.simulate_event(ScrollEvent {
-        position: point(px(360.), px(120.)),
-        delta: ScrollDelta::Pixels(point(px(0.), px(120.) - control.center().y)),
+        position: point(px(360.), px(100.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(100.) - control.center().y)),
         ..Default::default()
     });
     cx.run_until_parked();
