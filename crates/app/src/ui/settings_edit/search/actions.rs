@@ -1,0 +1,462 @@
+//! Applies one search-strings edit: row moves, adds, deletes, field edits and saving.
+
+use exile_core::search_strings::{
+    Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, new_list_id_error,
+};
+use gpui::{Context, Focusable as _, Window};
+
+use super::super::super::SettingsWindow;
+use super::*;
+use crate::ui::{settings_window::SettingsEvent, text_input::TextInputClipboard};
+
+impl SettingsWindow {
+    pub(super) fn search_action(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_blocked(cx)
+            || (action.needs_valid_number() && self.search.has_number_parse_error())
+        {
+            return;
+        }
+        self.disarm_close(cx);
+        if let LoadState::Ready(ready) = &mut self.search.state {
+            let reload_disarmed =
+                !matches!(action, Action::Reload) && std::mem::take(&mut ready.confirm_reload);
+            let overwrite_disarmed = !matches!(action, Action::Overwrite)
+                && std::mem::take(&mut ready.confirm_overwrite);
+            if reload_disarmed || overwrite_disarmed {
+                cx.notify();
+            }
+        }
+        match action {
+            Action::Calibrate(index) => {
+                if let LoadState::Ready(ready) = &self.search.state
+                    && let Some(list) = ready.draft.lists.get(index)
+                    && self.search.game_connected
+                    && self.search.calibration_hook_ready
+                    && list.enabled
+                    && self.search.calibration.contains_key(&list.id)
+                {
+                    cx.emit(SettingsEvent::Calibrate {
+                        list_id: list.id.clone(),
+                    });
+                }
+                return;
+            }
+            Action::CopyExpression => {
+                if let LoadState::Ready(ready) = &mut self.search.state
+                    && let Some(text) = ready.copy_expression()
+                {
+                    let written = TextInputClipboard::copy_text(text, cx);
+                    ready.copy_task = Some(cx.spawn(async move |view, cx| {
+                        let failed = !written.await;
+                        let _ = view.update(cx, |view, cx| {
+                            if let LoadState::Ready(ready) = &mut view.search.state {
+                                ready.copy_task = None;
+                                ready.copy_error = failed;
+                                cx.notify();
+                            }
+                        });
+                    }));
+                }
+                return;
+            }
+            Action::Reload => {
+                if let LoadState::Ready(ready) = &mut self.search.state
+                    && !std::mem::take(&mut ready.confirm_reload)
+                    && ready.has_pending_discard()
+                {
+                    ready.confirm_reload = true;
+                    ready.confirm_delete_list = false;
+                    ready.confirm_delete_entry = false;
+                    cx.notify();
+                    return;
+                }
+                if let Some(path) = self.search.path.clone() {
+                    self.pending_input_focus = None;
+                    window.focus(&self.focus_handle, cx);
+                    self.search.load(path, cx);
+                }
+                return;
+            }
+            Action::Save => {
+                self.save_search(false, window, cx);
+                return;
+            }
+            Action::Overwrite => {
+                let LoadState::Ready(ready) = &mut self.search.state else {
+                    return;
+                };
+                if !matches!(ready.status, Some(SearchStatus::Stale)) {
+                    return;
+                }
+                if std::mem::take(&mut ready.confirm_overwrite) {
+                    self.save_search(true, window, cx);
+                } else {
+                    ready.confirm_overwrite = true;
+                    ready.confirm_delete_list = false;
+                    ready.confirm_delete_entry = false;
+                }
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        let LoadState::Ready(ready) = &mut self.search.state else {
+            return;
+        };
+        match action {
+            Action::List(_) => ready.reorder = RowGroup::List,
+            Action::Entry(_) => ready.reorder = RowGroup::Entry,
+            Action::String(_) => ready.reorder = RowGroup::String,
+            _ => {}
+        }
+        let inputs = &mut self.search.inputs;
+        let strings_ui = &mut self.search.string_inputs;
+        let editor_scroll = &self.search.editor_scroll;
+        let tree_scroll = &self.search.lists_scroll;
+        let rebind = match action {
+            Action::Select(list, entry) => {
+                let Some(record) = ready.draft.lists.get(list) else {
+                    return;
+                };
+                if entry.is_some() {
+                    ready.collapsed.remove(&record.id);
+                }
+                rebind_add(inputs, ready, false, cx);
+                ready.reorder = if entry.is_some() {
+                    RowGroup::Entry
+                } else {
+                    RowGroup::List
+                };
+                if ready.selected_list == Some(list) && ready.selected_entry == entry {
+                    ready.confirm_delete_list = false;
+                    ready.confirm_delete_entry = false;
+                    cx.notify();
+                    return;
+                }
+                ready.selected_list = Some(list);
+                ready.selected_entry = entry;
+                ready.selected_string = None;
+                reset_scroll(editor_scroll);
+                Some(Field::ListName)
+            }
+            Action::ToggleCollapsed(index) => {
+                let Some(list) = ready.draft.lists.get(index) else {
+                    return;
+                };
+                if !ready.collapsed.remove(&list.id) {
+                    ready.collapsed.insert(list.id.clone());
+                }
+                None
+            }
+            Action::MoveEntry(list, from, to) => {
+                if ready.selected_list == Some(list) {
+                    return self.search_action(
+                        Action::Entry(RowAction::Move(from, to)),
+                        window,
+                        cx,
+                    );
+                }
+                if let Some(record) = ready.draft.lists.get_mut(list)
+                    && super::super::reorder::move_item(&mut record.entries, from, to)
+                {
+                    ready.selected_list = Some(list);
+                    ready.selected_entry = Some(to);
+                    ready.selected_string = None;
+                    ready.reorder = RowGroup::Entry;
+                    rebind_add(inputs, ready, false, cx);
+                    reset_scroll(editor_scroll);
+                    Some(Field::ListName)
+                } else {
+                    None
+                }
+            }
+            Action::ToggleEnabled => {
+                if let Some(list) = ready.list_mut() {
+                    list.enabled = !list.enabled;
+                }
+                None
+            }
+            Action::DuplicateList => {
+                let Some(list) = ready.list().cloned() else {
+                    return;
+                };
+                rebind_add(inputs, ready, true, cx);
+                let mut suffix = 1;
+                loop {
+                    let ending = if suffix == 1 {
+                        "_copy".to_owned()
+                    } else {
+                        format!("_copy{suffix}")
+                    };
+                    let base = list
+                        .id
+                        .chars()
+                        .take(MAX_NEW_LIST_ID_CHARS - ending.len())
+                        .collect::<String>();
+                    let id = format!("{base}{ending}");
+                    if !ready
+                        .draft
+                        .lists
+                        .iter()
+                        .any(|list| list.id.eq_ignore_ascii_case(&id))
+                    {
+                        ready.new_id_text = id;
+                        break;
+                    }
+                    suffix += 1;
+                }
+                ready.new_name_text = format!("{} 사본", list.name);
+                inputs[Field::NewId as usize].rebind(&ready.new_id_text, cx);
+                inputs[Field::NewName as usize].rebind(&ready.new_name_text, cx);
+                ready.duplicate_list = Some(list);
+                None
+            }
+            Action::ConfirmEntryDelete(confirm) => {
+                ready.confirm_delete_entry = confirm;
+                if confirm {
+                    ready.confirm_delete_list = false;
+                }
+                None
+            }
+            Action::List(action) => {
+                if let RowAction::Delete(index) = action
+                    && (!ready.confirm_delete_list || ready.selected_list != Some(index))
+                {
+                    return;
+                }
+                if change_rows(&mut ready.draft.lists, &mut ready.selected_list, action) {
+                    reset_scroll(editor_scroll);
+                    ready.selected_entry = None;
+                    ready.selected_string = None;
+                    Some(Field::ListName)
+                } else {
+                    None
+                }
+            }
+            Action::Entry(action) => {
+                if matches!(action, RowAction::Delete(_)) && !ready.confirm_delete_entry {
+                    return;
+                }
+                let mut selected = ready.selected_entry;
+                let Some(list) = ready.list_mut() else { return };
+                let changed = change_rows(&mut list.entries, &mut selected, action);
+                ready.selected_entry = selected;
+                if changed {
+                    ready.selected_string = None;
+                }
+                changed.then_some(Field::EntryName)
+            }
+            Action::String(action) => {
+                let mut selected = ready.selected_string;
+                let Some(EntryBody::Strings(strings)) =
+                    ready.entry_mut().map(|entry| &mut entry.body)
+                else {
+                    return;
+                };
+                if matches!(action, RowAction::Delete(_)) && strings.len() <= 1 {
+                    return;
+                }
+                change_rows(strings, &mut selected, action);
+                match action {
+                    RowAction::Move(from, to) => {
+                        super::super::reorder::move_item(strings_ui, from, to);
+                    }
+                    RowAction::Delete(index) => {
+                        strings_ui.remove(index);
+                    }
+                    RowAction::Select(index) => {
+                        if let Some(field) = strings_ui
+                            .get(index)
+                            .filter(|field| field.read_only.is_none())
+                        {
+                            window.focus(&field.entity.read(cx).focus_handle(cx), cx);
+                        }
+                    }
+                }
+                ready.selected_string = selected;
+                if matches!(action, RowAction::Select(index) if strings_ui.get(index).is_some_and(|field| field.read_only.is_some()))
+                {
+                    window.focus(&self.focus_handle, cx);
+                }
+                None
+            }
+            Action::AddForm(adding) => {
+                rebind_add(inputs, ready, adding, cx);
+                None
+            }
+            Action::AddList => {
+                if !ready.adding_list
+                    || new_list_id_error(&ready.new_id_text, &ready.draft).is_some()
+                {
+                    return;
+                }
+                let (index, mut list) = match ready.duplicate_list.take() {
+                    Some(list) => (
+                        ready
+                            .draft
+                            .lists
+                            .iter()
+                            .position(|source| source.id == list.id)
+                            .map_or(ready.draft.lists.len(), |index| index + 1),
+                        list,
+                    ),
+                    None => (
+                        ready.draft.lists.len(),
+                        List {
+                            enabled: true,
+                            id: String::new(),
+                            name: String::new(),
+                            entries: Vec::new(),
+                        },
+                    ),
+                };
+                list.id = std::mem::take(&mut ready.new_id_text);
+                list.name = std::mem::take(&mut ready.new_name_text);
+                ready.selected_list = Some(index);
+                ready.draft.lists.insert(index, list);
+                ready.selected_entry = None;
+                ready.selected_string = None;
+                ready.reorder = RowGroup::List;
+                reset_scroll(editor_scroll);
+                rebind_add(inputs, ready, false, cx);
+                Some(Field::ListName)
+            }
+            Action::ConfirmListDelete(confirm) => {
+                ready.confirm_delete_list = confirm;
+                if confirm {
+                    ready.confirm_delete_entry = false;
+                }
+                None
+            }
+            Action::AddEntry(template) => {
+                if ready.adding_list {
+                    rebind_add(inputs, ready, false, cx);
+                }
+                let Some(list) = ready.list_mut() else { return };
+                let id = list.id.clone();
+                let index = list.entries.len();
+                list.entries.push(if template {
+                    Entry {
+                        name: "숫자 항목".into(),
+                        body: EntryBody::Template {
+                            template: "{n}".into(),
+                            n: NumberRange {
+                                start: 1,
+                                min: 1,
+                                max: 10,
+                            },
+                        },
+                    }
+                } else {
+                    Entry {
+                        name: "문자열 항목".into(),
+                        body: EntryBody::Strings(vec![String::new()]),
+                    }
+                });
+                ready.collapsed.remove(&id);
+                ready.selected_entry = Some(index);
+                ready.selected_string = None;
+                ready.reorder = RowGroup::Entry;
+                Some(Field::EntryName)
+            }
+            Action::DuplicateEntry => {
+                let (Some(index), Some(mut duplicate)) =
+                    (ready.selected_entry, ready.entry().cloned())
+                else {
+                    return;
+                };
+                let Some(list) = ready.list_mut() else { return };
+                duplicate.name.push_str(" (복사)");
+                list.entries.insert(index + 1, duplicate);
+                ready.selected_entry = Some(index + 1);
+                ready.reorder = RowGroup::Entry;
+                Some(Field::EntryName)
+            }
+            Action::AddString => {
+                let Some(EntryBody::Strings(strings)) =
+                    ready.entry_mut().map(|entry| &mut entry.body)
+                else {
+                    return;
+                };
+                let index = strings.len();
+                strings.push(String::new());
+                ready.selected_string = Some(index);
+                ready.reorder = RowGroup::String;
+                let input = SearchInput::new(None, cx);
+                window.focus(&input.entity.read(cx).focus_handle(cx), cx);
+                strings_ui.push(input);
+                editor_scroll.scroll_to_bottom();
+                None
+            }
+            Action::Revert => {
+                let restored_list = clamp_index(ready.selected_list, ready.loaded.lists.len())
+                    .map(|index| ready.loaded.lists[index].id.as_str());
+                if ready.list().map(|list| list.id.as_str()) != restored_list {
+                    reset_scroll(editor_scroll);
+                }
+                ready.draft = ready.loaded.clone();
+                rebind_add(inputs, ready, false, cx);
+                Some(Field::ListName)
+            }
+            Action::Calibrate(_)
+            | Action::CopyExpression
+            | Action::Save
+            | Action::Reload
+            | Action::Overwrite => {
+                unreachable!()
+            }
+        };
+        ready.clear_status();
+        if matches!(action, Action::AddForm(_)) || rebind.is_some() {
+            self.pending_input_focus = None;
+        }
+        ready.clamp_selection();
+        if matches!(
+            action,
+            Action::AddEntry(_)
+                | Action::DuplicateEntry
+                | Action::Entry(RowAction::Move(..))
+                | Action::Select(..)
+                | Action::AddList
+        ) && let Some(list) = ready.selected_list
+        {
+            let row = ready.draft.lists[..list]
+                .iter()
+                .map(|list| {
+                    1 + if ready.collapsed.contains(&list.id) {
+                        0
+                    } else {
+                        list.entries.len()
+                    }
+                })
+                .sum::<usize>();
+            tree_scroll.scroll_to_item(row + ready.selected_entry.map_or(0, |entry| entry + 1));
+        }
+        if let Some(field) = rebind {
+            rebind_selection(inputs, ready, field, cx);
+            let focused_string = strings_ui
+                .iter()
+                .any(|field| field.entity.read(cx).focus_handle(cx).is_focused(window));
+            *strings_ui = string_inputs(ready, cx);
+            if focused_string {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
+        if FIELDS.into_iter().any(|field| {
+            (!ready.visible(field) || inputs[field as usize].read_only.is_some())
+                && inputs[field as usize]
+                    .entity
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+        }) {
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+}
