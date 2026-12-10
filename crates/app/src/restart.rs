@@ -1,6 +1,6 @@
 use std::{env, io, process::Command};
 
-use crate::ui::settings_window::SettingsSection;
+use crate::{app::PublicStartupError, ui::settings_window::SettingsSection};
 
 pub const RESTART_ENV: &str = "EXILE_GPUI_RESTART";
 
@@ -31,8 +31,18 @@ pub fn take_from_env() -> Option<RestartRequest> {
     parse(value.to_str()?)
 }
 
-pub fn may_check_single_instance<E>(wait: Option<&Result<bool, E>>) -> bool {
-    matches!(wait, None | Some(Ok(true)))
+/// A previous process that is still running after the wait counts as already running; a wait that
+/// could not run is a startup failure rather than a duplicate launch.
+pub fn may_check_single_instance<E>(
+    wait: Option<&Result<bool, E>>,
+) -> Result<bool, PublicStartupError> {
+    match wait {
+        None => Ok(true),
+        Some(Ok(exited)) => Ok(*exited),
+        Some(Err(_)) => Err(PublicStartupError(
+            "이전 프로그램 종료를 확인하지 못했습니다".into(),
+        )),
+    }
 }
 
 pub fn spawn(section: SettingsSection) -> io::Result<()> {
@@ -115,17 +125,20 @@ mod tests {
 
     #[test]
     fn startup_checks_single_instance_only_after_exit_or_without_restart() {
-        for (wait, starts) in [
-            (None, true),
-            (Some(Ok(true)), true),
-            (Some(Ok(false)), false),
-            (Some(Err("OpenProcess failed")), false),
+        for (wait, checks) in [
+            (None, Some(true)),
+            (Some(Ok(true)), Some(true)),
+            (Some(Ok(false)), Some(false)),
+            (Some(Err("OpenProcess failed")), None),
         ] {
-            let available_singleton = || Some(());
-            let instance = may_check_single_instance(wait.as_ref())
-                .then(available_singleton)
-                .flatten();
-            assert_eq!(instance.is_some(), starts, "{wait:?}");
+            let result = may_check_single_instance(wait.as_ref());
+            assert_eq!(result.as_ref().ok().copied(), checks, "{wait:?}");
+            if let Err(error) = result {
+                assert_eq!(
+                    error.to_string(),
+                    "이전 프로그램 종료를 확인하지 못했습니다"
+                );
+            }
         }
     }
 }

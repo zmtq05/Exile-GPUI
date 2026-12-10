@@ -38,7 +38,6 @@ use exile_core::{
     http_identity,
     input::{ActionKey, ActionPhase, OmniProfile},
     log::LogEvent,
-    paths::datapack_dir_name,
     search_strings::SearchStrings,
     state::store::utc_civil,
     state::{AppState, Loaded, to_json_bytes},
@@ -79,8 +78,8 @@ use crate::{
 
 use pumps::{CopyNoticeFiles, DebugRecording};
 pub(crate) use startup::{
-    default_pack_directory, load_startup_pack, settings_save_error, startup_game, startup_settings,
-    state_recovery_notice,
+    default_pack_directory, load_managed_pack, load_startup_pack, settings_save_error,
+    startup_game, startup_settings, state_recovery_notice,
 };
 use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
 
@@ -582,13 +581,13 @@ pub fn run() -> Result<()> {
     let wait = restart_request
         .as_ref()
         .map(|request| wait_process_exit(request.pid, Duration::from_secs(15)));
-    if matches!(wait, Some(Err(_))) {
-        eprintln!("재시작 전 프로세스 대기 실패");
-    }
-    let Some(_instance) = restart::may_check_single_instance(wait.as_ref())
-        .then(|| single_instance("Local\\Exile-GPUI"))
-        .flatten()
-    else {
+    let instance = if restart::may_check_single_instance(wait.as_ref())? {
+        single_instance("Local\\Exile-GPUI")
+            .map_err(|_| PublicStartupError("단일 실행 잠금을 만들지 못했습니다".into()))?
+    } else {
+        None
+    };
+    let Some(_instance) = instance else {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
@@ -625,13 +624,11 @@ pub fn run() -> Result<()> {
             PublicStartupError("앱 HTTP 클라이언트를 초기화하지 못했습니다".into()),
         )?,
     );
-    if restart_request.is_none()
-        && override_dir.is_none()
-        && !startup::executable_directory()?
-            .join(datapack_dir_name(game))
-            .is_dir()
-    {
-        let Some(notices) = datapack_update::ensure(
+    let managed = startup::manages_pack(&startup::executable_directory()?, override_dir, game);
+    let has_user_pack = managed && datapack_update::has_user_pack(&dirs.home, game);
+    let mut downloaded = false;
+    if startup::checks_pack_update(restart_request.as_ref(), managed, has_user_pack) {
+        let Some(ensured) = datapack_update::ensure(
             &dirs.home,
             game,
             &http_client,
@@ -641,11 +638,31 @@ pub fn run() -> Result<()> {
         else {
             return Ok(());
         };
-        startup_notices.extend(notices.into_iter().map(PublishedNotice::capture));
+        downloaded = ensured.downloaded;
+        startup_notices.extend(ensured.notices.into_iter().map(PublishedNotice::capture));
     } else {
         log::info!("데이터 팩 자동 확인을 건너뜁니다 (설정 재시작, 지정 폴더 또는 번들)");
     }
-    let (pack, pack_source) = load_launch_pack(&dirs.home, game, override_dir)?;
+    let (pack, pack_source) = if managed {
+        let mut repair_notices = Vec::new();
+        let loaded = load_managed_pack(&dirs.home, game, &mut repair_notices, || {
+            datapack_update::repair(
+                &dirs.home,
+                game,
+                &http_client,
+                &user_agent,
+                datapack_update::RELEASE_URL,
+                !downloaded,
+            )
+        })?;
+        let Some(loaded) = loaded else {
+            return Ok(());
+        };
+        startup_notices.extend(repair_notices.into_iter().map(PublishedNotice::capture));
+        loaded
+    } else {
+        load_launch_pack(&dirs.home, game, override_dir)?
+    };
     let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
         log::warn!("{}", notice.text);

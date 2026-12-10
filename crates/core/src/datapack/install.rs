@@ -95,18 +95,31 @@ pub fn extract_and_install(
     let live = home.join(root);
     let previous = live.with_extension("prev");
     let had_live = directory_exists(&live)?;
-    if had_live {
-        fs::rename(&live, &previous).map_err(|_| InstallError::Replace)?;
-    }
-    if fs::rename(staged, &live).is_err() {
-        if had_live {
-            // Keep the backup recoverable even if restoring its name also fails.
-            let _ = fs::rename(&previous, &live);
+    let had_previous = directory_exists(&previous)?;
+    let displaced = if had_live {
+        // Keep an existing `.prev` intact until the replacement is live, in case moving `live` fails.
+        let displaced = if had_previous {
+            staging.path().join("replaced")
+        } else {
+            previous.clone()
+        };
+        fs::rename(&live, &displaced).map_err(|_| InstallError::Replace)?;
+        Some(displaced)
+    } else {
+        None
+    };
+    if fs::rename(&staged, &live).is_err() {
+        if let Some(displaced) = displaced
+            && fs::rename(&displaced, &live).is_err()
+            && had_previous
+        {
+            // Keep the displaced live pack on disk if rolling back its name also fails.
+            let _ = staging.keep();
         }
         return Err(InstallError::Replace);
     }
-    if had_live {
-        let _ = fs::remove_dir_all(previous);
+    if had_live || had_previous {
+        let _ = fs::remove_dir_all(&previous);
     }
     Ok(())
 }
@@ -347,6 +360,30 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_backup_until_the_replacement_is_verified() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let live = home.join(ROOT);
+        let previous = live.with_extension("prev");
+        for dir in [&live, &previous] {
+            fs::create_dir(dir).unwrap();
+            fs::write(dir.join("meta.json"), b"old pack").unwrap();
+        }
+        let (zip, mut pack) = fixture_zip(home, None, false);
+        let good_hash = std::mem::replace(&mut pack.meta_sha256, "0".repeat(64));
+        assert_eq!(
+            extract_and_install(home, &zip, &pack, &AtomicBool::new(false)),
+            Err(InstallError::Integrity),
+        );
+        assert_eq!(fs::read(previous.join("meta.json")).unwrap(), b"old pack");
+
+        pack.meta_sha256 = good_hash;
+        extract_and_install(home, &zip, &pack, &AtomicBool::new(false)).unwrap();
+        assert_eq!(DataPack::load(&live, GAME).unwrap().meta.patch, pack.patch);
+        assert!(!previous.exists());
+    }
+
+    #[test]
     fn rejects_zip_slip_and_windows_aliases() {
         let home = tempfile::tempdir().unwrap();
         for name in [
@@ -428,5 +465,29 @@ mod tests {
         recover(home.path(), GAME).unwrap();
         assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"current");
         assert!(!previous.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keeps_the_backup_if_moving_a_locked_live_pack_fails() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, pack) = fixture_zip(home.path(), None, false);
+        let live = home.path().join(ROOT);
+        let previous = live.with_extension("prev");
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("meta.json"), b"damaged").unwrap();
+        fs::create_dir(&previous).unwrap();
+        fs::write(previous.join("meta.json"), b"healthy backup").unwrap();
+
+        let _lock = File::open(live.join("meta.json")).unwrap();
+        assert_eq!(
+            extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+            Err(InstallError::Replace),
+        );
+        assert_eq!(
+            fs::read(previous.join("meta.json")).unwrap(),
+            b"healthy backup"
+        );
+        assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"damaged");
     }
 }

@@ -18,7 +18,9 @@ use exile_platform::game::find_game;
 
 use super::{GuideFadeWatch, RuntimeAppState};
 use crate::{
+    datapack_update::RepairOutcome,
     dirs::{AppDirs, migrate_legacy_poe1},
+    restart::RestartRequest,
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
@@ -291,6 +293,22 @@ pub(crate) fn load_startup_pack<'a>(
     (default_dir, DataPack::load(default_dir, game))
 }
 
+/// Settings-save restarts reuse the pack the previous run already checked; a game switch or a
+/// missing user pack still needs the automatic download.
+pub(super) fn checks_pack_update(
+    restart: Option<&RestartRequest>,
+    managed: bool,
+    has_user_pack: bool,
+) -> bool {
+    managed && (!has_user_pack || restart.is_none_or(|request| request.section.is_none()))
+}
+
+/// The app downloads and repairs only the user-folder pack, never a bundled or configured one.
+/// A bundled folder wins even when the user folder is the executable folder.
+pub(super) fn manages_pack(exe_dir: &Path, override_dir: Option<&Path>, game: Game) -> bool {
+    override_dir.is_none() && !exe_dir.join(paths::datapack_dir_name(game)).is_dir()
+}
+
 pub fn load_launch_pack(
     home: &Path,
     game: Game,
@@ -299,18 +317,71 @@ pub fn load_launch_pack(
     let exe_dir = executable_directory()?;
     let default_dir = paths::datapack_dir(&exe_dir, home, game);
     let (pack_dir, pack) = load_startup_pack(&default_dir, override_dir, game);
+    launch_pack(pack, pack_dir, &exe_dir, home, game, override_dir)
+}
+
+/// Loads the managed user-folder pack, calls `repair` once if its files are damaged, and drops a
+/// leftover backup once the pack loads.
+/// `None` means the user cancelled the repair download, which ends startup without a dialog.
+pub(crate) fn load_managed_pack(
+    home: &Path,
+    game: Game,
+    notices: &mut Vec<UiNotice>,
+    repair: impl FnOnce() -> RepairOutcome,
+) -> Result<Option<(DataPack, &'static str)>> {
+    let exe_dir = executable_directory()?;
+    let pack_dir = home.join(paths::datapack_dir_name(game));
+    let mut pack = DataPack::load(&pack_dir, game);
+    if matches!(
+        pack,
+        Err(LoadError::Missing { .. }
+            | LoadError::Io { .. }
+            | LoadError::Parse { .. }
+            | LoadError::Invalid { .. })
+    ) {
+        log::warn!("데이터 팩이 손상되어 복구합니다");
+        match repair() {
+            RepairOutcome::Repaired(notice) => {
+                notices.push(notice);
+                pack = DataPack::load(&pack_dir, game);
+            }
+            RepairOutcome::Cancelled => return Ok(None),
+            RepairOutcome::Failed => {}
+        }
+    }
+    let loaded = launch_pack(pack, &pack_dir, &exe_dir, home, game, None)?;
+    // The live pack loads, so a leftover backup is no longer needed.
+    let previous = pack_dir.with_extension("prev");
+    if previous.exists()
+        && let Err(error) = std::fs::remove_dir_all(&previous)
+    {
+        log::warn!(
+            "이전 데이터 팩 백업을 지우지 못했습니다 ({:?})",
+            error.kind()
+        );
+    }
+    Ok(Some(loaded))
+}
+
+fn launch_pack(
+    pack: Result<DataPack, LoadError>,
+    pack_dir: &Path,
+    exe_dir: &Path,
+    home: &Path,
+    game: Game,
+    override_dir: Option<&Path>,
+) -> Result<(DataPack, &'static str)> {
     let pack = pack.map_err(|error| {
         startup_pack_error(
             error,
             pack_dir,
-            &exe_dir,
+            exe_dir,
             home,
             game,
             override_dir.filter(|dir| *dir == pack_dir),
         )
     })?;
-    let source = pack_source(pack_dir, &exe_dir, home, game);
-    Ok((pack, source))
+    Ok((pack, pack_source(pack_dir, exe_dir, home, game)))
 }
 
 fn pack_source(pack_dir: &Path, exe_dir: &Path, home: &Path, game: Game) -> &'static str {
@@ -560,5 +631,142 @@ mod tests {
         let warning = pack_load_failure(&mismatch, &override_dir);
         assert!(warning.contains("meta.json"));
         assert!(!warning.contains("private-"));
+    }
+
+    #[test]
+    fn pack_update_is_skipped_only_for_settings_restarts_with_a_user_pack() {
+        use crate::ui::settings_window::SettingsSection;
+
+        let settings = RestartRequest {
+            pid: 1,
+            section: Some(SettingsSection::General),
+        };
+        let game_switch = RestartRequest {
+            pid: 1,
+            section: None,
+        };
+        for (restart, managed, has_user_pack, checks) in [
+            (None, true, true, true),
+            (None, true, false, true),
+            (Some(&game_switch), true, true, true),
+            (Some(&game_switch), true, false, true),
+            (Some(&settings), true, false, true),
+            (Some(&settings), true, true, false),
+            (None, false, false, false),
+            (Some(&game_switch), false, false, false),
+            (Some(&settings), false, false, false),
+        ] {
+            assert_eq!(
+                checks_pack_update(restart, managed, has_user_pack),
+                checks,
+                "{:?} managed={managed} pack={has_user_pack}",
+                restart.map(|request| request.section)
+            );
+        }
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir(&entry.path(), &to.join(entry.file_name()));
+            } else {
+                fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_or_configured_packs_are_never_managed() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_dir = dir.path();
+        let folder = paths::datapack_dir_name(Game::Poe1);
+        assert!(manages_pack(exe_dir, None, Game::Poe1));
+        assert!(!manages_pack(exe_dir, Some(exe_dir), Game::Poe1));
+        // EXILE_GPUI_HOME may be the executable folder, so its pack is also the bundled one.
+        fs::create_dir(exe_dir.join(folder)).unwrap();
+        assert!(!manages_pack(exe_dir, None, Game::Poe1));
+        assert!(manages_pack(exe_dir, None, Game::Poe2));
+    }
+
+    #[test]
+    fn loaded_managed_pack_drops_a_leftover_backup() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let home = tempfile::tempdir().unwrap();
+        let live = home.path().join(paths::datapack_dir_name(Game::Poe1));
+        let previous = live.with_extension("prev");
+        copy_dir(&fixture, &live);
+        copy_dir(&fixture, &previous);
+        let mut notices = Vec::new();
+        load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
+            unreachable!("정상 팩은 복구하지 않습니다")
+        })
+        .unwrap()
+        .unwrap();
+        assert!(!previous.exists());
+    }
+
+    #[test]
+    fn only_a_damaged_managed_pack_is_repaired_once() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("private-home");
+        let live = home.join(paths::datapack_dir_name(Game::Poe1));
+        copy_dir(&fixture, &live);
+        let names = live.join("game/names.json");
+        fs::remove_file(&names).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let mut notices = Vec::new();
+
+        let (_, source) = load_managed_pack(&home, Game::Poe1, &mut notices, || {
+            calls.set(calls.get() + 1);
+            fs::copy(fixture.join("game/names.json"), &names).unwrap();
+            RepairOutcome::Repaired(UiNotice::new("repaired", "복구", NoticeLevel::Info))
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!((calls.get(), source), (1, "사용자 폴더"));
+        assert_eq!(notices.len(), 1);
+
+        // An offline or failed reinstall keeps the original redacted failure.
+        fs::remove_file(&names).unwrap();
+        calls.set(0);
+        let error = load_managed_pack(&home, Game::Poe1, &mut notices, || {
+            calls.set(calls.get() + 1);
+            RepairOutcome::Failed
+        })
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert_eq!(calls.get(), 1);
+        assert!(text.contains("names.json"), "{text}");
+        assert!(!text.contains("private-"), "{text}");
+
+        // Cancelling the download ends startup without the failure dialog.
+        calls.set(0);
+        let cancelled = load_managed_pack(&home, Game::Poe1, &mut notices, || {
+            calls.set(calls.get() + 1);
+            RepairOutcome::Cancelled
+        })
+        .unwrap();
+        assert!(cancelled.is_none());
+        assert_eq!((calls.get(), notices.len()), (1, 1));
+
+        // Reinstalling cannot help a pack made for a newer program.
+        fs::write(
+            live.join("meta.json"),
+            format!(r#"{{"format_version":{}}}"#, DATAPACK_FORMAT + 1),
+        )
+        .unwrap();
+        calls.set(0);
+        let error = load_managed_pack(&home, Game::Poe1, &mut notices, || {
+            calls.set(calls.get() + 1);
+            RepairOutcome::Failed
+        })
+        .unwrap_err();
+        assert_eq!(calls.get(), 0);
+        assert!(format!("{error:#}").contains("프로그램을 최신 버전으로 업데이트하세요"));
     }
 }

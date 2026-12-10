@@ -91,11 +91,16 @@ impl Server {
     }
 
     fn requested(&self, path: &str) -> bool {
+        self.request_count(path) > 0
+    }
+
+    fn request_count(&self, path: &str) -> usize {
         self.requests
             .lock()
             .unwrap()
             .iter()
-            .any(|seen| seen == path)
+            .filter(|seen| *seen == path)
+            .count()
     }
 }
 
@@ -235,8 +240,12 @@ fn client() -> Arc<ReqwestClient> {
     Arc::new(ReqwestClient::proxy_and_user_agent(None, "exile-gpui-test").unwrap())
 }
 
+fn ensured(home: &Path, base: &str) -> Result<Option<Ensured>, PublicStartupError> {
+    ensure(home, Game::Poe1, &client(), "exile-gpui-test", base)
+}
+
 fn run(home: &Path, server: &Server) -> Result<Option<Vec<UiNotice>>, PublicStartupError> {
-    ensure(home, Game::Poe1, &client(), "exile-gpui-test", &server.base)
+    ensured(home, &server.base).map(|ensured| ensured.map(|ensured| ensured.notices))
 }
 
 fn live(home: &Path) -> PathBuf {
@@ -338,22 +347,12 @@ fn unreachable_server_keeps_the_pack_or_explains_manual_install() {
         format!("http://{}/", listener.local_addr().unwrap())
     };
     let home = home_with(&release(OLD_PATCH));
-    let notices = ensure(home.path(), Game::Poe1, &client(), "exile-gpui-test", &base)
-        .unwrap()
-        .unwrap();
+    let notices = ensured(home.path(), &base).unwrap().unwrap().notices;
     assert!(notices.is_empty());
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 
     let empty = tempfile::tempdir().unwrap();
-    let error = ensure(
-        empty.path(),
-        Game::Poe1,
-        &client(),
-        "exile-gpui-test",
-        &base,
-    )
-    .unwrap_err()
-    .to_string();
+    let error = ensured(empty.path(), &base).unwrap_err().to_string();
     assert!(error.contains("%APPDATA%\\Exile-GPUI\\datapack"), "{error}");
     assert!(!error.contains("127.0.0.1"), "{error}");
     assert!(!live(empty.path()).exists());
@@ -477,17 +476,21 @@ fn dismiss_progress(how: Dismiss, finished: Arc<AtomicBool>) -> JoinHandle<()> {
     })
 }
 
+fn dismissed<T>(how: Dismiss, run: impl FnOnce() -> T) -> T {
+    let finished = Arc::new(AtomicBool::new(false));
+    let dismiss = dismiss_progress(how, Arc::clone(&finished));
+    let result = run();
+    finished.store(true, Ordering::Relaxed);
+    dismiss.join().unwrap();
+    result
+}
+
 fn run_dismissed(
     home: &Path,
     server: &Server,
     how: Dismiss,
 ) -> Result<Option<Vec<UiNotice>>, PublicStartupError> {
-    let finished = Arc::new(AtomicBool::new(false));
-    let dismiss = dismiss_progress(how, Arc::clone(&finished));
-    let result = run(home, server);
-    finished.store(true, Ordering::Relaxed);
-    dismiss.join().unwrap();
-    result
+    dismissed(how, || run(home, server))
 }
 
 #[test]
@@ -511,4 +514,278 @@ fn cancelling_the_download_window_exits_first_install_or_keeps_the_pack() {
         assert_eq!(installed_patch(home.path()), OLD_PATCH);
         assert!(!live(home.path()).with_extension("prev").exists());
     }
+}
+
+fn repair_run(home: &Path, base: &str) -> RepairOutcome {
+    repair(home, Game::Poe1, &client(), "exile-gpui-test", base, true)
+}
+
+fn offline_base() -> String {
+    // A port that was just released refuses connections.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}/", listener.local_addr().unwrap())
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &to.join(entry.file_name()));
+        } else {
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// `meta.json` still matches the release, so only the startup load notices the missing file.
+fn home_missing_names(release: &Release) -> (tempfile::TempDir, PathBuf) {
+    let home = home_with(release);
+    let names = live(home.path()).join("game/names.json");
+    fs::remove_file(&names).unwrap();
+    (home, names)
+}
+
+fn load_after_repair(home: &Path, base: &str) -> anyhow::Result<Option<(DataPack, &'static str)>> {
+    let mut notices = Vec::new();
+    crate::app::load_managed_pack(home, Game::Poe1, &mut notices, || repair_run(home, base))
+}
+
+#[test]
+fn damaged_pack_with_a_current_meta_is_reinstalled_once_at_startup() {
+    let _serial = serial();
+    let new = release(NEW_PATCH);
+    let (home, names) = home_missing_names(&new);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
+    let checked = ensured(home.path(), &server.base).unwrap().unwrap();
+    assert!(checked.notices.is_empty() && !checked.downloaded);
+    assert!(!server.requested(ZIP_FILE));
+
+    let mut notices = Vec::new();
+    let mut calls = 0;
+    let (pack, _) = crate::app::load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
+        calls += 1;
+        repair_run(home.path(), &server.base)
+    })
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(calls, 1);
+    assert_eq!(pack.meta.patch, NEW_PATCH);
+    assert!(names.is_file());
+    assert!(server.requested(ZIP_FILE));
+    assert_eq!(
+        texts(&notices),
+        [format!(
+            "손상된 데이터 팩을 패치 {NEW_PATCH}로 다시 설치했습니다"
+        )]
+    );
+    assert!(!live(home.path()).with_extension("prev").exists());
+}
+
+#[test]
+fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
+    let _serial = serial();
+    let new = release(NEW_PATCH);
+    let (home, names) = home_missing_names(&new);
+    let offline = offline_base();
+    let error = load_after_repair(home.path(), &offline).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("names.json"), "{text}");
+    assert!(!text.contains("127.0.0.1"), "{text}");
+
+    let stalled = Reply::Stall {
+        head: new.zip[..new.zip.len() / 2].to_vec(),
+        total: new.zip.len(),
+    };
+    for how in [Dismiss::CloseButton, Dismiss::CancelButton] {
+        let server = Server::start(routes(manifest(&new.entry), stalled.clone()));
+        let loaded = dismissed(how, || load_after_repair(home.path(), &server.base));
+        assert!(loaded.unwrap().is_none());
+        assert!(server.requested(ZIP_FILE));
+    }
+
+    assert!(!names.exists());
+    assert!(live(home.path()).join("meta.json").is_file());
+    assert!(!live(home.path()).with_extension("prev").exists());
+}
+
+#[test]
+fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
+    let _serial = serial();
+    let (home, _) = home_missing_names(&release(NEW_PATCH));
+    let previous = live(home.path()).with_extension("prev");
+    copy_dir(&fixture(), &previous);
+    let offline = offline_base();
+
+    // A failed update check must not discard the backup first.
+    assert!(ensured(home.path(), &offline).unwrap().is_some());
+    assert!(previous.is_dir());
+
+    let outcome = repair_run(home.path(), &offline);
+    assert!(matches!(
+        outcome,
+        RepairOutcome::Repaired(ref notice)
+            if notice.text == "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다"
+    ));
+    assert!(DataPack::load(&live(home.path()), Game::Poe1).is_ok());
+    assert!(!previous.exists());
+    let leftovers = fs::read_dir(home.path()).unwrap().count();
+    assert_eq!(leftovers, 1, "손상된 팩 임시 폴더가 남았습니다");
+
+    // An unloadable backup falls through to the download, which alone may discard it.
+    let (home, names) = home_missing_names(&release(NEW_PATCH));
+    let previous = live(home.path()).with_extension("prev");
+    fs::create_dir(&previous).unwrap();
+    assert!(matches!(
+        repair_run(home.path(), &offline),
+        RepairOutcome::Failed
+    ));
+    assert!(!names.exists());
+    assert!(previous.is_dir());
+}
+
+/// A damaged older pack beside a loadable backup of the same release.
+fn damaged_old_pack_with_backup() -> tempfile::TempDir {
+    let home = home_with(&release(OLD_PATCH));
+    let live = live(home.path());
+    copy_dir(&live, &live.with_extension("prev"));
+    fs::remove_file(live.join("game/names.json")).unwrap();
+    home
+}
+
+#[test]
+fn failed_update_download_keeps_the_backup_for_a_local_restore() {
+    let _serial = serial();
+    let new = release(NEW_PATCH);
+    for zip in [Reply::Status(404), Reply::Body(new.zip[..10].to_vec())] {
+        let home = damaged_old_pack_with_backup();
+        let previous = live(home.path()).with_extension("prev");
+        let server = Server::start(routes(manifest(&new.entry), zip));
+
+        let checked = ensured(home.path(), &server.base).unwrap().unwrap();
+        assert!(checked.downloaded);
+        assert!(previous.is_dir());
+
+        let mut notices = Vec::new();
+        let (pack, _) =
+            crate::app::load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
+                repair(
+                    home.path(),
+                    Game::Poe1,
+                    &client(),
+                    "exile-gpui-test",
+                    &server.base,
+                    !checked.downloaded,
+                )
+            })
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(pack.meta.patch, OLD_PATCH);
+        assert_eq!(server.request_count(ZIP_FILE), 1);
+        assert!(!previous.exists());
+    }
+}
+
+#[test]
+fn live_folder_without_meta_uses_the_backup_offline() {
+    let _serial = serial();
+    let home = damaged_old_pack_with_backup();
+    fs::remove_file(live(home.path()).join("meta.json")).unwrap();
+
+    let checked = ensured(home.path(), &offline_base()).unwrap().unwrap();
+
+    assert!(!checked.downloaded);
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+    assert!(!live(home.path()).with_extension("prev").exists());
+}
+
+#[test]
+fn unreadable_backup_is_kept_until_it_can_be_restored() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let _serial = serial();
+    let home = damaged_old_pack_with_backup();
+    let previous = live(home.path()).with_extension("prev");
+    let offline = offline_base();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(previous.join("meta.json"))
+        .unwrap();
+    assert_eq!(
+        restore_loadable_backup(home.path(), Game::Poe1),
+        Err(InstallError::Replace)
+    );
+    assert!(matches!(
+        repair_run(home.path(), &offline),
+        RepairOutcome::Failed
+    ));
+    drop(lock);
+    assert!(previous.join("game/names.json").is_file());
+
+    assert!(matches!(
+        repair_run(home.path(), &offline),
+        RepairOutcome::Repaired(_)
+    ));
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+}
+
+#[test]
+fn ensure_reports_whether_this_start_already_downloaded() {
+    let _serial = serial();
+    let old = release(OLD_PATCH);
+    let new = release(NEW_PATCH);
+
+    let home = home_with(&new);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Status(500)));
+    assert!(
+        !ensured(home.path(), &server.base)
+            .unwrap()
+            .unwrap()
+            .downloaded
+    );
+
+    let home = home_with(&old);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
+    assert!(
+        ensured(home.path(), &server.base)
+            .unwrap()
+            .unwrap()
+            .downloaded
+    );
+
+    let home = home_with(&old);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Status(404)));
+    assert!(
+        ensured(home.path(), &server.base)
+            .unwrap()
+            .unwrap()
+            .downloaded
+    );
+
+    let stalled = Reply::Stall {
+        head: new.zip[..new.zip.len() / 2].to_vec(),
+        total: new.zip.len(),
+    };
+    let server = Server::start(routes(manifest(&new.entry), stalled));
+    let cancelled = dismissed(Dismiss::CancelButton, || ensured(home.path(), &server.base));
+    assert!(cancelled.unwrap().unwrap().downloaded);
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+}
+
+#[test]
+fn backup_alone_is_restored_before_the_update_check() {
+    let home = tempfile::tempdir().unwrap();
+    let previous = live(home.path()).with_extension("prev");
+    copy_dir(&fixture(), &previous);
+
+    // A settings restart then reuses the restored pack instead of asking the server.
+    assert!(has_user_pack(home.path(), Game::Poe1));
+    assert!(!previous.exists());
+    assert!(DataPack::load(&live(home.path()), Game::Poe1).is_ok());
+
+    let empty = tempfile::tempdir().unwrap();
+    assert!(!has_user_pack(empty.path(), Game::Poe1));
 }

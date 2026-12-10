@@ -23,24 +23,18 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-/// 처음 실행이면 가드를, 같은 이름의 뮤텍스가 이미 있으면 `None`을 돌려준다.
-pub fn single_instance(name: &str) -> Option<InstanceGuard> {
+/// 처음 실행이면 가드를, 같은 이름의 뮤텍스가 이미 있으면 `None`을, 뮤텍스를 만들지 못하면 오류를 돌려준다.
+pub fn single_instance(name: &str) -> windows::core::Result<Option<InstanceGuard>> {
     let name = wide(name);
     // SAFETY: `name`은 NUL로 끝나며 호출 동안 살아 있다.
-    let handle = match unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) } {
-        Ok(handle) => handle,
-        Err(error) => {
-            log::warn!("단일 실행 뮤텍스를 만들지 못했습니다: {error}");
-            return None;
-        }
-    };
+    let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }?;
     // SAFETY: `CreateMutexW` 직후 같은 스레드에서 읽는다.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         // SAFETY: 방금 받은 핸들이며 가드로 넘기지 않으므로 여기서 닫는다.
         let _ = unsafe { CloseHandle(handle) };
-        return None;
+        return Ok(None);
     }
-    Some(InstanceGuard(handle))
+    Ok(Some(InstanceGuard(handle)))
 }
 
 pub fn message_box(text: &str) {
@@ -196,6 +190,21 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn mutex_failure_is_not_reported_as_already_running() {
+        use windows::Win32::System::Threading::CreateEventW;
+
+        let name = format!(r"Local\Exile-GPUI-event-{}", std::process::id());
+        let wide_name = wide(&name);
+        // SAFETY: `wide_name`은 NUL로 끝나며 호출 동안 살아 있다.
+        let event =
+            unsafe { CreateEventW(None, false, false, PCWSTR(wide_name.as_ptr())) }.unwrap();
+        // 같은 이름의 이벤트가 있으면 뮤텍스 생성은 OS 오류로 실패한다.
+        assert!(single_instance(&name).is_err());
+        // SAFETY: 이 테스트가 만든 이벤트 핸들이다.
+        unsafe { CloseHandle(event) }.unwrap();
+    }
 
     #[test]
     fn explorer_select_parameters_quote_only_the_file_path() {
