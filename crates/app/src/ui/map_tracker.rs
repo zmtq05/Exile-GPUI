@@ -126,6 +126,13 @@ impl MapTrackerView {
                 .child(theme::empty_state("진행 중인 맵 없음", theme, scale));
         };
         let generation = current.generation;
+        let best = self
+            .snapshot
+            .recent_runs
+            .iter()
+            .filter(|run| run.area_id == current.area_id && run.elapsed_secs > 0)
+            .map(|run| run.elapsed_secs)
+            .min();
         let (finish_label, finish_kind) = if self.armed == Some(Armed::Finish) {
             ("완료 확인", ButtonKind::Primary)
         } else {
@@ -165,7 +172,13 @@ impl MapTrackerView {
                                     .child(label(format!("· 입장 {}회", current.portals)))
                                     .when(current.deaths > 0, |row| {
                                         row.child(label(format!("· 사망 {}", current.deaths)))
-                                    }),
+                                    })
+                                    .children(best.map(|best| {
+                                        label(format!("· 최고 {}", clock_time(best)))
+                                            .debug_selector(move || {
+                                                format!("map-tracker-current-best:{best}")
+                                            })
+                                    })),
                             ),
                     )
                     .child(
@@ -1044,6 +1057,55 @@ mod tests {
         );
         assert!(cx.debug_bounds("map-tracker-mechanics").is_some());
         assert!(cx.debug_bounds("탐험 1회 · 평균 01:00").is_some());
+    }
+
+    #[test]
+    fn current_map_shows_the_best_recent_time_on_the_same_map() {
+        let current = ActiveMapSnapshot {
+            generation: 1,
+            area_id: "MapSyntheticSurvived".into(),
+            name: "MapSyntheticSurvived".into(),
+            level: 80,
+            elapsed_secs: 20,
+            deaths: 0,
+            portals: 1,
+            mechanics: Vec::new(),
+            note: String::new(),
+            active: true,
+        };
+        let faster = MapRunRecord {
+            elapsed_secs: 45,
+            ..completed_run()
+        };
+        let other_map = MapRunRecord {
+            area_id: "MapSyntheticOther".into(),
+            elapsed_secs: 10,
+            ..completed_run()
+        };
+        let mut app = TestAppContext::single();
+        let (_, cx) = open(
+            &mut app,
+            MapTrackerSnapshot {
+                current: Some(current.clone()),
+                recent_runs: vec![completed_run(), faster, other_map],
+                ..Default::default()
+            },
+        );
+        assert!(cx.debug_bounds("map-tracker-current-best:45").is_some());
+
+        let mut app = TestAppContext::single();
+        let (_, cx) = open(
+            &mut app,
+            MapTrackerSnapshot {
+                current: Some(ActiveMapSnapshot {
+                    area_id: "MapSyntheticNew".into(),
+                    ..current
+                }),
+                recent_runs: vec![completed_run()],
+                ..Default::default()
+            },
+        );
+        assert!(cx.debug_bounds("map-tracker-current-best:60").is_none());
     }
 
     #[test]
