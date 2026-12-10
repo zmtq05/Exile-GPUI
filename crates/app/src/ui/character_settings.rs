@@ -960,6 +960,11 @@ fn gem_row(
         .get(&gem.gem)
         .map_or(gem.gem.as_str(), |n| n.ko.as_str());
     let color = pack.gems.get(&gem.gem).map_or(GemColor::White, |g| g.color);
+    let required = pack
+        .gems
+        .get(&gem.gem)
+        .map(|g| g.required_level)
+        .filter(|&level| level > 1);
     let mut header = row(theme, scale).flex_grow(1.).min_w_0();
     let mut source = None;
     if let Some(c) = &gem.selected {
@@ -1003,6 +1008,15 @@ fn gem_row(
                 .text_color(theme::span_color(SpanKind::Gem(color)))
                 .child(name.to_owned()),
         )
+        .children(required.map(|level| {
+            let id = gem.gem.clone();
+            div()
+                .flex_shrink_0()
+                .text_size(theme.px(11., scale))
+                .text_color(theme::DIM_TEXT)
+                .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
+                .child(format!("Lv {level}"))
+        }))
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("· {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
