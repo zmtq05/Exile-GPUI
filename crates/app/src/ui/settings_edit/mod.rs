@@ -127,7 +127,7 @@ impl gpui::Render for SettingHint {
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)
             .max_w(theme.px(280., scale))
-            .child(self.0)
+            .child(crate::ui::keep_all::keep_all(self.0))
     }
 }
 
