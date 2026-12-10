@@ -389,6 +389,9 @@ fn closing_requires_confirmation_when_only_the_add_list_form_has_text() {
     assert_eq!(editor.text("search-new-name"), "New list");
 
     editor.click("settings-close");
+    assert!(editor.shows("settings-close-warning"));
+    assert!(events.borrow().is_empty());
+    editor.click("settings-close-discard");
     assert_eq!(events.borrow().as_slice(), [SettingsEvent::Close]);
     assert_eq!(fs::read(&editor.path).unwrap(), SOURCE.as_bytes());
 }

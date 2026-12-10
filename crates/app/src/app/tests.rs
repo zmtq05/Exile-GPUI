@@ -1455,20 +1455,32 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
             assert!(door.open.is_some());
             assert!(rx.is_empty());
             assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
+            // A repeated toggle keeps the draft. Only the discard button closes.
             settings_input(&mut door, &mut host, &toggle)
                 .unwrap()
                 .unwrap();
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("settings-close-warning").is_some());
+            assert!(rx.is_empty());
+            assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
+            let discard = cx.debug_bounds("settings-close-discard").unwrap().center();
+            cx.simulate_click(discard, Modifiers::default());
         }
 
+        let requested: &[&str] = if draft.is_some() {
+            &[]
+        } else {
+            &["request close 1"]
+        };
         assert!(door.open.is_some());
-        assert_eq!(host.0, ["request close 1"]);
+        assert_eq!(host.0, requested);
         let close = rx.try_recv().unwrap();
         assert!(matches!(close, MenuInput::SettingsClose(1)));
         settings_input(&mut door, &mut host, &close)
             .unwrap()
             .unwrap();
         assert!(door.open.is_none());
-        assert_eq!(host.0, ["request close 1", "activate game", "close 1"]);
+        assert_eq!(host.0[requested.len()..], ["activate game", "close 1"]);
         assert!(rx.is_empty());
     }
 }

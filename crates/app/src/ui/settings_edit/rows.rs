@@ -13,6 +13,7 @@ use super::{
     state::Recording,
 };
 use crate::ui::{
+    hotkey_record::cancel_hint,
     map_info::is_left_click,
     pending_settings::PendingValue,
     theme::{self, Theme},
@@ -196,11 +197,7 @@ impl SettingsWindow {
             enabled,
             cx,
             move |this, cx| {
-                this.edits.edit_string_list(key, |list| {
-                    if i < list.len() {
-                        list.remove(i);
-                    }
-                });
+                this.edits.remove_list_item(key, i);
                 cx.notify();
             },
         )
@@ -503,6 +500,11 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let editing = self.edits.recording_key() == Some(key);
+        let unsupported = self
+            .edits
+            .recording
+            .as_ref()
+            .is_some_and(|recording| recording.key == key && recording.unsupported);
         let label = value.map(|key| key.label());
         let debug_label = if editing {
             "키 입력…".to_owned()
@@ -538,50 +540,63 @@ impl SettingsWindow {
                     }
                 }))
             });
+        // Required bindings keep a dimmed 해제 so every hotkey row lines up the same way.
+        let optional = matches!(
+            key,
+            GuideHint
+                | Universal
+                | ToggleGuide
+                | ToggleGuideSelect
+                | ToggleSettings
+                | ToggleDebug
+                | ToggleCheatSheet
+                | ToggleNotepad
+                | ToggleAlarm
+                | ToggleAnoints
+                | ToggleMapTracker
+                | FastTravel
+                | CustomMacros
+        );
+        let clearable = optional && ready && value.is_some();
         let control = div()
             .flex()
             .items_center()
             .gap(theme.px(5., scale))
+            // Beside the key box, so ending a recording never moves the rows below.
+            .when(editing, |row| {
+                row.child(
+                    if unsupported {
+                        issue("지원하지 않는 키입니다".into(), false)
+                            .debug_selector(|| "settings-unsupported-key".into())
+                    } else {
+                        theme::settings_secondary(theme, scale)
+                            .debug_selector(|| "settings-recording-hint".into())
+                            .child(cancel_hint(key))
+                    }
+                    .whitespace_nowrap(),
+                )
+            })
             .child(
                 div()
                     .min_w_0()
                     .debug_selector(move || format!("settings-{}", key.name()))
                     .child(control),
             )
-            .when_else(
-                matches!(
-                    key,
-                    GuideHint
-                        | Universal
-                        | ToggleGuide
-                        | ToggleGuideSelect
-                        | ToggleSettings
-                        | ToggleDebug
-                        | ToggleCheatSheet
-                        | ToggleNotepad
-                        | ToggleAlarm
-                        | ToggleAnoints
-                        | ToggleMapTracker
-                        | FastTravel
-                        | CustomMacros
-                ),
-                |row| {
-                    row.child(
-                        theme::settings_clear(ready && value.is_some(), theme, scale)
-                            .id((key.name(), 1_u32))
-                            .debug_selector(move || format!("settings-{}-clear", key.name()))
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                            .when(ready && value.is_some(), |button| {
-                                button.on_click(cx.listener(move |this, click, _, cx| {
-                                    if is_left_click(click) && !this.any_composing(cx) {
-                                        this.edits.set(key, PendingValue::Hotkey(None));
-                                        cx.notify();
-                                    }
-                                }))
-                            }),
-                    )
-                },
-                |row| row.child(theme::settings_clear(false, theme, scale).opacity(0.)),
+            .child(
+                theme::settings_clear(clearable, theme, scale)
+                    .id((key.name(), 1_u32))
+                    .when(optional, |button| {
+                        button.debug_selector(move || format!("settings-{}-clear", key.name()))
+                    })
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .when(clearable, |button| {
+                        button.on_click(cx.listener(move |this, click, _, cx| {
+                            if is_left_click(click) && !this.any_composing(cx) {
+                                this.edits.set(key, PendingValue::Hotkey(None));
+                                cx.notify();
+                            }
+                        }))
+                    }),
             );
         let label = if key == FastTravel {
             "빠른 이동"
@@ -728,11 +743,6 @@ impl SettingsWindow {
             .errors()
             .iter()
             .filter(|error| error.key == Some(key));
-        let unsupported = self
-            .edits
-            .recording
-            .as_ref()
-            .is_some_and(|r| r.key == key && r.unsupported);
         let control = if matches!(
             key,
             FastTravelDestinations | CustomMacroCommands | GameExeNames
@@ -756,12 +766,6 @@ impl SettingsWindow {
             .gap(theme.px(3., scale))
             .child(control)
             .children(issues.map(field_issue))
-            .when(unsupported, |row| {
-                row.child(
-                    issue("지원 불가".into(), false)
-                        .debug_selector(|| "settings-unsupported-key".into()),
-                )
-            })
     }
 }
 

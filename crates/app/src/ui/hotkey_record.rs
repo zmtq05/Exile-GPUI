@@ -1,4 +1,4 @@
-use exile_core::settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers};
+use exile_core::settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey};
 use gpui::{Keystroke, Modifiers};
 
 use super::settings_window::LocalKey;
@@ -60,6 +60,19 @@ fn hotkey(key: KeyName, modifiers: Modifiers) -> Hotkey {
     Hotkey {
         modifiers: HotkeyModifiers(bits),
         key,
+    }
+}
+
+/// The passive tree field can bind a bare Esc, so only a click outside cancels its recording.
+pub(super) fn allows_esc(key: SettingKey) -> bool {
+    key == SettingKey::GamePassiveTree
+}
+
+pub(super) fn cancel_hint(key: SettingKey) -> &'static str {
+    if allows_esc(key) {
+        "바깥을 클릭하면 취소"
+    } else {
+        "Esc로 취소"
     }
 }
 

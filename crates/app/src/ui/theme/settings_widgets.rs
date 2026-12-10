@@ -198,6 +198,8 @@ pub(in crate::ui) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .h(theme.px(26., scale))
 }
 
+const SETTINGS_KEY_WIDTH: f32 = 120.;
+
 pub(in crate::ui) fn settings_key(
     label: Option<&str>,
     recording: bool,
@@ -208,8 +210,10 @@ pub(in crate::ui) fn settings_key(
     let radius = theme.px(RADIUS, scale);
     let button = div()
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
+        .w(theme.px(SETTINGS_KEY_WIDTH, scale))
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius)
         .whitespace_nowrap()
@@ -235,7 +239,6 @@ pub(in crate::ui) fn settings_key(
             })
     } else {
         button
-            .min_w(theme.px(96., scale))
             .px(theme.px(8., scale))
             .border(px(BORDER_WIDTH, scale))
             .border_color(LINE)

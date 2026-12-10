@@ -1,0 +1,85 @@
+use super::SettingsSection;
+
+/// Usage tips shown under a feature page header when its `?` button is on.
+pub(super) fn section_help(
+    section: SettingsSection,
+    poe1: bool,
+) -> Option<&'static [&'static str]> {
+    Some(match section {
+        SettingsSection::Guide => &[
+            "가이드는 게임 로그의 구역 이동 기록과 진행 규칙에 따라 단계를 진행합니다.",
+            "이전 단계 키를 설정된 시간만큼 누르면 가이드 처음으로 돌아갑니다.",
+            "다음 단계 키를 설정된 시간만큼 누르면 현재 페이지 뒤에서 현재 구역과 일치하는 첫 단계로 이동합니다.",
+            "그림 힌트 키를 지정해 길게 누르면 현재 페이지에 등록된 힌트나 구역 배치 그림을 표시합니다.",
+        ],
+        SettingsSection::MapInfo if poe1 => &[
+            "지도 아이템 위에서 Omni 키를 누르면 위험 모드를 표시합니다.",
+            "결과 창의 모드 줄에서 1~4 키로 그 캐릭터의 위험도를 바꿉니다.",
+            "모드 줄을 우클릭하면 이 페이지의 기준으로 돌아갑니다.",
+        ],
+        SettingsSection::MapTracker => &[
+            "게임 로그로 맵 입장 시간과 완료 기록을 남깁니다.",
+            "진행 중인 맵 아래에 같은 맵의 최근 최고 시간을 보여 줍니다.",
+            "맵 기록 폴더 열기로 기록 파일을 확인합니다.",
+        ],
+        SettingsSection::CheatSheets => &[
+            "치트시트 단축키로 게임 위에 참고표를 엽니다.",
+            "추천만 토글과 필터 칩으로 표시할 항목을 고릅니다.",
+            "이미지 폴더에서 PNG와 JPEG 파일만 사용자 탭으로 추가됩니다.",
+        ],
+        SettingsSection::Anoints if poe1 => &[
+            "태그를 좌클릭하면 그 태그가 있는 조합만 보입니다. 우클릭하면 그 태그를 뺍니다.",
+            "성유 위에서 Omni 키를 누르면 창이 열립니다. 창이 열려 있으면 복사한 성유의 묶음 수량으로 재고를 바꿉니다.",
+            "클립보드 반영을 누르면 클립보드에서 인식한 성유의 재고를 복사한 수량으로 대체합니다.",
+            "업그레이드를 켜면 하위 성유 3개를 상위 성유 1개로 셉니다.",
+        ],
+        SettingsSection::Anoints => &[
+            "태그를 좌클릭하면 그 태그가 있는 조합만 보입니다. 우클릭하면 그 태그를 뺍니다.",
+            "감정 위에서 Omni 키를 누르면 창이 열립니다. 창이 열려 있으면 복사한 감정의 묶음 수량으로 재고를 바꿉니다.",
+            "클립보드 반영을 누르면 클립보드에서 인식한 감정의 재고를 복사한 수량으로 대체합니다.",
+        ],
+        SettingsSection::SearchStrings => &[
+            "목록마다 게임 검색창에 붙여넣을 문자열을 적습니다.",
+            "붙여넣는 동안 새로 복사한 내용이 없으면 이전 클립보드를 복원합니다.",
+            "검색 목록 저장을 누르면 파일에 반영됩니다. 파일이 외부에서 바뀌었다면 덮어쓰기를 두 번 눌러 저장합니다.",
+        ],
+        SettingsSection::ChatMacros => &[
+            "빠른 이동 키를 짧게 누르면 /hideout으로 이동합니다. 선택할 목적지가 있으면 길게 눌러 메뉴를 엽니다.",
+            "PoE2에서 빠른 이동 메뉴에 추가할 수 있는 목적지는 길드 은신처뿐입니다.",
+            "사용자 매크로 키를 짧게 누르면 첫 명령을 보냅니다. 명령이 2개 이상이면 길게 눌러 나머지 명령을 고릅니다.",
+        ],
+        SettingsSection::Qol => &[
+            "고정 메모 단축키로 메모를 게임 위에 띄우거나 숨깁니다.",
+            "알람 열기 키로 게임 위의 알람 창을 열고 닫습니다.",
+            "알람 프리셋은 1~720분 사이로 정합니다.",
+        ],
+        SettingsSection::General | SettingsSection::Advanced | SettingsSection::MapInfo => {
+            return None;
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_feature_page_has_short_help() {
+        let (_, features) = SettingsSection::GROUPS[1];
+        for poe1 in [true, false] {
+            for &section in features {
+                if !poe1 && section == SettingsSection::MapInfo {
+                    continue;
+                }
+                let lines = section_help(section, poe1).expect("기능 페이지 도움말");
+                assert!((2..=4).contains(&lines.len()), "{section:?}");
+                for line in lines {
+                    assert!(!line.contains(['—', '–', ':']), "{line}");
+                    assert!(!line.contains("옴니 키"), "{line}");
+                }
+            }
+        }
+        assert!(section_help(SettingsSection::MapInfo, false).is_none());
+        assert!(section_help(SettingsSection::General, true).is_none());
+    }
+}

@@ -24,6 +24,7 @@ use super::{
 mod editing;
 mod feature_sections;
 mod frame;
+mod help;
 mod persistence;
 mod qol;
 mod sections;
@@ -137,6 +138,9 @@ pub struct UiSettings {
     restart: fn(SettingsSection) -> io::Result<()>,
     applying: bool,
     apply_error: Option<String>,
+    /// The draft of the last apply until it saves or the user discards it. A window opened
+    /// during or after a failed apply starts from it.
+    apply_draft: Option<Settings>,
     apply_task: Option<Task<()>>,
     search_saving: Option<Task<()>>,
     quitting: Cell<bool>,
@@ -274,6 +278,7 @@ pub struct SettingsWindow {
     edits: SettingsEdits,
     search: SearchEdits,
     close_armed: bool,
+    help_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -301,8 +306,10 @@ impl SettingsWindow {
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let model = settings.read(cx);
         let hotkey = model.running_hotkey;
+        let draft = model.apply_draft.clone();
         let edits = SettingsEdits::new(
             model.base.clone(),
+            draft.as_ref(),
             game,
             model.applying,
             model.apply_error.clone(),
@@ -406,6 +413,7 @@ impl SettingsWindow {
             edits,
             search,
             close_armed: false,
+            help_open: false,
             _subscriptions: subscriptions,
         };
         for key in SettingKey::ALL {
@@ -487,16 +495,37 @@ impl SettingsWindow {
         }));
     }
 
+    /// A dirty window only arms the warning band. Its `변경 버리고 닫기` button is the only way to
+    /// discard the draft, so a repeated close request keeps the warning up.
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
-        // RestartFailed leaves a notice in the apply band after saving and rebasing the draft.
-        let unsaved_settings = self.edits.show_band()
-            && self.apply_save_error() != ApplyResult::RestartFailed.error_message();
-        if !self.close_armed && (unsaved_settings || self.search.has_unsaved_changes()) {
-            self.close_armed = true;
-            cx.notify();
+        if self.has_unsaved_edits() {
+            if !self.close_armed {
+                self.close_armed = true;
+                cx.notify();
+            }
             return;
         }
+        self.discard_and_close(cx);
+    }
+
+    fn has_unsaved_edits(&self) -> bool {
+        // RestartFailed leaves a notice in the apply band after saving and rebasing the draft.
+        let unsaved_settings = self.edits.show_band()
+            && !self.edits.is_saving()
+            && self.apply_save_error() != ApplyResult::RestartFailed.error_message();
+        unsaved_settings || self.search.has_unsaved_changes()
+    }
+
+    fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.disarm_close(cx);
+        // An apply in flight keeps its draft, so a failed write still reopens with it.
+        if !self.edits.is_saving() {
+            self.settings.update(cx, |settings, _| {
+                if settings.apply_draft.take().is_some() {
+                    settings.apply_error = None;
+                }
+            });
+        }
         cx.emit(SettingsEvent::Close);
     }
 

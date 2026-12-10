@@ -571,6 +571,48 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
 }
 
 #[test]
+fn failed_apply_after_close_reopens_with_the_submitted_draft() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "closed-save-failure", |_| {
+        panic!("failed writes must not restart")
+    });
+    let lock = settings.read_with(&app, |settings, _| settings.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let handle = open_window(&mut app, &settings, &session);
+    let view = handle.root(&mut app).unwrap();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&view, move |_, event: &super::SettingsEvent, cx| {
+            if *event == super::SettingsEvent::Close {
+                handle
+                    .update(cx, |_, window, _| window.remove_window())
+                    .unwrap();
+            }
+        })
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-copy_wait_ms-plus");
+    click(cx, "settings-apply");
+    click(cx, "settings-close");
+    assert!(handle.root(&mut app).is_err());
+
+    std::fs::write(&path, "[invalid").unwrap();
+    drop(gate);
+    app.run_until_parked();
+    let reopened = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-apply-error").is_some());
+    assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
+    assert!(cx.debug_bounds("settings-apply").is_some());
+    assert_eq!(
+        settings.read_with(cx, |settings, _| settings.base.timing.copy_wait_ms),
+        100
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn quit_after_background_save_prevents_restart() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
     let dispatcher = TestDispatcher::new(0);
@@ -692,4 +734,236 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
         })
         .unwrap();
     std::fs::remove_file(settings_path).unwrap();
+}
+
+#[test]
+fn dirty_close_waits_for_an_explicit_discard() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "dirty-close", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let view = handle.root(&mut app).unwrap();
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
+            seen.borrow_mut().push(event.clone());
+        })
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let request_close = |cx: &mut VisualTestContext| {
+        handle
+            .update(cx, |view, _, cx| view.request_close(cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    click(cx, "settings-copy_wait_ms-plus");
+
+    request_close(cx);
+    assert!(cx.debug_bounds("settings-close-warning").is_some());
+    request_close(cx);
+    click(cx, "settings-close");
+    assert!(cx.debug_bounds("settings-close-warning").is_some());
+    assert!(events.borrow().is_empty());
+
+    click(cx, "settings-close-keep");
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
+    assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
+    assert!(events.borrow().is_empty());
+
+    request_close(cx);
+    click(cx, "settings-copy_wait_ms-minus");
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
+    click(cx, "settings-copy_wait_ms-plus");
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
+
+    request_close(cx);
+    click(cx, "settings-close-discard");
+    assert_eq!(*events.borrow(), [super::SettingsEvent::Close]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn clean_close_emits_close_at_once() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "clean-close", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let view = handle.root(&mut app).unwrap();
+    let closed = Rc::new(Cell::new(0));
+    let count = closed.clone();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
+            if *event == super::SettingsEvent::Close {
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| view.request_close(cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(closed.get(), 1);
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+fn open_section(
+    app: &mut TestAppContext,
+    case: &str,
+    section: SettingsSection,
+) -> (PathBuf, WindowHandle<SettingsWindow>) {
+    let (path, settings, session) = setup(app, case, |_| Ok(()));
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
+    });
+    (path, handle)
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let center = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} is not rendered"))
+        .center();
+    cx.simulate_click(center, Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[test]
+fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "macro-undo", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let list = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, _| {
+                view.edits.pending.pending().chat_macros.fast_travel.clone()
+            })
+            .unwrap()
+    };
+    let before = list(cx);
+    assert!(before.len() >= 2);
+
+    click(cx, "settings-fast_travel-0-remove");
+    assert_eq!(list(cx), before[1..]);
+    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
+    assert!(cx.debug_bounds("settings-custom-deleted").is_none());
+    click(cx, "settings-fast_travel-undo");
+    assert_eq!(list(cx), before);
+    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+
+    click(cx, "settings-fast_travel-0-remove");
+    click(cx, "settings-fast_travel-0-remove");
+    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
+    click(cx, "settings-revert");
+    assert_eq!(list(cx), before);
+    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "error-jump", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-guide_next");
+    cx.simulate_keystrokes("f3");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
+
+    click(cx, "settings-section-일반");
+    click(cx, "settings-error-jump-guide");
+    handle
+        .read_with(cx, |view, _| {
+            assert_eq!(view.section.get(), SettingsSection::Guide)
+        })
+        .unwrap();
+    assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn apply_band_jumps_from_guide_character_to_general() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "guide-tab-error", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-guide_next");
+    cx.simulate_keystrokes("f3");
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    click(cx, "settings-error-jump-guide");
+    assert!(cx.debug_bounds("settings-guide_next").is_some());
+    assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn visible_error_does_not_hide_jump_to_another_section() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "multiple-errors", |_| Ok(()));
+    settings.update(&mut app, |settings, _| {
+        settings.base.timing.copy_wait_ms = 2001;
+        settings.base.progress.lookahead_steps = u32::MAX;
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-copy_wait_ms-value:2001")
+            .is_some()
+    );
+    click(cx, "settings-error-jump-guide");
+    assert!(
+        cx.debug_bounds("settings-lookahead_steps-value:4294967295")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("settings-error-jump-advanced").is_some());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "unavailable-field", |_| Ok(()));
+    settings.update(&mut app, |settings, _| {
+        settings.base.vendor_alert_max_level = 0
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-apply-file-error-vendor_alert_max_level")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn help_toggle_opens_inline_tips_and_resets_on_page_change() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "help", SettingsSection::Anoints);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-help").is_none());
+    click(cx, "settings-help-toggle");
+    assert!(cx.debug_bounds("settings-help").is_some());
+    click(cx, "settings-help-toggle-open");
+    assert!(cx.debug_bounds("settings-help").is_none());
+
+    click(cx, "settings-help-toggle");
+    click(cx, "settings-section-치트시트");
+    assert!(cx.debug_bounds("settings-help").is_none());
+    click(cx, "settings-section-일반");
+    assert!(cx.debug_bounds("settings-help-toggle").is_none());
+    std::fs::remove_file(path).unwrap();
 }

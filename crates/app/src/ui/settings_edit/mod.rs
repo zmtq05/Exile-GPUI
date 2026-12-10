@@ -141,11 +141,7 @@ impl SettingsWindow {
             SettingsSection::CheatSheets => !settings.cheatsheets.enabled,
             SettingsSection::Qol => !settings.qol.notepad_enabled && !settings.qol.alarm_enabled,
             SettingsSection::Anoints => !settings.anoints.enabled,
-            SettingsSection::ChatMacros => {
-                !settings.chat_macros.enabled
-                    || (settings.hotkeys.fast_travel.is_none()
-                        && settings.hotkeys.custom_macros.is_none())
-            }
+            SettingsSection::ChatMacros => !settings.chat_macros.enabled,
             _ => false,
         }
     }

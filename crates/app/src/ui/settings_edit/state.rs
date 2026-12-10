@@ -91,6 +91,13 @@ pub(super) struct Recording {
     pub(super) unsupported: bool,
 }
 
+/// The last chat macro row the user deleted, kept so the delete can be undone in place.
+pub(super) struct DeletedMacroRow {
+    pub(super) key: SettingKey,
+    index: usize,
+    value: String,
+}
+
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
@@ -101,34 +108,42 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(super) recording: Option<Recording>,
     pub(super) saving: bool,
     pub(super) save_error: Option<String>,
+    pub(super) deleted_macro: Option<DeletedMacroRow>,
 }
 
 impl SettingsEdits {
     pub(in crate::ui::settings_window) fn new(
         base: Settings,
+        draft: Option<&Settings>,
         game: Game,
         saving: bool,
         apply_error: Option<String>,
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
-        let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(&base, key), false, cx));
+        let shown = draft.unwrap_or(&base);
+        let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(shown, key), false, cx));
         let list_drafts = [CustomMacroCommands, GameExeNames]
             .map(|key| EditInput::new(key, String::new(), false, cx));
         let mut numbers = |field: NumberField| {
-            EditInput::new(field.key, (field.value)(&base).to_string(), true, cx)
+            EditInput::new(field.key, (field.value)(shown).to_string(), true, cx)
         };
         let timings = TIMINGS.map(&mut numbers);
         let other_numbers = OTHER_NUMBERS.map(numbers);
+        let mut pending = PendingSettings::new_for_game(base, game);
+        if let Some(draft) = draft {
+            pending.restore(draft);
+        }
         let mut edits = Self {
-            pending: PendingSettings::new_for_game(base, game),
+            changed: pending.changed_count(),
+            pending,
             paths,
             list_drafts,
             timings,
             other_numbers,
-            changed: 0,
             recording: None,
             saving,
             save_error: apply_error,
+            deleted_macro: None,
         };
         for (key, ..) in PATHS {
             edits.probe_path(key, false, cx);
@@ -241,8 +256,31 @@ impl SettingsEdits {
         if self.is_saving() {
             return;
         }
+        self.deleted_macro.take_if(|row| row.key == key);
         self.pending.edit_string_list(key, edit);
         self.after_edit();
+    }
+
+    pub(super) fn remove_list_item(&mut self, key: SettingKey, index: usize) {
+        let mut removed = None;
+        self.edit_string_list(key, |list| {
+            if index < list.len() {
+                removed = Some(list.remove(index));
+            }
+        });
+        if let Some(value) = removed
+            && matches!(key, FastTravelDestinations | CustomMacroCommands)
+        {
+            self.deleted_macro = Some(DeletedMacroRow { key, index, value });
+        }
+    }
+
+    pub(super) fn undo_macro_delete(&mut self, key: SettingKey) {
+        if let Some(row) = self.deleted_macro.take_if(|row| row.key == key) {
+            self.edit_string_list(key, |list| {
+                list.insert(row.index.min(list.len()), row.value);
+            });
+        }
     }
 
     pub(super) fn add_game_exe_name(&mut self, cx: &mut Context<SettingsWindow>) -> bool {
@@ -271,6 +309,7 @@ impl SettingsEdits {
     }
 
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
+        self.deleted_macro = None;
         self.pending.revert();
         self.after_edit();
         self.cancel_recording();
@@ -303,7 +342,7 @@ impl SettingsEdits {
         self.changed != 0 || self.pending.has_errors() || self.save_error.is_some() || self.saving
     }
 
-    pub(super) fn is_saving(&self) -> bool {
+    pub(in crate::ui::settings_window) fn is_saving(&self) -> bool {
         self.saving
     }
 

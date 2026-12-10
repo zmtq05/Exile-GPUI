@@ -852,7 +852,7 @@ impl SearchSection<'_, '_> {
             ))
             .child(self.button(
                 "search-revert",
-                "되돌리기",
+                "검색 목록 되돌리기",
                 ButtonKind::Quiet,
                 dirty || ready.has_invalid_numbers(),
                 Action::Revert,
@@ -874,7 +874,7 @@ impl SearchSection<'_, '_> {
                         if self.saving {
                             "저장 중…"
                         } else {
-                            "저장"
+                            "검색 목록 저장"
                         },
                         ButtonKind::Primary,
                         can_save,

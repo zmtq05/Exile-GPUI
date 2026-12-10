@@ -59,6 +59,7 @@ impl UiSettings {
             restart,
             applying: false,
             apply_error: None,
+            apply_draft: None,
             apply_task: None,
             search_saving: None,
             quitting: Cell::default(),
@@ -189,6 +190,7 @@ impl UiSettings {
         }
         self.applying = true;
         self.apply_error = None;
+        self.apply_draft = Some(pending.clone());
         let (base, pending) = (self.base.clone(), pending.clone());
         let (path, lock) = (self.path.clone(), self.file_write.clone());
         let write = cx.background_executor().spawn(async move {
@@ -202,6 +204,7 @@ impl UiSettings {
                 let outcome = match result {
                     Ok(saved) => {
                         model.base = saved;
+                        model.apply_draft = None;
                         if model.quitting.get() {
                             None
                         } else {

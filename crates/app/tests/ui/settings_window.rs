@@ -598,6 +598,9 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
     opened.cx.simulate_keystrokes("escape");
     assert!(opened.shows("settings-close-warning"));
     opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-discard");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
 
@@ -2737,6 +2740,10 @@ fn closing_discards_pending() {
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
     assert!(!opened.cx.simulate_close());
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-discard");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     opened.cx.update(|window, _| window.remove_window());
     let mut reopened = reopen_pending(&path, SettingsSection::Guide);
@@ -2901,6 +2908,9 @@ fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close()
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
     opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-discard");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
 

@@ -263,6 +263,12 @@ impl PendingSettings {
         }
     }
 
+    /// Starts the draft from an earlier draft of the same base.
+    pub(super) fn restore(&mut self, draft: &Settings) {
+        self.pending.clone_from(draft);
+        self.revalidate(None);
+    }
+
     pub(super) fn set_base(&mut self, saved: &Settings) {
         self.base.clone_from(saved);
     }

@@ -3,9 +3,9 @@ use gpui::{
     Render, Rgba, SharedString, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
-use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings};
+use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
 use crate::ui::{
-    hotkey_record::{RecordOutcome, record_key},
+    hotkey_record::{RecordOutcome, allows_esc, record_key},
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
@@ -38,6 +38,7 @@ impl SettingsWindow {
         self.character.update(cx, |view, _| view.reset());
         self.edits.cancel_recording();
         self.section.set(section);
+        self.help_open = false;
         self.content_scroll.set_offset(point(px(0.), px(0.)));
         if section == SettingsSection::SearchStrings {
             self.enter_search(cx);
@@ -73,11 +74,7 @@ impl SettingsWindow {
             if matches!(key, LocalKey::Capslock { .. }) && !window.is_window_active() {
                 return;
             }
-            match record_key(
-                key,
-                &shifted,
-                field == exile_core::settings::SettingKey::GamePassiveTree,
-            ) {
+            match record_key(key, &shifted, allows_esc(field)) {
                 RecordOutcome::Pending => return,
                 RecordOutcome::Unsupported => self.edits.unsupported_key(),
                 RecordOutcome::Cancel => {
@@ -136,12 +133,131 @@ impl SettingsWindow {
     }
 }
 
+impl SettingsWindow {
+    fn help_toggle(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>();
+        let open = self.help_open;
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(theme.px(24., scale))
+            .mt(theme.px(1., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(if open {
+                theme::BONE
+            } else {
+                theme::LINE_STRONG
+            })
+            .when(open, |button| button.bg(theme::FILL_STRONG))
+            .text_size(theme.px(12., scale))
+            .font_weight(FontWeight::BOLD)
+            .text_color(if open { theme::BONE } else { theme::MUTED_TEXT })
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
+            .child("?")
+            .debug_selector(move || {
+                if open {
+                    "settings-help-toggle-open"
+                } else {
+                    "settings-help-toggle"
+                }
+                .into()
+            })
+            .id("settings-help-toggle")
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+            .on_click(cx.listener(|this, click, _, cx| {
+                if (matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
+                    && !this.any_composing(cx)
+                {
+                    this.help_open = !this.help_open;
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn close_warning(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>();
+        let button = |id: &'static str, label: &'static str, kind, discard: bool| {
+            theme::settings_control(label, kind, theme, scale)
+                .id(id)
+                .debug_selector(move || id.into())
+                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                .on_click(cx.listener(move |this, click, _, cx| {
+                    if !(matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
+                        || this.any_composing(cx)
+                    {
+                        return;
+                    }
+                    if discard {
+                        this.discard_and_close(cx);
+                    } else {
+                        this.disarm_close(cx);
+                    }
+                }))
+        };
+        theme::settings_notice(true, theme, scale)
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .debug_selector(|| "settings-close-warning".into())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("저장하지 않은 변경이 있습니다."),
+            )
+            .child(button(
+                "settings-close-keep",
+                "계속 편집",
+                theme::ButtonKind::Normal,
+                false,
+            ))
+            .child(button(
+                "settings-close-discard",
+                "변경 버리고 닫기",
+                theme::ButtonKind::Danger,
+                true,
+            ))
+    }
+}
+
+fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap(theme.px(2., scale))
+        .mb(theme.px(10., scale))
+        .px(theme.px(10., scale))
+        .py(theme.px(8., scale))
+        .rounded(theme.px(theme::RADIUS, scale))
+        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(theme::LINE)
+        .bg(theme::SETTINGS_CONTROL)
+        .text_color(theme::BODY_TEXT)
+        .text_size(theme.px(12., scale))
+        .line_height(theme.px(17., scale))
+        .debug_selector(|| "settings-help".into())
+        .children(
+            lines
+                .iter()
+                .map(|&line| div().child(crate::ui::keep_all::keep_all(line))),
+        )
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
         self.update_search_focus(window, cx);
+        let has_unsaved_edits = self.has_unsaved_edits();
+        self.close_armed &= has_unsaved_edits;
         let scale = window.scale_factor();
         let selected_section = self.section.get();
+        let help = section_help(selected_section, self.poe1);
         let theme = cx.global::<Theme>();
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
@@ -211,6 +327,8 @@ impl Render for SettingsWindow {
                 }
                 let selected = section == selected_section;
                 let off = self.feature_is_off(section);
+                let no_hotkey =
+                    section == SettingsSection::ChatMacros && self.chat_macros_missing_hotkey();
                 nav = nav.child(
                     div()
                         .relative()
@@ -274,16 +392,21 @@ impl Render for SettingsWindow {
                                 ))
                                 .child(section.label()),
                         )
-                        .when(off, |row| {
+                        .when(off || no_hotkey, |row| {
                             row.child(
                                 div()
                                     .text_size(theme.px(11., scale))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme::SETTINGS_PLACEHOLDER)
-                                    .debug_selector(move || {
-                                        format!("settings-section-{}-off", section.token())
+                                    .text_color(if no_hotkey {
+                                        theme::WARNING_TEXT
+                                    } else {
+                                        theme::SETTINGS_PLACEHOLDER
                                     })
-                                    .child("끔"),
+                                    .debug_selector(move || {
+                                        let state = if no_hotkey { "no-hotkey" } else { "off" };
+                                        format!("settings-section-{}-{state}", section.token())
+                                    })
+                                    .child(if no_hotkey { "단축키 없음" } else { "끔" }),
                             )
                         }),
                 );
@@ -368,12 +491,8 @@ impl Render for SettingsWindow {
                     ),
             )
             .child(div().flex_shrink_0().h(border).bg(theme::SETTINGS_INK_EDGE))
-            .when(self.close_armed, |frame| {
-                frame.child(
-                    theme::settings_notice(true, theme, scale)
-                        .debug_selector(|| "settings-close-warning".into())
-                        .child("저장하지 않은 변경이 있습니다. 다시 닫으면 버립니다"),
-                )
+            .when(self.close_armed && has_unsaved_edits, |frame| {
+                frame.child(self.close_warning(scale, cx))
             })
             .child(
                 div()
@@ -421,23 +540,37 @@ impl Render for SettingsWindow {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
+                                    .items_start()
                                     .flex_shrink_0()
+                                    .gap(theme.px(8., scale))
                                     .mb(theme.px(10., scale))
                                     .child(
                                         div()
-                                            .font_family(theme::TITLE_FONT)
-                                            .text_size(theme.px(20., scale))
-                                            .line_height(theme.px(26., scale))
-                                            .text_color(theme::SETTINGS_TITLE)
-                                            .child(selected_section.label()),
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .font_family(theme::TITLE_FONT)
+                                                    .text_size(theme.px(20., scale))
+                                                    .line_height(theme.px(26., scale))
+                                                    .text_color(theme::SETTINGS_TITLE)
+                                                    .child(selected_section.label()),
+                                            )
+                                            .child(
+                                                theme::settings_secondary(theme, scale)
+                                                    .line_height(theme.px(16., scale))
+                                                    .child(selected_section.description()),
+                                            ),
                                     )
-                                    .child(
-                                        theme::settings_secondary(theme, scale)
-                                            .line_height(theme.px(16., scale))
-                                            .child(selected_section.description()),
-                                    ),
+                                    .when(help.is_some(), |header| {
+                                        header.child(self.help_toggle(scale, cx))
+                                    }),
                             )
+                            .when_some(help.filter(|_| self.help_open), |content, lines| {
+                                content.child(help_box(lines, theme, scale))
+                            })
                             .when(
                                 selected_section == SettingsSection::SearchStrings,
                                 |content| content.child(self.search_controls(scale, cx)),

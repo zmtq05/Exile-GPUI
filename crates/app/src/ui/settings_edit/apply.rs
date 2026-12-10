@@ -1,6 +1,10 @@
+use exile_core::settings::{SettingKey, SettingKey::*};
 use gpui::{App, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 
-use super::{super::SettingsWindow, button_kind, issue};
+use super::{
+    super::{GuideTab, SettingsSection, SettingsWindow},
+    button_kind, issue,
+};
 use crate::ui::{
     map_info::is_left_click,
     theme::{self, Theme},
@@ -24,6 +28,47 @@ impl SettingsWindow {
             && !self.search_blocks_apply(cx)
     }
 
+    /// Blocking field errors with the page that holds their control. The page is `None` when
+    /// this game has no control for the key.
+    fn blocking_field_errors(
+        &self,
+    ) -> impl Iterator<Item = (SettingKey, &str, Option<SettingsSection>)> {
+        self.edits
+            .pending
+            .errors()
+            .iter()
+            .filter(|error| !error.warning)
+            .filter_map(|error| {
+                let key = error.key?;
+                let section = key_section(key);
+                let shown = match key {
+                    VendorAlert | VendorAlertMaxLevel => !self.poe1,
+                    _ => self.poe1 || section != SettingsSection::MapInfo,
+                };
+                Some((key, error.message.as_str(), shown.then_some(section)))
+            })
+    }
+
+    /// The page of the first blocking field error whose control is not on screen, with the
+    /// number of blocking errors on that page. Field controls sit on the general guide tab.
+    fn hidden_error_section(&self) -> Option<(SettingsSection, usize)> {
+        let current = self.section.get();
+        let on_screen = |section| {
+            section == current
+                && (section != SettingsSection::Guide
+                    || self.section.guide_tab == GuideTab::General)
+        };
+        let mut hidden = self
+            .blocking_field_errors()
+            .filter_map(|(_, _, section)| section)
+            .filter(|&section| !on_screen(section));
+        let first = hidden.next()?;
+        Some((
+            first,
+            1 + hidden.filter(|&section| section == first).count(),
+        ))
+    }
+
     fn search_blocks_apply(&self, cx: &App) -> bool {
         self.search.has_unsaved_changes() || self.settings.read(cx).is_search_saving()
     }
@@ -34,6 +79,7 @@ impl SettingsWindow {
         }
         self.edits.saving = true;
         self.edits.save_error = None;
+        self.edits.deleted_macro = None;
         self.edits.cancel_recording();
         window.focus(&self.focus_handle, cx);
         self.settings.update(cx, |settings, cx| {
@@ -99,11 +145,42 @@ impl SettingsWindow {
                     .filter(|error| error.key.is_none())
                     .map(|error| issue(SharedString::from(error.message.as_str()), error.warning)),
             )
+            .children(
+                self.blocking_field_errors()
+                    .filter(|(.., section)| section.is_none())
+                    .map(|(key, message, _)| {
+                        issue(
+                            format!("settings.toml의 {} 값은 {message}", key.name()).into(),
+                            false,
+                        )
+                        .debug_selector(move || format!("settings-apply-file-error-{}", key.name()))
+                    }),
+            )
             .when_some(self.apply_save_error(), |band, message| {
                 band.child(
                     theme::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-apply-error".into())
                         .child(message.to_owned()),
+                )
+            })
+            .when_some(self.hidden_error_section(), |band, (section, count)| {
+                band.child(
+                    issue(
+                        format!("{} 오류 {count}개 · 해당 설정으로 이동", section.label()).into(),
+                        false,
+                    )
+                    .cursor_pointer()
+                    .underline()
+                    .debug_selector(move || format!("settings-error-jump-{}", section.token()))
+                    .id("settings-error-jump")
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .on_click(cx.listener(move |this, click, window, cx| {
+                        if (!matches!(click, ClickEvent::Mouse(_)) || is_left_click(click))
+                            && !this.any_composing(cx)
+                        {
+                            this.select_section(section, window, cx);
+                        }
+                    })),
                 )
             })
             .when(self.search_blocks_apply(cx), |band| {
@@ -130,7 +207,7 @@ impl SettingsWindow {
                             .debug_selector(move || {
                                 format!("settings-change-count:변경 {changed}개")
                             })
-                            .child("변경\u{a0}")
+                            .child("앱 설정 변경\u{a0}")
                             .child(
                                 div()
                                     .text_color(theme::SETTINGS_ACCENT)
@@ -141,7 +218,7 @@ impl SettingsWindow {
                     )
                     .child(
                         theme::settings_control(
-                            "되돌리기",
+                            "앱 설정 되돌리기",
                             theme::ButtonKind::Quiet.enabled(can_revert),
                             theme,
                             scale,
@@ -168,5 +245,37 @@ impl SettingsWindow {
                     )
                     .child(control),
             )
+    }
+}
+
+fn key_section(key: SettingKey) -> SettingsSection {
+    match key {
+        Omni | ToggleSettings => SettingsSection::General,
+        GameDir | LogFile | DatapackDir | GameExeNames | LongPressMs | OmniLongPressMs
+        | CopyWaitMs | PasteDelayMs | WheelThrottleMs | Tolerance | Panel | ForceRedraw
+        | SaveFailedCaptures | ToggleDebug => SettingsSection::Advanced,
+        GuideDir | GuidePrev | GuideNext | GuideHint | GamePassiveTree | ToggleGuide
+        | ToggleGuideSelect | GuideEnabled | LookaheadSteps | VendorAlert | VendorAlertMaxLevel => {
+            SettingsSection::Guide
+        }
+        MapInfoEnabled | MapInfoCritical | MapInfoWarn | MapInfoIgnored | MapInfoMinQuantity
+        | MapInfoMinRarity | MapInfoMinPackSize => SettingsSection::MapInfo,
+        MapTrackerEnabled
+        | MapTrackerHideWhenPaused
+        | MapTrackerTrackSideAreas
+        | MapTrackerTrackLeagueMechanics
+        | MapTrackerPortalReminder
+        | ToggleMapTracker => SettingsSection::MapTracker,
+        CheatSheetsEnabled | CheatSheetsEssenceTooltip | ToggleCheatSheet => {
+            SettingsSection::CheatSheets
+        }
+        AnointsEnabled | ToggleAnoints => SettingsSection::Anoints,
+        NotepadEnabled | AlarmEnabled | ToggleNotepad | ToggleAlarm => SettingsSection::Qol,
+        ChatMacrosEnabled
+        | FastTravelDestinations
+        | CustomMacroCommands
+        | FastTravel
+        | CustomMacros => SettingsSection::ChatMacros,
+        Universal => SettingsSection::SearchStrings,
     }
 }

@@ -1,6 +1,6 @@
 use exile_core::{
     chat_macros::{FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, normalize_command},
-    settings::SettingKey::*,
+    settings::{SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -11,6 +11,14 @@ use super::{
 use crate::ui::theme::{self, Theme};
 
 impl SettingsWindow {
+    /// The module is on, but neither chat macro hotkey is bound, so nothing can run it.
+    pub(in crate::ui::settings_window) fn chat_macros_missing_hotkey(&self) -> bool {
+        let settings = self.edits.pending.pending();
+        settings.chat_macros.enabled
+            && settings.hotkeys.fast_travel.is_none()
+            && settings.hotkeys.custom_macros.is_none()
+    }
+
     pub(in crate::ui::settings_window) fn chat_macro_section(
         &self,
         scale: f32,
@@ -25,15 +33,14 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(ChatMacrosEnabled, enabled, scale, cx))
-            .when(
-                enabled && keys.fast_travel.is_none() && keys.custom_macros.is_none(),
-                |section| {
-                    section.child(
-                        theme::settings_secondary(theme, scale)
-                            .child("단축키를 지정하면 채팅 매크로가 활성화됩니다"),
-                    )
-                },
-            )
+            .when(self.chat_macros_missing_hotkey(), |section| {
+                section.child(
+                    theme::settings_secondary(theme, scale)
+                        .text_color(theme::WARNING_TEXT)
+                        .debug_selector(|| "settings-chat-macros-no-hotkey".into())
+                        .child("단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요."),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -134,6 +141,12 @@ impl SettingsWindow {
                         }),
                 ),
             )
+            .children(self.undo_delete_row(
+                FastTravelDestinations,
+                "settings-fast_travel",
+                scale,
+                cx,
+            ))
             .when(!self.poe1, |column| {
                 column.child(
                     theme::settings_secondary(theme, scale)
@@ -205,6 +218,7 @@ impl SettingsWindow {
                     .child(self.remove_button(CustomMacroCommands, &prefix, i, scale, cx));
                 self.reorder_row(row, dragged, CustomMacroCommands, scale, cx)
             }))
+            .children(self.undo_delete_row(CustomMacroCommands, "settings-custom", scale, cx))
             .child(
                 div()
                     .flex()
@@ -238,6 +252,40 @@ impl SettingsWindow {
             column,
             scale,
             cx,
+        )
+    }
+
+    fn undo_delete_row(
+        &self,
+        key: SettingKey,
+        prefix: &'static str,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.edits
+            .deleted_macro
+            .as_ref()
+            .filter(|row| row.key == key)?;
+        let theme = cx.global::<Theme>();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(6., scale))
+                .debug_selector(move || format!("{prefix}-deleted"))
+                .child(theme::settings_secondary(theme, scale).child("행 삭제됨 ·"))
+                .child(edit_button(
+                    "실행 취소",
+                    format!("{prefix}-undo"),
+                    !self.edits.is_saving(),
+                    theme,
+                    scale,
+                    cx,
+                    move |this, cx| {
+                        this.edits.undo_macro_delete(key);
+                        cx.notify();
+                    },
+                )),
         )
     }
 
