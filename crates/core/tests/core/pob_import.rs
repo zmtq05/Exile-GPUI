@@ -1206,14 +1206,16 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
         [Some(SectionKey::Act(1)), Some(SectionKey::Act(2))]
     );
     let korean_levels =
-        parse_notes("시작\n30레벨\na\n12~24 레벨: 링크\nb\n30레벨부터 쓰는 젬\nc").unwrap();
+        parse_notes("시작\n30레벨\na\n12~24 레벨: 링크\nb\n30레벨부터 쓰는 젬\nc\n45렙\nd")
+            .unwrap();
     let level_keys: Vec<_> = korean_levels.sections.iter().map(|s| s.key).collect();
     assert_eq!(
         level_keys,
         [
             None,
             Some(SectionKey::Level(30)),
-            Some(SectionKey::Level(12))
+            Some(SectionKey::Level(12)),
+            Some(SectionKey::Level(45))
         ]
     );
     assert_eq!(korean_levels.level_heading(30).as_deref(), Some("30레벨"));
@@ -1245,6 +1247,10 @@ fn pob_titles_name_the_level_they_start_at() {
         ("LV.68 maps", Some(68)),
         ("Act 3 (lvl 30)", Some(30)),
         ("30레벨 트리", Some(30)),
+        ("12~24 레벨", Some(12)),
+        ("30렙 트리", Some(30)),
+        ("12-24렙", Some(12)),
+        ("렙 45", Some(45)),
         ("레벨 45~", Some(45)),
         ("초반레벨 20", Some(20)),
         ("12-24", Some(12)),

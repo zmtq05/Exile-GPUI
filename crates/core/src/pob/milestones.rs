@@ -41,9 +41,19 @@ fn leading_number(text: &str) -> Option<u32> {
     text[..end].parse().ok()
 }
 
+/// The number that ends `text`, or the start of a range that ends it (`12~24` → 12).
 fn trailing_number(text: &str) -> Option<u32> {
     let start = text.len() - text.bytes().rev().take_while(u8::is_ascii_digit).count();
-    text[start..].parse().ok()
+    let last = text[start..].parse().ok()?;
+    let first = text[..start]
+        .trim_end()
+        .strip_suffix(['~', '-', '–'])
+        .and_then(|range| {
+            let range = range.trim_end();
+            let from = range.len() - range.bytes().rev().take_while(u8::is_ascii_digit).count();
+            range[from..].parse().ok()
+        });
+    Some(first.unwrap_or(last))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]

@@ -6,7 +6,7 @@ use super::decode::decode;
 pub const MAX_NOTE_CHARS: usize = 64 * 1024;
 const MAX_HEADING_CHARS: usize = 40;
 /// Words that introduce a character level, longest first so `lvl` wins over `lv`.
-pub(super) const LEVEL_WORDS: [&str; 6] = ["levels", "level", "lvls", "lvl", "lv", "레벨"];
+pub(super) const LEVEL_WORDS: [&str; 7] = ["levels", "level", "lvls", "lvl", "lv", "레벨", "렙"];
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NoteSpan {
@@ -297,8 +297,11 @@ fn heading_key(line: &str) -> Option<SectionKey> {
     if rest.starts_with('막') {
         return digits.parse().ok().map(SectionKey::Act);
     }
-    // `30레벨`, `12~24레벨`: Korean puts the number before the word.
-    let after = rest.strip_prefix("레벨")?.trim_start();
+    // `30레벨`, `12~24렙`: Korean puts the number before the word.
+    let after = rest
+        .strip_prefix("레벨")
+        .or_else(|| rest.strip_prefix("렙"))?
+        .trim_start();
     heading_end(after)
         .then(|| digits.parse().ok().map(SectionKey::Level))
         .flatten()
