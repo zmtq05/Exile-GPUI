@@ -306,11 +306,13 @@ impl Coordinator {
                     match popup.set_stock(cx, tier, count) {
                         Some(Ok(stock)) => {
                             self.anoints_stock = stock;
-                            let game = self.model.read_with(cx, |model, _| model.session.game());
-                            let label = exile_core::anoints::tiers(game)
-                                .get(tier)
-                                .copied()
-                                .unwrap_or("성유");
+                            let label = self.model.read_with(cx, |model, _| {
+                                let session = &model.session;
+                                exile_core::anoints::tier_names(session.pack(), session.game())
+                                    .into_iter()
+                                    .nth(tier)
+                                    .unwrap_or_else(|| "성유".into())
+                            });
                             self.windows.notices.push(UiNotice::new(
                                 "anoints-stock",
                                 format!("{label} 재고: {count}"),

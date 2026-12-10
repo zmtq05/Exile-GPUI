@@ -39,6 +39,10 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
     );
     assert_eq!(clipboard_stock("Golden Oil", &pack), Some((12, 1)));
     assert_eq!(clipboard_stock("Gold Ring", &pack), None);
+    let names = exile_core::anoints::tier_names(&pack, Game::Poe1);
+    assert_eq!(names[0], "합성 오일");
+    assert_eq!(names[1], "Sepia", "unnamed tiers keep the English word");
+    assert_eq!(exile_core::anoints::tier_names(&pack, Game::Poe2)[0], "Ire");
     pack.meta.game = Game::Poe2;
     assert_eq!(
         clipboard_stock("합성 감정\n--------\n중첩 크기: 10/10", &pack),

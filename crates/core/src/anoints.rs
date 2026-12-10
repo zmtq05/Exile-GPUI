@@ -43,6 +43,23 @@ pub fn tiers(game: Game) -> &'static [&'static str] {
     }
 }
 
+/// Client names of the oils, read from the pack's base items (`Clear Oil` → `투명한 성유`).
+/// A tier the pack does not name keeps its English tier word. PoE2 emotions stay English.
+pub fn tier_names(pack: &DataPack, game: Game) -> Vec<String> {
+    tiers(game)
+        .iter()
+        .map(|&tier| {
+            let en = format!("{tier} Oil");
+            (game == Game::Poe1)
+                .then(|| pack.items.bases.values().find(|base| base.en == en))
+                .flatten()
+                .map(|base| base.ko.trim())
+                .filter(|ko| !ko.is_empty())
+                .map_or_else(|| tier.to_owned(), str::to_owned)
+        })
+        .collect()
+}
+
 pub fn max_craftable_tier(game: Game) -> u8 {
     match game {
         Game::Poe1 => 13,

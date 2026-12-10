@@ -23,9 +23,20 @@ use crate::overlay::{
 #[derive(Clone, Copy)]
 pub(crate) struct AnointsClose;
 
+fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
+    names
+        .map(|name| match name.strip_suffix(" 성유") {
+            Some(short) if !short.is_empty() => short.to_owned(),
+            _ => name,
+        })
+        .collect()
+}
+
 pub struct AnointsView {
     game: Game,
     db: Arc<AnointDatabase>,
+    /// Oil labels without the shared ` 성유` suffix, Korean once the pack is known.
+    names: Vec<String>,
     stock: Vec<u32>,
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
     rings: bool,
@@ -51,6 +62,7 @@ impl AnointsView {
         Self {
             game,
             db,
+            names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
             inventory: None,
             rings: false,
@@ -71,6 +83,7 @@ impl AnointsView {
         path: PathBuf,
         status: anoints::StockLoadStatus,
     ) -> Self {
+        self.names = short_names(anoints::tier_names(&pack, self.game).into_iter());
         self.inventory = Some((pack, path, status));
         self
     }
@@ -197,9 +210,9 @@ impl Render for AnointsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let tiers = anoints::tiers(self.game);
+        let tiers = &self.names;
         let inventory =
-            wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, &name)| {
+            wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
                 let step = |label, add| {
                     theme::button(label, ButtonKind::Quiet, theme, scale)
                         .id((label, index))
@@ -226,7 +239,7 @@ impl Render for AnointsView {
                     .rounded(theme.px(4., scale))
                     .bg(theme::FILL)
                     .px(theme.px(5., scale))
-                    .child(name)
+                    .child(name.clone())
                     .child(step("-", false))
                     .child(
                         div()
@@ -346,7 +359,7 @@ impl Render for AnointsView {
                 let oils: Vec<_> = recipe
                     .oils
                     .iter()
-                    .filter_map(|&tier| tiers.get(usize::from(tier.saturating_sub(1))).copied())
+                    .filter_map(|&tier| tiers.get(usize::from(tier.saturating_sub(1))).cloned())
                     .collect();
                 let title = recipe.name.clone().unwrap_or_else(|| oils.join(" + "));
                 div()
@@ -548,5 +561,17 @@ impl AnointsWindow {
             window::hide(self.window.hwnd());
         }
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn oil_labels_drop_only_the_shared_suffix() {
+        let names = ["투명한 성유", "Sepia", " 성유"].map(String::from);
+        assert_eq!(
+            super::short_names(names.into_iter()),
+            ["투명한", "Sepia", " 성유"]
+        );
     }
 }
