@@ -114,7 +114,7 @@ impl Coordinator {
             log_ok,
             self.paused,
         );
-        self.tray.set_status(status);
+        self.tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
             popup.sync_status(cx, tracker_status(self.paused, log_ok));
         }

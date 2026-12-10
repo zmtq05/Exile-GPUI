@@ -1,6 +1,10 @@
-use std::time::{Duration, Instant};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 use anyhow::Context;
+use exile_core::game::Game;
 use tray_icon::{
     Icon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
@@ -30,6 +34,7 @@ const ANOINTS_LABELS: [&str; 3] = [
     "성유 · 감정 (닫기)",
 ];
 const CHEATSHEET_LABELS: [&str; 3] = ["치트시트", "치트시트 (열기 취소)", "치트시트 (닫기)"];
+const ALARM_LABELS: [&str; 3] = ["알람 열기", "알람 열기 취소", "알람 닫기"];
 const MAP_TRACKER_LABELS: [&str; 3] = [
     "맵핑 트래커",
     "맵핑 트래커 (열기 취소)",
@@ -55,17 +60,25 @@ impl TrayStatus {
         match self {
             Self::HookDead => "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요",
             Self::RestartFailed => "게임 전환 재시작 실패 — 앱을 직접 다시 시작하세요",
-            Self::Waiting => "게임 대기 중 — 게임을 켜면 자동으로 연결합니다",
+            Self::Waiting => "대기 중 · 게임 실행 시 자동 감지",
             Self::Elevated => "게임이 관리자 권한 — Exile-GPUI도 관리자 권한으로 실행하세요",
             Self::HookFailed => "단축키 입력 감시 시작 실패 — 단축키 설정을 확인하세요",
             Self::LogUnreadable => "게임 로그를 읽지 못함 — 설정의 로그 파일 경로를 확인하세요",
             Self::LogPaused => "로그 멈춤 — 가이드·맵 기록이 멈췄습니다",
-            Self::Connected => "게임 연결됨",
+            Self::Connected => "연결됨",
         }
     }
 
-    fn tooltip(self) -> String {
-        format!("Exile-GPUI — {}", self.text())
+    /// Waiting and connected lines name the selected game; alerts read the same for both games.
+    fn label(self, game: Game) -> Cow<'static, str> {
+        match self {
+            Self::Waiting | Self::Connected => format!("{} {}", game.label(), self.text()).into(),
+            _ => self.text().into(),
+        }
+    }
+
+    fn tooltip(self, game: Game) -> String {
+        format!("Exile-GPUI · {}", self.label(game))
     }
 }
 
@@ -190,7 +203,8 @@ pub struct Tray {
     icon: tray_icon::TrayIcon,
     ids: MenuIds,
     status_item: MenuItem,
-    status: TrayStatus,
+    /// `None` until the first sync, because the menu is built before the game is known.
+    status: Option<(TrayStatus, Game)>,
     tooltip: TooltipStatus,
     overlays_enabled: [bool; 3],
     calibrate: MenuItem,
@@ -207,15 +221,14 @@ impl Tray {
     pub fn create() -> anyhow::Result<Tray> {
         let (rgba, _, _) = tray_rgba();
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
-        let status = TrayStatus::Waiting;
-        let status_item = MenuItem::with_id(STATUS_ID, status.text(), false, None);
+        let status_item = MenuItem::with_id(STATUS_ID, TrayStatus::Waiting.text(), false, None);
         let status_separator = PredefinedMenuItem::separator();
         let settings = MenuItem::new("설정", true, None);
         let open_settings = MenuItem::new("설정 폴더", true, None);
         let calibrate = MenuItem::new("화면 보정", false, None);
         let toggle_cheatsheet = OverlayMenuItem::new(CHEATSHEET_LABELS);
         let toggle_notepad = CheckMenuItem::new("고정 메모", false, false, None);
-        let toggle_alarm = OverlayMenuItem::new(["알람 열기", "알람 열기 대기 중", "알람 닫기"]);
+        let toggle_alarm = OverlayMenuItem::new(ALARM_LABELS);
         let toggle_anoints = OverlayMenuItem::new(ANOINTS_LABELS);
         let toggle_map_tracker = OverlayMenuItem::new(MAP_TRACKER_LABELS);
         let open_map_runs_folder = MenuItem::new("맵 기록 폴더 열기", true, None);
@@ -257,7 +270,7 @@ impl Tray {
         .context("알림 영역 메뉴 생성 실패")?;
         let icon = TrayIconBuilder::new()
             .with_icon(icon)
-            .with_tooltip(status.tooltip())
+            .with_tooltip(format!("Exile-GPUI · {}", TrayStatus::Waiting.text()))
             .with_menu(Box::new(menu))
             .build()
             .context("알림 영역 아이콘 생성 실패")?;
@@ -265,9 +278,9 @@ impl Tray {
             icon,
             ids,
             status_item,
-            status,
+            status: None,
             tooltip: TooltipStatus {
-                shown: status,
+                shown: None,
                 retry: None,
             },
             overlays_enabled: [false; 3],
@@ -337,12 +350,12 @@ impl Tray {
         self.overlays_enabled = enabled;
     }
 
-    pub(crate) fn set_status(&mut self, status: TrayStatus) {
-        if self.status != status {
-            self.status = status;
-            self.status_item.set_text(status.text());
+    pub(crate) fn set_status(&mut self, status: TrayStatus, game: Game) {
+        if self.status != Some((status, game)) {
+            self.status = Some((status, game));
+            self.status_item.set_text(status.label(game));
         }
-        self.tooltip.sync(status, Instant::now, |tooltip| {
+        self.tooltip.sync((status, game), Instant::now, |tooltip| {
             if self.icon.set_tooltip(Some(tooltip)).is_err() {
                 log::warn!("알림 영역 툴팁 갱신 실패");
                 false
@@ -366,18 +379,18 @@ impl Tray {
 }
 
 struct TooltipStatus {
-    shown: TrayStatus,
-    retry: Option<(TrayStatus, Instant)>,
+    shown: Option<(TrayStatus, Game)>,
+    retry: Option<((TrayStatus, Game), Instant)>,
 }
 
 impl TooltipStatus {
     fn sync(
         &mut self,
-        status: TrayStatus,
+        status: (TrayStatus, Game),
         now: impl Fn() -> Instant,
         set: impl FnOnce(String) -> bool,
     ) {
-        if self.shown == status {
+        if self.shown == Some(status) {
             self.retry = None;
             return;
         }
@@ -387,8 +400,8 @@ impl TooltipStatus {
         {
             return;
         }
-        if set(status.tooltip()) {
-            self.shown = status;
+        if set(status.0.tooltip(status.1)) {
+            self.shown = Some(status);
             self.retry = None;
         } else {
             self.retry = Some((status, now() + TOOLTIP_RETRY_INTERVAL));
@@ -446,32 +459,81 @@ mod tests {
 
     #[test]
     fn every_tooltip_fits_the_windows_utf16_limit() {
-        for status in STATUS_PRIORITY {
-            let tooltip = status.tooltip();
-            assert!(tooltip.starts_with("Exile-GPUI — "));
-            assert!(tooltip.encode_utf16().count() < 128, "{status:?}");
+        for game in [Game::Poe1, Game::Poe2] {
+            for status in STATUS_PRIORITY {
+                let tooltip = status.tooltip(game);
+                assert!(tooltip.starts_with("Exile-GPUI · "));
+                assert!(tooltip.encode_utf16().count() < 128, "{status:?}");
+            }
         }
+    }
+
+    #[test]
+    fn waiting_and_connected_lines_name_the_selected_game() {
+        for (status, game, label) in [
+            (
+                TrayStatus::Waiting,
+                Game::Poe1,
+                "PoE1 대기 중 · 게임 실행 시 자동 감지",
+            ),
+            (
+                TrayStatus::Waiting,
+                Game::Poe2,
+                "PoE2 대기 중 · 게임 실행 시 자동 감지",
+            ),
+            (TrayStatus::Connected, Game::Poe1, "PoE1 연결됨"),
+            (TrayStatus::Connected, Game::Poe2, "PoE2 연결됨"),
+        ] {
+            assert_eq!(status.label(game), label);
+            assert_eq!(status.tooltip(game), format!("Exile-GPUI · {label}"));
+        }
+        assert_eq!(
+            TrayStatus::LogPaused.label(Game::Poe2),
+            TrayStatus::LogPaused.text()
+        );
+    }
+
+    #[test]
+    fn first_status_sync_replaces_the_placeholder_tooltip() {
+        let mut tooltip = TooltipStatus {
+            shown: None,
+            retry: None,
+        };
+        let waiting = (TrayStatus::Waiting, Game::Poe2);
+        let mut shown = Vec::new();
+        for _ in 0..2 {
+            tooltip.sync(waiting, Instant::now, |text| {
+                shown.push(text);
+                true
+            });
+        }
+        assert_eq!(
+            shown,
+            ["Exile-GPUI · PoE2 대기 중 · 게임 실행 시 자동 감지"]
+        );
     }
 
     #[test]
     fn a_failed_tooltip_update_is_retried_until_it_succeeds() {
         let start = Instant::now();
         let now = std::cell::Cell::new(start);
+        let waiting = (TrayStatus::Waiting, Game::Poe1);
         let mut tooltip_status = TooltipStatus {
-            shown: TrayStatus::Waiting,
+            shown: Some(waiting),
             retry: None,
         };
-        let status = TrayStatus::Connected;
+        let status = (TrayStatus::Connected, Game::Poe1);
+        let expected = TrayStatus::Connected.tooltip(Game::Poe1);
         tooltip_status.sync(
             status,
             || now.get(),
             |tooltip| {
-                assert_eq!(tooltip, status.tooltip());
+                assert_eq!(tooltip, expected);
                 now.set(start + Duration::from_secs(1));
                 false
             },
         );
-        assert_eq!(tooltip_status.shown, TrayStatus::Waiting);
+        assert_eq!(tooltip_status.shown, Some(waiting));
         tooltip_status.sync(
             status,
             || start + Duration::from_secs(5),
@@ -481,11 +543,11 @@ mod tests {
             status,
             || start + Duration::from_secs(6),
             |tooltip| {
-                assert_eq!(tooltip, status.tooltip());
+                assert_eq!(tooltip, expected);
                 true
             },
         );
-        assert_eq!(tooltip_status.shown, status);
+        assert_eq!(tooltip_status.shown, Some(status));
         tooltip_status.sync(
             status,
             || start + Duration::from_secs(10),
@@ -497,7 +559,7 @@ mod tests {
     fn persistent_tooltip_failure_retries_only_after_the_interval_or_a_status_change() {
         let now = Instant::now();
         let mut tooltip = TooltipStatus {
-            shown: TrayStatus::Waiting,
+            shown: Some((TrayStatus::Waiting, Game::Poe1)),
             retry: None,
         };
         let mut attempts = Vec::new();
@@ -511,10 +573,10 @@ mod tests {
             (5100, TrayStatus::LogPaused, true),
         ] {
             tooltip.sync(
-                status,
+                (status, Game::Poe1),
                 || now + Duration::from_millis(ms),
                 |text| {
-                    assert_eq!(text, status.tooltip());
+                    assert_eq!(text, status.tooltip(Game::Poe1));
                     attempts.push((ms, status));
                     succeeds
                 },
@@ -528,26 +590,34 @@ mod tests {
                 (5001, TrayStatus::LogPaused),
             ]
         );
-        assert_eq!(tooltip.shown, TrayStatus::LogPaused);
+        assert_eq!(tooltip.shown, Some((TrayStatus::LogPaused, Game::Poe1)));
     }
 
     #[test]
     fn overlay_labels_preserve_base_names_and_show_the_next_action() {
-        for (state, cheatsheet, tracker) in [
-            (OverlayMenuState::Idle, "치트시트", "맵핑 트래커"),
+        for (state, cheatsheet, tracker, alarm) in [
+            (
+                OverlayMenuState::Idle,
+                "치트시트",
+                "맵핑 트래커",
+                "알람 열기",
+            ),
             (
                 OverlayMenuState::Queued,
                 "치트시트 (열기 취소)",
                 "맵핑 트래커 (열기 취소)",
+                "알람 열기 취소",
             ),
             (
                 OverlayMenuState::Open,
                 "치트시트 (닫기)",
                 "맵핑 트래커 (닫기)",
+                "알람 닫기",
             ),
         ] {
             assert_eq!(state.label(CHEATSHEET_LABELS), cheatsheet);
             assert_eq!(state.label(MAP_TRACKER_LABELS), tracker);
+            assert_eq!(state.label(ALARM_LABELS), alarm);
         }
     }
 

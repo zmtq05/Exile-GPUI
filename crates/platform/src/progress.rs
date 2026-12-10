@@ -23,17 +23,18 @@ const TIMER_ID: usize = 1;
 const CANCEL_MESSAGE: u32 = WM_APP + 1;
 
 /// Run on the main thread before GPUI starts. The owned class and HWND are gone on return.
+/// `titles` contains the download and install titles, in that order.
 pub fn run_progress(
-    title: &str,
+    titles: [&str; 2],
     received: &AtomicU64,
     total: u64,
+    installing: &AtomicBool,
     done: &AtomicBool,
     cancel: &AtomicBool,
 ) -> Result<()> {
     if done.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     // SAFETY: This thread owns the class, windows and message pump throughout the call.
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -51,7 +52,7 @@ pub fn run_progress(
         let result = CreateWindowExW(
             EX_STYLE,
             CLASS,
-            PCWSTR(title.as_ptr()),
+            w!(""),
             STYLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -63,7 +64,11 @@ pub fn run_progress(
             None,
         )
         .and_then(|window| {
-            let result = pump(window, instance, received, total, done, cancel);
+            let phase = || {
+                let installing = installing.load(Ordering::Relaxed);
+                (titles[usize::from(installing)], installing)
+            };
+            let result = pump(window, instance, &phase, received, total, done, cancel);
             let destroyed = DestroyWindow(window);
             result.and(destroyed)
         });
@@ -89,9 +94,10 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-fn pump(
+fn pump<'a>(
     window: HWND,
     instance: HINSTANCE,
+    phase: &dyn Fn() -> (&'a str, bool),
     received: &AtomicU64,
     total: u64,
     done: &AtomicBool,
@@ -149,7 +155,14 @@ fn pump(
         for control in [label, button] {
             SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
         }
-        set_progress_text(label, received.load(Ordering::Relaxed), total)?;
+        let (title, mut shown_installing) = phase();
+        set_text(window, title)?;
+        set_progress_text(
+            label,
+            received.load(Ordering::Relaxed),
+            total,
+            shown_installing,
+        )?;
         if SetTimer(Some(window), TIMER_ID, 200, None) == 0 {
             return Err(Error::from_thread());
         }
@@ -170,7 +183,12 @@ fn pump(
                     break;
                 }
                 WM_TIMER if message.hwnd == window && message.wParam.0 == TIMER_ID => {
-                    set_progress_text(label, received.load(Ordering::Relaxed), total)?;
+                    let (title, installing) = phase();
+                    if installing != shown_installing {
+                        set_text(window, title)?;
+                        shown_installing = installing;
+                    }
+                    set_progress_text(label, received.load(Ordering::Relaxed), total, installing)?;
                 }
                 // The stock button's mouse-down handler focuses the control.
                 WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if message.hwnd == button => {
@@ -199,17 +217,22 @@ fn pump(
     }
 }
 
-fn set_progress_text(label: HWND, received: u64, total: u64) -> Result<()> {
-    let text = if received == total {
-        "데이터 팩 확인 및 설치 중".to_owned()
-    } else {
-        format!(
+fn set_progress_text(label: HWND, received: u64, total: u64, installing: bool) -> Result<()> {
+    if installing {
+        return set_text(label, "데이터 팩 확인 및 설치 중");
+    }
+    set_text(
+        label,
+        &format!(
             "데이터 팩 받는 중  {:.1} / {:.1} MB",
             received as f64 / 1e6,
             total as f64 / 1e6
-        )
-    };
+        ),
+    )
+}
+
+fn set_text(window: HWND, text: &str) -> Result<()> {
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    // SAFETY: The caller owns the live control and the text is NUL-terminated.
-    unsafe { SetWindowTextW(label, PCWSTR(text.as_ptr())) }
+    // SAFETY: The caller owns the live window and the text is NUL-terminated.
+    unsafe { SetWindowTextW(window, PCWSTR(text.as_ptr())) }
 }

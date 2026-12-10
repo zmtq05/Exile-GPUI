@@ -28,6 +28,16 @@ fn selection_large_enough(rect: PhysicalRect) -> bool {
     rect.width >= MIN_SELECTION_PX && rect.height >= MIN_SELECTION_PX
 }
 
+/// The next step for the current selection, at most two lines. Keys wait until the drag ends.
+fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> &'static [&'static str] {
+    match selection {
+        _ if dragging => &["마우스를 놓아 영역을 확정하세요"],
+        None => &["보정할 영역을 마우스로 드래그하세요"],
+        Some(rect) if !selection_large_enough(rect) => &["가로·세로 모두 8픽셀 이상으로 늘리세요"],
+        Some(_) => &["화살표 이동 · Shift+화살표 크기", "Enter 저장"],
+    }
+}
+
 pub struct CalibrateState {
     pub image: Arc<Image>,
     pub drag: Option<(PhysicalPoint, PhysicalPoint)>,
@@ -353,6 +363,7 @@ impl Render for CalibrateView {
             );
         }
         let can_save = state.can_save();
+        let hint = selection_hint(state.drag.is_some(), selection);
         let theme = cx.global::<Theme>();
         let inset = theme::px(12., scale);
         let viewport = window.viewport_size();
@@ -505,8 +516,7 @@ impl Render for CalibrateView {
                         .line_height(hint_height)
                         .text_size(theme.px(11., scale))
                         .text_color(theme::DIM_TEXT)
-                        .child(div().child("화살표 이동 · Shift+화살표 크기"))
-                        .child(div().child("Enter 저장")),
+                        .children(hint.iter().map(|line| div().child(*line))),
                 ),
         )
     }
@@ -551,6 +561,53 @@ mod tests {
             })
         );
         assert!(state.can_save());
+    }
+
+    #[test]
+    fn hint_names_the_next_step_for_the_selection() {
+        let rect = |width, height| {
+            Some(PhysicalRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            })
+        };
+        assert_eq!(
+            selection_hint(false, None),
+            ["보정할 영역을 마우스로 드래그하세요"]
+        );
+        assert_eq!(
+            selection_hint(false, rect(7, 8)),
+            ["가로·세로 모두 8픽셀 이상으로 늘리세요"]
+        );
+        assert_eq!(
+            selection_hint(false, rect(8, 8)),
+            ["화살표 이동 · Shift+화살표 크기", "Enter 저장"]
+        );
+    }
+
+    #[test]
+    fn keyboard_hints_wait_until_the_drag_is_released() {
+        let mut state = CalibrateState {
+            image: Arc::new(Image {
+                width: 20,
+                height: 20,
+                bgra: vec![0; 20 * 20 * 4],
+            }),
+            drag: None,
+            rect: None,
+            target: Some("vendor".into()),
+        };
+        let hint = |state: &CalibrateState| selection_hint(state.drag.is_some(), state.selection());
+        state.begin_drag(PhysicalPoint { x: 2, y: 2 });
+        state.drag_to(PhysicalPoint { x: 10, y: 10 });
+        assert_eq!(hint(&state), ["마우스를 놓아 영역을 확정하세요"]);
+        state.end_drag();
+        assert_eq!(
+            hint(&state),
+            ["화살표 이동 · Shift+화살표 크기", "Enter 저장"]
+        );
     }
 
     #[test]

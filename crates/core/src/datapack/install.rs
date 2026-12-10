@@ -34,6 +34,8 @@ pub enum InstallError {
     NewerFormat,
     #[error("데이터 팩 폴더를 교체하거나 복구하지 못했습니다")]
     Replace,
+    #[error("데이터 팩 파일을 디스크에 쓰지 못했습니다")]
+    Write,
     #[error("데이터 팩 설치가 취소되었습니다")]
     Cancelled,
 }
@@ -131,14 +133,19 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), InstallError> {
     Ok(())
 }
 
+/// Records a write failure so `io::copy` errors split into ZIP read errors and local disk errors.
 struct HashingWriter {
     output: BufWriter<File>,
     hash: Sha256,
+    failed: bool,
 }
 
 impl Write for HashingWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self.output.write(bytes)?;
+        let written = self
+            .output
+            .write(bytes)
+            .inspect_err(|_| self.failed = true)?;
         self.hash.update(&bytes[..written]);
         Ok(written)
     }
@@ -187,7 +194,7 @@ fn extract(
             if size != 0 {
                 return Err(InstallError::Entry);
             }
-            fs::create_dir_all(path).map_err(|_| InstallError::Archive)?;
+            fs::create_dir_all(path).map_err(|_| InstallError::Write)?;
             continue;
         }
         let member = name
@@ -196,17 +203,23 @@ fn extract(
             .ok_or(InstallError::Entry)?
             .to_owned();
         fs::create_dir_all(path.parent().ok_or(InstallError::Entry)?)
-            .map_err(|_| InstallError::Archive)?;
+            .map_err(|_| InstallError::Write)?;
         let mut output = HashingWriter {
-            output: BufWriter::new(File::create_new(path).map_err(|_| InstallError::Entry)?),
+            output: BufWriter::new(File::create_new(path).map_err(|_| InstallError::Write)?),
             hash: Sha256::new(),
+            failed: false,
         };
-        let written = io::copy(&mut (&mut entry).take(size), &mut output)
-            .map_err(|_| InstallError::Archive)?;
+        let written = io::copy(&mut (&mut entry).take(size), &mut output).map_err(|_| {
+            if output.failed {
+                InstallError::Write
+            } else {
+                InstallError::Archive
+            }
+        })?;
         if written != size || entry.read(&mut [0]).map_err(|_| InstallError::Archive)? != 0 {
             return Err(InstallError::Limit);
         }
-        output.flush().map_err(|_| InstallError::Archive)?;
+        output.flush().map_err(|_| InstallError::Write)?;
         let mut hash = String::with_capacity(64);
         for byte in output.hash.finalize() {
             write!(hash, "{byte:02x}").expect("writing to a string cannot fail");
@@ -446,6 +459,19 @@ mod tests {
         assert_eq!(
             extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
             Err(InstallError::Limit),
+        );
+    }
+
+    #[test]
+    fn extraction_write_failures_are_local_errors() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, _) = fixture_zip(home.path(), None, false);
+        // A file where the staging folder should be stops every write below it.
+        let blocker = home.path().join("blocker");
+        fs::write(&blocker, b"").unwrap();
+        assert_eq!(
+            extract(&zip, &blocker.join(ROOT), ROOT, &AtomicBool::new(false)),
+            Err(InstallError::Write),
         );
     }
 

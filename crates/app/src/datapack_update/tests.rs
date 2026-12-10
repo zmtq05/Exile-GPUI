@@ -8,20 +8,21 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
+use anyhow::anyhow;
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack};
 use serde_json::{Value, json};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         UI::WindowsAndMessaging::{
-            FindWindowExW, FindWindowW, GetForegroundWindow, PostMessageW, WM_CLOSE,
-            WM_LBUTTONDOWN, WM_LBUTTONUP,
+            FindWindowExW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+            IsWindowVisible, PostMessageW, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP,
         },
     },
     core::w,
@@ -271,12 +272,67 @@ fn texts(notices: &[UiNotice]) -> Vec<&str> {
     notices.iter().map(|notice| notice.text.as_str()).collect()
 }
 
+const NETWORK_ADVICE: &str = "PoE1 데이터 팩을 내려받지 못했습니다. 인터넷 연결을 확인하거나";
+const INVALID_ADVICE: &str = "PoE1 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나";
+const LOCAL_ADVICE: &str = "PoE1 데이터 팩을 설치하지 못했습니다.";
+const KEPT_PACK: &str = "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다";
+
+#[test]
+fn progress_titles_name_the_game_and_the_phase() {
+    assert_eq!(
+        UpdatePhase::Downloading.title(Game::Poe1),
+        "PoE1 데이터 팩 다운로드"
+    );
+    assert_eq!(
+        UpdatePhase::Installing.title(Game::Poe2),
+        "PoE2 데이터 팩 설치 중"
+    );
+}
+
+#[test]
+fn first_install_failures_name_the_game_and_one_recovery_step() {
+    let manual = "릴리스 페이지에서 받은 ZIP을 %APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 datapack-poe2 폴더를 만드세요";
+    assert_eq!(
+        startup_failure(Game::Poe2, UpdateFailureKind::Network).0,
+        format!("PoE2 데이터 팩을 내려받지 못했습니다. 인터넷 연결을 확인하거나 {manual}")
+    );
+    assert_eq!(
+        startup_failure(Game::Poe2, UpdateFailureKind::InvalidPack).0,
+        format!("PoE2 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나 {manual}")
+    );
+    let local = startup_failure(Game::Poe2, UpdateFailureKind::LocalInstall).0;
+    assert!(
+        local.starts_with("PoE2 데이터 팩을 설치하지 못했습니다."),
+        "{local}"
+    );
+    assert!(local.contains("쓰기 권한"), "{local}");
+    assert!(local.contains("[paths] datapack_dir"), "{local}");
+}
+
+#[test]
+fn update_errors_sort_into_failure_kinds() {
+    use UpdateFailureKind::*;
+    for (error, kind) in [
+        (network("x"), Network),
+        (anyhow!("unknown"), Network),
+        (invalid("x"), InvalidPack),
+        (anyhow::Error::new(ManifestError::Invalid), InvalidPack),
+        (anyhow::Error::new(InstallError::Integrity), InvalidPack),
+        (anyhow::Error::new(InstallError::Archive), InvalidPack),
+        (local("x"), LocalInstall),
+        (anyhow::Error::new(InstallError::Replace), LocalInstall),
+        (anyhow::Error::new(InstallError::Write), LocalInstall),
+    ] {
+        assert_eq!(UpdateFailureKind::of(&error), kind, "{error}");
+    }
+}
+
 #[test]
 fn automatic_first_install_errors_omit_private_details() {
     let error = manifest_failure(Game::Poe2, false, anyhow!("private-url private-os-error"))
         .unwrap_err()
         .to_string();
-    assert!(error.contains("%APPDATA%\\Exile-GPUI\\datapack-poe2"));
+    assert!(error.contains("%APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 datapack-poe2 폴더"));
     assert!(!error.contains("private-"));
 
     let error = manifest_failure(
@@ -353,7 +409,8 @@ fn unreachable_server_keeps_the_pack_or_explains_manual_install() {
 
     let empty = tempfile::tempdir().unwrap();
     let error = ensured(empty.path(), &base).unwrap_err().to_string();
-    assert!(error.contains("%APPDATA%\\Exile-GPUI\\datapack"), "{error}");
+    assert!(error.starts_with(NETWORK_ADVICE), "{error}");
+    assert!(error.contains("%APPDATA%\\Exile-GPUI 폴더"), "{error}");
     assert!(!error.contains("127.0.0.1"), "{error}");
     assert!(!live(empty.path()).exists());
 }
@@ -378,26 +435,66 @@ fn broken_downloads_keep_the_old_pack_and_fail_first_install() {
     let new = release(NEW_PATCH);
     let mut corrupt = new.zip.clone();
     *corrupt.last_mut().unwrap() ^= 0xff;
-    for zip in [
-        Reply::Status(404),
-        Reply::Body(corrupt),
-        Reply::Body(new.zip[..10].to_vec()),
+    for (manifest, zip, advice) in [
+        (manifest(&new.entry), Reply::Status(404), NETWORK_ADVICE),
+        (manifest(&new.entry), Reply::Body(corrupt), INVALID_ADVICE),
+        (
+            manifest(&new.entry),
+            Reply::Body(new.zip[..10].to_vec()),
+            INVALID_ADVICE,
+        ),
+        (
+            Reply::Body(b"not a manifest".to_vec()),
+            Reply::Status(500),
+            INVALID_ADVICE,
+        ),
     ] {
-        let server = Server::start(routes(manifest(&new.entry), zip));
+        let server = Server::start(routes(manifest, zip));
 
         let home = home_with(&release(OLD_PATCH));
         let notices = run(home.path(), &server).unwrap().unwrap();
-        assert_eq!(
-            texts(&notices),
-            ["데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다"]
-        );
+        if server.requested(ZIP_FILE) {
+            assert_eq!(texts(&notices), [KEPT_PACK]);
+        } else {
+            // A bad manifest is logged and the installed pack is used without a notice.
+            assert!(notices.is_empty());
+        }
         assert_eq!(installed_patch(home.path()), OLD_PATCH);
         assert!(!live(home.path()).with_extension("prev").exists());
 
         let empty = tempfile::tempdir().unwrap();
-        assert!(run(empty.path(), &server).is_err());
+        let error = run(empty.path(), &server).unwrap_err().to_string();
+        assert!(error.starts_with(advice), "{error}");
         assert!(!live(empty.path()).exists());
     }
+}
+
+#[test]
+fn local_install_failures_keep_the_pack_or_point_at_the_folder() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let _serial = serial();
+    let new = release(NEW_PATCH);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
+
+    // An open file inside the live pack stops the folder swap.
+    let home = home_with(&release(OLD_PATCH));
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(live(home.path()).join("meta.json"))
+        .unwrap();
+    let notices = run(home.path(), &server).unwrap().unwrap();
+    drop(lock);
+    assert_eq!(texts(&notices), [KEPT_PACK]);
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+
+    // A file where the app data folder should be cannot hold a pack.
+    let parent = tempfile::tempdir().unwrap();
+    let blocked = parent.path().join("Exile-GPUI");
+    fs::write(&blocked, b"").unwrap();
+    let error = run(&blocked, &server).unwrap_err().to_string();
+    assert!(error.starts_with(LOCAL_ADVICE), "{error}");
 }
 
 #[test]
@@ -428,41 +525,74 @@ enum Dismiss {
     CancelButton,
 }
 
+/// Finds this process's progress window; tests in other worktrees may show one at the same time.
+fn own_progress_window() -> Option<HWND> {
+    let mut after = None;
+    loop {
+        // SAFETY: Lookup by class name reads no caller memory beyond the static strings.
+        let window =
+            unsafe { FindWindowExW(None, after, w!("ExileGpuiStartupProgress"), None) }.ok()?;
+        let mut process = 0;
+        // SAFETY: `process` outlives the call.
+        unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+        if process == std::process::id() {
+            return Some(window);
+        }
+        after = Some(window);
+    }
+}
+
+fn wait_for_progress_window() -> HWND {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        // SAFETY: Visibility can be queried for a window owned by another thread.
+        if let Some(window) =
+            own_progress_window().filter(|&window| unsafe { IsWindowVisible(window).as_bool() })
+        {
+            return window;
+        }
+        assert!(Instant::now() < deadline, "진행 창이 열리지 않았습니다");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn window_title(window: HWND) -> String {
+    let mut title = [0; 64];
+    // SAFETY: The buffer outlives the call and its length bounds the write.
+    let length = unsafe { GetWindowTextW(window, &mut title) };
+    String::from_utf16_lossy(&title[..length as usize])
+}
+
+fn press_cancel(window: HWND) {
+    // SAFETY: The window belongs to another thread of this process; posting is asynchronous.
+    unsafe {
+        let button: HWND = FindWindowExW(Some(window), None, w!("BUTTON"), None).unwrap();
+        let inside = LPARAM((5 << 16) | 5);
+        PostMessageW(Some(button), WM_LBUTTONDOWN, WPARAM(1), inside).unwrap();
+        PostMessageW(Some(button), WM_LBUTTONUP, WPARAM(0), inside).unwrap();
+    }
+}
+
 /// Waits for the progress window, checks it never took the foreground, then dismisses it.
 /// If the dismissal is ignored, the window is closed anyway so the test fails instead of hanging.
 fn dismiss_progress(how: Dismiss, finished: Arc<AtomicBool>) -> JoinHandle<()> {
     thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let window = loop {
-            // SAFETY: Lookup by class name reads no caller memory beyond the static strings.
-            if let Ok(window) = unsafe { FindWindowW(w!("ExileGpuiStartupProgress"), None) } {
-                break window;
-            }
-            assert!(Instant::now() < deadline, "진행 창이 열리지 않았습니다");
-            thread::sleep(Duration::from_millis(20));
-        };
+        let window = wait_for_progress_window();
         // Let the window show and process a few timer ticks before checking focus.
         thread::sleep(Duration::from_millis(300));
+        assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
         // SAFETY: Reading the foreground window has no preconditions.
         assert_ne!(
             unsafe { GetForegroundWindow() },
             window,
             "진행 창이 전경을 가져갔습니다"
         );
-        // SAFETY: The window belongs to another thread of this process; posting is asynchronous.
-        unsafe {
-            match how {
-                Dismiss::CloseButton => {
-                    PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
-                }
-                Dismiss::CancelButton => {
-                    let button: HWND =
-                        FindWindowExW(Some(window), None, w!("BUTTON"), None).unwrap();
-                    let inside = LPARAM((5 << 16) | 5);
-                    PostMessageW(Some(button), WM_LBUTTONDOWN, WPARAM(1), inside).unwrap();
-                    PostMessageW(Some(button), WM_LBUTTONUP, WPARAM(0), inside).unwrap();
-                }
-            }
+        match how {
+            // SAFETY: The window belongs to another thread of this process; posting is asynchronous.
+            Dismiss::CloseButton => unsafe {
+                PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+            },
+            Dismiss::CancelButton => press_cancel(window),
         }
         let deadline = Instant::now() + Duration::from_secs(10);
         while !finished.load(Ordering::Relaxed) {
@@ -514,6 +644,43 @@ fn cancelling_the_download_window_exits_first_install_or_keeps_the_pack() {
         assert_eq!(installed_patch(home.path()), OLD_PATCH);
         assert!(!live(home.path()).with_extension("prev").exists());
     }
+}
+
+#[test]
+fn install_phase_retitles_the_download_window_and_keeps_cancel() {
+    let _serial = serial();
+    let received = AtomicU64::new(0);
+    let downloaded = AtomicBool::new(false);
+    let done = AtomicBool::new(false);
+    let cancel = AtomicBool::new(false);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            // Ends the window even if an assertion below fails.
+            let _done = SignalDone(&done);
+            let window = wait_for_progress_window();
+            assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
+            downloaded.store(true, Ordering::Relaxed);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while window_title(window) != "PoE1 데이터 팩 설치 중" {
+                assert!(
+                    Instant::now() < deadline,
+                    "진행 창 제목이 바뀌지 않았습니다"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(own_progress_window(), Some(window));
+            press_cancel(window);
+            while !cancel.load(Ordering::Relaxed) {
+                assert!(
+                    Instant::now() < deadline,
+                    "설치 단계에서 취소가 반영되지 않았습니다"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        show_progress(Game::Poe1, &received, 100, &downloaded, &done, &cancel);
+    });
+    assert!(cancel.load(Ordering::Relaxed));
 }
 
 fn repair_run(home: &Path, base: &str) -> RepairOutcome {
