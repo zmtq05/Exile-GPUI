@@ -167,6 +167,8 @@ impl Render for DebugPanel {
             step: &step,
             max_step: &max_step,
             page_area: page_area.as_deref(),
+            level: session.active_state().last_level,
+            next_pob_level: session.next_pob_milestone(),
             last_log_line: model.debug.last_log_line,
             records: &model.debug.records,
             clock: DebugClock {

@@ -76,6 +76,8 @@ impl Fixture {
             step: "a1-001",
             max_step: "a1-003",
             page_area: None,
+            level: None,
+            next_pob_level: None,
             last_log_line: None,
             records: &self.records,
             clock: DebugClock {
@@ -268,6 +270,8 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
     fixture.area = Some("1_2_town".into());
     let mut inputs = fixture.inputs();
     inputs.page_area = Some("1_2_4");
+    inputs.level = Some(8);
+    inputs.next_pob_level = Some(12);
     inputs.last_log_line = Some(LogTime {
         year: 2026,
         month: 10,
@@ -282,12 +286,19 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
     assert_eq!(row(progress, "단계").value, "a1-001 / 최대 a1-003");
     assert_eq!(row(progress, "페이지 지역").value, "1_2_4");
     assert_eq!(row(progress, "마지막 로그 줄").value, "21:13:40");
+    assert_eq!(row(progress, "캐릭터 레벨").value, "8 · 다음 PoB Lv 12");
+    inputs.next_pob_level = None;
+    assert_eq!(
+        row(&debug_sections(&inputs)[2].rows, "캐릭터 레벨").value,
+        "8"
+    );
 
     let fixture = Fixture::empty();
     let sections = debug_sections(&fixture.inputs());
     let progress = &sections[2].rows;
     assert_eq!(row(progress, "지역").value, "—");
     assert_eq!(row(progress, "마지막 로그 줄").value, "—");
+    assert_eq!(row(progress, "캐릭터 레벨").value, "—");
 }
 
 #[test]
@@ -614,6 +625,8 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
         step: "a",
         max_step: "a",
         page_area: None,
+        level: None,
+        next_pob_level: None,
         last_log_line: debug.last_log_line,
         records: &debug.records,
         clock: DebugClock {

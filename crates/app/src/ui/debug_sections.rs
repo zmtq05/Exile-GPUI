@@ -55,6 +55,9 @@ pub struct DebugInputs<'a> {
     pub step: &'a str,
     pub max_step: &'a str,
     pub page_area: Option<&'a str>,
+    /// Character level from the log, and the next level a checked PoB title starts at.
+    pub level: Option<u32>,
+    pub next_pob_level: Option<u32>,
     pub last_log_line: Option<LogTime>,
     pub records: &'a InputRecordRing,
     pub clock: DebugClock,
@@ -224,6 +227,14 @@ fn progress_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             format!("{} / 최대 {}", inputs.step, inputs.max_step),
         ),
         plain("페이지 지역", text_or_none(inputs.page_area)),
+        plain(
+            "캐릭터 레벨",
+            match (inputs.level, inputs.next_pob_level) {
+                (None, _) => NONE.to_owned(),
+                (Some(level), None) => level.to_string(),
+                (Some(level), Some(next)) => format!("{level} · 다음 PoB Lv {next}"),
+            },
+        ),
         plain(
             "마지막 로그 줄",
             inputs.last_log_line.map_or(NONE.to_owned(), log_time_label),

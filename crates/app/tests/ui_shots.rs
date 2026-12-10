@@ -337,7 +337,7 @@ fn capture_ui() -> Result<()> {
                     .shot(cx, "calibrate", (640, 360), fixtures::calibrate)
                     .await;
                 gallery
-                    .shot(cx, "debug-panel", (610, 330), |_, cx| {
+                    .shot(cx, "debug-panel", (610, 352), |_, cx| {
                         DebugPanel::new(model.clone(), cx)
                     })
                     .await;
