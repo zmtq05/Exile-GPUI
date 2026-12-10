@@ -313,11 +313,14 @@ impl Session {
                 if runtime.state.character_name.is_empty() {
                     runtime.state.character_name.clone_from(character);
                 } else if runtime.state.character_name != *character {
-                    self.notices.push(UiNotice::new(
-                        "different-character",
-                        "다른 캐릭터가 레벨업했습니다",
-                        NoticeLevel::Info,
-                    ));
+                    // Party members level up too; say so once per character, not every level.
+                    if self.other_characters.insert(character.clone()) {
+                        self.notices.push(UiNotice::new(
+                            "different-character",
+                            "다른 캐릭터가 레벨업했습니다",
+                            NoticeLevel::Info,
+                        ));
+                    }
                     return;
                 }
                 runtime.state.last_level = Some(*level);

@@ -151,6 +151,8 @@ pub struct Session {
     campaign_runs: Vec<CampaignCsv>,
     /// Running totals per act of the fastest finished run, from `campaign-runs.csv`.
     campaign_best: Option<Vec<u64>>,
+    /// Other characters (party members) whose level-up was already noticed this run.
+    other_characters: std::collections::HashSet<String>,
 }
 
 fn import_summary(
@@ -267,6 +269,7 @@ impl Session {
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
             campaign_best: None,
+            other_characters: Default::default(),
         };
         session.refresh_guide_page_warning();
         Ok(session)

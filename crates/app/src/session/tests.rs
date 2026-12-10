@@ -958,3 +958,30 @@ town</Notes></PathOfBuilding>"#;
         Some("쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「한기의\u{a0}방어구」")
     );
 }
+
+#[test]
+fn another_characters_level_ups_are_noticed_once_per_character() {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let level_up = |session: &mut Session, character: &str, level| {
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: character.into(),
+                level,
+            },
+            0,
+        );
+        session
+            .take_notices()
+            .iter()
+            .filter(|notice| notice.key == "different-character")
+            .count()
+    };
+    assert_eq!(level_up(&mut session, "FixtureSelf", 2), 0);
+    assert_eq!(level_up(&mut session, "FixtureParty", 2), 1);
+    assert_eq!(level_up(&mut session, "FixtureParty", 3), 0);
+    assert_eq!(level_up(&mut session, "FixtureOther", 5), 1);
+    assert_eq!(session.active_state().last_level, Some(2));
+}
