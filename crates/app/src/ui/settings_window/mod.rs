@@ -22,6 +22,7 @@ use super::{
 
 #[path = "../settings_edit/mod.rs"]
 mod editing;
+mod feature_sections;
 mod frame;
 mod persistence;
 mod qol;

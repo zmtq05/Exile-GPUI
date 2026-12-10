@@ -1,0 +1,279 @@
+use exile_core::{cheatsheets::SheetTab, settings::SettingKey};
+use exile_platform::instance::{open_folder, reveal_file_or_folder};
+use gpui::{ClickEvent, Context, Div, div, prelude::*};
+
+use super::SettingsWindow;
+use crate::ui::{
+    map_info::is_left_click,
+    theme::{self, ButtonKind, Theme},
+};
+
+impl SettingsWindow {
+    pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(
+                SettingKey::MapTrackerEnabled,
+                settings.map_tracker.enabled,
+                scale,
+                cx,
+            ))
+            .child(
+                theme::settings_group(
+                    "표시와 추적",
+                    theme::settings_card_rows(
+                        [
+                            (
+                                SettingKey::MapTrackerHideWhenPaused,
+                                settings.map_tracker.hide_when_paused,
+                            ),
+                            (
+                                SettingKey::MapTrackerTrackSideAreas,
+                                settings.map_tracker.track_side_areas,
+                            ),
+                            (SettingKey::MapTrackerTrackLeagueMechanics, settings.map_tracker.track_league_mechanics),
+                            (SettingKey::MapTrackerPortalReminder, settings.map_tracker.portal_reminder),
+                        ]
+                        .map(|(key, checked)| {
+                            self.toggle_row_enabled(
+                                key,
+                                key.label(),
+                                checked,
+                                settings.map_tracker.enabled,
+                                scale,
+                                cx,
+                            )
+                        }).into_iter().chain([
+                            theme::settings_card_row(theme, scale)
+                                .text_size(theme.px(12., scale))
+                                .text_color(theme::DIM_TEXT)
+                                .child("콘텐츠 감지에는 production_Config.ini의 output_all_dialogue_to_chat=true 설정이 필요합니다."),
+                        ]),
+                        theme,
+                        scale,
+                    ),
+                    theme,
+                    scale,
+                )
+                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+            )
+            .child(
+                theme::settings_group(
+                    "단축키와 기록",
+                    theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            SettingKey::ToggleMapTracker,
+                            settings.hotkeys.toggle_map_tracker,
+                            scale,
+                            cx,
+                        ),
+                        theme::settings_card_row(theme, scale).child(self.shortcut(
+                            "맵 기록 폴더 열기",
+                            "settings-open-map-runs",
+                            |this, cx| {
+                                let home = this.game_home(cx)?;
+                                reveal_file_or_folder(&home.join("map-runs.csv"), &home)
+                            },
+                            scale,
+                            cx,
+                        )),
+                    ],
+                    theme,
+                    scale,
+                    ),
+                    theme,
+                    scale,
+                )
+                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+            )
+    }
+
+    pub(super) fn refresh_user_sheets(&mut self, cx: &Context<Self>) {
+        self.user_sheets = self.game_home(cx).map_or_else(
+            |_| Vec::new(),
+            |home| crate::ui::cheatsheets::scan_user_sheets(&home.join("cheatsheets")),
+        );
+    }
+
+    pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let enabled = settings.anoints.enabled;
+        let status = self.session.read(cx).session.anoints.1.label();
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(SettingKey::AnointsEnabled, enabled, scale, cx))
+            .child(theme::settings_group(
+                "단축키와 자료",
+                theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            SettingKey::ToggleAnoints,
+                            settings.hotkeys.toggle_anoints,
+                            scale,
+                            cx,
+                        )
+                        .when(!enabled, |row| row.opacity(0.55)),
+                        theme::settings_card_row(theme, scale).child(
+                            theme::settings_secondary(theme, scale)
+                                .debug_selector({
+                                    let status = status.clone();
+                                    move || format!("settings-anoints-data:{status}")
+                                })
+                                .child(status),
+                        ),
+                    ],
+                    theme,
+                    scale,
+                ),
+                theme,
+                scale,
+            ))
+    }
+
+    pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let enabled = settings.cheatsheets.enabled;
+        let sheets = SheetTab::for_game(self.session.read(cx).session.game())
+            .iter()
+            .map(|sheet| sheet.label())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let kind = if enabled {
+            ButtonKind::Normal
+        } else {
+            ButtonKind::Disabled
+        };
+        let user_sheet_button =
+            |label: &'static str, id: &'static str, run: fn(&mut Self, &Context<Self>)| {
+                theme::settings_control(label, kind, theme, scale)
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .when(enabled, |button| {
+                        button
+                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                            .on_click(cx.listener(move |this, click, _, cx| {
+                                if this.edits.pending.pending().cheatsheets.enabled
+                                    && (is_left_click(click)
+                                        || matches!(click, ClickEvent::Keyboard(_)))
+                                    && !this.any_composing(cx)
+                                {
+                                    run(this, cx);
+                                    cx.notify();
+                                }
+                            }))
+                    })
+            };
+        let open = user_sheet_button(
+            "이미지 폴더 열기",
+            "settings-open-user-sheets",
+            |this, cx| {
+                let result = this.game_home(cx).and_then(|home| {
+                    let dir = home.join("cheatsheets");
+                    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                    open_folder(&dir)
+                });
+                this.shortcut_error = result
+                    .err()
+                    .map(|error| format!("이미지 폴더 열기 실패 · {error}"));
+            },
+        );
+        let refresh = user_sheet_button(
+            "다시 읽기",
+            "settings-refresh-user-sheets",
+            Self::refresh_user_sheets,
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(
+                SettingKey::CheatSheetsEnabled,
+                enabled,
+                scale,
+                cx,
+            ))
+            .child(
+                theme::settings_group(
+                    "단축키와 표",
+                    theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            SettingKey::ToggleCheatSheet,
+                            settings.hotkeys.toggle_cheatsheet,
+                            scale,
+                            cx,
+                        ),
+                        theme::settings_card_row(theme, scale)
+                            .child(theme::settings_secondary(theme, scale).child(sheets)),
+                        self.toggle_row_enabled(
+                            SettingKey::CheatSheetsEssenceTooltip,
+                            SettingKey::CheatSheetsEssenceTooltip.label(),
+                            settings.cheatsheets.essence_tooltip,
+                            enabled,
+                            scale,
+                            cx,
+                        ),
+                    ],
+                    theme,
+                    scale,
+                    ),
+                    theme,
+                    scale,
+                )
+                .when(!enabled, |group| group.opacity(0.55)),
+            )
+            .child(
+                theme::settings_group(
+                    "사용자 이미지 시트",
+                    theme::settings_card_rows(
+                        [
+                            theme::settings_card_row(theme, scale)
+                                .flex_row()
+                                .justify_start()
+                                .items_center()
+                                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                                .child(open.self_start())
+                                .child(refresh),
+                            theme::settings_card_row(theme, scale).child(
+                                theme::settings_secondary(theme, scale)
+                                    .flex()
+                                    .flex_col()
+                                    .when(self.user_sheets.is_empty(), |list| {
+                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣으면 치트시트 탭에 표시됩니다")
+                                    })
+                                    .children(self.user_sheets.iter().map(|sheet| {
+                                        let name = sheet
+                                            .path
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into_owned();
+                                        let selector = format!("settings-user-sheet-{name}");
+                                        div()
+                                            .truncate()
+                                            .debug_selector(move || selector)
+                                            .child(name)
+                                    })),
+                            ),
+                        ],
+                        theme,
+                        scale,
+                    ),
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "settings-user-sheets".into())
+                .when(!settings.cheatsheets.enabled, |group| group.opacity(0.55)),
+            )
+    }
+}
