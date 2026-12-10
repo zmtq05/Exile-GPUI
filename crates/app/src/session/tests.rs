@@ -9,6 +9,18 @@ use exile_core::{
 
 use super::{guide::VendorBadge, *};
 
+fn fixtures() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures")
+}
+
+fn mini_pack() -> DataPack {
+    DataPack::load(&fixtures().join("datapack-mini"), Game::Poe1).unwrap()
+}
+
+fn valid_guide() -> Guide {
+    read_guide_files(&guide_files_in(&fixtures().join("guide/valid"))).unwrap()
+}
+
 #[test]
 fn import_summary_reports_availability_or_just_success_without_a_build() {
     let counts = AvailabilityCounts {
@@ -64,9 +76,8 @@ fn import_summary_marks_unsupported_trees_as_errors_and_legacy_trees_as_info() {
 fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
     use exile_core::timer::TimerStatus;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
     let gem = GemId::from("Metadata/Items/Gems/SkillGemFireball");
     let slots = (1..=2)
         .map(|number| {
@@ -146,9 +157,8 @@ fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
 
 #[test]
 fn act_splits_report_the_running_total_against_the_best_run() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
     let observe = |session: &mut Session, area: &str| {
         session.apply_log(
             &LogEvent::AreaGenerated {
@@ -202,8 +212,7 @@ fn act_splits_report_the_running_total_against_the_best_run() {
 fn a_finished_campaign_becomes_the_best_run_to_beat() {
     use exile_core::datapack::AreaEntry;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let mut pack = mini_pack();
     for act in 2..=11 {
         pack.names.areas.insert(
             AreaId::from(format!("synthetic_act_{act}").as_str()),
@@ -217,7 +226,7 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
         );
     }
     let pack = Arc::new(pack);
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let guide = valid_guide();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
@@ -273,8 +282,7 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
 fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     use exile_core::{datapack::AreaEntry, timer::TimerStatus};
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let mut pack = mini_pack();
     pack.names.areas.insert(
         AreaId::from("1_3_town"),
         AreaEntry {
@@ -286,7 +294,7 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
         },
     );
     let pack = Arc::new(pack);
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let guide = valid_guide();
     let slots = BTreeMap::from([(
         1,
         Loaded {
@@ -344,9 +352,8 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
 
 #[test]
 fn set_tree_stage_saves_and_rejects_read_only() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
     let make_session = |writable| {
         let slots = BTreeMap::from([(
             1,
@@ -384,9 +391,8 @@ fn set_tree_stage_saves_and_rejects_read_only() {
 fn disabled_guide_preserves_omni_area_and_ignores_progress_and_timer() {
     use exile_core::input::{Action, ActionKey, ActionPhase};
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut settings = Settings::default();
     settings.guide.enabled = false;
@@ -423,10 +429,9 @@ fn disabled_guide_preserves_omni_area_and_ignores_progress_and_timer() {
 
 #[test]
 fn xp_tracks_active_character_without_invalidating_the_guide_page() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let guide = valid_guide();
     for game in [Game::Poe1, Game::Poe2] {
-        let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+        let mut pack = mini_pack();
         pack.meta.game = game;
         let slots = (1..=2)
             .map(|slot| {
@@ -504,14 +509,13 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
         xp::XpStatus,
     };
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let mut pack = mini_pack();
     pack.names
         .areas
         .get_mut(&AreaId::from("1_1_town"))
         .unwrap()
         .level = Some(13);
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let guide = valid_guide();
     let slots = BTreeMap::from([(
         1,
         Loaded {
@@ -572,9 +576,8 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
 
 #[test]
 fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.apply_log(
@@ -882,9 +885,8 @@ fn act_four_tattoo_alternatives_and_manual_shark_fin_can_be_checked() {
 
 #[test]
 fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let guide = valid_guide();
+    let pack = mini_pack();
     let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills>
 <SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet>
 </Skills><Tree><Spec title="Lvl 1-11" classId="2" ascendClassId="0"/><Spec title="12-30" classId="2" ascendClassId="0"/></Tree>
