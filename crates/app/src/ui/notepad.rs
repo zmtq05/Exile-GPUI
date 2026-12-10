@@ -120,6 +120,8 @@ impl Render for PinnedNotepadView {
     }
 }
 
+pub(crate) struct AlarmClose;
+
 pub struct AlarmView {
     model: Entity<QolModel>,
 }
@@ -130,6 +132,8 @@ impl AlarmView {
         Self { model }
     }
 }
+
+impl EventEmitter<AlarmClose> for AlarmView {}
 
 impl Render for AlarmView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -185,19 +189,27 @@ impl Render for AlarmView {
                         })),
                 )
         });
-        div()
-            .size_full()
+        let header = theme::overlay_header("알람", None, theme, scale)
+            .child(div().flex_1())
+            .child(
+                theme::header_close(theme, scale)
+                    .id("alarm-close")
+                    .debug_selector(|| "alarm-close".into())
+                    .on_click(cx.listener(|_, click, _, cx| {
+                        if super::map_info::is_left_click(click) {
+                            cx.emit(AlarmClose);
+                        }
+                    })),
+            );
+        let body = div()
+            .flex_1()
+            .min_h_0()
             .id("alarm-body")
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(theme.px(8., scale))
             .p(theme.px(12., scale))
-            .bg(theme.background())
-            .font_family(theme.font_family.clone())
-            .text_size(theme.px(14., scale))
-            .text_color(theme::TEXT)
-            .child(div().text_color(theme::ACCENT_TEXT).child("알람"))
             .child(
                 div()
                     .flex()
@@ -209,12 +221,19 @@ impl Render for AlarmView {
                 body.child("편의 도구에서 알람 프리셋을 추가할 수 있습니다.")
             })
             .when(full, |body| body.child("진행 중인 알람은 최대 4개입니다."))
-            .children(running)
+            .children(running);
+        theme::panel_frame(theme, scale)
+            .size_full()
+            .gap_0()
+            .overflow_hidden()
+            .child(header)
+            .child(body)
     }
 }
 
 pub(crate) struct AlarmWindow {
     window: OverlayWindow<AlarmView>,
+    _close_subscription: Subscription,
     placed: Option<PhysicalRect>,
 }
 
@@ -238,10 +257,18 @@ impl AlarmWindow {
         model: Entity<QolModel>,
         client: PhysicalRect,
         scale: f32,
+        mut on_close: impl FnMut(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
+        let mut subscription = None;
         let window = cx.update(|cx| {
             let rect = alarm_rect(client, cx.global::<Theme>().font_size);
-            open_hidden_overlay(cx, rect, scale, |_, cx| AlarmView::new(model, cx))
+            open_hidden_overlay(cx, rect, scale, |window, cx| {
+                let id = window.window_handle().window_id();
+                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, _: &AlarmClose, _| {
+                    on_close(id);
+                }));
+                AlarmView::new(model, cx)
+            })
         })?;
         if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
             window.close(cx);
@@ -249,8 +276,13 @@ impl AlarmWindow {
         }
         Ok(Self {
             window,
+            _close_subscription: subscription.expect("alarm close subscription"),
             placed: None,
         })
+    }
+
+    pub(crate) fn id(&self) -> WindowId {
+        self.window.handle().window_id()
     }
 
     pub(crate) fn refresh(&self, cx: &mut AsyncApp) {

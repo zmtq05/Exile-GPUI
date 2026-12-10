@@ -270,7 +270,7 @@ fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
                     .pt(theme.px(3., scale))
                     .text_size(theme.px(10., scale))
                     .line_height(theme.px(10., scale))
-                    .text_color(theme::ACCENT)
+                    .text_color(theme::BONE)
                     .child("◆"),
             )
         })
@@ -282,19 +282,25 @@ fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
         )
 }
 
-fn sheet_row(row: &SheetRow, matrix: bool, theme: &Theme, scale: f32) -> Div {
+fn sheet_row(
+    row: &SheetRow,
+    matrix: bool,
+    name_width: gpui::Pixels,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let name = row.name;
     div()
         .flex()
         .items_start()
         .gap(theme.px(10., scale))
         .min_h(theme.px(34., scale))
-        .py(theme.px(6., scale))
+        .py(theme.px(8., scale))
         .border_b(theme::px(theme::BORDER_WIDTH, scale))
         .border_color(theme::LINE)
         .child(
             div()
-                .w(theme.px(136., scale))
+                .w(name_width)
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
@@ -328,7 +334,7 @@ fn sheet_row(row: &SheetRow, matrix: bool, theme: &Theme, scale: f32) -> Div {
                     .children(row.cells.iter().map(|cell| {
                         div()
                             .flex()
-                            .items_baseline()
+                            .items_start()
                             .gap(theme.px(10., scale))
                             .child(
                                 div()
@@ -423,6 +429,14 @@ impl Render for CheatSheetView {
         let sheet = sheet(tab);
         let matrix_headers = sheet.matrix_headers();
         let matrix = matrix_headers.is_some();
+        let name_width = theme.px(
+            if tab == SheetTab::Betrayal {
+                106.
+            } else {
+                124.
+            },
+            scale,
+        );
         let filters = std::iter::once((None, "전체", "cheatsheet-filter-all".to_owned())).chain(
             quick_filters(tab)
                 .iter()
@@ -492,7 +506,7 @@ impl Render for CheatSheetView {
                             .debug_selector(|| "cheatsheet-matrix-header".into())
                             .flex()
                             .flex_shrink_0()
-                            .items_center()
+                            .items_start()
                             .gap(theme.px(10., scale))
                             .pr(theme::px(4., scale))
                             .pb(theme.px(5., scale))
@@ -501,7 +515,7 @@ impl Render for CheatSheetView {
                             .text_size(theme.px(10.5, scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::DIM_TEXT)
-                            .child(div().w(theme.px(136., scale)).flex_shrink_0().child(
+                            .child(div().w(name_width).flex_shrink_0().child(
                                 if tab == SheetTab::Betrayal {
                                     "구성원"
                                 } else {
@@ -540,8 +554,9 @@ impl Render for CheatSheetView {
                                     ))
                                 })
                                 .children(
-                                    rows.into_iter()
-                                        .map(|row| sheet_row(row, matrix, theme, scale)),
+                                    rows.into_iter().map(|row| {
+                                        sheet_row(row, matrix, name_width, theme, scale)
+                                    }),
                                 )
                                 .child(div().h(theme.px(10., scale))),
                         )
@@ -571,7 +586,7 @@ impl Render for CheatSheetView {
                                 .child(
                                     div()
                                         .text_size(theme.px(10., scale))
-                                        .text_color(theme::ACCENT)
+                                        .text_color(theme::BONE)
                                         .child("◆"),
                                 )
                                 .child("우선 배치"),

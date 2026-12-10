@@ -90,6 +90,13 @@ impl<W> OverlaySlot<W> {
         None
     }
 
+    pub(super) fn take_open_if(&mut self, matches: impl FnOnce(&W) -> bool) -> Option<W> {
+        if self.as_ref().is_some_and(matches) {
+            return self.take_open();
+        }
+        None
+    }
+
     pub(super) fn cancel_queued(&mut self) {
         if self.is_queued() {
             *self = Self::Closed;
@@ -565,6 +572,24 @@ mod tests {
         let mut slot = OverlaySlot::<()>::Queued;
         assert_eq!(slot.take_open(), None);
         assert!(slot.is_queued());
+    }
+
+    #[test]
+    fn closing_from_the_window_ignores_stale_ids_and_lets_one_toggle_reopen() {
+        let mut slot = OverlaySlot::Closed;
+        slot.set_open(7);
+        assert_eq!(slot.take_open_if(|&id| id == 3), None);
+        assert_eq!(
+            slot.request_tray_toggle(|| Some(true)),
+            OverlayToggle::Close
+        );
+
+        assert_eq!(slot.take_open_if(|&id| id == 7), Some(7));
+        assert_eq!(slot.menu_state(true), OverlayMenuState::Idle);
+        assert_eq!(
+            slot.request_tray_toggle(|| Some(true)),
+            OverlayToggle::OpenNow
+        );
     }
 
     #[test]

@@ -395,7 +395,8 @@ fn run_row(
         .flex()
         .items_center()
         .gap(theme.px(8., scale))
-        .h(theme.px(34., scale))
+        .min_h(theme.px(34., scale))
+        .py(theme.px(5., scale))
         .flex_shrink_0()
         .when(!last, |row| {
             row.border_b(theme::px(theme::BORDER_WIDTH, scale))

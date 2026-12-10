@@ -533,6 +533,7 @@ pub struct NoticeView {
     id: NoticeId,
     text: SharedString,
     detail: Option<String>,
+    pob_level: bool,
     life: NoticeLife,
     level: NoticeLevel,
     actions: Vec<NoticeAction>,
@@ -559,6 +560,7 @@ impl NoticeView {
             id,
             text: text.into(),
             detail: notice.detail.clone(),
+            pob_level: notice.key == "pob-level",
             life: Rc::default(),
             level: notice.level,
             actions: notice.actions.clone(),
@@ -574,24 +576,75 @@ impl NoticeView {
     }
 }
 
+fn pob_detail_line(
+    detail: &str,
+    available: gpui::Pixels,
+    theme: &Theme,
+    scale: f32,
+    window: &Window,
+) -> SharedString {
+    let detail = detail.replace(['\r', '\n'], " ");
+    let detail = detail.trim_end_matches([' ', '·']);
+    let mut run = gpui::TextRun {
+        len: 0,
+        font: gpui::font(theme.font_family.clone()),
+        color: theme::DIM_TEXT.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let font_size = theme.px(11.5, scale);
+    let mut end = detail.len();
+    loop {
+        let prefix = &detail[..end];
+        let candidate: SharedString = if end == detail.len() {
+            prefix.into()
+        } else {
+            format!("{prefix}…").into()
+        };
+        run.len = candidate.len();
+        if window
+            .text_system()
+            .shape_line(
+                candidate.clone(),
+                font_size,
+                std::slice::from_ref(&run),
+                None,
+            )
+            .width()
+            <= available
+        {
+            return candidate;
+        }
+        let Some((cut, _)) = prefix.rsplit_once(" · ") else {
+            return candidate;
+        };
+        end = cut.len();
+    }
+}
+
 impl Render for NoticeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let width = theme::px(self.viewport.0 as f32, scale);
+        let left = theme::px(theme::TOAST_BAR_W, scale) + theme.px(12., scale);
+        let right = theme.px(14., scale);
+        let icon_width = theme::px(theme::TOAST_ICON, scale);
+        let icon_gap = theme.px(10., scale);
         let is_error = self.level == NoticeLevel::Error;
         let rail_color = theme::LINE_STRONG;
         let glyph_color = if is_error {
             theme::DANGER_TEXT
         } else {
-            theme::ACCENT
+            theme::BONE
         };
         let mut panel = theme::panel_frame(theme, scale)
             .rounded(theme.px(theme::RADIUS, scale))
             .overflow_hidden()
             .max_w(width)
-            .pl(theme::px(theme::TOAST_BAR_W, scale) + theme.px(12., scale))
-            .pr(theme.px(14., scale))
+            .pl(left)
+            .pr(right)
             .py(theme.px(10., scale))
             .flex_shrink_0()
             .border_color(theme::LINE);
@@ -675,15 +728,16 @@ impl Render for NoticeView {
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap(theme.px(10., scale))
+                        .items_start()
+                        .gap(icon_gap)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .size(theme::px(theme::TOAST_ICON, scale))
+                                .w(icon_width)
+                                .h(theme.px(19., scale))
                                 .text_size(theme.px(15., scale))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(glyph_color)
@@ -709,7 +763,20 @@ impl Render for NoticeView {
                                             .debug_selector(|| format!("notice-detail:{detail}"))
                                             .text_size(theme.px(11.5, scale))
                                             .text_color(theme::DIM_TEXT)
-                                            .child(keep_all(&detail)),
+                                            .when(self.pob_level, |line| line.truncate())
+                                            .child(if self.pob_level {
+                                                let available = width
+                                                    - left
+                                                    - right
+                                                    - icon_width
+                                                    - icon_gap
+                                                    - theme::px(2. * theme::BORDER_WIDTH, scale);
+                                                pob_detail_line(
+                                                    &detail, available, theme, scale, window,
+                                                )
+                                            } else {
+                                                keep_all(&detail)
+                                            }),
                                     )
                                 }),
                         ),

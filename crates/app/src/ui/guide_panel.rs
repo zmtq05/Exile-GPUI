@@ -190,14 +190,14 @@ impl Render for GuidePanel {
                     small(if behind {
                         theme::WARNING_TEXT
                     } else {
-                        theme::DIM_TEXT
+                        theme::MUTED_TEXT
                     })
                     .debug_selector(move || format!("guide-campaign-target:{target}:{behind}"))
                     .child(format!("최고 {}", format_time(target))),
                 );
             }
         } else {
-            footer = footer.child(small(theme::DIM_TEXT).child(format!("{}막", step.act)));
+            footer = footer.child(small(theme::MUTED_TEXT).child(format!("{}막", step.act)));
         }
         if let Some(status) = xp {
             use exile_core::xp::XpStatus;
@@ -222,7 +222,7 @@ impl Render for GuidePanel {
         }
         if let Some(level) = next_pob {
             footer = footer.child(
-                small(theme::DIM_TEXT)
+                small(theme::BODY_TEXT)
                     .debug_selector(|| "guide-next-pob".into())
                     .child(format!("PoB Lv {level}")),
             );

@@ -74,7 +74,7 @@ impl GemLabel {
                     .whitespace_nowrap()
                     .truncate()
                     .text_color(self.color)
-                    .when(locked, |name| name.opacity(0.5))
+                    .when(locked, |name| name.text_color(theme::BODY_TEXT))
                     .child(self.name.clone()),
             )
             .when(locked, |line| {
@@ -84,7 +84,7 @@ impl GemLabel {
                         .flex_shrink_0()
                         .debug_selector(move || format!("gem-links-required-{required}"))
                         .text_size(theme.px(11., scale))
-                        .text_color(theme::DIM_TEXT)
+                        .text_color(theme::MUTED_TEXT)
                         .child(format!("Lv {required}")),
                 )
             });
@@ -377,7 +377,8 @@ impl Render for GemLinksView {
                             div()
                                 .debug_selector(move || format!("gem-links-group-{selector}"))
                                 .text_size(theme.px(11., scale))
-                                .text_color(theme::MUTED_TEXT)
+                                .text_color(theme::BODY_TEXT)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .whitespace_nowrap()
                                 .truncate()
                                 .child(heading),

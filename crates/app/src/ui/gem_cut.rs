@@ -76,6 +76,21 @@ struct GemRow {
     cuttable: bool,
 }
 
+impl GemRow {
+    fn label(&self, can_toggle: bool) -> SharedString {
+        if can_toggle {
+            let checkbox = if self.acquired { "☑" } else { "☐" };
+            format!("{checkbox} {}", self.name).into()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+fn first_batch_label(batch_count: usize) -> Option<String> {
+    (batch_count > 1).then(|| format!("첫 묶음 검색 · 1/{batch_count}"))
+}
+
 struct Group {
     label: SharedString,
     patterns: Vec<String>,
@@ -267,7 +282,19 @@ impl GemCutView {
             .flex_shrink_0()
             .px(theme.px(5., scale))
             .py(theme.px(2., scale))
-            .child(div().font_weight(FontWeight::BOLD).child(label.clone()));
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .gap_x(theme.px(6., scale))
+            .child(div().font_weight(FontWeight::BOLD).child(label.clone()))
+            .when_some(first_batch_label(batch_count), |heading, suffix| {
+                heading.child(
+                    div()
+                        .text_size(theme.px(11., scale))
+                        .text_color(theme::MUTED_TEXT)
+                        .child(suffix),
+                )
+            });
         let preview = if batch_count == 0 {
             preview.text_color(theme::MUTED_TEXT)
         } else {
@@ -298,26 +325,23 @@ impl GemCutView {
                         .flex_wrap()
                         .gap_x(theme.px(8., scale))
                         .children(gems.iter().enumerate().map(|(index, gem)| {
-                            let checked = if gem.acquired { "☑ " } else { "☐ " };
+                            let toggle_id = gem.id.as_ref().filter(|_| self.model.is_some());
                             div()
                                 .id(("gem-acquired", index))
                                 .debug_selector(|| format!("gem-cut-gem-{}", gem.name))
                                 .max_w_full()
                                 .text_color(gem.color)
                                 .when(!gem.cuttable, |item| item.opacity(0.6))
-                                .child(format!("{checked}{}", gem.name))
-                                .when_some(
-                                    gem.id.clone().filter(|_| self.model.is_some()),
-                                    |item, id| {
-                                        item.cursor_pointer().on_click(cx.listener(
-                                            move |view, event, _, cx| {
-                                                if is_left_click(event) {
-                                                    view.update_gems(Some(&id), cx);
-                                                }
-                                            },
-                                        ))
-                                    },
-                                )
+                                .child(gem.label(toggle_id.is_some()))
+                                .when_some(toggle_id.cloned(), |item, id| {
+                                    item.cursor_pointer().on_click(cx.listener(
+                                        move |view, event, _, cx| {
+                                            if is_left_click(event) {
+                                                view.update_gems(Some(&id), cx);
+                                            }
+                                        },
+                                    ))
+                                })
                         })),
                 )
             })
@@ -893,6 +917,29 @@ mod tests {
             assert_eq!(session.view_generation(), generation);
             assert_eq!(session.active_state().acquired.len(), 2);
         });
+    }
+
+    #[test]
+    fn heading_labels_only_multiple_batches() {
+        assert_eq!(first_batch_label(0), None);
+        assert_eq!(first_batch_label(1), None);
+        assert_eq!(first_batch_label(3).as_deref(), Some("첫 묶음 검색 · 1/3"));
+    }
+
+    #[test]
+    fn read_only_gem_name_has_no_checkbox() {
+        let mut gem = GemRow {
+            id: Some("gem-id".into()),
+            name: "화염구".into(),
+            color: theme::BODY_TEXT,
+            acquired: false,
+            cuttable: false,
+        };
+        assert_eq!(gem.label(false).as_ref(), "화염구");
+        assert_eq!(gem.label(true).as_ref(), "☐ 화염구");
+        gem.acquired = true;
+        assert_eq!(gem.label(false).as_ref(), "화염구");
+        assert_eq!(gem.label(true).as_ref(), "☑ 화염구");
     }
 
     #[test]

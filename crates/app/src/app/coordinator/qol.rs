@@ -1,10 +1,11 @@
 use std::time::Instant;
 
 use exile_core::notepad::ExpiredAlarm;
-use gpui::AsyncApp;
+use gpui::{AsyncApp, WindowId};
 
 use super::Coordinator;
 use crate::{
+    app::MenuInput,
     session::{NoticeLevel, UiNotice},
     ui::notepad::AlarmWindow,
 };
@@ -75,6 +76,16 @@ impl Coordinator {
         }
     }
 
+    pub(super) fn close_alarm(&mut self, cx: &mut AsyncApp, window_id: WindowId) {
+        if let Some(alarm) = self
+            .overlays
+            .alarm
+            .take_open_if(|alarm| alarm.id() == window_id)
+        {
+            alarm.close(cx);
+        }
+    }
+
     pub(super) fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
         let foreground = self.alarm_foreground(cx);
         for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, Vec::new(), foreground)
@@ -91,11 +102,15 @@ impl Coordinator {
             && self.settings.qol.alarm_enabled
             && let Some(current) = &self.attached
         {
+            let tx = self.menu_tx.clone();
             match AlarmWindow::open(
                 cx,
                 self.settings_wiring.qol.clone(),
                 current.rect,
                 current.scale,
+                move |window_id| {
+                    let _ = tx.try_send(MenuInput::CloseAlarm(window_id));
+                },
             ) {
                 Ok(popup) => self.overlays.alarm.set_open(popup),
                 Err(error) => self.windows.notices.push(UiNotice::new(

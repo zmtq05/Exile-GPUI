@@ -191,7 +191,19 @@ fn stat_cell(
                 .border_color(theme::LINE)
         })
         .child(
-            theme::stat_value(number, unit, tone, theme, scale).when_some(state, |stat, state| {
+            theme::stat_value(
+                number,
+                unit,
+                if matches!(tone, StatTone::Met) {
+                    StatTone::Highlight
+                } else {
+                    tone
+                },
+                theme,
+                scale,
+            )
+            .items_baseline()
+            .when_some(state, |stat, state| {
                 stat.debug_selector(move || format!("map-info-threshold-{label}-{state}"))
             }),
         )
@@ -275,7 +287,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                 .flex_shrink_0()
                 .pt(theme.px(1., scale))
                 .text_size(theme.px(11., scale))
-                .text_color(theme::DIM_TEXT)
+                .text_color(theme::MUTED_TEXT)
                 .child(cat_label),
         )
 }
@@ -314,6 +326,7 @@ impl Render for MapInfoView {
         let has_danger = critical > 0 || warn > 0;
         let can_filter_mods = has_danger && critical + warn < report.mods.len();
         let compact = can_filter_mods && !self.show_all_mods;
+        let (listed_mods, hidden_mods) = listed_mods(&report.mods, compact);
         let uncertain = report.is_uncertain();
         let risk = div()
             .debug_selector(|| "map-info-risk".into())
@@ -516,39 +529,37 @@ impl Render for MapInfoView {
                                                 .py(theme.px(3., scale))
                                                 .text_size(theme.px(12., scale))
                                                 .text_color(theme::MUTED_TEXT)
-                                                .truncate()
                                                 .child(raw_line.replace(['\r', '\n'], " "))
                                         },
                                     ))
-                                    .children(
-                                        report
-                                            .mods
-                                            .iter()
-                                            .filter(|modifier| {
-                                                !compact
-                                                    || matches!(
-                                                        modifier.danger,
-                                                        ModDanger::Critical | ModDanger::Warn
-                                                    )
-                                            })
-                                            .enumerate()
-                                            .map(|(index, modifier)| {
-                                                let id = modifier.id;
-                                                mod_row(modifier, theme, scale)
-                                                    .id(("map-info-mod", index))
-                                                    .on_hover(cx.listener(
-                                                        move |view, hovered: &bool, _, cx| {
-                                                            view.hover(id, *hovered, cx);
-                                                        },
-                                                    ))
-                                                    .on_mouse_down(
-                                                        MouseButton::Right,
-                                                        cx.listener(move |_, _, _, cx| {
-                                                            cx.emit(MapInfoEvent::Rank(id, None));
-                                                        }),
-                                                    )
-                                            }),
-                                    ),
+                                    .children(listed_mods.into_iter().enumerate().map(
+                                        |(index, modifier)| {
+                                            let id = modifier.id;
+                                            mod_row(modifier, theme, scale)
+                                                .id(("map-info-mod", index))
+                                                .on_hover(cx.listener(
+                                                    move |view, hovered: &bool, _, cx| {
+                                                        view.hover(id, *hovered, cx);
+                                                    },
+                                                ))
+                                                .on_mouse_down(
+                                                    MouseButton::Right,
+                                                    cx.listener(move |_, _, _, cx| {
+                                                        cx.emit(MapInfoEvent::Rank(id, None));
+                                                    }),
+                                                )
+                                        },
+                                    ))
+                                    .when(hidden_mods > 0, |list| {
+                                        list.child(
+                                            div()
+                                                .px(theme.px(6., scale))
+                                                .py(theme.px(3., scale))
+                                                .text_size(theme.px(12., scale))
+                                                .text_color(theme::MUTED_TEXT)
+                                                .child(format!("모드 {hidden_mods}개 숨김")),
+                                        )
+                                    }),
                             )
                             .child(vertical_scrollbar_in_gutter(
                                 &self.scroll,
@@ -591,7 +602,7 @@ impl Render for MapInfoView {
                             .flex_1()
                             .debug_selector(|| "map-info-rank-hint".into())
                             .text_size(theme.px(11., scale))
-                            .text_color(theme::DIM_TEXT)
+                            .text_color(theme::MUTED_TEXT)
                             .child("모드 위 1 무해 · 2 참고 · 3 주의 · 4 치명 · 우클릭 기본값"),
                     )
                     .child(
@@ -632,6 +643,18 @@ impl Render for MapInfoView {
             })
             .child(panel)
     }
+}
+
+/// 목록에 그릴 모드와 숨긴 모드 수. 간략 보기에서는 치명·주의 모드만 그린다.
+fn listed_mods(mods: &[MatchedMod], compact: bool) -> (Vec<&MatchedMod>, usize) {
+    let listed: Vec<_> = mods
+        .iter()
+        .filter(|modifier| {
+            !compact || matches!(modifier.danger, ModDanger::Critical | ModDanger::Warn)
+        })
+        .collect();
+    let hidden = mods.len() - listed.len();
+    (listed, hidden)
 }
 
 pub(super) fn is_left_click(event: &ClickEvent) -> bool {
@@ -848,5 +871,43 @@ impl MapInfoWindow {
             hook.clear_item_menu();
         }
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use exile_core::map_info::{MatchedMod, ModCategory, ModDanger};
+
+    use super::listed_mods;
+
+    fn modifier(id: &'static str, danger: ModDanger) -> MatchedMod {
+        MatchedMod {
+            id,
+            label: id,
+            category: ModCategory::Monsters,
+            danger,
+            raw_line: String::new(),
+        }
+    }
+
+    #[test]
+    fn compact_list_counts_every_hidden_mod_including_info() {
+        let mods = [
+            modifier("critical", ModDanger::Critical),
+            modifier("info", ModDanger::Info),
+        ];
+        let (listed, hidden) = listed_mods(&mods, true);
+        assert_eq!(
+            listed
+                .iter()
+                .map(|modifier| modifier.id)
+                .collect::<Vec<_>>(),
+            ["critical"]
+        );
+        assert_eq!(hidden, 1);
+
+        let (listed, hidden) = listed_mods(&mods, false);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(hidden, 0);
     }
 }

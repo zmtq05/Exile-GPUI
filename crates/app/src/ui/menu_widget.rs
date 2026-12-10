@@ -36,6 +36,12 @@ enum Submenu {
     Timer,
 }
 
+#[derive(Clone, Copy)]
+enum SubmenuState {
+    Held(Submenu),
+    Pinned(Submenu),
+}
+
 pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
 
 #[derive(Default)]
@@ -53,7 +59,7 @@ pub(crate) struct WidgetModules {
 #[derive(Default)]
 pub(crate) struct MenuWidget {
     hold: Option<Task<()>>,
-    submenu: Option<Submenu>,
+    submenu: Option<SubmenuState>,
     finished: bool,
     modules: WidgetModules,
 }
@@ -75,21 +81,33 @@ impl MenuWidget {
     }
 
     pub(crate) fn selecting_submenu(&self) -> bool {
-        self.submenu.is_some()
+        matches!(self.submenu, Some(SubmenuState::Held(_)))
     }
 
     fn begin_hold(&mut self, submenu: Submenu, cx: &mut Context<Self>) {
-        if self.finished || self.hold.is_some() {
+        if self.finished || self.submenu.is_some() || self.hold.is_some() {
             return;
         }
         let timer = cx.background_executor().timer(HOLD_TIME);
         self.hold = Some(cx.spawn(async move |this, cx| {
             timer.await;
             let _ = this.update(cx, |view, cx| {
-                view.submenu = Some(submenu);
+                view.submenu = Some(SubmenuState::Held(submenu));
                 cx.notify();
             });
         }));
+    }
+
+    fn toggle_pinned(&mut self, submenu: Submenu, cx: &mut Context<Self>) {
+        if !self.finished && !self.selecting_submenu() {
+            self.hold = None;
+            self.submenu = if self.submenu.is_some() {
+                None
+            } else {
+                Some(SubmenuState::Pinned(submenu))
+            };
+            cx.notify();
+        }
     }
 
     fn finish(&mut self, command: Option<WidgetCommand>, cx: &mut Context<Self>) {
@@ -116,7 +134,10 @@ impl Render for MenuWidget {
         let theme = cx.global::<Theme>();
         let scale = window.scale_factor();
         let gap = theme.px(theme::GAP, scale);
-        let cells: [Option<(&str, Option<Command>)>; 9] = match self.submenu {
+        let submenu = self.submenu.map(|state| match state {
+            SubmenuState::Held(submenu) | SubmenuState::Pinned(submenu) => submenu,
+        });
+        let cells: [Option<(&str, Option<Command>)>; 9] = match submenu {
             None => [
                 None,
                 (self.modules.guide && self.modules.campaign_timer)
@@ -201,28 +222,52 @@ impl Render for MenuWidget {
                             }),
                         ),
                         Some(command) => {
-                            let submenu = match command {
+                            let parent_submenu = match command {
                                 Command::Settings => Some(Submenu::Settings),
                                 Command::Guide => Some(Submenu::Guide),
                                 Command::ToggleTimer => Some(Submenu::Timer),
                                 _ => None,
                             };
                             button
-                                .when_some(submenu, |button, submenu| {
-                                    button.on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.begin_hold(submenu, cx);
-                                        }),
-                                    )
+                                .when_some(parent_submenu, |button, submenu| {
+                                    button
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.toggle_pinned(submenu, cx);
+                                            }),
+                                        )
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.begin_hold(submenu, cx);
+                                            }),
+                                        )
                                 })
                                 .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
-                                    if is_left_click(click) && !this.selecting_submenu() {
+                                    if is_left_click(click)
+                                        && !this.selecting_submenu()
+                                        && (parent_submenu.is_none() || this.submenu.is_none())
+                                    {
                                         this.finish(Some(command), cx);
                                     }
                                 }))
                         }
-                        None => button,
+                        None => match self.submenu {
+                            Some(SubmenuState::Pinned(submenu)) => button
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_pinned(submenu, cx);
+                                    }),
+                                )
+                                .on_click(cx.listener(move |this, click, _, cx| {
+                                    if is_left_click(click) {
+                                        this.toggle_pinned(submenu, cx);
+                                    }
+                                })),
+                            _ => button,
+                        },
                     })
                 }))
         });
@@ -248,13 +293,12 @@ impl Render for MenuWidget {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
 
-    #[test]
-    fn settings_button_requires_a_left_button_press_and_release() {
-        let mut app = TestAppContext::single();
+    fn test_app() -> TestAppContext {
+        let app = TestAppContext::single();
         app.update(|cx| {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
@@ -262,30 +306,105 @@ mod tests {
                 overlay_opacity: 100,
             })
         });
+        app
+    }
+
+    type Commands = Rc<RefCell<Vec<Option<WidgetCommand>>>>;
+
+    fn track_commands(
+        view: &gpui::Entity<MenuWidget>,
+        cx: &mut VisualTestContext,
+    ) -> (Commands, gpui::Subscription) {
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&commands);
+        let subscription = cx.update(|_, app| {
+            app.subscribe(view, move |_, &WidgetEvent(command), _| {
+                received.borrow_mut().push(command)
+            })
+        });
+        (commands, subscription)
+    }
+
+    fn click(cx: &mut VisualTestContext, label: &'static str, button: MouseButton) {
+        let center = cx.debug_bounds(label).unwrap().center();
+        cx.simulate_mouse_down(center, button, Modifiers::default());
+        cx.simulate_mouse_up(center, button, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn left_click_runs_primary_immediately() {
+        let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
         for label in ["가이드", "타이머", "상점 검색", "치트시트", "맵 기록"] {
             assert!(cx.debug_bounds(label).is_none(), "{label}");
         }
         assert!(cx.debug_bounds("화면 보정").is_some());
-        let commands = Rc::new(RefCell::new(Vec::new()));
-        let received = Rc::clone(&commands);
-        let _subscription = cx.update(|_, app| {
-            app.subscribe(&view, move |_, &WidgetEvent(command), _| {
-                received.borrow_mut().push(command)
-            })
-        });
-        let center = cx.debug_bounds("설정").unwrap().center();
-        let modifiers = Modifiers::default();
-        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
-        cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
-        cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
-        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
-        assert!(commands.borrow().is_empty());
-
-        cx.simulate_click(center, modifiers);
+        let (commands, _subscription) = track_commands(&view, cx);
+        click(cx, "설정", MouseButton::Left);
         assert!(matches!(
             commands.borrow().as_slice(),
             [Some(WidgetCommand::Settings)]
         ));
+    }
+
+    #[test]
+    fn right_click_pins_submenu_and_left_click_runs_its_command() {
+        let mut app = test_app();
+        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+        let (commands, _subscription) = track_commands(&view, cx);
+        click(cx, "설정", MouseButton::Right);
+        assert!(commands.borrow().is_empty());
+        cx.read(|cx| assert!(!view.read(cx).selecting_submenu()));
+        click(cx, "종료", MouseButton::Left);
+        assert!(matches!(
+            commands.borrow().as_slice(),
+            [Some(WidgetCommand::Quit)]
+        ));
+    }
+
+    #[test]
+    fn either_button_on_pinned_parent_returns_to_main_grid() {
+        let mut app = test_app();
+        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+        let (commands, _subscription) = track_commands(&view, cx);
+        for button in [MouseButton::Right, MouseButton::Left] {
+            click(cx, "설정", MouseButton::Right);
+            assert!(cx.debug_bounds("종료").is_some());
+            click(cx, "설정", button);
+            assert!(cx.debug_bounds("화면 보정").is_some());
+            assert!(cx.debug_bounds("종료").is_none());
+        }
+        assert!(commands.borrow().is_empty());
+    }
+
+    #[test]
+    fn left_hold_release_picks_a_submenu_command_or_dismisses() {
+        for pick in [true, false] {
+            let mut app = test_app();
+            let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+            let (commands, _subscription) = track_commands(&view, cx);
+            let center = cx.debug_bounds("설정").unwrap().center();
+            let mods = Modifiers::default();
+            cx.simulate_mouse_down(center, MouseButton::Left, mods);
+            cx.executor().advance_clock(HOLD_TIME);
+            cx.run_until_parked();
+            cx.read(|cx| assert!(view.read(cx).selecting_submenu()));
+            let release = if pick {
+                cx.debug_bounds("종료").unwrap().center()
+            } else {
+                center
+            };
+            cx.simulate_mouse_move(release, Some(MouseButton::Left), mods);
+            cx.simulate_mouse_up(release, MouseButton::Left, mods);
+            if pick {
+                assert!(matches!(
+                    commands.borrow().as_slice(),
+                    [Some(WidgetCommand::Quit)]
+                ));
+            } else {
+                assert!(matches!(commands.borrow().as_slice(), [None]));
+            }
+        }
     }
 }

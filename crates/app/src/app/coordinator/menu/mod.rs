@@ -476,6 +476,10 @@ impl Coordinator {
                     self.toggle_alarm(cx);
                     continue;
                 }
+                MenuInput::CloseAlarm(window_id) => {
+                    self.close_alarm(cx, window_id);
+                    continue;
+                }
                 MenuInput::ToggleAnoints => {
                     self.toggle_anoints(cx);
                     continue;

@@ -494,6 +494,7 @@ enum MenuInput {
     ToggleAnoints,
     ToggleNotepad,
     ToggleAlarm,
+    CloseAlarm(WindowId),
     CloseAnoints {
         window_id: gpui::WindowId,
         generation: u64,

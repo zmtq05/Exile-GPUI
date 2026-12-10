@@ -251,7 +251,7 @@ impl Render for SearchMenu {
                             .flex_shrink_0()
                             .truncate()
                             .text_size(theme.px(10.5, scale))
-                            .text_color(theme::DIM_TEXT)
+                            .text_color(theme::MUTED_TEXT)
                             .debug_selector(move || format!("search-row-category-{index}"))
                             .child(SharedString::from(category.replace(['\r', '\n'], " "))),
                     )
@@ -404,21 +404,24 @@ impl Render for SearchMenu {
             .rows
             .iter()
             .any(|row| matches!(row, MenuRow::Item { .. }));
-        let hint = |text: &'static str| div().min_w_0().truncate().child(text);
+        let hint = match (has_items, self.context.wheel_hint) {
+            (true, true) => Some("클릭 붙여넣기 · 휠 다음 문자열"),
+            (true, false) => Some("클릭 붙여넣기"),
+            (false, true) => Some("휠 다음 문자열"),
+            (false, false) => None,
+        };
         let hints = div()
             .flex()
             .flex_shrink_0()
             .items_center()
             .h(theme.px(HINTS_HEIGHT, scale))
             .px(theme.px(if narrow { 6. } else { 14. }, scale))
-            .gap(theme.px(if narrow { 5. } else { 14. }, scale))
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::LINE)
             .text_size(theme.px(11., scale))
             .text_color(theme::DIM_TEXT)
-            .when(has_items, |bar| bar.child(hint("클릭 붙여넣기")))
-            .when(self.context.wheel_hint, |bar| {
-                bar.child(hint("휠 다음 문자열"))
+            .when_some(hint, |bar, text| {
+                bar.child(div().min_w_0().truncate().child(text))
             });
         theme::panel_frame(theme, scale)
             .size_full()

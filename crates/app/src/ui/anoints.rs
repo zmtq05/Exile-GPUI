@@ -214,7 +214,9 @@ impl Render for AnointsView {
         let inventory =
             wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
                 let step = |label, add| {
-                    theme::button(label, ButtonKind::Quiet, theme, scale)
+                    theme::button(label, ButtonKind::Normal, theme, scale)
+                        .w(theme.px(21., scale))
+                        .px_0()
                         .id((label, index))
                         .debug_selector(move || format!("anoints-{index}-{label}"))
                         .on_click(cx.listener(move |view, click, _, cx| {
@@ -235,15 +237,19 @@ impl Render for AnointsView {
                 div()
                     .flex()
                     .items_center()
+                    .w(theme.px(166., scale))
+                    .flex_shrink_0()
                     .gap(theme.px(3., scale))
+                    .py(theme.px(3., scale))
                     .rounded(theme.px(4., scale))
                     .bg(theme::FILL)
                     .px(theme.px(5., scale))
-                    .child(name.clone())
+                    .child(div().flex_1().min_w_0().child(name.clone()))
                     .child(step("-", false))
                     .child(
                         div()
-                            .min_w(theme.px(15., scale))
+                            .w(theme.px(33., scale))
+                            .flex_shrink_0()
                             .text_center()
                             .child(self.stock[index].to_string())
                             .debug_selector(move || format!("anoints-stock-{index}")),
@@ -310,7 +316,13 @@ impl Render for AnointsView {
                 } else {
                     "off"
                 };
-                theme::ledger_tab(KEYWORDS[index].label, included, theme, scale)
+                let label = KEYWORDS[index].label;
+                let label = if excluded {
+                    format!("− {label}")
+                } else {
+                    label.to_owned()
+                };
+                theme::ledger_tab(label, included, theme, scale)
                     .id(("anoints-keyword", index))
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .when(excluded, |chip| {
@@ -331,12 +343,18 @@ impl Render for AnointsView {
                     )
             }))
             .when(!self.keywords[usize::from(self.rings)].is_empty(), |bar| {
-                bar.child(control(
-                    "anoints-reset",
-                    "초기화",
-                    false,
-                    Self::reset_keywords,
-                ))
+                bar.child(
+                    theme::button("초기화", ButtonKind::Normal, theme, scale)
+                        .id("anoints-reset")
+                        .debug_selector(|| "anoints-reset".into())
+                        .on_click(cx.listener(|view, click, _, cx| {
+                            if is_left_click(click) {
+                                view.reset_keywords();
+                                view.reset_scroll();
+                                cx.notify();
+                            }
+                        })),
+                )
             });
         let rows = self.results();
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
@@ -376,8 +394,8 @@ impl Render for AnointsView {
                     .child(div().font_weight(FontWeight::BOLD).child(title))
                     .child(wrap(theme, scale).children(oils.into_iter().map(|oil| {
                         div()
-                            .bg(theme::ACCENT_BG)
-                            .text_color(theme::ACCENT_TEXT)
+                            .bg(theme::FILL_STRONG)
+                            .text_color(theme::BODY_TEXT)
                             .px(theme.px(5., scale))
                             .rounded(theme.px(3., scale))
                             .child(oil)
