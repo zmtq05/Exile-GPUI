@@ -308,6 +308,7 @@ fn capture_ui() -> Result<()> {
                             GemLinksView::new(&pack, &target, sets)
                                 .with_width(400)
                                 .with_selected(selected)
+                                .with_level(Some(16))
                         })
                         .await;
                 }

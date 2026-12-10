@@ -196,7 +196,9 @@ impl Coordinator {
                             seen.get(slot, fingerprint),
                         )
                     });
-                    let view = GemLinksView::new(pack, &target, sets).with_selected(selected);
+                    let view = GemLinksView::new(pack, &target, sets)
+                        .with_selected(selected)
+                        .with_level(session.active_state().last_level);
                     Ok::<_, UiNotice>((slot, fingerprint, view))
                 });
                 match view {

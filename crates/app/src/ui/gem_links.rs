@@ -30,6 +30,7 @@ struct GemLabel {
     color: Rgba,
     target: bool,
     indented: bool,
+    required_level: u32,
 }
 
 impl GemLabel {
@@ -44,12 +45,14 @@ impl GemLabel {
             }),
             target,
             indented: entry.is_some_and(|gem| gem.support),
+            required_level: entry.map_or(0, |gem| gem.required_level),
         }
     }
 
     /// 보조 젬은 한 단 들여 세로선을 긋고, 조회 대상은 굵게·옅은 바탕·왼쪽 막대로 표시한다.
-    fn row(&self, theme: &Theme, scale: f32) -> Div {
+    fn row(&self, level: Option<u32>, theme: &Theme, scale: f32) -> Div {
         let name = self.name.clone();
+        let locked = level.is_some_and(|level| self.required_level > level);
         let line = div()
             .flex()
             .min_w_0()
@@ -71,8 +74,20 @@ impl GemLabel {
                     .whitespace_nowrap()
                     .truncate()
                     .text_color(self.color)
+                    .when(locked, |name| name.opacity(0.5))
                     .child(self.name.clone()),
-            );
+            )
+            .when(locked, |line| {
+                let required = self.required_level;
+                line.gap(theme.px(6., scale)).child(
+                    div()
+                        .flex_shrink_0()
+                        .debug_selector(move || format!("gem-links-required-{required}"))
+                        .text_size(theme.px(11., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .child(format!("Lv {required}")),
+                )
+            });
         if self.indented {
             div()
                 .ml(theme.px(10., scale))
@@ -153,6 +168,8 @@ pub struct GemLinksView {
     seen: Rc<Cell<usize>>,
     wheel: f32,
     width: u32,
+    /// 캐릭터 레벨. 있으면 요구 레벨이 더 높은 젬을 흐리게 한다.
+    level: Option<u32>,
     /// 물리 픽셀 높이 상한. 있으면 본문을 스크롤한다.
     max_height: Option<u32>,
     scroll: ScrollHandle,
@@ -210,10 +227,16 @@ impl GemLinksView {
             seen,
             wheel: 0.,
             width: 0,
+            level: None,
             max_height: None,
             scroll: ScrollHandle::new(),
             measured: Rc::default(),
         }
+    }
+
+    pub fn with_level(mut self, level: Option<u32>) -> Self {
+        self.level = level;
+        self
     }
 
     pub fn with_width(mut self, width: u32) -> Self {
@@ -360,7 +383,12 @@ impl Render for GemLinksView {
                                 .child(heading),
                         )
                     })
-                    .children(group.gems.iter().map(|gem| gem.row(theme, scale)))
+                    .children(
+                        group
+                            .gems
+                            .iter()
+                            .map(|gem| gem.row(self.level, theme, scale)),
+                    )
             }));
         let scrollable = self.max_height.is_some();
         let body = div()

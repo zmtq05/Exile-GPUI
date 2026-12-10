@@ -488,3 +488,39 @@ fn max_height_shrinks_and_grows_at_a_fixed_width_and_keeps_the_last_row_reachabl
     let regrown = fit(cx, 600.);
     assert_eq!(regrown.size.height, tall.size.height);
 }
+
+#[test]
+fn gems_above_the_character_level_show_their_required_level() {
+    let pack = pack();
+    let target = LinkTarget::Cut(ARCANE_SURGE.into());
+    let sets = || {
+        vec![set(
+            0,
+            "세트",
+            vec![group(
+                None,
+                "",
+                &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE],
+            )],
+        )]
+    };
+
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, sets())
+            .with_width(400)
+            .with_level(Some(10)),
+        600.,
+    );
+    assert!(cx.debug_bounds("gem-links-required-18").is_some());
+    assert!(cx.debug_bounds("gem-links-required-5").is_none());
+
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, sets()).with_width(400),
+        600.,
+    );
+    assert!(cx.debug_bounds("gem-links-required-18").is_none());
+}
