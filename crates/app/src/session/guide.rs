@@ -98,6 +98,10 @@ fn pob_level_up(runtime: &mut RuntimeSlot, level: u32) -> Option<UiNotice> {
     let parts: Vec<String> = [
         ("트리", titles(milestones.trees)),
         ("스킬 세트", titles(milestones.skill_sets)),
+        (
+            "묶음",
+            milestones.groups.into_iter().map(str::to_owned).collect(),
+        ),
         ("노트", note.into_iter().collect()),
     ]
     .into_iter()

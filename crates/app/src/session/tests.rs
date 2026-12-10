@@ -759,7 +759,7 @@ fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
     let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills>
-<SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"/>
+<SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet>
 </Skills><Tree><Spec title="Lvl 1-11" classId="2" ascendClassId="0"/><Spec title="12-30" classId="2" ascendClassId="0"/></Tree>
 <Notes>Lvl 1
 start
@@ -798,7 +798,7 @@ town</Notes></PathOfBuilding>"#;
     assert_eq!(notices[0].key, "pob-level");
     assert_eq!(
         notices[0].text,
-        "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」 · 노트 「Level 12」"
+        "레벨 12 · PoB 트리 「12-30」 · 스킬 세트 「Level 12」 · 묶음 「Lvl 12 Arc」 · 노트 「Level 12」"
     );
     assert_eq!(session.active_state().tree_stage, 1);
     session.set_tree_stage(0).unwrap();

@@ -1255,7 +1255,7 @@ fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     let pack = pack();
     let pob = pob::parse(
         r#"<PathOfBuilding><Build className="Ranger"/><Skills>
-<SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"/><SkillSet id="3" title="12 backup"/>
+<SkillSet id="1" title="Lvl 1-11"><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet><SkillSet id="2" title="Level 12"><Skill label="lvl 12 Arc" enabled="false"/><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet><SkillSet id="3" title="12 backup"><Skill label="12-20 Aura" enabled="true"/></SkillSet>
 </Skills><Tree>
 <Spec title="12-30" classId="2" ascendClassId="0"/><Spec title="Level 12 alt" classId="2" ascendClassId="0"/><Spec title="Endgame" classId="2" ascendClassId="0"/>
 </Tree></PathOfBuilding>"#,
@@ -1263,14 +1263,16 @@ fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     )
     .unwrap();
     assert_eq!(
-        pob.level_milestones(12, &[true, false, true], &[true, true, true]),
+        pob.level_milestones(12, &[true, false, true], &[true, true, false]),
         LevelMilestones {
             trees: vec![(0, "12-30")],
             skill_sets: vec![(1, "Level 12")],
+            groups: vec!["Lvl 12 Arc"],
         }
     );
     let stale = pob.level_milestones(12, &[], &[true]);
     assert_eq!(stale.trees, [(0, "12-30"), (1, "Level 12 alt")]);
     assert_eq!(stale.skill_sets, [(1, "Level 12")]);
+    assert_eq!(stale.groups, ["Lvl 12 Arc", "12-20 Aura"]);
     assert!(pob.level_milestones(13, &[], &[]).is_empty());
 }

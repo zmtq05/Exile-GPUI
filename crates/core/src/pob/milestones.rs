@@ -51,16 +51,18 @@ pub struct LevelMilestones<'a> {
     /// Document index and title of each tree spec.
     pub trees: Vec<(usize, &'a str)>,
     pub skill_sets: Vec<(usize, &'a str)>,
+    /// Enabled socket-group labels in checked skill sets.
+    pub groups: Vec<&'a str>,
 }
 
 impl LevelMilestones<'_> {
     pub fn is_empty(&self) -> bool {
-        self.trees.is_empty() && self.skill_sets.is_empty()
+        self.trees.is_empty() && self.skill_sets.is_empty() && self.groups.is_empty()
     }
 }
 
 impl Pob {
-    /// Checked trees and skill sets whose titles start at `level`. A selection that does not match
+    /// Checked trees, skill sets and socket groups whose titles start at `level`. A selection that does not match
     /// the PoB (an older save) counts every entry as checked.
     pub fn level_milestones(
         &self,
@@ -85,9 +87,25 @@ impl Pob {
                 .map(|(index, (item, _))| (index, title(item).trim()))
                 .collect()
         }
+        let all_sets = skill_selection.len() != self.skill_sets.len();
+        let groups = self
+            .skill_sets
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| all_sets || skill_selection[index])
+            .flat_map(|(_, set)| &set.groups)
+            .filter(|group| group.enabled && title_level(&group.label) == Some(level))
+            .map(|group| group.label.trim())
+            .fold(Vec::new(), |mut labels, label| {
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+                labels
+            });
         LevelMilestones {
             trees: pick(&self.specs, tree_selection, |spec| &spec.title, level),
             skill_sets: pick(&self.skill_sets, skill_selection, |set| &set.title, level),
+            groups,
         }
     }
 }
