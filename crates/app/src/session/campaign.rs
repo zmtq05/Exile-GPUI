@@ -59,6 +59,18 @@ impl Session {
         })
     }
 
+    /// The best run's running total at the end of the act in progress, to race against.
+    pub(crate) fn campaign_target(&self) -> Option<u64> {
+        let timer = &self.active_state().campaign_timer;
+        if !self.campaign_timer_enabled || !timer.has_started() {
+            return None;
+        }
+        self.campaign_best
+            .as_ref()?
+            .get(timer.cumulative_splits().len())
+            .copied()
+    }
+
     pub(crate) fn toggle_campaign_timer(
         &mut self,
         stamp: impl FnOnce() -> String,

@@ -184,6 +184,18 @@ impl Render for GuidePanel {
                 format_time(timer.current),
                 format_time(timer.total),
             )));
+            if let Some(target) = model.session.campaign_target() {
+                let behind = timer.total > target;
+                footer = footer.child(
+                    small(if behind {
+                        theme::WARNING_TEXT
+                    } else {
+                        theme::DIM_TEXT
+                    })
+                    .debug_selector(move || format!("guide-campaign-target:{target}:{behind}"))
+                    .child(format!("최고 {}", format_time(target))),
+                );
+            }
         } else {
             footer = footer.child(small(theme::DIM_TEXT).child(format!("{}막", step.act)));
         }

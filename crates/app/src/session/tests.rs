@@ -270,8 +270,14 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
             .iter()
             .any(|n| n.text == "10막 완료 · 2:10 · 새 최고 기록")
     );
+    assert_eq!(
+        session.campaign_target(),
+        None,
+        "a finished run has no act to race"
+    );
     assert!(session.reset_campaign_timer().unwrap());
     let notices = first_split(&mut session, 100);
+    assert_eq!(session.campaign_target(), Some(130));
     assert_eq!(
         notices[0].detail.as_deref(),
         Some("최고 기록 대비 −0:30 · 최고 2:10")
