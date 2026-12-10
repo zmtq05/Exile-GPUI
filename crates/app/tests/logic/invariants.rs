@@ -347,6 +347,7 @@ fn overlay_window_kinds_and_win32_style_invariants() {
         }
         if rel.starts_with("crates/app/src/ui/")
             && rel != "crates/app/src/ui/theme.rs"
+            && !rel.starts_with("crates/app/src/ui/theme/")
             && !rel.starts_with("crates/app/src/ui/settings_window/")
         {
             assert!(
