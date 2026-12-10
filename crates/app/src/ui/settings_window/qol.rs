@@ -344,7 +344,7 @@ impl SettingsWindow {
                     ))
                     .child(self.qol_button(
                         "qol-reset-presets",
-                        "기본값 복원",
+                        "기본값으로 복원",
                         alarm,
                         scale,
                         cx,
