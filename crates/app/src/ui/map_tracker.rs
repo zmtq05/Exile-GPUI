@@ -174,9 +174,13 @@ impl MapTrackerView {
                                         row.child(label(format!("· 사망 {}", current.deaths)))
                                     })
                                     .children(best.map(|best| {
+                                        let behind = current.elapsed_secs > best;
                                         label(format!("· 최고 {}", clock_time(best)))
+                                            .when(behind, |best| {
+                                                best.text_color(theme::WARNING_TEXT)
+                                            })
                                             .debug_selector(move || {
-                                                format!("map-tracker-current-best:{best}")
+                                                format!("map-tracker-current-best:{best}:{behind}")
                                             })
                                     })),
                             ),

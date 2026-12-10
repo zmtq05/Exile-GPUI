@@ -149,7 +149,27 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
             ..Default::default()
         },
     );
-    assert!(cx.debug_bounds("map-tracker-current-best:45").is_some());
+    assert!(
+        cx.debug_bounds("map-tracker-current-best:45:false")
+            .is_some()
+    );
+
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            current: Some(ActiveMapSnapshot {
+                elapsed_secs: 61,
+                ..current.clone()
+            }),
+            recent_runs: vec![completed_run()],
+            ..Default::default()
+        },
+    );
+    assert!(
+        cx.debug_bounds("map-tracker-current-best:60:true")
+            .is_some()
+    );
 
     let mut app = TestAppContext::single();
     let (_, cx) = open(
@@ -163,7 +183,10 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
             ..Default::default()
         },
     );
-    assert!(cx.debug_bounds("map-tracker-current-best:60").is_none());
+    assert!(
+        cx.debug_bounds("map-tracker-current-best:60:false")
+            .is_none()
+    );
 }
 
 #[test]
