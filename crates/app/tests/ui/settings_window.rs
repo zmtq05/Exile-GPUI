@@ -2189,7 +2189,7 @@ fn map_mod_chips_cycle_and_save_overrides() {
     const REFLECT: &str = "map-mod-chip-reflect_phys";
     const REFLECT_CRITICAL: &str = "map-mod-chip-reflect_phys-badge:치명";
     const REFLECT_WARN: &str = "map-mod-chip-reflect_phys-badge:주의";
-    const REFLECT_IGNORED: &str = "map-mod-chip-reflect_phys-badge:무시";
+    const REFLECT_IGNORED: &str = "map-mod-chip-reflect_phys-badge:무해";
     let source = "# 설정 보존\n[map_info]\ncritical = [\n  'crit', # 기존 규칙\n] # 치명\nwarn = [] # 주의\nignored = [] # 무시\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::MapInfo);
     assert!(opened.shows(REFLECT_CRITICAL));
@@ -2208,7 +2208,7 @@ fn map_mod_chips_cycle_and_save_overrides() {
     for badge in [
         "map-mod-chip-poison_bleed-badge:치명",
         "map-mod-chip-poison_bleed-badge:주의",
-        "map-mod-chip-poison_bleed-badge:무시",
+        "map-mod-chip-poison_bleed-badge:무해",
         "map-mod-chip-poison_bleed-badge:참고",
     ] {
         opened.click("map-mod-chip-poison_bleed");
@@ -2498,7 +2498,7 @@ fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
     let overridden_badges = [
         "map-mod-chip-less_leech_cap-badge:치명",
         "map-mod-chip-reflect_ele-badge:주의",
-        "map-mod-chip-reflect_phys-badge:무시",
+        "map-mod-chip-reflect_phys-badge:무해",
     ];
     assert!(opened.shows("settings-map_info-override-count"));
     assert!(opened.shows(MAP_MOD_COUNT_3));

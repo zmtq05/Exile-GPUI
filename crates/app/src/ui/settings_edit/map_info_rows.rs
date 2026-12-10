@@ -122,7 +122,7 @@ impl SettingsWindow {
                     .child(
                         theme::settings_secondary(theme, scale)
                             .mt(theme.px(5., scale))
-                            .child("모드를 클릭해 치명·주의·무시로 바꿀 수 있습니다"),
+                            .child("모드를 클릭해 치명·주의·무해로 바꿀 수 있습니다"),
                     );
 
                 let query = self.map_mod_query.as_str();
@@ -154,7 +154,7 @@ impl SettingsWindow {
                         ModDanger::Critical => ("치명", theme::SETTINGS_CRITICAL),
                         ModDanger::Warn => ("주의", theme::SETTINGS_CAUTION),
                         ModDanger::Info => ("참고", theme::SETTINGS_INFO),
-                        ModDanger::Safe => ("무시", theme::SETTINGS_SAFE),
+                        ModDanger::Safe => ("무해", theme::SETTINGS_SAFE),
                     };
                     div()
                         .relative()
