@@ -1,0 +1,139 @@
+[meta]
+format_version = 3
+act = 6
+datapack_min = "1.0.0.1"
+
+[[section]]
+id = "a6"
+
+  [[section.page]]
+  area = "G6_town" # 남은 모든 것 / All That Remains
+
+    [[section.page.step]]
+    id = "a6.G6_town.beast"
+    text = "{@quest}망각의 끝자락 · 두건 쓴 자와 대화"
+
+    [[section.page.step]]
+    id = "a6.G6_town.expanse"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_1" }
+
+  [[section.page]]
+  area = "G6_1" # 타락한 광야 / Corrupted Expanse
+
+    [[section.page.step]]
+    id = "a6.G6_1.asala"
+    text = "두건 쓴 자와 대화 · {@area_move}➞ {area}"
+    refs = { area = "area:G6_2" }
+
+  [[section.page]]
+  area = "G6_2" # 아살라의 꿈 / Asala's Dream
+
+    [[section.page.step]]
+    id = "a6.G6_2.rescue"
+    text = "{@quest}세케마 구하기 · {@kill}신성의 세케마 아살라"
+
+    [[section.page.step]]
+    id = "a6.G6_2.cocoon"
+    text = "고치를 열고 {@quest}아살라와 대화"
+
+    [[section.page.step]]
+    id = "a6.G6_2.expanse"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_1" }
+
+  [[section.page]]
+  area = "G6_1" # 타락한 광야 / Corrupted Expanse
+
+    [[section.page.step]]
+    id = "a6.G6_1.doryani"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_3" }
+
+  [[section.page]]
+  area = "G6_3" # 도리아니의 꿈 / Doryani's Dream
+
+    [[section.page.step]]
+    id = "a6.G6_3.rescue"
+    text = "{@quest}마석학자 구하기 · {@kill}비범한 자 도리아니"
+
+    [[section.page.step]]
+    id = "a6.G6_3.cocoon"
+    text = "고치를 열고 {@quest}도리아니와 대화"
+
+    [[section.page.step]]
+    id = "a6.G6_3.expanse"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_1" }
+
+  [[section.page]]
+  area = "G6_1" # 타락한 광야 / Corrupted Expanse
+
+    [[section.page.step]]
+    id = "a6.G6_1.tavakai"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_4" }
+
+  [[section.page]]
+  area = "G6_4" # 타바카이의 꿈 / Tavakai's Dream
+
+    [[section.page.step]]
+    id = "a6.G6_4.rescue"
+    text = "{@quest}부족장 구하기 · {@kill}나쿠라마코이 타바카이"
+
+    [[section.page.step]]
+    id = "a6.G6_4.cocoon"
+    text = "고치를 열고 {@quest}타바카이와 대화"
+
+    [[section.page.step]]
+    id = "a6.G6_4.expanse"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_1" }
+
+  [[section.page]]
+  area = "G6_1" # 타락한 광야 / Corrupted Expanse
+
+    [[section.page.step]]
+    id = "a6.G6_1.oriana"
+    text = "세 사람을 모두 구한 뒤 {@quest}두건 쓴 자와 대화"
+    refs = { area = "area:G6_5" }
+    sub = ["{@area_move}➞ {area}"]
+
+  [[section.page]]
+  area = "G6_5" # 오리아나의 꿈 / Oriana's Dream
+
+    [[section.page.step]]
+    id = "a6.G6_5.oriana"
+    text = "{@quest}오리아나와 대화 · {@kill}분열된 자 오리아나"
+
+    [[section.page.step]]
+    id = "a6.G6_5.domain"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_6_1" }
+
+  [[section.page]]
+  area = "G6_6_1" # 짐승의 영역 / Domain of the Beast
+
+    [[section.page.step]]
+    id = "a6.G6_6_1.nexus"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G6_6_2" }
+
+  [[section.page]]
+  area = "G6_6_2" # 악몽의 연결부 / Nexus of Nightmare
+
+    [[section.page.step]]
+    id = "a6.G6_6_2.beast"
+    text = "{@kill}짐승 · 두건 쓴 자를 지켜본 뒤 {@quest}도리아니와 대화"
+
+    [[section.page.step]]
+    id = "a6.G6_6_2.endgame"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G_Endgame_Town" }
+
+  [[section.page]]
+  area = "G_Endgame_Town" # 지구라트 피난처 / The Ziggurat Refuge
+
+    [[section.page.step]]
+    id = "a6.G_Endgame_Town.doryani"
+    text = "{@quest}도리아니와 대화 · 망각의 끝자락 완료"

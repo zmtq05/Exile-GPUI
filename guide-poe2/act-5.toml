@@ -1,0 +1,311 @@
+[meta]
+format_version = 3
+act = 5
+datapack_min = "1.0.0.1"
+
+[[section]]
+id = "a5"
+
+  [[section.page]]
+  area = "G5_1" # 오리아스 항구 / Oriath Harbour
+
+    [[section.page.step]]
+    id = "a5.G5_1.siege"
+    text = "{@quest}오리아스 공성전 · 두건 쓴 자와 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_1.cedrus"
+    text = "도시 성벽으로 가서 세드루스를 풀어 주고 {@quest}대화"
+
+    [[section.page.step]]
+    id = "a5.G5_1.odig"
+    text = "{@kill}경계 담당관 오디그"
+
+    [[section.page.step]]
+    id = "a5.G5_1.refuge"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_town" }
+
+  [[section.page]]
+  area = "G5_town" # 은신처 / The Hideaway
+
+    [[section.page.step]]
+    id = "a5.G5_town.intro"
+    text = "세드루스를 따라가 {@quest}세드루스와 두건 쓴 자와 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_town.waterwheel"
+    when = { optionals = true }
+    text = "{@quest}물자 복구 · 우물에 대해 엘위니언과 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_town.slums"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_2" }
+
+  [[section.page]]
+  area = "G5_2" # 테오폴리스의 빈민가 / Slums of Theopolis
+
+    [[section.page.step]]
+    id = "a5.G5_2.cistern"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_3_1" }
+
+  [[section.page]]
+  area = "G5_3_1" # 수로 / The Cisterns
+
+    [[section.page.step]]
+    id = "a5.G5_3_1.waterwheel"
+    when = { optionals = true }
+    text = "{@quest}물자 복구 · 물레방아의 바퀴벌레 둥지 파괴"
+    refs = { town = "area:G5_town", area = "area:G5_3_1" }
+    sub = ["{@waypoint}거점 활성화 · {town}의 엘위니언에게 {@quest_item:수수께끼의 시약} 받기", "{@waypoint}{area}로 돌아오기"]
+
+    [[section.page.step]]
+    id = "a5.G5_3_1.rat-king"
+    text = "{@kill}역병동물 군주"
+
+    [[section.page.step]]
+    id = "a5.G5_3_1.plaza"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_5" }
+
+  [[section.page]]
+  area = "G5_5" # 후원자들의 대광장 / Plaza of Patrons
+
+    [[section.page.step]]
+    id = "a5.G5_5.veronica"
+    when = { optionals = true }
+    text = "세드루스를 소환해 {@quest}친애하는 베로니카 시작"
+    refs = { area = "area:G5_6" }
+    sub = ["{@area_move}➞ {area}"]
+
+    [[section.page.step]]
+    id = "a5.G5_5.pantheon"
+    when = { optionals = false }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_7" }
+
+  [[section.page]]
+  area = "G5_6" # 대 투기장 / The Grand Arena
+
+    [[section.page.step]]
+    id = "a5.G5_6.thrax"
+    when = { optionals = true }
+    text = "{@kill}트라투스의 키클롭스 스락스 · {@quest_item:베로니카} 챙기기"
+
+    [[section.page.step]]
+    id = "a5.G5_6.reward"
+    when = { optionals = true }
+    text = "{@quest}친애하는 베로니카 보상 · {@quest_item:특화의 서}"
+    refs = { town = "area:G5_town", area = "area:G5_5" }
+    sub = ["{town}에서 세드루스와 대화", "{@area_move}➞ {area}"]
+
+  [[section.page]]
+  area = "G5_5" # 후원자들의 대광장 / Plaza of Patrons
+
+    [[section.page.step]]
+    id = "a5.G5_5.pantheon-return"
+    when = { optionals = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_7" }
+
+  [[section.page]]
+  area = "G5_7" # 영원한 판테온 / Eternal Pantheon
+
+    [[section.page.step]]
+    id = "a5.G5_7.temple"
+    text = "이노센스의 사원을 찾아 세드루스와 두건 쓴 자 소환"
+
+    [[section.page.step]]
+    id = "a5.G5_7.innocence"
+    text = "두 사람을 따라가 {@quest}이노센스와 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_7.grave"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_8_1" }
+
+  [[section.page]]
+  area = "G5_8_1" # 거룩한 무덤 / The Hallowed Tombs
+
+    [[section.page.step]]
+    id = "a5.G5_8_1.crypt"
+    when = { optionals = true }
+    text = "{@quest}역병 걸린 자들 · {@area_move}➞ {area}"
+    refs = { area = "area:G5_8_2" }
+
+    [[section.page.step]]
+    id = "a5.G5_8_1.gardens"
+    when = { optionals = false }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_9" }
+
+  [[section.page]]
+  area = "G5_8_2" # 역병 걸린 지하실 / Blighted Crypt
+
+    [[section.page.step]]
+    id = "a5.G5_8_2.elwynian"
+    when = { optionals = true }
+    text = "엘위니언을 소환해 {@quest}대화 · 역병의 근원 찾기"
+
+    [[section.page.step]]
+    id = "a5.G5_8_2.blight"
+    when = { optionals = true }
+    text = "{@kill}역병 걸린 혐오감 · {@quest_item:젬껍질 해골} 섭취"
+
+    [[section.page.step]]
+    id = "a5.G5_8_2.reward"
+    when = { optionals = true }
+    text = "{@quest}엘위니언에게 미가공 스킬 젬 받기"
+    refs = { town = "area:G5_town", area = "area:G5_8_1" }
+    sub = ["{town}에서 보상을 받고 {@area_move}➞ {area}"]
+
+  [[section.page]]
+  area = "G5_8_1" # 거룩한 무덤 / The Hallowed Tombs
+
+    [[section.page.step]]
+    id = "a5.G5_8_1.gardens-return"
+    when = { optionals = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_9" }
+
+  [[section.page]]
+  area = "G5_9" # 세실리아의 정원 / Gardens of Cecilia
+
+    [[section.page.step]]
+    id = "a5.G5_9.estates"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_10" }
+
+  [[section.page]]
+  area = "G5_10" # 몰락한 영지 / Fallen Estates
+
+    [[section.page.step]]
+    id = "a5.G5_10.cedrus"
+    text = "문에 도달해 세드루스와 엘위니언 소환 · {@quest}세드루스와 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_10.high-templar"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_11" }
+
+  [[section.page]]
+  area = "G5_11" # 고위 템플러의 영지 / Estate of the High Templar
+
+    [[section.page.step]]
+    id = "a5.G5_11.busts"
+    text = "{@quest}엘위니언과 대화 · 영지에서 흉상 4개 찾기"
+
+    [[section.page.step]]
+    id = "a5.G5_11.pedestals"
+    text = "식당에서 엘위니언을 만나고 주춧돌에 흉상 놓기"
+
+    [[section.page.step]]
+    id = "a5.G5_11.shiro"
+    text = "{@kill}고통받는 야수 시로"
+
+    [[section.page.step]]
+    id = "a5.G5_11.undercroft"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_12" }
+
+  [[section.page]]
+  area = "G5_12" # 둥근 지하실 / The Undercroft
+
+    [[section.page.step]]
+    id = "a5.G5_12.rafe"
+    when = { optionals = true }
+    text = "{@quest}쥐 포식자 · 착란에 빠진 남자와 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_12.den"
+    when = { optionals = true }
+    text = "{@quest}기쁨과 고통 · 입구가 열리면 {@area_move}➞ {area}"
+    refs = { area = "area:G5_4" }
+
+    [[section.page.step]]
+    id = "a5.G5_12.cradle"
+    when = { optionals = false }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_13" }
+
+  [[section.page]]
+  area = "G5_4" # 쾌락의 굴 / Den of Pleasure
+
+    [[section.page.step]]
+    id = "a5.G5_4.armando"
+    when = { optionals = true }
+    text = "{@kill}흥행사 아르만도 · {@quest_item:특화의 서} 챙기기"
+
+    [[section.page.step]]
+    id = "a5.G5_4.undercroft"
+    when = { optionals = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_12" }
+
+  [[section.page]]
+  area = "G5_12" # 둥근 지하실 / The Undercroft
+
+    [[section.page.step]]
+    id = "a5.G5_12.cradle-return"
+    when = { optionals = true }
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_13" }
+
+  [[section.page]]
+  area = "G5_13" # 아홉의 요람 / Cradle of the Nine
+
+    [[section.page.step]]
+    id = "a5.G5_13.ceremony"
+    text = "세드루스를 소환해 {@quest}대화 · 선택의 의식 지켜보기"
+
+    [[section.page.step]]
+    id = "a5.G5_13.sarcophagus"
+    text = "사라진 아이 엣시와 대화 · {@kill}아홉의 수호자 파울리우스"
+    sub = ["고대 석관 조사 후 이노센스와 대화"]
+
+    [[section.page.step]]
+    id = "a5.G5_13.transfer"
+    text = "전이를 지켜보고 {@quest}두건 쓴 자와 이노센스와 대화"
+
+    [[section.page.step]]
+    id = "a5.G5_13.procession"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_14" }
+
+  [[section.page]]
+  area = "G5_14" # 행진의 전당 / The Procession Hall
+
+    [[section.page.step]]
+    id = "a5.G5_14.nero"
+    text = "{@kill}유토피아의 대제사장 네로"
+
+    [[section.page.step]]
+    id = "a5.G5_14.terraces"
+    text = "{@area_move}➞ {area}"
+    refs = { area = "area:G5_15" }
+
+  [[section.page]]
+  area = "G5_15" # 고귀한 테라스 / Noble Terraces
+
+    [[section.page.step]]
+    id = "a5.G5_15.magnus"
+    text = "{@kill}구원자의 의사봉 마그누스"
+
+    [[section.page.step]]
+    id = "a5.G5_15.sea-gate"
+    text = "손잡이로 바다 관문 열기 · {@area_move}➞ {area}"
+    refs = { area = "area:G5_16" }
+
+  [[section.page]]
+  area = "G5_16" # 구원자의 광장 / Square of the Saviour
+
+    [[section.page.step]]
+    id = "a5.G5_16.lumerius"
+    text = "{@quest}두건 쓴 자와 대화 · {@kill}구원자 루메리우스"
+
+    [[section.page.step]]
+    id = "a5.G5_16.act-six"
+    text = "오리아나와 짐승을 지켜본 뒤 {@area_move}➞ {area}"
+    refs = { area = "area:G6_town" }
