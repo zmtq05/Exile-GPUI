@@ -17,13 +17,19 @@ export function state(v) {
   switch (v.lane) {
     case "start": return "Following the log";
     case "reader": return v.reader.gen === 1 ? "Log reader paused" : "Following the log";
-    case "core": return v.campaign.coreInactiveElapsed ? "Unstarted timer credited" : "Campaign timer stopped";
+    case "core":
+      if (v.campaign.coreInactiveElapsed) return "Inactive timer credited";
+      return v.campaign.running ? "Campaign timer running" : "Campaign timer stopped";
     case "campaign":
       if (v.campaign.tickWithLogPaused) return "Campaign credited during log pause";
+      if (v.campaign.logPaused) return "Campaign timing suspended";
       return v.campaign.running ? "Campaign timer running" : "Campaign timer stopped";
     case "replay":
-      return v.replay.phase === "drained" && v.replay.input === "late"
-        ? "Campaign sampled past cutoff" : "Attachment closing";
+      if (v.replay.phase === "drained" &&
+          (v.replay.input === "late" || v.replay.input === "late foreground")) {
+        return v.replay.campaignSampled ? "Campaign sampled past cutoff" : "Late campaign sample skipped";
+      }
+      return "Attachment closing";
     default:
       if (v.map.reopenedSeed) return "Finished seeded instance reopened";
       if (v.map.reopenedUnseeded) return "Finished seedless instance reopened";

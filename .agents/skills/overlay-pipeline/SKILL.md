@@ -50,10 +50,10 @@ try {
 ## Findings
 
 - **ConfirmedMeansVisible.** A failed native show leaves the initial show eligible to retry. The model records confirmation only on native success.
-- **LiveForegroundBeforeShow, 6 transitions.** Create hidden → adopt → game loses focus before the cached flag changes → queue → first placement matches → fixed panel calls show. The guide's desired flag comes from the cache, and the show callback checks the rectangle and topmost result with no fresh game foreground check. See `panels.rs:178–180,204–208,295–345` and `windows.rs:213–223,387–424`.
+- **LiveForegroundBeforeShow.** Fixed panels use cached foreground for desired visibility, measure placement, then sample live foreground immediately before the native show. If focus was lost, the show callback returns false and leaves the panel eligible to retry. See `panels.rs` (`sync_panels`) and `windows.rs` (`show_panel`, `confirm_panel_placement`).
 - **VerifiedPlacementBeforeShow.** The notice measures the rectangle after its initial batch and any correction. A mismatch or unreadable rectangle defers first show and clears the saved placement for the next attempt.
 
-Both TLC configurations exhausted their queues. Only the fixed-panel foreground trace remains open. In-game focus changes and native show failures [미검증].
+Both TLC configurations passed with `SkipLiveCheck = {}`. In a scratch config, set `SkipLiveCheck = {"Fixed"}` to reproduce the six-transition `LiveForegroundBeforeShow` counterexample in either configuration. In-game focus changes and native show failures [미검증].
 
 The product tray close label can legitimately appear before native visibility because it represents ownership, including after a failed measurement. The pinned-notepad and debug checkmarks correspond to toggles, so treating them as direct window observations introduces a false invariant. The draft's arbitrary close between batch take and apply also introduces a schedule absent from the normal single-thread drain. Synchronous native callbacks can occur during the drain, but no in-scope path was found that destroys and recreates a later batch member from those callbacks. The local vector has no generation check. Reentrant destruction and reuse require separate evidence.
 
@@ -63,5 +63,5 @@ The toast batch checks live foreground before opening its windows and again afte
 
 `Deferred` explores one scheduled drain, two requests to one numeric HWND, a close before drain, and one optional reuse before drain. Multiple HWNDs, reentrant destruction or new placement, duplicate-task scheduling, repeated drains and native handle allocation are outside this scenario. `Tooltip` models one changed key and at most one eligible retry with a before/at-deadline distinction. Key changes, status priority, native tooltip contents, and wall time are outside the state space. The flow view folds equal-label transitions and terminal stutter. It preserves the focus-loss step on the shortest path.
 
-Mutate scratch copies one at a time and check the affected rule. For rules already broken in the full model, use the `Alarm` profile to check dropping the final measurement, final foreground sample, or checked show return. Keep existing findings when the source still admits their traces. When covered code changes, replay the paths against that code and move the coverage commit only after confirming the model follows it. Use $maintain-formal-verification-skill for resynchronization.
+Mutate scratch copies one at a time and check the affected rule. Replay the source path when covered code changes and update the model to match.
 

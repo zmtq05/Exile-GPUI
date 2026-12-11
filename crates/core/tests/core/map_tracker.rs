@@ -310,7 +310,7 @@ fn reentry_after_a_missing_first_name_preserves_the_fallback() {
 }
 
 #[test]
-fn manually_completed_map_ignores_portal_reentry_until_a_different_instance() {
+fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance() {
     let names = Names::default();
     let mut tracker = MapTracker::new();
     let now = Instant::now();
@@ -332,8 +332,75 @@ fn manually_completed_map_ignores_portal_reentry_until_a_different_instance() {
     assert!(tracker.is_ticking());
     assert_ne!(tracker.snapshot().current.unwrap().generation, generation);
     assert!(tracker.take_finished_csv().is_empty());
+    let newer = tracker.snapshot().current.unwrap().generation;
     assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
-    assert!(tracker.has_active());
+    assert_eq!(tracker.snapshot().current.unwrap().generation, newer);
+    assert!(tracker.finish_active_generation(newer, now, true, INPUT));
+    for seed in [41, 42] {
+        assert!(!log(&mut tracker, &names, now, area(MAP, Some(seed))));
+        assert!(!tracker.has_active());
+    }
+}
+
+#[test]
+fn visiting_a_finished_seed_excludes_its_time_and_deaths_from_the_retained_run() {
+    let names = league_names();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(log(&mut tracker, &names, start, area(MAP, Some(41))));
+    let first = tracker.snapshot().current.unwrap().generation;
+    assert!(tracker.finish_active_generation(first, start, true, INPUT));
+    assert!(log(&mut tracker, &names, at(1), area(MAP, Some(42))));
+    let second = tracker.snapshot().current.unwrap().generation;
+
+    assert!(log(&mut tracker, &names, at(3), area(MAP, Some(41))));
+    assert!(!tracker.is_ticking());
+    assert!(!tracker.sample(at(5), true, INPUT));
+    assert!(!log(&mut tracker, &names, at(5), LogEvent::PlayerDeath));
+    assert!(!log(
+        &mut tracker,
+        &names,
+        at(5),
+        dialogue("Fixture Hunter")
+    ));
+    assert!(log(&mut tracker, &names, at(7), area(MAP, Some(42))));
+    assert!(tracker.sample(at(8), true, INPUT));
+    let run = tracker.snapshot().current.unwrap();
+    assert_eq!(
+        (run.generation, run.elapsed_secs, run.deaths),
+        (second, 3, 0)
+    );
+    assert!(run.mechanics.is_empty());
+}
+
+#[test]
+fn delayed_name_for_previous_generation_does_not_fill_new_map() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    for seed in [41, 42] {
+        let line = format!("[fixture] Generating level 80 area \"{MAP}\" with seed {seed}");
+        assert!(log(
+            &mut tracker,
+            &names,
+            now,
+            exile_core::log::parse_line(&line).unwrap()
+        ));
+    }
+    for name in ["Fixture A", "Fixture B"] {
+        let line = format!("[fixture] : {name}에 진입했습니다.");
+        assert!(!log(
+            &mut tracker,
+            &names,
+            now,
+            exile_core::log::parse_line(&line).unwrap()
+        ));
+        assert_eq!(tracker.snapshot().current.unwrap().name, MAP);
+    }
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(43))));
+    assert!(log(&mut tracker, &names, now, entered("Fixture C")));
 }
 
 #[test]
@@ -430,6 +497,7 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
     let at = |secs| start + Duration::from_secs(secs);
 
     assert!(log(&mut tracker, &names, start, area(MAP, None)));
+    assert!(!log(&mut tracker, &names, start, entered(MAP)));
     assert!(tracker.on_log(
         &area("Map가짜,\"ID\r\n끝", None),
         &names,

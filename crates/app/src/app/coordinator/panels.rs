@@ -339,7 +339,8 @@ impl Coordinator {
                         }
                     });
                 }
-                self.windows.show_panel(index, rect)
+                self.windows
+                    .show_panel(index, rect, || current.in_foreground())
             },
             |index| window::hide(hwnds[index]),
         );

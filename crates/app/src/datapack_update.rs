@@ -18,7 +18,7 @@ use anyhow::{Result, ensure};
 use exile_core::{
     datapack::{
         DataPack, LoadError,
-        install::{self, InstallError},
+        install::{self, InstallCancellation, InstallError},
         manifest::{Manifest, ManifestError, Pack},
     },
     game::Game,
@@ -406,7 +406,7 @@ fn show_progress(
     total: u64,
     downloaded: &AtomicBool,
     done: &AtomicBool,
-    cancel: &AtomicBool,
+    cancel: &InstallCancellation,
 ) {
     let titles = [UpdatePhase::Downloading, UpdatePhase::Installing].map(|phase| phase.title(game));
     if exile_platform::progress::run_progress(
@@ -433,7 +433,7 @@ fn download_and_install(
     let received = AtomicU64::new(0);
     let downloaded = AtomicBool::new(false);
     let done = AtomicBool::new(false);
-    let cancel = AtomicBool::new(false);
+    let cancel = InstallCancellation::default();
     let (abort, registration) = AbortHandle::new_pair();
     thread::scope(|scope| {
         let signal_done = SignalDone(&done);
@@ -464,12 +464,20 @@ fn download_and_install(
             })
             .map_err(|_| local("데이터 팩 다운로드 작업을 시작하지 못했습니다"))?;
         show_progress(game, received, pack.size, downloaded, &done, cancel);
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             abort.abort();
         }
-        worker
+        let result = worker
             .join()
-            .map_err(|_| local("데이터 팩 다운로드 작업이 중단되었습니다"))?
+            .map_err(|_| local("데이터 팩 다운로드 작업이 중단되었습니다"))?;
+        // Cancellation wins even if the worker encountered an error before the pump closed.
+        result.map_err(|error| {
+            if cancel.is_cancelled() {
+                InstallError::Cancelled.into()
+            } else {
+                error
+            }
+        })
     })
 }
 

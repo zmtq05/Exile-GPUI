@@ -1103,6 +1103,135 @@ fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
 }
 
 #[test]
+fn campaign_departure_ignores_samples_observed_after_cutoff() {
+    for late_area in [false, true] {
+        let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+        let (_tx, rx) = async_channel::unbounded();
+        let late = if late_area {
+            act_change
+        } else {
+            campaign_foreground_loss(lost_at)
+        };
+        let closed_at = lost_at - Duration::from_secs(2);
+        drain_departing_campaign(
+            &mut session,
+            Some(SPLIT_ATTACHMENT),
+            Some(late),
+            &rx,
+            closed_at,
+            Some(Duration::from_secs(2)),
+        );
+        assert_eq!(session.campaign_timer_display().unwrap().total, 2);
+        if late_area {
+            assert_eq!(
+                session.active_state().campaign_timer.cumulative_splits(),
+                [2]
+            );
+        }
+    }
+}
+
+#[test]
+fn departure_replays_log_pause_before_the_act_split_and_preserves_the_toggle() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let start = lost_at - Duration::from_secs(4);
+    let pause_at = start + Duration::from_secs(2);
+    let cutoff = start + Duration::from_secs(5);
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(act_change).unwrap();
+    tx.try_send(MenuInput::ToggleTrackerLogPause {
+        observed_at: cutoff + Duration::from_secs(1),
+        foreground: true,
+        input_age: Some(Duration::ZERO),
+    })
+    .unwrap();
+    let pending = drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        Some(MenuInput::ToggleTrackerLogPause {
+            observed_at: pause_at,
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        }),
+        &rx,
+        cutoff,
+        Some(Duration::ZERO),
+    );
+    assert!(matches!(
+        pending.as_slice(),
+        [
+            MenuInput::ToggleTrackerLogPause { .. },
+            MenuInput::Log { .. },
+            MenuInput::ToggleTrackerLogPause { .. },
+        ]
+    ));
+    assert!(session.campaign_log_paused());
+    assert_eq!(session.campaign_timer_display().unwrap().total, 2);
+    assert_eq!(
+        session.active_state().campaign_timer.cumulative_splits(),
+        [2]
+    );
+}
+
+#[test]
+fn departure_replays_log_resume_before_foreground_and_keeps_the_existing_split() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let (tx, rx) = async_channel::unbounded();
+    let at = |secs| lost_at + Duration::from_secs(secs);
+    for secs in [0, 3] {
+        tx.try_send(MenuInput::ToggleTrackerLogPause {
+            observed_at: at(secs),
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        })
+        .unwrap();
+    }
+    tx.try_send(MenuInput::TrackerForeground {
+        attachment_id: SPLIT_ATTACHMENT,
+        on: true,
+        observed_at: at(4),
+        input_age: Some(Duration::ZERO),
+    })
+    .unwrap();
+    drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        Some(act_change),
+        &rx,
+        at(6),
+        Some(Duration::ZERO),
+    );
+    assert!(!session.campaign_log_paused());
+    assert_eq!(session.campaign_timer_display().unwrap().total, 6);
+    assert_eq!(
+        session.active_state().campaign_timer.cumulative_splits(),
+        [3]
+    );
+}
+
+#[test]
+fn campaign_log_pause_closes_the_interval_and_resumes_with_a_fresh_sample() {
+    let (mut session, _, lost_at) = campaign_before_queued_act_change();
+    let at = |seconds| lost_at + Duration::from_secs(seconds);
+    session.set_campaign_log_paused(true, at(0), Some(Duration::ZERO));
+    let paused_total = session.campaign_timer_display().unwrap().total;
+    assert_eq!(paused_total, 4);
+    assert!(!session.sample_campaign_timer(at(1), true, Some(Duration::ZERO)));
+    assert!(!session.sample_campaign_timer(at(2), false, Some(Duration::ZERO)));
+    assert_eq!(
+        session.campaign_timer_display().unwrap().total,
+        paused_total
+    );
+    session.set_campaign_log_paused(false, at(3), Some(Duration::ZERO));
+    assert!(!session.sample_campaign_timer(at(3), true, Some(Duration::ZERO)));
+    assert!(session.sample_campaign_timer(at(4), true, Some(Duration::ZERO)));
+    assert_eq!(
+        session.campaign_timer_display().unwrap().total,
+        paused_total + 1
+    );
+}
+
+#[test]
 fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();

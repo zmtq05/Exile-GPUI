@@ -4,7 +4,7 @@
  *   Restart token handoff -> single-instance lock -> ensure datapack -> atomic swap & rollback
  *   -> progress window cancel vs commit race -> load/repair budget -> GPUI launch or startup error.
  *
- * Synced to HEAD 0689b05:
+ * Coverage baseline 0689b05, with the atomic cancel/commit transition from the current fix:
  *   - crates/app/src/restart.rs (RestartRequest, RESTART_ENV, may_check_single_instance)
  *   - crates/app/src/app/mod.rs:580-726 (run, downloaded budget, startup_error)
  *   - crates/app/src/app/startup.rs:298-364 (checks_pack_update, manages_pack, load_managed_pack)
@@ -15,6 +15,8 @@
  *   - crates/platform/src/progress.rs:27-218 (run_progress, pump, WM_TIMER, cancel/done)
  *)
 EXTENDS Naturals
+
+CONSTANT AllowLateCancel
 
 VARIABLES
     phase,                   \* Main thread startup phase
@@ -28,8 +30,8 @@ VARIABLES
     dl_caller,               \* "none" | "ensure" | "repair"
     worker,                  \* Scoped datapack-install worker thread phase
     progress,                \* "closed" | "open" (Win32 progress window pump)
-    cancel,                  \* Shared AtomicBool `cancel`
-    cancelled_before_commit, \* TRUE if user clicked Cancel before fs::rename(staged, live)
+    cancel,                  \* Progress window accepted cancellation
+    committing,              \* Worker won the atomic transition into the disk swap
     had_live,                \* install.rs:101 / ensure:138 had_live snapshot
     saved_live,              \* Pre-swap content of `live` ("missing" | "valid" | "damaged")
     had_prev,                \* install.rs:102 had_previous snapshot
@@ -41,7 +43,7 @@ VARIABLES
 vars == <<
     phase, restart_kind, parent_wait, lock_held, live, prev,
     downloaded_flag, download_attempts, dl_caller, worker, progress,
-    cancel, cancelled_before_commit, had_live, saved_live, had_prev,
+    cancel, committing, had_live, saved_live, had_prev,
     displaced, rollback_attempted, install_failed, reported_success
 >>
 
@@ -65,7 +67,7 @@ TypeOK ==
        }
     /\ progress \in {"closed", "open"}
     /\ cancel \in BOOLEAN
-    /\ cancelled_before_commit \in BOOLEAN
+    /\ committing \in BOOLEAN
     /\ had_live \in BOOLEAN
     /\ saved_live \in {"missing", "valid", "damaged"}
     /\ had_prev \in BOOLEAN
@@ -87,7 +89,7 @@ Init ==
     /\ worker = "idle"
     /\ progress = "closed"
     /\ cancel = FALSE
-    /\ cancelled_before_commit = FALSE
+    /\ committing = FALSE
     /\ had_live = FALSE
     /\ saved_live = "missing"
     /\ had_prev = FALSE
@@ -105,7 +107,7 @@ StartCold ==
     /\ parent_wait' = "na"
     /\ UNCHANGED <<
         lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
-        worker, progress, cancel, cancelled_before_commit, had_live, saved_live,
+        worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
 
@@ -116,7 +118,7 @@ StartRestartSettings ==
     /\ parent_wait' = "waiting"
     /\ UNCHANGED <<
         lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
-        worker, progress, cancel, cancelled_before_commit, had_live, saved_live,
+        worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
 
@@ -127,7 +129,7 @@ StartRestartSwitch ==
     /\ parent_wait' = "waiting"
     /\ UNCHANGED <<
         lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
-        worker, progress, cancel, cancelled_before_commit, had_live, saved_live,
+        worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
 
@@ -138,7 +140,7 @@ ParentExited ==
     /\ phase' = "acquire_lock"
     /\ UNCHANGED <<
         restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
-        dl_caller, worker, progress, cancel, cancelled_before_commit, had_live,
+        dl_caller, worker, progress, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
        >>
@@ -151,7 +153,7 @@ ParentWaitTimeout ==
     /\ phase' = "already_running"
     /\ UNCHANGED <<
         restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
-        dl_caller, worker, progress, cancel, cancelled_before_commit, had_live,
+        dl_caller, worker, progress, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
        >>
@@ -164,7 +166,7 @@ ParentWaitError ==
     /\ phase' = "startup_error"
     /\ UNCHANGED <<
         restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
-        dl_caller, worker, progress, cancel, cancelled_before_commit, had_live,
+        dl_caller, worker, progress, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
        >>
@@ -179,7 +181,7 @@ AcquireLockOk ==
     /\ phase' = "check_ensure"
     /\ UNCHANGED <<
         restart_kind, parent_wait, downloaded_flag, download_attempts, dl_caller,
-        worker, progress, cancel, cancelled_before_commit, had_live, saved_live,
+        worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
 
@@ -190,7 +192,7 @@ AcquireLockBusy ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -201,7 +203,7 @@ AcquireLockError ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -218,7 +220,7 @@ EnsureBackupRestoreOk ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -231,7 +233,7 @@ EnsureBackupRestoreFail ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -245,7 +247,7 @@ EnsureSkipSettingsRestart ==
     /\ UNCHANGED <<
         parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -259,7 +261,7 @@ EnsureKeepExistingNoDownload ==
     /\ UNCHANGED <<
         parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -273,7 +275,7 @@ EnsureManifestFailNoPack ==
     /\ UNCHANGED <<
         parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -290,7 +292,7 @@ EnsureStartDownload ==
     /\ worker' = "downloading"
     /\ progress' = "open"
     /\ cancel' = FALSE
-    /\ cancelled_before_commit' = FALSE
+    /\ committing' = FALSE
     /\ had_live' = (live /= "missing")
     /\ saved_live' = live
     /\ had_prev' = (prev /= "missing")
@@ -303,20 +305,17 @@ EnsureStartDownload ==
 \* --- Stage 3: Concurrent download_and_install + progress window + extract_and_install ---
 \* (datapack_update.rs:426-474, install.rs:69-136, progress.rs:171-215)
 
-\* User clicks Cancel button or closes progress window (progress.rs:182, 206).
-\* Note: while progress = "open", GetMessageW can still deliver Cancel even if worker just finished
-\* (before the 200ms WM_TIMER checks !done.load()).
+\* A Cancel click or window close must win the atomic transition to close the pump.
 UserCancelProgress ==
     /\ phase = "dl_install"
     /\ progress = "open"
     /\ progress' = "closed"
     /\ cancel' = TRUE
-    /\ cancelled_before_commit' =
-        (cancelled_before_commit \/ (worker \in {"downloading", "staging", "swapping", "displaced"}))
+    /\ (~committing \/ AllowLateCancel)
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, worker,
-        had_live, saved_live, had_prev, displaced, rollback_attempted,
+        committing, had_live, saved_live, had_prev, displaced, rollback_attempted,
         install_failed, reported_success
        >>
 
@@ -329,7 +328,7 @@ ProgressWindowClosesOnDone ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, worker, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -343,7 +342,7 @@ DownloadAborted ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -356,7 +355,7 @@ DownloadFails ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, reported_success
        >>
 
@@ -368,7 +367,7 @@ DownloadSucceeds ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -381,11 +380,11 @@ StageCancelled ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
-\* extract / meta hash / DataPack::load / verify_files fails before touching live
+\* Extraction, validation, or live/backup metadata lookup fails before the swap.
 StageFails ==
     /\ phase = "dl_install"
     /\ worker = "staging"
@@ -394,21 +393,21 @@ StageFails ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, reported_success
        >>
 
-\* Last cancel check at install.rs:97 passes (~cancel); worker enters swap critical section.
-\* If had_live, next step is install.rs:110 rename(live, displaced); if ~had_live, install.rs:115 rename(staged, live).
-StagePassesCancelCheck ==
+\* begin_commit atomically claims the swap before the first rename.
+BeginCommit ==
     /\ phase = "dl_install"
     /\ worker = "staging"
     /\ ~cancel
+    /\ committing' = TRUE
     /\ worker' = IF had_live THEN "swapping" ELSE "displaced"
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -422,7 +421,7 @@ DisplaceLiveFails ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, reported_success
        >>
 
@@ -441,7 +440,7 @@ DisplaceLiveOk ==
          /\ prev' = saved_live
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, downloaded_flag,
-        download_attempts, dl_caller, progress, cancel, cancelled_before_commit,
+        download_attempts, dl_caller, progress, cancel, committing,
         had_live, saved_live, had_prev, rollback_attempted, install_failed,
         reported_success
        >>
@@ -456,7 +455,7 @@ CommitSwapOk ==
     /\ worker' = "done_ok"
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, downloaded_flag,
-        download_attempts, dl_caller, progress, cancel, cancelled_before_commit,
+        download_attempts, dl_caller, progress, cancel, committing,
         had_live, saved_live, had_prev, rollback_attempted, install_failed,
         reported_success
        >>
@@ -476,7 +475,7 @@ CommitSwapFailsRollbackOk ==
          UNCHANGED <<live, prev, displaced, rollback_attempted>>
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, downloaded_flag,
-        download_attempts, dl_caller, progress, cancel, cancelled_before_commit,
+        download_attempts, dl_caller, progress, cancel, committing,
         had_live, saved_live, had_prev, reported_success
        >>
 
@@ -492,12 +491,19 @@ CommitSwapFailsRollbackFails ==
     /\ UNCHANGED <<
         phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         reported_success
        >>
 
+\* After the progress pump closes, an accepted cancellation takes precedence
+\* over pre-commit worker errors. Rename failures retain their outcome.
+WorkerOutcome ==
+    IF worker = "done_failed" /\ cancel /\ ~committing
+    THEN "done_cancelled"
+    ELSE worker
+
 \* Main thread joins worker after progress window closes (datapack_update.rs:470-472, 162-177).
-\* Local stack variables of download_and_install/extract_and_install drop on return.
+\* Keep the attempt's cancellation and commit decisions for the outcome invariant.
 JoinWorkerFromEnsure ==
     /\ phase = "dl_install"
     /\ dl_caller = "ensure"
@@ -505,17 +511,16 @@ JoinWorkerFromEnsure ==
     /\ worker \in {"done_ok", "done_cancelled", "done_failed"}
     /\ dl_caller' = "none"
     /\ worker' = "idle"
-    /\ cancel' = FALSE
     /\ had_live' = FALSE
     /\ saved_live' = "missing"
     /\ had_prev' = FALSE
     /\ displaced' = "none"
     /\ rollback_attempted' = FALSE
-    /\ CASE worker = "done_ok" ->
+    /\ CASE WorkerOutcome = "done_ok" ->
             /\ downloaded_flag' = TRUE
             /\ reported_success' = TRUE
             /\ phase' = "load_pack"
-         [] worker = "done_cancelled" ->
+         [] WorkerOutcome = "done_cancelled" ->
             /\ reported_success' = FALSE
             /\ IF had_live THEN
                  /\ downloaded_flag' = TRUE
@@ -523,7 +528,7 @@ JoinWorkerFromEnsure ==
                ELSE
                  /\ downloaded_flag' = FALSE
                  /\ phase' = "cancelled_exit"
-         [] worker = "done_failed" ->
+         [] WorkerOutcome = "done_failed" ->
             /\ reported_success' = FALSE
             /\ IF had_live THEN
                  /\ downloaded_flag' = TRUE
@@ -533,7 +538,7 @@ JoinWorkerFromEnsure ==
                  /\ phase' = "startup_error"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, download_attempts,
-        progress, cancelled_before_commit, install_failed
+        progress, cancel, committing, install_failed
        >>
 
 \* Main thread joins worker from repair() (datapack_update.rs:235-252, startup.rs:343-352)
@@ -544,27 +549,26 @@ JoinWorkerFromRepair ==
     /\ worker \in {"done_ok", "done_cancelled", "done_failed"}
     /\ dl_caller' = "none"
     /\ worker' = "idle"
-    /\ cancel' = FALSE
     /\ had_live' = FALSE
     /\ saved_live' = "missing"
     /\ had_prev' = FALSE
     /\ displaced' = "none"
     /\ rollback_attempted' = FALSE
-    /\ CASE worker = "done_ok" ->
+    /\ CASE WorkerOutcome = "done_ok" ->
             /\ reported_success' = TRUE
             /\ prev' = "missing"
             /\ phase' = IF live = "valid" THEN "launch_gpui" ELSE "startup_error"
-         [] worker = "done_cancelled" ->
+         [] WorkerOutcome = "done_cancelled" ->
             /\ reported_success' = FALSE
             /\ UNCHANGED prev
             /\ phase' = "cancelled_exit"
-         [] worker = "done_failed" ->
+         [] WorkerOutcome = "done_failed" ->
             /\ reported_success' = FALSE
             /\ UNCHANGED prev
             /\ phase' = "startup_error"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, downloaded_flag,
-        download_attempts, progress, cancelled_before_commit, install_failed
+        download_attempts, progress, cancel, committing, install_failed
        >>
 
 \* --- Stage 4: load_managed_pack + datapack_update::repair (startup.rs:326-364, datapack_update.rs:211-281) ---
@@ -578,7 +582,7 @@ LoadPackOk ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -593,7 +597,7 @@ RepairFromBackupOk ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -606,7 +610,7 @@ RepairFromBackupFail ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -623,7 +627,7 @@ RepairStartDownload ==
     /\ worker' = "downloading"
     /\ progress' = "open"
     /\ cancel' = FALSE
-    /\ cancelled_before_commit' = FALSE
+    /\ committing' = FALSE
     /\ had_live' = (live /= "missing")
     /\ saved_live' = live
     /\ had_prev' = (prev /= "missing")
@@ -643,7 +647,7 @@ RepairManifestFails ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -657,7 +661,7 @@ RepairBudgetExhausted ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -669,7 +673,7 @@ LaunchGpuiOk ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -679,7 +683,7 @@ LaunchGpuiError ==
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        cancelled_before_commit, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -711,7 +715,7 @@ Next ==
     \/ DownloadSucceeds
     \/ StageCancelled
     \/ StageFails
-    \/ StagePassesCancelCheck
+    \/ BeginCommit
     \/ DisplaceLiveFails
     \/ DisplaceLiveOk
     \/ CommitSwapOk
@@ -751,11 +755,8 @@ AtMostOneDownloadAttempt ==
 NoSuccessAfterFailure ==
     reported_success => ~install_failed
 
-\* 5. Progress window / install never reports installed-success when install failed
-\*    or was cancelled before commit (fs::rename(staged, live) at install.rs:115).
-\*    NOTE: Real code at HEAD 0689b05 checks cancel last at install.rs:97 before directory_exists
-\*    and rename(live, displaced) / rename(staged, live); TLC checks whether cancel can win that race.
+\* 5. An accepted cancellation or failed install cannot report success.
 NoSuccessAfterCancelOrFailure ==
-    reported_success => (~cancelled_before_commit /\ ~install_failed)
+    reported_success => (~cancel /\ ~install_failed)
 
 ====

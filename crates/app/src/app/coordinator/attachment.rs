@@ -268,9 +268,16 @@ impl Coordinator {
                 closed_at,
                 input_age,
             );
+        } else {
+            self.paused = self
+                .model
+                .read_with(cx, |model, _| model.session.campaign_log_paused());
+            pending.retain(|input| {
+                !matches!(input, MenuInput::ToggleTrackerLogPause { observed_at, .. } if *observed_at <= closed_at)
+            });
         }
         if was_paused != self.paused {
-            self.sync_log_pause(cx);
+            self.sync_log_pause(cx, closed_at, input_age);
         }
         for input in pending {
             // The campaign drain already applied these inputs to the session.

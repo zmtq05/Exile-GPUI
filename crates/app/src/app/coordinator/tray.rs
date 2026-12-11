@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
@@ -224,13 +224,21 @@ impl Coordinator {
         false
     }
 
-    pub(super) fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
+    pub(super) fn sync_log_pause(
+        &mut self,
+        cx: &mut AsyncApp,
+        observed_at: Instant,
+        input_age: Option<Duration>,
+    ) {
         if let Some(current) = &self.attached
             && let Some(log) = &current.log
         {
             log.set_paused(self.paused);
         }
         self.model.update(cx, |model, cx| {
+            model
+                .session
+                .set_campaign_log_paused(self.paused, observed_at, input_age);
             model.debug.log_paused = self.paused;
             cx.notify();
         });

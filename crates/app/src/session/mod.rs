@@ -152,6 +152,7 @@ pub struct Session {
     vendor_visible_at: Option<u32>,
     campaign_timer_enabled: bool,
     campaign_clock: CampaignClock,
+    campaign_log_paused: bool,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
     /// Running totals per act of the fastest finished run, from `campaign-runs.csv`.
@@ -271,6 +272,7 @@ impl Session {
             vendor_visible_at: None,
             campaign_timer_enabled: settings.guide.enabled && settings.ui.campaign_timer,
             campaign_clock: CampaignClock::default(),
+            campaign_log_paused: false,
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
             campaign_best: None,

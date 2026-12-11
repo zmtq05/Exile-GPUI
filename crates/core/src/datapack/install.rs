@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Read, Write},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicU8, Ordering},
 };
 
 use sha2::{Digest, Sha256};
@@ -17,6 +17,42 @@ use crate::{game::Game, paths::datapack_dir_name};
 
 const MAX_ENTRIES: usize = 20_000;
 const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
+
+const CANCELLABLE: u8 = 0;
+const CANCELLED: u8 = 1;
+const COMMITTING: u8 = 2;
+
+/// Cancellation and the start of the disk swap compete for the same state transition.
+#[derive(Default)]
+pub struct InstallCancellation(AtomicU8);
+
+impl InstallCancellation {
+    pub fn request_cancel(&self) -> bool {
+        self.transition(CANCELLED)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == CANCELLED
+    }
+
+    pub fn is_committing(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == COMMITTING
+    }
+
+    fn begin_commit(&self) -> Result<(), InstallError> {
+        if self.transition(COMMITTING) {
+            Ok(())
+        } else {
+            Err(InstallError::Cancelled)
+        }
+    }
+
+    fn transition(&self, next: u8) -> bool {
+        self.0
+            .compare_exchange(CANCELLABLE, next, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    }
+}
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InstallError {
@@ -70,7 +106,7 @@ pub fn extract_and_install(
     home: &Path,
     zip_path: &Path,
     pack: &Pack,
-    cancel: &AtomicBool,
+    cancel: &InstallCancellation,
 ) -> Result<(), InstallError> {
     let root = datapack_dir_name(pack.game);
     let staging = tempfile::tempdir_in(home).map_err(|_| InstallError::Replace)?;
@@ -94,12 +130,27 @@ pub fn extract_and_install(
         return Err(InstallError::Integrity);
     }
     verify_files(&loaded.meta, &files, cancel)?;
-    check_cancel(cancel)?;
+    replace_live(staging, &staged, &home.join(root), cancel)
+}
 
-    let live = home.join(root);
+fn replace_live(
+    staging: tempfile::TempDir,
+    staged: &Path,
+    live: &Path,
+    cancel: &InstallCancellation,
+) -> Result<(), InstallError> {
     let previous = live.with_extension("prev");
-    let had_live = directory_exists(&live)?;
-    let had_previous = directory_exists(&previous)?;
+    let directories = directory_exists(live).and_then(|had_live| {
+        directory_exists(&previous).map(|had_previous| (had_live, had_previous))
+    });
+    let (had_live, had_previous) = directories.map_err(|error| {
+        if cancel.is_cancelled() {
+            InstallError::Cancelled
+        } else {
+            error
+        }
+    })?;
+    cancel.begin_commit()?;
     let displaced = if had_live {
         // Keep an existing `.prev` intact until the replacement is live, in case moving `live` fails.
         let displaced = if had_previous {
@@ -107,14 +158,14 @@ pub fn extract_and_install(
         } else {
             previous.clone()
         };
-        fs::rename(&live, &displaced).map_err(|_| InstallError::Replace)?;
+        fs::rename(live, &displaced).map_err(|_| InstallError::Replace)?;
         Some(displaced)
     } else {
         None
     };
-    if fs::rename(&staged, &live).is_err() {
+    if fs::rename(staged, live).is_err() {
         if let Some(displaced) = displaced
-            && fs::rename(&displaced, &live).is_err()
+            && fs::rename(&displaced, live).is_err()
             && had_previous
         {
             // Keep the displaced live pack on disk if rolling back its name also fails.
@@ -128,8 +179,8 @@ pub fn extract_and_install(
     Ok(())
 }
 
-fn check_cancel(cancel: &AtomicBool) -> Result<(), InstallError> {
-    if cancel.load(Ordering::Relaxed) {
+fn check_cancel(cancel: &InstallCancellation) -> Result<(), InstallError> {
+    if cancel.is_cancelled() {
         return Err(InstallError::Cancelled);
     }
     Ok(())
@@ -161,7 +212,7 @@ fn extract(
     zip_path: &Path,
     staged: &Path,
     root: &str,
-    cancel: &AtomicBool,
+    cancel: &InstallCancellation,
 ) -> Result<HashMap<String, String>, InstallError> {
     let zip = File::open(zip_path).map_err(|_| InstallError::Open)?;
     let mut archive = ZipArchive::new(zip).map_err(|_| InstallError::Archive)?;
@@ -264,7 +315,7 @@ fn safe_component(part: &str) -> bool {
 fn verify_files(
     meta: &Meta,
     files: &HashMap<String, String>,
-    cancel: &AtomicBool,
+    cancel: &InstallCancellation,
 ) -> Result<(), InstallError> {
     if files.len() != meta.files.len() + 1 {
         return Err(InstallError::Integrity);
@@ -361,15 +412,59 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_and_commit_are_mutually_exclusive() {
+        let cancelled = InstallCancellation::default();
+        assert!(cancelled.request_cancel());
+        assert_eq!(cancelled.begin_commit(), Err(InstallError::Cancelled));
+        assert!(cancelled.is_cancelled());
+        assert!(!cancelled.is_committing());
+
+        let committing = InstallCancellation::default();
+        committing.begin_commit().unwrap();
+        assert!(!committing.request_cancel());
+        assert!(!committing.is_cancelled());
+        assert!(committing.is_committing());
+    }
+
+    #[test]
+    fn accepted_cancel_takes_priority_over_an_invalid_backup_path() {
+        let home = tempfile::tempdir().unwrap();
+        let live = home.path().join(ROOT);
+        let previous = live.with_extension("prev");
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("old-file"), b"live pack").unwrap();
+        fs::write(&previous, b"invalid backup").unwrap();
+
+        let cancelled = InstallCancellation::default();
+        assert!(cancelled.request_cancel());
+        for (cancel, expected) in [
+            (InstallCancellation::default(), InstallError::Replace),
+            (cancelled, InstallError::Cancelled),
+        ] {
+            let staging = tempfile::tempdir_in(home.path()).unwrap();
+            let staged = staging.path().join(ROOT);
+            fs::create_dir(&staged).unwrap();
+
+            assert_eq!(
+                replace_live(staging, &staged, &live, &cancel),
+                Err(expected)
+            );
+            assert!(!cancel.is_committing());
+            assert_eq!(fs::read(live.join("old-file")).unwrap(), b"live pack");
+            assert_eq!(fs::read(&previous).unwrap(), b"invalid backup");
+        }
+    }
+
+    #[test]
     fn installs_and_replaces_a_pack() {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
         let (zip, pack) = fixture_zip(home, None, false);
         let live = home.join(ROOT);
-        extract_and_install(home, &zip, &pack, &AtomicBool::new(false)).unwrap();
+        extract_and_install(home, &zip, &pack, &InstallCancellation::default()).unwrap();
         assert_eq!(DataPack::load(&live, GAME).unwrap().meta.patch, pack.patch);
         fs::write(live.join("old-file"), b"old pack").unwrap();
-        extract_and_install(home, &zip, &pack, &AtomicBool::new(false)).unwrap();
+        extract_and_install(home, &zip, &pack, &InstallCancellation::default()).unwrap();
         assert!(!live.join("old-file").exists());
         assert!(!live.with_extension("prev").exists());
     }
@@ -387,13 +482,13 @@ mod tests {
         let (zip, mut pack) = fixture_zip(home, None, false);
         let good_hash = std::mem::replace(&mut pack.meta_sha256, "0".repeat(64));
         assert_eq!(
-            extract_and_install(home, &zip, &pack, &AtomicBool::new(false)),
+            extract_and_install(home, &zip, &pack, &InstallCancellation::default()),
             Err(InstallError::Integrity),
         );
         assert_eq!(fs::read(previous.join("meta.json")).unwrap(), b"old pack");
 
         pack.meta_sha256 = good_hash;
-        extract_and_install(home, &zip, &pack, &AtomicBool::new(false)).unwrap();
+        extract_and_install(home, &zip, &pack, &InstallCancellation::default()).unwrap();
         assert_eq!(DataPack::load(&live, GAME).unwrap().meta.patch, pack.patch);
         assert!(!previous.exists());
     }
@@ -413,7 +508,7 @@ mod tests {
         ] {
             let (zip, pack) = fixture_zip(home.path(), Some(name), false);
             assert_eq!(
-                extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+                extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()),
                 Err(InstallError::Entry),
                 "{name}",
             );
@@ -437,7 +532,7 @@ mod tests {
                 pack.meta_sha256 = "0".repeat(64);
             }
             assert_eq!(
-                extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+                extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()),
                 Err(InstallError::Integrity),
             );
             assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"old pack");
@@ -459,7 +554,7 @@ mod tests {
             .copy_from_slice(&((MAX_EXTRACTED_BYTES + 1) as u32).to_le_bytes());
         fs::write(&zip, bytes).unwrap();
         assert_eq!(
-            extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+            extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()),
             Err(InstallError::Limit),
         );
     }
@@ -472,7 +567,12 @@ mod tests {
         let blocker = home.path().join("blocker");
         fs::write(&blocker, b"").unwrap();
         assert_eq!(
-            extract(&zip, &blocker.join(ROOT), ROOT, &AtomicBool::new(false)),
+            extract(
+                &zip,
+                &blocker.join(ROOT),
+                ROOT,
+                &InstallCancellation::default()
+            ),
             Err(InstallError::Write),
         );
     }
@@ -509,7 +609,7 @@ mod tests {
 
         let _lock = File::open(live.join("meta.json")).unwrap();
         assert_eq!(
-            extract_and_install(home.path(), &zip, &pack, &AtomicBool::new(false)),
+            extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()),
             Err(InstallError::Replace),
         );
         assert_eq!(

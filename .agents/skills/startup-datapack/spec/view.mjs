@@ -11,7 +11,7 @@ export const colors = {
 };
 
 export const state = (v) => {
-  if (v.reported_success && (v.cancelled_before_commit || v.install_failed)) {
+  if (v.reported_success && (v.cancel || v.install_failed)) {
     return "위반: 취소 후 설치 성공 보고";
   }
   switch (v.phase) {
@@ -28,7 +28,7 @@ export const state = (v) => {
         return "설치 중단 (실패 롤백 / 취소)";
       }
       if (
-        v.cancelled_before_commit &&
+        v.cancel &&
         (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok")
       ) {
         return "취소 후 교체 계속 진행";
@@ -52,7 +52,7 @@ export const state = (v) => {
 };
 
 export const group = (v) => {
-  if (v.reported_success && (v.cancelled_before_commit || v.install_failed)) {
+  if (v.reported_success && (v.cancel || v.install_failed)) {
     return "broken";
   }
   switch (v.phase) {
@@ -67,7 +67,7 @@ export const group = (v) => {
         return "recovery";
       }
       if (
-        v.cancelled_before_commit &&
+        v.cancel &&
         (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok")
       ) {
         return "recovery";
@@ -143,8 +143,8 @@ export const step = (action, from, to) => {
     case "CommitSwapFailsRollbackOk":
     case "CommitSwapFailsRollbackFails":
       return "취소 / 실패 롤백";
-    case "StagePassesCancelCheck":
-      return "검증 및 마지막 취소 검사 통과";
+    case "BeginCommit":
+      return "검증 완료, 교체 시작";
     case "DisplaceLiveOk":
       return "기존 팩을 백업으로 이동";
     case "CommitSwapOk":

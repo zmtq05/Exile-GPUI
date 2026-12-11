@@ -375,29 +375,43 @@ impl Windows {
         }
     }
 
-    pub(super) fn show_panel(&mut self, index: usize, rect: PhysicalRect) -> bool {
-        self.apply_panel_placement(index, rect, true)
+    pub(super) fn show_panel(
+        &mut self,
+        index: usize,
+        rect: PhysicalRect,
+        foreground: impl FnOnce() -> bool,
+    ) -> bool {
+        let hwnd = self.hwnds[index];
+        self.apply_panel_placement(index, rect, || {
+            if !foreground() {
+                return false;
+            }
+            if let Err(error) = window::try_show(hwnd) {
+                log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                window::hide(hwnd);
+                return false;
+            }
+            true
+        })
     }
 
     pub(super) fn place_panel(&mut self, index: usize, rect: PhysicalRect) -> bool {
-        self.apply_panel_placement(index, rect, false)
+        self.apply_panel_placement(index, rect, || true)
     }
 
     /// DPI 변경 메시지가 동기로 들어올 수 있으므로 App 대여 밖의 메인 스레드에서 호출한다.
-    fn apply_panel_placement(&mut self, index: usize, rect: PhysicalRect, show: bool) -> bool {
+    fn apply_panel_placement(
+        &mut self,
+        index: usize,
+        rect: PhysicalRect,
+        reveal: impl FnOnce() -> bool,
+    ) -> bool {
         let hwnd = self.hwnds[index];
         confirm_panel_placement(
             rect,
             place_overlay_and_measure(hwnd, rect),
             (index == PANEL_GUIDE).then_some(&mut self.guide_placement),
-            || {
-                if show && let Err(error) = window::try_show(hwnd) {
-                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-                    window::hide(hwnd);
-                    return false;
-                }
-                true
-            },
+            reveal,
         )
     }
 

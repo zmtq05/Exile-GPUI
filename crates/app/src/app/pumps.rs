@@ -272,7 +272,7 @@ pub(super) fn drain_departing_campaign(
     ready: Option<MenuInput>,
     menu_rx: &async_channel::Receiver<MenuInput>,
     closed_at: Instant,
-    input_age: Option<Duration>,
+    input_age_at_close: Option<Duration>,
 ) -> Vec<MenuInput> {
     // The pumps timestamp observations as they enqueue them on the main thread.
     let pending: Vec<_> = ready
@@ -288,21 +288,33 @@ pub(super) fn drain_departing_campaign(
                 foreground,
                 input_age,
             } => {
-                let sample = (departing_id == Some(attachment_id)).then_some((
-                    observed_at,
-                    foreground,
-                    input_age,
-                ));
+                if observed_at > closed_at && matches!(event, LogEvent::AreaGenerated { .. }) {
+                    // A late area change can split or complete the timer.
+                    session.sample_campaign_timer(closed_at, false, input_age_at_close);
+                }
+                let sample = (departing_id == Some(attachment_id) && observed_at <= closed_at)
+                    .then_some((observed_at, foreground, input_age));
                 apply_sampled_log_event(session, event, tick_ms(), None, sample);
             }
-            MenuInput::TrackerForeground { .. } => {
+            MenuInput::TrackerForeground { observed_at, .. } if observed_at <= closed_at => {
                 sample_queued_foreground(session, departing_id, input);
+            }
+            MenuInput::ToggleTrackerLogPause {
+                observed_at,
+                input_age,
+                ..
+            } if observed_at <= closed_at => {
+                session.set_campaign_log_paused(
+                    !session.campaign_log_paused(),
+                    observed_at,
+                    input_age,
+                );
             }
             MenuInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
             _ => {}
         }
     }
-    session.sample_campaign_timer(closed_at, false, input_age);
+    session.sample_campaign_timer(closed_at, false, input_age_at_close);
     pending
 }
 

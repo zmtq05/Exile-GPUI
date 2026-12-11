@@ -652,7 +652,7 @@ fn install_phase_retitles_the_download_window_and_keeps_cancel() {
     let received = AtomicU64::new(0);
     let downloaded = AtomicBool::new(false);
     let done = AtomicBool::new(false);
-    let cancel = AtomicBool::new(false);
+    let cancel = InstallCancellation::default();
     thread::scope(|scope| {
         scope.spawn(|| {
             // Ends the window even if an assertion below fails.
@@ -670,7 +670,7 @@ fn install_phase_retitles_the_download_window_and_keeps_cancel() {
             }
             assert_eq!(own_progress_window(), Some(window));
             press_cancel(window);
-            while !cancel.load(Ordering::Relaxed) {
+            while !cancel.is_cancelled() {
                 assert!(
                     Instant::now() < deadline,
                     "설치 단계에서 취소가 반영되지 않았습니다"
@@ -680,7 +680,7 @@ fn install_phase_retitles_the_download_window_and_keeps_cancel() {
         });
         show_progress(Game::Poe1, &received, 100, &downloaded, &done, &cancel);
     });
-    assert!(cancel.load(Ordering::Relaxed));
+    assert!(cancel.is_cancelled());
 }
 
 fn repair_run(home: &Path, base: &str) -> RepairOutcome {

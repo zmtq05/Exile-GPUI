@@ -1,11 +1,11 @@
 --------------------------- MODULE OverlayPipeline ---------------------------
 EXTENDS Naturals
 
-CONSTANT Profiles
+CONSTANTS Profiles, SkipLiveCheck
 VARIABLE profile, s
 vars == <<profile, s>>
 Product == {"Anoints", "Alarm", "Fixed", "Notice"}
-LiveCheck == profile \in Product \ {"Fixed"}
+LiveCheck == profile \in Product \ SkipLiveCheck
 EntryCheck == profile \in {"Anoints", "Alarm"}
 Init ==
     /\ profile \in Profiles

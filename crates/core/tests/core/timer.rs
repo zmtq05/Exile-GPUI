@@ -26,6 +26,8 @@ fn campaign_clock_counts_partial_idle_boundary_and_excludes_unfocused_time() {
 #[test]
 fn campaign_poe2_does_not_skip_acts_and_exports_one_interlude() {
     let mut timer = CampaignTimer::default();
+    timer.elapse(Duration::from_secs(60));
+    assert_eq!(timer.display(Game::Poe2, false).total, 0);
     assert_eq!(timer.enter_area(Game::Poe2, 2, false), Split::Unchanged);
     assert!(timer.start(|| "2026-01-01T00:00:00Z".into()));
     for act in [2, 3, 4, 6] {
@@ -37,6 +39,7 @@ fn campaign_poe2_does_not_skip_acts_and_exports_one_interlude() {
     timer.elapse(Duration::from_secs(3));
     assert_eq!(timer.enter_area(Game::Poe2, 6, false), Split::Unchanged);
     assert_eq!(timer.enter_area(Game::Poe2, 10, false), Split::Completed);
+    timer.elapse(Duration::from_secs(60));
     assert_eq!(timer.enter_area(Game::Poe2, 10, false), Split::Unchanged);
     assert!(!timer.start(|| panic!("완료된 실행에 새 이름을 붙일 수 없다")));
     let display = timer.display(Game::Poe2, false);

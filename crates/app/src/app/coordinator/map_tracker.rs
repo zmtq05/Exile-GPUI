@@ -356,7 +356,7 @@ impl Coordinator {
         ) {
             self.sync_map_tracker_view(cx);
         }
-        self.sync_log_pause(cx);
+        self.sync_log_pause(cx, observed_at, input_age);
     }
 
     pub(super) fn handle_map_tracker_event(

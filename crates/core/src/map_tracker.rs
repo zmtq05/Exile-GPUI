@@ -1,6 +1,9 @@
 //! Track map runs across side areas and portal re-entry using the foreground and idle clock.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use crate::{
     datapack::{Names, is_hideout},
@@ -13,6 +16,7 @@ use crate::{
 pub const MAP_RUNS_CSV_HEADER: &str =
     "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n";
 pub const MAX_RECENT_RUNS: usize = 50;
+const MAX_FINISHED_SEEDED_INSTANCES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeagueMechanic {
@@ -437,7 +441,6 @@ struct ActiveMap {
     area_id: String,
     seed: Option<u64>,
     name: String,
-    awaiting_name: bool,
     level: u32,
     elapsed: Duration,
     deaths: u32,
@@ -455,7 +458,8 @@ pub struct MapTracker {
     reminded_generation: Option<u64>,
     pending_reminder: Option<Vec<LeagueMechanic>>,
     active: Option<ActiveMap>,
-    completed_instance: Option<(String, u64)>,
+    finished_seeded_instances: VecDeque<(String, u64)>,
+    awaiting_name_generation: Option<u64>,
     run_generation: u64,
     clock: CampaignClock,
     stats: MapSessionStats,
@@ -474,7 +478,8 @@ impl Default for MapTracker {
             reminded_generation: None,
             pending_reminder: None,
             active: None,
-            completed_instance: None,
+            finished_seeded_instances: VecDeque::new(),
+            awaiting_name_generation: None,
             run_generation: 0,
             clock: CampaignClock::default(),
             stats: MapSessionStats::default(),
@@ -587,13 +592,18 @@ impl MapTracker {
                 match kind {
                     AreaKind::Map => {
                         if self
-                            .completed_instance
-                            .as_ref()
-                            .is_some_and(|(id, completed_seed)| {
+                            .finished_seeded_instances
+                            .iter()
+                            .any(|(id, completed_seed)| {
                                 id == area.as_str() && *seed == Some(*completed_seed)
                             })
                         {
-                            return changed;
+                            self.awaiting_name_generation = None;
+                            if let Some(active) = &mut self.active {
+                                active.location = Location::Outside;
+                            }
+                            self.clock.stop();
+                            return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
                             active.area_id == area.as_str() && active.seed == *seed
@@ -603,11 +613,13 @@ impl MapTracker {
                                 changed = true;
                             }
                             active.location = Location::InMap;
-                            active.awaiting_name = false;
+                            self.awaiting_name_generation = None;
                         } else {
-                            self.completed_instance = None;
                             self.finalize_active();
                             self.run_generation += 1;
+                            // A name-only notice may still belong to the previous run.
+                            self.awaiting_name_generation
+                                .get_or_insert(self.run_generation);
                             self.active = Some(ActiveMap {
                                 run_generation: self.run_generation,
                                 started_at: stamp(),
@@ -617,7 +629,6 @@ impl MapTracker {
                                     || area.as_str().to_owned(),
                                     |entry| entry.ko.clone(),
                                 ),
-                                awaiting_name: true,
                                 level: *level,
                                 elapsed: Duration::ZERO,
                                 deaths: 0,
@@ -635,6 +646,7 @@ impl MapTracker {
                         changed
                     }
                     AreaKind::Side => {
+                        self.awaiting_name_generation = None;
                         if !self.track_side_areas {
                             self.clock.stop();
                         } else if self.active.is_some() && !self.clock.running() {
@@ -643,11 +655,11 @@ impl MapTracker {
                         }
                         if let Some(active) = self.active.as_mut() {
                             active.location = Location::InSide;
-                            active.awaiting_name = false;
                         }
                         changed
                     }
                     AreaKind::Hideout | AreaKind::Town | AreaKind::Other => {
+                        self.awaiting_name_generation = None;
                         if let Some(active) = &mut self.active {
                             if was_ticking
                                 && matches!(kind, AreaKind::Hideout | AreaKind::Town)
@@ -666,7 +678,6 @@ impl MapTracker {
                                 }
                             }
                             active.location = Location::Outside;
-                            active.awaiting_name = false;
                         }
                         self.clock.stop();
                         changed || was_ticking
@@ -675,11 +686,14 @@ impl MapTracker {
             }
             LogEvent::AreaEntered { name } => {
                 let name = name.trim();
-                let Some(active) = self.active.as_mut().filter(|active| active.awaiting_name)
+                let generation = self.awaiting_name_generation.take();
+                let Some(active) = self
+                    .active
+                    .as_mut()
+                    .filter(|active| generation == Some(active.run_generation))
                 else {
                     return false;
                 };
-                active.awaiting_name = false;
                 if name.is_empty() || active.name == name {
                     return false;
                 }
@@ -733,8 +747,8 @@ impl MapTracker {
         }
         if let Some(active) = &mut self.active {
             active.location = Location::Outside;
-            active.awaiting_name = false;
         }
+        self.awaiting_name_generation = None;
         was_ticking
     }
 
@@ -758,6 +772,7 @@ impl MapTracker {
         foreground: bool,
         input_age: Option<Duration>,
     ) -> bool {
+        self.awaiting_name_generation = None;
         self.sample(now, foreground, input_age);
         self.finalize_active()
     }
@@ -776,8 +791,15 @@ impl MapTracker {
         else {
             return false;
         };
-        self.completed_instance = active.seed.map(|seed| (active.area_id.clone(), seed));
-        self.finish_active(now, foreground, input_age)
+        if let Some(seed) = active.seed {
+            if self.finished_seeded_instances.len() == MAX_FINISHED_SEEDED_INSTANCES {
+                self.finished_seeded_instances.pop_front();
+            }
+            self.finished_seeded_instances
+                .push_back((active.area_id.clone(), seed));
+        }
+        self.sample(now, foreground, input_age);
+        self.finalize_active()
     }
 
     fn finalize_active(&mut self) -> bool {

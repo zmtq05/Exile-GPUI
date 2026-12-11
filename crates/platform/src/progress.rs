@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use exile_core::datapack::install::InstallCancellation;
 use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -9,7 +10,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
-            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
+            Input::KeyboardAndMouse::{EnableWindow, GetCapture, ReleaseCapture, SetCapture},
             WindowsAndMessaging::*,
         },
     },
@@ -30,7 +31,7 @@ pub fn run_progress(
     total: u64,
     installing: &AtomicBool,
     done: &AtomicBool,
-    cancel: &AtomicBool,
+    cancel: &InstallCancellation,
 ) -> Result<()> {
     if done.load(Ordering::Relaxed) {
         return Ok(());
@@ -101,7 +102,7 @@ fn pump<'a>(
     received: &AtomicU64,
     total: u64,
     done: &AtomicBool,
-    cancel: &AtomicBool,
+    cancel: &InstallCancellation,
 ) -> Result<()> {
     // SAFETY: The HWNDs belong to this thread and outlive every message handled below.
     unsafe {
@@ -156,6 +157,10 @@ fn pump<'a>(
             SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), None);
         }
         let (title, mut shown_installing) = phase();
+        let mut shown_committing = cancel.is_committing();
+        if shown_committing {
+            let _ = EnableWindow(button, false);
+        }
         set_text(window, title)?;
         set_progress_text(
             label,
@@ -172,17 +177,22 @@ fn pump<'a>(
             match GetMessageW(&mut message, Some(window), 0, 0).0 {
                 -1 => return Err(Error::from_thread()),
                 0 => {
-                    cancel.store(true, Ordering::Relaxed);
+                    cancel.request_cancel();
                     break;
                 }
                 _ => {}
             }
             match message.message {
                 CANCEL_MESSAGE | WM_CLOSE if message.hwnd == window => {
-                    cancel.store(true, Ordering::Relaxed);
-                    break;
+                    if cancel.request_cancel() {
+                        break;
+                    }
                 }
                 WM_TIMER if message.hwnd == window && message.wParam.0 == TIMER_ID => {
+                    if !shown_committing && cancel.is_committing() {
+                        let _ = EnableWindow(button, false);
+                        shown_committing = true;
+                    }
                     let (title, installing) = phase();
                     if installing != shown_installing {
                         set_text(window, title)?;
@@ -202,8 +212,12 @@ fn pump<'a>(
                     let y = i32::from((message.lParam.0 >> 16) as i16);
                     let mut bounds = RECT::default();
                     GetClientRect(button, &mut bounds)?;
-                    if x >= 0 && x < bounds.right && y >= 0 && y < bounds.bottom {
-                        cancel.store(true, Ordering::Relaxed);
+                    if x >= 0
+                        && x < bounds.right
+                        && y >= 0
+                        && y < bounds.bottom
+                        && cancel.request_cancel()
+                    {
                         break;
                     }
                 }

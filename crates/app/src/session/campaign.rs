@@ -133,13 +133,29 @@ impl Session {
         self.bank.current_mut().dirty = true;
     }
 
+    pub(crate) fn campaign_log_paused(&self) -> bool {
+        self.campaign_log_paused
+    }
+
+    pub(crate) fn set_campaign_log_paused(
+        &mut self,
+        paused: bool,
+        now: Instant,
+        input_age: Option<Duration>,
+    ) {
+        if paused && !self.campaign_log_paused {
+            self.sample_campaign_timer(now, false, input_age);
+        }
+        self.campaign_log_paused = paused;
+    }
+
     pub(crate) fn sample_campaign_timer(
         &mut self,
         now: Instant,
         foreground: bool,
         input_age: Option<Duration>,
     ) -> bool {
-        if !self.campaign_timer_enabled() {
+        if self.campaign_log_paused || !self.campaign_timer_enabled() {
             return false;
         }
         let elapsed = self.campaign_clock.sample(now, foreground, input_age);

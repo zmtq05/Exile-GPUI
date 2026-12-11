@@ -122,7 +122,9 @@ impl CampaignTimer {
     }
 
     pub fn elapse(&mut self, duration: Duration) {
-        self.current = self.current.saturating_add(duration);
+        if self.has_started() && !self.completed {
+            self.current = self.current.saturating_add(duration);
+        }
     }
 
     pub fn enter_area(&mut self, game: Game, act: u8, is_hideout: bool) -> Split {
