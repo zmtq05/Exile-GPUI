@@ -40,7 +40,9 @@ use self::{
 };
 use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
-    pumps::{CopyNoticeInput, copy_notice_pump, sample_campaign_timer, watch_pump},
+    pumps::{
+        CopyNoticeInput, copy_notice_pump, datapack_update_pump, sample_campaign_timer, watch_pump,
+    },
     settings_door::{OpenSettings, SettingsDoor, SettingsWiring},
     slots::{ImportOrigin, SlotOverlay},
     windows::{Attached, PanelVisibility, Windows},
@@ -385,6 +387,7 @@ pub(super) fn start(
         copy_files,
         notices: startup_notices,
         restart_section,
+        datapack_update,
     } = startup;
     let (copy_tx, copy_rx) = async_channel::unbounded();
     let copy_task = copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
@@ -427,6 +430,9 @@ pub(super) fn start(
         }),
         tx: menu_tx.clone(),
     };
+    if let Some(update) = datapack_update {
+        datapack_update_pump(cx, update, &settings_wiring.settings, notice_tx.clone());
+    }
     let campaign_model = model.clone();
     let guide_enabled = settings.guide.enabled;
     let campaign_settings = cx.observe(&settings_wiring.settings, move |settings, cx| {

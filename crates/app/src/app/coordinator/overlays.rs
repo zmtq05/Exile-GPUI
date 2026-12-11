@@ -371,15 +371,14 @@ impl Coordinator {
         let guide_visible = guide_was_shown && self.shown.guide;
         let target = || {
             let hwnd = self.windows.hwnds[PANEL_GUIDE];
-            let (monitor, guide) = if guide_visible {
-                window::flush_deferred();
-                (window::monitor_rect(hwnd).ok(), window::outer_rect(hwnd))
-            } else {
-                (None, None)
-            };
+            let guide = guide_visible
+                .then(|| {
+                    window::flush_deferred();
+                    window::outer_rect(hwnd)
+                })
+                .flatten();
             HintTarget {
                 client: current.rect,
-                monitor,
                 guide,
             }
         };

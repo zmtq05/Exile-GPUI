@@ -186,21 +186,47 @@ impl SlotBank {
             .map(|life| life.epoch)
     }
 
+    fn free_slot(&self) -> Result<u8, UiNotice> {
+        (1..=9)
+            .find(|slot| {
+                !self.entries.contains_key(slot) && !self.lifetimes[usize::from(*slot - 1)].reserved
+            })
+            .ok_or_else(|| {
+                UiNotice::new(
+                    "slots-full",
+                    "가이드 9개가 모두 저장되어 있습니다",
+                    NoticeLevel::Error,
+                )
+            })
+    }
+
+    /// Adds an empty guide in the lowest free number and returns that number.
+    pub(crate) fn create(
+        &mut self,
+        pack: &DataPack,
+        guide: &Guide,
+        guide_enabled: bool,
+    ) -> Result<u8, UiNotice> {
+        let slot = self.free_slot()?;
+        let mut runtime = RuntimeSlot::restore(
+            SlotState::default(),
+            true,
+            None,
+            pack,
+            guide,
+            guide_enabled,
+            &mut self.notices,
+        )
+        .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
+        runtime.dirty = true;
+        self.entries.insert(slot, runtime);
+        Ok(slot)
+    }
+
     pub(crate) fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
         let is_new = target == ImportTarget::New;
         let slot = if is_new {
-            (1..=9)
-                .find(|slot| {
-                    !self.entries.contains_key(slot)
-                        && !self.lifetimes[usize::from(*slot - 1)].reserved
-                })
-                .ok_or_else(|| {
-                    UiNotice::new(
-                        "slots-full",
-                        "슬롯 9개가 모두 사용 중입니다",
-                        NoticeLevel::Error,
-                    )
-                })?
+            self.free_slot()?
         } else {
             if !self.current().writable {
                 return Err(read_only());
@@ -259,10 +285,9 @@ impl SlotBank {
         guide: &Guide,
         guide_enabled: bool,
     ) -> Result<(), UiNotice> {
-        let runtime = self
-            .entries
-            .get(&slot)
-            .ok_or_else(|| UiNotice::new("slot-missing", "슬롯이 없습니다", NoticeLevel::Error))?;
+        let runtime = self.entries.get(&slot).ok_or_else(|| {
+            UiNotice::new("slot-missing", "가이드가 없습니다", NoticeLevel::Error)
+        })?;
         if !runtime.writable {
             return Err(read_only());
         }
@@ -441,7 +466,7 @@ impl RuntimeSlot {
 pub(crate) fn read_only() -> UiNotice {
     UiNotice::new(
         "slot-read-only",
-        "읽기 전용 슬롯은 변경하거나 삭제할 수 없습니다",
+        "읽기 전용 가이드는 변경하거나 삭제할 수 없습니다",
         NoticeLevel::Error,
     )
 }

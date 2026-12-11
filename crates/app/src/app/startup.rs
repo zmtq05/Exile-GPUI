@@ -20,7 +20,6 @@ use super::{GuideFadeWatch, RuntimeAppState};
 use crate::{
     datapack_update::RepairOutcome,
     dirs::{AppDirs, migrate_legacy_poe1},
-    restart::RestartRequest,
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
@@ -291,16 +290,6 @@ pub(crate) fn load_startup_pack<'a>(
         }
     }
     (default_dir, DataPack::load(default_dir, game))
-}
-
-/// Settings-save restarts reuse the pack the previous run already checked; a game switch or a
-/// missing user pack still needs the automatic download.
-pub(super) fn checks_pack_update(
-    restart: Option<&RestartRequest>,
-    managed: bool,
-    has_user_pack: bool,
-) -> bool {
-    managed && (!has_user_pack || restart.is_none_or(|request| request.section.is_none()))
 }
 
 /// The app downloads and repairs only the user-folder pack, never a bundled or configured one.
@@ -631,38 +620,6 @@ mod tests {
         let warning = pack_load_failure(&mismatch, &override_dir);
         assert!(warning.contains("meta.json"));
         assert!(!warning.contains("private-"));
-    }
-
-    #[test]
-    fn pack_update_is_skipped_only_for_settings_restarts_with_a_user_pack() {
-        use crate::ui::settings_window::SettingsSection;
-
-        let settings = RestartRequest {
-            pid: 1,
-            section: Some(SettingsSection::General),
-        };
-        let game_switch = RestartRequest {
-            pid: 1,
-            section: None,
-        };
-        for (restart, managed, has_user_pack, checks) in [
-            (None, true, true, true),
-            (None, true, false, true),
-            (Some(&game_switch), true, true, true),
-            (Some(&game_switch), true, false, true),
-            (Some(&settings), true, false, true),
-            (Some(&settings), true, true, false),
-            (None, false, false, false),
-            (Some(&game_switch), false, false, false),
-            (Some(&settings), false, false, false),
-        ] {
-            assert_eq!(
-                checks_pack_update(restart, managed, has_user_pack),
-                checks,
-                "{:?} managed={managed} pack={has_user_pack}",
-                restart.map(|request| request.section)
-            );
-        }
     }
 
     fn copy_dir(from: &Path, to: &Path) {

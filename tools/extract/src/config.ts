@@ -13,6 +13,9 @@ export const POE2_COLUMNS: Record<string, readonly string[]> = {
   ItemClasses: ["Id", "Name"],
   Characters: ["Id", "Name"],
   Ascendancy: ["Id", "Name", "Character"],
+  NPCs: ["Id", "Name"],
+  MonsterVarieties: ["Id", "Name"],
+  Quest: ["Id", "Act", "Name"],
 };
 
 export const KOREAN_CHECKS = {

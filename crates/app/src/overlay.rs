@@ -62,43 +62,6 @@ pub fn guide_rect(
     }
 }
 
-pub(crate) fn guide_hint_rect(
-    screen: PhysicalRect,
-    guide: PhysicalRect,
-    (image_width, image_height): (u32, u32),
-) -> Option<PhysicalRect> {
-    let top = i64::from(screen.y);
-    let bottom = top + i64::from(screen.height);
-    let guide_top = i64::from(guide.y);
-    let guide_bottom = guide_top + i64::from(guide.height);
-    let above = i64::from(guide.center().y) >= top + i64::from(screen.height / 2);
-    let anchor = (if above { guide_top } else { guide_bottom }).clamp(top, bottom);
-    let room = (if above { anchor - top } else { bottom - anchor }) as u64;
-    let min_width = screen.width / 4;
-    let width = u64::from(guide.width.max(min_width).min(screen.width))
-        .min(room * u64::from(image_width) / u64::from(image_height)) as u32;
-    if width == 0 {
-        log::debug!("그림 힌트를 둘 자리가 없습니다: 가이드 위·아래 여유 {room}px");
-        return None;
-    }
-    let height =
-        (u64::from(width) * u64::from(image_height) / u64::from(image_width)).max(1) as u32;
-    let y = if above {
-        anchor - i64::from(height)
-    } else {
-        anchor
-    };
-    Some(clamp_into(
-        PhysicalRect {
-            x: guide.x,
-            y: y as i32,
-            width,
-            height,
-        },
-        screen,
-    ))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LayoutPlan {
     pub(crate) rect: PhysicalRect,
@@ -106,35 +69,78 @@ pub(crate) struct LayoutPlan {
     pub(crate) gap: f32,
 }
 
-pub(crate) fn layout_column_rect(client: PhysicalRect, sizes: &[(f32, f32)]) -> Option<LayoutPlan> {
-    let margin = (client.height / 200) as f32;
-    let gap = margin;
+/// 지역 배치도·그림 힌트 세로 열. 게임 창 좌우 30% 띠 안에만 두어 캐릭터가 있는
+/// 가운데 40%를 비운다. 배치도는 가이드 반대쪽, 그림 힌트는 가이드 쪽 띠에 둔다.
+/// 가이드가 왼쪽에 치우치지 않으면 배치도는 왼쪽, 힌트는 오른쪽이다.
+/// 가이드가 띠에 걸치면 그 위·아래 중 넓은 쪽에 둔다. 1080p에서 원본 크기가 상한이다.
+pub(crate) fn picture_column_rect(
+    client: PhysicalRect,
+    guide: Option<PhysicalRect>,
+    layouts: bool,
+    sizes: &[(f32, f32)],
+) -> Option<LayoutPlan> {
+    let margin = i64::from(client.height / 200);
+    let gap = margin as f32;
     let gaps = gap * sizes.len().saturating_sub(1) as f32;
     let total_height = sizes.iter().map(|size| size.1).sum::<f32>();
     let widest = sizes.iter().map(|size| size.0).fold(0., f32::max);
     if total_height <= 0. || widest <= 0. {
         return None;
     }
+    let left = i64::from(client.x);
+    let right = left + i64::from(client.width);
+    let top = i64::from(client.y);
+    let bottom = top + i64::from(client.height);
+    let band = i64::from(client.width) * 3 / 10;
+    let guide_left = guide.is_some_and(|guide| {
+        i64::from(guide.center().x) < left + i64::from(client.width / 2) - band / 2
+    });
+    let on_left = layouts != guide_left;
+    let (band_start, band_end) = if on_left {
+        (left, left + band)
+    } else {
+        (right - band, right)
+    };
+    let (span_top, span_bottom) = guide
+        .filter(|guide| {
+            let guide_x = i64::from(guide.x);
+            guide_x < band_end && guide_x + i64::from(guide.width) > band_start
+        })
+        .map_or((top, bottom), |guide| {
+            let guide_top = i64::from(guide.y).clamp(top, bottom);
+            let guide_bottom = (i64::from(guide.y) + i64::from(guide.height)).clamp(top, bottom);
+            if guide_top - top >= bottom - guide_bottom {
+                (top, guide_top)
+            } else {
+                (guide_bottom, bottom)
+            }
+        });
+    let room_height = (span_bottom - span_top - 2 * margin) as f32;
+    let room_width = (band - margin) as f32;
     let factor = (client.height as f32 / 1080.)
-        .min((client.height as f32 - 2. * margin - gaps) / total_height)
-        .min((client.width as f32 - 2. * margin) / widest);
+        .min((room_height - gaps) / total_height)
+        .min(room_width / widest);
     let width = (widest * factor).round();
     let height = (total_height * factor + gaps).round();
     if factor <= 0. || width < 1. || height < 1. {
         log::debug!(
-            "지역 배치 그림을 둘 자리가 없습니다: 게임 창 {}×{}, 그림 {}장",
+            "그림 {}장을 둘 자리가 없습니다: 게임 창 {}×{}",
+            sizes.len(),
             client.width,
-            client.height,
-            sizes.len()
+            client.height
         );
         return None;
     }
+    let x = if on_left {
+        left + margin
+    } else {
+        right - margin - width as i64
+    };
+    let y = span_top + (span_bottom - span_top - height as i64) / 2;
     Some(LayoutPlan {
         rect: PhysicalRect {
-            x: client.x.saturating_add(margin as i32),
-            y: client
-                .y
-                .saturating_add(((client.height as f32 - height) / 2.) as i32),
+            x: x as i32,
+            y: y as i32,
             width: width as u32,
             height: height as u32,
         },

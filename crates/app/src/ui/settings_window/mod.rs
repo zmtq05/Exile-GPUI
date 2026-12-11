@@ -11,7 +11,10 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 
-use crate::omni::DetectOutcome;
+use crate::{
+    datapack_update::{UpdateControl, UpdateState},
+    omni::DetectOutcome,
+};
 
 use super::{
     SessionModel,
@@ -149,6 +152,14 @@ pub struct UiSettings {
     file_write: Arc<Mutex<()>>,
     queue: SaveState,
     saving: Option<Task<()>>,
+    datapack: Option<DatapackStatus>,
+}
+
+/// The background data pack update this run started, shown under the advanced paths.
+struct DatapackStatus {
+    state: UpdateState,
+    control: Arc<UpdateControl>,
+    restart_failed: bool,
 }
 
 #[derive(Default)]
@@ -315,7 +326,7 @@ impl SettingsWindow {
             model.apply_error.clone(),
             cx,
         );
-        let search = SearchEdits::new(cx);
+        let search = SearchEdits::new(window, cx);
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
             cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {

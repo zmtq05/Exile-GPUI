@@ -7,11 +7,22 @@ use gpui::{prelude::*, *};
 use super::{SettingsWindow, TextInput};
 use crate::ui::{
     map_info::is_left_click,
+    text_input::TextInputEvent,
     theme::{self, ButtonKind, Theme},
 };
 
 impl SettingsWindow {
     pub(super) fn rebuild_note_inputs(&mut self, cx: &mut Context<Self>) {
+        // The constructor and with_qol initialize the inputs before the window is used.
+        self.preset_input = cx.new(|cx| TextInput::new("", cx));
+        cx.subscribe(&self.preset_input, |this, _, event, cx| match event {
+            TextInputEvent::Submit => this.add_alarm_preset(cx),
+        })
+        .detach();
+        self.refresh_note_inputs(cx);
+    }
+
+    fn refresh_note_inputs(&mut self, cx: &mut Context<Self>) {
         self.note_inputs.clear();
         let Some(tab) = self
             .qol
@@ -52,6 +63,24 @@ impl SettingsWindow {
             })
             .detach();
             self.note_inputs.push(input);
+        }
+    }
+
+    fn add_alarm_preset(&mut self, cx: &mut Context<Self>) {
+        if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
+            return;
+        }
+        let mins = self.preset_input.read(cx).text().trim().parse::<u16>();
+        let Ok(mins @ 1..=720) = mins else {
+            self.qol_error = Some("1~720 사이의 분을 입력하세요.".into());
+            cx.notify();
+            return;
+        };
+        if self.edit_qol(cx, |notes| {
+            notes.add_preset(mins);
+        }) {
+            self.preset_input
+                .update(cx, |input, cx| input.set_text("", cx));
         }
     }
 
@@ -178,7 +207,7 @@ impl SettingsWindow {
                         cx,
                         move |this, cx| {
                             if this.edit_qol(cx, |notes| notes.select_tab(index)) {
-                                this.rebuild_note_inputs(cx);
+                                this.refresh_note_inputs(cx);
                             }
                         },
                     ))
@@ -191,7 +220,7 @@ impl SettingsWindow {
                 cx,
                 |this, cx| {
                     if this.edit_qol(cx, NotepadStore::add_tab) {
-                        this.rebuild_note_inputs(cx);
+                        this.refresh_note_inputs(cx);
                     }
                 },
             ));
@@ -229,7 +258,7 @@ impl SettingsWindow {
                             cx,
                             move |this, cx| {
                                 if this.edit_qol(cx, |notes| notes.delete_tab(active)) {
-                                    this.rebuild_note_inputs(cx);
+                                    this.refresh_note_inputs(cx);
                                 }
                             },
                         )),
@@ -257,7 +286,7 @@ impl SettingsWindow {
                                     cx,
                                     move |this, cx| {
                                         if this.edit_qol(cx, |notes| notes.delete_line(index)) {
-                                            this.rebuild_note_inputs(cx);
+                                            this.refresh_note_inputs(cx);
                                         }
                                     },
                                 ))
@@ -271,7 +300,7 @@ impl SettingsWindow {
                     cx,
                     |this, cx| {
                         if this.edit_qol(cx, NotepadStore::add_line) {
-                            this.rebuild_note_inputs(cx);
+                            this.refresh_note_inputs(cx);
                         }
                     },
                 )));
@@ -326,20 +355,7 @@ impl SettingsWindow {
                         alarm,
                         scale,
                         cx,
-                        |this, cx| {
-                            let mins = this.preset_input.read(cx).text().trim().parse::<u16>();
-                            let Ok(mins @ 1..=720) = mins else {
-                                this.qol_error = Some("1~720 사이의 분을 입력하세요.".into());
-                                cx.notify();
-                                return;
-                            };
-                            if this.edit_qol(cx, |notes| {
-                                notes.add_preset(mins);
-                            }) {
-                                this.preset_input
-                                    .update(cx, |input, cx| input.set_text("", cx));
-                            }
-                        },
+                        Self::add_alarm_preset,
                     ))
                     .child(self.qol_button(
                         "qol-reset-presets",

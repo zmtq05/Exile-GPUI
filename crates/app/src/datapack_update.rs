@@ -1,10 +1,11 @@
-//! Finish any automatic pack update before GPUI opens files from the live pack.
+//! Keeps the managed pack current. A first install blocks startup behind the progress window;
+//! a working pack is updated in the background and swapped in at the next start.
 
 use std::{
     fmt::Write as _,
     fs::{self, File},
-    io::Write,
-    path::Path,
+    io::{self, Write},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -28,7 +29,7 @@ use exile_core::{
 use futures::{
     AsyncReadExt as _,
     executor::block_on,
-    future::{AbortHandle, Abortable},
+    future::{AbortHandle, AbortRegistration, Abortable},
 };
 use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, RedirectPolicy, Request};
 use reqwest_client::ReqwestClient;
@@ -118,67 +119,333 @@ fn local(message: &'static str) -> anyhow::Error {
     fail(UpdateFailureKind::LocalInstall, message)
 }
 
-#[derive(Debug)]
-pub(crate) struct Ensured {
-    pub(crate) notices: Vec<UiNotice>,
-    /// A download ran or was cancelled, so a load failure may only restore the local backup.
-    pub(crate) downloaded: bool,
-}
-
-/// `None` is a first-install cancellation and ends startup without a dialog.
-pub(crate) fn ensure(
+/// Installs the first managed pack behind the progress window. `None` is a cancellation, which
+/// ends startup without a dialog.
+pub(crate) fn first_install(
     home: &Path,
     game: Game,
     client: &Arc<ReqwestClient>,
     user_agent: &str,
     release_url: &str,
-) -> Result<Option<Ensured>, PublicStartupError> {
-    let recovery = restore_backup(home, game);
-    let meta = home.join(datapack_dir_name(game)).join("meta.json");
-    let has_pack = meta.is_file();
-    let checked = |notices| {
-        Some(Ensured {
-            notices,
-            downloaded: false,
-        })
-    };
-    if let Err(error) = recovery {
+) -> Result<Option<UiNotice>, PublicStartupError> {
+    if let Err(error) = restore_backup(home, game) {
         log::warn!("{error}");
-        return update_failure(game, has_pack, UpdateFailureKind::LocalInstall).map(checked);
+        return Err(startup_failure(game, UpdateFailureKind::LocalInstall));
     }
-    let pack = match fetch_manifest(Arc::clone(client), game, release_url) {
-        Ok(pack) => pack,
-        Err(error) => return manifest_failure(game, has_pack, error).map(checked),
-    };
-    if file_hash(&meta).is_ok_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256)) {
-        return Ok(checked(Vec::new()));
-    }
-    let downloaded = |notices| {
-        Some(Ensured {
-            notices,
-            downloaded: true,
-        })
-    };
+    let pack = fetch_manifest(Arc::clone(client), game, release_url)
+        .map_err(|error| manifest_failure(game, &error))?;
     match download_and_install(home, game, &pack, user_agent, release_url) {
-        Ok(()) => Ok(downloaded(vec![UiNotice::new(
+        Ok(()) => Ok(Some(UiNotice::new(
             UPDATE_NOTICE,
-            format!("데이터 팩을 패치 {}로 갱신했습니다", pack.patch),
+            format!("데이터 팩 패치 {}를 설치했습니다", pack.patch),
             NoticeLevel::Info,
-        )])),
-        Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(if has_pack {
-            downloaded(Vec::new())
-        } else {
-            None
-        }),
+        ))),
+        Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(None),
         Err(error) => {
-            log::warn!("데이터 팩 갱신 실패: {error}");
-            update_failure(game, has_pack, UpdateFailureKind::of(&error)).map(downloaded)
+            log::warn!("데이터 팩 설치 실패: {error}");
+            Err(startup_failure(game, UpdateFailureKind::of(&error)))
         }
     }
 }
 
+/// The background update of a working pack. Each state replaces the previous one; the last state
+/// a worker reports is one of the finished states.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateState {
+    Checking,
+    Downloading {
+        received: u64,
+        total: u64,
+    },
+    Installing,
+    UpToDate,
+    /// A verified pack waits in the staging folder until the next start swaps it in.
+    Ready {
+        patch: String,
+    },
+    NeedsNewerApp,
+    Cancelled,
+    /// The release list could not be read; like an offline start, this raises no notice.
+    CheckFailed(String),
+    Failed(String),
+}
+
+impl UpdateState {
+    pub(crate) fn is_running(&self) -> bool {
+        matches!(
+            self,
+            Self::Checking | Self::Downloading { .. } | Self::Installing
+        )
+    }
+
+    pub(crate) fn text(&self) -> String {
+        const MIB: f64 = 1024.0 * 1024.0;
+        match self {
+            Self::Checking => "새 데이터 팩 확인 중".into(),
+            Self::Downloading { received, total } => format!(
+                "다운로드 중 {:.1}/{:.1} MB",
+                *received as f64 / MIB,
+                *total as f64 / MIB
+            ),
+            Self::Installing => "설치 중".into(),
+            Self::UpToDate => "최신 데이터 팩을 사용 중입니다".into(),
+            Self::Ready { patch } => format!("패치 {patch} 준비됨 · 다시 시작하면 적용됩니다"),
+            Self::NeedsNewerApp => "새 데이터 팩은 더 최신 프로그램이 필요합니다".into(),
+            Self::Cancelled => "갱신을 취소했습니다. 기존 팩을 사용합니다".into(),
+            Self::CheckFailed(reason) => format!("확인 실패: {reason}"),
+            Self::Failed(reason) => format!("갱신 실패: {reason}. 기존 팩을 사용합니다"),
+        }
+    }
+
+    pub(crate) fn notice(&self) -> Option<UiNotice> {
+        let (text, level) = match self {
+            Self::Ready { patch } => (
+                format!("데이터 팩 패치 {patch}를 받았습니다. 다시 시작하면 적용됩니다"),
+                NoticeLevel::Info,
+            ),
+            Self::NeedsNewerApp => (
+                "새 데이터 팩은 더 최신 프로그램이 필요합니다".into(),
+                NoticeLevel::Info,
+            ),
+            Self::Failed(_) => (
+                "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다".into(),
+                NoticeLevel::Error,
+            ),
+            _ => return None,
+        };
+        Some(UiNotice::new(UPDATE_NOTICE, text, level))
+    }
+}
+
+/// Stops a background update until its install starts moving folders.
+pub(crate) struct UpdateControl {
+    cancel: InstallCancellation,
+    abort: AbortHandle,
+}
+
+impl UpdateControl {
+    pub(crate) fn new() -> (Self, AbortRegistration) {
+        let (abort, registration) = AbortHandle::new_pair();
+        (
+            Self {
+                cancel: InstallCancellation::default(),
+                abort,
+            },
+            registration,
+        )
+    }
+
+    pub(crate) fn cancel(&self) {
+        if self.cancel.request_cancel() {
+            self.abort.abort();
+        }
+    }
+}
+
+pub(crate) struct UpdateProgress {
+    pub(crate) control: Arc<UpdateControl>,
+    pub(crate) states: async_channel::Receiver<UpdateState>,
+}
+
+pub(crate) struct UpdateWorker {
+    control: Arc<UpdateControl>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for UpdateWorker {
+    fn drop(&mut self) {
+        self.control.cancel();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::warn!("데이터 팩 갱신 작업이 중단되었습니다");
+        }
+    }
+}
+
+/// Checks for a newer pack while the app runs on the installed one, and stages it beside the live
+/// folder. The live folder stays untouched: the running app keeps reading and watching it.
+pub(crate) struct BackgroundUpdate {
+    pub(crate) home: PathBuf,
+    pub(crate) game: Game,
+    pub(crate) client: Arc<ReqwestClient>,
+    pub(crate) user_agent: String,
+    pub(crate) release_url: String,
+}
+
+impl BackgroundUpdate {
+    pub(crate) fn spawn(self) -> (UpdateWorker, UpdateProgress) {
+        let (control, registration) = UpdateControl::new();
+        let control = Arc::new(control);
+        let (sender, receiver) = async_channel::unbounded();
+        let worker = Arc::clone(&control);
+        let report = sender.clone();
+        let spawned = thread::Builder::new()
+            .name("datapack-update".into())
+            .spawn(move || {
+                let last = self.run(&worker.cancel, registration, |state| {
+                    let _ = report.send_blocking(state);
+                });
+                let _ = report.send_blocking(last);
+            });
+        if spawned.is_err() {
+            let _ = sender.try_send(UpdateState::Failed(
+                "데이터 팩 갱신 작업을 시작하지 못했습니다".into(),
+            ));
+        }
+        (
+            UpdateWorker {
+                control: Arc::clone(&control),
+                thread: spawned.ok(),
+            },
+            UpdateProgress {
+                control,
+                states: receiver,
+            },
+        )
+    }
+
+    /// Reports each running state and returns the finished one.
+    fn run(
+        &self,
+        cancel: &InstallCancellation,
+        registration: AbortRegistration,
+        report: impl Fn(UpdateState),
+    ) -> UpdateState {
+        report(UpdateState::Checking);
+        let manifest = fetch_manifest(Arc::clone(&self.client), self.game, &self.release_url);
+        if cancel.is_cancelled() {
+            return UpdateState::Cancelled;
+        }
+        let pack = match manifest {
+            Ok(pack) => pack,
+            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
+                return UpdateState::NeedsNewerApp;
+            }
+            Err(error) => {
+                log::warn!("데이터 팩 목록 확인 실패: {error}");
+                return UpdateState::CheckFailed(error.to_string());
+            }
+        };
+        let meta = self
+            .home
+            .join(datapack_dir_name(self.game))
+            .join("meta.json");
+        if file_hash(&meta).is_ok_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256)) {
+            return UpdateState::UpToDate;
+        }
+        let staging = staging_home(&self.home, self.game);
+        let total = pack.size;
+        report(UpdateState::Downloading { received: 0, total });
+        let mut shown = 0;
+        let result = fs::create_dir_all(&staging)
+            .map_err(|_| local("데이터 팩 다운로드 폴더를 만들지 못했습니다"))
+            .and_then(|()| {
+                fetch_and_install(
+                    &staging,
+                    &pack,
+                    &self.user_agent,
+                    &self.release_url,
+                    cancel,
+                    registration,
+                    |received| {
+                        // One step per MiB is enough for an `n/m MB` label.
+                        let step = received >> 20;
+                        if step != shown || received == total {
+                            shown = step;
+                            report(UpdateState::Downloading { received, total });
+                        }
+                    },
+                    || report(UpdateState::Installing),
+                )
+            });
+        match result {
+            Ok(()) => UpdateState::Ready { patch: pack.patch },
+            Err(_) if cancel.is_cancelled() => UpdateState::Cancelled,
+            Err(error) => {
+                log::warn!("데이터 팩 갱신 실패: {error}");
+                UpdateState::Failed(error.to_string())
+            }
+        }
+    }
+}
+
+/// The background update installs into `<staging>/<pack folder>`, so the install step keeps its
+/// temporary files on the same volume and its swap never touches the live folder.
+fn staging_home(home: &Path, game: Game) -> PathBuf {
+    home.join(format!("{}.staged", datapack_dir_name(game)))
+}
+
+/// Swaps a pack an earlier run staged into the live folder before anything reads it, returning
+/// whether it did. A rollback copy stays as `.prev` until the new pack loads. Leftovers of an
+/// interrupted download are removed either way.
+pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
+    let staging = staging_home(home, game);
+    let staged = staging.join(datapack_dir_name(game));
+    let result = if staged.join("meta.json").is_file() {
+        DataPack::load(&staged, game)
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+            .and_then(|_| swap_in(home, &staged, &home.join(datapack_dir_name(game))))
+            .map(|()| true)
+            .map_err(|error| {
+                log::warn!(
+                    "받아 둔 데이터 팩을 적용하지 못했습니다 ({:?})",
+                    error.kind()
+                );
+                UiNotice::new(
+                    UPDATE_NOTICE,
+                    "받아 둔 데이터 팩을 적용하지 못했습니다. 기존 팩을 사용합니다",
+                    NoticeLevel::Error,
+                )
+            })
+    } else {
+        Ok(false)
+    };
+    match fs::remove_dir_all(&staging) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => log::warn!(
+            "데이터 팩 임시 폴더를 지우지 못했습니다 ({:?})",
+            error.kind()
+        ),
+        _ => {}
+    }
+    result
+}
+
+/// The notice for a staged pack that loaded at startup.
+pub(crate) fn applied_notice(patch: &str) -> UiNotice {
+    UiNotice::new(
+        UPDATE_NOTICE,
+        format!("데이터 팩을 패치 {patch}로 갱신했습니다"),
+        NoticeLevel::Info,
+    )
+}
+
+fn swap_in(home: &Path, staged: &Path, live: &Path) -> io::Result<()> {
+    let previous = live.with_extension("prev");
+    let trash = (live.is_dir() && previous.exists())
+        .then(|| tempfile::tempdir_in(home))
+        .transpose()?;
+    let displaced = trash
+        .as_ref()
+        .map_or(previous, |dir| dir.path().join("replaced"));
+    let had_live = live.exists();
+    if had_live {
+        fs::rename(live, &displaced)?;
+    }
+    fs::rename(staged, live).inspect_err(|_| {
+        if had_live && fs::rename(&displaced, live).is_err() {
+            if let Some(trash) = trash {
+                let _ = trash.keep();
+            }
+            log::warn!(
+                "기존 데이터 팩 이름을 되돌리지 못했습니다. 다음 시작 때 백업에서 복원합니다"
+            );
+        }
+    })
+}
+
 /// Puts back a loadable backup when the live folder holds no pack, then reports whether a user
-/// pack exists. A failed restore is retried and reported by `ensure`.
+/// pack exists. A failed restore is retried and reported by `first_install`.
 pub(crate) fn has_user_pack(home: &Path, game: Game) -> bool {
     if let Err(error) = restore_backup(home, game) {
         log::warn!("{error}");
@@ -206,15 +473,15 @@ pub(crate) enum RepairOutcome {
     Failed,
 }
 
-/// Replaces a live pack whose files failed to load, from a loadable backup or else, when `download`
-/// allows it, by reinstalling the current release even if `meta.json` already matches.
+/// Restores a loadable backup or, if startup has yet to try a download, reinstalls the current
+/// release even when `meta.json` already matches.
 pub(crate) fn repair(
     home: &Path,
     game: Game,
     client: &Arc<ReqwestClient>,
     user_agent: &str,
     release_url: &str,
-    download: bool,
+    update_attempted: &mut bool,
 ) -> RepairOutcome {
     match restore_loadable_backup(home, game) {
         Ok(true) => {
@@ -224,7 +491,7 @@ pub(crate) fn repair(
                 NoticeLevel::Info,
             ));
         }
-        Ok(false) if download => {}
+        Ok(false) if !*update_attempted => {}
         Ok(false) => return RepairOutcome::Failed,
         // The backup may still be good, so keep it rather than risk it for a download.
         Err(error) => {
@@ -232,6 +499,7 @@ pub(crate) fn repair(
             return RepairOutcome::Failed;
         }
     }
+    *update_attempted = true;
     let result = fetch_manifest(Arc::clone(client), game, release_url).and_then(|pack| {
         download_and_install(home, game, &pack, user_agent, release_url)?;
         Ok(pack)
@@ -280,43 +548,12 @@ fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError
     Ok(true)
 }
 
-fn manifest_failure(
-    game: Game,
-    has_pack: bool,
-    error: anyhow::Error,
-) -> Result<Vec<UiNotice>, PublicStartupError> {
-    let needs_newer = error.downcast_ref() == Some(&ManifestError::NeedsNewerApp);
-    if !has_pack {
-        return Err(if needs_newer {
-            PublicStartupError("프로그램을 최신 버전으로 업데이트하세요".to_owned())
-        } else {
-            startup_failure(game, UpdateFailureKind::of(&error))
-        });
+fn manifest_failure(game: Game, error: &anyhow::Error) -> PublicStartupError {
+    if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) {
+        PublicStartupError("프로그램을 최신 버전으로 업데이트하세요".to_owned())
+    } else {
+        startup_failure(game, UpdateFailureKind::of(error))
     }
-    if needs_newer {
-        return Ok(vec![UiNotice::new(
-            UPDATE_NOTICE,
-            "새 데이터 팩은 더 최신 프로그램이 필요합니다",
-            NoticeLevel::Info,
-        )]);
-    }
-    log::warn!("데이터 팩 목록 확인 실패: {error}");
-    Ok(Vec::new())
-}
-
-fn update_failure(
-    game: Game,
-    has_pack: bool,
-    kind: UpdateFailureKind,
-) -> Result<Vec<UiNotice>, PublicStartupError> {
-    if !has_pack {
-        return Err(startup_failure(game, kind));
-    }
-    Ok(vec![UiNotice::new(
-        UPDATE_NOTICE,
-        "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다",
-        NoticeLevel::Error,
-    )])
 }
 
 fn startup_failure(game: Game, kind: UpdateFailureKind) -> PublicStartupError {
@@ -442,25 +679,16 @@ fn download_and_install(
             .name("datapack-install".into())
             .spawn_scoped(scope, move || {
                 let _done = signal_done;
-                let temporary = tempfile::tempdir_in(home)
-                    .map_err(|_| local("데이터 팩 다운로드 폴더를 만들지 못했습니다"))?;
-                let zip_path = temporary.path().join("pack.zip");
-                // The pinned client spawns the request, but reqwest starts each idle timer
-                // when its response body is polled on this worker.
-                let _runtime = reqwest_client::runtime().enter();
-                let client = ReqwestClient::proxy_user_agent_and_read_timeout(
-                    None,
+                fetch_and_install(
+                    home,
+                    pack,
                     user_agent,
-                    Some(PACK_READ_TIMEOUT),
-                )
-                .map_err(|_| network("데이터 팩 HTTP 클라이언트를 초기화하지 못했습니다"))?;
-                block_on(Abortable::new(
-                    download_zip(&client, release_url, pack, &zip_path, received),
+                    release_url,
+                    cancel,
                     registration,
-                ))
-                .map_err(|_| InstallError::Cancelled)??;
-                downloaded.store(true, Ordering::Relaxed);
-                Ok::<_, anyhow::Error>(install::extract_and_install(home, &zip_path, pack, cancel)?)
+                    |bytes| received.store(bytes, Ordering::Relaxed),
+                    || downloaded.store(true, Ordering::Relaxed),
+                )
             })
             .map_err(|_| local("데이터 팩 다운로드 작업을 시작하지 못했습니다"))?;
         show_progress(game, received, pack.size, downloaded, &done, cancel);
@@ -481,12 +709,42 @@ fn download_and_install(
     })
 }
 
+/// Downloads `pack` into a temporary folder under `home`, then installs it as `home`'s pack.
+#[allow(clippy::too_many_arguments)]
+fn fetch_and_install(
+    home: &Path,
+    pack: &Pack,
+    user_agent: &str,
+    release_url: &str,
+    cancel: &InstallCancellation,
+    registration: AbortRegistration,
+    on_bytes: impl FnMut(u64),
+    on_downloaded: impl FnOnce(),
+) -> Result<()> {
+    let temporary = tempfile::tempdir_in(home)
+        .map_err(|_| local("데이터 팩 다운로드 폴더를 만들지 못했습니다"))?;
+    let zip_path = temporary.path().join("pack.zip");
+    // The pinned client spawns the request, but reqwest starts each idle timer
+    // when its response body is polled on this worker.
+    let _runtime = reqwest_client::runtime().enter();
+    let client =
+        ReqwestClient::proxy_user_agent_and_read_timeout(None, user_agent, Some(PACK_READ_TIMEOUT))
+            .map_err(|_| network("데이터 팩 HTTP 클라이언트를 초기화하지 못했습니다"))?;
+    block_on(Abortable::new(
+        download_zip(&client, release_url, pack, &zip_path, on_bytes),
+        registration,
+    ))
+    .map_err(|_| InstallError::Cancelled)??;
+    on_downloaded();
+    Ok(install::extract_and_install(home, &zip_path, pack, cancel)?)
+}
+
 async fn download_zip(
     client: &ReqwestClient,
     release_url: &str,
     pack: &Pack,
     destination: &Path,
-    received: &AtomicU64,
+    mut on_bytes: impl FnMut(u64),
 ) -> Result<()> {
     let url = format!("{release_url}{}", pack.file);
     let mut body = response_body(client, &url, None).await?.take(pack.size + 1);
@@ -512,7 +770,7 @@ async fn download_zip(
         hash.update(chunk);
         file.write_all(chunk)
             .map_err(|_| local("데이터 팩 ZIP을 저장하지 못했습니다"))?;
-        received.store(bytes, Ordering::Relaxed);
+        on_bytes(bytes);
     }
     ensure!(
         bytes == pack.size,

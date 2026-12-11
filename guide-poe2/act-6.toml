@@ -11,7 +11,8 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_town.beast"
-    text = "{@quest}망각의 끝자락 · 두건 쓴 자와 대화"
+    text = "{@quest}{quest} · {npc}와 대화"
+    refs = { quest = "quest:A6Beast", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorAct6TownStart" }
 
     [[section.page.step]]
     id = "a6.G6_town.expanse"
@@ -23,19 +24,21 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_1.asala"
-    text = "두건 쓴 자와 대화 · {@area_move}➞ {area}"
-    refs = { area = "area:G6_2" }
+    text = "{npc}와 대화한 뒤 {@area_move}{area:으로} 이동"
+    refs = { area = "area:G6_2", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorAsalaRescue" }
 
   [[section.page]]
   area = "G6_2" # 아살라의 꿈 / Asala's Dream
 
     [[section.page.step]]
     id = "a6.G6_2.rescue"
-    text = "{@quest}세케마 구하기 · {@kill}신성의 세케마 아살라"
+    text = "{@quest}{quest} · {@kill}{monster}"
+    refs = { quest = "quest:A6Asala", monster = "monster:Metadata/Monsters/Asala/AsalaDreamBoss" }
 
     [[section.page.step]]
     id = "a6.G6_2.cocoon"
-    text = "고치를 열고 {@quest}아살라와 대화"
+    text = "고치를 열고 {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/AsalaDreamRescue" }
 
     [[section.page.step]]
     id = "a6.G6_2.expanse"
@@ -55,11 +58,13 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_3.rescue"
-    text = "{@quest}마석학자 구하기 · {@kill}비범한 자 도리아니"
+    text = "{@quest}{quest} · {@kill}{monster}"
+    refs = { quest = "quest:A6Doryani", monster = "monster:Metadata/Monsters/Doryani/DoryaniDreamVersion/DreamDoryani" }
 
     [[section.page.step]]
     id = "a6.G6_3.cocoon"
-    text = "고치를 열고 {@quest}도리아니와 대화"
+    text = "고치를 열고 {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/DoryaniDreamRescue" }
 
     [[section.page.step]]
     id = "a6.G6_3.expanse"
@@ -79,11 +84,13 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_4.rescue"
-    text = "{@quest}부족장 구하기 · {@kill}나쿠라마코이 타바카이"
+    text = "{@quest}{quest} · {@kill}{monster}"
+    refs = { quest = "quest:A6Tavakai", monster = "monster:Metadata/Monsters/KaruiJadePalaceBoss/TavakaiDreamBoss" }
 
     [[section.page.step]]
     id = "a6.G6_4.cocoon"
-    text = "고치를 열고 {@quest}타바카이와 대화"
+    text = "고치를 열고 {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/TavakaiDreamRescue" }
 
     [[section.page.step]]
     id = "a6.G6_4.expanse"
@@ -95,8 +102,8 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_1.oriana"
-    text = "세 사람을 모두 구한 뒤 {@quest}두건 쓴 자와 대화"
-    refs = { area = "area:G6_5" }
+    text = "세 사람을 모두 구한 뒤 {@quest}{npc}와 대화"
+    refs = { area = "area:G6_5", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorOrianaSummon" }
     sub = ["{@area_move}➞ {area}"]
 
   [[section.page]]
@@ -104,7 +111,8 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_5.oriana"
-    text = "{@quest}오리아나와 대화 · {@kill}분열된 자 오리아나"
+    text = "{@quest}{npc}와 대화 · {@kill}{monster}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/TheCountess", monster = "monster:Metadata/Monsters/TwilightCountessOrder/CountessDreamBoss" }
 
     [[section.page.step]]
     id = "a6.G6_5.domain"
@@ -124,7 +132,8 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_6_2.beast"
-    text = "{@kill}짐승 · 두건 쓴 자를 지켜본 뒤 {@quest}도리아니와 대화"
+    text = "{@kill}{monster} · {npc}를 지켜본 뒤 {@quest}{npc_2}와 대화"
+    refs = { monster = "monster:Metadata/Monsters/TheBeast/Phase1/TheBeastPhase1", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorTheBeastSummon", npc_2 = "npc:Metadata/NPC/Four_Act6/DoryaniTown" }
 
     [[section.page.step]]
     id = "a6.G6_6_2.endgame"
@@ -136,4 +145,5 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G_Endgame_Town.doryani"
-    text = "{@quest}도리아니와 대화 · 망각의 끝자락 완료"
+    text = "{@quest}{npc}와 대화해 {quest} 완료"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/DoryaniZigguratEntrance", quest = "quest:A6Beast" }

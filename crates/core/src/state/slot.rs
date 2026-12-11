@@ -45,6 +45,8 @@ impl SlotState {
 pub struct SlotState {
     pub format_version: u32,
     pub character_name: String,
+    /// The name the user gave this guide; empty until renamed.
+    pub guide_name: String,
     pub last_level: Option<u32>,
     pub conditions: Conditions,
     pub pob: Option<PobRaw>,
@@ -67,6 +69,7 @@ impl Default for SlotState {
         Self {
             format_version: SLOT_FORMAT,
             character_name: String::new(),
+            guide_name: String::new(),
             last_level: None,
             conditions: Conditions::default(),
             pob: None,
@@ -89,6 +92,8 @@ struct StoredSlot {
     #[serde(deserialize_with = "deserialize_slot_format")]
     format_version: u32,
     character_name: String,
+    #[serde(default)]
+    guide_name: String,
     #[serde(default)]
     last_level: Option<u32>,
     conditions: Conditions,
@@ -118,6 +123,7 @@ impl<'de> Deserialize<'de> for SlotState {
         Ok(Self {
             format_version: s.format_version,
             character_name: s.character_name,
+            guide_name: s.guide_name,
             last_level: s.last_level,
             conditions: s.conditions,
             pob: s.pob,
@@ -140,12 +146,16 @@ impl Serialize for SlotState {
         let mut slot = serializer.serialize_struct(
             "SlotState",
             10 + usize::from(!self.tree_selection_origin.0)
+                + usize::from(!self.guide_name.is_empty())
                 + usize::from(self.last_level.is_some())
                 + usize::from(!self.permanent_bonuses.is_empty())
                 + usize::from(!self.map_mod_dangers.is_empty()),
         )?;
         slot.serialize_field("format_version", &self.format_version)?;
         slot.serialize_field("character_name", &self.character_name)?;
+        if !self.guide_name.is_empty() {
+            slot.serialize_field("guide_name", &self.guide_name)?;
+        }
         if let Some(level) = self.last_level {
             slot.serialize_field("last_level", &level)?;
         }

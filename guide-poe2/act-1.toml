@@ -11,7 +11,8 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_1.miller"
-    text = "{@kill}불어 터진 방아꾼"
+    text = "{@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/SwollenMiller/SwollenMillerBoss" }
 
     [[section.page.step]]
     id = "a1.G1_1.encampment"
@@ -22,14 +23,11 @@ id = "a1"
   area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
 
     [[section.page.step]]
-    id = "a1.G1_town.guide-info"
-    text = "가이드 설정: ‘리그 시작’은 새 리그의 첫 캐릭터 경로로 바꿉니다."
-    sub = ["‘선택 항목’은 선택 퀘스트·보스와 추가 보상(젬, 룬, 화폐 등) 안내를 켜거나 끕니다.", "선택 항목의 리그 보상은 ‘알두르의 룬 / 금단의 의식’ 순서로 적습니다. ?는 미확인이며 1.0에서는 완전히 달라질 수 있습니다.", "어디로 갈지 모르겠다면 {@hint:세계 지도로 대략적인 방향}을 확인하세요."]
-    hint = "rough_world-map_guidance"
-
-    [[section.page.step]]
     id = "a1.G1_town.renly"
-    text = "{@quest}렌리: 미가공 스킬 젬"
+    text = "{@quest}{npc}: 미가공 스킬 젬"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Renly" }
+    sub = ["어디로 갈지 모르겠다면 {@hint:세계 지도로 대략적인 방향}을 확인하세요."]
+    hint = "rough_world-map_guidance"
 
     [[section.page.step]]
     id = "a1.G1_town.clearfell"
@@ -43,23 +41,25 @@ id = "a1"
     id = "a1.G1_2.league"
     when = { optionals = true }
     text = "리그 보상: ? / 진화의 오브"
+    sub = ["리그 보상은 ‘알두르의 룬 / 금단의 의식’ 순서로 적습니다. ?는 미확인이며 1.0에서는 완전히 달라질 수 있습니다."]
 
     [[section.page.step]]
     id = "a1.G1_2.camp"
     when = { optionals = true }
-    text = "야영지 체크포인트에서 미가공 스킬 젬"
+    text = "야영지 체크포인트에서 미가공 스킬 젬 획득"
 
     [[section.page.step]]
     id = "a1.G1_3.devourer"
     when = { optionals = true }
-    text = "{area}에서 {@kill}포식자 · 미가공 스킬 젬"
-    refs = { area = "area:G1_3" }
-    sub = ["마을의 {@quest}렌리에게 미가공 보조 젬 보상"]
+    text = "{area}에서 {@kill}{monster} · 미가공 스킬 젬"
+    refs = { area = "area:G1_3", monster = "monster:Metadata/Monsters/MudBurrower/MudBurrowerHeadBoss", npc = "npc:Metadata/NPC/Four_Act1/Renly" }
+    sub = ["마을에서 {@quest}{npc}에게 미가공 보조 젬 받기"]
 
     [[section.page.step]]
     id = "a1.G1_2.beira"
-    text = "{@kill}썩은 무리의 베이라, {@quest_item:겨울 늑대의 머리}"
-    sub = ["우클릭: 냉기 저항 +10%"]
+    text = "{@kill}{monster}, {@quest_item:겨울 늑대의 머리}"
+    refs = { monster = "monster:Metadata/Monsters/Hags/UrchinHagBoss" }
+    sub = ["사용 시 냉기 저항 +10%"]
 
     [[section.page.step]]
     id = "a1.G1_2.grelwood"
@@ -72,17 +72,19 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_4.rewards"
     when = { optionals = true }
-    text = "리그 보상: 수호 룬 / 진화의 오브 · {@kill}가시나무망령: 미가공 스킬 젬"
+    text = "리그 보상: 수호 룬 / 진화의 오브 · {@kill}{monster}: 미가공 스킬 젬"
+    refs = { monster = "monster:Metadata/Monsters/CarnivorousPlantEater/OldForest/CarnivorousPlantEaterOldForest_" }
 
     [[section.page.step]]
     id = "a1.G1_4.witch"
     when = { optionals = true }
-    text = "아리아그네의 오두막 체크포인트 · {@kill}잊혀진 마녀 아리아그네"
-    sub = ["플라스크, 미가공 보조 젬"]
+    text = "아리아그네의 오두막 체크포인트 찾기 · {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/BansheeRemake/WitchHutBanshee" }
+    sub = ["처치 후 플라스크와 미가공 보조 젬 챙기기"]
 
     [[section.page.step]]
     id = "a1.G1_4.tangle-waypoint"
-    text = "{@hint:빛나는 뿌리} 따라 {@waypoint}활성화"
+    text = "{@hint:빛나는 뿌리}를 따라 {@waypoint}거점 활성화"
     hint = "glow-roots"
     refs = { area = "area:G1_6" }
     sub = ["{@hint:버섯}을 따라 {area} 쪽 체크포인트 활성화"]
@@ -109,7 +111,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_5.obelisks"
     text = "녹의 오벨리스크 3개 조사"
-    sub = ["{@kill}녹왕을 처치해 마지막 힘의 룬 획득"]
+    refs = { monster = "monster:Metadata/Monsters/RustKing/TheRustKingBoss" }
+    sub = ["{@kill}{monster}을 처치해 마지막 힘의 룬 획득"]
 
     [[section.page.step]]
     id = "a1.G1_5.return"
@@ -126,11 +129,12 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_town.spikes"
-    text = "{@quest}렌리: {@quest_item:룬 각인 가시} 확보"
+    text = "{@quest}{npc}: {@quest_item:룬 각인 가시} 확보"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Renly" }
 
     [[section.page.step]]
     id = "a1.G1_town.return"
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_4" }
 
   [[section.page]]
@@ -142,7 +146,7 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_4.return"
-    text = "체크포인트로 {area} 이동"
+    text = "체크포인트를 통해 {area:으로} 이동"
     refs = { area = "area:G1_6" }
 
   [[section.page]]
@@ -150,12 +154,14 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_6.una"
-    text = "{@quest}우나와 대화하고 체크포인트를 만져 뿌리 건너뛰기"
+    text = "{@quest}{npc}와 대화한 뒤 체크포인트를 활성화해 뿌리 구간 건너뛰기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/UnaGrimTangleSummon" }
 
     [[section.page.step]]
     id = "a1.G1_6.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 스킬 젬 / 미가공 스킬 젬 · {@kill}썩은 드루이드: 미가공 보조 젬"
+    text = "리그 보상: 미가공 스킬 젬 / 미가공 스킬 젬 · {@kill}{monster}: 미가공 보조 젬"
+    refs = { monster = "monster:Metadata/Monsters/BeehiveBehemoth/FungusBehemoth" }
 
     [[section.page.step]]
     id = "a1.G1_6.cemetery"
@@ -177,7 +183,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_7.ring"
     when = { optionals = true }
-    text = "외곽 고대 유적 체크포인트에서 반지"
+    text = "외곽 고대 유적 체크포인트에서 반지 획득"
 
     [[section.page.step]]
     id = "a1.G1_7.tomb"
@@ -201,7 +207,8 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_9.asinia"
-    text = "{@kill}집정관의 배우자 아시니아, {@quest_item:아시니아의 추모 열쇠 조각}"
+    text = "{@kill}{monster}, {@quest_item:아시니아의 추모 열쇠 조각}"
+    refs = { monster = "monster:Metadata/Monsters/WifeMonster/WifeMonster" }
 
     [[section.page.step]]
     id = "a1.G1_9.cemetery"
@@ -219,7 +226,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_7.ring.2"
     when = { optionals = true }
-    text = "아직 못 챙겼다면 외곽 고대 유적 체크포인트에서 반지"
+    text = "아직 못 챙겼다면 외곽 고대 유적 체크포인트에서 반지 획득"
 
     [[section.page.step]]
     id = "a1.G1_7.mausoleum"
@@ -232,11 +239,12 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_8.rewards"
     when = { optionals = true }
-    text = "리그 보상: 제왕의 오브 / 룬 · 외곽의 잊혀진 재물 체크포인트에서 미가공 보조 젬"
+    text = "리그 보상: 제왕의 오브 / 룬 · 외곽의 잊혀진 재물 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a1.G1_8.draven"
-    text = "{@kill}영원의 집정관 드레이븐, {@quest_item:드레이븐의 추모 열쇠 조각}"
+    text = "{@kill}{monster}, {@quest_item:드레이븐의 추모 열쇠 조각}"
+    refs = { monster = "monster:Metadata/Monsters/HusbandMonster/HusbandMonster" }
     sub = ["보통 {@hint:중앙 타일 건너편}"]
     hint = "across_the_center-tile"
 
@@ -250,13 +258,14 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_7.gate"
-    text = "체크포인트 이동으로 거점 복귀 · 추모의 문 열기"
-    sub = ["문이 열리면 Esc → 체크포인트에서 재소환"]
+    text = "체크포인트를 통해 거점으로 돌아가 추모의 문 열기"
+    sub = ["문이 열리면 ESC 메뉴에서 체크포인트 재소환 선택"]
 
     [[section.page.step]]
     id = "a1.G1_7.lachlann"
     when = { league_start = true }
-    text = "{@kill}끝없는 한탄의 라클란, {@quest_item:라클란 백작의 반지}"
+    text = "{@kill}{monster}, {@quest_item:라클란 백작의 반지}"
+    refs = { monster = "monster:Metadata/Monsters/BitterGuy/BitterGuyBoss" }
 
     [[section.page.step]]
     id = "a1.G1_7.return"
@@ -267,7 +276,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_7.lachlann-skip"
     when = { league_start = false }
-    text = "{@kill}끝없는 한탄의 라클란 · 반지는 생략"
+    text = "{@kill}{monster} · 반지는 생략"
+    refs = { monster = "monster:Metadata/Monsters/BitterGuy/BitterGuyBoss" }
 
     [[section.page.step]]
     id = "a1.G1_7.grounds"
@@ -281,7 +291,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.hooded"
     when = { league_start = true }
-    text = "{@quest}우나: 수수께끼의 그늘 완료, 두건 쓴 자 부활"
+    text = "{@quest}{npc}: {quest} 완료, {npc_2} 부활"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Una", quest = "quest:ReviveHoodedMentor", npc_2 = "npc:Metadata/NPC/Four_Act1/HoodedMentor" }
 
     [[section.page.step]]
     id = "a1.G1_town.vendors.2"
@@ -291,7 +302,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.grounds"
     when = { league_start = true }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_11" }
 
   [[section.page]]
@@ -301,26 +312,26 @@ id = "a1"
     id = "a1.G1_11.rewards"
     when = { optionals = true }
     text = "리그 보상: 엑잘티드 오브 / 엑잘티드 오브 · 드라이어드: 미가공 보조 젬"
-    sub = ["지역 중앙의 의식 체크포인트에서 미가공 스킬 젬"]
+    sub = ["지역 중앙의 의식 체크포인트에서 미가공 스킬 젬 획득"]
 
     [[section.page.step]]
     id = "a1.G1_11.crowbell"
-    text = "작업 2개(순서 무관):"
-    refs = { area = "area:G1_13_1" }
-    sub = ["가장자리에서 {area}에 들러 입구 근처 {@waypoint}거점 활성화 후 돌아오기", "가장자리 체크포인트에서 {@kill}까마귀종, {@quest_item:특화의 서}"]
+    text = "다음 두 가지를 순서에 상관없이 진행"
+    refs = { area = "area:G1_13_1", monster = "monster:Metadata/Monsters/CrowBell/CrowBellBoss_" }
+    sub = ["가장자리를 따라 {area}에 들러 입구 근처 {@waypoint}거점을 활성화하고 돌아오기", "가장자리 체크포인트에서 {@kill}{monster}, {@quest_item:특화의 서}"]
 
     [[section.page.step]]
     id = "a1.G1_11.freythorn"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:G1_12" }
-    sub = ["지역 가장자리 따라"]
+    sub = ["지역 가장자리를 따라가기"]
 
   [[section.page]]
   area = "G1_12" # 프레이쏜 / Freythorn
 
     [[section.page.step]]
     id = "a1.G1_12.waypoint"
-    text = "{@waypoint}활성화, {@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 활성화한 뒤 {area:으로} 이동"
     refs = { area = "area:G1_13_1" }
 
   [[section.page]]
@@ -328,18 +339,19 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_13_1.lute"
-    text = "{@hint:길이 가리키는 쪽}의 우나의 오두막 체크포인트 · {@quest_item:우나의 류트}"
+    text = "{@hint:길이 가리키는 쪽}에서 {npc}의 오두막을 찾아 {@quest_item:우나의 류트} 획득"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Una" }
     hint = "road_points_to"
     sub = ["집을 찾은 뒤 뻗어 나가는 길 중 하나를 따라가기"]
 
     [[section.page.step]]
     id = "a1.G1_13_1.crops"
     when = { optionals = true }
-    text = "리그 보상: ? / 미가공 스킬 젬 · 수수께끼의 원무늬 체크포인트에서 미가공 스킬 젬"
+    text = "리그 보상: ? / 미가공 스킬 젬 · 수수께끼의 원무늬 체크포인트에서 미가공 스킬 젬 획득"
 
     [[section.page.step]]
     id = "a1.G1_13_1.village"
-    text = "길 따라 {@area_move}➞ {area}, {@waypoint}활성화"
+    text = "길을 따라 {@area_move}{area:으로} 가서 {@waypoint}거점 활성화"
     refs = { area = "area:G1_13_2" }
 
   [[section.page]]
@@ -347,7 +359,7 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_13_2.return"
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_town" }
 
   [[section.page]]
@@ -355,7 +367,8 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_town.una.2"
-    text = "{@quest}우나: 잃어버린 류트 완료 · {@quest_item:특화의 서}"
+    text = "{@quest}{npc}: {quest} 완료 · {@quest_item:특화의 서}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Una", quest = "quest:UnaLute" }
 
     [[section.page.step]]
     id = "a1.G1_town.vendors.3"
@@ -364,7 +377,7 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_town.freythorn"
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_12" }
 
   [[section.page]]
@@ -383,7 +396,8 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_12.king"
-    text = "마지막 의식 제단에서 {@kill}연무 속의 왕, {@quest_item:젬꽃 해골}"
+    text = "마지막 의식 제단에서 {@kill}{monster}, {@quest_item:젬꽃 해골}"
+    refs = { monster = "monster:Metadata/Monsters/VoodooKing/VoodooKingBoss2" }
 
     [[section.page.step]]
     id = "a1.G1_12.return"
@@ -394,7 +408,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_12.village"
     when = { league_start = false }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_13_2" }
 
   [[section.page]]
@@ -403,7 +417,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.finn"
     when = { league_start = true }
-    text = "{@quest}핀: 불길한 제단 보상 · 원소 저항 호신부"
+    text = "{@quest}{npc}: {quest} 보상 · 원소 저항 호신부"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Finn", quest = "quest:TheOutcast" }
 
     [[section.page.step]]
     id = "a1.G1_town.vendors.4"
@@ -413,7 +428,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.village"
     when = { league_start = true }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_13_2" }
 
   [[section.page]]
@@ -427,18 +442,21 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_13_2.tools"
     when = { league_start = true }
-    text = "길 따라 렌리의 작업장 체크포인트 · {@quest_item:대장장이 도구}"
+    text = "길을 따라 {npc}의 작업장 체크포인트 찾기 · {@quest_item:대장장이 도구}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Renly" }
     sub = ["상자: 숙련공의 오브, 빈 룬"]
 
     [[section.page.step]]
     id = "a1.G1_13_2.workshop"
     when = { league_start = false, optionals = true }
-    text = "길 따라 렌리의 작업장 체크포인트"
+    text = "길을 따라 {npc}의 작업장 체크포인트 찾기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Renly" }
     sub = ["상자: 숙련공의 오브, 빈 룬"]
 
     [[section.page.step]]
     id = "a1.G1_13_2.executioner"
-    text = "죽음의 안뜰에서 {@kill}사형 집행자, {@quest}레이티스 구출"
+    text = "죽음의 안뜰에서 {@kill}{monster}, {@quest}{npc} 구출"
+    refs = { monster = "monster:Metadata/Monsters/GuillotineExecutioner/GuillotineExecutioner", npc = "npc:Metadata/NPC/Four_Act1/ExecutionerFemaleNPCTown" }
 
     [[section.page.step]]
     id = "a1.G1_13_2.return.2"
@@ -458,12 +476,14 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.leitis"
     when = { league_start = true }
-    text = "{@quest}레이티스: 미가공 스킬 젬"
+    text = "{@quest}{npc}: 미가공 스킬 젬"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/ExecutionerFemaleNPCTown" }
 
     [[section.page.step]]
     id = "a1.G1_town.renly.2"
     when = { league_start = true }
-    text = "{@quest}렌리: 룬 · {@crafting}분해 작업대 해금"
+    text = "{@quest}{npc}: 룬 · {@crafting}분해 작업대 해금"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Renly" }
 
     [[section.page.step]]
     id = "a1.G1_town.vendors.5"
@@ -473,7 +493,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.ramparts"
     when = { league_start = true }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G1_14" }
 
   [[section.page]]
@@ -487,11 +507,11 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_14.gallows"
     when = { optionals = true }
-    text = "외곽 교수대 체크포인트에서 미가공 보조 젬"
+    text = "외곽 교수대 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a1.G1_14.manor"
-    text = "안쪽 가장자리 따라 {@area_move}➞ {area}"
+    text = "안쪽 가장자리를 따라 {@area_move}➞ {area}"
     refs = { area = "area:G1_15" }
 
   [[section.page]]
@@ -504,12 +524,14 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_15.candlemass"
-    text = "1층 몰락자의 예배당에서 {@kill}살아있는 의례 양초덩어리"
+    text = "1층 몰락자의 예배당에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Gargoyle/GargoyleBoss/ManorGargoyleBoss" }
     sub = ["{@quest_item:양초덩어리의 정수} 사용"]
 
     [[section.page.step]]
     id = "a1.G1_15.geonor"
-    text = "3층 체크포인트에서 {@kill}지오너 백작"
+    text = "3층 체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Baron/BaronBossHumanForm" }
 
     [[section.page.step]]
     id = "a1.G1_15.return"
@@ -534,14 +556,16 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_town.leitis.2"
     when = { league_start = false }
-    text = "{@quest}레이티스: 미가공 스킬 젬"
+    text = "{@quest}{npc}: 미가공 스킬 젬"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/ExecutionerFemaleNPCTown" }
 
     [[section.page.step]]
     id = "a1.G1_town.rune"
     when = { league_start = false, optionals = true }
-    text = "{@quest}렌리에게 빈 룬을 가져가 원하는 룬으로 교환"
+    text = "{@quest}{npc}에게 빈 룬을 가져가 원하는 룬으로 교환"
+    refs = { npc = "npc:Metadata/NPC/Four_Act1/Renly" }
 
     [[section.page.step]]
     id = "a1.G1_town.vastiri"
-    text = "{@quest}두건 쓴 자와 대화, {@area_move}➞ {area}"
-    refs = { area = "area:G2_1" }
+    text = "{@quest}{npc}와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G2_1", npc = "npc:Metadata/NPC/Four_Act1/HoodedMentor" }

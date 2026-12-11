@@ -27,7 +27,9 @@ pub enum RewardKind {
 pub struct Bonus {
     pub id: &'static str,
     pub act: u8,
-    pub label: &'static str,
+    /// Where the bonus comes from: a quest reward, boss, or item.
+    pub source: &'static str,
+    pub effect: &'static str,
     pub exclusive_group: Option<&'static str>,
     areas: &'static [&'static str],
     kinds: &'static [RewardKind],
@@ -40,7 +42,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "beira",
         act: 1,
-        label: "베이라 · 냉기 저항 +10%",
+        source: "베이라",
+        effect: "냉기 저항 +10%",
         exclusive_group: None,
         areas: &["G1_2"],
         kinds: &[ColdResistance],
@@ -49,7 +52,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "crowbell",
         act: 1,
-        label: "까마귀종 · 무기 세트 포인트 +2",
+        source: "까마귀종",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G1_11"],
         kinds: &[WeaponSetPoint],
@@ -58,7 +62,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "gembloom",
         act: 1,
-        label: "안개의 왕 · 정신력 +30",
+        source: "안개의 왕",
+        effect: "정신력 +30",
         exclusive_group: None,
         areas: &["G1_12"],
         kinds: &[Spirit],
@@ -67,7 +72,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "lute",
         act: 1,
-        label: "잃어버린 류트 · 무기 세트 포인트 +2",
+        source: "잃어버린 류트",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G1_13_1"],
         kinds: &[WeaponSetPoint],
@@ -76,7 +82,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "candlemass",
         act: 1,
-        label: "칸들매스 · 최대 생명력 +20",
+        source: "칸들매스",
+        effect: "최대 생명력 +20",
         exclusive_group: None,
         areas: &["G1_15"],
         kinds: &[MaximumLife],
@@ -85,7 +92,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "kabala",
         act: 2,
-        label: "카발라 · 무기 세트 포인트 +2",
+        source: "카발라",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G2_4_1"],
         kinds: &[WeaponSetPoint],
@@ -94,7 +102,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "charm-slot",
         act: 2,
-        label: "고대의 맹세 · 호신부 슬롯 +1",
+        source: "고대의 맹세",
+        effect: "호신부 슬롯 +1",
         exclusive_group: None,
         areas: &["G2_6"],
         kinds: &[CharmSlot],
@@ -103,7 +112,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "charm-charges",
         act: 2,
-        label: "고대의 맹세 · 호신부 충전량 +30%",
+        source: "고대의 맹세",
+        effect: "호신부 충전량 +30%",
         exclusive_group: Some("ancient-vows"),
         areas: &["G2_6"],
         kinds: &[CharmCharges],
@@ -112,7 +122,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "charm-duration",
         act: 2,
-        label: "고대의 맹세 · 호신부 지속시간 +30%",
+        source: "고대의 맹세",
+        effect: "호신부 지속시간 +30%",
         exclusive_group: Some("ancient-vows"),
         areas: &["G2_6"],
         kinds: &[CharmDuration],
@@ -121,7 +132,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "last-letter",
         act: 2,
-        label: "마지막 편지 · 무기 세트 포인트 +2",
+        source: "마지막 편지",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G2_8"],
         kinds: &[WeaponSetPoint],
@@ -130,7 +142,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "garukhan",
         act: 2,
-        label: "가루칸의 자매들 · 번개 저항 +10%",
+        source: "가루칸의 자매들",
+        effect: "번개 저항 +10%",
         exclusive_group: None,
         areas: &["G2_9_2"],
         kinds: &[LightningResistance],
@@ -139,7 +152,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "silverfist",
         act: 3,
-        label: "은빛주먹 · 무기 세트 포인트 +2",
+        source: "은빛주먹",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G3_3"],
         kinds: &[WeaponSetPoint],
@@ -148,7 +162,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "venom-stun",
         act: 3,
-        label: "독액 영약 · 기절 한계치 +25%",
+        source: "독액 영약",
+        effect: "기절 한계치 +25%",
         exclusive_group: Some("venom-draught"),
         areas: &["G3_town"],
         kinds: &[StunThreshold],
@@ -157,7 +172,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "venom-ailment",
         act: 3,
-        label: "독액 영약 · 원소 상태 이상 한계치 +30%",
+        source: "독액 영약",
+        effect: "원소 상태 이상 한계치 +30%",
         exclusive_group: Some("venom-draught"),
         areas: &["G3_town"],
         kinds: &[AilmentThreshold],
@@ -166,7 +182,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "venom-mana",
         act: 3,
-        label: "독액 영약 · 마나 재생 속도 +25%",
+        source: "독액 영약",
+        effect: "마나 재생 속도 +25%",
         exclusive_group: Some("venom-draught"),
         areas: &["G3_town"],
         kinds: &[ManaRegeneration],
@@ -175,7 +192,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "blackjaw",
         act: 3,
-        label: "검은턱 · 화염 저항 +10%",
+        source: "검은턱",
+        effect: "화염 저항 +10%",
         exclusive_group: None,
         areas: &["G3_6_1"],
         kinds: &[FireResistance],
@@ -184,7 +202,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "ignagduk",
         act: 3,
-        label: "이그나그두크 · 정신력 +30",
+        source: "이그나그두크",
+        effect: "정신력 +30",
         exclusive_group: None,
         areas: &["G3_7"],
         kinds: &[Spirit],
@@ -193,7 +212,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "heart",
         act: 3,
-        label: "희생의 심장 · 무기 세트 포인트 +2",
+        source: "희생의 심장",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G3_16"],
         kinds: &[WeaponSetPoint],
@@ -202,7 +222,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "blind-beast",
         act: 4,
-        label: "눈먼 야수 · 번개 저항 +10%",
+        source: "눈먼 야수",
+        effect: "번개 저항 +10%",
         exclusive_group: None,
         areas: &["G4_1_1", "G4_town"],
         kinds: &[LightningResistance],
@@ -211,7 +232,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "dark-mists",
         act: 4,
-        label: "어두운 안개 · 무기 세트 포인트 +2",
+        source: "어두운 안개",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G4_2_2"],
         kinds: &[WeaponSetPoint],
@@ -220,7 +242,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "justice-life",
         act: 4,
-        label: "정의의 여신 · 생명력 플라스크 회복량 +30%",
+        source: "정의의 여신",
+        effect: "생명력 플라스크 회복량 +30%",
         exclusive_group: Some("justice"),
         areas: &["G4_5_1"],
         kinds: &[LifeFlaskRecovery],
@@ -229,7 +252,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "justice-mana",
         act: 4,
-        label: "정의의 여신 · 마나 플라스크 회복량 +30%",
+        source: "정의의 여신",
+        effect: "마나 플라스크 회복량 +30%",
         exclusive_group: Some("justice"),
         areas: &["G4_5_1"],
         kinds: &[ManaFlaskRecovery],
@@ -238,7 +262,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "navali",
         act: 4,
-        label: "나발리의 휴식처 · 최대 마나 +5%",
+        source: "나발리의 휴식처",
+        effect: "최대 마나 +5%",
         exclusive_group: None,
         areas: &["G4_4_1"],
         kinds: &[MaximumMana],
@@ -247,7 +272,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "tawhoa",
         act: 4,
-        label: "타호아 문신 · 민첩 +5 또는 번개 저항 +5%",
+        source: "타호아 문신",
+        effect: "민첩 +5 또는 번개 저항 +5%",
         exclusive_group: None,
         areas: &["G4_4_2"],
         kinds: &[LightningResistance, Dexterity],
@@ -256,7 +282,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "tasalio",
         act: 4,
-        label: "타살리오 문신 · 지능 +5 또는 냉기 저항 +5%",
+        source: "타살리오 문신",
+        effect: "지능 +5 또는 냉기 저항 +5%",
         exclusive_group: None,
         areas: &["G4_4_2"],
         kinds: &[ColdResistance, Intelligence],
@@ -265,7 +292,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "ngamahu",
         act: 4,
-        label: "나마후 문신 · 힘 +5 또는 화염 저항 +5%",
+        source: "나마후 문신",
+        effect: "힘 +5 또는 화염 저항 +5%",
         exclusive_group: None,
         areas: &["G4_4_2"],
         kinds: &[FireResistance, Strength],
@@ -274,7 +302,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "shark-fin",
         act: 4,
-        label: "상어 지느러미 · 카옴 또는 라키아타의 가르침 (수동)",
+        source: "상어 지느러미",
+        effect: "카옴 또는 라키아타의 가르침 (수동)",
         exclusive_group: None,
         areas: &[],
         kinds: &[],
@@ -283,7 +312,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "hinekora",
         act: 4,
-        label: "히네코라의 문신 · 무기 세트 포인트 +2",
+        source: "히네코라의 문신",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G4_4_2", "G4_4_3"],
         kinds: &[WeaponSetPoint],
@@ -292,7 +322,8 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "oriath",
         act: 4,
-        label: "오리아스 포위 · 무기 세트 포인트 +2",
+        source: "오리아스 포위",
+        effect: "무기 세트 포인트 +2",
         exclusive_group: None,
         areas: &["G4_town"],
         kinds: &[WeaponSetPoint],
@@ -320,5 +351,10 @@ mod tests {
         assert_eq!(match_reward("G1_12", Spirit, 30).unwrap().id, "gembloom");
         assert_eq!(match_reward("G3_7", Spirit, 30).unwrap().id, "ignagduk");
         assert!(match_reward("G1_12", Spirit, 40).is_none());
+    }
+
+    #[test]
+    fn bonuses_are_listed_in_act_order_so_settings_can_group_them() {
+        assert!(BONUSES.is_sorted_by_key(|bonus| bonus.act));
     }
 }

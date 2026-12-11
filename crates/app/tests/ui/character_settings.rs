@@ -129,23 +129,14 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     assert!(cx.debug_bounds(active).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
     assert!(cx.debug_bounds("character-slot-3").is_none());
-    let toggle = cx
-        .debug_bounds("character-empty-slots-toggle:빈 슬롯 7개 펼치기")
-        .expect("collapsed empty slots offer an expand row");
-    cx.simulate_click(toggle.center(), Modifiers::default());
-    cx.run_until_parked();
     assert!(
-        cx.debug_bounds("character-empty-slots-toggle:빈 슬롯 접기")
+        cx.debug_bounds("character-slot-name-1:1. 새 가이드")
             .is_some()
     );
-    assert!(cx.debug_bounds("character-slot-name-3:빈 슬롯").is_some());
-    assert!(cx.debug_bounds("character-slot-status-3").is_none());
+    assert!(cx.debug_bounds("character-add-guide").is_some());
 
-    let empty_row = cx.debug_bounds("character-slot-3").unwrap().center();
     let second_row = cx.debug_bounds("character-slot-2").unwrap().center();
     let modifiers = Modifiers::default();
-    cx.simulate_click(empty_row, modifiers);
-    assert!(events.borrow().is_empty());
     for (down, up) in [
         (MouseButton::Right, MouseButton::Right),
         (MouseButton::Middle, MouseButton::Middle),
@@ -272,7 +263,7 @@ fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
     });
     cx.run_until_parked();
     let button = cx.debug_bounds(copy).unwrap();
-    let row = cx.debug_bounds("character-pob-actions").unwrap();
+    let row = cx.debug_bounds("character-guide-actions").unwrap();
     assert!(button.origin.y > row.origin.y);
     assert!(button.right() <= row.right());
     let position = button.center();
@@ -696,4 +687,102 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
             CharacterEvent::Tree(8, false)
         ]
     ));
+}
+
+#[test]
+fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
+    use exile_app::{
+        session::Session,
+        slots::SlotBank,
+        ui::{
+            SessionModel,
+            character_settings::{CharacterEvent, CharacterSettings},
+            icon_set::IconSet,
+            theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        settings::Settings,
+    };
+    use gpui::{AppContext as _, Modifiers, TestAppContext};
+    use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&root.join("datapack-mini")));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    cx.simulate_resize(size(px(1060.), px(820.)));
+    let edits = model.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
+            edits.update(cx, |model, cx| {
+                match event {
+                    CharacterEvent::Add => drop(model.session.add_slot().unwrap()),
+                    CharacterEvent::Rename(name) => model.session.rename_slot(name).unwrap(),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+    });
+    cx.run_until_parked();
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not rendered"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+
+    click(cx, "character-add-guide");
+    assert!(
+        cx.debug_bounds("character-slot-name-2:2. 새 가이드")
+            .is_some()
+    );
+    assert_eq!(
+        model.read_with(cx, |model, _| model.session.active_slot()),
+        2
+    );
+
+    click(cx, "character-rename-start");
+    assert!(cx.debug_bounds("character-guide-actions").is_none());
+    cx.simulate_input("리그 시작");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("character-rename").is_none());
+    assert!(
+        cx.debug_bounds("character-slot-name-2:2. 리그 시작")
+            .is_some()
+    );
+
+    click(cx, "character-rename-start");
+    cx.simulate_input(" 바꿈");
+    click(cx, "character-rename-cancel");
+    assert!(
+        cx.debug_bounds("character-slot-name-2:2. 리그 시작")
+            .is_some()
+    );
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.session.active_state().guide_name, "리그 시작");
+    });
 }

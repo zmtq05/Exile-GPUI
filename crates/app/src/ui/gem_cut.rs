@@ -240,7 +240,7 @@ impl GemCutView {
                 self.only_eligible = only_eligible;
                 None
             }
-            Ok(None) => Some("슬롯 또는 PoB가 변경되었습니다. 세공 창을 다시 열어 주세요".into()),
+            Ok(None) => Some("가이드 또는 PoB가 변경되었습니다. 세공 창을 다시 열어 주세요".into()),
             Err(error) => Some(error.into()),
         };
         cx.notify();

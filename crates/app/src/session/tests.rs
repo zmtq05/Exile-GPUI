@@ -416,6 +416,82 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
 }
 
 #[test]
+fn renaming_saves_the_guide_name_and_keeps_the_character_binding() {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let make_session = |writable| {
+        let state = SlotState {
+            character_name: "Bound".into(),
+            ..SlotState::default()
+        };
+        let slots = BTreeMap::from([(
+            1,
+            Loaded {
+                value: state,
+                writable,
+                notices: Vec::new(),
+            },
+        )]);
+        let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+        Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap()
+    };
+
+    let mut session = make_session(true);
+    session.take_slot_saves();
+    session.rename_slot("  리그   시작\n빌드 ").unwrap();
+    let saves = session.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    let saved: SlotState = serde_json::from_slice(&saves[0].bytes).unwrap();
+    assert_eq!(saved.guide_name, "리그 시작 빌드");
+    assert_eq!(saved.character_name, "Bound");
+    assert_eq!(session.slot_summaries()[0].label, "리그 시작 빌드");
+
+    session
+        .rename_slot(&"가".repeat(GUIDE_NAME_MAX_CHARS + 5))
+        .unwrap();
+    assert_eq!(
+        session.active_state().guide_name.chars().count(),
+        GUIDE_NAME_MAX_CHARS
+    );
+    session.rename_slot("").unwrap();
+    assert_eq!(session.slot_summaries()[0].label, "Bound");
+
+    let mut read_only = make_session(false);
+    assert!(read_only.rename_slot("이름").is_err());
+    assert!(read_only.active_state().guide_name.is_empty());
+}
+
+#[test]
+fn adding_a_guide_selects_a_new_empty_guide_until_nine_are_saved() {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let slots = BTreeMap::from([(
+        2,
+        Loaded {
+            value: SlotState::default(),
+            writable: true,
+            notices: Vec::new(),
+        },
+    )]);
+    let bank = SlotBank::new(slots, 2, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.take_slot_saves();
+
+    assert_eq!(session.add_slot().unwrap(), 1);
+    assert_eq!(session.active_slot(), 1);
+    assert_eq!(session.slot_summaries()[0].label, "새 가이드");
+    assert_eq!(session.take_slot_saves()[0].slot, 1);
+    for expected in 3..=9 {
+        assert_eq!(session.add_slot().unwrap(), expected);
+    }
+    assert_eq!(
+        session.add_slot().unwrap_err().text,
+        "가이드 9개가 모두 저장되어 있습니다"
+    );
+    assert_eq!(session.active_slot(), 9);
+}
+
+#[test]
 fn set_tree_stage_saves_and_rejects_read_only() {
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();

@@ -13,8 +13,8 @@ use gpui::{
 };
 
 use crate::overlay::{
-    LayoutPlan, OverlayWindow, adopt_overlay, check_initial_overlay_placement, guide_hint_rect,
-    layout_column_rect, open_hidden_overlay, place_overlay_and_measure,
+    LayoutPlan, OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
+    picture_column_rect, place_overlay_and_measure,
 };
 
 const EXTRA_WEIGHT: f32 = 0.66;
@@ -218,7 +218,6 @@ impl LoadedHints {
 #[derive(Clone, Copy)]
 pub(crate) struct HintTarget {
     pub(crate) client: PhysicalRect,
-    pub(crate) monitor: Option<PhysicalRect>,
     pub(crate) guide: Option<PhysicalRect>,
 }
 
@@ -231,20 +230,10 @@ pub(crate) struct GuideHintWindow {
 
 impl GuideHintWindow {
     fn plan(sizes: &[(f32, f32)], layouts: bool, target: HintTarget) -> Option<LayoutPlan> {
-        if layouts {
-            return layout_column_rect(target.client, sizes);
+        if !layouts {
+            target.guide?;
         }
-        let (width, height) = *sizes.first()?;
-        let rect = guide_hint_rect(
-            target.monitor?,
-            target.guide?,
-            (width.round() as u32, height.round() as u32),
-        )?;
-        Some(LayoutPlan {
-            rect,
-            factor: rect.width as f32 / width,
-            gap: 0.,
-        })
+        picture_column_rect(target.client, target.guide, layouts, sizes)
     }
 
     pub(crate) fn open(
@@ -324,7 +313,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_pictures_produce_no_initial_placement() {
+    fn hints_need_pictures_and_a_visible_guide() {
         let client = PhysicalRect {
             x: 0,
             y: 0,
@@ -333,11 +322,16 @@ mod tests {
         };
         let target = HintTarget {
             client,
-            monitor: Some(client),
             guide: Some(client),
         };
         assert!(GuideHintWindow::plan(&[], false, target).is_none());
         assert!(GuideHintWindow::plan(&[], true, target).is_none());
+        let hidden_guide = HintTarget {
+            guide: None,
+            ..target
+        };
+        assert!(GuideHintWindow::plan(&[(100., 100.)], false, hidden_guide).is_none());
+        assert!(GuideHintWindow::plan(&[(100., 100.)], true, hidden_guide).is_some());
     }
 
     #[test]

@@ -18,7 +18,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::super::{SearchSaveResult, SettingsWindow, TextInput};
+use super::super::{SearchSaveResult, SettingsWindow, TextInput, TextInputEvent};
 use crate::omni::{CalibrationNeed, TemplateCache};
 
 pub(in crate::ui::settings_window) struct SearchEdits {
@@ -37,6 +37,7 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     path: Option<PathBuf>,
     state: LoadState,
     load_task: Option<Task<()>>,
+    _add_list_submit: [Subscription; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -674,9 +675,23 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
 }
 
 impl SearchEdits {
-    pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
+    pub(in crate::ui::settings_window) fn new(
+        window: &mut Window,
+        cx: &mut Context<SettingsWindow>,
+    ) -> Self {
+        let inputs = FIELDS.map(|key| SearchInput::new(Some(key), cx));
+        // Enter in the new list form adds the list, like its add button.
+        let add_list_submit = [Field::NewId, Field::NewName].map(|key| {
+            cx.subscribe_in(
+                &inputs[key as usize].entity,
+                window,
+                |view, _, event, window, cx| match event {
+                    TextInputEvent::Submit => view.search_action(Action::AddList, window, cx),
+                },
+            )
+        });
         Self {
-            inputs: FIELDS.map(|key| SearchInput::new(Some(key), cx)),
+            inputs,
             lists_scroll: ScrollHandle::new(),
             editor_scroll: ScrollHandle::new(),
             string_inputs: Vec::new(),
@@ -689,6 +704,7 @@ impl SearchEdits {
             path: None,
             state: LoadState::Idle,
             load_task: None,
+            _add_list_submit: add_list_submit,
         }
     }
 

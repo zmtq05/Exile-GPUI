@@ -1323,6 +1323,20 @@ fn selecting_another_list_reveals_it_and_reloading_resets_the_tree_offset() {
 }
 
 #[test]
+fn enter_in_the_add_list_form_adds_the_list_only_when_the_id_is_valid() {
+    let mut editor = Editor::open(None);
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "Vendor");
+    editor.keys("enter");
+    assert!(editor.shows("search-new-id-error"));
+    editor.replace("search-new-id", "custom");
+    editor.replace("search-new-name", "검색 목록");
+    editor.keys("enter");
+    assert!(!editor.shows("search-new-id"));
+    assert_eq!(editor.text("search-list-name"), "검색 목록");
+}
+
+#[test]
 fn absent_file_is_clean_until_edited_and_add_list_validates_ids() {
     let mut editor = Editor::open(None);
     assert_eq!(editor.text("search-list-name"), "상인");

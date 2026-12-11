@@ -12,29 +12,31 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 정신력 젬 / 엑잘티드 오브 · 초토화된 야영지 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 미가공 정신력 젬 / 엑잘티드 오브 · 초토화된 야영지 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a2.G2_1.rathbreaker"
-    text = "습격자의 절벽에서 {@kill}토성파괴자"
+    text = "습격자의 절벽에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/HyenaMonster/RathbreakerBoss" }
     sub = ["창이 꽂힌 줄을 따라 {@hint:뼈로 된 통로} 찾기"]
     hint = "bone_passage"
 
     [[section.page.step]]
     id = "a2.G2_1.exit"
-    text = "{@portal}로 입구에 돌아가기"
+    text = "{@portal}포탈로 입구에 돌아가기"
 
     [[section.page.step]]
     id = "a2.G2_1.zarka"
-    text = "{@quest}자르카: 미가공 스킬 젬, {@area_move}➞ {area}"
-    refs = { area = "area:G2_town" }
+    text = "{@quest}{npc}: 미가공 스킬 젬, {@area_move}➞ {area}"
+    refs = { area = "area:G2_town", npc = "npc:Metadata/NPC/Four_Act2/MarakethMystic" }
 
   [[section.page]]
   area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
 
     [[section.page.step]]
     id = "a2.G2_town.hooded"
-    text = "{@quest}두건 쓴 자와 대화"
+    text = "{@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/HoodedMentorCaravan" }
 
     [[section.page.step]]
     id = "a2.G2_town.vendors"
@@ -43,11 +45,12 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.asala"
-    text = "{@quest}세케마 아살라와 대화"
+    text = "{@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
 
     [[section.page.step]]
     id = "a2.G2_town.quarry"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_10_1" }
 
   [[section.page]]
@@ -61,7 +64,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_10_1.cache"
     when = { optionals = true }
-    text = "외곽 파리둔 전쟁 은닉함 체크포인트에서 숙련공의 오브"
+    text = "외곽 파리둔 전쟁 은닉함 체크포인트에서 숙련공의 오브 획득"
 
     [[section.page.step]]
     id = "a2.G2_10_1.mine"
@@ -78,12 +81,13 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_10_2.rudja"
-    text = "↑ 또는 ↗ · 탄약 벙커에서 {@kill}공포의 기술자 룻자"
+    text = "↑ 또는 ↗ · 탄약 벙커에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/RudjaDreadEngineer/RudjaDreadEngineer" }
 
     [[section.page.step]]
     id = "a2.G2_10_2.risu"
-    text = "{@quest}파리둔 탈주자 리수와 대화, {@portal}➞ {area}"
-    refs = { area = "area:G2_town" }
+    text = "{@quest}{npc}와 대화, {@portal}➞ {area}"
+    refs = { area = "area:G2_town", npc = "npc:Metadata/NPC/Four_Act2/Risu" }
 
   [[section.page]]
   area = "G2_town" # 아르듀라 카라반 / The Ardura Caravan
@@ -95,11 +99,12 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.risu"
-    text = "{@quest}리수, {@quest}세케마 아살라와 대화"
+    text = "{@quest}{npc}, {@quest}{npc_2}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/RisuCaravan", npc_2 = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
 
     [[section.page.step]]
     id = "a2.G2_town.passage"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_2" }
 
   [[section.page]]
@@ -108,7 +113,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_2.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 숙련공의 오브 · 종 상자 체크포인트에서 미가공 스킬 젬"
+    text = "리그 보상: ? / 숙련공의 오브 · 종 상자 체크포인트에서 미가공 스킬 젬 획득"
 
     [[section.page.step]]
     id = "a2.G2_2.intersection"
@@ -118,11 +123,12 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_2.balbala"
     text = "일찍 전직하려면 양피지를 따라 배반자의 잊힌 감옥으로"
-    sub = ["{@kill}배반자 발바라, {@quest_item:발바라의 바리야}"]
+    refs = { monster = "monster:Metadata/Monsters/Balbala/Balbala" }
+    sub = ["{@kill}{monster}, {@quest_item:발바라의 바리야}"]
 
     [[section.page.step]]
     id = "a2.G2_2.gates"
-    text = "장식 없는 벽 따라 {@area_move}➞ {area}"
+    text = "장식 없는 벽을 따라 {@area_move}➞ {area}"
     refs = { area = "area:G2_3" }
 
   [[section.page]]
@@ -131,15 +137,16 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_3.rewards"
     when = { optionals = true }
-    text = "리그 보상: 세공사의 프리즘 / 엑잘티드 오브 · 전방 지휘 막사 체크포인트: 공격 무기"
+    text = "리그 보상: 세공사의 프리즘 / 엑잘티드 오브 · 전방 지휘 막사 체크포인트에서 공격 무기 획득"
 
     [[section.page.step]]
     id = "a2.G2_3.jamanra"
-    text = "{@kill}일어난 왕 자만라 · 전투 구역 계단 이용"
+    text = "{@kill}{monster} · 전투 구역 계단 이용"
+    refs = { monster = "monster:Metadata/Monsters/PerennialKingHumanBoss" }
 
     [[section.page.step]]
     id = "a2.G2_3.return"
-    text = "체크포인트 활성화, {@portal}➞ {area}"
+    text = "체크포인트를 활성화한 뒤 {@portal}포탈로 {area:으로} 이동"
     refs = { area = "area:G2_town" }
 
   [[section.page]]
@@ -152,17 +159,18 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.zarka"
-    text = "{@quest}자르카: 미가공 스킬 젬 · {@quest}세케마 아살라와 대화"
+    text = "{@quest}{npc}: 미가공 스킬 젬 · {@quest}{npc_2}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethMystic", npc_2 = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
 
     [[section.page.step]]
     id = "a2.G2_town.trial"
     text = "일찍 전직하려면:"
     refs = { area = "area:G2_13" }
-    sub = ["사막 지도 ➞ {area}"]
+    sub = ["사막 지도에서 {area:으로} 이동"]
 
     [[section.page.step]]
     id = "a2.G2_town.badlands"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_5_1" }
 
   [[section.page]]
@@ -171,7 +179,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_5_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: 하위 쥬얼러 오브 / 제왕의 오브 · 화석 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 하위 쥬얼러 오브 / 제왕의 오브 · 화석 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a2.G2_5_1.abyss"
@@ -180,7 +188,7 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_5_1.lightless"
-    text = "{area}에 들러 {@waypoint}활성화"
+    text = "{area}에 들러 {@waypoint}거점 활성화"
     refs = { area = "area:Abyss_Intro" }
     sub = ["{@hint:바닥에 난 균열}을 따라가기"]
     hint = "cracks_in_ground"
@@ -200,11 +208,13 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_5_2.relic"
-    text = "{@kill}하이에나 · {@quest_item:태양 혈족 유물}"
+    text = "{@kill}{monster} · {@quest_item:태양 혈족 유물}"
+    refs = { monster = "monster:Metadata/Monsters/HyenaMonster/HyenaMonster" }
 
     [[section.page.step]]
     id = "a2.G2_5_2.tusks"
-    text = "{@kill}고대의 군상 에크밥과 죽음군주 이크탑 · {@quest_item:마스토돈 엄니}"
+    text = "{@kill}{monster}과 {monster_2} · {@quest_item:마스토돈 엄니}"
+    refs = { monster = "monster:Metadata/Monsters/MastodonBoss/MastodonBoss", monster_2 = "monster:Metadata/Monsters/BoneCultists/BoneCultist_Necromancer/BoneCultist_NecromancerBoss" }
 
     [[section.page.step]]
     id = "a2.G2_5_2.return"
@@ -216,7 +226,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.zarka.2"
-    text = "{@quest}자르카에게 마스토돈 엄니 전달: 미가공 보조 젬"
+    text = "{@quest}{npc}에게 마스토돈 엄니 전달: 미가공 보조 젬"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethMystic" }
 
     [[section.page.step]]
     id = "a2.G2_town.vendors.4"
@@ -225,7 +236,7 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.keth"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_4_1" }
 
   [[section.page]]
@@ -248,7 +259,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_4_1.kabala"
-    text = "끝에서 {@kill}위압자 여왕 카발라, {@quest_item:특화의 서}"
+    text = "끝에서 {@kill}{monster}, {@quest_item:특화의 서}"
+    refs = { monster = "monster:Metadata/Monsters/SerpentClanMonster/SerpentClanCasterBoss" }
 
     [[section.page.step]]
     id = "a2.G2_4_1.lost-city"
@@ -262,13 +274,14 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_4_2.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 연금술의 오브 · 아켈리의 무덤 체크포인트에서 미가공 정신력 젬 · 치장된 갑충석: 주얼"
+    text = "리그 보상: ? / 연금술의 오브 · 아켈리의 무덤 체크포인트에서 미가공 정신력 젬 획득 · {monster} 처치 후 주얼 획득"
+    refs = { monster = "monster:Metadata/Monsters/EtchedBeetles/MediumEtchedBeetleArmouredTuskWide" }
 
     [[section.page.step]]
     id = "a2.G2_4_2.shrines"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:G2_4_3" }
-    sub = ["{@hint:첫 복도}가 가리키는 쪽 · 외곽 V자 다리 체크포인트"]
+    sub = ["{@hint:첫 복도}가 가리키는 쪽 · 외곽 V자 다리 체크포인트 찾기"]
     hint = "1st_corridor"
 
   [[section.page]]
@@ -277,20 +290,22 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_4_3.sarcophagus"
     when = { optionals = true }
-    text = "석관 체크포인트에서 미가공 보조 젬"
+    text = "석관 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a2.G2_4_3.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 하위 쥬얼러 오브 · 원소 공물 체크포인트에서 저항 반지와 룬"
+    text = "리그 보상: ? / 하위 쥬얼러 오브 · 원소 공물 체크포인트에서 저항 반지와 룬 획득"
 
     [[section.page.step]]
     id = "a2.G2_4_3.azarian"
-    text = "케스의 심장부에서 {@kill}버림받은 아들 아자리안"
+    text = "케스의 심장부에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Act2/ForsakenSon" }
 
     [[section.page.step]]
     id = "a2.G2_4_3.halani"
-    text = "{@quest}물의 여신 할라니: 영원히 타는 잉걸불 → {@quest_item:물의 정수}"
+    text = "{@quest}{npc}: 영원히 타는 잉걸불 → {@quest_item:물의 정수}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/WaterGoddessNamed" }
 
     [[section.page.step]]
     id = "a2.G2_4_3.return"
@@ -302,7 +317,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.zarka.3"
-    text = "{@quest}자르카에게 물의 정수 전달: 미가공 보조 젬"
+    text = "{@quest}{npc}에게 물의 정수 전달: 미가공 보조 젬"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethMystic" }
 
     [[section.page.step]]
     id = "a2.G2_town.vendors.5"
@@ -311,7 +327,7 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.valley"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_6" }
 
   [[section.page]]
@@ -324,8 +340,9 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_6.seals"
-    text = "작업 2개(순서 무관):"
-    sub = ["협곡 3곳의 끝마다 고대의 봉인 작동", "한 협곡에서 {@waypoint}와 암리트에게 바치는 공물 찾기 · 태양 혈족 유물과 카발라 혈족 유물로 고대의 맹세 보상 선택"]
+    text = "다음 두 가지를 순서에 상관없이 진행"
+    refs = { quest = "quest:MysteriousRelics" }
+    sub = ["협곡 3곳의 끝마다 고대의 봉인 작동", "한 협곡에서 {@waypoint}거점과 암리트에게 바치는 공물 찾기 · 태양 혈족 유물과 카발라 혈족 유물로 {quest} 보상 선택"]
 
     [[section.page.step]]
     id = "a2.G2_6.grotto"
@@ -338,11 +355,12 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_7.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 보조 젬 / 기회의 파편 · 검이 있는 체크포인트: 룬"
+    text = "리그 보상: 미가공 보조 젬 / 기회의 파편 · 검이 있는 체크포인트에서 룬 획득"
 
     [[section.page.step]]
     id = "a2.G2_7.zalmarath"
-    text = "체크포인트에서 {@kill}거상 잘마라트 · {@quest_item:화염 루비}"
+    text = "체크포인트에서 {@kill}{monster} · {@quest_item:화염 루비}"
+    refs = { monster = "monster:Metadata/Monsters/TitanBoss/TitanBoss" }
 
     [[section.page.step]]
     id = "a2.G2_7.return"
@@ -359,7 +377,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.zarka.4"
-    text = "{@quest}자르카: 미가공 보조 젬과 {@quest_item:바스티리의 뿔피리} · {@quest}세케마 아살라와 대화"
+    text = "{@quest}{npc}: 미가공 보조 젬과 {@quest_item:바스티리의 뿔피리} · {@quest}{npc_2}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethMystic", npc_2 = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
 
     [[section.page.step]]
     id = "a2.G2_town.sandstorm"
@@ -367,11 +386,12 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_3s.horn"
-    text = "카라반 앞쪽에서 {@quest_item:바스티리의 뿔피리} 사용 · {@quest}세케마 아살라와 대화"
+    text = "카라반 앞쪽에서 {@quest_item:바스티리의 뿔피리} 사용 · {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
 
     [[section.page.step]]
     id = "a2.G2_3s.deshar"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_8" }
 
   [[section.page]]
@@ -380,7 +400,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_8.rewards"
     when = { optionals = true }
-    text = "샛길 체크포인트에서 숙련공의 오브"
+    text = "샛길 체크포인트에서 숙련공의 오브 획득"
 
     [[section.page.step]]
     id = "a2.G2_8.barya"
@@ -403,18 +423,18 @@ id = "a2"
     [[section.page.step]]
     id = "a2.G2_9_1.letter"
     when = { league_start = true, optionals = true }
-    text = "피해가 부족하면 {@waypoint}➞ {area}"
-    refs = { area = "area:G2_town" }
-    sub = ["샴브린에게 마지막 편지 전달 · 특화의 서 사용 후 복귀"]
+    text = "피해가 부족하면 {@waypoint}거점을 통해 {area:으로} 이동"
+    refs = { area = "area:G2_town", npc = "npc:Metadata/NPC/Four_Act2/MarakethTrader" }
+    sub = ["{npc}에게 마지막 편지 전달 · 특화의 서 사용 후 복귀"]
 
     [[section.page.step]]
     id = "a2.G2_9_1.rewards"
     when = { optionals = true }
-    text = "침묵하는 단지 체크포인트에서 미가공 보조 젬과 장비"
+    text = "침묵하는 단지 체크포인트에서 미가공 보조 젬과 장비 획득"
 
     [[section.page.step]]
     id = "a2.G2_9_1.spires"
-    text = "체크포인트 따라 {@area_move}➞ {area}"
+    text = "체크포인트를 따라 {@area_move}{area:으로} 이동"
     refs = { area = "area:G2_9_2" }
 
   [[section.page]]
@@ -427,8 +447,9 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_9_2.sisters"
-    text = "작업 2개(순서 무관):"
-    sub = ["지도에서 {@hint:G자 모양} 체크포인트의 가루칸의 자매들 석상 활성화", "지역 반대편 체크포인트에서 {@kill}모독자 토르 굴"]
+    text = "다음 두 가지를 순서에 상관없이 진행"
+    refs = { monster = "monster:Metadata/Monsters/GiantSnakeSkeletonBoss/GiantSkeletonSnakeBoss_" }
+    sub = ["지도에서 {@hint:G자 모양} 체크포인트를 찾아 가루칸의 자매들 석상 활성화", "지역 반대편 체크포인트에서 {@kill}{monster}"]
     hint = "g-pattern"
 
     [[section.page.step]]
@@ -441,7 +462,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.letter"
-    text = "아직이면 {@quest}샴브린에게 {@quest_item:마지막 편지} 전달 · 특화의 서"
+    text = "아직이면 {@quest}{npc}에게 {@quest_item:마지막 편지} 전달 · 특화의 서"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/MarakethTrader" }
 
     [[section.page.step]]
     id = "a2.G2_town.vendors.7"
@@ -450,13 +472,13 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.trial.2"
-    text = "아직 전직 전이면 자르카, 세케마 아살라와 대화"
-    refs = { area = "area:G2_13" }
-    sub = ["사막 지도 ➞ {area}"]
+    text = "아직 전직 전이면 {npc}, {npc_2}와 대화"
+    refs = { area = "area:G2_13", npc = "npc:Metadata/NPC/Four_Act2/MarakethMystic", npc_2 = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
+    sub = ["사막 지도에서 {area:으로} 이동"]
 
     [[section.page.step]]
     id = "a2.G2_town.dreadnought"
-    text = "사막 지도 ➞ {area}"
+    text = "사막 지도에서 {area:으로} 이동"
     refs = { area = "area:G2_12" }
 
   [[section.page]]
@@ -464,7 +486,8 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_12.jamanra"
-    text = "{@kill}흉물 자만라 · {@quest}세케마 아살라와 대화"
+    text = "{@kill}{monster} · {@quest}{npc}와 대화"
+    refs = { monster = "monster:Metadata/Monsters/PerennialKingStage2/PerennialKing", npc = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }
 
     [[section.page.step]]
     id = "a2.G2_12.return"
@@ -481,10 +504,11 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_town.hooded.2"
-    text = "↖ 성소의 {@quest}두건 쓴 자와 대화"
-    sub = ["퀘스트에 ‘아살라와 대화’가 뜰 때까지 기다리기", "Esc → 캐릭터 선택 화면으로 나가면 걷는 구간을 생략할 수 있음"]
+    text = "↖ 성소의 {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act2/HoodedMentorCaravan" }
+    sub = ["퀘스트 목표가 ‘아살라와 대화’로 바뀔 때까지 기다리기", "ESC 메뉴에서 캐릭터 선택 화면으로 나가면 걷는 구간을 생략할 수 있음"]
 
     [[section.page.step]]
     id = "a2.G2_town.marsh"
-    text = "{@quest}세케마 아살라와 대화, {@area_move}➞ {area}"
-    refs = { area = "area:G3_1" }
+    text = "{@quest}{npc}와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G3_1", npc = "npc:Metadata/NPC/Four_Act2/MarakethMatriarch" }

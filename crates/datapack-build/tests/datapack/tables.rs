@@ -7,7 +7,7 @@ use datapack_build::exceptions::{self, Exceptions, QuestRule};
 use datapack_build::tables;
 use exile_core::datapack::{Gems, Names, QuestRewards};
 use exile_core::game::Game;
-use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, OfferId, QuestId};
+use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, NpcId, OfferId, QuestId};
 use serde_json::{Value, json};
 
 const WITCH: &str = "Metadata/Characters/Int/Int";
@@ -163,7 +163,24 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
     ] {
         let dir = raw.join("tables").join(lang);
         fs::create_dir_all(&dir).unwrap();
+        let (npc, monster, quest) = if lang == "Korean" {
+            ("렌리", "썩은 무리의 베이라", "망각의 끝자락")
+        } else {
+            ("Renly", "Beira of the Rotten Pack", "The Edge of Oblivion")
+        };
         for (table, rows) in [
+            (
+                "NPCs",
+                json!([{"_index":0, "Id":"Metadata/NPC/Four_Act1/Renly", "Name":npc}]),
+            ),
+            (
+                "MonsterVarieties",
+                json!([{"_index":0, "Id":"Metadata/Monsters/Hags/UrchinHagBoss", "Name":monster}]),
+            ),
+            (
+                "Quest",
+                json!([{"_index":0, "Id":"A6Beast", "Act":6, "Name":quest}]),
+            ),
             (
                 "WorldAreas",
                 json!([
@@ -224,12 +241,18 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
 }
 
 #[test]
-fn poe2_tables_keep_localized_classes_and_ascendancy_owners() {
+fn poe2_tables_export_localized_names_and_keep_ascendancy_owners() {
     let (raw, cfg) = poe2_fixture("poe2_class_names");
     let witch = ClassId::from(POE2_WITCH);
     let out = raw.join("output");
     let report = tables::run_poe2(&raw, &cfg, &out).unwrap();
     let names: Names = read(out.join("game/names.json"));
+    let npc = &names.npcs[&NpcId::from("Metadata/NPC/Four_Act1/Renly")];
+    let boss = &names.monsters[&MonsterId::from("Metadata/Monsters/Hags/UrchinHagBoss")];
+    let quest = &names.quests[&QuestId::from("A6Beast")];
+    assert_eq!(npc.ko, "렌리");
+    assert_eq!(boss.ko, "썩은 무리의 베이라");
+    assert_eq!((quest.ko.as_str(), quest.act), ("망각의 끝자락", 6));
     let class = &names.characters[&witch];
     assert_eq!((class.en.as_str(), class.ko.as_str()), ("Witch", "위치"));
     let level = |id: &str| names.areas[&AreaId::from(id)].level;

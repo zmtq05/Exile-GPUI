@@ -1,14 +1,35 @@
 use super::*;
 
+fn overlaps(a: PhysicalRect, b: PhysicalRect) -> bool {
+    let (ax, ay, bx, by) = (
+        i64::from(a.x),
+        i64::from(a.y),
+        i64::from(b.x),
+        i64::from(b.y),
+    );
+    ax < bx + i64::from(b.width)
+        && bx < ax + i64::from(a.width)
+        && ay < by + i64::from(b.height)
+        && by < ay + i64::from(a.height)
+}
+
+const CLIENT: PhysicalRect = PhysicalRect {
+    x: 100,
+    y: 50,
+    width: 1920,
+    height: 1080,
+};
+
 #[test]
 fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit() {
-    let client = PhysicalRect {
-        x: 100,
-        y: 50,
-        width: 1920,
-        height: 1080,
-    };
-    let plan = layout_column_rect(client, &[(256., 256.), (256., 256.), (169., 169.)]).unwrap();
+    let client = CLIENT;
+    let plan = picture_column_rect(
+        client,
+        None,
+        true,
+        &[(256., 256.), (256., 256.), (169., 169.)],
+    )
+    .unwrap();
     assert_eq!((plan.factor, plan.gap), (1., 5.));
     assert_eq!(
         plan.rect,
@@ -19,7 +40,7 @@ fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit(
             height: 691,
         }
     );
-    let tall = layout_column_rect(client, &[(660., 660.); 3]).unwrap();
+    let tall = picture_column_rect(client, None, true, &[(660., 660.); 3]).unwrap();
     assert!(tall.factor < 1.);
     assert_eq!(tall.rect.y, 50 + (1080 - tall.rect.height as i32) / 2);
     assert!(tall.rect.height <= 1080 - 10);
@@ -29,56 +50,100 @@ fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit(
         width: 3840,
         ..client
     };
-    assert_eq!(layout_column_rect(big, &[(256., 256.)]).unwrap().factor, 2.);
-    assert!(layout_column_rect(client, &[]).is_none());
+    assert_eq!(
+        picture_column_rect(big, None, true, &[(256., 256.)])
+            .unwrap()
+            .factor,
+        2.
+    );
+    assert!(picture_column_rect(client, None, true, &[]).is_none());
     let tiny = PhysicalRect {
         height: 1,
         width: 1,
         ..client
     };
-    assert!(layout_column_rect(tiny, &[(256., 256.)]).is_none());
+    assert!(picture_column_rect(tiny, None, true, &[(256., 256.)]).is_none());
 }
 
 #[test]
-fn picture_hint_fits_next_to_the_guide_on_either_half_of_the_monitor() {
-    let screen = PhysicalRect {
-        x: -800,
-        y: -120,
-        width: 800,
-        height: 600,
+fn centered_guide_sends_layouts_left_and_the_hint_right() {
+    let guide = PhysicalRect {
+        x: 100 + 740,
+        y: 50 + 900,
+        width: 440,
+        height: 158,
     };
-    let upper = PhysicalRect {
-        x: -700,
-        y: -30,
-        width: 400,
-        height: 80,
-    };
+    let layouts = picture_column_rect(CLIENT, Some(guide), true, &[(256., 256.)]).unwrap();
     assert_eq!(
-        guide_hint_rect(screen, upper, (600, 300)),
-        Some(PhysicalRect {
-            y: 50,
+        (layouts.rect.x, layouts.rect.y),
+        (105, 50 + (1080 - 256) / 2)
+    );
+    // 넓은 힌트는 띠 폭(30% - 여백)으로 줄고 오른쪽 끝에 붙는다.
+    let hint = picture_column_rect(CLIENT, Some(guide), false, &[(1000., 1087.)]).unwrap();
+    assert_eq!(hint.rect.width, 571);
+    assert_eq!(hint.rect.x + hint.rect.width as i32, 100 + 1920 - 5);
+    assert_eq!(hint.rect.height, (1087. * hint.factor).round() as u32);
+}
+
+#[test]
+fn guide_on_the_left_keeps_the_hint_beside_it_and_moves_layouts_right() {
+    let guide = PhysicalRect {
+        x: 105,
+        y: 400,
+        width: 440,
+        height: 300,
+    };
+    let hint = picture_column_rect(CLIENT, Some(guide), false, &[(500., 200.)]).unwrap();
+    // 가이드 아래(430px)가 위(350px)보다 넓다.
+    assert_eq!(
+        hint.rect,
+        PhysicalRect {
+            x: 105,
+            y: 700 + (430 - 200) / 2,
+            width: 500,
             height: 200,
-            ..upper
-        })
+        }
     );
-    let narrow = PhysicalRect {
-        width: 100,
-        ..upper
+    let layouts = picture_column_rect(CLIENT, Some(guide), true, &[(256., 256.)]).unwrap();
+    assert_eq!(
+        layouts.rect,
+        PhysicalRect {
+            x: 100 + 1920 - 5 - 256,
+            y: 50 + (1080 - 256) / 2,
+            width: 256,
+            height: 256,
+        }
+    );
+}
+
+#[test]
+fn pictures_stay_in_the_side_bands_clear_of_the_guide_and_each_other() {
+    let center = PhysicalRect {
+        x: 100 + 576,
+        y: 50,
+        width: 1920 - 2 * 576,
+        height: 1080,
     };
-    assert_eq!(
-        guide_hint_rect(screen, narrow, (600, 300)).map(|rect| rect.width),
-        Some(200)
-    );
-    let lower = PhysicalRect { y: 380, ..upper };
-    assert_eq!(
-        guide_hint_rect(screen, lower, (300, 600)),
-        Some(PhysicalRect {
-            x: lower.x,
-            y: -120,
-            width: 250,
-            height: 500,
-        })
-    );
+    let layouts = [(600., 600.), (600., 600.), (396., 396.)];
+    let hint = [(693., 919.)];
+    for x in (100..=100 + 1920 - 440).step_by(97) {
+        for y in (50..=50 + 1080 - 200).step_by(110) {
+            let guide = PhysicalRect {
+                x,
+                y,
+                width: 440,
+                height: 200,
+            };
+            let a = picture_column_rect(CLIENT, Some(guide), true, &layouts).unwrap();
+            let b = picture_column_rect(CLIENT, Some(guide), false, &hint).unwrap();
+            for rect in [a.rect, b.rect] {
+                assert_eq!(clamp_into(rect, CLIENT), rect, "{guide:?} {rect:?}");
+                assert!(!overlaps(rect, center), "{guide:?} {rect:?}");
+                assert!(!overlaps(rect, guide), "{guide:?} {rect:?}");
+            }
+            assert!(!overlaps(a.rect, b.rect), "{guide:?}");
+        }
+    }
 }
 
 #[test]

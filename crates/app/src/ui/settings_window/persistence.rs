@@ -12,8 +12,14 @@ use exile_core::{
 };
 use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 
-use super::{ApplyResult, SaveState, SearchSaveResult, SettingsSection, UiSettings};
-use crate::{app::settings_save_error, ui::theme::Theme};
+use super::{
+    ApplyResult, DatapackStatus, SaveState, SearchSaveResult, SettingsSection, UiSettings,
+};
+use crate::{
+    app::settings_save_error,
+    datapack_update::{UpdateControl, UpdateState},
+    ui::theme::Theme,
+};
 
 impl SaveState {
     pub fn request(&mut self, ui: Ui) -> bool {
@@ -68,7 +74,65 @@ impl UiSettings {
             file_write: Arc::default(),
             queue,
             saving: None,
+            datapack: None,
         }
+    }
+
+    pub(crate) fn track_datapack_update(&mut self, control: Arc<UpdateControl>) {
+        self.datapack = Some(DatapackStatus {
+            state: UpdateState::Checking,
+            control,
+            restart_failed: false,
+        });
+    }
+
+    pub(crate) fn set_datapack_state(&mut self, state: UpdateState) {
+        if let Some(status) = &mut self.datapack {
+            status.state = state;
+        }
+    }
+
+    pub(crate) fn datapack_state(&self) -> Option<&UpdateState> {
+        self.datapack.as_ref().map(|status| &status.state)
+    }
+
+    pub(super) fn datapack_restart_failed(&self) -> bool {
+        self.datapack
+            .as_ref()
+            .is_some_and(|status| status.restart_failed)
+    }
+
+    pub(super) fn cancel_datapack_update(&self) {
+        if let Some(status) = &self.datapack {
+            status.control.cancel();
+        }
+    }
+
+    /// Restarts so the next start swaps in the staged pack; the window has no unsaved edits.
+    pub(super) fn restart_for_datapack(
+        &mut self,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.applying {
+            return;
+        }
+        match (self.restart)(section) {
+            Ok(()) => {
+                self.applying = true;
+                cx.emit(ApplyResult::RestartStarted(section));
+            }
+            Err(error) => {
+                log::warn!(
+                    "데이터 팩 적용을 위해 다시 시작하지 못했습니다 ({:?})",
+                    error.kind()
+                );
+                if let Some(status) = &mut self.datapack {
+                    status.restart_failed = true;
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub fn ui(&self) -> &Ui {
@@ -106,6 +170,7 @@ impl UiSettings {
 
     pub(crate) fn begin_quit(&self) {
         self.quitting.set(true);
+        self.cancel_datapack_update();
     }
 
     pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {

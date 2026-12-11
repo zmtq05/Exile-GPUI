@@ -237,7 +237,7 @@ impl SettingsWindow {
                         theme,
                         scale,
                         cx,
-                        Self::add_custom_macro,
+                        |this, cx| this.add_list_draft(CustomMacroCommands, cx),
                     )),
             )
             .when_some(error, |column, message| {
@@ -287,6 +287,19 @@ impl SettingsWindow {
                     },
                 )),
         )
+    }
+
+    /// Adds the typed list entry, from the add button or Enter in its input.
+    pub(super) fn add_list_draft(&mut self, key: SettingKey, cx: &mut Context<Self>) {
+        match key {
+            GameExeNames => {
+                if !self.edits.is_saving() && self.edits.add_game_exe_name(cx) {
+                    cx.notify();
+                }
+            }
+            CustomMacroCommands => self.add_custom_macro(cx),
+            _ => unreachable!("추가 입력 칸이 아닙니다"),
+        }
     }
 
     fn add_custom_macro(&mut self, cx: &mut Context<Self>) {

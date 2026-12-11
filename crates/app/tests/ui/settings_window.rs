@@ -1293,8 +1293,9 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(opened.shows("settings-guide-fade"));
     opened.click("settings-guide-tab-character");
     let buttons = [
-        "character-import-new",
-        "character-import-current",
+        "character-add-guide",
+        "character-import-pob",
+        "character-rename-start",
         "character-copy-pob",
         "character-reset-progress",
     ]
@@ -1304,7 +1305,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
             .windows(2)
             .all(|pair| { pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left() })
     );
-    assert!(buttons[3].right() <= gpui::px(780.));
+    assert!(buttons[4].right() <= gpui::px(780.));
     assert!(!opened.shows("character-controls-scrollbar"));
 
     opened
@@ -1436,6 +1437,27 @@ fn clear_sets_optional_hotkey_to_none() {
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_next"));
     assert!(!opened.shows("settings-guide_next-clear"));
+}
+
+#[test]
+fn enter_in_the_alarm_preset_input_adds_the_preset() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+
+    opened.click("qol-preset-input");
+    opened.cx.simulate_input("7");
+    assert!(!opened.shows("qol-delete-preset-7"));
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-delete-preset-7"));
+
+    opened.cx.simulate_input("8");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-delete-preset-8"));
+    assert!(!opened.shows("qol-delete-preset-78"));
 }
 
 #[test]
@@ -1794,6 +1816,22 @@ fn adding_and_reordering_an_executable_keeps_its_comma_on_apply() {
 }
 
 #[test]
+fn enter_in_the_executable_input_adds_it_like_the_add_button() {
+    let source = "[paths]\ngame_exe_names = ['first.exe']\n";
+    let (mut opened, _dir, _path) = open_pending_on(source, SettingsSection::Advanced);
+    opened.click("settings-game_exe_names");
+    opened.cx.simulate_input("  ");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-game_exe_names-1"));
+    opened.cx.simulate_input("second.exe");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-game_exe_names-1"));
+    assert!(opened.shows(EXE_ADD_DISABLED));
+}
+
+#[test]
 fn deleting_the_last_executable_disables_apply_and_revert_clears_the_add_input() {
     let source = "[paths]\ngame_exe_names = ['first.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
@@ -2005,6 +2043,18 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
     let mut reopened = reopen_pending(&path, SettingsSection::ChatMacros);
     assert!(reopened.shows("settings-custom-2:/oos"));
     assert!(!reopened.shows("settings-apply-band"));
+}
+
+#[test]
+fn enter_in_the_custom_macro_input_adds_the_command() {
+    let (mut opened, _dir, _path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    opened.click("settings-custom");
+    opened.cx.simulate_input("  /oos  ");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-custom-2:/oos"));
+    assert!(opened.shows("settings-custom-value:"));
 }
 
 #[test]

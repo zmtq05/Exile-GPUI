@@ -2,6 +2,7 @@ use super::{
     SessionModel,
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
+    text_input::{TextInput, TextInputEvent},
     theme::{self, ButtonKind, Theme},
 };
 use crate::{
@@ -28,6 +29,8 @@ mod gems;
 pub enum CharacterEvent {
     PermanentBonus(&'static str, bool),
     Select(u8),
+    Add,
+    Rename(String),
     Delete(u8),
     ResetProgress,
     Import(ImportTarget),
@@ -106,13 +109,14 @@ pub struct CharacterSettings {
     bounds: Rc<[Cell<Option<Bounds<Pixels>>>; 9]>,
     delete_hint: bool,
     confirm_reset: bool,
-    show_empty_slots: bool,
+    rename: Option<Entity<TextInput>>,
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
     mode: CharacterViewMode,
     standalone_scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
+    _rename_submit: Option<Subscription>,
 }
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
 impl CharacterSettings {
@@ -139,13 +143,14 @@ impl CharacterSettings {
             bounds: Rc::new(Default::default()),
             delete_hint: false,
             confirm_reset: false,
-            show_empty_slots: false,
+            rename: None,
             unacquired_only: false,
             draft: None,
             error: None,
             mode: CharacterViewMode::default(),
             standalone_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
+            _rename_submit: None,
         }
     }
     pub(crate) fn set_mode(&mut self, mode: CharacterViewMode, cx: &mut Context<Self>) {
@@ -162,6 +167,40 @@ impl CharacterSettings {
         self.delete_hint = false;
         self.confirm_reset = false;
         self.draft = None;
+        self.rename = None;
+        self._rename_submit = None;
+    }
+
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.model.read(cx).session.active_state();
+        let name = if state.guide_name.is_empty() {
+            state.character_name.clone()
+        } else {
+            state.guide_name.clone()
+        };
+        let input = cx.new(|cx| TextInput::new(name, cx));
+        window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
+        self._rename_submit = Some(cx.subscribe(&input, |this, _, event, cx| match event {
+            TextInputEvent::Submit => this.commit_rename(cx),
+        }));
+        self.rename = Some(input);
+        self.confirm_reset = false;
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        if let Some(input) = self.rename.take() {
+            self._rename_submit = None;
+            cx.emit(CharacterEvent::Rename(input.read(cx).text().to_owned()));
+            cx.notify();
+        }
+    }
+
+    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        self._rename_submit = None;
+        if self.rename.take().is_some() {
+            cx.notify();
+        }
     }
 
     fn dismiss_delete_hint(&mut self, cx: &mut Context<Self>) {
@@ -183,10 +222,11 @@ impl CharacterSettings {
     ) -> gpui::Stateful<Div> {
         let id: gpui::ElementId = match &event {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
+            CharacterEvent::Add => "add-guide".into(),
+            CharacterEvent::Rename(_) => "rename-guide".into(),
             CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
             CharacterEvent::ResetProgress => "confirm-reset-progress".into(),
-            CharacterEvent::Import(ImportTarget::New) => "import-new".into(),
-            CharacterEvent::Import(ImportTarget::Current) => "import-current".into(),
+            CharacterEvent::Import(_) => "import-pob".into(),
             CharacterEvent::CopyPob { .. } => "copy-pob".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
             CharacterEvent::Tree(i, _) => ("tree", *i).into(),
@@ -224,67 +264,60 @@ impl CharacterSettings {
         let can_delete = row.can_delete();
         let selected = number == active;
         let mut status = Vec::new();
-        if row.occupied {
-            if selected {
-                status.push("사용 중".into());
-            }
-            if !row.writable {
-                status.push("읽기 전용".into());
-            }
-            if let Some(act) = row.guide_max_act {
-                status.push(format!("{act}막"));
-            }
+        if selected {
+            status.push("사용 중".into());
         }
-        let label = if row.occupied {
-            row.label.replace(['\r', '\n'], " ")
-        } else {
-            "빈 슬롯".into()
-        };
-        let pick = div()
-            .flex()
-            .items_center()
-            .self_stretch()
-            .pl(theme.px(8., scale))
-            .when(row.occupied, |pick| {
-                theme::settings_control_hover(pick, selected)
-            })
-            .gap(theme.px(6., scale))
-            .flex_1()
-            .min_w_0()
-            .debug_selector(|| format!("character-slot-{number}"))
-            .child(
+        if !row.writable {
+            status.push("읽기 전용".into());
+        }
+        if let Some(act) = row.guide_max_act {
+            status.push(format!("{act}막"));
+        }
+        let label = guide_row_label(number, &row.label);
+        let pick = theme::settings_control_hover(
+            div()
+                .flex()
+                .items_center()
+                .self_stretch()
+                .pl(theme.px(8., scale)),
+            selected,
+        )
+        .gap(theme.px(6., scale))
+        .flex_1()
+        .min_w_0()
+        .debug_selector(|| format!("character-slot-{number}"))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .debug_selector({
+                    let label = label.clone();
+                    move || format!("character-slot-name-{number}:{label}")
+                })
+                .child(label),
+        )
+        .when(!status.is_empty(), |pick| {
+            let status = status.join(" · ");
+            pick.child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .when(!row.occupied, |name| {
-                        name.debug_selector(|| format!("character-slot-name-{number}:{label}"))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .text_size(theme.px(11., scale))
+                    .text_color(if selected {
+                        theme::ACCENT_TEXT
+                    } else {
+                        theme::MUTED_TEXT
                     })
-                    .child(format!("{number} · {label}")),
+                    .debug_selector(|| format!("character-slot-status-{number}"))
+                    .child(
+                        div()
+                            .debug_selector(|| format!("character-slot-status-{number}:{status}"))
+                            .child(status),
+                    ),
             )
-            .when(!status.is_empty(), |pick| {
-                let status = status.join(" · ");
-                pick.child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_right()
-                        .text_size(theme.px(11., scale))
-                        .text_color(if selected {
-                            theme::ACCENT_TEXT
-                        } else {
-                            theme::MUTED_TEXT
-                        })
-                        .debug_selector(|| format!("character-slot-status-{number}"))
-                        .child(
-                            div()
-                                .debug_selector(|| {
-                                    format!("character-slot-status-{number}:{status}")
-                                })
-                                .child(status),
-                        ),
-                )
-            });
+        });
         let row = theme::settings_choice(selected, theme, scale)
             .pl_0()
             .w_full()
@@ -294,7 +327,7 @@ impl CharacterSettings {
                 pick,
                 CharacterEvent::Select(number),
                 generation,
-                row.occupied,
+                true,
                 cx,
             ));
         if !can_delete {
@@ -384,41 +417,6 @@ impl CharacterSettings {
                 ),
         )
     }
-
-    fn empty_slots_toggle(
-        &self,
-        label: String,
-        generation: u64,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let theme = cx.global::<Theme>();
-        let selector_label = label.clone();
-        theme::settings_control_hover(theme::settings_choice(false, theme, scale), false)
-            .w_full()
-            .min_w_0()
-            .id("character-empty-slots-toggle")
-            .debug_selector(|| "character-empty-slots-toggle".into())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(theme::MUTED_TEXT)
-                    .debug_selector(move || {
-                        format!("character-empty-slots-toggle:{selector_label}")
-                    })
-                    .child(label),
-            )
-            .on_click(cx.listener(move |this, click, _, cx| {
-                if is_action_click(click)
-                    && this.model.read(cx).session.view_generation() == generation
-                {
-                    this.show_empty_slots = !this.show_empty_slots;
-                    cx.notify();
-                }
-            }))
-    }
 }
 fn is_action_click(click: &ClickEvent) -> bool {
     matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
@@ -436,36 +434,13 @@ fn button_kind(enabled: bool) -> ButtonKind {
     }
 }
 
-fn current_slot_import_label(active: u8) -> String {
-    format!("PoB → {active}번 슬롯")
-}
+const PERMANENT_BONUS_HELP: &str =
+    "퀘스트·보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크되고 가이드 진행에 반영됩니다.";
+const BONUS_SOURCE_WIDTH: f32 = 112.;
 
-/// Slots are `(number, occupied)`. Populated slots and the active slot always
-/// show. Other empty slots show only when `show_empty` is set.
-fn visible_slot_numbers(slots: &[(u8, bool)], active: u8, show_empty: bool) -> Vec<u8> {
-    slots
-        .iter()
-        .filter(|&&(number, occupied)| occupied || number == active || show_empty)
-        .map(|&(number, _)| number)
-        .collect()
-}
-
-/// Empty slots other than the active one; these are what the toggle hides.
-fn collapsible_empty_slot_count(slots: &[(u8, bool)], active: u8) -> usize {
-    slots
-        .iter()
-        .filter(|&&(number, occupied)| !occupied && number != active)
-        .count()
-}
-
-fn empty_slots_toggle_label(collapsible: usize, show_empty: bool) -> Option<String> {
-    if collapsible == 0 {
-        None
-    } else if show_empty {
-        Some("빈 슬롯 접기".into())
-    } else {
-        Some(format!("빈 슬롯 {collapsible}개 펼치기"))
-    }
+/// `1. 이름` — the number reads as a list index, with the name after it.
+fn guide_row_label(number: u8, label: &str) -> String {
+    format!("{number}. {}", label.replace(['\r', '\n'], " "))
 }
 
 fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f32) -> Div {
@@ -529,55 +504,92 @@ impl CharacterSettings {
                     }))
                 })
         };
-        let import_button = |label, target, enabled| {
+        let button = |label: &'static str, event, enabled| {
             Self::action(
                 theme::settings_control(label, button_kind(enabled), theme, scale),
-                CharacterEvent::Import(target),
+                event,
                 generation,
                 enabled,
                 cx,
             )
         };
         let summaries = session.slot_summaries();
-        let slot_flags: Vec<(u8, bool)> = summaries
-            .iter()
-            .map(|summary| (summary.number, summary.occupied))
-            .collect();
-        let visible_slots = visible_slot_numbers(&slot_flags, active, self.show_empty_slots);
-        let empty_toggle_label = empty_slots_toggle_label(
-            collapsible_empty_slot_count(&slot_flags, active),
-            self.show_empty_slots,
-        );
+        let can_add = summaries.iter().any(|summary| !summary.occupied);
         let mut character = column()
             .flex_shrink_0()
-            .child(theme::section_rule("캐릭터 슬롯", theme, scale))
-            .child(
-                row(theme, scale)
-                    .debug_selector(|| "character-pob-actions".into())
+            .child(theme::section_rule("저장된 가이드", theme, scale))
+            .children(
+                summaries
+                    .into_iter()
+                    .filter(|summary| summary.occupied)
+                    .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
+            )
+            .when(self.delete_hint, |left| {
+                left.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .child("0.5초 길게 누르기"),
+                )
+            })
+            .child(match &self.rename {
+                Some(input) => row(theme, scale)
+                    .flex_nowrap()
+                    .debug_selector(|| "character-rename".into())
+                    .child(div().flex().flex_1().min_w_0().child(input.clone()))
                     .child(
-                        import_button("PoB → 새 슬롯", ImportTarget::New, true)
-                            .debug_selector(|| "character-import-new".into()),
+                        theme::settings_control("저장", ButtonKind::Primary, theme, scale)
+                            .id("rename-save")
+                            .debug_selector(|| "character-rename-save".into())
+                            .on_click(cx.listener(|this, click, _, cx| {
+                                if is_action_click(click) {
+                                    this.commit_rename(cx);
+                                }
+                            })),
                     )
                     .child(
-                        import_button(
-                            &current_slot_import_label(active),
-                            ImportTarget::Current,
+                        theme::settings_control("취소", ButtonKind::Quiet, theme, scale)
+                            .id("rename-cancel")
+                            .debug_selector(|| "character-rename-cancel".into())
+                            .on_click(cx.listener(|this, click, _, cx| {
+                                if is_action_click(click) {
+                                    this.cancel_rename(cx);
+                                }
+                            })),
+                    ),
+                None => row(theme, scale)
+                    .debug_selector(|| "character-guide-actions".into())
+                    .child(
+                        button("가이드 추가", CharacterEvent::Add, can_add)
+                            .debug_selector(|| "character-add-guide".into()),
+                    )
+                    .child(
+                        button(
+                            "PoB 가져오기",
+                            CharacterEvent::Import(ImportTarget::Current),
                             writable,
                         )
-                        .debug_selector(|| "character-import-current".into()),
+                        .debug_selector(|| "character-import-pob".into()),
                     )
                     .child(
-                        Self::action(
-                            theme::settings_control(
-                                "PoB 코드 복사",
-                                button_kind(can_copy_pob),
-                                theme,
-                                scale,
-                            ),
+                        theme::settings_control("이름 변경", button_kind(writable), theme, scale)
+                            .id("rename-guide")
+                            .debug_selector(|| "character-rename-start".into())
+                            .when(writable, |item| {
+                                item.on_click(cx.listener(move |view, click, window, cx| {
+                                    if is_action_click(click)
+                                        && view.model.read(cx).session.view_generation()
+                                            == generation
+                                    {
+                                        view.start_rename(window, cx);
+                                    }
+                                }))
+                            }),
+                    )
+                    .child(
+                        button(
+                            "PoB 코드 복사",
                             CharacterEvent::CopyPob { generation },
-                            generation,
                             can_copy_pob,
-                            cx,
                         )
                         .debug_selector(|| "character-copy-pob".into()),
                     )
@@ -598,12 +610,12 @@ impl CharacterSettings {
                                 }))
                             }),
                     ),
-            )
+            })
             .when(self.confirm_reset && writable, |left| {
                 left.child(if poe1 {
-                    "진행·젬·트리·이름 초기화?"
+                    "진행·젬·트리·캐릭터 이름 초기화?"
                 } else {
-                    "진행·이름 초기화?"
+                    "진행·캐릭터 이름 초기화?"
                 })
                 .child(
                     row(theme, scale)
@@ -647,27 +659,6 @@ impl CharacterSettings {
                     })
                     .child(notice.text.clone())
             }))
-            .children(
-                summaries
-                    .into_iter()
-                    .filter(|r| visible_slots.contains(&r.number))
-                    .map(|r| self.slot_row(r, active, generation, scale, cx)),
-            )
-            .when(empty_toggle_label.is_some(), |left| {
-                left.child(self.empty_slots_toggle(
-                    empty_toggle_label.unwrap_or_default(),
-                    generation,
-                    scale,
-                    cx,
-                ))
-            })
-            .when(self.delete_hint, |left| {
-                left.child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .child("0.5초 길게 누르기"),
-                )
-            })
             .child(theme::section_rule("가이드 조건", theme, scale))
             .when(poe1, |left| {
                 left.child(
@@ -711,7 +702,7 @@ impl CharacterSettings {
             .when(session.guide_uses_optionals(), |section| {
                 section.child(ruled_row(theme, scale).child(stage(
                     "optionals",
-                    condition_toggle("선택 항목", draft.optionals, theme, scale),
+                    condition_toggle("선택사항", draft.optionals, theme, scale),
                     Conditions {
                         optionals: !draft.optionals,
                         ..draft
@@ -897,27 +888,55 @@ impl CharacterSettings {
             );
         }
         if !poe1 {
-            character = character.child(
-                div()
-                    .text_size(theme.px(12., scale))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::BODY_TEXT)
-                    .child("영구 보너스"),
-            );
-            for bonus in exile_core::permanent_bonuses::BONUSES {
-                let checked = state.permanent_bonuses.contains(bonus.id);
-                character = character.child(ruled_row(theme, scale).child(Self::action(
-                    checkbox(
-                        format!("{}막 · {}", bonus.act, bonus.label),
-                        checked,
-                        theme,
-                        scale,
-                    ),
-                    CharacterEvent::PermanentBonus(bonus.id, !checked),
-                    generation,
-                    writable,
-                    cx,
-                )));
+            character = character
+                .child(theme::section_rule("캠페인 영구 보너스", theme, scale))
+                .child(
+                    div()
+                        .text_size(theme.px(12., scale))
+                        .text_color(theme::MUTED_TEXT)
+                        .child(super::keep_all::keep_all(PERMANENT_BONUS_HELP)),
+                );
+            for bonuses in exile_core::permanent_bonuses::BONUSES.chunk_by(|a, b| a.act == b.act) {
+                let act = bonuses[0].act;
+                character = character.child(
+                    div()
+                        .pt(theme.px(6., scale))
+                        .text_size(theme.px(12., scale))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::BODY_TEXT)
+                        .debug_selector(move || format!("character-bonus-act-{act}"))
+                        .child(format!("{act}막")),
+                );
+                for bonus in bonuses {
+                    let checked = state.permanent_bonuses.contains(bonus.id);
+                    let label = div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(theme.px(theme::SETTINGS_GAP, scale))
+                        .child(
+                            div()
+                                .w(theme.px(BONUS_SOURCE_WIDTH, scale))
+                                .flex_shrink_0()
+                                .truncate()
+                                .text_color(theme::MUTED_TEXT)
+                                .child(bonus.source),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(bonus.effect));
+                    character = character.child(
+                        ruled_row(theme, scale).child(
+                            Self::action(
+                                checkbox(label, checked, theme, scale).flex_1().min_w_0(),
+                                CharacterEvent::PermanentBonus(bonus.id, !checked),
+                                generation,
+                                writable,
+                                cx,
+                            )
+                            .flex_1()
+                            .debug_selector(move || format!("character-bonus-{}", bonus.id)),
+                        ),
+                    );
+                }
             }
         }
         character
@@ -1017,78 +1036,9 @@ impl Render for CharacterSettings {
 mod tests {
     use super::*;
 
-    fn flags(occupied: &[u8]) -> Vec<(u8, bool)> {
-        (1..=9)
-            .map(|number| (number, occupied.contains(&number)))
-            .collect()
-    }
-
     #[test]
-    fn current_slot_import_label_names_the_active_slot() {
-        assert_eq!(current_slot_import_label(1), "PoB → 1번 슬롯");
-        assert_eq!(current_slot_import_label(3), "PoB → 3번 슬롯");
-        assert_eq!(current_slot_import_label(9), "PoB → 9번 슬롯");
-        assert_ne!(current_slot_import_label(3), "PoB → 새 슬롯");
-        assert_ne!(current_slot_import_label(3), "PoB → 현재");
-    }
-
-    #[test]
-    fn collapsed_slots_hide_empty_slots_except_the_active_one() {
-        let slots = flags(&[1, 2]);
-        assert_eq!(visible_slot_numbers(&slots, 1, false), vec![1, 2]);
-        assert_eq!(collapsible_empty_slot_count(&slots, 1), 7);
-        assert_eq!(
-            empty_slots_toggle_label(7, false).as_deref(),
-            Some("빈 슬롯 7개 펼치기")
-        );
-    }
-
-    #[test]
-    fn collapsed_slots_keep_an_empty_active_slot_visible() {
-        let slots = flags(&[2]);
-        assert_eq!(visible_slot_numbers(&slots, 5, false), vec![2, 5]);
-        assert_eq!(collapsible_empty_slot_count(&slots, 5), 7);
-        assert_eq!(
-            empty_slots_toggle_label(collapsible_empty_slot_count(&slots, 5), false).as_deref(),
-            Some("빈 슬롯 7개 펼치기")
-        );
-    }
-
-    #[test]
-    fn expanded_slots_show_every_slot_and_offer_an_collapse_row() {
-        let slots = flags(&[1, 2]);
-        assert_eq!(
-            visible_slot_numbers(&slots, 1, true),
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
-        );
-        assert_eq!(collapsible_empty_slot_count(&slots, 1), 7);
-        assert_eq!(
-            empty_slots_toggle_label(7, true).as_deref(),
-            Some("빈 슬롯 접기")
-        );
-    }
-
-    #[test]
-    fn no_toggle_row_when_every_slot_is_populated() {
-        let slots = flags(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
-        assert_eq!(collapsible_empty_slot_count(&slots, 4), 0);
-        assert_eq!(empty_slots_toggle_label(0, false), None);
-    }
-
-    #[test]
-    fn no_collapse_row_when_expanded_but_only_the_active_slot_is_empty() {
-        let slots = flags(&[1, 2, 3, 4, 6, 7, 8, 9]);
-        assert_eq!(collapsible_empty_slot_count(&slots, 5), 0);
-        assert_eq!(
-            empty_slots_toggle_label(collapsible_empty_slot_count(&slots, 5), true),
-            None
-        );
-    }
-
-    #[test]
-    fn no_populated_slots_still_shows_only_the_active_slot_when_collapsed() {
-        let slots = flags(&[]);
-        assert_eq!(visible_slot_numbers(&slots, 1, false), vec![1]);
-        assert_eq!(collapsible_empty_slot_count(&slots, 1), 8);
+    fn guide_rows_put_a_period_after_the_number() {
+        assert_eq!(guide_row_label(1, "이름"), "1. 이름");
+        assert_eq!(guide_row_label(9, "두\r\n줄"), "9. 두  줄");
     }
 }

@@ -11,15 +11,18 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_1.siege"
-    text = "{@quest}오리아스 공성전 · 두건 쓴 자와 대화"
+    text = "{@quest}{quest} · {npc}와 대화"
+    refs = { quest = "quest:Act5SiegeOfOriath", npc = "npc:Metadata/NPC/Four_Act5/HoodedMentorHarbour" }
 
     [[section.page.step]]
     id = "a5.G5_1.cedrus"
-    text = "도시 성벽으로 가서 세드루스를 풀어 주고 {@quest}대화"
+    text = "도시 성벽에서 {npc}를 풀어 주고 {@quest}대화"
+    refs = { npc = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus" }
 
     [[section.page.step]]
     id = "a5.G5_1.odig"
-    text = "{@kill}경계 담당관 오디그"
+    text = "{@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/TwilightOrder/TwilightOrderHarbourGuard/HarbourGuardBoss" }
 
     [[section.page.step]]
     id = "a5.G5_1.refuge"
@@ -31,12 +34,14 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_town.intro"
-    text = "세드루스를 따라가 {@quest}세드루스와 두건 쓴 자와 대화"
+    text = "{npc}를 따라간 뒤 {@quest}{npc} 및 {npc_2}에게 말 걸기"
+    refs = { npc = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus", npc_2 = "npc:Metadata/NPC/Four_Act5/HoodedMentorHarbour" }
 
     [[section.page.step]]
     id = "a5.G5_town.waterwheel"
     when = { optionals = true }
-    text = "{@quest}물자 복구 · 우물에 대해 엘위니언과 대화"
+    text = "{@quest}{quest} · 우물에 대해 {npc}과 대화"
+    refs = { quest = "quest:Act5WaterWheel", npc = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
 
     [[section.page.step]]
     id = "a5.G5_town.slums"
@@ -57,13 +62,14 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_3_1.waterwheel"
     when = { optionals = true }
-    text = "{@quest}물자 복구 · 물레방아의 바퀴벌레 둥지 파괴"
-    refs = { town = "area:G5_town", area = "area:G5_3_1" }
-    sub = ["{@waypoint}거점 활성화 · {town}의 엘위니언에게 {@quest_item:수수께끼의 시약} 받기", "{@waypoint}{area}로 돌아오기"]
+    text = "{@quest}{quest} · 물레방아의 {monster} 파괴"
+    refs = { town = "area:G5_town", area = "area:G5_3_1", quest = "quest:Act5WaterWheel", monster = "monster:Metadata/Monsters/SewersMonsterCockroach/SewerCockroachNest", npc = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
+    sub = ["{@waypoint}거점 활성화 · {town}의 {npc}에게 {@quest_item:수수께끼의 시약} 받기", "{@waypoint}거점을 통해 {area:으로} 돌아오기"]
 
     [[section.page.step]]
     id = "a5.G5_3_1.rat-king"
-    text = "{@kill}역병동물 군주"
+    text = "{@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/RatKing/RatKing" }
 
     [[section.page.step]]
     id = "a5.G5_3_1.plaza"
@@ -76,8 +82,8 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_5.veronica"
     when = { optionals = true }
-    text = "세드루스를 소환해 {@quest}친애하는 베로니카 시작"
-    refs = { area = "area:G5_6" }
+    text = "{npc}를 소환해 {@quest}{quest} 시작"
+    refs = { area = "area:G5_6", npc = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus", quest = "quest:Act5TrarthanGladiator" }
     sub = ["{@area_move}➞ {area}"]
 
     [[section.page.step]]
@@ -92,14 +98,15 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_6.thrax"
     when = { optionals = true }
-    text = "{@kill}트라투스의 키클롭스 스락스 · {@quest_item:베로니카} 챙기기"
+    text = "{@kill}{monster} · {@quest_item:베로니카} 챙기기"
+    refs = { monster = "monster:Metadata/Monsters/CyclopsMiniBoss/CyclopsBoss_" }
 
     [[section.page.step]]
     id = "a5.G5_6.reward"
     when = { optionals = true }
-    text = "{@quest}친애하는 베로니카 보상 · {@quest_item:특화의 서}"
-    refs = { town = "area:G5_town", area = "area:G5_5" }
-    sub = ["{town}에서 세드루스와 대화", "{@area_move}➞ {area}"]
+    text = "{@quest}{quest} 보상 · {@quest_item:특화의 서}"
+    refs = { town = "area:G5_town", area = "area:G5_5", quest = "quest:Act5TrarthanGladiator", npc = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus" }
+    sub = ["{town}에서 {npc}와 대화", "{@area_move}➞ {area}"]
 
   [[section.page]]
   area = "G5_5" # 후원자들의 대광장 / Plaza of Patrons
@@ -115,11 +122,13 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_7.temple"
-    text = "이노센스의 사원을 찾아 세드루스와 두건 쓴 자 소환"
+    text = "{npc}의 사원을 찾아 {npc_2}와 {npc_3} 소환"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/Innocence/InnocenceTemple", npc_2 = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus", npc_3 = "npc:Metadata/NPC/Four_Act5/HoodedMentorHarbour" }
 
     [[section.page.step]]
     id = "a5.G5_7.innocence"
-    text = "두 사람을 따라가 {@quest}이노센스와 대화"
+    text = "두 사람을 따라가 {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/Innocence/InnocenceTemple" }
 
     [[section.page.step]]
     id = "a5.G5_7.grave"
@@ -132,8 +141,8 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_8_1.crypt"
     when = { optionals = true }
-    text = "{@quest}역병 걸린 자들 · {@area_move}➞ {area}"
-    refs = { area = "area:G5_8_2" }
+    text = "{@quest}{quest} · {@area_move}➞ {area}"
+    refs = { area = "area:G5_8_2", quest = "quest:Act5BlightedGraveyard" }
 
     [[section.page.step]]
     id = "a5.G5_8_1.gardens"
@@ -147,18 +156,20 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_8_2.elwynian"
     when = { optionals = true }
-    text = "엘위니언을 소환해 {@quest}대화 · 역병의 근원 찾기"
+    text = "{npc}을 소환해 {@quest}대화 · 역병의 근원 찾기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
 
     [[section.page.step]]
     id = "a5.G5_8_2.blight"
     when = { optionals = true }
-    text = "{@kill}역병 걸린 혐오감 · {@quest_item:젬껍질 해골} 섭취"
+    text = "{@kill}{monster} · {@quest_item:젬껍질 해골} 사용"
+    refs = { monster = "monster:Metadata/Monsters/PrimordialBlightBoss/PrimordialBlightBoss" }
 
     [[section.page.step]]
     id = "a5.G5_8_2.reward"
     when = { optionals = true }
-    text = "{@quest}엘위니언에게 미가공 스킬 젬 받기"
-    refs = { town = "area:G5_town", area = "area:G5_8_1" }
+    text = "{@quest}{npc}에게 미가공 스킬 젬 받기"
+    refs = { town = "area:G5_town", area = "area:G5_8_1", npc = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
     sub = ["{town}에서 보상을 받고 {@area_move}➞ {area}"]
 
   [[section.page]]
@@ -183,7 +194,8 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_10.cedrus"
-    text = "문에 도달해 세드루스와 엘위니언 소환 · {@quest}세드루스와 대화"
+    text = "문에 도달해 {npc}와 {npc_2} 소환 · {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus", npc_2 = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
 
     [[section.page.step]]
     id = "a5.G5_10.high-templar"
@@ -195,15 +207,18 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_11.busts"
-    text = "{@quest}엘위니언과 대화 · 영지에서 흉상 4개 찾기"
+    text = "{@quest}{npc}과 대화 · 영지에서 흉상 4개 찾기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
 
     [[section.page.step]]
     id = "a5.G5_11.pedestals"
-    text = "식당에서 엘위니언을 만나고 주춧돌에 흉상 놓기"
+    text = "식당에서 {npc}을 만나고 주춧돌에 흉상 놓기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/Elwallian/Elwynian" }
 
     [[section.page.step]]
     id = "a5.G5_11.shiro"
-    text = "{@kill}고통받는 야수 시로"
+    text = "{@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/GemlingPetMiniboss/GemlingBoss" }
 
     [[section.page.step]]
     id = "a5.G5_11.undercroft"
@@ -216,13 +231,14 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_12.rafe"
     when = { optionals = true }
-    text = "{@quest}쥐 포식자 · 착란에 빠진 남자와 대화"
+    text = "{@quest}{quest} · 착란에 빠진 남자({npc})와 대화"
+    refs = { quest = "quest:Act5UndercroftRafe", npc = "npc:Metadata/NPC/Four_Act5/PrisonerUndergroundPassage" }
 
     [[section.page.step]]
     id = "a5.G5_12.den"
     when = { optionals = true }
-    text = "{@quest}기쁨과 고통 · 입구가 열리면 {@area_move}➞ {area}"
-    refs = { area = "area:G5_4" }
+    text = "{@quest}{quest} · 입구가 열리면 {@area_move}➞ {area}"
+    refs = { area = "area:G5_4", quest = "quest:Act5DenOfPleasure" }
 
     [[section.page.step]]
     id = "a5.G5_12.cradle"
@@ -236,7 +252,8 @@ id = "a5"
     [[section.page.step]]
     id = "a5.G5_4.armando"
     when = { optionals = true }
-    text = "{@kill}흥행사 아르만도 · {@quest_item:특화의 서} 챙기기"
+    text = "{@kill}{monster} · {@quest_item:특화의 서} 챙기기"
+    refs = { monster = "monster:Metadata/Monsters/DwarvenPipeCaster/DwarvenPipeBoss" }
 
     [[section.page.step]]
     id = "a5.G5_4.undercroft"
@@ -258,16 +275,19 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_13.ceremony"
-    text = "세드루스를 소환해 {@quest}대화 · 선택의 의식 지켜보기"
+    text = "{npc}를 소환해 {@quest}대화 · 선택의 의식 지켜보기"
+    refs = { npc = "npc:Metadata/Monsters/NPC/Cedrus/Cedrus" }
 
     [[section.page.step]]
     id = "a5.G5_13.sarcophagus"
-    text = "사라진 아이 엣시와 대화 · {@kill}아홉의 수호자 파울리우스"
-    sub = ["고대 석관 조사 후 이노센스와 대화"]
+    text = "{npc}와 대화 · {@kill}{monster}"
+    refs = { npc = "npc:Metadata/Monsters/EssiePaulius/EssiePaulius_Essie", monster = "monster:Metadata/Monsters/EssiePaulius/EssiePaulius_Paulius", npc_2 = "npc:Metadata/NPC/Four_Act5/Innocence/InnocenceTemple" }
+    sub = ["고대 석관 조사 후 {npc_2}와 대화"]
 
     [[section.page.step]]
     id = "a5.G5_13.transfer"
-    text = "전이를 지켜보고 {@quest}두건 쓴 자와 이노센스와 대화"
+    text = "전이를 지켜본 뒤 {@quest}{npc} 및 {npc_2}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/HoodedMentorHarbour", npc_2 = "npc:Metadata/NPC/Four_Act5/Innocence/InnocenceTemple" }
 
     [[section.page.step]]
     id = "a5.G5_13.procession"
@@ -279,7 +299,8 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_14.nero"
-    text = "{@kill}유토피아의 대제사장 네로"
+    text = "{@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/TwilightOrderHighPriest/TwilightOrderHighPriestBoss" }
 
     [[section.page.step]]
     id = "a5.G5_14.terraces"
@@ -291,7 +312,8 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_15.magnus"
-    text = "{@kill}구원자의 의사봉 마그누스"
+    text = "{@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/TwilightOrder/TwilightOrderTenderizer/TwilightOrderTenderizer" }
 
     [[section.page.step]]
     id = "a5.G5_15.sea-gate"
@@ -303,9 +325,10 @@ id = "a5"
 
     [[section.page.step]]
     id = "a5.G5_16.lumerius"
-    text = "{@quest}두건 쓴 자와 대화 · {@kill}구원자 루메리우스"
+    text = "{@quest}{npc}와 대화 · {@kill}{monster}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/HoodedMentorHarbour", monster = "monster:Metadata/Monsters/Domerius/LumeriusBoss" }
 
     [[section.page.step]]
     id = "a5.G5_16.act-six"
-    text = "오리아나와 짐승을 지켜본 뒤 {@area_move}➞ {area}"
-    refs = { area = "area:G6_town" }
+    text = "{npc}와 짐승을 지켜본 뒤 {@area_move}➞ {area}"
+    refs = { area = "area:G6_town", npc = "npc:Metadata/Terrain/Gallows/Act5/5_15/Objects/CountessDomes" }

@@ -11,7 +11,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.charter"
-    text = "{@quest}도리아니, 알바와 대화 · 로그에게 {@quest_item:용선 증서} 받기"
+    text = "{@quest}{npc}, {npc_2}와 대화 · {npc_3}에게 {@quest_item:용선 증서} 받기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/DoryaniTownStart", npc_2 = "npc:Metadata/NPC/Four_Act4/AlvaKingsmarch", npc_3 = "npc:Metadata/NPC/Four_Act4/Expedition/Rog" }
 
     [[section.page.step]]
     id = "a4.G4_town.vendors"
@@ -22,8 +23,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.kin"
-    text = "{@quest}마코루에게 용선 증서 제시, 배 ➞ {area}"
-    refs = { area = "area:G4_1_1" }
+    text = "{@quest}{npc}에게 용선 증서 제시, 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_1_1", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_1_1" # 혈족의 섬 / Isle of Kin
@@ -31,27 +32,28 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_1_1.jeweller"
     when = { league_start = true, optionals = true }
-    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브"
+    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브 획득"
 
     [[section.page.step]]
     id = "a4.G4_1_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: 세공사의 프리즘 / 세공사의 프리즘 · 야수 우리 체크포인트: 미가공 스킬 젬과 미가공 보조 젬"
+    text = "리그 보상: 세공사의 프리즘 / 세공사의 프리즘 · 야수 우리 체크포인트에서 미가공 스킬 젬과 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a4.G4_1_1.beast"
     when = { optionals = true }
-    text = "체크포인트에서 {@kill}눈먼 짐승 · 빈 상위 룬"
+    text = "체크포인트에서 {@kill}{monster} · 빈 상위 룬"
+    refs = { monster = "monster:Metadata/Monsters/Goblins/Beast/ArenaBeastBoss" }
 
     [[section.page.step]]
     id = "a4.G4_1_1.map"
     when = { league_start = true }
-    text = "배가 있는 체크포인트에서 {@quest_item:찢어진 지도 조각}"
+    text = "배가 있는 체크포인트에서 {@quest_item:찢어진 지도 조각} 획득"
 
     [[section.page.step]]
     id = "a4.G4_1_1.map.2"
     when = { league_start = false, optionals = true }
-    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브 · 배 체크포인트에서 찢어진 지도 조각"
+    text = "탐광 현장 체크포인트에서 하위 쥬얼러 오브 획득 · 배가 있는 체크포인트에서 찢어진 지도 조각 획득"
 
     [[section.page.step]]
     id = "a4.G4_1_1.warrens"
@@ -64,18 +66,19 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_1_2.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 미가공 보조 젬 · 둥지 체크포인트에서 품질이 붙은 화염·번개 반지"
+    text = "리그 보상: ? / 미가공 보조 젬 · 둥지 체크포인트에서 품질이 붙은 화염·번개 반지 획득"
     sub = ["마지막으로 잡은 골렘의 원소가 반지에 붙음 · 여러 원소 속성 부여 가능"]
 
     [[section.page.step]]
     id = "a4.G4_1_2.krutog"
-    text = "용암을 거슬러 올라가 {@kill}혈족의 군주 크루톡"
-    sub = ["마티키가 있으면 {@quest}구출"]
+    text = "용암을 거슬러 올라가 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss", npc = "npc:Metadata/NPC/Four_Act4/KaruiElder" }
+    sub = ["{npc}가 있으면 {@quest}구출"]
 
     [[section.page.step]]
     id = "a4.G4_1_2.kedge"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_2_1" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_2_1", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_2_1" # 닻의 만 / Kedge Bay
@@ -83,17 +86,17 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_2_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 보조 젬 / 엑잘티드 오브 · 해일 암초 체크포인트: 연금술의 오브"
+    text = "리그 보상: 미가공 보조 젬 / 엑잘티드 오브 · 해일 암초 체크포인트에서 연금술의 오브 획득"
 
     [[section.page.step]]
     id = "a4.G4_2_1.map"
     when = { league_start = true }
-    text = "은닉처 체크포인트에서 {@quest_item:뜯긴 지도 조각}"
+    text = "은닉처 체크포인트에서 {@quest_item:뜯긴 지도 조각} 획득"
 
     [[section.page.step]]
     id = "a4.G4_2_1.map.2"
     when = { league_start = false, optionals = true }
-    text = "은닉처 체크포인트에서 뜯긴 지도 조각"
+    text = "은닉처 체크포인트에서 뜯긴 지도 조각 획득"
 
     [[section.page.step]]
     id = "a4.G4_2_1.journey"
@@ -105,7 +108,7 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_2_2.waypoint"
-    text = "{@waypoint}활성화"
+    text = "{@waypoint}거점 활성화"
 
     [[section.page.step]]
     id = "a4.G4_2_2.league"
@@ -114,7 +117,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_2_2.hartlin"
-    text = "{@quest}투젠과 대화, {@kill}하틀린 선장 · {@quest_item:베리시움 주괴}"
+    text = "{@quest}{npc}과 대화, {@kill}{monster} · {@quest_item:베리시움 주괴}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Expedition/Tujen", monster = "monster:Metadata/Monsters/Pirates/CaptainRothBoss" }
 
     [[section.page.step]]
     id = "a4.G4_2_2.return"
@@ -131,7 +135,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.dannig"
-    text = "{@quest}대닉에게 베리시움 주괴 전달 · {@quest_item:베리시움 가시}"
+    text = "{@quest}{npc}에게 베리시움 주괴 전달 · {@quest_item:베리시움 가시}"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Expedition/Dannig" }
 
     [[section.page.step]]
     id = "a4.G4_town.journey"
@@ -143,12 +148,13 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_2_2.freya"
-    text = "{@quest}베리시움 가시로 프레야 하틀린 구출 · {@kill}두려움의 현신 옴니포비아"
+    text = "{@quest}베리시움 가시로 {npc} 구출 · {@kill}{monster}"
+    refs = { npc = "npc:Metadata/Monsters/DeliriumEncounter/LilyRothMum", monster = "monster:Metadata/Monsters/LeagueAffliction/JourneyEndAfflictionDemonBoss" }
 
     [[section.page.step]]
     id = "a4.G4_2_2.whakapanu"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_3_1" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_3_1", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
     [[section.page.step]]
     id = "a4.G4_3_1.return"
@@ -160,7 +166,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.tujen"
-    text = "{@quest}투젠: {@quest_item:특화의 서}와 미가공 스킬 젬"
+    text = "{@quest}{npc}: {@quest_item:특화의 서}와 미가공 스킬 젬"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Expedition/Tujen" }
 
     [[section.page.step]]
     id = "a4.G4_town.whakapanu"
@@ -173,23 +180,25 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_3_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 숙련공의 오브 · 게딱지 암굴 체크포인트에서 미가공 보조 젬"
+    text = "리그 보상: ? / 숙련공의 오브 · 게딱지 암굴 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a4.G4_3_1.map"
     when = { league_start = true }
-    text = "작업 2개(순서 무관):"
-    sub = ["석화된 해적 체크포인트에서 {@quest_item:너덜너덜한 지도 조각}", "외곽 체크포인트에서 {@kill}거대한 백색 괴수, {@quest_item:상어 지느러미}"]
+    text = "다음 두 가지를 순서에 상관없이 진행"
+    refs = { monster = "monster:Metadata/Monsters/GreatWhiteOne/GreatWhiteOne" }
+    sub = ["석화된 해적 체크포인트에서 {@quest_item:너덜너덜한 지도 조각} 획득", "외곽 체크포인트에서 {@kill}{monster}, {@quest_item:상어 지느러미}"]
 
     [[section.page.step]]
     id = "a4.G4_3_1.map.2"
     when = { league_start = false, optionals = true }
-    text = "석화된 해적 체크포인트에서 너덜너덜한 지도 조각"
+    text = "석화된 해적 체크포인트에서 너덜너덜한 지도 조각 획득"
 
     [[section.page.step]]
     id = "a4.G4_3_1.shark.2"
     when = { league_start = false }
-    text = "외곽 체크포인트에서 {@kill}거대한 백색 괴수"
+    text = "외곽 체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/GreatWhiteOne/GreatWhiteOne" }
 
     [[section.page.step]]
     id = "a4.G4_3_1.caverns"
@@ -202,19 +211,20 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_3_2.pearl"
     when = { optionals = true }
-    text = "조개 체크포인트에서 {@quest_item:웅웅거리는 진주}"
-    refs = { area = "area:G4_town" }
-    sub = ["{area}의 로그에게 전달하면 모든 저항 목걸이"]
+    text = "조개 체크포인트에서 {@quest_item:웅웅거리는 진주} 획득"
+    refs = { area = "area:G4_town", npc = "npc:Metadata/NPC/Four_Act4/Expedition/Rog" }
+    sub = ["{area}의 {npc}에게 전달하면 모든 저항 목걸이"]
 
     [[section.page.step]]
     id = "a4.G4_3_2.diamora"
-    text = "노랫소리를 따라 {@kill}죽음의 노래 디아모라"
-    sub = ["마티키가 있으면 {@quest}구출"]
+    text = "노랫소리를 따라 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/SirenMonster/SirenBoss", npc = "npc:Metadata/NPC/Four_Act4/KaruiElder" }
+    sub = ["{npc}가 있으면 {@quest}구출"]
 
     [[section.page.step]]
     id = "a4.G4_3_2.ngakanu"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_11_1a" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_11_1a", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_11_1a" # 응가카누 / Ngakanu
@@ -222,17 +232,19 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_11_1a.vendor"
     when = { league_start = true, optionals = true }
-    text = "{@buy}루하키에게 공격 무기 확인"
+    text = "{@buy}{npc}에게 공격 무기 확인"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/KaruiWoodcarver" }
 
     [[section.page.step]]
     id = "a4.G4_11_1a.kaimana"
-    text = "{@quest}카이마나에게 상어 지느러미 전달"
+    text = "{@quest}{npc}에게 상어 지느러미 전달"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/KaruiMedicineWomanKingsmarch" }
     sub = ["보상 효과는 영구 적용 · 변경 불가"]
 
     [[section.page.step]]
     id = "a4.G4_11_1a.prison"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_5_1" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_5_1", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_5_1" # 버려진 감옥 / Abandoned Prison
@@ -244,8 +256,9 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_5_1.chapel"
-    text = "{@kill}강령술사에게 {@quest_item:예배당 열쇠} 획득"
-    sub = ["예배당 체크포인트 · 정의의 여신 석상 활성화", "영구 보상: 플라스크 회복량 30% 증가"]
+    text = "{@kill}{monster}에게 {@quest_item:예배당 열쇠} 획득"
+    refs = { monster = "monster:Metadata/Monsters/NecromancerRemakeBook/SpinedNecromancerChapel" }
+    sub = ["예배당 체크포인트에서 정의의 여신 석상 활성화", "영구 보상: 플라스크 회복량 30% 증가"]
 
     [[section.page.step]]
     id = "a4.G4_5_1.solitary"
@@ -262,13 +275,14 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_5_2.prisoner"
-    text = "지역 끝 체크포인트에서 {@kill}포로"
-    sub = ["마티키가 있으면 {@quest}구출"]
+    text = "지역 끝 체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/PrisonerBoss/PrisonerBoss", npc = "npc:Metadata/NPC/Four_Act4/KaruiElder" }
+    sub = ["{npc}가 있으면 {@quest}구출"]
 
     [[section.page.step]]
     id = "a4.G4_5_2.shrike"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_7" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_7", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_7" # 때까치 섬 / Shrike Island
@@ -281,17 +295,18 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_7.map"
     when = { league_start = true }
-    text = "둥지 체크포인트에서 {@quest_item:해진 지도 조각}"
+    text = "둥지 체크포인트에서 {@quest_item:해진 지도 조각} 획득"
 
     [[section.page.step]]
     id = "a4.G4_7.map.2"
     when = { league_start = false, optionals = true }
-    text = "둥지 체크포인트에서 해진 지도 조각"
+    text = "둥지 체크포인트에서 해진 지도 조각 획득"
 
     [[section.page.step]]
     id = "a4.G4_7.scourge"
-    text = "지역 끝 체크포인트에서 {@kill}하늘의 재앙"
-    sub = ["마티키가 있으면 {@quest}구출"]
+    text = "지역 끝 체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Bird2/MutantBird2NOUltimatum", npc = "npc:Metadata/NPC/Four_Act4/KaruiElder" }
+    sub = ["{npc}가 있으면 {@quest}구출"]
 
     [[section.page.step]]
     id = "a4.G4_7.return"
@@ -303,7 +318,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.hooded"
-    text = "{@quest}두건 쓴 자와 대화"
+    text = "{@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/HoodedMentorKingsmarch" }
 
     [[section.page.step]]
     id = "a4.G4_town.vendors.3"
@@ -313,17 +329,19 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_town.map"
     when = { league_start = true }
-    text = "{@quest}대닉에게 지도 조각 4개 제출"
+    text = "{@quest}{npc}에게 지도 조각 4개 제출"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Expedition/Dannig" }
 
     [[section.page.step]]
     id = "a4.G4_town.map.2"
     when = { league_start = false, optionals = true }
-    text = "{@quest}대닉에게 지도 조각 4개 제출"
+    text = "{@quest}{npc}에게 지도 조각 4개 제출"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Expedition/Dannig" }
 
     [[section.page.step]]
     id = "a4.G4_town.hinekora"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_4_1" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_4_1", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_4_1" # 히네코라의 눈 / Eye of Hinekora
@@ -335,16 +353,18 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_4_1.matiki"
-    text = "{@quest}마티키와 대화 · 통과의 우물 들여다보기"
+    text = "{@quest}{npc}와 대화 · 통과의 우물 들여다보기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/KaruiElder" }
 
     [[section.page.step]]
     id = "a4.G4_4_1.tests"
-    text = "시험 3개 버티기"
+    text = "세 시험에서 살아남기"
     sub = ["2번째와 3번째 사이 폭포: 미가공 정신력 젬"]
 
     [[section.page.step]]
     id = "a4.G4_4_1.respects"
-    text = "나발리의 휴식처에서 {@quest}경의를 표하고 나발리와 대화"
+    text = "{npc}의 휴식처에서 {@quest}경의를 표하고 {npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Navali" }
 
     [[section.page.step]]
     id = "a4.G4_4_1.halls"
@@ -361,7 +381,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_4_2.yama"
-    text = "체크포인트에서 {@kill}하얀 야마, {@quest_item:실버 코인}"
+    text = "체크포인트에서 {@kill}{monster}, {@quest_item:실버 코인}"
+    refs = { monster = "monster:Metadata/Monsters/YamaBoss/YamaBoss" }
 
     [[section.page.step]]
     id = "a4.G4_4_2.ancestors"
@@ -373,32 +394,34 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_4_3.navali"
-    text = "{@quest}나발리: {@quest_item:히네코라의 문신} 받아 사용"
+    text = "{@quest}{npc}: {@quest_item:히네코라의 문신} 받아 사용"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/Navali" }
 
     [[section.page.step]]
     id = "a4.G4_4_3.plunder"
     when = { league_start = true }
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_13" }
-    sub = ["탐험 인카운터 완료 · 외딴 초소 입장"]
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_13", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
+    sub = ["탐험 전투 완료 · 외딴 초소 입장"]
 
     [[section.page.step]]
     id = "a4.G4_4_3.plunder.2"
     when = { league_start = false, optionals = true }
-    text = "마코루의 배 ➞ {area} · 탐험 인카운터"
-    refs = { area = "area:G4_13" }
+    text = "{npc}의 배를 타고 {area:으로} 이동 · 도착하면 탐험 전투 완료"
+    refs = { area = "area:G4_13", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
     [[section.page.step]]
     id = "a4.G4_4_3.arastas"
-    text = "마코루의 배 ➞ {area}"
-    refs = { area = "area:G4_8b" }
+    text = "{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_8b", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/BoatCaptainFemale" }
 
   [[section.page]]
   area = "G4_8b" # 아라스타스 / Arastas
 
     [[section.page.step]]
     id = "a4.G4_8b.lorandis"
-    text = "{@quest}전도사 로란디스와 대화 · 뒤를 따라가 역장을 파괴하고 매복 통과"
+    text = "{@quest}{npc}와 대화 · 뒤를 따라가 역장을 파괴한 뒤 매복 돌파"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/TwilightOrderIsland" }
 
     [[section.page.step]]
     id = "a4.G4_8b.league"
@@ -408,30 +431,32 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_8b.bells"
     when = { optionals = true }
-    text = "절벽 쪽 종 체크포인트에서 엑잘티드 오브 3개"
+    text = "절벽 쪽 종 체크포인트에서 엑잘티드 오브 3개 획득"
 
     [[section.page.step]]
     id = "a4.G4_8b.bell-regal"
     when = { optionals = true }
-    text = "반대쪽 종 체크포인트에서 제왕의 오브 3개"
+    text = "반대쪽 종 체크포인트에서 제왕의 오브 3개 획득"
 
     [[section.page.step]]
     id = "a4.G4_8b.torvian"
-    text = "{@kill}구원자의 손 토르비안, {@area_move}➞ {area}"
-    refs = { area = "area:G4_10" }
+    text = "{@kill}{monster}, {@area_move}➞ {area}"
+    refs = { area = "area:G4_10", monster = "monster:Metadata/Monsters/TwilightOrderSoldiers/TwilightOrderGuardBoss" }
 
   [[section.page]]
   area = "G4_10" # 발굴터 / The Excavation
 
     [[section.page.step]]
     id = "a4.G4_10.benedictus"
-    text = "체크포인트에서 {@kill}유토피아의 첫 번째 전령, 베네딕투스"
-    sub = ["도입 연출은 Esc → 체크포인트에서 재소환으로 건너뛸 수 있음"]
+    text = "체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/TwilightOrder/TwilightOrderExcavationOverlord/TwilightOrderOverlord" }
+    sub = ["ESC 메뉴에서 체크포인트 재소환을 선택하면 도입 연출을 건너뛸 수 있음"]
 
     [[section.page.step]]
     id = "a4.G4_10.scene"
-    text = "발굴 현장에서 두건 쓴 자의 재련을 지켜보고 {@quest}대화"
-    sub = ["‘두건 쓴 자와 대화’가 뜨면 Esc → 체크포인트에서 재소환 가능"]
+    text = "발굴 현장에서 재련을 지켜본 뒤 {@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/4_10/HoodedMentorDigsite" }
+    sub = ["‘{npc}와 대화’가 뜨면 ESC 메뉴에서 체크포인트 재소환 선택"]
 
     [[section.page.step]]
     id = "a4.G4_10.return"
@@ -448,8 +473,8 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_town.ngakanu"
-    text = "{@quest}로드리의 배 ➞ {area}"
-    refs = { area = "area:G4_11_1b" }
+    text = "{@quest}{npc}의 배를 타고 {area:으로} 이동"
+    refs = { area = "area:G4_11_1b", npc = "npc:Metadata/NPC/Four_Act4/LilyRothsCrew/LilyRothsCrewBrawnTownCaptain" }
 
   [[section.page]]
   area = "G4_11_1b" # 응가카누 / Ngakanu
@@ -479,17 +504,19 @@ id = "a4"
 
     [[section.page.step]]
     id = "a4.G4_11_2.tavakai"
-    text = "전투 구역에서 {@kill}부족장 타바카이"
-    sub = ["달아나는 타바카이 따라가기"]
+    text = "전투 구역에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/KaruiChieftain/KaruiCaptainBoss", npc = "npc:Metadata/NPC/Four_Act4/KaruiWarshipCaptainEndOfAct" }
+    sub = ["달아나는 {npc}를 따라가기"]
 
     [[section.page.step]]
     id = "a4.G4_11_2.continue"
-    text = "{@quest}타바카이와 대화, {@portal}➞ {area}"
-    refs = { area = "area:G4_town" }
+    text = "{@quest}{npc}와 대화, {@portal}➞ {area}"
+    refs = { area = "area:G4_town", npc = "npc:Metadata/NPC/Four_Act4/KaruiWarshipCaptainEndOfAct" }
 
   [[section.page]]
   area = "G4_town" # 킹스마치 / Kingsmarch
 
     [[section.page.step]]
     id = "a4.G4_town.hooded.3"
-    text = "킹스마치에서 {@quest}두건 쓴 자와 대화해 탐색 완료"
+    text = "킹스마치에서 {@quest}{npc}와 대화해 {quest} 완료"
+    refs = { npc = "npc:Metadata/NPC/Four_Act4/HoodedMentorKingsmarch", quest = "quest:FindTheSpearPieces" }

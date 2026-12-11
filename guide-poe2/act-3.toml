@@ -17,7 +17,8 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_1.rewards"
     when = { optionals = true }
-    text = "{@kill}뿌리준설자: 미가공 스킬 젬 · 매달린 나무: 반지"
+    text = "{@kill}{monster}: 미가공 스킬 젬 · 매달린 나무: 반지"
+    refs = { monster = "monster:Metadata/Monsters/TwigMonsters/DredgeFiendShamanBoss" }
 
     [[section.page.step]]
     id = "a3.G3_1.camp"
@@ -35,7 +36,8 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_town.oswald"
     when = { league_start = true }
-    text = "{@quest}오즈월드와 대화"
+    text = "{@quest}{npc}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act3/OswaldZigguratEncampment" }
 
     [[section.page.step]]
     id = "a3.G3_town.vendors"
@@ -53,11 +55,11 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_3.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 보조 젬 / 연금술의 오브 · 곤경에 처한 야영지 체크포인트: 장갑"
+    text = "리그 보상: 미가공 보조 젬 / 연금술의 오브 · 곤경에 처한 야영지 체크포인트에서 장갑 획득"
 
     [[section.page.step]]
     id = "a3.G3_3.waypoint"
-    text = "{@hint:물길 가장자리} 따라 {@waypoint}활성화"
+    text = "{@hint:물길 가장자리}를 따라 {@waypoint}거점 활성화"
     hint = "waterway_edge"
 
     [[section.page.step]]
@@ -66,11 +68,12 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_3.silverfist"
-    text = "지역 중앙 체크포인트에서 {@kill}강력한 은빛주먹, {@quest_item:특화의 서}"
+    text = "지역 중앙 체크포인트에서 {@kill}{monster}, {@quest_item:특화의 서}"
+    refs = { monster = "monster:Metadata/Monsters/Quadrilla/QuadrillaBoss" }
 
     [[section.page.step]]
     id = "a3.G3_3.crypts"
-    text = "체크포인트 쪽에서 {@area_move}➞ {area}"
+    text = "체크포인트 쪽에서 {@area_move}{area:으로} 이동"
     refs = { area = "area:G3_4" }
 
   [[section.page]]
@@ -79,7 +82,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_4.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 스킬 젬 / 마법 반지 · 사제 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 미가공 스킬 젬 / 마법 반지 · 사제 체크포인트에서 미가공 보조 젬 획득"
 
     [[section.page.step]]
     id = "a3.G3_4.abyss"
@@ -88,7 +91,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_4.venom"
-    text = "인간형 적을 따라 체크포인트 찾기 · 시신에서 {@quest_item:시체뱀 독액}"
+    text = "인간형 적을 따라 체크포인트 찾기 · 시신에서 {@quest_item:시체뱀 독액} 획득"
 
     [[section.page.step]]
     id = "a3.G3_4.ruins"
@@ -101,7 +104,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_3.rewards.2"
     when = { optionals = true }
-    text = "리그 보상: 미가공 보조 젬 / 연금술의 오브 · 곤경에 처한 야영지 체크포인트: 장갑"
+    text = "리그 보상: 미가공 보조 젬 / 연금술의 오브 · 곤경에 처한 야영지 체크포인트에서 장갑 획득"
 
     [[section.page.step]]
     id = "a3.G3_3.barrens"
@@ -114,7 +117,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_2_1.rewards"
     when = { optionals = true }
-    text = "리그 보상: ? / 엑잘티드 오브 · 곤경에 처한 야영지 체크포인트에서 장화"
+    text = "리그 보상: ? / 엑잘티드 오브 · 곤경에 처한 야영지 체크포인트에서 장화 획득"
 
     [[section.page.step]]
     id = "a3.G3_2_1.wetlands"
@@ -127,7 +130,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_5.waypoint"
-    text = "{@waypoint}활성화"
+    text = "{@waypoint}거점 활성화"
 
     [[section.page.step]]
     id = "a3.G3_5.return"
@@ -140,7 +143,8 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_town.servi"
-    text = "{@quest}세르비: 기어가는 망자 보상 · 독액 영약과 숙련공의 오브"
+    text = "{@quest}{npc}: {quest} 보상 · 독액 영약과 숙련공의 오브"
+    refs = { npc = "npc:Metadata/NPC/Four_Act3/ServiZigguratEncampment", quest = "quest:CleanseTheSnakePit" }
     sub = ["영약 효과는 영구 적용 · 변경 불가"]
 
     [[section.page.step]]
@@ -159,15 +163,15 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_5.log"
     when = { optionals = true }
-    text = "리그 보상: ? / 미가공 스킬 젬 · 황폐한 야영지 체크포인트에서 투구와 {@quest}사라진 사원 일지"
+    text = "리그 보상: ? / 미가공 스킬 젬 · 황폐한 야영지 체크포인트에서 투구를 챙기고 {@quest}사라진 사원 일지 읽기"
     refs = { area = "area:G3_10_Airlock" }
     sub = ["일지를 읽으면 {area} 위치 표시"]
 
     [[section.page.step]]
     id = "a3.G3_5.chaos"
-    text = "작업 2개(순서 무관):"
-    refs = { area = "area:G3_10_Airlock" }
-    sub = ["가장자리에서 {area}에 들러 {@waypoint}활성화 후 돌아오기", "가장자리 체크포인트에서 {@kill}키메라 자이클루시언 · {@quest_item:키메랄 새겨진 결전}"]
+    text = "다음 두 가지를 순서에 상관없이 진행"
+    refs = { area = "area:G3_10_Airlock", monster = "monster:Metadata/Monsters/ChimeraWetlandsBoss/ChimeraWetlandsBoss" }
+    sub = ["가장자리를 따라 {area}에 들러 {@waypoint}거점을 활성화하고 돌아오기", "가장자리 체크포인트에서 {@kill}{monster} · {@quest_item:키메랄 새겨진 결전}"]
 
     [[section.page.step]]
     id = "a3.G3_5.machinarium"
@@ -188,8 +192,9 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_6_1.blackjaw"
-    text = "작업 2개(순서 무관):"
-    sub = ["{@quest_item:작은 영혼 핵}으로 {@hint:지역 가장자리의 방}을 열고 유물의 방 체크포인트에서 {@kill}잔류하는 검은턱", "{@quest_item:작은 영혼 핵}으로 붉은 선 끝의 잠긴 출구 열기"]
+    text = "다음 두 가지를 순서에 상관없이 진행"
+    refs = { monster = "monster:Metadata/Monsters/BlackJawSuperunique/BlackJaw" }
+    sub = ["{@quest_item:작은 영혼 핵}으로 {@hint:지역 가장자리의 방}을 열고 유물의 방 체크포인트에서 {@kill}{monster}", "{@quest_item:작은 영혼 핵}으로 붉은 선 끝의 잠긴 출구 열기"]
     hint = "room_on_side_edge"
 
     [[section.page.step]]
@@ -212,15 +217,16 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_6_2.start"
-    text = "체크포인트 이동으로 입구 복귀 · 영혼 핵 활성화"
+    text = "체크포인트를 통해 입구로 돌아가 영혼 핵 활성화"
 
     [[section.page.step]]
     id = "a3.G3_6_2.zicoatl"
-    text = "{@kill}핵의 간수 지코아틀, {@quest_item:큰 영혼 핵}"
+    text = "{@kill}{monster}, {@quest_item:큰 영혼 핵}"
+    refs = { monster = "monster:Metadata/Monsters/VaalBossStatue/VaalStatueBoss" }
 
     [[section.page.step]]
     id = "a3.G3_6_2.ruins"
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G3_3" }
 
   [[section.page]]
@@ -246,15 +252,15 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_2_2.gear"
     when = { optionals = true }
-    text = "나라그의 오두막 체크포인트에서 주문 무기 · 무덤 체크포인트에서 허리띠"
+    text = "나라그의 오두막 체크포인트에서 주문 무기 획득 · 무덤 체크포인트에서 허리띠 획득"
 
     [[section.page.step]]
     id = "a3.G3_2_2.mechanism"
-    text = "{@waypoint}활성화 · 지역 끝의 저수지 기계 장치 작동"
+    text = "{@waypoint}거점 활성화 · 지역 끝의 저수지 기계 장치 작동"
 
     [[section.page.step]]
     id = "a3.G3_2_2.bog"
-    text = "체크포인트 이동으로 {@waypoint} 복귀, {@area_move}➞ {area}"
+    text = "체크포인트를 통해 {@waypoint}거점으로 돌아간 뒤 {@area_move}{area:으로} 이동"
     refs = { area = "area:G3_7" }
 
   [[section.page]]
@@ -267,7 +273,8 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_7.ignagduk"
-    text = "{@kill}습지대 마녀 이그나그두크 · {@quest_item:젬껍질 해골}"
+    text = "{@kill}{monster} · {@quest_item:젬껍질 해골}"
+    refs = { monster = "monster:Metadata/Monsters/IgnagdukBogWitch/IgnagdukBogWitch" }
     sub = ["화염피부 의식이 보스 쪽을 가리킴"]
 
     [[section.page.step]]
@@ -280,7 +287,8 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_town.servi.2"
-    text = "{@quest}세르비: 상태 이상 대비 호신부"
+    text = "{@quest}{npc}: 상태 이상 대비 호신부"
+    refs = { npc = "npc:Metadata/NPC/Four_Act3/ServiZigguratEncampment" }
 
     [[section.page.step]]
     id = "a3.G3_town.vendors.3"
@@ -289,14 +297,14 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_town.chaos"
-    text = "전직하려면 {@waypoint}➞ {area}"
+    text = "전직하려면 {@waypoint}거점을 통해 {area:으로} 이동"
     refs = { area = "area:G3_10_Airlock", area_2 = "area:G3_10" }
     sub = ["{area_2}: 빌드에 따라 나중에 도전 가능"]
 
     [[section.page.step]]
     id = "a3.G3_town.drowned"
-    text = "↘ {@quest}알바와 대화, {@area_move}➞ {area}"
-    refs = { area = "area:G3_8" }
+    text = "↘ {@quest}{npc}와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G3_8", npc = "npc:Metadata/NPC/Four_Act3/AlvaZigguratEncampment" }
 
   [[section.page]]
   area = "G3_8" # 물에 잠긴 도시 / The Drowned City
@@ -309,12 +317,12 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_8.vault-waypoint"
     when = { league_start = true }
-    text = "{area}에 들러 {@waypoint}활성화 후 돌아오기"
+    text = "{area}에 들러 {@waypoint}거점을 활성화하고 돌아오기"
     refs = { area = "area:G3_9" }
 
     [[section.page.step]]
     id = "a3.G3_8.apex"
-    text = "체크포인트 따라 {@area_move}➞ {area}"
+    text = "체크포인트를 따라 {@area_move}{area:으로} 이동"
     refs = { area = "area:G3_11" }
 
   [[section.page]]
@@ -333,7 +341,8 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_11.queen"
-    text = "{@kill}오물의 여왕 · {@quest_item:사원 문 우상}"
+    text = "{@kill}{monster} · {@quest_item:사원 문 우상}"
+    refs = { monster = "monster:Metadata/Monsters/QueenOfFilth/QueenofFilfthBoss_" }
 
     [[section.page.step]]
     id = "a3.G3_11.return"
@@ -351,9 +360,9 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_town.vault"
     when = { league_start = true }
-    text = "{@waypoint}➞ {area} · {@kill}제련 장인 메크툴, {@quest_item:카마사의 망치}"
-    refs = { area = "area:G3_9" }
-    sub = ["마을의 {@quest}오즈월드에게 망치 전달: 미가공 스킬 젬, 숙련공의 오브, {@crafting}재련 작업대", "원한다면 나중에 해도 됨"]
+    text = "{@waypoint}거점을 통해 {area:으로} 이동 · {@kill}{monster}, {@quest_item:카마사의 망치}"
+    refs = { area = "area:G3_9", monster = "monster:Metadata/Monsters/VaalForgeMaster/VaalForgemaster", npc = "npc:Metadata/NPC/Four_Act3/OswaldZigguratEncampment" }
+    sub = ["마을의 {@quest}{npc}에게 망치 전달: 미가공 스킬 젬, 숙련공의 오브, {@crafting}재련 작업대", "원한다면 나중에 해도 됨"]
 
     [[section.page.step]]
     id = "a3.G3_town.kopec"
@@ -370,15 +379,16 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_12.ketzuli"
-    text = "모서리의 전투 구역 출구를 찾아 {@kill}태양의 고위 사제 케출리"
+    text = "모서리의 전투 구역 출구를 찾아 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/VaalSunWorshipper/VaalSunWorshipperBoss" }
     sub = ["{@hint:중앙 주변 균열}을 확인"]
     hint = "cracks_around_center"
 
     [[section.page.step]]
     id = "a3.G3_12.return"
-    text = "{@quest}알바와 대화, {@area_move}➞ {area}"
-    refs = { area = "area:G3_town" }
-    sub = ["알바가 ‘기다려’라고 하면 포탈로 복귀해 걷는 구간을 생략할 수 있음"]
+    text = "{@quest}{npc}와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G3_town", npc = "npc:Metadata/NPC/Four_Act3/AlvaZigguratEncampment" }
+    sub = ["{npc}가 ‘기다려’라고 하면 포탈로 돌아와 걷는 구간을 생략할 수 있음"]
 
   [[section.page]]
   area = "G3_town" # 지구라트 야영지 / Ziggurat Encampment
@@ -389,7 +399,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_town.utzaal"
-    text = "계단 따라 {@area_move}➞ {area}"
+    text = "계단을 따라 {@area_move}➞ {area}"
     refs = { area = "area:G3_14" }
 
   [[section.page]]
@@ -402,17 +412,19 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_14.heart"
-    text = "{@kill}골리앗 초월자, {@quest_item:희생의 심장}"
+    text = "{@kill}{monster}, {@quest_item:희생의 심장}"
+    refs = { monster = "monster:Metadata/Monsters/VaalHumanoids/VaalHumanoidGoliathFist/VaalHumanoidGoliathFist_" }
     sub = ["못 얻었으면 다음 지역 후반에서 찾기"]
 
     [[section.page.step]]
     id = "a3.G3_14.napuatzi"
-    text = "{@hint:전투 함성 소리} 따라 체크포인트에서 {@kill}바이퍼 나푸앗지"
+    text = "{@hint:전투 함성 소리}를 따라가 체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/VaalMonsters/ViperNapuatzi/ViperNapuatzi" }
     hint = "war-cry_sound"
 
     [[section.page.step]]
     id = "a3.G3_14.aggorat"
-    text = "체크포인트를 지나 {@area_move}➞ {area}"
+    text = "체크포인트를 지나 {@area_move}{area:으로} 이동"
     refs = { area = "area:G3_16" }
 
   [[section.page]]
@@ -447,8 +459,9 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_17.doryani"
-    text = "시험 구덩이 체크포인트에서 {@kill}왕실 마석학자 도리아니"
-    sub = ["{@hint:다리로 이어진 미로}"]
+    text = "시험 구덩이 체크포인트에서 {@kill}{monster}"
+    refs = { monster = "monster:Metadata/Monsters/Doryani/DoryaniInThePast/DoryaniPast" }
+    sub = ["{@hint:다리로 연결된 미로를 따라가기}"]
     hint = "mazes_connected_by_bridges"
 
     [[section.page.step]]
@@ -461,12 +474,13 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_town.doryani"
-    text = "{@quest}도리아니와 대화 · 연출 보기"
+    text = "{@quest}{npc}와 대화 · 연출 보기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act3/DoryaniZigguratEncampment" }
 
     [[section.page.step]]
     id = "a3.G3_town.kingsmarch"
-    text = "{@quest}도리아니와 다시 대화한 뒤 {@quest}알바와 대화, {@area_move}➞ {area}"
-    refs = { area = "area:G4_town" }
+    text = "{@quest}{npc}와 다시 대화한 뒤 {@quest}{npc_2}와 대화, {@area_move}➞ {area}"
+    refs = { area = "area:G4_town", npc = "npc:Metadata/NPC/Four_Act3/DoryaniZigguratEncampment", npc_2 = "npc:Metadata/NPC/Four_Act3/AlvaZigguratEncampment" }
 
     [[section.page.step]]
     id = "a3.G3_town.matiki"

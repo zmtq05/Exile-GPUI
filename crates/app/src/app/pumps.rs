@@ -29,7 +29,7 @@ use crate::{
     session::{NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
         DebugState, SessionModel, acquire_popup::Input as AcquireInput, map_info::MAP_RANK_DIGITS,
-        toast::PublishedNotice,
+        settings_window::UiSettings, toast::PublishedNotice,
     },
     watch::WatchResult,
 };
@@ -55,6 +55,36 @@ pub(super) fn stale_notices(
             }
         })
         .collect()
+}
+
+/// Runs the background pack update and mirrors each state into the settings model, publishing
+/// the finished state's notice.
+pub(super) fn datapack_update_pump(
+    cx: &mut App,
+    update: crate::datapack_update::UpdateProgress,
+    settings: &Entity<UiSettings>,
+    notices: async_channel::Sender<PublishedNotice>,
+) {
+    settings.update(cx, |settings, cx| {
+        settings.track_datapack_update(update.control);
+        cx.notify();
+    });
+    let settings = settings.downgrade();
+    cx.spawn(async move |cx| {
+        while let Ok(state) = update.states.recv().await {
+            if let Some(notice) = state.notice() {
+                let _ = notices.try_send(PublishedNotice::capture(notice));
+            }
+            let updated = settings.update(cx, |settings, cx| {
+                settings.set_datapack_state(state);
+                cx.notify();
+            });
+            if updated.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 pub(super) struct CopyNoticeFiles {

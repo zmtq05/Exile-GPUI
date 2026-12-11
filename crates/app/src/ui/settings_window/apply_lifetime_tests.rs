@@ -24,6 +24,7 @@ use gpui::{
 
 use super::{SettingsSection, SettingsWindow, UiSettings};
 use crate::{
+    datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
     overlay::settings_rect,
     ui::{SessionModel, theme::Theme},
@@ -495,6 +496,69 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         control.top() >= close.bottom() && control.bottom() <= short_viewport.height,
         "{control:?}"
     );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
+    static RESTARTS: AtomicUsize = AtomicUsize::new(0);
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "datapack-progress", |section| {
+        assert_eq!(section, SettingsSection::Advanced);
+        RESTARTS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let (control, registration) = UpdateControl::new();
+    let control = Arc::new(control);
+    settings.update(&mut app, |model, _| model.track_datapack_update(control));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let viewport = size(px(780.), px(620.));
+    cx.simulate_resize(viewport);
+    cx.run_until_parked();
+
+    let track = "settings-datapack-update-progress";
+    assert!(cx.debug_bounds(track).is_none());
+    settings.update(&mut app, |model, cx| {
+        model.set_datapack_state(UpdateState::Downloading {
+            received: 25,
+            total: 100,
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let bar = cx.debug_bounds(track).unwrap();
+    assert!(bar.size.width > px(0.) && bar.right() <= viewport.width);
+    let cancel = cx
+        .debug_bounds("settings-datapack-update-cancel")
+        .unwrap()
+        .center();
+    cx.simulate_click(cancel, Modifiers::default());
+    let aborted = futures::future::Abortable::new(std::future::ready(()), registration);
+    assert!(futures::executor::block_on(aborted).is_err());
+
+    let field = cx.debug_bounds("settings-log_file").unwrap().center();
+    cx.simulate_click(field, Modifiers::default());
+    cx.simulate_input("log.txt");
+    settings.update(&mut app, |model, cx| {
+        model.set_datapack_state(UpdateState::Ready {
+            patch: "3.29.3.5".into(),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(track).is_none());
+    let restart = "settings-datapack-update-restart";
+    let button = cx.debug_bounds(restart).unwrap().center();
+    cx.simulate_click(button, Modifiers::default());
+    assert_eq!(RESTARTS.load(Ordering::Relaxed), 0);
+
+    cx.simulate_click(field, Modifiers::default());
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.run_until_parked();
+    let button = cx.debug_bounds(restart).unwrap().center();
+    cx.simulate_click(button, Modifiers::default());
+    assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
     std::fs::remove_file(path).unwrap();
 }
 

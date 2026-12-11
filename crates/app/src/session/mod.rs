@@ -20,7 +20,10 @@ use exile_platform::log_reader::LogStatus;
 
 use crate::slots::{
     ImportTarget, ImportToken, ImportedPob, RuntimeSlot, SlotBank, SlotRemoval, SlotSnapshot,
+    read_only,
 };
+
+pub const GUIDE_NAME_MAX_CHARS: usize = 40;
 
 mod campaign;
 mod edits;
@@ -355,11 +358,11 @@ impl Session {
                                     format!("{profession} · {}막", entry.progress.display.act)
                                 }
                             } else {
-                                let name = if entry.state.character_name.is_empty() {
-                                    "새 슬롯"
-                                } else {
-                                    &entry.state.character_name
-                                };
+                                let state = &entry.state;
+                                let name = [&state.guide_name, &state.character_name]
+                                    .into_iter()
+                                    .find(|name| !name.is_empty())
+                                    .map_or("새 가이드", String::as_str);
                                 profession.map_or_else(
                                     || name.to_owned(),
                                     |job| format!("{name} / {job}"),
@@ -447,7 +450,7 @@ impl Session {
         if !self.bank.entries.contains_key(&slot) {
             return Err(UiNotice::new(
                 "slot-missing",
-                "슬롯이 없습니다",
+                "가이드가 없습니다",
                 NoticeLevel::Error,
             ));
         }
@@ -464,12 +467,41 @@ impl Session {
                 self.notices.push(
                     UiNotice::new(
                         "guide-slot-selected",
-                        format!("{slot}번 슬롯을 선택했습니다"),
+                        format!("{slot}번 가이드를 선택했습니다"),
                         NoticeLevel::Info,
                     )
                     .with_detail(detail),
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// Adds an empty guide and selects it.
+    pub fn add_slot(&mut self) -> Result<u8, UiNotice> {
+        let slot = self
+            .bank
+            .create(&self.pack, &self.guide, self.guide_enabled)?;
+        self.select_slot(slot)?;
+        Ok(slot)
+    }
+
+    /// Names the active guide. An empty name falls back to the character name.
+    pub fn rename_slot(&mut self, name: &str) -> Result<(), UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        let name: String = name
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(GUIDE_NAME_MAX_CHARS)
+            .collect();
+        if runtime.state.guide_name != name {
+            runtime.state.guide_name = name;
+            runtime.dirty = true;
         }
         Ok(())
     }
@@ -553,6 +585,7 @@ impl Session {
         let mut state = SlotState::default();
         if let Some(previous) = previous {
             state.character_name.clone_from(&previous.character_name);
+            state.guide_name.clone_from(&previous.guide_name);
             state.conditions = previous.conditions;
             state.tree_stage = previous.tree_stage;
             state.campaign_timer.clone_from(&previous.campaign_timer);

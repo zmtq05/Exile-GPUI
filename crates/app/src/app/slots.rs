@@ -295,6 +295,10 @@ pub(super) fn apply_slot_event(
     let session = &mut model.session;
     match event {
         CharacterEvent::Select(slot) => session.select_slot(*slot)?,
+        CharacterEvent::Add => {
+            session.add_slot()?;
+        }
+        CharacterEvent::Rename(name) => session.rename_slot(name)?,
         CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
         CharacterEvent::ResetProgress => session.reset_progress()?,
         CharacterEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,

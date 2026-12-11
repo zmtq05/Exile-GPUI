@@ -13,6 +13,7 @@ use SettingKey::*;
 
 mod apply;
 mod chat_macro_rows;
+mod datapack_row;
 mod focus;
 mod map_info_rows;
 mod reorder;

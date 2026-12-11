@@ -435,6 +435,7 @@ struct Startup {
     copy_files: Option<CopyNoticeFiles>,
     notices: Vec<PublishedNotice>,
     restart_section: Option<SettingsSection>,
+    datapack_update: Option<datapack_update::UpdateProgress>,
 }
 
 enum MenuInput {
@@ -626,10 +627,16 @@ pub fn run() -> Result<()> {
         )?,
     );
     let managed = startup::manages_pack(&startup::executable_directory()?, override_dir, game);
+    let applied = managed
+        && datapack_update::apply_staged(&dirs.home, game).unwrap_or_else(|notice| {
+            startup_notices.push(PublishedNotice::capture(notice));
+            false
+        });
     let has_user_pack = managed && datapack_update::has_user_pack(&dirs.home, game);
-    let mut downloaded = false;
-    if startup::checks_pack_update(restart_request.as_ref(), managed, has_user_pack) {
-        let Some(ensured) = datapack_update::ensure(
+    // A pack this start just installed may only be repaired from its backup.
+    let mut update_attempted = applied;
+    if managed && !has_user_pack {
+        let Some(notice) = datapack_update::first_install(
             &dirs.home,
             game,
             &http_client,
@@ -639,10 +646,10 @@ pub fn run() -> Result<()> {
         else {
             return Ok(());
         };
-        downloaded = ensured.downloaded;
-        startup_notices.extend(ensured.notices.into_iter().map(PublishedNotice::capture));
-    } else {
-        log::info!("데이터 팩 자동 확인을 건너뜁니다 (설정 재시작, 지정 폴더 또는 번들)");
+        update_attempted = true;
+        startup_notices.push(PublishedNotice::capture(notice));
+    } else if !managed {
+        log::info!("데이터 팩 자동 확인을 건너뜁니다 (지정 폴더 또는 번들)");
     }
     let (pack, pack_source) = if managed {
         let mut repair_notices = Vec::new();
@@ -653,12 +660,16 @@ pub fn run() -> Result<()> {
                 &http_client,
                 &user_agent,
                 datapack_update::RELEASE_URL,
-                !downloaded,
+                &mut update_attempted,
             )
         })?;
         let Some(loaded) = loaded else {
             return Ok(());
         };
+        // A repair replaced the staged pack, so its own notice tells what loaded.
+        if applied && repair_notices.is_empty() {
+            repair_notices.push(datapack_update::applied_notice(&loaded.0.meta.patch));
+        }
         startup_notices.extend(repair_notices.into_iter().map(PublishedNotice::capture));
         loaded
     } else {
@@ -673,13 +684,14 @@ pub fn run() -> Result<()> {
     let pack_dir = pack.dir.clone();
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
+    let restart_section = restart_request.and_then(|request| request.section);
     let (mut startup, guide) = load_startup_files(
         &dirs,
         &pack,
         guide_dir,
         settings.guide.enabled,
         startup_notices,
-        restart_request.and_then(|request| request.section),
+        restart_section,
     )?;
     let (app_state, mut session) = restore_startup_session(
         &dirs.game_home,
@@ -704,6 +716,20 @@ pub fn run() -> Result<()> {
     }
     let startup_error = Rc::new(Cell::new(None));
     let callback_error = Rc::clone(&startup_error);
+    // Stop and join the worker before releasing the single-instance guard.
+    let _update_worker =
+        (has_user_pack && !update_attempted && restart_section.is_none()).then(|| {
+            let (worker, progress) = datapack_update::BackgroundUpdate {
+                home: dirs.home.clone(),
+                game,
+                client: Arc::clone(&http_client),
+                user_agent,
+                release_url: datapack_update::RELEASE_URL.to_owned(),
+            }
+            .spawn();
+            startup.datapack_update = Some(progress);
+            worker
+        });
     gpui_platform::application().run(move |cx| {
         cx.set_http_client(http_client);
         fonts::install(&settings.ui, cx);
@@ -801,6 +827,7 @@ fn load_startup_files(
             copy_files,
             notices,
             restart_section,
+            datapack_update: None,
         },
         guide,
     ))

@@ -3,9 +3,9 @@ use std::path::Path;
 
 use anyhow::Context;
 use exile_core::datapack::{
-    AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, NameEntry, Names,
+    AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, NameEntry, Names, QuestEntry,
 };
-use exile_core::ids::{AreaId, GemId, ItemClassId};
+use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId, QuestId};
 
 use crate::config::BuildConfig;
 use crate::staging;
@@ -50,6 +50,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             entry,
         );
     }
+    add_guide_names(raw_dir, &mut names, &mut ctx)?;
     for (e, k) in classes.rows().filter(|(_, k)| !k.Name.trim().is_empty()) {
         ctx.insert(
             "ItemClasses",
@@ -145,6 +146,9 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     check_korean(&names, CONFIRM_POE2_AREA_KO, &mut ctx)?;
     let rows = BTreeMap::from([
         ("WorldAreas".into(), names.areas.len()),
+        ("NPCs".into(), names.npcs.len()),
+        ("MonsterVarieties".into(), names.monsters.len()),
+        ("Quest".into(), names.quests.len()),
         ("BaseItemTypes".into(), names.gems.len()),
         ("ItemClasses".into(), names.item_classes.len()),
         ("Characters".into(), names.characters.len()),
@@ -165,4 +169,45 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         english_fallback: ctx.english_fallback,
         item_name_warnings: Vec::new(),
     })
+}
+
+fn add_guide_names(raw_dir: &Path, names: &mut Names, ctx: &mut Ctx) -> anyhow::Result<()> {
+    let npcs = Pair::<raw::NPCs>::load(raw_dir, "NPCs")?;
+    for (e, k) in npcs.rows().filter(|(e, _)| !e.Name.trim().is_empty()) {
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko: ctx.ko("NPCs", &e.Id, &k.Name, &e.Name),
+        };
+        ctx.insert("NPCs", &mut names.npcs, NpcId::from(e.Id.as_str()), entry);
+    }
+
+    let monsters = Pair::<raw::MonsterVarieties>::load(raw_dir, "MonsterVarieties")?;
+    for (e, k) in monsters.rows().filter(|(e, _)| !e.Name.trim().is_empty()) {
+        let entry = NameEntry {
+            en: e.Name.clone(),
+            ko: ctx.ko("MonsterVarieties", &e.Id, &k.Name, &e.Name),
+        };
+        ctx.insert(
+            "MonsterVarieties",
+            &mut names.monsters,
+            MonsterId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+
+    let quests = Pair::<raw::Quest>::load(raw_dir, "Quest")?;
+    for (e, k) in quests.rows().filter(|(e, _)| (1..=6).contains(&e.Act)) {
+        let entry = QuestEntry {
+            en: e.Name.clone(),
+            ko: ctx.ko("Quest", &e.Id, &k.Name, &e.Name),
+            act: act("Quest", &e.Id, e.Act, ctx),
+        };
+        ctx.insert(
+            "Quest",
+            &mut names.quests,
+            QuestId::from(e.Id.as_str()),
+            entry,
+        );
+    }
+    Ok(())
 }

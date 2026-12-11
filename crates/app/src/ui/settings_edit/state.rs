@@ -7,7 +7,7 @@ use exile_core::{
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
 use super::{
-    super::{ApplyResult, SettingsWindow, TextInput, UiSettings},
+    super::{ApplyResult, SettingsWindow, TextInput, TextInputEvent, UiSettings},
     NumberField, OTHER_NUMBERS, PATHS, TIMINGS,
 };
 use crate::ui::pending_settings::{PendingSettings, PendingValue};
@@ -30,6 +30,7 @@ pub(super) struct EditInput {
     composing: bool,
     path_probe: PathProbe,
     _observer: Subscription,
+    _submit: Option<Subscription>,
 }
 
 #[derive(Default)]
@@ -66,6 +67,11 @@ impl EditInput {
                 cx.notify();
             }
         });
+        let submit = matches!(key, CustomMacroCommands | GameExeNames).then(|| {
+            cx.subscribe(&entity, move |view, _, event, cx| match event {
+                TextInputEvent::Submit => view.add_list_draft(key, cx),
+            })
+        });
         Self {
             key,
             entity,
@@ -73,6 +79,7 @@ impl EditInput {
             composing: false,
             path_probe: PathProbe::default(),
             _observer: observer,
+            _submit: submit,
         }
     }
 

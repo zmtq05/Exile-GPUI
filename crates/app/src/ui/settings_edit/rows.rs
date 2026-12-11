@@ -291,9 +291,12 @@ impl SettingsWindow {
             theme::settings_group(
                 "경로",
                 theme::settings_card_rows(
-                    CLIENT_PATHS.iter().map(|&(key, label, placeholder)| {
-                        self.path_row(key, label, placeholder, scale, cx)
-                    }),
+                    CLIENT_PATHS
+                        .iter()
+                        .map(|&(key, label, placeholder)| {
+                            self.path_row(key, label, placeholder, scale, cx)
+                        })
+                        .chain(self.datapack_update_row(scale, cx)),
                     theme,
                     scale,
                 ),
@@ -366,11 +369,7 @@ impl SettingsWindow {
                         theme,
                         scale,
                         cx,
-                        |this, cx| {
-                            if this.edits.add_game_exe_name(cx) {
-                                cx.notify();
-                            }
-                        },
+                        |this, cx| this.add_list_draft(GameExeNames, cx),
                     )),
             );
         self.field_row(GameExeNames, None, column, scale, cx)
