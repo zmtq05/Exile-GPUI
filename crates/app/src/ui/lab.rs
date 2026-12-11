@@ -307,7 +307,10 @@ impl LabWindow {
         let measured = place_overlay_and_measure(hwnd, rect);
         match check_initial_overlay_placement(rect, measured, foreground()) {
             Ok(true) => {
-                window::show(hwnd);
+                if let Err(error) = window::try_show(hwnd) {
+                    lab.close(cx);
+                    return Err(error.into());
+                }
                 Ok(Some(lab))
             }
             result => {

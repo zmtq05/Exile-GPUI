@@ -692,7 +692,10 @@ impl CheatSheetWindow {
         if !foreground() {
             return false;
         }
-        window::show(hwnd);
+        if let Err(error) = window::try_show(hwnd) {
+            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+            return false;
+        }
         self.placed = Some(rect);
         true
     }

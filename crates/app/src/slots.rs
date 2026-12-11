@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use exile_core::{
     acquire::{self, BuildPlan},
@@ -22,6 +22,19 @@ pub struct RuntimeSlot {
     pub build: Option<BuildPlan>,
     pub progress: Progress,
     pub dirty: bool,
+    pub(crate) save_retry: Option<SaveRetry>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SaveRetry {
+    WaitingUntil(Instant),
+    InFlight,
+}
+
+impl SaveRetry {
+    pub(crate) fn is_due(self, now: Instant) -> bool {
+        matches!(self, Self::WaitingUntil(deadline) if now >= deadline)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,10 +306,13 @@ impl SlotBank {
         std::mem::take(&mut self.removals)
     }
 
-    pub(crate) fn snapshots(&mut self, final_save: bool) -> Vec<SlotSnapshot> {
+    pub(crate) fn snapshots(&mut self, final_save: bool, now: Instant) -> Vec<SlotSnapshot> {
         let mut saves = Vec::new();
         for (&slot, runtime) in &mut self.entries {
-            if runtime.writable && (final_save || runtime.dirty) {
+            if runtime.writable
+                && (final_save
+                    || runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now)))
+            {
                 runtime.state.progress = runtime.progress.has_position().then(|| SlotProgress {
                     max: runtime.progress.max.clone(),
                     display: runtime.progress.display.clone(),
@@ -308,6 +324,9 @@ impl SlotBank {
                     bytes: to_json_bytes(&runtime.state),
                 });
                 runtime.dirty = false;
+                if runtime.save_retry.is_some() {
+                    runtime.save_retry = Some(SaveRetry::InFlight);
+                }
             }
         }
         saves
@@ -362,6 +381,7 @@ impl RuntimeSlot {
             build,
             progress,
             dirty,
+            save_retry: None,
         })
     }
 

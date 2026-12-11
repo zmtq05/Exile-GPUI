@@ -15,7 +15,8 @@ Init ==
     /\ scenario \in {"Edit", "Reuse", "Csv"}
     /\ slot = [epoch |-> 1, value |-> 1, dirty |-> FALSE,
                latest |-> 0, nextRequest |-> 0, reserved |-> FALSE,
-               tokens |-> {}, removal |-> 0, staleImport |-> FALSE]
+               tokens |-> {}, removal |-> 0, staleImport |-> FALSE,
+               retry |-> "None"]
     /\ queue = [latest |-> Empty, pending |-> Empty, running |-> Empty,
                 acks |-> <<>>, disk |-> 1, diskEpoch |-> 1, diskGen |-> 0,
                 failed |-> Empty, failedRemove |-> Empty, retried |-> FALSE,
@@ -65,7 +66,7 @@ RetireSlot ==
     /\ \E replacement \in {0, 1}:
         slot' = [slot EXCEPT !.epoch = @ + 1, !.latest = 0, !.reserved = FALSE,
                   !.removal = slot.epoch + 1, !.value = replacement,
-                  !.dirty = replacement # 0]
+                  !.dirty = replacement # 0, !.retry = "None"]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
 \* Foreground enqueue_slots runs without yielding. Dequeue can occur between
@@ -74,9 +75,9 @@ RetireSlot ==
 Enqueue(q, op) ==
     [q EXCEPT !.latest = op, !.pending = op, !.failedRemove = Empty]
 
-DrainSlots(final) ==
+DrainSlots(final, retryDue) ==
     LET remove == Operation("Remove", queue.latest.gen + 1, slot.removal, 0)
-        needsWrite == HasSlot /\ (slot.dirty \/ final)
+        needsWrite == HasSlot /\ (final \/ (slot.dirty /\ (slot.retry = "None" \/ retryDue)))
         write == Operation("Write", queue.latest.gen + 1 +
                            (IF slot.removal = 0 THEN 0 ELSE 1), slot.epoch, slot.value)
     IN
@@ -96,14 +97,25 @@ DrainSlots(final) ==
                         ELSE afterTake
     /\ slot' = [slot EXCEPT !.removal = 0,
                   !.dirty = IF needsWrite THEN FALSE ELSE @,
+                  !.retry = IF needsWrite /\ @ # "None" THEN "InFlight" ELSE @,
                   !.latest = IF final THEN 0 ELSE @,
                   !.reserved = IF final THEN FALSE ELSE @,
                   !.tokens = IF final THEN {} ELSE @]
 
 SnapshotSlots ==
-    /\ LiveSlot /\ (slot.dirty \/ slot.removal # 0)
-    /\ DrainSlots(FALSE)
+    /\ LiveSlot /\ ((slot.dirty /\ slot.retry = "None") \/ slot.removal # 0)
+    /\ DrainSlots(FALSE, FALSE)
     /\ UNCHANGED <<scenario, csv, phase>>
+
+\* Abstract the first polling tick at or after the deadline.
+RetryDue ==
+    /\ LiveSlot /\ HasSlot /\ slot.dirty /\ slot.retry = "Waiting"
+    /\ DrainSlots(FALSE, TRUE)
+    /\ UNCHANGED <<scenario, csv, phase>>
+
+\* TLC exploration limit. The retry action itself has no generation cutoff.
+BoundedGenerations ==
+    phase # "Live" \/ queue.latest.gen <= (IF scenario = "Edit" THEN MaxEdits + 1 ELSE 5)
 
 TakeOperation ==
     /\ scenario # "Csv" /\ phase \in {"Live", "Stopping"}
@@ -132,13 +144,18 @@ Accepts(op) == op.gen = queue.latest.gen /\ op.epoch = slot.epoch
 DeliverSaveDone ==
     /\ scenario # "Csv" /\ phase \in {"Live", "Joined"} /\ Len(queue.acks) > 0
     /\ LET done == Head(queue.acks)
-       IN queue' = [queue EXCEPT !.acks = Tail(@),
-           !.failed = IF Accepts(done.op) /\ done.op.kind = "Write"
+           currentWrite == HasSlot /\ Accepts(done.op) /\ done.op.kind = "Write"
+       IN /\ queue' = [queue EXCEPT !.acks = Tail(@),
+           !.failed = IF currentWrite
                       THEN IF done.ok THEN Empty ELSE done.op
                       ELSE @,
            !.badAck = @ \/ (Accepts(done.op) /\
                         (done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch))]
-    /\ UNCHANGED <<scenario, slot, csv, phase>>
+          /\ slot' = [slot EXCEPT !.dirty = @ \/ (currentWrite /\ ~done.ok),
+                       !.retry = IF currentWrite
+                                 THEN IF done.ok THEN "None" ELSE "Waiting"
+                                 ELSE @]
+    /\ UNCHANGED <<scenario, csv, phase>>
 
 \* CSV models one append path independently of the slot JSON path.
 QueueCsv ==
@@ -183,7 +200,7 @@ RetryCsvAttempt ==
 
 BeginQuit ==
     /\ phase = "Live"
-    /\ IF scenario = "Csv" THEN UNCHANGED <<slot, queue>> ELSE DrainSlots(TRUE)
+    /\ IF scenario = "Csv" THEN UNCHANGED <<slot, queue>> ELSE DrainSlots(TRUE, FALSE)
     /\ phase' = "Stopping"
     /\ UNCHANGED <<scenario, csv>>
 
@@ -218,7 +235,7 @@ Terminal ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ Edit \/ ReserveImport \/ FinishImport \/ RetireSlot \/ SnapshotSlots
+    \/ Edit \/ ReserveImport \/ FinishImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
     \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
     \/ BeginQuit \/ RetryOnShutdown \/ JoinWorker \/ Crash \/ Terminal
@@ -233,10 +250,16 @@ RemovalNeverDeletesRecreatedSlot ==
     /\ ~(HasSlot /\ slot.epoch > 1 /\ ~slot.dirty /\ queue.latest.kind = "Remove")
 
 CoversSlot(op) == op.kind = "Write" /\ op.epoch = slot.epoch /\ op.value = slot.value
+AwaitingCurrentCompletion ==
+    \E i \in 1..Len(queue.acks):
+        LET op == queue.acks[i].op IN CoversSlot(op) /\ Accepts(op)
+
 CleanSlotMatchesDiskOrInFlight ==
-    (HasSlot /\ ~slot.dirty /\ phase # "Crashed" /\ CoversSlot(queue.failed))
+    (HasSlot /\ ~slot.dirty /\ phase # "Crashed" /\
+        queue.failed.kind = "Write" /\ queue.failed.epoch = slot.epoch)
     => (queue.diskEpoch = slot.epoch /\ queue.disk = slot.value)
        \/ CoversSlot(queue.running) \/ CoversSlot(queue.pending)
+       \/ AwaitingCurrentCompletion
 
 ShutdownDrainsAllFinalWrites ==
     phase = "Joined" =>
@@ -258,7 +281,7 @@ FlowCrash == Crash /\ (scenario = "Edit" /\ slot.dirty)
 
 FlowNext ==
     \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
-    \/ FlowSnapshotSlots \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
+    \/ FlowSnapshotSlots \/ RetryDue \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
     \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
 

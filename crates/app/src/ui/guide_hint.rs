@@ -276,7 +276,10 @@ impl GuideHintWindow {
         let measured = place_overlay_and_measure(hwnd, plan.rect);
         match check_initial_overlay_placement(plan.rect, measured, foreground()) {
             Ok(true) => {
-                window::show(hwnd);
+                if let Err(error) = window::try_show(hwnd) {
+                    hint.close(cx);
+                    return Err(error.into());
+                }
                 Ok(Some(hint))
             }
             result => {

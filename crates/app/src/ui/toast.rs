@@ -44,6 +44,40 @@ struct Entry {
     open_failures: u8,
 }
 
+impl Entry {
+    fn record_open_failure(&mut self, error: impl std::fmt::Display) -> bool {
+        self.open_failures = self.open_failures.saturating_add(1);
+        if self.open_failures == 1 {
+            log::error!("알림 창을 열지 못했습니다: {error}");
+        }
+        self.notice.actions.is_empty() && self.open_failures >= MAX_OPEN_FAILURES
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_and_show_failures_share_notice_retry_limit() {
+        let mut queue = NoticeQueue::default();
+        let mut actionable = UiNotice::new("action", "action", NoticeLevel::Error);
+        actionable.actions.push(NoticeAction::KeepCopy { act: 3 });
+        queue.push(actionable, None);
+        queue.push(UiNotice::new("passive", "passive", NoticeLevel::Info), None);
+
+        for (index, entry) in queue.items.iter_mut().enumerate() {
+            assert!(!entry.record_open_failure("create failed"));
+            for attempt in 2..=MAX_OPEN_FAILURES {
+                assert_eq!(
+                    entry.record_open_failure("show failed"),
+                    index == 1 && attempt == MAX_OPEN_FAILURES
+                );
+            }
+        }
+    }
+}
+
 pub struct PublishedNotice {
     notice: UiNotice,
     anchor: Option<PhysicalPoint>,
@@ -373,11 +407,7 @@ impl NoticeWindows {
             match NoticeWindow::open(cx, entry, client, width, scale, on_choice) {
                 Ok(overlay) => self.windows.push(overlay),
                 Err(error) => {
-                    entry.open_failures = entry.open_failures.saturating_add(1);
-                    if entry.open_failures == 1 {
-                        log::error!("알림 창을 열지 못했습니다: {error}");
-                    }
-                    if entry.notice.actions.is_empty() && entry.open_failures >= MAX_OPEN_FAILURES {
+                    if entry.record_open_failure(error) {
                         dropped.push(entry.id);
                     }
                 }
@@ -386,6 +416,7 @@ impl NoticeWindows {
         self.queue
             .items
             .retain(|entry| !dropped.contains(&entry.id));
+        dropped.clear();
         self.queue.layout(
             client,
             font_size,
@@ -436,17 +467,46 @@ impl NoticeWindows {
             self.hide();
             return;
         }
-        for &(id, _) in &self.placements {
+        for &(id, rect) in &self.placements {
             if let Some(overlay) = self.windows.iter_mut().find(|overlay| overlay.id == id)
                 && overlay.placed.is_some()
                 && (!overlay.visible || raise)
             {
-                window::show(overlay.window.hwnd());
+                let hwnd = overlay.window.hwnd();
+                if !overlay.visible && window::outer_rect(hwnd) != Some(rect) {
+                    overlay.placed = None;
+                    continue;
+                }
+                if let Err(error) = window::try_show(hwnd) {
+                    if let Some(entry) = self.queue.items.iter_mut().find(|entry| entry.id == id)
+                        && entry.expires.is_none()
+                    {
+                        if entry.record_open_failure(error) {
+                            dropped.push(id);
+                        }
+                    } else {
+                        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                    }
+                    overlay.visible = false;
+                    overlay.placed = None;
+                    continue;
+                }
                 if !overlay.visible {
                     self.queue.first_shown(id, Instant::now());
                     let _ = overlay.window.handle().update(cx, |_, _, cx| cx.notify());
                     overlay.visible = true;
                 }
+            }
+        }
+        if !dropped.is_empty() {
+            self.queue
+                .items
+                .retain(|entry| !dropped.contains(&entry.id));
+            for overlay in self
+                .windows
+                .extract_if(.., |overlay| dropped.contains(&overlay.id))
+            {
+                overlay.close(cx);
             }
         }
     }

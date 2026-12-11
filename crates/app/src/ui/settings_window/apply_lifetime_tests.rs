@@ -10,7 +10,10 @@ use std::{
 };
 
 use exile_core::{
-    geometry::PhysicalRect, log::LogEvent, search_strings::SearchStrings, settings::Settings,
+    geometry::PhysicalRect,
+    log::LogEvent,
+    search_strings::SearchStrings,
+    settings::{SettingKey, Settings},
 };
 use exile_platform::log_reader::LogStatus;
 use gpui::{
@@ -785,6 +788,42 @@ fn dirty_close_waits_for_an_explicit_discard() {
     request_close(cx);
     click(cx, "settings-close-discard");
     assert_eq!(*events.borrow(), [super::SettingsEvent::Close]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn close_warns_for_nonempty_list_drafts() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "list-draft-close", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    for (key, text) in [
+        (SettingKey::CustomMacroCommands, "/fixture"),
+        (SettingKey::GameExeNames, "fixture.exe"),
+    ] {
+        handle
+            .update(cx, |view, _, cx| {
+                let input = view.edit_input(key).unwrap().clone();
+                input.update(cx, |input, cx| input.set_text(text, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |view, _, cx| view.request_close(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-close-warning").is_some());
+        handle
+            .update(cx, |view, _, cx| {
+                view.edit_input(key)
+                    .unwrap()
+                    .update(cx, |input, cx| input.set_text("   ", cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-close-warning").is_none());
+    }
     std::fs::remove_file(path).unwrap();
 }
 

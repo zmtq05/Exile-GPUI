@@ -6,7 +6,7 @@ use exile_core::{
     settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
 };
 use gpui::{
-    AppContext, Context, Entity, EventEmitter, FocusHandle, Keystroke, Modifiers,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Keystroke, Modifiers,
     ModifiersChangedEvent, MouseDownEvent, ScrollHandle, SharedString, Subscription, Task,
     UniformListScrollHandle, Window,
 };
@@ -498,7 +498,7 @@ impl SettingsWindow {
     /// A dirty window only arms the warning band. Its `변경 버리고 닫기` button is the only way to
     /// discard the draft, so a repeated close request keeps the warning up.
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
-        if self.has_unsaved_edits() {
+        if self.has_unsaved_edits(cx) {
             if !self.close_armed {
                 self.close_armed = true;
                 cx.notify();
@@ -508,9 +508,8 @@ impl SettingsWindow {
         self.discard_and_close(cx);
     }
 
-    fn has_unsaved_edits(&self) -> bool {
-        let unsaved_settings = self.edits.has_unsaved_changes() && !self.edits.is_saving();
-        unsaved_settings || self.search.has_unsaved_changes()
+    fn has_unsaved_edits(&self, cx: &App) -> bool {
+        self.edits.has_unsaved_changes(cx) || self.search.has_unsaved_changes()
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {

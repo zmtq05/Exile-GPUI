@@ -16,21 +16,25 @@ export function group(v) {
 export function state(v) {
   if (v.phase === "Crashed") return "App closed abruptly";
   const { slot, queue, csv } = v;
+  const covers = (op) =>
+    op.kind === "Write" && op.value === slot.value && op.epoch === slot.epoch;
+  const completion = Object.values(queue.acks).some(
+    ({ op }) => covers(op) && op.gen === queue.latest.gen
+  );
   if (
     slot.value && !slot.dirty &&
     queue.failed.kind === "Write" &&
-    queue.failed.value === slot.value && queue.failed.epoch === slot.epoch &&
+    queue.failed.epoch === slot.epoch &&
     (queue.disk !== slot.value || queue.diskEpoch !== slot.epoch) &&
-    ![queue.pending, queue.running].some(
-      (op) => op.kind === "Write" && op.value === slot.value && op.epoch === slot.epoch
-    )
+    ![queue.pending, queue.running].some(covers) && !completion
   ) return "Save failed and the slot is clean";
   if (v.phase === "Joined") return "Save worker joined";
   if (v.phase === "Stopping") return "Finishing queued saves";
   if (v.scenario === "Csv") {
     return csv.work === "Parked" ? "CSV bytes left to write" : "Recording CSV rows";
   }
-  if (slot.dirty) return "Slot changes await a snapshot";
+  if (slot.retry === "Waiting") return "Slot changes await a scheduled retry";
+  if (slot.dirty && slot.retry !== "InFlight") return "Slot changes await a snapshot";
   if (queue.acks[1] && !queue.acks[1].ok && queue.acks[1].op.kind === "Write") {
     return "Save failed and the result awaits delivery";
   }
@@ -46,6 +50,7 @@ const labels = {
   FinishImport: "the import completes",
   RetireSlot: "you delete the slot",
   SnapshotSlots: "the app queues slot changes",
+  RetryDue: "the retry deadline passes and the app queues slot changes",
   TakeOperation: "the worker takes the save",
   DeliverSaveDone: "the app handles the result",
   QueueCsv: "the app queues CSV rows",

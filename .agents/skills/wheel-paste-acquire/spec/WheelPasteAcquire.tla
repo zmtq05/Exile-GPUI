@@ -259,8 +259,8 @@ PlacePopup ==
 
 GrantDigits ==
     /\ Pipeline
-    /\ popup.phase = "placed" /\ context.focus
-    /\ popup' = [popup EXCEPT !.phase = "granting", !.digits = popup.id]
+    /\ popup.phase = "nativeShown"
+    /\ popup' = [popup EXCEPT !.phase = "presented", !.digits = popup.id]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 SkipShow ==
@@ -271,12 +271,13 @@ SkipShow ==
 
 ShowPopup ==
     /\ Pipeline
-    /\ popup.phase = "granting"
+    /\ popup.phase = "placed" /\ context.focus
     /\ \E shown \in BOOLEAN :
-        popup' = [popup EXCEPT !.phase = "presented", !.native = shown]
+        popup' = IF shown THEN [popup EXCEPT !.phase = "nativeShown", !.native = TRUE]
+                 ELSE [popup EXCEPT !.phase = "hidden"]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
-\* window::show() logs try_show's failure after try_show re-hides the HWND.
+\* Only a successful native show reaches digit publication and confirmation.
 ConfirmPopup ==
     /\ Pipeline
     /\ popup.phase = "presented" /\ context.focus
@@ -370,9 +371,9 @@ Next ==
     \/ NoticeFocusLoss
     \/ GainFocus
     \/ PlacePopup
-    \/ GrantDigits
     \/ SkipShow
     \/ ShowPopup
+    \/ GrantDigits
     \/ ConfirmPopup
     \/ BeginHide
     \/ FinishHide

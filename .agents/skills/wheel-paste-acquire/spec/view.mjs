@@ -8,7 +8,7 @@ export function state(v) {
     return p.digits ? "숨은 창이 구매를 기록하고 숫자키를 잡음" : "숨은 창의 구매 기록이 남음";
   }
   if (!p.native && p.digits) {
-    return p.phase === "granting" ? "표시 전에 숫자키 등록" : "표시 실패 후 숫자키가 잡힘";
+    return "숨은 창이 숫자키를 잡음";
   }
   if (p.native) {
     if (!p.marked) return "획득함 표시됨";

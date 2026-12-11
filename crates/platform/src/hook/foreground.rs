@@ -7,7 +7,9 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 
 use super::dispatch::HookEvent;
-use super::keyboard::{async_key_down, physical_modifier_sides, rearm_deadline};
+use super::keyboard::{
+    async_key_down, physical_modifier_sides, rearm_deadline, reconcile_calibration_keys,
+};
 use super::mode::{end_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
 use super::state::{State, with_state};
@@ -27,11 +29,12 @@ pub(super) fn watchdog(s: &mut State) {
 pub(super) fn reconcile_keyboard(
     s: &mut State,
     modifiers: [u8; 4],
-    is_down: impl FnMut(u16) -> Option<bool>,
+    mut is_down: impl FnMut(u16) -> Option<bool>,
     now: u32,
 ) {
     s.dispatcher.sync_modifiers(modifiers);
-    s.dispatcher.reconcile_held_keys(is_down);
+    s.dispatcher.reconcile_held_keys(&mut is_down);
+    reconcile_calibration_keys(s, is_down);
     sync_tree_alt(s, now);
 }
 
@@ -136,6 +139,10 @@ pub(super) fn set_foreground_with(
     }
     s.pending_key_taps.clear();
     s.pending_hint_release = None;
+    // The async key-state query can return zero on an inactive desktop.
+    if (s.foreground_pid)().is_some() {
+        reconcile_calibration_keys(s, async_key_down);
+    }
     s.dispatcher.reset();
     rearm_deadline(s);
     if !recovering || s.event_retry.foreground_pending() {

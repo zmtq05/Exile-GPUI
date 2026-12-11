@@ -80,7 +80,7 @@ pub(super) fn sync_item_menu_placement(
     prepared: impl FnOnce() -> Option<bool>,
     place_hidden: impl FnOnce() -> Option<PhysicalRect>,
     arm: impl FnOnce(),
-    show: impl FnOnce(),
+    show: impl FnOnce() -> bool,
 ) -> ItemMenuPlacement {
     if let Some(placed) = *placed {
         return if placed == rect {
@@ -93,7 +93,9 @@ pub(super) fn sync_item_menu_placement(
         None => ItemMenuPlacement::Waiting,
         Some(true) if place_hidden() == Some(rect) => {
             arm();
-            show();
+            if !show() {
+                return ItemMenuPlacement::Close;
+            }
             *placed = Some(rect);
             ItemMenuPlacement::Shown
         }
@@ -229,7 +231,13 @@ impl OpenItemMenu {
                     .then_some(rect)
             },
             || hook.activate_item_menu(id, rect),
-            || window::show(hwnd),
+            || match window::try_show(hwnd) {
+                Ok(()) => true,
+                Err(error) => {
+                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                    false
+                }
+            },
         )
     }
 

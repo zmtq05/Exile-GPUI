@@ -3,6 +3,7 @@ export const title = "젬 링크 휠 훅과 보정 키 흐름";
 export const links = (v) => {
   if (v.wh_last === "consumed" && v.wh_last_watch === "off") return "닫는 중 휠을 삼킴";
   if (v.lw_watch === "off" && v.lw_active) return "닫는 중: 영역은 비웠고 켜짐 표시는 남음";
+  if (v.lw_writer === "closing") return "닫는 중: 켜짐 표시를 끔";
   if (v.lw_watch !== "off" && !v.lw_active) return "여는 중: 영역만 기록됨";
   return v.lw_watch !== "off" ? "젬 링크 열림" : "젬 링크 닫힘";
 };
@@ -34,7 +35,8 @@ const labels = {
   CalToggle: (f, t) => (t.cal_active ? "보정을 시작" : "보정을 끝냄"),
   CalKeyDown: () => "Enter를 누름",
   CalKeyUp: () => "Enter를 놓음",
-  CalKeyUpLost: () => "훅 재설치 틈에 Enter를 놓음",
+  CalKeyUpLost: () => "재진입 중 Enter 해제를 기록",
+  CalRecover: () => "입력 복구 시 보정 키 소유권을 초기화",
 };
 
 export const label = (action, from, to) => (labels[action] ? labels[action](from, to) : null);

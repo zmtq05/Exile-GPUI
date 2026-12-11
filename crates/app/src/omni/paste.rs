@@ -26,12 +26,11 @@ impl ShownPurchase {
     pub fn present(
         generation: u64,
         foreground: impl Fn() -> bool,
-        mut set_visible: impl FnMut(bool),
+        mut set_visible: impl FnMut(bool) -> bool,
     ) -> Option<Self> {
-        if !foreground() {
+        if !foreground() || !set_visible(true) {
             return None;
         }
-        set_visible(true);
         if foreground() {
             Some(Self(generation))
         } else {

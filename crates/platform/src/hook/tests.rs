@@ -2132,6 +2132,7 @@ fn calibration_does_not_take_over_a_held_game_arrow() {
     let (controls, rx) = short_long_keyboard();
     assert!(!key_input(0x148, true, 100));
     controls.calibration.store(7, Ordering::Release);
+    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == 0x148), 101));
     assert!(!key_input(0x148, true, 101));
     assert!(!key_input(0x148, false, 102));
     assert!(rx.try_recv().is_err());
@@ -2141,6 +2142,60 @@ fn calibration_does_not_take_over_a_held_game_arrow() {
         Ok(HookEvent::Calibration { id: 7, .. })
     ));
     assert!(key_input(0x148, false, 104));
+}
+
+#[test]
+fn missed_calibration_release_during_reentry_does_not_own_the_next_press() {
+    use super::dispatch::CalibrationKey;
+
+    for (old_id, next_id) in [(7, 0), (7, 7), (0, 7)] {
+        let (controls, rx) = short_long_keyboard();
+        controls.watch_calibration(Some(old_id));
+        assert_eq!(key_input(0x1c, true, 100), old_id != 0);
+        if old_id != 0 {
+            rx.try_recv().unwrap();
+        }
+
+        with_state(|_| assert!(!key_input(0x1c, false, 101)));
+        controls.watch_calibration(Some(next_id));
+        assert_eq!(key_input(0x1c, true, 102), next_id != 0);
+        if next_id != 0 {
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Calibration {
+                    id: next_id,
+                    key: CalibrationKey::Save
+                })
+            );
+        }
+        assert_eq!(key_input(0x1c, false, 103), next_id != 0);
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn calibration_reconcile_preserves_held_save_and_clears_released_save() {
+    use super::dispatch::CalibrationKey;
+
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    assert!(key_input(0x1c, true, 100));
+    assert!(key_input(0x11c, true, 101));
+    let save = HookEvent::Calibration {
+        id: 7,
+        key: CalibrationKey::Save,
+    };
+    assert_eq!(rx.try_recv(), Ok(save));
+    assert_eq!(rx.try_recv(), Ok(save));
+
+    with_state(|state| {
+        reconcile_keyboard(state, [0; 4], |index| Some(index == 0x1c), 102);
+    });
+    assert!(key_input(0x1c, true, 103));
+    assert!(rx.try_recv().is_err());
+    assert!(key_input(0x1c, false, 104));
+    assert!(key_input(0x11c, true, 105));
+    assert_eq!(rx.try_recv(), Ok(save));
 }
 
 #[test]
@@ -2324,6 +2379,17 @@ fn links_wheel_lock_contention_passes_instead_of_using_a_stale_cache() {
         assert!(controls.links_wheel_passes(&mut stale, inside));
     }
     assert!(!controls.links_wheel_passes(&mut stale, inside));
+}
+
+#[test]
+fn links_wheel_callback_with_an_old_active_read_passes_after_close() {
+    let (controls, _) = links_wheel_state(false);
+    assert!(controls.links_wheel_active());
+    let mut cache = Some((LINKS_RECT, false));
+
+    assert!(controls.set_links_wheel(None));
+    assert!(controls.links_wheel_passes(&mut cache, PhysicalPoint { x: 0, y: 0 }));
+    assert_eq!(cache, None);
 }
 
 #[test]

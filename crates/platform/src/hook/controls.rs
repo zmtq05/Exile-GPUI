@@ -58,12 +58,15 @@ impl Controls {
 
     /// 젬 링크 휠 감시를 갱신하고 켜짐/꺼짐이 바뀌었는지 돌려준다.
     pub(super) fn set_links_wheel(&self, watch: Option<(PhysicalRect, bool)>) -> bool {
+        let was_active = watch.is_none() && self.links_wheel_active.swap(false, Ordering::AcqRel);
         if *self.links_wheel.read().expect("links wheel") != watch {
             *self.links_wheel.write().expect("links wheel") = watch;
         }
-        self.links_wheel_active
-            .swap(watch.is_some(), Ordering::AcqRel)
-            != watch.is_some()
+        if watch.is_some() {
+            !self.links_wheel_active.swap(true, Ordering::AcqRel)
+        } else {
+            was_active
+        }
     }
 
     pub(super) fn links_wheel_active(&self) -> bool {
@@ -81,7 +84,8 @@ impl Controls {
             return true;
         };
         *cache = *watch;
-        cache.is_some_and(|(rect, scrollable)| scrollable && rect.contains(point))
+        // The callback may have read the active flag before close cleared it.
+        cache.is_none_or(|(rect, scrollable)| scrollable && rect.contains(point))
     }
 
     pub(super) fn menus(&self) -> [&MenuWatch; 2] {

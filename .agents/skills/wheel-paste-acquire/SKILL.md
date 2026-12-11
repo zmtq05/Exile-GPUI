@@ -20,13 +20,13 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 | `CheckedMatchesAcquired` | A successful popup toggle keeps the checkbox and acquisition record in agreement while the confirmed popup is live. |
 | `OfferReservedAtMostOnce` | Two outstanding gems cannot each reserve the same quest reward. Acquired and skipped gems do not consume capacity. |
 
-## Coverage at `0689b05`
+## Coverage
 
 - `crates/core/src/search_strings.rs:68–98,424–502` defines the cursor, range, rendering and movement. `crates/app/src/paste.rs:922–939` moves against the retained selection. `crates/app/src/omni/paste.rs:219–372` clones the entry, queues snapshots, skips oversized text and processes outcomes.
 - `crates/app/src/omni/mod.rs:271–285,399–409,425–448` covers view invalidation, foreground loss, wheel-end and pending state. `crates/app/src/omni/paste.rs:45–129,176–216` covers purchase snapshots, result matching and clearing on area changes or wheel-end. `crates/app/src/app/pumps.rs:576–592` invalidates before replacing the search list.
 - `crates/app/src/paste.rs:288–321,408–488,573–675` covers worker admission, wheel tickets, cancellation and successful delivery. `crates/app/src/app/coordinator/menu/search.rs:67–79,146–160` routes epochs to the worker and foreground state. `crates/platform/src/hook/mode.rs:132–158` ends the hook token before publishing the notification.
 - `crates/app/src/app/coordinator/menu/omni_input.rs:135–223` opens the window hidden, handles paste results, and forwards accepted checkbox edits. `crates/app/src/omni/paste.rs:15–41,131–173` checks freshness, presentation receipt, duplicate confirmation and input. `crates/app/src/app/coordinator/panels.rs:210–271` places, confirms and hides or closes the popup.
-- `crates/app/src/ui/acquire_popup.rs:83–118,175–195,381–430,448–616` covers initial checkbox state, placement, drag, and digit publication. The model represents the initial placement gate. Drag geometry and persistence are outside its scope. `crates/platform/src/window.rs:239–287` shows the native error and hide boundary.
+- `set_visible` and `change_visibility` in `crates/app/src/ui/acquire_popup.rs` publish digit ownership after a successful `try_show` and revoke it before hiding. The model separates native show, digit publication, and confirmation. `crates/app/src/omni/paste.rs:26` issues the receipt after successful show and a live foreground recheck. Initial placement is modeled. Drag geometry and persistence are outside its scope.
 - `crates/platform/src/hook/thread.rs:210–212`, `hook/keyboard.rs:170–175,274–275`, `hook/dispatch.rs:725–740`, `crates/app/src/app/pumps.rs:385–417` and `crates/app/src/app/coordinator/menu/overlay_inputs.rs:361–381` connect digit ownership to a generation-checked input. The abbreviated `hook/` paths are under `crates/platform/src/`.
 - `crates/app/src/session/edits.rs:328–345,356–393` applies acquisition changes. `crates/core/src/acquire.rs:165–172,193–248,256–280,293–353` selects vendor targets and allocates one quest reward per offer.
 
@@ -34,7 +34,7 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 
 Use $statechart with `spec/WheelPasteAcquire.tla` and `spec/view.mjs`. Use `spec/WheelPasteAcquire.cfg` for verification and `spec/WheelPasteAcquireFlow.cfg` for the bounded overview. The view folds steps that retain the same operator label. The shortest paths retain worker acceptance, send and initial placement.
 
-Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The recorded run used TLC 2.19, revision `5a47802`, and Temurin 25.0.5.1. Exit 12 is an invariant violation. Flow with `-continue` reports both violations and exhausts its queue. Inspect the log even when that invocation exits 0.
+Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The recorded run used TLC 2.19, revision `5a47802`, and Temurin 25.0.5.1. Exit 12 signals an invariant violation. The full and flow configurations exhausted their queues with no invariant violations.
 
 ```powershell
 $wheelSpec = Resolve-Path .agents/skills/wheel-paste-acquire/spec
@@ -44,21 +44,16 @@ Copy-Item "$wheelSpec/*" $wheelRun
 Push-Location $wheelRun
 try {
     java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config WheelPasteAcquire.cfg WheelPasteAcquire.tla
-    java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -continue -config WheelPasteAcquireFlow.cfg WheelPasteAcquire.tla
+    java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config WheelPasteAcquireFlow.cfg WheelPasteAcquire.tla
 } finally {
     Pop-Location
 }
 ```
 
-For the full sweep on this TLC revision, check each known violation with $statechart and run direct TLC again using a scratch config that omits the two reported rules. The full `-continue` run can hit `ArrayIndexOutOfBoundsException` while reporting repeated violations. The separate full sweep leaves the transition relation and all bounds intact. Its result covers all other invariants and TLC's deadlock check. The chart tool caps full reruns after the first violation at 100,000 distinct states.
-
 ## Findings
 
-**U-01 · `NoDigitsWhileHidden` · 6 transitions.** 1. Select the vendor search paste. 2. The worker accepts it. 3. The paste is sent. 4. The result opens a hidden acquire window. 5. Initial placement succeeds. 6. Digit ownership is published while the window is hidden. The hook can sample that publication and consume an eligible digit. When topmost placement fails, the window is hidden again and the reservation can persist until cleanup. See `acquire_popup.rs:458,531–547,583–615`, `hook/keyboard.rs:170–175`, `hook/dispatch.rs:725–740` and `window.rs:239–287`.
-
-**A-21 · `NoStaleOrHiddenPurchaseCommit` · 8 transitions.** 1–6. Follow U-01 with a writable slot and act 2 or later. 7. The native show fails to set topmost, re-hides the window and returns through a logging-only wrapper. 8. The foreground check succeeds, `ShownPurchase` is issued and the current purchase is recorded. See `window.rs:239–266`, `omni/paste.rs:25–40,132–151`, and `coordinator/panels.rs:236–246`. A paste result alone only prepares the popup.
-
-A scratch Rust test ran the source bodies of `change_visibility`, `ShownPurchase::present` and `PasteState::popup_shown` with a stub acquisition store and an injected native show failure. It observed digit publication before visibility and the subsequent hidden commit. Live Win32 failure and an in-game swallowed digit [미검증].
+- **U-01 · `NoDigitsWhileHidden`.** Failed native show leaves digit ownership unset. Successful show publishes ownership after the native call. Hide revokes ownership first.
+- **A-21 · `NoStaleOrHiddenPurchaseCommit`.** Failed native show produces no `ShownPurchase`. Foreground loss after a successful show revokes digits and hides the window before returning. The existing Rust tests cover failed presentation and digit ownership at the visibility edges. Live Win32 failure and in-game digit input [미검증].
 
 - **C-12:** The wheel uses the original owned entry and search reload clears the foreground cursor. Mixing the old cursor with the new list would be model drift. See `omni/paste.rs:234–246,285–299,326–346` and `pumps.rs:576–585`.
 - **A-20/W-15:** The foreground wheel, each pending wheel snapshot and the worker mode compare epochs. A wheel end preserves epoch-less direct requests. See `omni/paste.rs:205–216` and `paste.rs:319–321,590–598`.

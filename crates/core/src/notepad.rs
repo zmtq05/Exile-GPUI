@@ -212,7 +212,7 @@ pub struct ExpiredAlarm {
     pub total_secs: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AlarmClock {
     active: Vec<ActiveAlarm>,
     next_id: u64,

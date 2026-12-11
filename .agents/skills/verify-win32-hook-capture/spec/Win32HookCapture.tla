@@ -54,7 +54,7 @@ VARIABLES
     wh_install_failed,   \* a wanted hook is missing because SetWindowsHookExW failed
     lw_watch,            \* Controls::links_wheel RwLock: "off" (None) | "fixed" | "scroll"
     lw_active,           \* Controls::links_wheel_active AtomicBool
-    lw_writer,           \* "idle" | "locked": set_links_wheel wrote the RwLock, flag swap pending
+    lw_writer,           \* publication phase between the flag and RwLock updates
     wh_modified_emitted, \* a modified wheel produced MouseEvent::Wheel/LinksWheel
     wh_last,             \* "none" | "consumed" | "passed" : last WM_MOUSEWHEEL verdict
     wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
@@ -63,9 +63,12 @@ VARIABLES
     wh_last_event,       \* "none" | "wheel" | "links"
     wh_last_contended,
     \* Calibration key (one slot, a Save key: Enter)
+    cal_release_pending, \* a re-entrant release will be drained at the next callback
     cal_active,          \* calibration_id() != 0 /\ game_foreground
     cal_phys,            \* the key is physically held
     cal_pressed,         \* calibration_pressed[slot]: "none" | "zero" (Some(0)) | "owner" (Some(id))
+    cal_game_down,       \* the initial down of the current physical hold passed to the game
+    cal_game_up_eaten,   \* the last transition consumed an up paired with a game down
     cal_last,            \* "none" | "consumed" | "passed" : verdict of the last key-down
     cal_last_fresh,      \* the last key-down was a new physical press, not auto-repeat
     cal_last_active,     \* calibration was active at the last key-down
@@ -82,8 +85,8 @@ wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_fa
                 lw_watch, lw_active, lw_writer, wh_modified_emitted,
                 wh_last, wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
                 wh_last_watch, wh_last_active, wh_last_event, wh_last_contended>>
-cal_vars == <<cal_active, cal_phys, cal_pressed, cal_last, cal_last_fresh, cal_last_active,
-              cal_last_emitted>>
+cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_down,
+              cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
 vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
 
 Watches == {"off", "fixed", "scroll"}
@@ -116,7 +119,7 @@ TypeOK ==
     /\ wh_mode \in {"Default", "Wheel"}
     /\ wh_mods \in BOOLEAN /\ wh_fg \in BOOLEAN /\ wh_hook \in BOOLEAN
     /\ wh_sync_pending \in BOOLEAN /\ wh_install_failed \in BOOLEAN
-    /\ lw_watch \in Watches /\ lw_active \in BOOLEAN /\ lw_writer \in {"idle", "locked"}
+    /\ lw_watch \in Watches /\ lw_active \in BOOLEAN /\ lw_writer \in {"idle", "opening", "closing"}
     /\ wh_modified_emitted \in BOOLEAN
     /\ wh_last \in {"none", "consumed", "passed"}
     /\ wh_last_mods \in BOOLEAN /\ wh_last_mode \in {"Default", "Wheel"}
@@ -124,8 +127,9 @@ TypeOK ==
     /\ wh_last_watch \in Watches /\ wh_last_active \in BOOLEAN
     /\ wh_last_event \in {"none", "wheel", "links"}
     /\ wh_last_contended \in BOOLEAN
-    /\ cal_active \in BOOLEAN /\ cal_phys \in BOOLEAN
+    /\ cal_release_pending \in BOOLEAN /\ cal_active \in BOOLEAN /\ cal_phys \in BOOLEAN
     /\ cal_pressed \in {"none", "zero", "owner"}
+    /\ cal_game_down \in BOOLEAN /\ cal_game_up_eaten \in BOOLEAN
     /\ cal_last \in {"none", "consumed", "passed"}
     /\ cal_last_fresh \in BOOLEAN /\ cal_last_active \in BOOLEAN /\ cal_last_emitted \in BOOLEAN
 
@@ -148,7 +152,8 @@ Init ==
     /\ wh_last = "none" /\ wh_last_mods = FALSE /\ wh_last_mode = "Default"
     /\ wh_last_hooked = FALSE /\ wh_last_inside = FALSE /\ wh_last_watch = "off"
     /\ wh_last_active = FALSE /\ wh_last_event = "none" /\ wh_last_contended = FALSE
-    /\ cal_active = FALSE /\ cal_phys = FALSE /\ cal_pressed = "none"
+    /\ cal_release_pending = FALSE /\ cal_active = FALSE /\ cal_phys = FALSE /\ cal_pressed = "none"
+    /\ cal_game_down = FALSE /\ cal_game_up_eaten = FALSE
     /\ cal_last = "none" /\ cal_last_fresh = FALSE /\ cal_last_active = FALSE
     /\ cal_last_emitted = FALSE
 
@@ -515,26 +520,32 @@ ForegroundChange ==
     /\ ClearLast
     /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_sync_pending, lw_watch, lw_active, lw_writer>>
 
-\* HookHandle::set_links_wheel step 1 (controls.rs:61-63): the RwLock is rewritten
-\* first. The flag still holds the old value.
+\* Publish the watch before enabling. On close, remove it after clearing the flag.
 SetLinksWheelLock ==
     /\ WheelFrame
-    /\ lw_writer = "idle"
-    /\ \E w \in WatchSet \ {lw_watch} :
-        /\ lw_watch' = w
-        /\ lw_writer' = "locked"
-        /\ ClearLast
-        /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
-                       wh_install_failed, lw_active>>
+    /\ \/ /\ lw_writer = "idle"
+          /\ lw_watch' \in WatchSet \ {"off", lw_watch}
+          /\ lw_writer' = IF lw_active THEN "idle" ELSE "opening"
+          /\ UNCHANGED wh_sync_pending
+       \/ /\ lw_writer = "closing"
+          /\ lw_watch' = "off"
+          /\ lw_writer' = "idle"
+          /\ wh_sync_pending' = TRUE
+    /\ ClearLast
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook,
+                   wh_install_failed, lw_active>>
 
-\* Step 2 (controls.rs:64-66 swap, thread.rs:220-222 post): the flag follows the lock,
-\* and a None <-> Some change posts WM_SYNC_MENUS.
+\* WM_SYNC_MENUS is posted after both publications on a toggle.
 SetLinksWheelFlag ==
     /\ WheelFrame
-    /\ lw_writer = "locked"
-    /\ lw_active' = (lw_watch /= "off")
-    /\ wh_sync_pending' = (wh_sync_pending \/ ((lw_watch /= "off") /= lw_active))
-    /\ lw_writer' = "idle"
+    /\ \/ /\ lw_writer = "opening"
+          /\ lw_active' = TRUE
+          /\ lw_writer' = "idle"
+          /\ wh_sync_pending' = TRUE
+       \/ /\ lw_writer = "idle" /\ lw_active
+          /\ lw_active' = FALSE
+          /\ lw_writer' = "closing"
+          /\ UNCHANGED wh_sync_pending
     /\ ClearLast
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_install_failed,
                    lw_watch>>
@@ -572,20 +583,20 @@ WatchdogReinstall ==
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
                    lw_watch, lw_active, lw_writer>>
 
-\* WM_MOUSEWHEEL (mouse.rs:181-238). The links branch is entered on the flag
-\* (mouse.rs:184) and judged by the RwLock (controls.rs:80-84): a None read gives
-\* `cache.is_some_and(..) == false`, so the wheel is consumed and LinksWheel is emitted.
-\* The hook reads the flag, then the lock; the writer writes the lock, then the flag.
-\* Reading both at one state covers every pair the hook can see.
+\* The callback enters on the flag and then takes the RwLock. An in-flight
+\* callback may still have sampled TRUE before close. None always passes.
 WheelInput ==
     WheelFrame /\
     \E inside \in (IF "scroll" \in WatchSet THEN BOOLEAN ELSE {FALSE}),
-       contended \in (IF UseContention THEN BOOLEAN ELSE {FALSE}) :
+       contended \in (IF UseContention THEN BOOLEAN ELSE {FALSE}),
+       active \in (IF ~lw_active /\ (lw_writer = "closing" \/ lw_watch = "off")
+                   THEN BOOLEAN ELSE {lw_active}) :
         LET hooked == wh_hook /\ wh_fg
             wheel == hooked /\ wh_mode = "Wheel" /\ ~wh_mods
             links == /\ hooked
                      /\ wh_mode = "Default"
-                     /\ lw_active
+                     /\ active
+                     /\ lw_watch /= "off"
                      /\ ~wh_mods
                      /\ ~contended
                      /\ ~(lw_watch = "scroll" /\ inside)
@@ -597,7 +608,7 @@ WheelInput ==
         /\ wh_last_hooked' = hooked
         /\ wh_last_inside' = inside
         /\ wh_last_watch' = lw_watch
-        /\ wh_last_active' = lw_active
+        /\ wh_last_active' = active
         /\ wh_last_contended' = contended
         /\ wh_modified_emitted' = (wh_modified_emitted \/ (wh_mods /\ (wheel \/ links)))
         /\ UNCHANGED <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending,
@@ -615,24 +626,27 @@ ClearCal ==
     /\ cal_last' = "none" /\ cal_last_fresh' = FALSE
     /\ cal_last_active' = FALSE /\ cal_last_emitted' = FALSE
 
-\* HookHandle::watch_calibration(Some/None) or a game foreground change. Neither
-\* touches calibration_pressed (controls.rs:120-122, foreground.rs:119-147).
+\* HookHandle::watch_calibration(Some/None) preserves ownership of held keys.
 CalToggle ==
     /\ CalFrame
     /\ cal_active' = ~cal_active
     /\ ClearCal
-    /\ UNCHANGED <<cal_phys, cal_pressed>>
+    /\ cal_game_up_eaten' = FALSE
+    /\ UNCHANGED <<cal_phys, cal_pressed, cal_release_pending, cal_game_down>>
 
 \* Key-down seen by the hook (keyboard.rs:127-134). A held key auto-repeats.
 CalKeyDown ==
     CalFrame /\
-    LET owner == IF cal_pressed = "none"
+    LET repeat == cal_pressed /= "none" /\ ~cal_release_pending
+        owner == IF ~repeat
                  THEN (IF cal_active THEN "owner" ELSE "zero")
                  ELSE cal_pressed
-        repeat == cal_pressed /= "none"
     IN
     /\ cal_phys' = TRUE
     /\ cal_pressed' = owner
+    /\ cal_release_pending' = FALSE
+    /\ cal_game_down' = IF cal_phys THEN cal_game_down ELSE owner = "zero"
+    /\ cal_game_up_eaten' = FALSE
     /\ cal_last' = IF owner = "owner" THEN "consumed" ELSE "passed"
     /\ cal_last_fresh' = ~cal_phys
     /\ cal_last_active' = cal_active
@@ -645,20 +659,37 @@ CalKeyUp ==
     /\ cal_phys
     /\ cal_phys' = FALSE
     /\ cal_pressed' = "none"
+    /\ cal_release_pending' = FALSE
+    /\ cal_game_up_eaten' = (cal_game_down /\ cal_pressed = "owner")
+    /\ cal_game_down' = FALSE
     /\ ClearCal
     /\ UNCHANGED cal_active
 
-\* Key-up the hook never sees: the reinstall unhook/install gap (foreground.rs:44-53),
-\* a re-entrant callback (keyboard.rs:156-158), a secure desktop, or hook eviction.
-\* reconcile_input (foreground.rs:38-42) resets the Dispatcher and tree buttons only.
+\* A re-entrant key-up records a release even when State is already borrowed.
 CalKeyUpLost ==
     /\ CalFrame
     /\ cal_phys
     /\ cal_phys' = FALSE
+    /\ cal_release_pending' = TRUE
+    /\ cal_game_down' = FALSE
+    /\ cal_game_up_eaten' = FALSE
     /\ ClearCal
     /\ UNCHANGED <<cal_active, cal_pressed>>
 
-CalNext == CalToggle \/ CalKeyDown \/ CalKeyUp \/ CalKeyUpLost
+\* Complete a foreground transition or an input reconciliation after a hook gap.
+\* During the gap the hook may miss an up. Recovery clears ownership only
+\* if the sampled physical state is released.
+CalRecover ==
+    /\ CalFrame
+    /\ cal_active' \in BOOLEAN
+    /\ cal_phys' \in {cal_phys, FALSE}
+    /\ cal_pressed' = IF cal_phys' THEN cal_pressed ELSE "none"
+    /\ cal_release_pending' = cal_release_pending
+    /\ cal_game_down' = (cal_phys' /\ cal_game_down)
+    /\ cal_game_up_eaten' = FALSE
+    /\ ClearCal
+
+CalNext == CalToggle \/ CalKeyDown \/ CalKeyUp \/ CalKeyUpLost \/ CalRecover
 
 \* ---------------------------------------------------------------------------
 
@@ -740,5 +771,9 @@ NoStaleCalibrationSwallow ==
 CalibrationPressReachesOverlay ==
     (cal_last /= "none" /\ cal_last_fresh /\ cal_last_active)
         => (cal_last = "consumed" /\ cal_last_emitted)
+
+CalibrationGameKeyUpPasses == ~cal_game_up_eaten
+
+CalibrationSaveDoesNotRepeat == cal_last_emitted => cal_last_fresh
 
 ====

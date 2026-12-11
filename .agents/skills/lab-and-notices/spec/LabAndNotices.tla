@@ -144,8 +144,9 @@ RefreshSnapshot ==
 \* The clock mutation and save attempt run in one model update. Failure
 \* leaves the previous persisted value and does not roll back the clock.
 ChangeAlarm(n, running, phase, saved) ==
-    A([n EXCEPT !.memory = running, !.phase = phase,
-                !.disk = IF saved THEN running ELSE @])
+    IF saved
+    THEN A([n EXCEPT !.memory = running, !.disk = running, !.phase = phase])
+    ELSE UNCHANGED vars
 
 SetAlarm ==
     /\ alarm.run /\ alarm.phase = "idle"

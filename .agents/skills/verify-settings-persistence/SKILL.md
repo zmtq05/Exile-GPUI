@@ -20,7 +20,7 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 
 ## Coverage Record
 
-- **Sync commit:** `0689b05`
+- **Source baseline:** `ea0afc1` with the V-8 fix.
 - **Persistence and quit:** `crates/app/src/ui/settings_window/persistence.rs` (`SaveState`, `UiSettings::apply`, `begin_quit`, `drain_saves`, `submit_search_save`, `submit_apply`), `crates/app/src/ui/settings_edit/apply.rs` (`can_apply`, `search_blocks_apply`), and `crates/app/src/app/coordinator/lifecycle.rs` (`graceful_quit`, window close before the first await and save drain).
 - **Close:** `crates/app/src/ui/settings_window/mod.rs` (`request_close`, `has_unsaved_edits`, `discard_and_close`), `frame.rs` in that directory (warning buttons), `settings_edit/state.rs` (`EditInput`, `SettingsEdits::has_unsaved_changes`), `settings_edit/{rows,chat_macro_rows}.rs` (list Add controls), and `crates/app/src/app/settings_door.rs` (`SettingsClose(id)` and `finish_close`).
 - **Search and CSV:** `crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs` and `render/tree.rs` under that directory (`ReadyState`, `search_action`, panel visibility), and `crates/app/src/save_queue.rs` (`Pending`, `csv_barrier`).
@@ -29,7 +29,7 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 
 ### Status at sync
 
-- The original invariants and the new close, stale-event and shutdown checks pass except for `NoImplicitListDraftDiscard`. The full configuration intentionally keeps that requirement enabled. TLC's shortest counterexample opens a clean window, types in an Add field, and requests close. The list input observer updates the field text without updating `PendingSettings`, so the window emits `Close` without showing a warning.
+- **Finding V-8:** The close predicate previously missed Add-field text because the list input observer does not update `PendingSettings`. Closing now requires explicit discard when either macro or executable-name draft has non-whitespace text. The close guard reads the draft fields directly, including while a settings apply is in flight. Both configurations pass `NoImplicitListDraftDiscard`.
 - S-03 follows the coordinator call order. `UiSettings::apply` accepts live changes, but its only production caller is the settings window event subscription, which is dropped before the settings task handles are taken. Saves queued while the worker already runs are handled by that worker.
 - A-23 follows the window ID from event emission to `finish_close`. Removing that comparison lets a delayed event close a newer window in the model.
 - `SettingsNotHiddenWithoutBlocked` lives in the sibling `verify-coordinator-lifecycle` check and covers calibration window hiding.
@@ -40,6 +40,8 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker. Depth includes the initial state
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
+| Full V-8 fix | 7,192 / 1,512 | 13 | TLC 0 |
+| Flow with V-8 fix | 115 / 62 | 9 | TLC 0 |
 | Baseline at the old sync | 4,241 / 640 | 10 | TLC 0 |
 | Full audit, first failure | 406 / 157 | 4 | TLC 12, statechart 1 |
 | Scratch rerun omitting only the reported rule | 9,043 / 2,070 | 15 | TLC 0 |
@@ -63,9 +65,9 @@ Mutation runs use the window projection and check the named rule individually. A
 | Allow restart during quit | NoRestartDuringQuit | 126 | 6 | 12 |
 | Include Add-field text in the close predicate | NoImplicitListDraftDiscard | 872 | 13 | 0 |
 
-The audit chart has 4 nodes and 3 arrows. The flow chart has 9 nodes and 20 arrows, with 65 transitions folded into identical labels. Counts exclude the initial marker. Scratch folders under the requested run directory are `statecharts/verify-settings-persistence-{full,flow}` and `mutations/verify-settings-persistence-{audit,guards}`.
+Removing the Add-field check from the fixed full model reproduced `NoImplicitListDraftDiscard` with exit 12.
 
-The finding was replayed against the Rust source. Live GUI reproduction and Rust test execution were outside the final verification scope.
+Live GUI reproduction [미검증].
 
 ## Run
 
@@ -94,7 +96,7 @@ node --disable-warning=ExperimentalWarning $statechart SettingsPersistence.tla -
 node --disable-warning=ExperimentalWarning $statechart SettingsPersistence.tla --config SettingsPersistenceFlow.cfg --view view.mjs --out flow-chart
 ```
 
-The full chart lists the shortest counterexample and checks the other rules in a rerun. The flow configuration explores one window, one representative valid restart change, live save, explicit dirty close and graceful quit. The view merges request and delivery for ordinary closes and merges shutdown setup with draining. It collapses transitions that retain the same label.
+The flow configuration explores one window, one representative valid restart change, live save, explicit dirty close and graceful quit. The view merges request and delivery for ordinary closes and merges shutdown setup with draining. It collapses transitions that retain the same label.
 
 ## Bounds and assumptions
 

@@ -2308,7 +2308,10 @@ fn item_menu_stays_hidden_until_mouse_hook_prepares_then_arms_before_show() {
                 Some(rect)
             },
             || calls.borrow_mut().push("arm"),
-            || calls.borrow_mut().push("show"),
+            || {
+                calls.borrow_mut().push("show");
+                true
+            },
         )
     };
     assert_eq!(sync(), ItemMenuPlacement::Waiting);

@@ -1,4 +1,9 @@
-use std::{cell::RefCell, collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use exile_core::{
     acquire::{AvailabilityCounts, BuildPlan},
@@ -588,6 +593,11 @@ impl Session {
             tree_legacy,
         );
         runtime.dirty = true;
+        runtime.save_retry = self
+            .bank
+            .entries
+            .get(&token.slot)
+            .and_then(|slot| slot.save_retry);
         self.bank.entries.insert(token.slot, runtime);
         self.notices.extend(notices);
         if self.bank.active == token.slot {
@@ -626,12 +636,41 @@ impl Session {
     }
 
     pub fn take_slot_saves(&mut self) -> Vec<SlotSnapshot> {
-        self.bank.snapshots(false)
+        self.bank.snapshots(false, Instant::now())
+    }
+
+    pub(crate) fn slot_retry_due(&self, now: Instant) -> bool {
+        self.bank.entries.values().any(|slot| {
+            slot.writable && slot.dirty && slot.save_retry.is_some_and(|retry| retry.is_due(now))
+        })
+    }
+
+    /// Returns true on the first failure of a streak.
+    pub(crate) fn slot_save_failed(&mut self, slot: u8, now: Instant) -> bool {
+        let Some(runtime) = self.bank.entries.get_mut(&slot) else {
+            // Failed removals are reported by the queue's existing removal path.
+            return true;
+        };
+        runtime.dirty = true;
+        runtime
+            .save_retry
+            .replace(crate::slots::SaveRetry::WaitingUntil(
+                now + Duration::from_secs(3),
+            ))
+            .is_none()
+    }
+
+    /// Returns true when an edit made during a retry can now be flushed.
+    pub(crate) fn slot_save_succeeded(&mut self, slot: u8) -> bool {
+        self.bank
+            .entries
+            .get_mut(&slot)
+            .is_some_and(|runtime| runtime.save_retry.take().is_some() && runtime.dirty)
     }
 
     pub fn final_slot_saves(&mut self) -> Vec<SlotSnapshot> {
         self.cancel_imports();
-        self.bank.snapshots(true)
+        self.bank.snapshots(true, Instant::now())
     }
 
     /// Drain before snapshots so a recreated number's write follows its delete.

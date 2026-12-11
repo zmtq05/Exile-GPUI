@@ -116,7 +116,13 @@ impl OpenMenuWidget {
                     .then_some(rect)
             },
             || hook.activate_escape_menu(id, rect),
-            || window::show(hwnd),
+            || match window::try_show(hwnd) {
+                Ok(()) => true,
+                Err(error) => {
+                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                    false
+                }
+            },
         )
     }
 

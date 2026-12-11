@@ -45,8 +45,8 @@ QueuePlacement ==
     /\ s' = [s EXCEPT !.phase = "queued", !.atEntry = s.live]
 
 \* First round: enqueue, drain outside the App borrow, read outer rect.
-\* A mismatch/failed read causes one more attempt. Notice does not read the
-\* second result; this model observes it independently for the show rule.
+\* A mismatch or failed read causes one more attempt. First show requires
+\* a matching rectangle after either attempt.
 FlushFirst ==
     /\ UNCHANGED profile
     /\ s.phase = "queued"
@@ -61,7 +61,7 @@ FlushRetry ==
 
 CanShow ==
     /\ (~LiveCheck \/ s.live)
-    /\ (profile = "Notice" \/ s.measured = "match")
+    /\ s.measured = "match"
 SkipShow ==
     /\ UNCHANGED profile
     /\ \/ s.phase = "adopted" /\ EntryCheck /\ ~s.live
@@ -72,7 +72,7 @@ Show ==
     /\ s.phase = "measured" /\ CanShow
     /\ \E success \in BOOLEAN:
          s' = [s EXCEPT !.phase = "showReturned", !.visible = success,
-                 !.confirmed = (success \/ profile \in {"Anoints", "Notice"})]
+                 !.confirmed = success]
 
 \* Attached with an owned window at the reconciliation boundary. Anoints
 \* represents the open-label panels. Alarm has the same label contract.

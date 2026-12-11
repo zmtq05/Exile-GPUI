@@ -108,7 +108,7 @@ fn done(id: u64) -> PasteOutcome {
 }
 
 fn shown(id: u64) -> ShownPurchase {
-    ShownPurchase::present(id, || true, |visible| assert!(visible)).unwrap()
+    ShownPurchase::present(id, || true, |visible| visible).unwrap()
 }
 
 #[test]
@@ -132,8 +132,16 @@ fn hidden_preparation_does_not_save_until_first_show() {
         "the prepared window survives focus loss"
     );
     let mut visible = false;
-    let not_shown = ShownPurchase::present(id, || false, |value| visible = value);
+    let not_shown = ShownPurchase::present(
+        id,
+        || false,
+        |value| {
+            visible = value;
+            true
+        },
+    );
     assert!(!visible && not_shown.is_none());
+    assert!(ShownPurchase::present(id, || true, |_| false).is_none());
     let foreground = std::cell::Cell::new(true);
     let interrupted = ShownPurchase::present(
         id,
@@ -141,6 +149,7 @@ fn hidden_preparation_does_not_save_until_first_show() {
         |value| {
             visible = value;
             foreground.set(false);
+            true
         },
     );
     assert!(!visible && interrupted.is_none());
@@ -151,7 +160,15 @@ fn hidden_preparation_does_not_save_until_first_show() {
         "a hidden row is not interactive"
     );
     foreground.set(true);
-    let display = ShownPurchase::present(id, || foreground.get(), |value| visible = value).unwrap();
+    let display = ShownPurchase::present(
+        id,
+        || foreground.get(),
+        |value| {
+            visible = value;
+            true
+        },
+    )
+    .unwrap();
     assert!(visible);
     assert!(paste.popup_shown(&mut session, display).unwrap());
     assert_eq!(session.active_state().acquired.len(), 12);

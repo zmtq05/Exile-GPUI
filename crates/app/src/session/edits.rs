@@ -90,6 +90,7 @@ impl Session {
             ));
         }
         runtime.state.character_name.clear();
+        runtime.state.last_level = None;
         runtime.state.tree_stage = 0;
         runtime.state.progress = None;
         runtime.progress = Progress::start(&view);

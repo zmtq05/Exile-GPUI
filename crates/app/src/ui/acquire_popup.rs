@@ -528,7 +528,7 @@ impl AcquireWindow {
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
-    fn set_visible(&self, visible: bool) {
+    fn set_visible(&self, visible: bool) -> bool {
         change_visibility(
             visible,
             self.digits,
@@ -538,13 +538,18 @@ impl AcquireWindow {
                 }
             },
             |visible| {
+                let hwnd = self.window.hwnd();
                 if visible {
-                    window::show(self.window.hwnd())
+                    if let Err(error) = window::try_show(hwnd) {
+                        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                        return false;
+                    }
                 } else {
-                    window::hide(self.window.hwnd())
+                    window::hide(hwnd);
                 }
+                true
             },
-        );
+        )
     }
     pub fn hide(&mut self) {
         self.drag = None;
@@ -609,10 +614,18 @@ fn change_visibility(
     visible: bool,
     digits: u8,
     publish: impl FnOnce(u8),
-    native: impl FnOnce(bool),
-) {
-    publish(if visible { digits } else { 0 });
-    native(visible);
+    native: impl FnOnce(bool) -> bool,
+) -> bool {
+    if visible {
+        if !native(true) {
+            return false;
+        }
+        publish(digits);
+        true
+    } else {
+        publish(0);
+        native(false)
+    }
 }
 
 #[cfg(test)]
@@ -621,16 +634,21 @@ mod tests {
     #[test]
     fn native_visibility_edges_observe_new_digit_ownership() {
         let owned = std::cell::Cell::new(0);
-        for visible in [true, false] {
-            change_visibility(
-                visible,
-                3,
-                |count| owned.set(count),
-                |show| {
-                    assert_eq!(show, visible);
-                    assert_eq!(owned.get(), if show { 3 } else { 0 });
-                },
+        for (visible, success, expected) in [(true, false, 0), (true, true, 3), (false, true, 0)] {
+            assert_eq!(
+                change_visibility(
+                    visible,
+                    3,
+                    |count| owned.set(count),
+                    |show| {
+                        assert_eq!(show, visible);
+                        assert_eq!(owned.get(), 0);
+                        success
+                    },
+                ),
+                success
             );
+            assert_eq!(owned.get(), expected);
         }
     }
     #[test]

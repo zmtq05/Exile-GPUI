@@ -437,8 +437,8 @@ pub fn open_overlay<V: 'static + Render>(
         }
         cx.update(|cx| request_place(cx, hwnd, rect));
         window::flush_deferred();
-        if show {
-            window::show(hwnd);
+        if show && let Err(error) = window::try_show(hwnd) {
+            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
         }
     })
     .detach();

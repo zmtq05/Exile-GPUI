@@ -1,3 +1,5 @@
+use std::rc::{Rc, Weak};
+
 use exile_core::{
     datapack::{DataPack, GemKind},
     gem_cut,
@@ -491,6 +493,7 @@ impl Render for GemCutView {
 
 pub(crate) struct GemCutWindow {
     window: OverlayWindow<GemCutView>,
+    hook: Weak<HookHandle>,
     font_size: u8,
     placed: Option<PhysicalRect>,
     pub(crate) alt_held: bool,
@@ -503,7 +506,7 @@ impl GemCutWindow {
         view: GemCutView,
         client: PhysicalRect,
         scale: f32,
-        hook: &HookHandle,
+        hook: &Rc<HookHandle>,
         generation: u64,
     ) -> anyhow::Result<Self> {
         let (window, font_size) = cx.update(|cx| {
@@ -515,9 +518,9 @@ impl GemCutWindow {
             window.close(cx);
             return Err(error);
         }
-        hook.watch_gem_cut(Some(window.handle().window_id().as_u64()));
         Ok(Self {
             window,
+            hook: Rc::downgrade(hook),
             font_size,
             placed: None,
             alt_held: send::alt_held(),
@@ -527,8 +530,15 @@ impl GemCutWindow {
 
     pub(crate) fn place(&mut self, client: PhysicalRect, foreground: impl Fn() -> bool) -> bool {
         let hwnd = self.window.hwnd();
+        if self.placed.is_none() {
+            // A hidden panel does not subscribe to hook events.
+            self.alt_held = send::alt_held();
+        }
         if self.alt_held {
             if self.placed.take().is_some() {
+                if let Some(hook) = self.hook.upgrade() {
+                    hook.watch_gem_cut(None);
+                }
                 window::hide(hwnd);
             }
             return false;
@@ -541,11 +551,19 @@ impl GemCutWindow {
         if !foreground() {
             return false;
         }
-        if self.placed.replace(rect).is_none() {
-            window::show(hwnd);
-            return true;
+        let first = self.placed.is_none();
+        if first {
+            if let Err(error) = window::try_show(hwnd) {
+                log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                return false;
+            }
+            if let Some(hook) = self.hook.upgrade() {
+                hook.watch_gem_cut(Some(self.id().as_u64()));
+            }
+            self.alt_held = send::alt_held();
         }
-        false
+        self.placed = Some(rect);
+        first
     }
 
     pub(crate) fn id(&self) -> WindowId {

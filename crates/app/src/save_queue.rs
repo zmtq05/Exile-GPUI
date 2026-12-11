@@ -168,10 +168,19 @@ impl SaveTracker {
     }
 
     pub fn accepts(&self, done: &SaveDone, epoch: impl FnOnce(u8) -> Option<u64>) -> bool {
+        self.current_slot(done, epoch).is_some()
+    }
+
+    pub fn current_slot(
+        &self,
+        done: &SaveDone,
+        epoch: impl FnOnce(u8) -> Option<u64>,
+    ) -> Option<u8> {
         self.latest
             .get(&done.path)
-            .is_some_and(|&(generation, slot, expected_epoch)| {
-                generation == done.generation && epoch(slot) == Some(expected_epoch)
+            .and_then(|&(generation, slot, expected_epoch)| {
+                (generation == done.generation && epoch(slot) == Some(expected_epoch))
+                    .then_some(slot)
             })
     }
 }

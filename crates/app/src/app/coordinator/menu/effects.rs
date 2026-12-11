@@ -230,7 +230,7 @@ impl Coordinator {
                 let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
                     return;
                 };
-                let Some(hook) = hook else { return };
+                let Some(hook) = &current.hook else { return };
                 let notice = |text| UiNotice::new("gem-cut", text, NoticeLevel::Info);
                 match cursor.map(|point| send::right_click_at(current.game.pid, point)) {
                     Some(send::TapOutcome::Complete) => {}

@@ -183,7 +183,10 @@ async fn check_hide_show(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)], du
     let mut hidden = false;
     while started.elapsed() < duration {
         if hidden {
-            show_all(windows);
+            if let Err(error) = show_all(windows) {
+                report(6, Err(error));
+                return;
+            }
         } else {
             for &(hwnd, _) in windows {
                 window::hide(hwnd);
@@ -192,18 +195,17 @@ async fn check_hide_show(cx: &mut AsyncApp, windows: &[(Hwnd, PhysicalRect)], du
         hidden = !hidden;
         cx.background_executor().timer(Duration::from_secs(1)).await;
     }
-    if hidden {
-        show_all(windows);
-    }
-    report(6, Ok(()));
+    report(6, if hidden { show_all(windows) } else { Ok(()) });
 }
 
-fn show_all(windows: &[(Hwnd, PhysicalRect)]) {
+fn show_all(windows: &[(Hwnd, PhysicalRect)]) -> Result<(), String> {
     for &(hwnd, rect) in windows {
         window::place(hwnd, rect);
         window::flush_deferred();
-        window::show(hwnd);
+        window::try_show(hwnd)
+            .map_err(|error| format!("SetWindowPos(topmost, {hwnd:?}) failed: {error}"))?;
     }
+    Ok(())
 }
 
 fn main() -> ExitCode {

@@ -176,7 +176,10 @@ impl TreeWindow {
             tree.close(cx);
             return Ok(None);
         }
-        tree.show();
+        if let Err(error) = tree.show() {
+            tree.close(cx);
+            return Err(error);
+        }
         tree.place_header(header_rect);
         if !target.hook.enter(ticket) {
             tree.close(cx);
@@ -185,9 +188,10 @@ impl TreeWindow {
         Ok(Some(tree))
     }
 
-    fn show(&mut self) {
-        window::show(self.window.hwnd());
+    fn show(&mut self) -> anyhow::Result<()> {
+        window::try_show(self.window.hwnd())?;
         self.visible = true;
+        Ok(())
     }
 
     fn place_header(&mut self, rect: PhysicalRect) -> bool {
@@ -339,7 +343,7 @@ impl TreeWindow {
             if game::foreground_pid() != Some(target.pid) {
                 return Ok(false);
             }
-            self.show();
+            self.show()?;
         } else {
             sync_visible_placement(&mut self.applied_rect, rect, |rect| {
                 place_overlay_and_measure(hwnd, rect)

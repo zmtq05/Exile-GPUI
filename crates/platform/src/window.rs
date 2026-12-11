@@ -236,13 +236,6 @@ pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
     })
 }
 
-/// 창을 활성화하지 않고 보이고 최상위로 올린다.
-pub fn show(hwnd: Hwnd) {
-    if let Err(error) = try_show(hwnd) {
-        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-    }
-}
-
 /// App 대여 밖에서 비활성 표시를 적용하고 최상위 배치의 Win32 호출 결과를 돌려준다.
 /// 최상위 배치에 실패하면 열린 창을 다시 숨겨 반쯤 보이는 상태를 남기지 않는다.
 pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {

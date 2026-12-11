@@ -342,8 +342,12 @@ impl SettingsEdits {
         self.changed != 0 || self.pending.has_errors() || self.save_error.is_some() || self.saving
     }
 
-    pub(in crate::ui::settings_window) fn has_unsaved_changes(&self) -> bool {
-        self.changed != 0 || self.pending.has_invalid_text()
+    pub(in crate::ui::settings_window) fn has_unsaved_changes(&self, cx: &gpui::App) -> bool {
+        (!self.saving && (self.changed != 0 || self.pending.has_invalid_text()))
+            || self
+                .list_drafts
+                .iter()
+                .any(|input| !input.entity.read(cx).text().trim().is_empty())
     }
 
     pub(in crate::ui::settings_window) fn is_saving(&self) -> bool {

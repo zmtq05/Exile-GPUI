@@ -253,7 +253,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
         self.update_search_focus(window, cx);
-        let has_unsaved_edits = self.has_unsaved_edits();
+        let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
         let scale = window.scale_factor();
         let selected_section = self.section.get();

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
@@ -92,31 +93,32 @@ pub(super) unsafe extern "system" fn keyboard_proc(
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+thread_local! {
+    // Record a physical release even while the outer callback borrows State.
+    static MISSED_CALIBRATION_RELEASES: Cell<u8> = const { Cell::new(0) };
+}
+
+const CALIBRATION_SCANS: [u16; 7] = [0x14b, 0x14d, 0x148, 0x150, 0x1c, 0x11c, ESC_SCAN];
+
+pub(super) fn reconcile_calibration_keys(
+    state: &mut State,
+    mut is_down: impl FnMut(u16) -> Option<bool>,
+) {
+    for (pressed, scan) in state.calibration_pressed.iter_mut().zip(CALIBRATION_SCANS) {
+        if pressed.is_some() && is_down(scan) == Some(false) {
+            *pressed = None;
+        }
+    }
+}
+
+fn calibration_slot(index: u16) -> Option<usize> {
+    CALIBRATION_SCANS.iter().position(|&scan| scan == index)
+}
+
 fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
     let resize = state.dispatcher.modifier_bits() & Modifiers::SHIFT != 0;
-    let (slot, key) = match event.index {
-        0x14b => (
-            0,
-            CalibrationKey::Adjust {
-                x: -1,
-                y: 0,
-                resize,
-            },
-        ),
-        0x14d => (1, CalibrationKey::Adjust { x: 1, y: 0, resize }),
-        0x148 => (
-            2,
-            CalibrationKey::Adjust {
-                x: 0,
-                y: -1,
-                resize,
-            },
-        ),
-        0x150 => (3, CalibrationKey::Adjust { x: 0, y: 1, resize }),
-        0x1c => (4, CalibrationKey::Save),
-        0x11c => (5, CalibrationKey::Save),
-        ESC_SCAN => (6, CalibrationKey::Cancel),
-        _ => return false,
+    let Some(slot) = calibration_slot(event.index) else {
+        return false;
     };
     let pressed = &mut state.calibration_pressed[slot];
     if !event.pressed {
@@ -128,6 +130,23 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
     let active = id != 0 && state.game_foreground;
     let repeat = pressed.is_some();
     let owner = *pressed.get_or_insert(if active { id } else { 0 });
+    let key = match event.index {
+        0x14b => CalibrationKey::Adjust {
+            x: -1,
+            y: 0,
+            resize,
+        },
+        0x14d => CalibrationKey::Adjust { x: 1, y: 0, resize },
+        0x148 => CalibrationKey::Adjust {
+            x: 0,
+            y: -1,
+            resize,
+        },
+        0x150 => CalibrationKey::Adjust { x: 0, y: 1, resize },
+        0x1c | 0x11c => CalibrationKey::Save,
+        ESC_SCAN => CalibrationKey::Cancel,
+        _ => unreachable!(),
+    };
     if active && owner == id && (!repeat || matches!(key, CalibrationKey::Adjust { .. })) {
         state.emit(HookEvent::Calibration { id, key });
     }
@@ -154,12 +173,26 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
     }
     STATE.with(|s| {
         let Ok(mut guard) = s.try_borrow_mut() else {
+            if !event.injected
+                && !event.pressed
+                && let Some(slot) = calibration_slot(event.index)
+            {
+                MISSED_CALIBRATION_RELEASES.with(|missed| missed.set(missed.get() | (1 << slot)));
+            }
             return false;
         };
         let Some(state) = guard.as_mut() else {
             return false;
         };
         refresh_foreground(state);
+        let missed = MISSED_CALIBRATION_RELEASES.with(|missed| missed.replace(0));
+        if missed != 0 {
+            for (slot, pressed) in state.calibration_pressed.iter_mut().enumerate() {
+                if missed & (1 << slot) != 0 {
+                    *pressed = None;
+                }
+            }
+        }
         state
             .stats
             .last_event_ms

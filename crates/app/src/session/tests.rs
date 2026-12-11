@@ -721,6 +721,74 @@ fn reward_test_session() -> Session {
     session
 }
 
+#[test]
+fn reset_progress_clears_the_previous_character_level() {
+    let mut session = reward_test_session();
+    assert_eq!(session.active_state().last_level, Some(12));
+    session.reset_progress().unwrap();
+    assert_eq!(session.active_state().last_level, None);
+    assert_eq!(session.active_state().tree_stage, 0);
+    assert!(session.active_state().character_name.is_empty());
+    assert!(session.xp_status().is_none());
+    assert!(session.next_pob_milestone().is_none());
+}
+
+#[test]
+fn slot_save_retries_wait_and_report_each_failure_streak_once() {
+    use crate::save_queue::{SaveDone, SaveTracker};
+
+    let mut session = reward_test_session();
+    let snapshot = session.take_slot_saves().pop().unwrap();
+    assert!(session.take_slot_saves().is_empty());
+    let mut tracker = SaveTracker::default();
+    let path = std::path::PathBuf::from("slot.json");
+    tracker.record(path.clone(), 2, snapshot.slot, snapshot.epoch);
+    let mut done = SaveDone {
+        path,
+        generation: 1,
+        result: Err("fixture write failure".into()),
+    };
+    assert_eq!(
+        tracker.current_slot(&done, |slot| session.slot_epoch(slot)),
+        None
+    );
+    done.generation = 2;
+    let slot = tracker
+        .current_slot(&done, |slot| session.slot_epoch(slot))
+        .unwrap();
+    let now = Instant::now();
+    let due = now + Duration::from_secs(3);
+    assert!(session.slot_save_failed(slot, now));
+    assert!(!session.slot_retry_due(now));
+    assert!(session.bank.snapshots(false, now).is_empty());
+    assert!(session.slot_retry_due(due));
+    assert_eq!(
+        session.bank.snapshots(false, due).pop().unwrap().bytes,
+        snapshot.bytes
+    );
+    session.bank.current_mut().dirty = true;
+    assert!(!session.slot_retry_due(due));
+    assert!(session.bank.snapshots(false, due).is_empty());
+    assert!(!session.slot_save_failed(slot, due));
+    assert!(session.bank.snapshots(false, due).is_empty());
+    let next_due = due + Duration::from_secs(3);
+    assert_eq!(session.bank.snapshots(false, next_due).len(), 1);
+    session.bank.current_mut().dirty = true;
+    assert!(session.slot_save_succeeded(slot));
+    assert_eq!(session.bank.snapshots(false, next_due).len(), 1);
+
+    assert!(session.slot_save_failed(slot, next_due));
+    session.delete_slot(slot).unwrap();
+    assert_eq!(
+        tracker.current_slot(&done, |slot| session.slot_epoch(slot)),
+        None
+    );
+    let replacement = session.bank.snapshots(false, next_due).pop().unwrap();
+    assert_ne!(replacement.epoch, snapshot.epoch);
+    assert!(session.slot_save_failed(replacement.slot, next_due));
+    assert_eq!(session.bank.snapshots(true, next_due).len(), 1);
+}
+
 fn reward_test_enter(session: &mut Session, area: &str) {
     session.apply_log(
         &LogEvent::AreaGenerated {

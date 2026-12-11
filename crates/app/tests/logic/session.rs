@@ -894,7 +894,7 @@ fn final_purchase_persists_even_when_it_hides_the_whole_guide() {
         paste
             .popup_shown(
                 &mut session,
-                ShownPurchase::present(id, || true, |_| {}).unwrap(),
+                ShownPurchase::present(id, || true, |visible| visible).unwrap(),
             )
             .unwrap();
         if act == 1 {

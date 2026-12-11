@@ -256,7 +256,9 @@ impl Coordinator {
         self.next_campaign_tick = now + Duration::from_secs(1);
         self.tick_alarms(now, cx);
         self.model.update(cx, |model, cx| {
-            if model.debug.game_foreground && sample_campaign_timer(model, true) {
+            let campaign_changed =
+                model.debug.game_foreground && sample_campaign_timer(model, true);
+            if campaign_changed || model.session.slot_retry_due(now) {
                 cx.notify();
             }
         });
@@ -329,10 +331,21 @@ impl Coordinator {
             let current = if done.path == self.app_file {
                 self.placement_save == Some(done.generation)
             } else {
-                self.model.read_with(cx, |model, _| {
+                let slot = self.model.read_with(cx, |model, _| {
                     self.tracker
                         .borrow()
-                        .accepts(&done, |slot| model.session.slot_epoch(slot))
+                        .current_slot(&done, |slot| model.session.slot_epoch(slot))
+                });
+                let Some(slot) = slot else { continue };
+                self.model.update(cx, |model, cx| {
+                    if done.result.is_err() {
+                        model.session.slot_save_failed(slot, Instant::now())
+                    } else {
+                        if model.session.slot_save_succeeded(slot) {
+                            cx.notify();
+                        }
+                        false
+                    }
                 })
             };
             if current && let Err(error) = done.result {
@@ -556,11 +569,21 @@ impl Coordinator {
             } else if done.path == campaign_runs_file || done.path == map_runs_file {
                 true
             } else {
-                model.read_with(cx, |model, _| {
+                let slot = model.read_with(cx, |model, _| {
                     tracker
                         .borrow()
-                        .accepts(&done, |slot| model.session.slot_epoch(slot))
-                })
+                        .current_slot(&done, |slot| model.session.slot_epoch(slot))
+                });
+                if let Some(slot) = slot {
+                    model.update(cx, |model, _| {
+                        if done.result.is_err() {
+                            model.session.slot_save_failed(slot, Instant::now());
+                        } else {
+                            model.session.slot_save_succeeded(slot);
+                        }
+                    });
+                }
+                slot.is_some()
             };
             if current && let Err(error) = done.result {
                 log::error!(target: LOG_TARGET, "{}", shutdown_save_failure_message(&error));

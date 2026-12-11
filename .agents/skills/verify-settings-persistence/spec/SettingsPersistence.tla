@@ -327,7 +327,7 @@ LoadFileError ==
 \* SettingsEdits::has_unsaved_changes and SettingsWindow::has_unsaved_edits.
 CloseBlocked ==
     \/ life.edit \in {"dirty", "invalid"} /\ life.apply = "idle"
-    \/ life.edit = "searchDirty"
+    \/ life.edit \in {"searchDirty", "listDraft"}
 
 WarnOnClose ==
     /\ life.phase # "off"

@@ -846,14 +846,19 @@ impl MapInfoWindow {
         if place_overlay_and_measure(hwnd, rect) != Some(rect) || !foreground() {
             return MapInfoPlacement::Unchanged;
         }
+        let first = self.placed.is_none();
+        if first && let Err(error) = window::try_show(hwnd) {
+            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+            return MapInfoPlacement::Unchanged;
+        }
         if self.click_watch != ClickWatch::Off
             && let Some(hook) = &self.hook
         {
             hook.activate_item_menu(self.dismiss_id, rect);
             self.click_watch = ClickWatch::Armed;
         }
-        if self.placed.replace(rect).is_none() {
-            window::show(hwnd);
+        self.placed = Some(rect);
+        if first {
             MapInfoPlacement::Shown
         } else {
             MapInfoPlacement::Unchanged

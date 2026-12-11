@@ -43,12 +43,21 @@ impl QolModel {
         }
     }
 
-    pub(crate) fn persist_alarms(&mut self, now: Instant) {
+    pub(crate) fn update_alarms<T>(
+        &mut self,
+        now: Instant,
+        edit: impl FnOnce(&mut AlarmClock) -> Option<T>,
+    ) -> Option<T> {
+        let mut clock = self.clock.clone();
+        let result = edit(&mut clock)?;
         let mut notes = self.notes.clone();
-        notes.alarms = self.clock.saved(now, unix_now());
+        notes.alarms = clock.saved(now, unix_now());
         if let Err(error) = self.save(notes) {
             log::warn!("알람 저장 실패: {error}");
+            return None;
         }
+        self.clock = clock;
+        Some(result)
     }
 
     pub(crate) fn save(&mut self, notes: NotepadStore) -> Result<bool, StoreError> {
@@ -154,8 +163,10 @@ impl Render for AlarmView {
                             if super::map_info::is_left_click(click) {
                                 this.model.update(cx, |data, cx| {
                                     let now = Instant::now();
-                                    if data.clock.start(now, mins, None).is_some() {
-                                        data.persist_alarms(now);
+                                    if data
+                                        .update_alarms(now, |clock| clock.start(now, mins, None))
+                                        .is_some()
+                                    {
                                         cx.notify();
                                     }
                                 });
@@ -180,8 +191,12 @@ impl Render for AlarmView {
                         .on_click(cx.listener(move |this, click, _, cx| {
                             if super::map_info::is_left_click(click) {
                                 this.model.update(cx, |data, cx| {
-                                    if data.clock.cancel(id) {
-                                        data.persist_alarms(Instant::now());
+                                    if data
+                                        .update_alarms(Instant::now(), |clock| {
+                                            clock.cancel(id).then_some(())
+                                        })
+                                        .is_some()
+                                    {
                                         cx.notify();
                                     }
                                 });
@@ -331,8 +346,9 @@ mod persistence_tests {
         let path = dir.path().join(exile_core::notepad::FILE);
         let mut model = QolModel::load(path.clone());
         let now = Instant::now();
-        model.clock.start(now, 5, None).unwrap();
-        model.persist_alarms(now);
+        model
+            .update_alarms(now, |clock| clock.start(now, 5, None))
+            .unwrap();
 
         let reloaded = QolModel::load(path.clone());
         let [alarm] = reloaded.clock.active() else {
@@ -343,8 +359,51 @@ mod persistence_tests {
 
         let mut model = reloaded;
         let id = model.clock.active()[0].id;
-        model.clock.cancel(id);
-        model.persist_alarms(Instant::now());
+        model
+            .update_alarms(Instant::now(), |clock| clock.cancel(id).then_some(()))
+            .unwrap();
+        assert!(QolModel::load(path).clock.active().is_empty());
+    }
+
+    #[test]
+    fn failed_alarm_save_keeps_the_last_committed_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let mut model = QolModel::load(path.clone());
+        let now = Instant::now();
+        model.read_only = true;
+        assert!(
+            model
+                .update_alarms(now, |clock| clock.start(now, 5, None))
+                .is_none()
+        );
+        assert!(model.clock.active().is_empty());
+
+        model.read_only = false;
+        let id = model
+            .update_alarms(now, |clock| clock.start(now, 5, None))
+            .unwrap();
+        model.read_only = true;
+        assert!(
+            model
+                .update_alarms(now, |clock| clock.cancel(id).then_some(()))
+                .is_none()
+        );
+        let deadline = model.clock.active()[0].deadline;
+        let expire = |clock: &mut exile_core::notepad::AlarmClock| {
+            let expired = clock.expired(deadline);
+            (!expired.is_empty()).then_some(expired)
+        };
+        assert!(model.update_alarms(deadline, expire).is_none());
+        assert_eq!(model.clock.active()[0].id, id);
+        assert_eq!(
+            QolModel::load(path.clone()).notes.alarms,
+            model.notes.alarms
+        );
+
+        model.read_only = false;
+        assert_eq!(model.update_alarms(deadline, expire).unwrap()[0].id, id);
+        assert!(model.update_alarms(deadline, expire).is_none());
         assert!(QolModel::load(path).clock.active().is_empty());
     }
 }
