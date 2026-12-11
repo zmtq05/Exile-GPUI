@@ -64,6 +64,29 @@ name = "회복량"
 strings = ["recovery"]
 "#;
 
+/// A vendor entry with two condition groups; one previous area is not in the data pack.
+pub const SEARCH_CONDITIONS: &str = r#"
+[[list]]
+id = "vendor"
+name = "상인"
+
+[[list.entry]]
+name = "초반 이동 속도"
+strings = ['"이동 속도"|"최대 생명력"']
+
+[[list.entry.when]]
+town = ["라이온아이 초소"]
+level = { min = 1, max = 21 }
+
+[[list.entry.when]]
+town = ["숲 야영지"]
+previous = ["남쪽 숲", "사라진 야영지"]
+
+[[list.entry]]
+name = "저항"
+strings = ["저항"]
+"#;
+
 pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
     // As in the purchase UI tests, make the sample gems available at the current vendor.

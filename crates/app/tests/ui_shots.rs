@@ -41,8 +41,8 @@ use exile_core::{
 };
 use exile_platform::{Hwnd, window as native_window};
 use gpui::{
-    AppContext as _, AsyncApp, Context, QuitMode, Render, Window, WindowBackgroundAppearance,
-    WindowKind, WindowOptions,
+    App, AppContext as _, AsyncApp, Context, Entity, PlatformInput, QuitMode, Render, ScrollDelta,
+    ScrollEvent, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, point, px,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -82,6 +82,8 @@ fn capture_ui() -> Result<()> {
     };
     let search_list = home.path().join("search_strings.toml");
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
+    let condition_list = home.path().join("search_conditions.toml");
+    std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
@@ -117,6 +119,14 @@ fn capture_ui() -> Result<()> {
             });
             cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
             let model = cx.new(|_| model);
+            let condition_settings = cx.new(|_| {
+                UiSettings::new(
+                    base.clone(),
+                    home.path().join("settings.toml"),
+                    condition_list,
+                    |_| Ok(()),
+                )
+            });
             let settings = cx.new(|_| {
                 UiSettings::new(base, home.path().join("settings.toml"), search_list, |_| {
                     Ok(())
@@ -138,6 +148,45 @@ fn capture_ui() -> Result<()> {
                                 cx,
                             )
                         })
+                        .await;
+                }
+                // The first vendor entry opens selected; its condition groups sit below the strings.
+                for (name, picker) in [
+                    ("settings-search-conditions", None),
+                    ("settings-search-conditions-picker", Some((1, 2))),
+                ] {
+                    gallery
+                        .prepared_shot(
+                            cx,
+                            name,
+                            settings_size,
+                            |window, cx| {
+                                SettingsWindow::new(
+                                    condition_settings.clone(),
+                                    model.clone(),
+                                    fonts.clone(),
+                                    SettingsSection::SearchStrings,
+                                    window,
+                                    cx,
+                                )
+                            },
+                            move |view, window, cx| match picker {
+                                Some((group, act)) => view.update(cx, |view, cx| {
+                                    view.open_search_area_picker(group, act, window, cx);
+                                }),
+                                None => {
+                                    let size = window.viewport_size();
+                                    window.dispatch_event(
+                                        PlatformInput::Scroll(ScrollEvent {
+                                            position: point(size.width * 0.75, size.height * 0.5),
+                                            delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                }
+                            },
+                        )
                         .await;
                 }
                 for (name, tab) in [
@@ -317,16 +366,22 @@ fn capture_ui() -> Result<()> {
                     let captured = match purchase {
                         Ok(purchase) => {
                             gallery
-                                .capture(cx, "acquire-popup", (240, 96), |_, cx| {
-                                    AcquireView::new(
-                                        model.clone(),
-                                        purchase,
-                                        240,
-                                        Rc::default(),
-                                        Rc::new(|_, _| {}),
-                                        cx,
-                                    )
-                                })
+                                .capture(
+                                    cx,
+                                    "acquire-popup",
+                                    (240, 96),
+                                    |_, cx| {
+                                        AcquireView::new(
+                                            model.clone(),
+                                            purchase,
+                                            240,
+                                            Rc::default(),
+                                            Rc::new(|_, _| {}),
+                                            cx,
+                                        )
+                                    },
+                                    |_, _, _| {},
+                                )
                                 .await
                         }
                         Err(error) => Err(error),
@@ -433,8 +488,21 @@ impl Gallery {
         size: (u32, u32),
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) {
+        self.prepared_shot(cx, name, size, build, |_, _, _| {})
+            .await;
+    }
+
+    /// Like `shot`, with `prepare` run on the drawn view before the capture.
+    async fn prepared_shot<V: Render + 'static>(
+        &mut self,
+        cx: &mut AsyncApp,
+        name: &str,
+        size: (u32, u32),
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+        prepare: impl FnOnce(&Entity<V>, &mut Window, &mut App),
+    ) {
         if self.select(name) {
-            let result = self.capture(cx, name, size, build).await;
+            let result = self.capture(cx, name, size, build, prepare).await;
             self.report(name, result);
         }
     }
@@ -445,6 +513,7 @@ impl Gallery {
         name: &str,
         (width, height): (u32, u32),
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+        prepare: impl FnOnce(&Entity<V>, &mut Window, &mut App),
     ) -> Result<PathBuf> {
         // The pinned VisualTestAppContext is macOS-only. DirectX can read the
         // scene back on Windows even when the native window stays hidden.
@@ -496,7 +565,14 @@ impl Gallery {
             cx.background_executor()
                 .timer(Duration::from_millis(64))
                 .await;
-            cx.update_window(window.into(), |_, window, cx| {
+            cx.update_window(window.into(), |root, window, cx| {
+                window.draw(cx).clear(cx);
+                let view = root
+                    .downcast::<V>()
+                    .map_err(|_| anyhow!("unexpected root view"))?;
+                prepare(&view, window, cx);
+                // A requested scroll lands in the next layout, so lay out once more.
+                window.draw(cx).clear(cx);
                 window.draw(cx).clear(cx);
                 window.render_to_image()
             })?

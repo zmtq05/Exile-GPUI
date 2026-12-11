@@ -120,7 +120,7 @@ impl PasteState {
             return None;
         }
         let purchase = self.ready_purchase(&outcome, session, foreground).cloned();
-        let wheel_notice = self.outcome(outcome);
+        let wheel_notice = self.outcome_in_context(outcome, session.search_context());
         if let Some(purchase) = purchase {
             self.popup = Some(purchase);
         }
@@ -197,7 +197,7 @@ impl PasteState {
     pub fn clear(&mut self) {
         self.pending.clear();
         self.wheel = None;
-        self.unrenderable_cursor = None;
+        self.unrenderable = None;
         self.purchase_area = None;
     }
 
@@ -209,7 +209,7 @@ impl PasteState {
             .is_some_and(|wheel| wheel.epoch.is_some_and(ended))
         {
             self.wheel = None;
-            self.unrenderable_cursor = None;
+            self.unrenderable = None;
         }
         self.pending
             .retain(|pending| !pending.snapshot.epoch.is_some_and(ended));
@@ -217,6 +217,7 @@ impl PasteState {
 
     pub fn pick(
         &mut self,
+        context: exile_core::search_strings::EntryContext<'_>,
         search: &SearchStrings,
         list_id: &str,
         entry_index: usize,
@@ -226,7 +227,7 @@ impl PasteState {
             .iter()
             .find(|list| list.enabled && list.id == list_id)?;
         let entry = list.entries.get(entry_index)?;
-        if !entry.enabled() {
+        if !entry.visible(context) {
             return None;
         }
         let label = format!("{}/{}", list.name, entry.name);
@@ -238,6 +239,8 @@ impl PasteState {
         Some(Ok(self.pick_snapshot(
             PasteSelection {
                 label,
+                search: (list_id != exile_core::search_strings::UNIVERSAL_ID)
+                    .then(|| (Arc::new(list.clone()), entry_index)),
                 entry: entry.clone(),
             },
             cursor,
@@ -254,6 +257,7 @@ impl PasteState {
         }
         let entry = Entry {
             name: label.clone(),
+            when: Vec::new(),
             body: EntryBody::Strings(strings),
         };
         if !entry.enabled() {
@@ -265,7 +269,11 @@ impl PasteState {
             Err(notice) => return Some(Err(notice)),
         };
         Some(Ok(self.pick_snapshot(
-            PasteSelection { label, entry },
+            PasteSelection {
+                label,
+                entry,
+                search: None,
+            },
             cursor,
             text,
         )))
@@ -315,36 +323,83 @@ impl PasteState {
         &mut self,
         up: bool,
         epoch: u32,
+        context: exile_core::search_strings::EntryContext<'_>,
     ) -> Option<Result<PasteRequest, UiNotice>> {
         if self.wheel.as_ref()?.epoch != Some(epoch) {
             return None;
         }
-        self.step(up)
+        self.step_in_context(up, context)
     }
 
     pub fn step(&mut self, up: bool) -> Option<Result<PasteRequest, UiNotice>> {
+        self.step_in_context(up, Default::default())
+    }
+
+    fn step_in_context(
+        &mut self,
+        up: bool,
+        context: exile_core::search_strings::EntryContext<'_>,
+    ) -> Option<Result<PasteRequest, UiNotice>> {
         let wheel = self.wheel.as_ref()?;
         let mut snapshot = self
-            .pending
-            .back()
-            .filter(|pending| pending.snapshot.epoch == wheel.epoch)
-            .map_or(wheel, |pending| &pending.snapshot)
+            .unrenderable
+            .as_ref()
+            .unwrap_or_else(|| {
+                self.pending
+                    .back()
+                    .filter(|pending| pending.snapshot.epoch == wheel.epoch)
+                    .map_or(wheel, |pending| &pending.snapshot)
+            })
             .clone();
-        if let Some(cursor) = self.unrenderable_cursor {
-            snapshot.cursor = cursor;
-        }
-        let text = match Self::validate_text(snapshot.step(up)?, &snapshot.selection.label) {
+        let text = match Self::validate_text(
+            snapshot.step_search(up, context)?,
+            &snapshot.selection.label,
+        ) {
             Ok(text) => text,
             Err(notice) => {
                 // 길이 제한에 걸린 항목도 다음 스크롤로 지나갈 수 있다.
-                self.unrenderable_cursor = Some(snapshot.cursor);
+                self.unrenderable = Some(snapshot);
                 return Some(Err(notice));
             }
         };
-        self.unrenderable_cursor = None;
+        self.unrenderable = None;
         Some(Ok(self.request(snapshot, text)))
     }
+    pub(crate) fn completed_vendor_search(
+        &self,
+        outcome: &PasteOutcome,
+        session: &Session,
+    ) -> bool {
+        let PasteOutcome::Done { id, .. } = outcome else {
+            return false;
+        };
+        session.game() == exile_core::game::Game::Poe2
+            && self.pending.iter().any(|pending| {
+                pending.id == *id
+                    && pending.view_generation == self.view_generation
+                    && pending
+                        .snapshot
+                        .selection
+                        .search
+                        .as_ref()
+                        .is_some_and(|(list, _)| list.id == "vendor")
+                    && pending
+                        .snapshot
+                        .selection
+                        .entry
+                        .visible(session.search_context())
+            })
+    }
+
     pub fn outcome(&mut self, outcome: PasteOutcome) -> Option<UiNotice> {
+        self.outcome_in_context(outcome, Default::default())
+    }
+
+    pub(crate) fn outcome_in_context(
+        &mut self,
+        outcome: PasteOutcome,
+        context: exile_core::search_strings::EntryContext<'_>,
+    ) -> Option<UiNotice> {
         if outcome.is_copy() {
             return None;
         }
@@ -354,18 +409,15 @@ impl PasteState {
         })?;
         let pending = self.pending.remove(index)?;
         if index == self.pending.len() && !matches!(outcome, PasteOutcome::Done { .. }) {
-            self.unrenderable_cursor = None;
+            self.unrenderable = None;
         }
         match outcome {
             PasteOutcome::Done { .. } => {
                 let snapshot = pending.snapshot;
-                let entry = &snapshot.selection.entry;
-                if snapshot.epoch != self.wheel.as_ref().and_then(|wheel| wheel.epoch)
-                    || !entry.scrollable()
-                {
+                if snapshot.epoch != self.wheel.as_ref().and_then(|wheel| wheel.epoch) {
                     return None;
                 }
-                let text = format!("{} {}", entry.name, entry.position_label(snapshot.cursor));
+                let text = snapshot.position(context)?;
                 drop(self.pending.drain(..index));
                 self.wheel = Some(snapshot);
                 Some(UiNotice::new("wheel", text, NoticeLevel::Info))

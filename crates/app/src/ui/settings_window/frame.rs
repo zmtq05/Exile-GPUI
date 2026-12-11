@@ -99,6 +99,14 @@ impl SettingsWindow {
             return;
         }
         if self.section.get() == SettingsSection::SearchStrings
+            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
+            && !self.any_composing(cx)
+            && self.close_search_picker(cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        if self.section.get() == SettingsSection::SearchStrings
             && let LocalKey::Down { keystroke, .. } = key
             && keystroke.modifiers == gpui::Modifiers::alt()
             && matches!(keystroke.key.as_str(), "up" | "down")

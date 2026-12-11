@@ -920,6 +920,7 @@ fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<bool, St
 }
 
 pub struct PasteSelection {
+    pub search: Option<(Arc<exile_core::search_strings::List>, usize)>,
     pub label: String,
     pub entry: Entry,
 }
@@ -932,6 +933,73 @@ pub struct WheelSession {
 }
 
 impl WheelSession {
+    pub(crate) fn step_search(
+        &mut self,
+        up: bool,
+        context: exile_core::search_strings::EntryContext<'_>,
+    ) -> Option<Result<String, TooLong>> {
+        if self.selection.entry.visible(context)
+            && let Some(text) = self.step(up)
+        {
+            return Some(text);
+        }
+        let (list, index) = self.selection.search.as_ref()?;
+        let visible = |(_, entry): &(usize, &Entry)| entry.visible(context);
+        let (index, entry) = if up {
+            list.entries
+                .iter()
+                .enumerate()
+                .take(*index)
+                .rfind(visible)?
+        } else {
+            list.entries
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find(visible)?
+        };
+        self.cursor = entry.first();
+        self.selection = Arc::new(PasteSelection {
+            label: format!("{}/{}", list.name, entry.name),
+            entry: entry.clone(),
+            search: Some((Arc::clone(list), index)),
+        });
+        Some(self.selection.entry.render(self.cursor))
+    }
+
+    pub(crate) fn position(
+        &self,
+        context: exile_core::search_strings::EntryContext<'_>,
+    ) -> Option<String> {
+        let entry = &self.selection.entry;
+        if !entry.visible(context) {
+            return None;
+        }
+        let mut label = entry.name.clone();
+        let mut scrollable = entry.scrollable();
+        if let Some((list, index)) = &self.selection.search {
+            let mut count = 0;
+            let mut position = 0;
+            for (index_in_list, entry) in list.entries.iter().enumerate() {
+                if entry.visible(context) {
+                    count += 1;
+                    if index_in_list == *index {
+                        position = count;
+                    }
+                }
+            }
+            if count > 1 {
+                label.push_str(&format!(" {position}/{count}"));
+                scrollable = true;
+            }
+        }
+        if entry.scrollable() {
+            label.push(' ');
+            label.push_str(&entry.position_label(self.cursor));
+        }
+        scrollable.then_some(label)
+    }
+
     pub fn step(&mut self, up: bool) -> Option<Result<String, TooLong>> {
         let entry = &self.selection.entry;
         let next = entry.wheel(self.cursor, up)?;

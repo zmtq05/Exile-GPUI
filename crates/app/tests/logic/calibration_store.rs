@@ -180,6 +180,7 @@ fn round_trip_context_reuses_its_own_png() {
         assert!(menu.complete_capture(id, 0, CaptureResult::Detected { list_id: entry.id },));
         assert!(matches!(
             menu.omni_effect(
+                Default::default(),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &search,
@@ -203,6 +204,7 @@ fn round_trip_context_reuses_its_own_png() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -222,6 +224,7 @@ fn round_trip_context_reuses_its_own_png() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &search,

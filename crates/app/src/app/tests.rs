@@ -2726,6 +2726,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let gem = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref()));
     let effect = |state: &mut MenuState| {
         state.omni_effect(
+            Default::default(),
             0,
             gem,
             &search,
@@ -2873,6 +2874,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
     let templates = TemplateCache::default();
     let resolve = |menu: &mut MenuState| {
         menu.omni_effect(
+            Default::default(),
             0,
             |clip| item_text::parse(clip, pack).map(|item| (item, pack.as_ref())),
             &search,

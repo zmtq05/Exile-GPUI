@@ -1,7 +1,10 @@
 //! Applies one search-strings edit: row moves, adds, deletes, field edits and saving.
 
-use exile_core::search_strings::{
-    Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, new_list_id_error,
+use exile_core::{
+    datapack::Names,
+    search_strings::{
+        Condition, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, new_list_id_error,
+    },
 };
 use gpui::{Context, Focusable as _, Window};
 
@@ -105,6 +108,7 @@ impl SettingsWindow {
             }
             _ => {}
         }
+        let pack = self.session.read(cx).session.pack().clone();
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
@@ -116,6 +120,7 @@ impl SettingsWindow {
         }
         let inputs = &mut self.search.inputs;
         let strings_ui = &mut self.search.string_inputs;
+        let levels_ui = &mut self.search.level_inputs;
         let editor_scroll = &self.search.editor_scroll;
         let tree_scroll = &self.search.lists_scroll;
         let rebind = match action {
@@ -351,11 +356,13 @@ impl SettingsWindow {
                                 max: 10,
                             },
                         },
+                        when: Vec::new(),
                     }
                 } else {
                     Entry {
                         name: "문자열 항목".into(),
                         body: EntryBody::Strings(vec![String::new()]),
+                        when: Vec::new(),
                     }
                 });
                 ready.collapsed.remove(&id);
@@ -391,6 +398,116 @@ impl SettingsWindow {
                 window.focus(&input.entity.read(cx).focus_handle(cx), cx);
                 strings_ui.push(input);
                 editor_scroll.scroll_to_bottom();
+                None
+            }
+            Action::AddCondition => {
+                let Some(entry) = ready.entry_mut() else {
+                    return;
+                };
+                entry.when.push(Condition::default());
+                ready.level_text.push(Default::default());
+                levels_ui.push([SearchInput::level("", cx), SearchInput::level("", cx)]);
+                ready.picker = None;
+                editor_scroll.scroll_to_bottom();
+                None
+            }
+            Action::DeleteCondition(group) => {
+                let Some(entry) = ready.entry_mut().filter(|entry| group < entry.when.len()) else {
+                    return;
+                };
+                entry.when.remove(group);
+                ready.level_text.remove(group);
+                let removed = levels_ui.remove(group);
+                if removed
+                    .iter()
+                    .any(|field| field.entity.read(cx).focus_handle(cx).is_focused(window))
+                {
+                    window.focus(&self.focus_handle, cx);
+                }
+                ready.picker = ready
+                    .picker
+                    .filter(|picker| picker.group != group)
+                    .map(|picker| Picker {
+                        group: picker.group - usize::from(picker.group > group),
+                        ..picker
+                    });
+                None
+            }
+            Action::ToggleArea(group, field, area) => {
+                let (Some(area), Some(condition)) = (
+                    pack.names.areas.values().nth(area),
+                    ready.condition_mut(group),
+                ) else {
+                    return;
+                };
+                let names = field.names_mut(condition);
+                let list = names.get_or_insert_default();
+                if list.contains(&area.ko) {
+                    list.retain(|name| name != &area.ko);
+                } else {
+                    list.push(area.ko.clone());
+                }
+                if list.is_empty() {
+                    *names = None;
+                }
+                None
+            }
+            Action::RemoveArea(group, field, index) => {
+                let Some(condition) = ready.condition_mut(group) else {
+                    return;
+                };
+                let names = field.names_mut(condition);
+                if let Some(list) = names.as_mut().filter(|list| index < list.len()) {
+                    list.remove(index);
+                    if list.is_empty() {
+                        *names = None;
+                    }
+                }
+                None
+            }
+            Action::Picker(group) => {
+                ready.picker = group
+                    .filter(|&group| ready.picker.is_none_or(|open| open.group != group))
+                    .and_then(|group| {
+                        let condition = ready.entry()?.when.get(group)?;
+                        Some(Picker {
+                            group,
+                            act: first_act(&pack.names, condition),
+                        })
+                    });
+                if let Some(picker) = ready.picker {
+                    editor_scroll
+                        .scroll_to_item(super::render::FIRST_CONDITION_CHILD + picker.group);
+                }
+                None
+            }
+            Action::PickerAct(act) => {
+                if let Some(picker) = &mut ready.picker {
+                    picker.act = act;
+                }
+                None
+            }
+            Action::StepLevel(group, bound, delta) => {
+                let Some(range) = ready
+                    .entry()
+                    .and_then(|entry| entry.when.get(group))
+                    .map(|condition| condition.level)
+                else {
+                    return;
+                };
+                let current = range.and_then(|range| [range.min, range.max][bound]);
+                let value = match current {
+                    Some(value) => value.saturating_add_signed(i32::from(delta)),
+                    // An empty bound starts from the other bound, or level 1.
+                    None => range
+                        .and_then(|range| [range.max, range.min][bound])
+                        .unwrap_or(1),
+                }
+                .clamp(1, MAX_LEVEL);
+                ready.set_level(group, bound, Some(value));
+                let text = value.to_string();
+                levels_ui[group][bound].rebind(&text, cx);
+                ready.level_text[group][bound] = text;
                 None
             }
             Action::Revert => {
@@ -441,8 +558,10 @@ impl SettingsWindow {
             rebind_selection(inputs, ready, field, cx);
             let focused_string = strings_ui
                 .iter()
+                .chain(levels_ui.iter().flatten())
                 .any(|field| field.entity.read(cx).focus_handle(cx).is_focused(window));
             *strings_ui = string_inputs(ready, cx);
+            *levels_ui = level_inputs(ready, cx);
             if focused_string {
                 window.focus(&self.focus_handle, cx);
             }
@@ -459,4 +578,35 @@ impl SettingsWindow {
         }
         cx.notify();
     }
+}
+
+/// The picker opens on the act of the first chosen area the pack knows, else act 1.
+fn first_act(names: &Names, condition: &Condition) -> u8 {
+    let acts = picker_acts(names);
+    AreaField::Previous
+        .names(condition)
+        .iter()
+        .find_map(|name| {
+            names
+                .areas
+                .values()
+                .find(|area| !area.is_town && &area.ko == name)
+                .map(|area| area.act)
+        })
+        .or_else(|| acts.contains(&1).then_some(1))
+        .or_else(|| acts.first().copied())
+        .unwrap_or(1)
+}
+
+/// Acts that have areas to pick as the previous area.
+pub(super) fn picker_acts(names: &Names) -> Vec<u8> {
+    let mut acts: Vec<u8> = names
+        .areas
+        .values()
+        .filter(|area| !area.is_town)
+        .map(|area| area.act)
+        .collect();
+    acts.sort_unstable();
+    acts.dedup();
+    acts
 }

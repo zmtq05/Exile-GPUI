@@ -770,7 +770,8 @@ fn load_startup_files(
             None
         }
     };
-    let (search, search_notice) = omni::load_search_strings(&dirs.search_strings_file);
+    let (search, search_notice) =
+        omni::load_search_strings(&dirs.search_strings_file, pack.meta.game);
     notices.extend(search_notice.map(PublishedNotice::capture));
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,

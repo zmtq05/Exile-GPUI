@@ -283,6 +283,7 @@ fn opening_slots_cancels_search_work() {
             id: "universal".into(),
             name: "Synthetic".into(),
             entries: vec![Entry {
+                when: Vec::new(),
                 name: "Synthetic".into(),
                 body: EntryBody::Strings(vec!["test".into()]),
             }],
@@ -293,7 +294,10 @@ fn opening_slots_cancels_search_work() {
     let mut slots = SlotOverlay::default();
     menu.open = Some(MenuRequest::All);
     let pending_capture = menu.capture.begin(CaptureKind::FullClient, 1);
-    let pending_paste = paste.pick(&search, "universal", 0).unwrap().unwrap();
+    let pending_paste = paste
+        .pick(Default::default(), &search, "universal", 0)
+        .unwrap()
+        .unwrap();
     assert_eq!(paste.pending_id(), Some(pending_paste.id));
     slots.open(&mut menu, &mut paste);
     assert!(slots.is_open());

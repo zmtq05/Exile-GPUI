@@ -868,6 +868,7 @@ fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
         assert_eq!(outcome, expected);
         assert!(menu.omni_copy_outcome(outcome, 1));
         let effect = menu.omni_effect(
+            Default::default(),
             1,
             |_| unreachable!(),
             &search,
@@ -1658,6 +1659,7 @@ fn restore_error_after_delivery_reports_done_and_preserves_all_diagnostics() {
 #[test]
 fn wheel_session_stops_at_end_and_keeps_cursor() {
     let entry = Entry {
+        when: Vec::new(),
         name: "항목".into(),
         body: EntryBody::Strings(vec!["a".into(), "b".into()]),
     };
@@ -1665,6 +1667,7 @@ fn wheel_session_stops_at_end_and_keeps_cursor() {
         cursor: entry.first(),
         epoch: None,
         selection: Arc::new(PasteSelection {
+            search: None,
             label: "상인/항목".into(),
             entry,
         }),
@@ -1681,6 +1684,7 @@ fn wheel_session_stops_at_end_and_keeps_cursor() {
 #[test]
 fn wheel_session_renders_template_and_propagates_length_error() {
     let entry = Entry {
+        when: Vec::new(),
         name: "숫자".into(),
         body: EntryBody::Template {
             template: format!("{}{{n}}", "x".repeat(249)),
@@ -1695,6 +1699,7 @@ fn wheel_session_renders_template_and_propagates_length_error() {
         cursor: entry.first(),
         epoch: None,
         selection: Arc::new(PasteSelection {
+            search: None,
             label: "상인/숫자".into(),
             entry,
         }),

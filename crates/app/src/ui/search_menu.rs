@@ -135,6 +135,7 @@ impl SearchMenu {
 }
 
 pub fn rows_for(
+    context: exile_core::search_strings::EntryContext<'_>,
     request: &MenuRequest,
     search: &SearchStrings,
     guide_enabled: bool,
@@ -163,7 +164,7 @@ pub fn rows_for(
             list.entries
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| entry.enabled())
+                .filter(|(_, entry)| entry.visible(context))
                 .map(|(entry_index, entry)| MenuRow::Item {
                     list_id: list.id.clone(),
                     entry_index,

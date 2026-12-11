@@ -192,7 +192,7 @@ fn capture_error_reports_once_and_menu_stays_closed() {
     assert_eq!(pending.finish(id, 0), Some(kind));
     let mut menu = MenuState::default();
     assert!(
-        matches!(omni::capture_result(&mut menu, result, &SearchStrings { lists: vec![] }), MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 게임 연결 종료")
+        matches!(omni::capture_result(Default::default(),&mut menu, result, &SearchStrings { lists: vec![] }), MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 게임 연결 종료")
     );
     assert!(menu.open.is_none());
     assert_eq!(pending.finish(id, 0), None);

@@ -60,6 +60,7 @@ fn search(values: &[&str]) -> SearchStrings {
                 .iter()
                 .enumerate()
                 .map(|(i, s)| Entry {
+                    when: Vec::new(),
                     name: format!("항목 {i}"),
                     body: EntryBody::Strings(vec![s.to_string()]),
                 })
@@ -109,7 +110,10 @@ fn single_scrollable_universal_entry_releases_tree_before_wheel() {
         panic!()
     };
     let mut paste = PasteState::default();
-    let request = paste.pick(&data, &list_id, entry_index).unwrap().unwrap();
+    let request = paste
+        .pick(Default::default(), &data, &list_id, entry_index)
+        .unwrap()
+        .unwrap();
     paste.outcome(PasteOutcome::Done {
         id: request.id,
         restored: true,
@@ -169,7 +173,9 @@ fn omni_opens_all_lists_with_item_categories() {
         ),
         MenuEffect::Open(MenuRequest::All)
     ));
-    let rows = rows_for(&MenuRequest::All, &data, true, &|_| false);
+    let rows = rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
+        false
+    });
     assert_eq!(
         rows,
         vec![
@@ -186,21 +192,36 @@ fn omni_opens_all_lists_with_item_categories() {
         "빈 목록(상인)과 빈 항목은 표시하지 않는다"
     );
     assert_eq!(
-        rows_for(&MenuRequest::Universal, &data, true, &|_| false).len(),
+        rows_for(
+            Default::default(),
+            &MenuRequest::Universal,
+            &data,
+            true,
+            &|_| false
+        )
+        .len(),
         1
     );
 }
 #[test]
 fn all_search_rows_keep_calibration_and_separator_when_guide_is_disabled() {
     let data = search(&["a"]);
-    let rows = rows_for(&MenuRequest::All, &data, false, &|_| false);
+    let rows = rows_for(Default::default(), &MenuRequest::All, &data, false, &|_| {
+        false
+    });
     assert!(matches!(
         rows.as_slice(),
         [MenuRow::Item { .. }, MenuRow::Separator, MenuRow::Calibrate]
     ));
     let empty = search(&[]);
     assert_eq!(
-        rows_for(&MenuRequest::All, &empty, false, &|_| false),
+        rows_for(
+            Default::default(),
+            &MenuRequest::All,
+            &empty,
+            false,
+            &|_| false
+        ),
         [MenuRow::Calibrate],
     );
 }
@@ -250,8 +271,14 @@ fn stale_paste_outcome_ignored() {
     let mut data = search(&["a"]);
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
     let mut state = PasteState::default();
-    let first = state.pick(&data, "universal", 0).unwrap().unwrap();
-    let latest = state.pick(&data, "universal", 0).unwrap().unwrap();
+    let first = state
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
+    let latest = state
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
     assert!(
         state
             .outcome(PasteOutcome::Done {
@@ -282,7 +309,7 @@ fn invalid_search_strings_keeps_file_and_notifies() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("search_strings.toml");
     std::fs::write(&path, "[[list]\n").unwrap();
-    let (data, notice) = omni::load_search_strings(&path);
+    let (data, notice) = omni::load_search_strings(&path, exile_core::game::Game::Poe1);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "[[list]\n");
     assert_eq!(data.lists[0].id, "vendor");
     let notice = notice.unwrap();
@@ -296,7 +323,10 @@ fn wheel_steps_update_one_notice_and_stop_at_end() {
     let mut data = search(&["a"]);
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
     let mut state = PasteState::default();
-    let req = state.pick(&data, "universal", 0).unwrap().unwrap();
+    let req = state
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state
             .outcome(PasteOutcome::Done {
@@ -324,10 +354,14 @@ fn wheel_steps_update_one_notice_and_stop_at_end() {
 #[test]
 fn disabled_and_oversized_entries_never_submit() {
     let mut state = PasteState::default();
-    assert!(state.pick(&search(&[""]), "universal", 0).is_none());
+    assert!(
+        state
+            .pick(Default::default(), &search(&[""]), "universal", 0)
+            .is_none()
+    );
     let long = "가".repeat(251);
     let notice = state
-        .pick(&search(&[&long]), "universal", 0)
+        .pick(Default::default(), &search(&[&long]), "universal", 0)
         .unwrap()
         .err()
         .unwrap();
@@ -338,7 +372,10 @@ fn disabled_and_oversized_entries_never_submit() {
 fn matching_failures_notify_and_cancelled_is_silent() {
     let data = search(&["a"]);
     let mut state = PasteState::default();
-    let req = state.pick(&data, "universal", 0).unwrap().unwrap();
+    let req = state
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state
             .outcome(PasteOutcome::ModifiersHeld { id: req.id })
@@ -346,7 +383,10 @@ fn matching_failures_notify_and_cancelled_is_silent() {
             .text,
         "수정키가 눌려 있어 붙여넣지 않았습니다"
     );
-    let req = state.pick(&data, "universal", 0).unwrap().unwrap();
+    let req = state
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state
             .outcome(PasteOutcome::Failed {
@@ -357,7 +397,10 @@ fn matching_failures_notify_and_cancelled_is_silent() {
             .text,
         "붙여넣기 실패: 시험 오류"
     );
-    let req = state.pick(&data, "universal", 0).unwrap().unwrap();
+    let req = state
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
     assert!(
         state
             .outcome(PasteOutcome::Cancelled { id: req.id })
@@ -369,7 +412,7 @@ fn matching_failures_notify_and_cancelled_is_silent() {
 fn missing_search_file_creates_default() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("search_strings.toml");
-    let (data, notice) = omni::load_search_strings(&path);
+    let (data, notice) = omni::load_search_strings(&path, exile_core::game::Game::Poe1);
     assert!(notice.is_none());
     assert_eq!(data.lists[0].id, "vendor");
     assert_eq!(
@@ -502,6 +545,7 @@ fn omni_without_capture(
     assert!(menu.prepare_detection(context, data, templates).is_none());
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             data,
@@ -512,6 +556,7 @@ fn omni_without_capture(
     ));
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
+        Default::default(),
         0,
         |_| Err(NotParsed::NotItem),
         data,
@@ -604,7 +649,7 @@ fn detected_single_entry_pastes_now() {
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["".into()]);
     let mut menu = MenuState::default();
     assert!(
-        matches!(omni::capture_result(&mut menu, CaptureResult::Detected { list_id: "vendor".into() }, &data), MenuEffect::PasteNow { list_id, entry_index: 1 } if list_id == "vendor")
+        matches!(omni::capture_result(Default::default(),&mut menu, CaptureResult::Detected { list_id: "vendor".into() }, &data), MenuEffect::PasteNow { list_id, entry_index: 1 } if list_id == "vendor")
     );
     assert!(menu.open.is_none());
 }
@@ -637,6 +682,7 @@ fn stale_capture_result_ignored() {
     assert!(menu.omni_copy(latest, 4, None));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             4,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -655,7 +701,10 @@ fn omni_in_wheel_mode_does_not_detect() {
     let mut data = search(&["a"]);
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
     let mut paste = PasteState::default();
-    let pending = paste.pick(&data, "universal", 0).unwrap().unwrap();
+    let pending = paste
+        .pick(Default::default(), &data, "universal", 0)
+        .unwrap()
+        .unwrap();
     paste
         .outcome(PasteOutcome::Done {
             id: pending.id,
@@ -707,6 +756,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -747,6 +797,7 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         assert!(menu.omni_copy(id, 0, None));
         assert!(matches!(
             menu.omni_effect(
+                Default::default(),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -758,6 +809,7 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         assert!(menu.open.is_none() && menu.take_notices().is_empty());
         assert!(matches!(
             menu.omni_effect(
+                Default::default(),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -773,6 +825,7 @@ fn detected_menu_has_only_its_items_and_no_header_or_calibrate() {
     let (mut data, _) = calibrated();
     data.lists.extend(search(&["x"]).lists);
     let rows = rows_for(
+        Default::default(),
         &MenuRequest::Detected("vendor".into()),
         &data,
         true,
@@ -811,6 +864,7 @@ fn invalid_target_does_not_block_other_valid_targets() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -829,6 +883,7 @@ fn detected_empty_list_notifies_without_opening() {
     }
     let mut menu = MenuState::default();
     let effect = omni::capture_result(
+        Default::default(),
         &mut menu,
         exile_app::capture_worker::CaptureResult::Detected {
             list_id: "vendor".into(),
@@ -845,6 +900,7 @@ fn detected_multiple_entries_open_only_detected_list() {
     let (data, _) = calibrated();
     let mut menu = MenuState::default();
     let effect = omni::capture_result(
+        Default::default(),
         &mut menu,
         exile_app::capture_worker::CaptureResult::Detected {
             list_id: "vendor".into(),
@@ -899,7 +955,14 @@ fn detect_vendor(
     assert!(menu.omni_copy(id, 0, None));
     (
         id,
-        menu.omni_effect(0, |_| Err(NotParsed::NotItem), data, || current, templates),
+        menu.omni_effect(
+            Default::default(),
+            0,
+            |_| Err(NotParsed::NotItem),
+            data,
+            || current,
+            templates,
+        ),
     )
 }
 
@@ -979,6 +1042,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         ));
         assert!(matches!(
             menu.omni_effect(
+                Default::default(),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -991,6 +1055,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
             assert!(menu.omni_copy(id, 0, None));
             assert!(matches!(
                 menu.omni_effect(
+                    Default::default(),
                     0,
                     |_| Err(NotParsed::NotItem),
                     &data,
@@ -1008,6 +1073,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         }
         assert!(matches!(
             menu.omni_effect(
+                Default::default(),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -1037,6 +1103,7 @@ fn full_client_result_does_not_recheck_context() {
     assert_eq!(menu.capture.pending_id(), Some(id));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -1082,7 +1149,10 @@ fn many_patterns_step_without_reading_search_lists() {
         let mut data = search(&["before"]);
         data.lists[0].entries[0].body =
             EntryBody::Strings(vec!["before".into(), "next".into(), "last".into()]);
-        let first = paste.pick(&data, "universal", 0).unwrap().unwrap();
+        let first = paste
+            .pick(Default::default(), &data, "universal", 0)
+            .unwrap()
+            .unwrap();
         assert_eq!(first.text, "before");
         first.id
     };
@@ -1112,6 +1182,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(state.omni_copy(id, 0, None));
     assert!(matches!(
         state.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -1124,6 +1195,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(state.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(matches!(
         state.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -1155,7 +1227,7 @@ fn short_omni_still_detects() {
         },
     ));
     assert!(
-        matches!(menu.omni_effect(0, |_| Err(NotParsed::NotItem), &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
+        matches!(menu.omni_effect(Default::default(),0, |_| Err(NotParsed::NotItem), &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
     );
 }
 
@@ -1167,7 +1239,7 @@ fn universal_with(values: &[&str]) -> SearchStrings {
 fn hidden_entries_keep_their_original_indices() {
     let data = universal_with(&["", "b", "", "d"]);
     for request in [MenuRequest::Universal, MenuRequest::All] {
-        let items: Vec<_> = rows_for(&request, &data, true, &|_| false)
+        let items: Vec<_> = rows_for(Default::default(), &request, &data, true, &|_| false)
             .into_iter()
             .filter_map(|row| match row {
                 MenuRow::Item {
@@ -1196,10 +1268,21 @@ fn lists_with_nothing_to_show_lose_their_header_and_the_separator() {
         },
     );
     assert_eq!(
-        rows_for(&MenuRequest::All, &data, true, &|_| false),
+        rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
+            false
+        }),
         [MenuRow::GuideSelect, MenuRow::Calibrate]
     );
-    assert!(rows_for(&MenuRequest::Universal, &data, true, &|_| false).is_empty());
+    assert!(
+        rows_for(
+            Default::default(),
+            &MenuRequest::Universal,
+            &data,
+            true,
+            &|_| false
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -1207,11 +1290,13 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
     use exile_app::capture_worker::CaptureResult;
     let (mut data, _) = calibrated();
     data.lists[0].entries.push(Entry {
+        when: Vec::new(),
         name: "항목 2".into(),
         body: EntryBody::Strings(vec!["c".into()]),
     });
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["".into()]);
     let rows = rows_for(
+        Default::default(),
         &MenuRequest::Detected("vendor".into()),
         &data,
         true,
@@ -1229,6 +1314,7 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
     let mut menu = MenuState::default();
     assert!(matches!(
         omni::capture_result(
+            Default::default(),
             &mut menu,
             CaptureResult::Detected {
                 list_id: "vendor".into()
@@ -1242,6 +1328,7 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
     }
     let mut menu = MenuState::default();
     let MenuEffect::Notice(notice) = omni::capture_result(
+        Default::default(),
         &mut menu,
         CaptureResult::Detected {
             list_id: "vendor".into(),
@@ -1319,6 +1406,7 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
     second.name = "보관함".into();
     data.lists.insert(1, second);
     let rows = rows_for(
+        Default::default(),
         &MenuRequest::CalibrationTargets(Game::Poe1),
         &data,
         true,
@@ -1333,6 +1421,7 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
         MenuRow::Target { name, .. } if name == "패시브 트리"
     ));
     let poe2 = rows_for(
+        Default::default(),
         &MenuRequest::CalibrationTargets(Game::Poe2),
         &data,
         true,
@@ -1370,6 +1459,7 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
     assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
     let mut menu = exile_app::ui::search_menu::SearchMenu::default();
     menu.rows = rows_for(
+        Default::default(),
         &MenuRequest::CalibrationTargets(Game::Poe1),
         &data,
         true,
@@ -1426,7 +1516,13 @@ fn universal_only_search_has_no_calibration_targets_in_poe2() {
     assert_eq!(request, MenuRequest::CalibrationTargets(Game::Poe1));
     assert_eq!(poe1.open.as_ref(), Some(&request));
     assert_eq!(
-        target_ids(&rows_for(&request, &data, true, &|_| false)),
+        target_ids(&rows_for(
+            Default::default(),
+            &request,
+            &data,
+            true,
+            &|_| false
+        )),
         [("passive_tree", false)]
     );
 }
@@ -1590,12 +1686,15 @@ mod view {
                 id: "vendor".into(),
                 name: "상인".into(),
                 entries: vec![Entry {
+                    when: Vec::new(),
                     name: "상인 항목".into(),
                     body: EntryBody::Strings(vec!["v".into()]),
                 }],
             },
         );
-        let rows = rows_for(&MenuRequest::All, &data, true, &|_| false);
+        let rows = rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
+            false
+        });
         assert_eq!(rows.len(), 6);
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
@@ -1633,6 +1732,7 @@ mod view {
     fn target_rows_emit_their_id_and_mark_needed_ones() {
         let (data, _) = calibrated();
         let rows = rows_for(
+            Default::default(),
             &MenuRequest::CalibrationTargets(Game::Poe1),
             &data,
             true,
@@ -1655,7 +1755,13 @@ mod view {
     #[test]
     fn search_pick_requires_left_down_and_left_up() {
         let mut app = TestAppContext::single();
-        let rows = rows_for(&MenuRequest::Universal, &search(&["a"]), true, &|_| false);
+        let rows = rows_for(
+            Default::default(),
+            &MenuRequest::Universal,
+            &search(&["a"]),
+            true,
+            &|_| false,
+        );
         let (cx, events, _subscription) = open(&mut app, rows);
         let center = cx.debug_bounds(row(0)).unwrap().center();
         let modifiers = Modifiers::default();
@@ -1763,7 +1869,13 @@ mod view {
 
     #[test]
     fn all_menu_footer_stays_visible_and_clickable_while_scrolling_at_narrow_width() {
-        let rows = rows_for(&MenuRequest::All, &search(&["a"; 40]), true, &|_| false);
+        let rows = rows_for(
+            Default::default(),
+            &MenuRequest::All,
+            &search(&["a"; 40]),
+            true,
+            &|_| false,
+        );
         let height = window_height(&rows, 14) as f32;
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
@@ -1846,6 +1958,7 @@ mod view {
     fn disabled_guide_keeps_calibration_in_the_fixed_footer() {
         for count in [0, 40] {
             let rows = rows_for(
+                Default::default(),
                 &MenuRequest::All,
                 &search(&vec!["a"; count]),
                 false,
@@ -1864,7 +1977,13 @@ mod view {
 
     #[test]
     fn all_menu_footer_requires_left_down_and_left_up() {
-        let rows = rows_for(&MenuRequest::All, &search(&[]), true, &|_| false);
+        let rows = rows_for(
+            Default::default(),
+            &MenuRequest::All,
+            &search(&[]),
+            true,
+            &|_| false,
+        );
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
         let modifiers = Modifiers::default();
@@ -1890,7 +2009,9 @@ mod view {
         let rows = |title: &str| {
             let mut data = search(&["a"]);
             data.lists[0].name = title.into();
-            rows_for(&MenuRequest::All, &data, true, &|_| false)
+            rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
+                false
+            })
         };
         for (index, expected) in [(2, "guide"), (3, "calibrate")] {
             for repaint in [false, true] {
@@ -1935,7 +2056,7 @@ mod view {
             (MenuRequest::Detected("vendor".into()), "pick vendor 1"),
             (MenuRequest::Universal, "pick universal 1"),
         ] {
-            let rows = rows_for(&request, &data, true, &|_| false);
+            let rows = rows_for(Default::default(), &request, &data, true, &|_| false);
             let height = window_height(&rows, 14);
             assert_eq!(height, 208);
             let mut app = TestAppContext::single();
@@ -1961,7 +2082,9 @@ mod view {
     fn window_height_includes_the_fixed_footer() {
         let mut data = search(&["a", "b"]);
         data.lists[0].name = "범용".into();
-        let rows = rows_for(&MenuRequest::All, &data, true, &|_| false);
+        let rows = rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
+            false
+        });
         let height = window_height(&rows, 14);
         let mut app = TestAppContext::single();
         let (cx, _events, _subscription) = open(&mut app, rows.clone());
@@ -2006,7 +2129,7 @@ fn disabled_lists_are_excluded_from_every_search_menu_and_calibration() {
         MenuRequest::Universal,
     ] {
         assert!(
-            !rows_for(&mode, &data, true, &|_| false)
+            !rows_for(Default::default(), &mode, &data, true, &|_| false)
                 .iter()
                 .any(|row| matches!(row, MenuRow::Item { .. }))
         );

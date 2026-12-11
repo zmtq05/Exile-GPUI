@@ -10,7 +10,10 @@ use exile_core::{
     datapack::DataPack,
     game::Game,
     guide::{guide_files_in, read_guide_files},
-    search_strings::{DEFAULT_SEARCH_STRINGS_TOML, EntryBody, MAX_STRING_CHARS, SearchStrings},
+    search_strings::{
+        Condition, DEFAULT_SEARCH_STRINGS_TOML, EntryBody, LevelRange, MAX_STRING_CHARS,
+        SearchStrings,
+    },
     settings::{DEFAULT_SETTINGS_TOML, Settings},
 };
 use gpui::{
@@ -1495,4 +1498,149 @@ fn calibration_requires_connection_and_saved_enabled_list() {
     editor.click("search-add-list-submit");
     editor.click("search-calibrate-editor");
     assert_eq!(*events.borrow(), ["vendor"]);
+}
+
+const CONDITIONS: &str = r#"
+[[list]]
+id = "vendor"
+name = "상인"
+
+[[list.entry]]
+name = "품질"
+strings = ["quality"]
+
+[[list.entry.when]]
+level = { min = 1, max = 21 }
+
+[[list]]
+id = "universal"
+name = "범용"
+
+[[list.entry]]
+name = "생명력"
+strings = ["life"]
+"#;
+
+#[test]
+fn condition_chips_picker_and_level_edits_save_as_toml() {
+    let mut editor = Editor::open(Some(CONDITIONS));
+    assert!(editor.shows("search-condition-0"));
+
+    editor.click("search-condition-0-town-라이온아이 초소");
+    editor.click("search-condition-0-town-숲 야영지");
+    editor.click("search-condition-0-town-라이온아이 초소");
+
+    editor.click("search-condition-0-previous-add");
+    assert!(editor.shows("search-area-picker"));
+    assert!(editor.shows("search-area-황혼의 해안"));
+    assert!(!editor.shows("search-area-남쪽 숲"));
+    assert!(
+        !editor.shows("search-area-라이온아이 초소"),
+        "towns are not previous areas"
+    );
+    editor.click("search-area-picker-act-2");
+    assert!(!editor.shows("search-area-황혼의 해안"));
+    editor.click("search-area-남쪽 숲");
+    editor.click("search-area-picker-act-1");
+    editor.click("search-area-황혼의 해안");
+    assert!(editor.shows("search-condition-0-previous-0"));
+    assert!(editor.shows("search-condition-0-previous-1"));
+
+    editor.keys("escape");
+    assert!(!editor.shows("search-area-picker"));
+    assert!(editor.shows("search-editor"), "Esc closes only the picker");
+
+    // It reopens on the act of the first chosen area, and a press outside closes it.
+    editor.click("search-condition-0-previous-add");
+    assert!(editor.shows("search-area-남쪽 숲"));
+    editor.click("search-strings");
+    assert!(!editor.shows("search-area-picker"));
+    editor.click("search-condition-0-previous-add");
+    editor.click("search-area-picker-close");
+    assert!(!editor.shows("search-area-picker"));
+
+    editor.click("search-condition-0-previous-1-remove");
+    assert!(!editor.shows("search-condition-0-previous-1"));
+
+    editor.replace("search-level-0-min", "");
+    editor.click("search-level-0-max-plus");
+    assert_eq!(editor.text("search-level-0-max"), "22");
+    editor.replace("search-level-0-max", "");
+    assert!(!editor.shows("search-level-0-error"));
+    editor.click("search-level-0-max-plus");
+    assert_eq!(editor.text("search-level-0-max"), "1");
+    editor.replace("search-level-0-max", "");
+
+    editor.click("search-save");
+    let saved = fs::read_to_string(&editor.path).unwrap();
+    assert!(
+        saved.contains("[[list.entry.when]]\ntown = [\"숲 야영지\"]\nprevious = [\"남쪽 숲\"]\n"),
+        "{saved}"
+    );
+    let parsed = editor.parsed_disk();
+    let when = &parsed.lists[0].entries[0].when;
+    assert_eq!(
+        when,
+        &[Condition {
+            town: Some(vec!["숲 야영지".into()]),
+            level: None,
+            previous: Some(vec!["남쪽 숲".into()]),
+        }]
+    );
+    assert_eq!(
+        SearchStrings::parse(&editor.path, &parsed.to_toml()).unwrap(),
+        parsed
+    );
+
+    editor.click("search-list-1-entry-0");
+    assert!(editor.shows("search-strings"));
+    assert!(
+        !editor.shows("search-add-condition"),
+        "the universal list has no conditions"
+    );
+}
+
+#[test]
+fn empty_and_invalid_conditions_block_saving_until_fixed() {
+    let source = CONDITIONS.replace(
+        "level = { min = 1, max = 21 }",
+        "previous = [\"없는 지역\"]",
+    );
+    let mut editor = Editor::open(Some(&source));
+    assert!(editor.shows("search-condition-0-previous-0"));
+    assert!(
+        editor.shows("search-issue-0"),
+        "an unknown area name is a warning"
+    );
+    editor.click("search-condition-0-previous-0-remove");
+    assert!(!editor.shows("search-condition-0-previous-0"));
+    assert!(editor.shows("search-issue-0"), "an empty group is an error");
+    editor.click("search-save");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), source);
+
+    editor.click("search-add-condition");
+    assert!(editor.shows("search-condition-1"));
+    editor.click("search-condition-0-delete");
+    editor.click("search-condition-0-delete");
+    assert!(!editor.shows("search-condition-0"));
+    assert!(!editor.shows("search-issue-0"));
+
+    editor.click("search-add-condition");
+    editor.replace("search-level-0-min", "abc");
+    assert!(editor.shows("search-level-0-error"));
+    editor.click("search-save");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), source);
+    editor.replace("search-level-0-min", "46");
+    assert!(!editor.shows("search-level-0-error"));
+    editor.click("search-save");
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].when,
+        [Condition {
+            level: Some(LevelRange {
+                min: Some(46),
+                max: None
+            }),
+            ..Condition::default()
+        }]
+    );
 }

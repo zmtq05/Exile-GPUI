@@ -697,7 +697,7 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
         session.guide_enabled = false;
         session.apply_log(&level_up(10), 4_600);
         session.apply_log(&enter("SyntheticTown"), 4_700);
-        assert_eq!(session.vendor_level(), Some(10));
+        assert_eq!(session.search_context().level, Some(10));
         assert_eq!(session.vendor_badge(4_700), None);
         assert!(!session.vendor_pending);
         assert!(session.vendor_visible_at.is_none());
@@ -1065,4 +1065,46 @@ fn another_characters_level_ups_are_noticed_once_per_character() {
     assert_eq!(level_up(&mut session, "FixtureParty", 3), 0);
     assert_eq!(level_up(&mut session, "FixtureOther", 5), 1);
     assert_eq!(session.active_state().last_level, Some(2));
+}
+
+#[test]
+fn search_context_keeps_last_non_town_area_across_towns() {
+    use exile_core::datapack::AreaEntry;
+
+    let mut pack = mini_pack();
+    for (id, ko, is_town) in [
+        ("FixtureField", "테스트 지역", false),
+        ("FixtureTownOne", "테스트 마을", true),
+        ("FixtureTownTwo", "테스트 마을", true),
+    ] {
+        pack.names.areas.insert(
+            id.into(),
+            AreaEntry {
+                en: id.into(),
+                ko: ko.into(),
+                act: 1,
+                is_town,
+                level: None,
+            },
+        );
+    }
+    let pack = Arc::new(pack);
+    let guide = valid_guide();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+    let enter = |id: &str| LogEvent::AreaGenerated {
+        area: id.into(),
+        level: 10,
+        seed: None,
+    };
+    session.apply_log(&enter("FixtureField"), 100);
+    assert_eq!(session.search_context().current_town, None);
+    for town in ["FixtureTownOne", "FixtureTownTwo"] {
+        session.apply_log(&enter(town), 200);
+        assert_eq!(session.search_context().current_town, Some("테스트 마을"));
+        assert_eq!(session.search_context().previous_area, Some("테스트 지역"));
+        assert_eq!(session.search_context().level, None);
+    }
 }

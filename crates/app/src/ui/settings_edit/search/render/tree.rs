@@ -11,7 +11,7 @@ use crate::ui::theme::{self, ButtonKind};
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
-        let issues = ready.draft.issues();
+        let issues = ready.draft.issues(Some(self.names));
         let dot = |list: usize, entry: Option<usize>| {
             let matches = |issue: &&exile_core::search_strings::Issue| {
                 issue.list == list && entry.is_none_or(|index| issue.entry == Some(index))
@@ -370,6 +370,9 @@ impl SearchSection<'_, '_> {
                 .child(match &entry.body {
                     EntryBody::Strings(strings) => self.strings(view, ready, strings),
                     EntryBody::Template { template, n } => self.template(view, ready, template, n),
+                })
+                .when(list.id != UNIVERSAL_ID, |panel| {
+                    self.conditions(panel, view, ready, &entry.when)
                 });
         }
         let need = self.calibration_need(view, &list.id);

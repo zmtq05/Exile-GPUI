@@ -451,6 +451,7 @@ impl MenuState {
 
     pub fn omni_effect<'p>(
         &mut self,
+        context: exile_core::search_strings::EntryContext<'_>,
         generation: u64,
         parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
         search: &SearchStrings,
@@ -537,7 +538,7 @@ impl MenuState {
             Decision::GuideSelect => MenuEffect::GuideSelect,
             Decision::Search(()) => {
                 let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
-                self.search_effect(result, press, search)
+                self.search_effect(context, result, press, search)
             }
             Decision::Wait | Decision::WaitForGemHold => unreachable!(),
         }
@@ -545,6 +546,7 @@ impl MenuState {
 
     fn search_effect(
         &mut self,
+        context: exile_core::search_strings::EntryContext<'_>,
         result: CaptureResult,
         press: OmniPress,
         search: &SearchStrings,
@@ -555,7 +557,7 @@ impl MenuState {
                 let needs_calibration =
                     !press.invalid.is_empty() && matches!(press.screen, ScreenState::NoTargets);
                 invalid_notice(self, &press.invalid);
-                let effect = capture_result(self, result, search);
+                let effect = capture_result(context, self, result, search);
                 if needs_calibration {
                     self.outcome = Some(DetectOutcome::NeedsCalibration(press.invalid));
                 }

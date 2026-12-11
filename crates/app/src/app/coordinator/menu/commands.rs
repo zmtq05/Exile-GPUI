@@ -79,7 +79,6 @@ impl Coordinator {
         let enabled = match command {
             WidgetCommand::Guide
             | WidgetCommand::GuideSelect
-            | WidgetCommand::VendorSearch
             | WidgetCommand::ToggleTimer
             | WidgetCommand::ResetTimer => self.settings.guide.enabled,
             WidgetCommand::MapTracker => self.settings.map_tracker.enabled,
@@ -98,35 +97,6 @@ impl Coordinator {
             WidgetCommand::Notepad => ActionKey::ToggleNotepad,
             WidgetCommand::Alarm => ActionKey::ToggleAlarm,
             WidgetCommand::Anoints => ActionKey::ToggleAnoints,
-            WidgetCommand::VendorSearch => {
-                if self.foreground_epoch.accepts(generation)
-                    && self
-                        .attached
-                        .as_ref()
-                        .is_some_and(|current| current.in_foreground())
-                {
-                    let pattern = self.model.update(cx, |model, cx| {
-                        let session = &mut model.session;
-                        if session.game() != exile_core::game::Game::Poe2 || !session.in_town() {
-                            return None;
-                        }
-                        session.clear_vendor_alert();
-                        cx.notify();
-                        Some(exile_core::search_strings::poe2_vendor_pattern(
-                            session.vendor_level(),
-                        ))
-                    });
-                    if let Some(pattern) = pattern {
-                        crate::app::windows::submit_search(
-                            self.paste_state
-                                .pick_generated("상점 검색".into(), vec![pattern.into()]),
-                            &self.worker,
-                            &mut self.windows.notices,
-                        );
-                    }
-                }
-                return false;
-            }
             WidgetCommand::MapTracker => {
                 if self.foreground_epoch.accepts(generation) {
                     self.toggle_map_tracker(cx);

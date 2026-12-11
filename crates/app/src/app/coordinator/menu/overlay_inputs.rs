@@ -31,12 +31,9 @@ impl Coordinator {
                         .is_some_and(|hook| hook.mode() == Mode::Default)
             })
         {
-            let (campaign_timer, vendor_search) = self.model.read_with(cx, |m, _| {
-                (
-                    m.session.campaign_timer_enabled(),
-                    m.session.game() == exile_core::game::Game::Poe2 && m.session.in_town(),
-                )
-            });
+            let campaign_timer = self
+                .model
+                .read_with(cx, |m, _| m.session.campaign_timer_enabled());
             match OpenMenuWidget::open(
                 cx,
                 current,
@@ -44,7 +41,6 @@ impl Coordinator {
                 WidgetModules {
                     guide: self.settings.guide.enabled,
                     campaign_timer,
-                    vendor_search,
                     cheatsheets: self.settings.cheatsheets.enabled,
                     anoints: self.settings.anoints.enabled,
                     notepad: self.settings.qol.notepad_enabled,

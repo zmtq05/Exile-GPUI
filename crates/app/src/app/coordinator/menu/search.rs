@@ -136,7 +136,14 @@ impl Coordinator {
                     && self.model.read_with(cx, |m, _| m.debug.game_foreground)
                 {
                     submit_search(
-                        self.paste_state.pick(&self.search, &list_id, entry_index),
+                        self.model.read_with(cx, |model, _| {
+                            self.paste_state.pick(
+                                model.session.search_context(),
+                                &self.search,
+                                &list_id,
+                                entry_index,
+                            )
+                        }),
                         &self.worker,
                         &mut self.windows.notices,
                     );
@@ -147,7 +154,10 @@ impl Coordinator {
                 event: HookEvent::Mouse(MouseEvent::Wheel { up, epoch }),
                 generation,
             } if self.foreground_epoch.accepts(generation) && !self.slots.borrow().is_open() => {
-                match self.paste_state.step_for_epoch(up, epoch) {
+                match self.model.read_with(cx, |model, _| {
+                    self.paste_state
+                        .step_for_epoch(up, epoch, model.session.search_context())
+                }) {
                     Some(Ok(request)) => {
                         self.worker.submit_wheel(
                             request,

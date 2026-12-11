@@ -413,6 +413,7 @@ fn omni_press(
     assert!(menu.prepare_detection(context, search, templates).is_none());
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
+        Default::default(),
         0,
         |_| Err(NotParsed::NotItem),
         search,
@@ -506,6 +507,7 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
         assert!(menu.omni_copy(id, 0, None));
         assert!(menu.complete_capture(id, 0, result));
         menu.omni_effect(
+            Default::default(),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -553,6 +555,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     ));
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
+        Default::default(),
         0,
         |_| Err(NotParsed::NotItem),
         &search,
@@ -574,6 +577,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     assert!(menu.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
+        Default::default(),
         0,
         |_| Err(NotParsed::NotItem),
         &search,

@@ -7,8 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use exile_core::search_strings::{
-    DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, List, SearchStrings,
+use exile_core::{
+    datapack::Names,
+    search_strings::{
+        Condition, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, LevelRange, List, SearchStrings,
+    },
 };
 use gpui::{
     App, Context, Entity, Focusable as _, Point, ScrollHandle, Subscription, Task, Window,
@@ -23,6 +26,8 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     lists_scroll: ScrollHandle,
     editor_scroll: ScrollHandle,
     string_inputs: Vec<SearchInput>,
+    /// `[min, max]` level inputs of each condition group of the selected entry.
+    level_inputs: Vec<[SearchInput; 2]>,
     pub(in crate::ui::settings_window) calibration_loaded: bool,
     pub(in crate::ui::settings_window) calibration:
         HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
@@ -82,24 +87,52 @@ struct SearchInput {
 
 impl SearchInput {
     fn new(key: Option<Field>, cx: &mut Context<SettingsWindow>) -> Self {
-        let entity = cx.new(|cx| TextInput::new("", cx));
+        Self::with_input(key, false, cx)
+    }
+
+    fn level(text: &str, cx: &mut Context<SettingsWindow>) -> Self {
+        let mut field = Self::with_input(None, true, cx);
+        field.rebind(text, cx);
+        field
+    }
+
+    fn with_input(key: Option<Field>, stepper: bool, cx: &mut Context<SettingsWindow>) -> Self {
+        let entity = cx.new(|cx| TextInput::new("", cx).with_stepper_style(stepper));
         let observer = cx.observe(&entity, move |view, entity, cx| {
             view.disarm_close(cx);
             let input = entity.read(cx);
             let composing = input.is_composing();
             let saving = view.search_saving(cx);
-            let index = if key.is_none() {
-                view.search
-                    .string_inputs
-                    .iter()
-                    .position(|input| input.entity == entity)
-            } else {
-                None
+            let search = &mut view.search;
+            let slot = match key {
+                Some(key) => Slot::Field(key),
+                None => {
+                    if let Some(index) = search
+                        .string_inputs
+                        .iter()
+                        .position(|input| input.entity == entity)
+                    {
+                        Slot::String(index)
+                    } else if let Some((group, bound)) = search
+                        .level_inputs
+                        .iter()
+                        .enumerate()
+                        .find_map(|(group, pair)| {
+                            pair.iter()
+                                .position(|input| input.entity == entity)
+                                .map(|bound| (group, bound))
+                        })
+                    {
+                        Slot::Level(group, bound)
+                    } else {
+                        return;
+                    }
+                }
             };
-            let field = match (key, index) {
-                (Some(key), _) => &mut view.search.inputs[key as usize],
-                (None, Some(index)) => &mut view.search.string_inputs[index],
-                _ => return,
+            let field = match slot {
+                Slot::Field(key) => &mut search.inputs[key as usize],
+                Slot::String(index) => &mut search.string_inputs[index],
+                Slot::Level(group, bound) => &mut search.level_inputs[group][bound],
             };
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
@@ -110,17 +143,20 @@ impl SearchInput {
             if edited {
                 field.committed = input.text().to_owned();
                 if let LoadState::Ready(ready) = &mut view.search.state {
-                    if let Some(key) = key {
-                        ready.edit(key, input.text());
-                    } else if let Some(index) = index
-                        && let Some(EntryBody::Strings(strings)) =
-                            ready.entry_mut().map(|entry| &mut entry.body)
-                        && let Some(value) = strings.get_mut(index)
-                    {
-                        *value = input.text().to_owned();
-                        ready.confirm_reload = false;
-                        ready.confirm_overwrite = false;
-                        ready.clear_status();
+                    match slot {
+                        Slot::Field(key) => ready.edit(key, input.text()),
+                        Slot::String(index) => {
+                            if let Some(EntryBody::Strings(strings)) =
+                                ready.entry_mut().map(|entry| &mut entry.body)
+                                && let Some(value) = strings.get_mut(index)
+                            {
+                                *value = input.text().to_owned();
+                                ready.confirm_reload = false;
+                                ready.confirm_overwrite = false;
+                                ready.clear_status();
+                            }
+                        }
+                        Slot::Level(group, bound) => ready.edit_level(group, bound, input.text()),
                     }
                 }
             }
@@ -154,6 +190,13 @@ impl SearchInput {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Slot {
+    Field(Field),
+    String(usize),
+    Level(usize, usize),
+}
+
 enum LoadState {
     Idle,
     Loading,
@@ -180,6 +223,9 @@ struct ReadyState {
     confirm_reload: bool,
     confirm_overwrite: bool,
     n_text: [String; 3],
+    /// Raw `[min, max]` level text of each condition group of the selected entry.
+    level_text: Vec<[String; 2]>,
+    picker: Option<Picker>,
     saving: bool,
     status: Option<SearchStatus>,
     copy_error: bool,
@@ -216,6 +262,8 @@ impl ReadyState {
             confirm_reload: false,
             confirm_overwrite: false,
             n_text: Default::default(),
+            level_text: Vec::new(),
+            picker: None,
             saving: false,
             status: None,
             copy_error: false,
@@ -226,6 +274,7 @@ impl ReadyState {
             .list()
             .and_then(|list| (!list.entries.is_empty()).then_some(0));
         ready.clamp_selection();
+        ready.level_text = ready.entry().map(level_texts).unwrap_or_default();
         ready
     }
 
@@ -240,8 +289,21 @@ impl ReadyState {
         ) && self.n_text[index].parse::<i32>().is_err()
     }
 
+    fn invalid_level(&self, group: usize, bound: usize) -> bool {
+        self.level_text
+            .get(group)
+            .is_some_and(|text| parse_level(&text[bound]).is_err())
+    }
+
+    fn invalid_levels(&self) -> usize {
+        (0..self.level_text.len())
+            .flat_map(|group| [(group, 0), (group, 1)])
+            .filter(|&(group, bound)| self.invalid_level(group, bound))
+            .count()
+    }
+
     fn has_invalid_numbers(&self) -> bool {
-        (0..self.n_text.len()).any(|index| self.invalid_number(index))
+        (0..self.n_text.len()).any(|index| self.invalid_number(index)) || self.invalid_levels() > 0
     }
 
     fn has_pending_discard(&self) -> bool {
@@ -289,6 +351,35 @@ impl ReadyState {
         self.list_mut()?.entries.get_mut(index)
     }
 
+    fn condition_mut(&mut self, group: usize) -> Option<&mut Condition> {
+        self.entry_mut()?.when.get_mut(group)
+    }
+
+    fn edit_level(&mut self, group: usize, bound: usize, text: &str) {
+        self.confirm_reload = false;
+        self.confirm_overwrite = false;
+        if let Some(texts) = self.level_text.get_mut(group) {
+            texts[bound] = text.to_owned();
+        }
+        if let Ok(value) = parse_level(text) {
+            self.set_level(group, bound, value);
+        }
+        self.clear_status();
+    }
+
+    /// Set one bound; a range with neither bound is no level condition at all.
+    fn set_level(&mut self, group: usize, bound: usize, value: Option<u32>) {
+        let Some(condition) = self.condition_mut(group) else {
+            return;
+        };
+        let mut range = condition.level.unwrap_or(LevelRange {
+            min: None,
+            max: None,
+        });
+        *[&mut range.min, &mut range.max][bound] = value;
+        condition.level = (range.min.is_some() || range.max.is_some()).then_some(range);
+    }
+
     fn clamp_selection(&mut self) {
         self.selected_list = clamp_index(self.selected_list, self.draft.lists.len());
         self.selected_entry = self.selected_entry.and_then(|selected| {
@@ -302,6 +393,8 @@ impl ReadyState {
             _ => 0,
         };
         self.selected_string = clamp_index(self.selected_string, string_count);
+        let groups = self.entry().map_or(0, |entry| entry.when.len());
+        self.picker = self.picker.filter(|picker| picker.group < groups);
     }
 
     fn visible(&self, field: Field) -> bool {
@@ -376,6 +469,96 @@ impl ReadyState {
     }
 }
 
+/// The open area picker of one condition group's `previous` names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Picker {
+    group: usize,
+    act: u8,
+}
+
+pub(super) const MAX_LEVEL: u32 = 100;
+
+/// Empty text is no bound; anything else must be a whole level.
+fn parse_level(text: &str) -> Result<Option<u32>, ()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.parse().map(Some).map_err(|_| ())
+}
+
+fn level_texts(entry: &Entry) -> Vec<[String; 2]> {
+    entry
+        .when
+        .iter()
+        .map(|condition| {
+            let range = condition.level;
+            [
+                range.and_then(|range| range.min),
+                range.and_then(|range| range.max),
+            ]
+            .map(|bound| bound.map_or_else(String::new, |bound| bound.to_string()))
+        })
+        .collect()
+}
+
+/// Which name list of a condition group an area chip edits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AreaField {
+    Town,
+    Previous,
+}
+
+impl AreaField {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Town => "town",
+            Self::Previous => "previous",
+        }
+    }
+
+    fn names(self, condition: &Condition) -> &[String] {
+        match self {
+            Self::Town => condition.town.as_deref(),
+            Self::Previous => condition.previous.as_deref(),
+        }
+        .unwrap_or_default()
+    }
+
+    fn names_mut(self, condition: &mut Condition) -> &mut Option<Vec<String>> {
+        match self {
+            Self::Town => &mut condition.town,
+            Self::Previous => &mut condition.previous,
+        }
+    }
+}
+
+/// Pack areas in campaign order: act, then area level, then the numbers inside the area id.
+/// The index is the area's position in `names.areas`, which actions use to name it.
+fn ordered_areas(names: &Names) -> Vec<(usize, &exile_core::datapack::AreaEntry)> {
+    fn id_key(id: &str) -> Vec<(u32, &str)> {
+        id.split('_')
+            .map(|part| {
+                let digits =
+                    part.len() - part.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                (part[..digits].parse().unwrap_or(u32::MAX), &part[digits..])
+            })
+            .collect()
+    }
+    let mut areas: Vec<_> = names.areas.iter().enumerate().collect();
+    areas.sort_by_cached_key(|(_, (id, area))| {
+        (
+            area.act,
+            area.level.unwrap_or(u32::MAX),
+            id_key(id.as_str()),
+        )
+    });
+    areas
+        .into_iter()
+        .map(|(index, (_, area))| (index, area))
+        .collect()
+}
+
 fn clamp_index(index: Option<usize>, len: usize) -> Option<usize> {
     len.checked_sub(1).map(|last| index.unwrap_or(0).min(last))
 }
@@ -421,6 +604,15 @@ enum Action {
     String(RowAction),
     Select(usize, Option<usize>),
     ToggleCollapsed(usize),
+    AddCondition,
+    DeleteCondition(usize),
+    /// Toggle the area at this `names.areas` position in a group's town or previous names.
+    ToggleArea(usize, AreaField, usize),
+    /// Remove the name at this position, including names the pack does not know.
+    RemoveArea(usize, AreaField, usize),
+    Picker(Option<usize>),
+    PickerAct(u8),
+    StepLevel(usize, usize, i8),
     MoveEntry(usize, usize, usize),
     ToggleEnabled,
     Calibrate(usize),
@@ -488,6 +680,7 @@ impl SearchEdits {
             lists_scroll: ScrollHandle::new(),
             editor_scroll: ScrollHandle::new(),
             string_inputs: Vec::new(),
+            level_inputs: Vec::new(),
             calibration_loaded: false,
             calibration: HashMap::new(),
             game_connected: false,
@@ -505,6 +698,7 @@ impl SearchEdits {
         self.inputs
             .iter()
             .chain(&self.string_inputs)
+            .chain(self.level_inputs.iter().flatten())
             .map(|field| &field.entity)
     }
 
@@ -544,6 +738,7 @@ impl SearchEdits {
         reset_scroll(&self.editor_scroll);
         reset_scroll(&self.lists_scroll);
         self.string_inputs.clear();
+        self.level_inputs.clear();
         self.path = Some(path.clone());
         self.state = LoadState::Loading;
         let load = cx
@@ -562,6 +757,7 @@ impl SearchEdits {
                     rebind_add(&mut search.inputs, ready, false, cx);
                     rebind_selection(&mut search.inputs, ready, Field::ListName, cx);
                     search.string_inputs = string_inputs(ready, cx);
+                    search.level_inputs = level_inputs(ready, cx);
                 }
                 cx.notify();
             });
@@ -657,6 +853,8 @@ fn rebind_selection(
         inputs[Field::ListName as usize].rebind(ready.list().map_or("", |list| &list.name), cx);
     }
     if matches!(from, Field::ListName | Field::EntryName) {
+        ready.picker = None;
+        ready.level_text = ready.entry().map(level_texts).unwrap_or_default();
         inputs[Field::EntryName as usize].rebind(ready.entry().map_or("", |entry| &entry.name), cx);
         ready.n_text = match ready.entry().map(|entry| &entry.body) {
             Some(EntryBody::Template { n, .. }) => [n.start, n.min, n.max].map(|n| n.to_string()),
@@ -687,6 +885,14 @@ fn string_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<Se
             field.rebind(text, cx);
             field
         })
+        .collect()
+}
+
+fn level_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<[SearchInput; 2]> {
+    ready
+        .level_text
+        .iter()
+        .map(|[min, max]| [SearchInput::level(min, cx), SearchInput::level(max, cx)])
         .collect()
 }
 
@@ -784,6 +990,16 @@ impl SettingsWindow {
                 .get(index)
                 .map(|field| &field.entity);
         }
+        if let Some(rest) = id.strip_prefix("search-level-")
+            && let Some((group, bound)) = rest.split_once('-')
+        {
+            let bound = ["min", "max"].iter().position(|name| *name == bound)?;
+            return self
+                .search
+                .level_inputs
+                .get(group.parse::<usize>().ok()?)
+                .map(|pair| &pair[bound].entity);
+        }
         if id == Field::Value.id()
             && let LoadState::Ready(ready) = &self.search.state
             && let Some(field) = ready
@@ -821,7 +1037,7 @@ impl SettingsWindow {
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
-        if !ready.dirty() || ready.draft.issues().iter().any(|issue| !issue.warning) {
+        if !ready.dirty() || ready.draft.issues(None).iter().any(|issue| !issue.warning) {
             return;
         }
         let expected = if overwrite {
@@ -837,6 +1053,32 @@ impl SettingsWindow {
             ready.saving = true;
             cx.notify();
         }
+    }
+
+    /// Open the area picker of a condition group's previous names on one act's tab.
+    pub fn open_search_area_picker(
+        &mut self,
+        group: usize,
+        act: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_action(Action::Picker(Some(group)), window, cx);
+        self.search_action(Action::PickerAct(act), window, cx);
+    }
+
+    /// Close an open area picker; returns whether one was open.
+    pub(in crate::ui::settings_window) fn close_search_picker(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let LoadState::Ready(ready) = &mut self.search.state
+            && ready.picker.take().is_some()
+        {
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     /// `Alt+↑/↓`: move the selected row of the active group.

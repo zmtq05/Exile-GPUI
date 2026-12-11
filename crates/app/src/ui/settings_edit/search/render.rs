@@ -18,7 +18,12 @@ use crate::ui::{
     theme::{self, ButtonKind, Theme},
 };
 
+mod conditions;
 mod tree;
+
+/// The entry editor's direct scroll children before its first condition group:
+/// caption, name, actions, body and the conditions header.
+pub(super) const FIRST_CONDITION_CHILD: usize = 5;
 
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn search_section(
@@ -70,7 +75,7 @@ impl SettingsWindow {
                                 "search-entry-editor",
                                 None,
                                 ui.editor_scroll,
-                                ui.column().child(ui.editor(self, ready)),
+                                ui.editor(self, ready),
                             )
                             .flex_1()
                             .min_w_0(),
@@ -100,6 +105,7 @@ impl SettingsWindow {
     ) -> SearchSection<'a, 'app> {
         SearchSection {
             theme: cx.global::<Theme>(),
+            names: &self.session.read(cx).session.pack().names,
             scale,
             cx,
             lists_scroll: &self.search.lists_scroll,
@@ -114,6 +120,7 @@ impl SettingsWindow {
 
 struct SearchSection<'a, 'a_app> {
     theme: &'a Theme,
+    names: &'a exile_core::datapack::Names,
     scale: f32,
     cx: &'a Context<'a_app, SettingsWindow>,
     lists_scroll: &'a ScrollHandle,
@@ -707,7 +714,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn notices(&self, ready: &ReadyState) -> Div {
-        let issues = ready.draft.issues();
+        let issues = ready.draft.issues(Some(self.names));
         if issues.is_empty()
             && !ready.copy_error
             && ready.status.is_none()
@@ -789,10 +796,11 @@ impl SearchSection<'_, '_> {
         let stale = matches!(ready.status, Some(SearchStatus::Stale));
         let errors = ready
             .draft
-            .issues()
+            .issues(None)
             .iter()
             .filter(|issue| !issue.warning)
             .count()
+            + ready.invalid_levels()
             + ready
                 .n_text
                 .iter()

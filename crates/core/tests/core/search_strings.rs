@@ -18,6 +18,7 @@ fn entry(body: &str) -> Result<SearchStrings, Diagnostic> {
 
 fn strings(values: &[&str]) -> Entry {
     Entry {
+        when: Vec::new(),
         name: "검색".into(),
         body: EntryBody::Strings(values.iter().map(|s| (*s).into()).collect()),
     }
@@ -25,6 +26,7 @@ fn strings(values: &[&str]) -> Entry {
 
 fn template(start: i32, min: i32, max: i32) -> Entry {
     Entry {
+        when: Vec::new(),
         name: "숫자".into(),
         body: EntryBody::Template {
             template: "황.{n}\\d".into(),
@@ -54,7 +56,7 @@ fn default_file_parses_to_one_empty_vendor_list() {
 #[test]
 fn default_file_roundtrips_byte_for_byte() {
     let parsed = parse(DEFAULT_SEARCH_STRINGS_TOML).unwrap();
-    assert!(parsed.issues().is_empty());
+    assert!(parsed.issues(None).is_empty());
     assert_eq!(parsed.to_toml(), DEFAULT_SEARCH_STRINGS_TOML);
 }
 
@@ -64,7 +66,7 @@ fn empty_lists_serialize_to_header_only() {
     let text = draft.to_toml();
     let (header, _) = DEFAULT_SEARCH_STRINGS_TOML.split_once("[[list]]").unwrap();
     assert_eq!(text, header);
-    assert!(draft.issues().is_empty());
+    assert!(draft.issues(None).is_empty());
     assert_eq!(parse(&text).unwrap(), draft);
 }
 
@@ -79,6 +81,7 @@ fn toml_roundtrips_escaped_strings_and_multiple_lists() {
                 name: format!("{special}\r\n다음 줄"),
                 entries: vec![
                     Entry {
+                        when: Vec::new(),
                         name: special.into(),
                         body: EntryBody::Strings(vec![special.into(), "\n한글\t끝".into()]),
                     },
@@ -90,6 +93,7 @@ fn toml_roundtrips_escaped_strings_and_multiple_lists() {
                 id: "universal".into(),
                 name: String::new(),
                 entries: vec![Entry {
+                    when: Vec::new(),
                     name: String::new(),
                     body: EntryBody::Template {
                         template: special.into(),
@@ -108,7 +112,7 @@ fn toml_roundtrips_escaped_strings_and_multiple_lists() {
     assert!(text.contains("strings = [\"\"]"));
     assert!(text.contains("n = { start = -10, min = -50, max = 5 }"));
     assert!(text.ends_with('\n'));
-    assert!(draft.issues().is_empty());
+    assert!(draft.issues(None).is_empty());
     assert_eq!(parse(&text).unwrap(), draft);
 }
 
@@ -120,7 +124,7 @@ fn list_id_issues_match_parser_errors() {
         };
         let error = parse(&draft.to_toml()).unwrap_err();
         assert_eq!(
-            draft.issues(),
+            draft.issues(None),
             [Issue {
                 list: 1,
                 entry: None,
@@ -135,6 +139,7 @@ fn list_id_issues_match_parser_errors() {
 #[test]
 fn entry_issues_match_parser_errors() {
     let invalid_templates = ["\0{n}", "", "숫자 없음", "{n}{n}"].map(|text| Entry {
+        when: Vec::new(),
         name: "숫자".into(),
         body: EntryBody::Template {
             template: text.into(),
@@ -160,7 +165,7 @@ fn entry_issues_match_parser_errors() {
         };
         let error = parse(&draft.to_toml()).unwrap_err();
         assert_eq!(
-            draft.issues(),
+            draft.issues(None),
             [Issue {
                 list: 0,
                 entry: Some(1),
@@ -179,6 +184,7 @@ fn long_strings_and_template_bounds_only_warn() {
         strings(&["값", &"한".repeat(251)]),
     ];
     let templates = [(246, -1000, 9), (247, -1, 1000)].map(|(prefix, min, max)| Entry {
+        when: Vec::new(),
         name: "숫자".into(),
         body: EntryBody::Template {
             template: format!("{}{{n}}", "한".repeat(prefix)),
@@ -192,7 +198,7 @@ fn long_strings_and_template_bounds_only_warn() {
         )],
     };
     assert_eq!(
-        draft.issues(),
+        draft.issues(None),
         [1, 2, 3].map(|index| Issue {
             list: 0,
             entry: Some(index),
@@ -501,6 +507,7 @@ fn render_rejects_over_250_chars() {
         assert!(self::entry(&format!("strings = ['{long}']")).is_ok());
     }
     let entry = Entry {
+        when: Vec::new(),
         name: "숫자".into(),
         body: EntryBody::Template {
             template: format!("{}{{n}}", "한".repeat(249)),
@@ -617,4 +624,137 @@ name = 'Flasks'
     assert!(!saved.contains("enabled = true"));
     assert_eq!(saved.matches("enabled = false").count(), 2);
     assert_eq!(SearchStrings::parse(path, &saved).unwrap(), data);
+}
+
+#[test]
+fn screen_conditions_round_trip_and_match_alternatives() {
+    use exile_core::search_strings::EntryContext;
+
+    let text = r#"[[list]]
+id = "vendor"
+name = "상인"
+[[list.entry]]
+name = "초반 상인"
+strings = ["x"]
+[[list.entry.when]]
+town = ["테스트 마을", "두 번째 마을"]
+level = { min = 3, max = 21 }
+[[list.entry.when]]
+previous = ["테스트 지역"]
+"#;
+    let search = parse(text).unwrap();
+    assert_eq!(parse(&search.to_toml()).unwrap(), search);
+    let entry = &search.lists[0].entries[0];
+    let town = EntryContext {
+        current_town: Some("두 번째 마을"),
+        level: Some(3),
+        previous_area: None,
+    };
+    assert!(entry.visible(town));
+    assert!(entry.visible(EntryContext {
+        level: Some(21),
+        ..town
+    }));
+    assert!(!entry.visible(EntryContext {
+        level: Some(22),
+        ..town
+    }));
+    assert!(!entry.visible(EntryContext {
+        level: Some(2),
+        ..town
+    }));
+    assert!(!entry.visible(EntryContext {
+        level: None,
+        ..town
+    }));
+    assert!(!entry.visible(EntryContext {
+        current_town: Some("다른 마을"),
+        ..town
+    }));
+    assert!(entry.visible(EntryContext {
+        previous_area: Some("테스트 지역"),
+        ..Default::default()
+    }));
+}
+
+#[test]
+fn invalid_condition_groups_report_spans_and_editor_issues() {
+    use exile_core::{
+        datapack::Names,
+        search_strings::{Condition, LevelRange},
+    };
+
+    let header = "[[list]]\nid = \"vendor\"\nname = \"Vendor\"\n[[list.entry]]\nname = \"Entry\"\nstrings = [\"x\"]\n";
+    for (suffix, line) in [
+        ("[[list.entry.when]]\n", 7),
+        ("[[list.entry.when]]\ntown = []\n", 8),
+        ("[[list.entry.when]]\nlevel = {}\n", 8),
+        ("[[list.entry.when]]\nlevel = { min = 4, max = 3 }\n", 8),
+        ("[[list.entry.when]]\nprevious = [1]\n", 8),
+        ("town = [\"테스트 마을\"]\n", 7),
+    ] {
+        let error = parse(&format!("{header}{suffix}")).unwrap_err();
+        assert_eq!(error.line, line, "{suffix}: {error:?}");
+    }
+    let universal = header.replace("vendor", "universal");
+    let error = parse(&format!(
+        "{universal}[[list.entry.when]]\nlevel = {{ min = 1 }}"
+    ))
+    .unwrap_err();
+    assert_eq!(error.line, 7);
+    assert!(error.message.contains("범용"));
+
+    let mut search = parse(&universal).unwrap();
+    search.lists[0].entries[0].when = vec![
+        Condition::default(),
+        Condition {
+            town: Some(vec![]),
+            level: Some(LevelRange {
+                min: None,
+                max: None,
+            }),
+            previous: None,
+        },
+        Condition {
+            previous: Some(vec!["모르는 지역".into()]),
+            ..Condition::default()
+        },
+    ];
+    let issues = search.issues(Some(&Names::default()));
+    assert_eq!(issues.iter().filter(|issue| !issue.warning).count(), 4);
+    let warnings: Vec<_> = issues.iter().filter(|issue| issue.warning).collect();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("조건 묶음 3"));
+    assert!(warnings[0].message.contains("모르는 지역"));
+}
+
+#[test]
+fn poe2_vendor_defaults_use_inclusive_character_level_ranges() {
+    use exile_core::{
+        game::Game,
+        search_strings::{EntryContext, default_toml},
+    };
+    let search = parse(default_toml(Game::Poe2)).unwrap();
+    assert_eq!(parse(&search.to_toml()).unwrap(), search);
+    let entries = &search.lists[0].entries;
+    for (level, expected) in [
+        (None, None),
+        (Some(0), None),
+        (Some(1), Some(0)),
+        (Some(21), Some(0)),
+        (Some(22), Some(1)),
+        (Some(45), Some(1)),
+        (Some(46), Some(2)),
+    ] {
+        let context = EntryContext {
+            level,
+            ..Default::default()
+        };
+        let visible: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| entry.visible(context).then_some(index))
+            .collect();
+        assert_eq!(visible, expected.into_iter().collect::<Vec<_>>());
+    }
 }

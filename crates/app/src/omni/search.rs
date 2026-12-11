@@ -7,7 +7,7 @@ use std::{
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, Image},
     game::Game,
-    search_strings::{DEFAULT_SEARCH_STRINGS_TOML, PASSIVE_TREE_ID, SearchStrings},
+    search_strings::{EntryContext, PASSIVE_TREE_ID, SearchStrings, default_toml},
     state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
 };
 
@@ -227,6 +227,7 @@ pub(super) fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
     open(state, MenuRequest::All)
 }
 pub fn capture_result(
+    context: EntryContext<'_>,
     state: &mut MenuState,
     result: CaptureResult,
     search: &SearchStrings,
@@ -245,7 +246,7 @@ pub fn capture_result(
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| entry.enabled());
+                .filter(|(_, entry)| entry.visible(context));
             let Some((entry_index, _)) = usable.next() else {
                 return MenuEffect::Notice(UiNotice::new(
                     "search-empty",
@@ -282,12 +283,13 @@ pub fn capture_result(
     }
 }
 
-pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
+pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<UiNotice>) {
+    let defaults = default_toml(game);
     let parsed = (|| {
         if !path.exists()
             && !recover_backup_if_missing(path)
                 .map_err(|e| format!("search_strings.toml: 백업 복원 실패 ({:?})", e.kind()))?
-            && save_atomic_if_matches(path, None, DEFAULT_SEARCH_STRINGS_TOML.as_bytes())
+            && save_atomic_if_matches(path, None, defaults.as_bytes())
                 .map_err(|_| "search_strings.toml: 기본 파일 저장 실패".to_owned())?
                 == ConditionalSave::Saved
         {
@@ -300,7 +302,7 @@ pub fn load_search_strings(path: &Path) -> (SearchStrings, Option<UiNotice>) {
         Err(error) => {
             log::warn!("{error}");
             (
-                SearchStrings::parse(path, DEFAULT_SEARCH_STRINGS_TOML).expect("내장 검색 목록"),
+                SearchStrings::parse(path, defaults).expect("내장 검색 목록"),
                 Some(UiNotice::new(
                     "search_strings",
                     format!("{error}\n내장 기본값을 씁니다"),
@@ -336,6 +338,7 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::search_strings::DEFAULT_SEARCH_STRINGS_TOML;
     use std::fs;
 
     #[test]
@@ -386,7 +389,7 @@ name = 'Flasks'
             }
             assert!(reload_notice.text.contains("이전 내용을 유지합니다"));
             if source.is_some() {
-                let (_, notice) = load_search_strings(&path);
+                let (_, notice) = load_search_strings(&path, Game::Poe1);
                 assert_eq!(
                     notice.unwrap().text,
                     format!("{detail}\n내장 기본값을 씁니다")
@@ -404,7 +407,7 @@ name = 'Flasks'
         fs::write(&path, &original).unwrap();
         fs::rename(&path, &backup).unwrap();
 
-        let (_, notice) = load_search_strings(&path);
+        let (_, notice) = load_search_strings(&path, Game::Poe1);
 
         assert!(notice.is_none());
         assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
@@ -419,7 +422,7 @@ name = 'Flasks'
         fs::write(&backup, DEFAULT_SEARCH_STRINGS_TOML).unwrap();
         fs::write(&path, &replacement).unwrap();
 
-        let (_, notice) = load_search_strings(&path);
+        let (_, notice) = load_search_strings(&path, Game::Poe1);
 
         assert!(notice.is_none());
         assert_eq!(fs::read(&path).unwrap(), replacement.as_bytes());

@@ -572,7 +572,14 @@ fn item_copy_opens_menu_without_waiting_for_capture() {
     let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
     pending_capture(&mut menu, id);
     assert!(menu.omni_copy(id, 1, Some(RING.into())));
-    let effect = menu.omni_effect(1, item, &search, || unreachable!(), &templates);
+    let effect = menu.omni_effect(
+        Default::default(),
+        1,
+        item,
+        &search,
+        || unreachable!(),
+        &templates,
+    );
     assert!(matches!(
         effect,
         MenuEffect::ItemMenu(menu) if menu.entries.first().is_some_and(|entry|
@@ -590,6 +597,7 @@ fn korean_poe1_map_copy_opens_map_info_with_item_links() {
     pending_capture(&mut menu, id);
     assert!(menu.omni_copy(id, 1, Some(MAP.into())));
     let effect = menu.omni_effect(
+        Default::default(),
         1,
         item,
         &SearchStrings { lists: Vec::new() },
@@ -622,6 +630,7 @@ fn disabled_map_info_keeps_the_poe1_item_menu() {
     let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
     assert!(menu.omni_copy(id, 1, Some(MAP.into())));
     let effect = menu.omni_effect(
+        Default::default(),
         1,
         item,
         &SearchStrings { lists: Vec::new() },
@@ -705,6 +714,7 @@ fn stash_item_short_press_never_searches() {
     assert!(menu.omni_hold(1, ActionPhase::Short, 150, 200));
     assert!(menu.omni_copy(id, 1, Some(RING.into())));
     let effect = menu.omni_effect(
+        Default::default(),
         1,
         item,
         &search,
@@ -839,6 +849,7 @@ fn omni_timer_delay_handles_wrapped_and_reversed_ticks() {
     assert!(menu.omni_copy(id, 1, Some(GEM.into())));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             1,
             item,
             &SearchStrings { lists: Vec::new() },
@@ -863,6 +874,7 @@ fn immediate_timer_arms_only_while_a_gem_is_held() {
         assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
         assert!(matches!(
             menu.omni_effect(
+                Default::default(),
                 1,
                 item,
                 &search,
@@ -878,6 +890,7 @@ fn immediate_timer_arms_only_while_a_gem_is_held() {
     assert!(menu.omni_timer(1, 300, 200));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             1,
             item,
             &search,
@@ -902,6 +915,7 @@ fn immediate_release_before_copy_never_arms_long_hold() {
     assert!(menu.omni_copy(id, 1, Some(GEM.into())));
     assert!(matches!(
         menu.omni_effect(
+            Default::default(),
             1,
             item,
             &search,
@@ -936,6 +950,7 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
     assert!(state.omni_hold(2, ActionPhase::Long, 400, 200));
     assert!(matches!(
         state.omni_effect(
+            Default::default(),
             2,
             item,
             &search,
@@ -948,6 +963,7 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
     assert!(!state.omni_hold(2, ActionPhase::Short, 410, 200));
     assert!(matches!(
         state.omni_effect(
+            Default::default(),
             2,
             item,
             &search,

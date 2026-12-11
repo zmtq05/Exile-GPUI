@@ -123,6 +123,7 @@ impl Coordinator {
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
             self.menu_state.omni_effect(
+                model.session.search_context(),
                 generation,
                 |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
                 &self.search,
@@ -133,6 +134,15 @@ impl Coordinator {
     }
 
     pub(super) fn handle_paste_outcome(&mut self, cx: &mut AsyncApp, outcome: PasteOutcome) {
+        if self.model.read_with(cx, |model, _| {
+            self.paste_state
+                .completed_vendor_search(&outcome, &model.session)
+        }) {
+            self.model.update(cx, |model, cx| {
+                model.session.clear_vendor_alert();
+                cx.notify();
+            });
+        }
         let was_wheel = self.paste_state.wheel.is_some();
         let foreground = self
             .attached

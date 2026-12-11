@@ -10,7 +10,7 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
     map_info::{MapInfoSettings, MapReport},
-    search_strings::{Cursor, SearchStrings, UNIVERSAL_ID},
+    search_strings::{SearchStrings, UNIVERSAL_ID},
 };
 use exile_platform::hook::{EndedMode, HookEvent};
 
@@ -443,7 +443,7 @@ pub struct PasteState {
     pending: VecDeque<Pending>,
     purchase_area: Option<u64>,
     pub wheel: Option<WheelSession>,
-    unrenderable_cursor: Option<Cursor>,
+    unrenderable: Option<WheelSession>,
     pub popup: Option<Rc<Purchase>>,
     shown_purchase: Option<u64>,
 }
@@ -479,25 +479,45 @@ mod tests {
     fn rejected_wheel_step_retries_before_advancing_to_third_entry() {
         let mut paste = PasteState::default();
         start_wheel(&mut paste, &["a", "b", "c"]);
-        let step = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        let step = paste
+            .step_for_epoch(false, 1, Default::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(step.text, "b");
 
         paste.outcome(PasteOutcome::ModifiersHeld { id: step.id });
 
         assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
-        assert_eq!(paste.step_for_epoch(false, 1).unwrap().unwrap().text, "b");
+        assert_eq!(
+            paste
+                .step_for_epoch(false, 1, Default::default())
+                .unwrap()
+                .unwrap()
+                .text,
+            "b"
+        );
     }
 
     #[test]
     fn rejected_wheel_step_can_retry_last_entry() {
         let mut paste = PasteState::default();
         start_wheel(&mut paste, &["a", "b"]);
-        let step = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        let step = paste
+            .step_for_epoch(false, 1, Default::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(step.text, "b");
 
         paste.outcome(PasteOutcome::ModifiersHeld { id: step.id });
 
-        assert_eq!(paste.step_for_epoch(false, 1).unwrap().unwrap().text, "b");
+        assert_eq!(
+            paste
+                .step_for_epoch(false, 1, Default::default())
+                .unwrap()
+                .unwrap()
+                .text,
+            "b"
+        );
     }
 
     #[test]
@@ -508,8 +528,14 @@ mod tests {
             ..PasteState::default()
         };
         start_wheel(&mut paste, &["a", "b", "c"]);
-        let second = paste.step_for_epoch(false, 1).unwrap().unwrap();
-        let third = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        let second = paste
+            .step_for_epoch(false, 1, Default::default())
+            .unwrap()
+            .unwrap();
+        let third = paste
+            .step_for_epoch(false, 1, Default::default())
+            .unwrap()
+            .unwrap();
 
         assert_eq!(second.text, "b");
         assert_eq!(third.text, "c");
@@ -521,15 +547,21 @@ mod tests {
             assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, index);
         }
         assert_eq!(paste.pending_id(), None);
-        assert!(paste.step_for_epoch(false, 1).is_none());
+        assert!(paste.step_for_epoch(false, 1, Default::default()).is_none());
     }
 
     #[test]
     fn rejected_wheel_step_preserves_later_queued_step() {
         let mut paste = PasteState::default();
         start_wheel(&mut paste, &["a", "b", "c"]);
-        let second = paste.step_for_epoch(false, 1).unwrap().unwrap();
-        let third = paste.step_for_epoch(false, 1).unwrap().unwrap();
+        let second = paste
+            .step_for_epoch(false, 1, Default::default())
+            .unwrap()
+            .unwrap();
+        let third = paste
+            .step_for_epoch(false, 1, Default::default())
+            .unwrap()
+            .unwrap();
 
         paste.outcome(PasteOutcome::ModifiersHeld { id: second.id });
         assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
@@ -549,9 +581,21 @@ mod tests {
         let oversized = "a".repeat(251);
         start_wheel(&mut paste, &["a", &oversized, "c"]);
 
-        assert!(paste.step_for_epoch(false, 1).unwrap().is_err());
+        assert!(
+            paste
+                .step_for_epoch(false, 1, Default::default())
+                .unwrap()
+                .is_err()
+        );
         assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, 0);
-        assert_eq!(paste.step_for_epoch(false, 1).unwrap().unwrap().text, "c");
+        assert_eq!(
+            paste
+                .step_for_epoch(false, 1, Default::default())
+                .unwrap()
+                .unwrap()
+                .text,
+            "c"
+        );
     }
 
     #[test]
@@ -569,10 +613,17 @@ mod tests {
         wheel.epoch = Some(2);
         let cursor = wheel.cursor;
 
-        assert!(paste.step_for_epoch(false, 1).is_none());
+        assert!(paste.step_for_epoch(false, 1, Default::default()).is_none());
         assert_eq!(paste.wheel.as_ref().unwrap().cursor, cursor);
         assert_eq!(paste.pending_id(), None);
-        assert_eq!(paste.step_for_epoch(false, 2).unwrap().unwrap().text, "b");
+        assert_eq!(
+            paste
+                .step_for_epoch(false, 2, Default::default())
+                .unwrap()
+                .unwrap()
+                .text,
+            "b"
+        );
     }
 
     #[test]
@@ -627,13 +678,17 @@ mod tests {
                 id: UNIVERSAL_ID.into(),
                 name: "범용".into(),
                 entries: vec![Entry {
+                    when: Vec::new(),
                     name: "검색".into(),
                     body: EntryBody::Strings(vec!["a".into()]),
                 }],
             }],
         };
         let mut paste = PasteState::default();
-        let direct = paste.pick(&search, UNIVERSAL_ID, 0).unwrap().unwrap();
+        let direct = paste
+            .pick(Default::default(), &search, UNIVERSAL_ID, 0)
+            .unwrap()
+            .unwrap();
         paste.end_wheel(1);
         assert_eq!(paste.pending_id(), Some(direct.id));
 
@@ -691,7 +746,7 @@ mod tests {
             true,
         );
         paste.wheel.as_mut().unwrap().epoch = Some(1);
-        assert!(paste.step_for_epoch(false, 1).is_some());
+        assert!(paste.step_for_epoch(false, 1, Default::default()).is_some());
         assert!(paste.is_purchase_sequence());
 
         session.apply_log(
@@ -704,7 +759,7 @@ mod tests {
         );
         assert!(paste.sync_popup(&session));
         assert!(paste.pending_id().is_none());
-        assert!(paste.step_for_epoch(false, 1).is_none());
+        assert!(paste.step_for_epoch(false, 1, Default::default()).is_none());
     }
 
     #[test]
@@ -725,4 +780,105 @@ mod tests {
         assert!(revision.apply(old_read, &mut templates).is_empty());
         assert_eq!(templates.0["vendor"][0].as_ref().err().unwrap(), "새 보정");
     }
+}
+
+#[test]
+fn screen_search_filters_candidates_and_skips_hidden_wheel_entries() {
+    use crate::capture_worker::CaptureResult;
+    use exile_core::search_strings::EntryContext;
+
+    let data = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        r#"
+[[list]]
+id = "vendor"
+name = "상인"
+[[list.entry]]
+name = "처음"
+strings = ["first", "next"]
+[[list.entry.when]]
+level = { max = 21 }
+[[list.entry]]
+name = "숨김"
+strings = ["hidden"]
+[[list.entry.when]]
+level = { min = 22 }
+[[list.entry]]
+name = "마지막"
+strings = ["last"]
+[[list.entry.when]]
+town = ["테스트 마을"]
+"#,
+    )
+    .unwrap();
+    let context = EntryContext {
+        level: Some(21),
+        current_town: Some("테스트 마을"),
+        previous_area: None,
+    };
+    let rows = crate::ui::search_menu::rows_for(
+        context,
+        &MenuRequest::Detected("vendor".into()),
+        &data,
+        false,
+        &|_| false,
+    );
+    assert_eq!(rows.len(), 2);
+    let mut menu = MenuState::new(Game::Poe2);
+    let detection = || CaptureResult::Detected {
+        list_id: "vendor".into(),
+    };
+    assert!(matches!(
+        capture_result(context, &mut menu, detection(), &data),
+        MenuEffect::Open(_)
+    ));
+    assert!(matches!(
+        capture_result(
+            EntryContext {
+                current_town: None,
+                ..context
+            },
+            &mut menu,
+            detection(),
+            &data
+        ),
+        MenuEffect::PasteNow { entry_index: 0, .. }
+    ));
+    assert!(matches!(
+        capture_result(EntryContext::default(), &mut menu, detection(), &data),
+        MenuEffect::Notice(_)
+    ));
+
+    let mut paste = PasteState::default();
+    assert!(paste.pick(context, &data, "vendor", 1).is_none());
+    let outcome = |id| crate::paste::PasteOutcome::Done { id, restored: true };
+    let first = paste.pick(context, &data, "vendor", 0).unwrap().unwrap();
+    assert_eq!(first.text, "first");
+    assert_eq!(
+        paste
+            .outcome_in_context(outcome(first.id), context)
+            .unwrap()
+            .text,
+        "처음 1/2 1/2"
+    );
+    paste.wheel.as_mut().unwrap().epoch = Some(1);
+    let next = paste.step_for_epoch(false, 1, context).unwrap().unwrap();
+    assert_eq!(next.text, "next");
+    let last = paste.step_for_epoch(false, 1, context).unwrap().unwrap();
+    assert_eq!(last.text, "last");
+    assert_eq!(
+        paste
+            .outcome_in_context(outcome(last.id), context)
+            .unwrap()
+            .text,
+        "마지막 2/2"
+    );
+    assert_eq!(
+        paste
+            .step_for_epoch(true, 1, context)
+            .unwrap()
+            .unwrap()
+            .text,
+        "first"
+    );
 }

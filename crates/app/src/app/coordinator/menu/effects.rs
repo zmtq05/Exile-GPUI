@@ -89,8 +89,14 @@ impl Coordinator {
                 } else {
                     None
                 };
-                let rows = rows_for(&request, &self.search, self.settings.guide.enabled, &|id| {
-                    self.templates.needs_calibration(id, context.as_ref())
+                let rows = self.model.read_with(cx, |model, _| {
+                    rows_for(
+                        model.session.search_context(),
+                        &request,
+                        &self.search,
+                        self.settings.guide.enabled,
+                        &|id| self.templates.needs_calibration(id, context.as_ref()),
+                    )
                 });
                 if context.is_some() {
                     self.menu_state.last_context = context;
@@ -129,11 +135,19 @@ impl Coordinator {
                     else {
                         return false;
                     };
-                    self.search
-                        .lists
-                        .iter()
-                        .find(|list| &list.id == list_id)
-                        .is_some_and(|list| list.entries[*entry_index].scrollable())
+                    let variants =
+                        self.search.lists.iter().any(|list| {
+                            &list.id == list_id && list.entries[*entry_index].scrollable()
+                        });
+                    variants
+                        || (list_id != exile_core::search_strings::UNIVERSAL_ID
+                            && rows.iter().any(|other| {
+                                matches!(other, crate::ui::search_menu::MenuRow::Item {
+                                list_id: other_list,
+                                entry_index: other_index,
+                                ..
+                            } if other_list == list_id && other_index != entry_index)
+                            }))
                 });
                 let context = SearchContext {
                     title: title.into(),
@@ -174,7 +188,14 @@ impl Coordinator {
                 entry_index,
             } => {
                 submit_search(
-                    self.paste_state.pick(&self.search, &list_id, entry_index),
+                    self.model.read_with(cx, |model, _| {
+                        self.paste_state.pick(
+                            model.session.search_context(),
+                            &self.search,
+                            &list_id,
+                            entry_index,
+                        )
+                    }),
                     &self.worker,
                     &mut self.windows.notices,
                 );

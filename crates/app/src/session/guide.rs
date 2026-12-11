@@ -190,8 +190,21 @@ impl Session {
                 .is_some_and(|area| area.as_str() == "1_1_1")
     }
 
-    pub(crate) fn vendor_level(&self) -> Option<u32> {
-        self.vendor_level
+    pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
+        let areas = &self.pack.names.areas;
+        exile_core::search_strings::EntryContext {
+            current_town: self
+                .last_area_for_omni()
+                .and_then(|id| areas.get(id))
+                .filter(|area| area.is_town)
+                .map(|area| area.ko.as_str()),
+            level: self.active_state().last_level,
+            previous_area: self
+                .last_non_town_area
+                .as_ref()
+                .and_then(|id| areas.get(id))
+                .map(|area| area.ko.as_str()),
+        }
     }
 
     pub(crate) fn clear_vendor_alert(&mut self) {
@@ -263,6 +276,16 @@ impl Session {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
                     None => self.last_observed_area = Some(area.clone()),
+                }
+                if !self
+                    .pack
+                    .names
+                    .areas
+                    .get(area)
+                    .is_some_and(|area| area.is_town)
+                    && self.last_non_town_area.as_ref() != Some(area)
+                {
+                    self.last_non_town_area = Some(area.clone());
                 }
                 if !self.guide_enabled {
                     return;
@@ -660,6 +683,7 @@ impl Session {
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.last_non_town_area = None;
         self.vendor_level = None;
         self.current_area_level = None;
         self.current_area_safe = false;

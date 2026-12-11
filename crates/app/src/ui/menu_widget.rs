@@ -24,7 +24,6 @@ pub(crate) enum WidgetCommand {
     Notepad,
     Alarm,
     MapTracker,
-    VendorSearch,
     ToggleTimer,
     ResetTimer,
 }
@@ -48,7 +47,6 @@ pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
 pub(crate) struct WidgetModules {
     pub guide: bool,
     pub campaign_timer: bool,
-    pub vendor_search: bool,
     pub cheatsheets: bool,
     pub anoints: bool,
     pub notepad: bool,
@@ -142,8 +140,7 @@ impl Render for MenuWidget {
                 None,
                 (self.modules.guide && self.modules.campaign_timer)
                     .then_some(("타이머", Some(Command::ToggleTimer))),
-                (self.modules.guide && self.modules.vendor_search)
-                    .then_some(("상점 검색", Some(Command::VendorSearch))),
+                None,
                 self.modules
                     .guide
                     .then_some(("가이드", Some(Command::Guide))),
@@ -336,7 +333,7 @@ mod tests {
     fn left_click_runs_primary_immediately() {
         let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
-        for label in ["가이드", "타이머", "상점 검색", "치트시트", "맵 기록"] {
+        for label in ["가이드", "타이머", "치트시트", "맵 기록"] {
             assert!(cx.debug_bounds(label).is_none(), "{label}");
         }
         assert!(cx.debug_bounds("화면 보정").is_some());

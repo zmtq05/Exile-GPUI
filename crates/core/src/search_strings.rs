@@ -14,7 +14,7 @@ use serde::Deserialize;
 use toml::Spanned;
 use toml_edit::{Array, Value};
 
-use crate::{Diagnostic, DiagnosticKind, line_col};
+use crate::{Diagnostic, DiagnosticKind, datapack::Names, game::Game, line_col};
 
 pub const MAX_STRING_CHARS: usize = 250;
 pub const MAX_NEW_LIST_ID_CHARS: usize = 64;
@@ -28,13 +28,41 @@ id = "vendor"
 name = "상인"
 "#;
 
-/// Kakao vendor search text, grouped by campaign gearing priorities.
-pub fn poe2_vendor_pattern(level: Option<u32>) -> &'static str {
-    match level {
-        Some(0..=21) => r#""이동 속도"|"최대 생명력""#,
-        Some(22..=45) | None => r#""이동 속도"|"저항"|"최대 생명력""#,
-        Some(_) => r#""이동 속도"|"저항"|"젬 레벨"|"정신력""#,
+const POE2_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
+# 범용 목록은 id = "universal" 목록과 [hotkeys] universal로 사용합니다.
+[[list]]
+id = "vendor"
+name = "상인"
+[[list.entry]]
+name = "레벨 1~21"
+strings = ['"이동 속도"|"최대 생명력"']
+[[list.entry.when]]
+level = { min = 1, max = 21 }
+[[list.entry]]
+name = "레벨 22~45"
+strings = ['"이동 속도"|"저항"|"최대 생명력"']
+[[list.entry.when]]
+level = { min = 22, max = 45 }
+[[list.entry]]
+name = "레벨 46 이상"
+strings = ['"이동 속도"|"저항"|"젬 레벨"|"정신력"']
+[[list.entry.when]]
+level = { min = 46 }
+"#;
+
+pub fn default_toml(game: Game) -> &'static str {
+    match game {
+        Game::Poe1 => DEFAULT_SEARCH_STRINGS_TOML,
+        Game::Poe2 => POE2_SEARCH_STRINGS_TOML,
     }
+}
+
+const UNIVERSAL_CONDITIONS: &str = "범용 목록에는 조건을 쓸 수 없습니다";
+const EMPTY_CONDITION: &str = "when 묶음에 조건이 하나 이상 필요합니다";
+const EMPTY_AREA_NAMES: &str = "지역 이름 목록에 비어 있지 않은 이름을 넣어야 합니다";
+
+fn empty_area_names(names: &[String]) -> bool {
+    names.is_empty() || names.iter().any(|name| name.trim().is_empty())
 }
 
 const DUPLICATE_LIST_ID: &str = "목록 id가 중복되었습니다";
@@ -69,6 +97,63 @@ pub struct List {
 pub struct Entry {
     pub name: String,
     pub body: EntryBody,
+    pub when: Vec<Condition>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Condition {
+    pub town: Option<Vec<String>>,
+    pub level: Option<LevelRange>,
+    pub previous: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelRange {
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+}
+
+impl LevelRange {
+    fn error(self) -> Option<&'static str> {
+        match (self.min, self.max) {
+            (None, None) => Some("level에 min 또는 max가 필요합니다"),
+            (Some(min), Some(max)) if min > max => Some("level의 min은 max 이하여야 합니다"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EntryContext<'a> {
+    pub current_town: Option<&'a str>,
+    pub level: Option<u32>,
+    pub previous_area: Option<&'a str>,
+}
+
+impl Condition {
+    fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub fn matches(&self, context: EntryContext<'_>) -> bool {
+        fn includes(names: &Option<Vec<String>>, area: Option<&str>) -> bool {
+            names
+                .as_ref()
+                .is_none_or(|names| area.is_some_and(|area| names.iter().any(|name| name == area)))
+        }
+
+        !self.is_empty()
+            && includes(&self.town, context.current_town)
+            && includes(&self.previous, context.previous_area)
+            && self.level.is_none_or(|range| {
+                context.level.is_some_and(|level| {
+                    range.error().is_none()
+                        && range.min.is_none_or(|min| level >= min)
+                        && range.max.is_none_or(|max| level <= max)
+                })
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +206,15 @@ struct RawEntry {
     strings: Option<Spanned<Vec<Spanned<String>>>>,
     template: Option<Spanned<String>>,
     n: Option<Spanned<NumberRange>>,
+    when: Option<Spanned<Vec<Spanned<RawCondition>>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCondition {
+    town: Option<Spanned<Vec<String>>>,
+    level: Option<Spanned<LevelRange>>,
+    previous: Option<Spanned<Vec<String>>>,
 }
 
 fn diagnostic(file: &Path, text: &str, offset: usize, message: String) -> Diagnostic {
@@ -219,6 +313,40 @@ impl SearchStrings {
             let mut entries = Vec::with_capacity(list.entry.len());
             for entry in list.entry {
                 let entry = entry.into_inner();
+                if id == UNIVERSAL_ID
+                    && let Some(groups) = &entry.when
+                {
+                    let offset = groups
+                        .get_ref()
+                        .first()
+                        .map_or_else(|| groups.span().start, |group| group.span().start);
+                    return Err(error(offset, UNIVERSAL_CONDITIONS));
+                }
+                let groups = entry.when.map(Spanned::into_inner).unwrap_or_default();
+                let mut when = Vec::with_capacity(groups.len());
+                for group in groups {
+                    let offset = group.span().start;
+                    let raw = group.into_inner();
+                    for names in [&raw.town, &raw.previous].into_iter().flatten() {
+                        if empty_area_names(names.get_ref()) {
+                            return Err(error(names.span().start, EMPTY_AREA_NAMES));
+                        }
+                    }
+                    if let Some(range) = &raw.level
+                        && let Some(message) = range.get_ref().error()
+                    {
+                        return Err(error(range.span().start, message));
+                    }
+                    let condition = Condition {
+                        town: raw.town.map(Spanned::into_inner),
+                        level: raw.level.map(Spanned::into_inner),
+                        previous: raw.previous.map(Spanned::into_inner),
+                    };
+                    if condition.is_empty() {
+                        return Err(error(offset, EMPTY_CONDITION));
+                    }
+                    when.push(condition);
+                }
                 let body = match (entry.strings, entry.template) {
                     (Some(strings), None) => {
                         let values = strings.get_ref();
@@ -276,6 +404,7 @@ impl SearchStrings {
                 entries.push(Entry {
                     name: entry.name.into_inner(),
                     body,
+                    when,
                 });
             }
             lists.push(List {
@@ -327,12 +456,32 @@ impl SearchStrings {
                     ),
                 }
                 .expect("String 쓰기는 실패하지 않음");
+                for condition in &entry.when {
+                    text.push_str("[[list.entry.when]]\n");
+                    for (key, names) in
+                        [("town", &condition.town), ("previous", &condition.previous)]
+                    {
+                        if let Some(names) = names {
+                            let values: Array = names.iter().map(String::as_str).collect();
+                            writeln!(text, "{key} = {}", Value::Array(values)).unwrap();
+                        }
+                    }
+                    if let Some(range) = condition.level {
+                        let mut values = toml_edit::InlineTable::new();
+                        for (key, bound) in [("min", range.min), ("max", range.max)] {
+                            if let Some(bound) = bound {
+                                values.insert(key, Value::from(i64::from(bound)));
+                            }
+                        }
+                        writeln!(text, "level = {values}").unwrap();
+                    }
+                }
             }
         }
         text
     }
 
-    pub fn issues(&self) -> Vec<Issue> {
+    pub fn issues(&self, names: Option<&Names>) -> Vec<Issue> {
         let mut issues = Vec::new();
         let mut ids = HashSet::with_capacity(self.lists.len());
         for (list_idx, list) in self.lists.iter().enumerate() {
@@ -360,6 +509,23 @@ impl SearchStrings {
                         warning: false,
                     });
                 };
+                if list.id == UNIVERSAL_ID && !entry.when.is_empty() {
+                    error(UNIVERSAL_CONDITIONS);
+                }
+                for (group, condition) in entry.when.iter().enumerate() {
+                    let report = |message| format!("조건 묶음 {} · {message}", group + 1);
+                    if condition.is_empty() {
+                        error(&report(EMPTY_CONDITION));
+                    }
+                    if let Some(message) = condition.level.and_then(LevelRange::error) {
+                        error(&report(message));
+                    }
+                    for areas in [&condition.town, &condition.previous].into_iter().flatten() {
+                        if empty_area_names(areas) {
+                            error(&report(EMPTY_AREA_NAMES));
+                        }
+                    }
+                }
                 let chars = match &entry.body {
                     EntryBody::Strings(strings) => {
                         if strings.is_empty()
@@ -395,6 +561,35 @@ impl SearchStrings {
                         }
                     }
                 };
+                if let Some(names) = names {
+                    for (group, name) in
+                        entry
+                            .when
+                            .iter()
+                            .enumerate()
+                            .flat_map(|(group, condition)| {
+                                [&condition.town, &condition.previous]
+                                    .into_iter()
+                                    .flatten()
+                                    .flatten()
+                                    .map(move |name| (group, name))
+                            })
+                    {
+                        if !name.trim().is_empty()
+                            && !names.areas.values().any(|area| &area.ko == name)
+                        {
+                            issues.push(Issue {
+                                list: list_idx,
+                                entry: Some(entry_idx),
+                                message: format!(
+                                    "조건 묶음 {} · 데이터 팩에 없는 지역 이름: {name}",
+                                    group + 1
+                                ),
+                                warning: true,
+                            });
+                        }
+                    }
+                }
                 if chars > MAX_STRING_CHARS {
                     issues.push(Issue {
                         list: list_idx,
@@ -422,6 +617,12 @@ impl SearchStrings {
 }
 
 impl Entry {
+    pub fn visible(&self, context: EntryContext<'_>) -> bool {
+        self.enabled()
+            && (self.when.is_empty()
+                || self.when.iter().any(|condition| condition.matches(context)))
+    }
+
     pub fn enabled(&self) -> bool {
         !matches!(&self.body, EntryBody::Strings(strings) if strings.len() == 1 && strings[0].is_empty())
     }
