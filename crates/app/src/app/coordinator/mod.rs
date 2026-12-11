@@ -273,7 +273,9 @@ pub(super) fn start(
     let tracker = Rc::new(RefCell::new(SaveTracker::default()));
     let observer_tracker = tracker.clone();
     let observer_home = dirs.game_home.clone();
-    let campaign_runs_file = dirs.game_home.join("campaign-runs.csv");
+    let campaign_runs_file = dirs
+        .game_home
+        .join(exile_core::timer::runs_filename(app_state.game));
     // One short row per finished campaign, so a direct read is cheap. Read it even with
     // the timer off, so turning the timer on later still compares against the best run.
     let best = match std::fs::read_to_string(&campaign_runs_file) {

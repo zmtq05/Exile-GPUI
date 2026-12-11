@@ -1,7 +1,7 @@
 [meta]
 format_version = 3
 act = 1
-datapack_min = "0.5"
+datapack_min = "1.0"
 
 [[section]]
 id = "a1"
@@ -47,7 +47,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_2.camp"
     when = { optionals = true }
-    text = "수수께끼의 야영지 체크포인트에서 미가공 스킬 젬"
+    text = "야영지 체크포인트에서 미가공 스킬 젬"
 
     [[section.page.step]]
     id = "a1.G1_3.devourer"
@@ -85,7 +85,7 @@ id = "a1"
     text = "{@hint:빛나는 뿌리} 따라 {@waypoint}활성화"
     hint = "glow-roots"
     refs = { area = "area:G1_6" }
-    sub = ["{@hint:버섯}을 따라 {area}에 들어가 입구의 거점만 활성화하고 돌아오기"]
+    sub = ["{@hint:버섯}을 따라 {area} 쪽 체크포인트 활성화"]
 
     [[section.page.step]]
     id = "a1.G1_4.vale"
@@ -142,23 +142,15 @@ id = "a1"
 
     [[section.page.step]]
     id = "a1.G1_4.return"
-    text = "{@portal}➞ {area}"
-    refs = { area = "area:G1_town" }
-
-  [[section.page]]
-  area = "G1_town" # 클리어펠 야영지 / Clearfell Encampment
-
-    [[section.page.step]]
-    id = "a1.G1_town.una"
-    text = "{@quest}우나와 대화"
-
-    [[section.page.step]]
-    id = "a1.G1_town.tangle"
-    text = "{@waypoint}➞ {area}"
+    text = "체크포인트로 {area} 이동"
     refs = { area = "area:G1_6" }
 
   [[section.page]]
   area = "G1_6" # 으스스한 덩굴 / The Grim Tangle
+
+    [[section.page.step]]
+    id = "a1.G1_6.una"
+    text = "{@quest}우나와 대화하고 체크포인트를 만져 뿌리 건너뛰기"
 
     [[section.page.step]]
     id = "a1.G1_6.rewards"
@@ -240,7 +232,7 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_8.rewards"
     when = { optionals = true }
-    text = "리그 보상: 제왕의 오브 / 룬 · 잊혀진 재물에서 미가공 보조 젬"
+    text = "리그 보상: 제왕의 오브 / 룬 · 외곽의 잊혀진 재물 체크포인트에서 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a1.G1_8.draven"
@@ -308,7 +300,8 @@ id = "a1"
     [[section.page.step]]
     id = "a1.G1_11.rewards"
     when = { optionals = true }
-    text = "리그 보상: 엑잘티드 오브 / 엑잘티드 오브 · 드라이어드의 의식: 미가공 보조 젬 · 의식: 미가공 스킬 젬"
+    text = "리그 보상: 엑잘티드 오브 / 엑잘티드 오브 · 드라이어드: 미가공 보조 젬"
+    sub = ["지역 중앙의 의식 체크포인트에서 미가공 스킬 젬"]
 
     [[section.page.step]]
     id = "a1.G1_11.crowbell"

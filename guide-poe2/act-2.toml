@@ -1,7 +1,7 @@
 [meta]
 format_version = 3
 act = 2
-datapack_min = "0.5"
+datapack_min = "1.0"
 
 [[section]]
 id = "a2"
@@ -275,6 +275,11 @@ id = "a2"
   area = "G2_4_3" # 묻힌 성소 / Buried Shrines
 
     [[section.page.step]]
+    id = "a2.G2_4_3.sarcophagus"
+    when = { optionals = true }
+    text = "석관 체크포인트에서 미가공 보조 젬"
+
+    [[section.page.step]]
     id = "a2.G2_4_3.rewards"
     when = { optionals = true }
     text = "리그 보상: ? / 하위 쥬얼러 오브 · 원소 공물 체크포인트에서 저항 반지와 룬"
@@ -337,7 +342,7 @@ id = "a2"
 
     [[section.page.step]]
     id = "a2.G2_7.zalmarath"
-    text = "{@kill}거상 잘마라트 · {@quest_item:화염 루비}"
+    text = "체크포인트에서 {@kill}거상 잘마라트 · {@quest_item:화염 루비}"
 
     [[section.page.step]]
     id = "a2.G2_7.return"

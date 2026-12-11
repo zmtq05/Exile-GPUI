@@ -1,7 +1,7 @@
 [meta]
 format_version = 3
 act = 3
-datapack_min = "0.5"
+datapack_min = "1.0"
 
 [[section]]
 id = "a3"
@@ -70,7 +70,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_3.crypts"
-    text = "{@area_move}➞ {area}"
+    text = "체크포인트 쪽에서 {@area_move}➞ {area}"
     refs = { area = "area:G3_4" }
 
   [[section.page]]
@@ -79,7 +79,7 @@ id = "a3"
     [[section.page.step]]
     id = "a3.G3_4.rewards"
     when = { optionals = true }
-    text = "리그 보상: 미가공 스킬 젬 / 마법 반지 · 지하실 체크포인트: 미가공 보조 젬"
+    text = "리그 보상: 미가공 스킬 젬 / 마법 반지 · 사제 체크포인트: 미가공 보조 젬"
 
     [[section.page.step]]
     id = "a3.G3_4.abyss"

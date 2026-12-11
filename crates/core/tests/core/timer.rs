@@ -24,13 +24,13 @@ fn campaign_clock_counts_partial_idle_boundary_and_excludes_unfocused_time() {
 }
 
 #[test]
-fn campaign_poe2_does_not_skip_acts_and_exports_one_interlude() {
+fn campaign_poe2_finishes_six_acts_on_entering_endgame() {
     let mut timer = CampaignTimer::default();
     timer.elapse(Duration::from_secs(60));
     assert_eq!(timer.display(Game::Poe2, false).total, 0);
     assert_eq!(timer.enter_area(Game::Poe2, 2, false), Split::Unchanged);
     assert!(timer.start(|| "2026-01-01T00:00:00Z".into()));
-    for act in [2, 3, 4, 6] {
+    for act in 2..=6 {
         timer.elapse(Duration::from_secs(60));
         assert_eq!(timer.enter_area(Game::Poe2, 10, false), Split::Unchanged);
         assert_eq!(timer.enter_area(Game::Poe2, act, true), Split::Unchanged);
@@ -45,18 +45,33 @@ fn campaign_poe2_does_not_skip_acts_and_exports_one_interlude() {
     let display = timer.display(Game::Poe2, false);
     assert_eq!(
         (display.act, display.current, display.total),
-        ("인터루드", 3, 243)
+        ("6막", 3, 303)
     );
     assert_eq!(display.status, TimerStatus::Completed);
     let csv = timer.csv(Game::Poe2).unwrap();
     assert_eq!(
         csv.header,
-        "시작 시각(UTC),1막,2막,3막,4막,인터루드,총 시간\n"
+        "시작 시각(UTC),1막,2막,3막,4막,5막,6막,총 시간\n"
     );
     assert_eq!(
         csv.row,
-        "\"2026-01-01T00:00:00Z\",1:00,1:00,1:00,1:00,0:03,4:03\n"
+        "\"2026-01-01T00:00:00Z\",1:00,1:00,1:00,1:00,1:00,0:03,5:03\n"
     );
+}
+
+#[test]
+fn saved_poe2_act_index_uses_the_current_act_order() {
+    let mut timer: CampaignTimer = serde_json::from_value(serde_json::json!({
+        "started_at": "2026-01-01T00:00:00Z",
+        "splits": vec![serde_json::json!({ "secs": 10, "nanos": 0 }); 4],
+        "act_index": 4,
+        "current": { "secs": 5, "nanos": 0 },
+        "completed": false
+    }))
+    .unwrap();
+    assert_eq!(timer.display(Game::Poe2, false).act, "5막");
+    assert_eq!(timer.enter_area(Game::Poe2, 6, false), Split::Advanced);
+    assert_eq!(timer.last_split(Game::Poe2), Some(("5막", 45)));
 }
 
 #[test]
@@ -78,25 +93,25 @@ fn best_run_reads_the_fastest_finished_row_back_from_the_csv() {
     let mut timer = CampaignTimer::default();
     timer.start(|| "2026-01-01T00:00:00Z, \"quoted\"".into());
     assert_eq!(timer.last_split(Game::Poe2), None);
-    for (act, seconds) in [(2, 60), (3, 70), (4, 80), (6, 90), (10, 3_600)] {
+    for (act, seconds) in [(2, 60), (3, 70), (4, 80), (5, 90), (6, 100), (10, 3_600)] {
         timer.elapse(Duration::from_secs(seconds));
         timer.enter_area(Game::Poe2, act, false);
         if act == 2 {
             assert_eq!(timer.last_split(Game::Poe2), Some(("1막", 60)));
         }
     }
-    assert_eq!(timer.last_split(Game::Poe2), Some(("인터루드", 3_900)));
+    assert_eq!(timer.last_split(Game::Poe2), Some(("6막", 4_000)));
     let csv = timer.csv(Game::Poe2).unwrap();
-    let slower = "\"slower\",2:00,1:00,1:00,1:00,1:05:00,1:10:00\n";
+    let slower = "\"slower\",2:00,1:00,1:00,1:00,1:00,1:05:00,1:11:00\n";
     let other_layout = "\"poe1\",0:01,0:01,0:01\n";
-    let broken = "\"broken\",1:00,x,1:00,1:00,1:00,0:30\n";
+    let broken = "\"broken\",1:00,x,1:00,1:00,1:00,1:00,0:30\n";
     let file = format!(
         "\u{FEFF}{}{slower}{}{other_layout}{broken}",
         csv.header, csv.row
     );
     assert_eq!(
         exile_core::timer::best_run(&file, Game::Poe2),
-        Some(vec![60, 130, 210, 300, 3_900])
+        Some(vec![60, 130, 210, 300, 400, 4_000])
     );
     assert_eq!(exile_core::timer::best_run(&csv.header, Game::Poe2), None);
     assert_eq!(exile_core::timer::best_run(&file, Game::Poe1), None);
@@ -107,7 +122,7 @@ fn timer_runtime_saturates_current_and_completed_csv() {
     let game = Game::Poe2;
     let mut timer = CampaignTimer::default();
     timer.start(|| "synthetic".into());
-    for (step, act) in [2, 3, 4, 6, 10].into_iter().enumerate() {
+    for (step, act) in [2, 3, 4, 5, 6, 10].into_iter().enumerate() {
         timer.elapse(Duration::MAX);
         timer.elapse(Duration::from_nanos(1));
         assert_eq!(timer.display(game, true).current, u64::MAX, "step={step}");
@@ -135,8 +150,8 @@ fn seeded_campaigns_match_integer_clock_and_act_model() {
             ),
             (
                 Game::Poe2,
-                &[1, 2, 3, 4, 6, 10],
-                &["1막", "2막", "3막", "4막", "인터루드"],
+                &[1, 2, 3, 4, 5, 6, 10],
+                &["1막", "2막", "3막", "4막", "5막", "6막"],
             ),
         ] {
             let mut rng = seed;

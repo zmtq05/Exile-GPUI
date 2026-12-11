@@ -62,16 +62,16 @@ cargo run -p datapack-build -- diff <이전 팩 폴더> <새 팩 폴더>
 
 ### PoE2 데이터 팩
 
-PoE2는 `--patch` 지정이 필수입니다(`latest` 불가). 산출물은 `build/poe2/`, 설정은 `tools/datapack/build-poe2.toml`입니다.
+PoE2 데이터 팩의 기본 패치는 `tools/datapack/build-poe2.toml`의 `patch`입니다. 추출 명령에도 같은 패치를 지정합니다. 산출물은 `build/poe2/`에 생성됩니다.
 
 ```powershell
-npm --prefix tools/extract run tables -- --game poe2 --patch 0.5.5.10
-cargo run -p datapack-build -- --game poe2 --patch 0.5.5.10 tables
-npm --prefix tools/extract run assets -- --game poe2 --patch 0.5.5.10
-cargo run -p datapack-build -- --game poe2 --patch 0.5.5.10 assets
+npm --prefix tools/extract run tables -- --game poe2 --patch 1.0.0.1
+cargo run -p datapack-build -- --game poe2 tables
+npm --prefix tools/extract run assets -- --game poe2 --patch 1.0.0.1
+cargo run -p datapack-build -- --game poe2 assets
 cargo run -p datapack-build -- --game poe2 layouts
 cargo run -p datapack-build -- --game poe2 hints
-cargo run -p datapack-build -- --game poe2 --patch 0.5.5.10 pack
+cargo run -p datapack-build -- --game poe2 pack
 cargo run -p datapack-build -- --game poe2 check --pack build/poe2/datapack-poe2
 ```
 

@@ -1,7 +1,7 @@
 [meta]
 format_version = 3
 act = 4
-datapack_min = "0.5"
+datapack_min = "1.0"
 
 [[section]]
 id = "a4"
@@ -426,6 +426,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_10.benedictus"
     text = "체크포인트에서 {@kill}유토피아의 첫 번째 전령, 베네딕투스"
+    sub = ["도입 연출은 Esc → 체크포인트에서 재소환으로 건너뛸 수 있음"]
 
     [[section.page.step]]
     id = "a4.G4_10.scene"

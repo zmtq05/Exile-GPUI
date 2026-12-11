@@ -935,7 +935,8 @@ impl SettingsWindow {
                 "settings-open-campaign-runs",
                 |this, cx| {
                     let home = this.game_home(cx)?;
-                    reveal_file_or_folder(&home.join("campaign-runs.csv"), &home)
+                    let game = this.session.read(cx).session.game();
+                    reveal_file_or_folder(&home.join(exile_core::timer::runs_filename(game)), &home)
                 },
                 scale,
                 cx,

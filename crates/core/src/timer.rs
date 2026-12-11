@@ -34,12 +34,21 @@ const POE2: Campaign = Campaign {
         (2, "2막"),
         (3, "3막"),
         (4, "4막"),
-        (6, "인터루드"),
+        (5, "5막"),
+        (6, "6막"),
     ],
+    // G_Endgame_Town은 WorldAreas에서 막 번호가 10이다.
     finish: 10,
 };
 
 const IDLE_LIMIT: Duration = Duration::from_secs(10);
+
+pub fn runs_filename(game: Game) -> &'static str {
+    match game {
+        Game::Poe1 => "campaign-runs.csv",
+        Game::Poe2 => "campaign-runs-1.0.csv",
+    }
+}
 
 fn campaign(game: Game) -> &'static Campaign {
     match game {

@@ -285,6 +285,65 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
 }
 
 #[test]
+fn poe2_campaign_advances_through_act_six_and_finishes_in_endgame() {
+    use exile_core::{datapack::AreaEntry, timer::TimerStatus};
+
+    let mut pack = mini_pack();
+    pack.meta.game = Game::Poe2;
+    for (area, act) in [
+        ("G2_town", 2),
+        ("G3_town", 3),
+        ("G4_town", 4),
+        ("G5_town", 5),
+        ("G6_town", 6),
+        ("G6_6_2", 6),
+        ("G_Endgame_Town", 10),
+    ] {
+        pack.names.areas.insert(
+            AreaId::from(area),
+            AreaEntry {
+                en: area.into(),
+                ko: area.into(),
+                act,
+                is_town: area.ends_with("_town") || act == 10,
+                level: None,
+            },
+        );
+    }
+    let pack = Arc::new(pack);
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.set_campaign_timer_enabled(true);
+    assert!(
+        session
+            .toggle_campaign_timer(|| "synthetic".into())
+            .unwrap()
+    );
+    for (area, label, status) in [
+        ("G2_town", "2막", TimerStatus::Running),
+        ("G3_town", "3막", TimerStatus::Running),
+        ("G4_town", "4막", TimerStatus::Running),
+        ("G5_town", "5막", TimerStatus::Running),
+        ("G6_town", "6막", TimerStatus::Running),
+        ("G6_6_2", "6막", TimerStatus::Running),
+        ("G_Endgame_Town", "6막", TimerStatus::Completed),
+    ] {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 0,
+                area: AreaId::from(area),
+                seed: None,
+            },
+            0,
+        );
+        let display = session.campaign_timer_display().unwrap();
+        assert_eq!((display.act, display.status), (label, status), "{area}");
+    }
+    assert_eq!(session.take_campaign_runs().len(), 1);
+}
+
+#[test]
 fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     use exile_core::{datapack::AreaEntry, timer::TimerStatus};
 
