@@ -247,6 +247,18 @@ impl SearchSection<'_, '_> {
                     ),
             )
             .child(
+                self.row().px(self.px(6.)).child(
+                    self.button(
+                        "search-add-universal-string",
+                        "+ 범용 문자열",
+                        ButtonKind::Primary,
+                        !ready.adding_list,
+                        Action::AddUniversalString,
+                    )
+                    .flex_1(),
+                ),
+            )
+            .child(
                 self.scroll("search-entries", None, self.lists_scroll, rows)
                     .flex_1(),
             )
@@ -313,7 +325,7 @@ impl SearchSection<'_, '_> {
                             "search-add-list-submit",
                             "추가",
                             ButtonKind::Primary,
-                            error.is_none(),
+                            error.is_none() || self.composing,
                             Action::AddList,
                         )),
                 );
@@ -348,7 +360,7 @@ impl SearchSection<'_, '_> {
                             "search-copy-expression",
                             copy,
                             ButtonKind::Normal,
-                            ready.copy_expression().is_some(),
+                            ready.copy_expression().is_some() || self.composing,
                             Action::CopyExpression,
                         ))
                         .child(self.button(

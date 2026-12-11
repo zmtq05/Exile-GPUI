@@ -112,7 +112,8 @@ impl SettingsWindow {
             editor_scroll: &self.search.editor_scroll,
             issues_scroll: &self.search.issues_scroll,
             saving: self.search_saving(cx),
-            blocked: self.search_blocked(cx),
+            pending_action: self.search.pending_button_action.is_some(),
+            composing: self.any_composing(cx),
             invalid_number: self.search.has_number_parse_error(),
         }
     }
@@ -127,7 +128,8 @@ struct SearchSection<'a, 'a_app> {
     editor_scroll: &'a ScrollHandle,
     issues_scroll: &'a ScrollHandle,
     saving: bool,
-    blocked: bool,
+    pending_action: bool,
+    composing: bool,
     invalid_number: bool,
 }
 
@@ -202,7 +204,10 @@ impl SearchSection<'_, '_> {
     }
 
     fn button_enabled(&self, valid: bool, action: &Action) -> bool {
-        valid && !self.blocked && !(self.invalid_number && action.needs_valid_number())
+        valid
+            && !self.saving
+            && !self.pending_action
+            && (self.composing || !self.invalid_number || !action.needs_valid_number())
     }
 
     fn bind_button(
@@ -233,11 +238,14 @@ impl SearchSection<'_, '_> {
                 }
             })
             .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                // The native composition can start before GPUI redraws this button.
-                let blocked = this.search_blocked(cx)
-                    || (action.needs_valid_number() && this.search.has_number_parse_error());
+                let composing = this.any_composing(cx);
+                let blocked = this.search_saving(cx)
+                    || this.search.pending_button_action.is_some()
+                    || (!composing
+                        && action.needs_valid_number()
+                        && this.search.has_number_parse_error());
                 // The settings root would otherwise take focus on mouse down.
-                if blocked || keep_focus {
+                if blocked || keep_focus || composing {
                     window.prevent_default();
                 }
                 if blocked {
@@ -252,7 +260,7 @@ impl SearchSection<'_, '_> {
                         ClickEvent::Touch(_) => !copy_expression,
                     };
                     if activate {
-                        this.search_action(action, window, cx);
+                        this.search_button_action(action, window, cx);
                     }
                 }))
             })
@@ -389,7 +397,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn movable(&self, group: RowGroup, index: usize) -> bool {
-        self.button_enabled(true, &group.wrap(RowAction::Move(index, index)))
+        !self.composing && self.button_enabled(true, &group.wrap(RowAction::Move(index, index)))
     }
 
     fn drop_target(&self, row: Div, group: RowGroup, index: usize, vertical: bool) -> Div {
@@ -571,15 +579,12 @@ impl SearchSection<'_, '_> {
                                             && field.read_only.is_none(),
                                         |input| input.debug_selector(|| "search-value".into()),
                                     )
-                                    .child(
-                                        self.input(
-                                            field,
-                                            format!("search-string-input-{index}"),
-                                            (strings.len() == 1)
-                                                .then_some("비워 두면 이 항목은 꺼집니다"),
-                                            false,
-                                        ),
-                                    ),
+                                    .child(self.input(
+                                        field,
+                                        format!("search-string-input-{index}"),
+                                        Some("게임 검색창에 붙여넣을 문자열"),
+                                        false,
+                                    )),
                             )
                             .child(self.caption(
                                 format!("{len}/{MAX_STRING_CHARS}"),
@@ -807,7 +812,8 @@ impl SearchSection<'_, '_> {
                 .enumerate()
                 .filter(|(index, _)| ready.invalid_number(*index))
                 .count();
-        let can_save = dirty && !applying && errors == 0;
+        let can_save =
+            !applying && ((dirty && errors == 0) || (self.composing && !ready.adding_list));
         self.row()
             .min_h(self.theme.px(44., self.scale))
             .px(self.theme.px(20., self.scale))
@@ -862,7 +868,7 @@ impl SearchSection<'_, '_> {
                 "search-revert",
                 "검색 목록 되돌리기",
                 ButtonKind::Quiet,
-                dirty || ready.has_invalid_numbers(),
+                dirty || ready.has_invalid_numbers() || self.composing,
                 Action::Revert,
             ))
             .when_else(

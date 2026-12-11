@@ -96,6 +96,10 @@ impl UiSettings {
         self.datapack.as_ref().map(|status| &status.state)
     }
 
+    pub(crate) fn has_pending_apply(&self) -> bool {
+        self.applying || self.apply_draft.is_some()
+    }
+
     pub(super) fn datapack_restart_failed(&self) -> bool {
         self.datapack
             .as_ref()

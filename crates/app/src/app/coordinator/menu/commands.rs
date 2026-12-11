@@ -59,6 +59,36 @@ fn manual_restart_failed(_: std::io::Error) -> UiNotice {
 }
 
 impl Coordinator {
+    pub(in crate::app::coordinator) fn handle_manual_restart(&mut self, cx: &mut AsyncApp) -> bool {
+        let allowed = self
+            .settings_door
+            .open
+            .as_ref()
+            .and_then(|(_, open)| {
+                open.handle()
+                    .update(cx, |view, _, cx| view.allow_external_restart(cx))
+                    .ok()
+            })
+            .unwrap_or_else(|| {
+                !self
+                    .settings_wiring
+                    .settings
+                    .read_with(cx, |settings, _| settings.has_pending_apply())
+            });
+        if !allowed {
+            let game = self.attached.as_ref().map(|current| current.game.hwnd);
+            self.open_settings(cx, self.settings_door.last_section(), game);
+            return false;
+        }
+        match restart::spawn_without_settings() {
+            Ok(()) => true,
+            Err(error) => {
+                self.windows.notices.push(manual_restart_failed(error));
+                false
+            }
+        }
+    }
+
     pub(super) fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if !self.settings.cheatsheets.enabled {
             return;
@@ -129,13 +159,7 @@ impl Coordinator {
                 }
                 return false;
             }
-            WidgetCommand::Restart => {
-                match restart::spawn_without_settings().map_err(manual_restart_failed) {
-                    Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
-                    Err(notice) => self.windows.notices.push(notice),
-                }
-                return false;
-            }
+            WidgetCommand::Restart => return self.handle_manual_restart(cx),
         };
         self.ready_menu = Some(MenuInput::Hook {
             event: HookEvent::Action {
@@ -214,12 +238,13 @@ impl Coordinator {
             }
             return;
         }
-        let commands = match (action.key, action.phase) {
-            (ActionKey::FastTravel, ActionPhase::Long) => {
-                chat_macros::fast_travel_menu(settings, self.settings.game)
-            }
+        let (title, commands) = match (action.key, action.phase) {
+            (ActionKey::FastTravel, ActionPhase::Long) => (
+                "빠른 이동",
+                chat_macros::fast_travel_menu(settings, self.settings.game),
+            ),
             (ActionKey::CustomMacros, ActionPhase::Long) => {
-                chat_macros::custom_menu(settings).to_vec()
+                ("사용자 명령", chat_macros::custom_menu(settings).to_vec())
             }
             _ => return,
         };
@@ -237,7 +262,14 @@ impl Coordinator {
             popup.close(cx, hook);
         }
         self.menu_state.close_search();
-        match OpenItemMenu::open_commands(cx, commands, current, generation, self.menu_tx.clone()) {
+        match OpenItemMenu::open_commands(
+            cx,
+            title,
+            commands,
+            current,
+            generation,
+            self.menu_tx.clone(),
+        ) {
             Ok(popup) => self.overlays.item_menu = Some(popup),
             Err(_) => {
                 log::warn!("채팅 매크로 메뉴 열기 실패");

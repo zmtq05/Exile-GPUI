@@ -270,6 +270,7 @@ pub struct SettingsWindow {
     font_error: bool,
     copy_diagnostics_error: bool,
     shortcut_error: Option<String>,
+    shortcut_task: Option<Task<()>>,
     user_sheets: Vec<super::cheatsheets::UserSheetEntry>,
     copy_diagnostics_task: Option<Task<()>>,
     map_mod_search: Entity<TextInput>,
@@ -289,6 +290,7 @@ pub struct SettingsWindow {
     edits: SettingsEdits,
     search: SearchEdits,
     close_armed: bool,
+    restart_blocked: bool,
     help_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -406,6 +408,7 @@ impl SettingsWindow {
             font_error: false,
             copy_diagnostics_error: false,
             shortcut_error: None,
+            shortcut_task: None,
             user_sheets: Vec::new(),
             copy_diagnostics_task: None,
             map_mod_search,
@@ -424,6 +427,7 @@ impl SettingsWindow {
             edits,
             search,
             close_armed: false,
+            restart_blocked: false,
             help_open: false,
             _subscriptions: subscriptions,
         };
@@ -521,6 +525,19 @@ impl SettingsWindow {
 
     fn has_unsaved_edits(&self, cx: &App) -> bool {
         self.edits.has_unsaved_changes(cx) || self.search.has_unsaved_changes()
+    }
+
+    fn blocks_external_restart(&self, cx: &App) -> bool {
+        self.settings.read(cx).applying
+            || self.has_unsaved_edits(cx)
+            || self.any_composing(cx)
+            || self.character.read(cx).is_renaming_guide()
+    }
+
+    pub(crate) fn allow_external_restart(&mut self, cx: &mut Context<Self>) -> bool {
+        self.restart_blocked = self.blocks_external_restart(cx);
+        cx.notify();
+        !self.restart_blocked
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {

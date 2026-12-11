@@ -540,6 +540,11 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     let field = cx.debug_bounds("settings-log_file").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_input("log.txt");
+    assert!(
+        !handle
+            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
+            .unwrap()
+    );
     settings.update(&mut app, |model, cx| {
         model.set_datapack_state(UpdateState::Ready {
             patch: "3.29.3.5".into(),
@@ -548,17 +553,58 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds(track).is_none());
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     let restart = "settings-datapack-update-restart";
     let button = cx.debug_bounds(restart).unwrap().center();
     cx.simulate_click(button, Modifiers::default());
     assert_eq!(RESTARTS.load(Ordering::Relaxed), 0);
 
+    let field = cx.debug_bounds("settings-log_file").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-restart-blocked").is_none());
+    assert!(
+        handle
+            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
+            .unwrap()
+    );
     let button = cx.debug_bounds(restart).unwrap().center();
     cx.simulate_click(button, Modifiers::default());
     assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "shell-shortcut", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    handle
+        .update(&mut app, |view, _, cx| {
+            let nested = cx.to_async();
+            view.run_shortcut(
+                "폴더 열기",
+                Ok(move || {
+                    // Simulate a Windows message dispatching GPUI work during the shell call.
+                    nested.update(|_| {});
+                    Err("테스트 오류".into())
+                }),
+                cx,
+            );
+            assert!(view.shortcut_error.is_none());
+        })
+        .unwrap();
+    app.run_until_parked();
+    handle
+        .update(&mut app, |view, _, _| {
+            assert_eq!(
+                view.shortcut_error.as_deref(),
+                Some("폴더 열기 실패 · 테스트 오류")
+            );
+            assert!(view.shortcut_task.is_none());
+        })
+        .unwrap();
     std::fs::remove_file(path).unwrap();
 }
 

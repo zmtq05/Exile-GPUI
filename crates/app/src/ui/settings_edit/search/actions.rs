@@ -3,7 +3,8 @@
 use exile_core::{
     datapack::Names,
     search_strings::{
-        Condition, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, new_list_id_error,
+        Condition, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, UNIVERSAL_ID,
+        new_list_id_error,
     },
 };
 use gpui::{Context, Focusable as _, Window};
@@ -13,6 +14,46 @@ use super::*;
 use crate::ui::{settings_window::SettingsEvent, text_input::TextInputClipboard};
 
 impl SettingsWindow {
+    pub(super) fn search_button_action(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_saving(cx) || self.search.pending_button_action.is_some() {
+            return;
+        }
+        if !self.any_composing(cx) {
+            self.search_action(action, window, cx);
+            return;
+        }
+
+        let action = Rc::new(action);
+        let pending = Rc::downgrade(&action);
+        self.search.pending_button_action = Some(action);
+        self.pending_input_focus = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+
+        // Frame callbacks run before drawing. Leave a frame for the root to draw without
+        // a text handler and for Windows to finish the previous IME composition.
+        let view = cx.weak_entity();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let Some(action) = pending.upgrade() else {
+                        return;
+                    };
+                    this.cancel_search_button_action();
+                    if this.focus_handle.is_focused(window) {
+                        this.search_action(*action, window, cx);
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
     pub(super) fn search_action(
         &mut self,
         action: Action,
@@ -123,6 +164,7 @@ impl SettingsWindow {
         let levels_ui = &mut self.search.level_inputs;
         let editor_scroll = &self.search.editor_scroll;
         let tree_scroll = &self.search.lists_scroll;
+        let add_universal = matches!(action, Action::AddUniversalString);
         let rebind = match action {
             Action::Select(list, entry) => {
                 let Some(record) = ready.draft.lists.get(list) else {
@@ -338,36 +380,58 @@ impl SettingsWindow {
                 }
                 None
             }
-            Action::AddEntry(template) => {
+            Action::AddEntry(_) | Action::AddUniversalString => {
                 if ready.adding_list {
+                    if add_universal {
+                        return;
+                    }
                     rebind_add(inputs, ready, false, cx);
+                }
+                if add_universal {
+                    let lists = &mut ready.draft.lists;
+                    let index = lists
+                        .iter()
+                        .position(|list| list.id == UNIVERSAL_ID)
+                        .unwrap_or_else(|| {
+                            let index = lists.len();
+                            lists.push(List {
+                                id: UNIVERSAL_ID.into(),
+                                name: "범용".into(),
+                                enabled: true,
+                                entries: Vec::new(),
+                            });
+                            index
+                        });
+                    ready.selected_list = Some(index);
+                    reset_scroll(editor_scroll);
                 }
                 let Some(list) = ready.list_mut() else { return };
                 let id = list.id.clone();
                 let index = list.entries.len();
-                list.entries.push(if template {
-                    Entry {
-                        name: "숫자 항목".into(),
-                        body: EntryBody::Template {
-                            template: "{n}".into(),
-                            n: NumberRange {
-                                start: 1,
-                                min: 1,
-                                max: 10,
+                list.entries
+                    .push(if matches!(action, Action::AddEntry(true)) {
+                        Entry {
+                            name: "숫자 항목".into(),
+                            body: EntryBody::Template {
+                                template: "{n}".into(),
+                                n: NumberRange {
+                                    start: 1,
+                                    min: 1,
+                                    max: 10,
+                                },
                             },
-                        },
-                        when: Vec::new(),
-                    }
-                } else {
-                    Entry {
-                        name: "문자열 항목".into(),
-                        body: EntryBody::Strings(vec![String::new()]),
-                        when: Vec::new(),
-                    }
-                });
+                            when: Vec::new(),
+                        }
+                    } else {
+                        Entry {
+                            name: "문자열 항목".into(),
+                            body: EntryBody::Strings(vec![String::new()]),
+                            when: Vec::new(),
+                        }
+                    });
                 ready.collapsed.remove(&id);
                 ready.selected_entry = Some(index);
-                ready.selected_string = None;
+                ready.selected_string = add_universal.then_some(0);
                 ready.reorder = RowGroup::Entry;
                 Some(Field::EntryName)
             }
@@ -536,6 +600,7 @@ impl SettingsWindow {
         if matches!(
             action,
             Action::AddEntry(_)
+                | Action::AddUniversalString
                 | Action::DuplicateEntry
                 | Action::Entry(RowAction::Move(..))
                 | Action::Select(..)
@@ -562,7 +627,9 @@ impl SettingsWindow {
                 .any(|field| field.entity.read(cx).focus_handle(cx).is_focused(window));
             *strings_ui = string_inputs(ready, cx);
             *levels_ui = level_inputs(ready, cx);
-            if focused_string {
+            if add_universal && let Some(input) = strings_ui.first() {
+                window.focus(&input.entity.read(cx).focus_handle(cx), cx);
+            } else if focused_string {
                 window.focus(&self.focus_handle, cx);
             }
         }

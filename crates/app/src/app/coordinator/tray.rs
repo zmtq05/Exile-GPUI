@@ -219,6 +219,7 @@ impl Coordinator {
                     input_age: last_input_age(),
                 });
             }
+            TrayCommand::Restart => return self.handle_manual_restart(cx),
             TrayCommand::Quit => return true,
         }
         false

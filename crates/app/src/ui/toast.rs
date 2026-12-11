@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay},
-    session::{NoticeAction, NoticeLevel, UiNotice},
+    session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
 };
 
 const MAX_WIDTH: u32 = 480;
@@ -62,7 +62,11 @@ mod tests {
     fn open_and_show_failures_share_notice_retry_limit() {
         let mut queue = NoticeQueue::default();
         let mut actionable = UiNotice::new("action", "action", NoticeLevel::Error);
-        actionable.actions.push(NoticeAction::KeepCopy { act: 3 });
+        actionable
+            .actions
+            .push(NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy {
+                act: 3,
+            }));
         queue.push(actionable, None);
         queue.push(UiNotice::new("passive", "passive", NoticeLevel::Info), None);
 
@@ -160,7 +164,9 @@ impl NoticeQueue {
             .iter()
             .position(|item| item.id == id && item.notice.actions.contains(&action))?;
         self.items.remove(index);
-        self.awaiting_copy_result.push(action.act());
+        if let Some(copy) = action.copy() {
+            self.awaiting_copy_result.push(copy.act());
+        }
         Some(action)
     }
 
@@ -176,13 +182,17 @@ impl NoticeQueue {
     pub fn reconcile_copies(
         &mut self,
         current: Vec<PublishedNotice>,
-        completed: Option<NoticeAction>,
+        completed: Option<CopyNoticeAction>,
     ) {
         if let Some(action) = completed {
             self.awaiting_copy_result.retain(|&act| act != action.act());
         }
         self.items.retain(|item| {
-            item.notice.actions.is_empty()
+            !item
+                .notice
+                .actions
+                .iter()
+                .any(|action| action.copy().is_some())
                 || current.iter().any(|now| now.notice.key == item.notice.key)
         });
         let plain: Vec<String> = current
@@ -191,7 +201,7 @@ impl NoticeQueue {
             .map(|now| now.notice.key.clone())
             .collect();
         for now in current {
-            let skip = match now.notice.actions.first() {
+            let skip = match now.notice.actions.iter().find_map(|action| action.copy()) {
                 Some(action) => {
                     self.awaiting_copy_result.contains(&action.act())
                         || self
@@ -346,7 +356,7 @@ impl NoticeWindows {
     pub(crate) fn reconcile_copies(
         &mut self,
         current: Vec<PublishedNotice>,
-        completed: Option<NoticeAction>,
+        completed: Option<CopyNoticeAction>,
     ) {
         self.queue.reconcile_copies(current, completed);
     }

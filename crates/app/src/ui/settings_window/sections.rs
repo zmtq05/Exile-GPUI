@@ -27,14 +27,17 @@ fn font_family_installed(name: &str) -> bool {
 }
 
 impl SettingsWindow {
-    pub(super) fn shortcut(
+    pub(super) fn shortcut<Open>(
         &self,
         label: &'static str,
         id: &'static str,
-        open: impl Fn(&Self, &Context<Self>) -> Result<(), String> + 'static,
+        prepare: impl Fn(&Self, &Context<Self>) -> Result<Open, String> + 'static,
         scale: f32,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement
+    where
+        Open: FnOnce() -> Result<(), String> + 'static,
+    {
         theme::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
             .self_start()
             .id(id)
@@ -44,12 +47,35 @@ impl SettingsWindow {
                 if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
                     && !this.any_composing(cx)
                 {
-                    this.shortcut_error = open(this, cx)
-                        .err()
-                        .map(|error| format!("{label} 실패 · {error}"));
-                    cx.notify();
+                    let open = prepare(this, cx);
+                    this.run_shortcut(label, open, cx);
                 }
             }))
+    }
+
+    pub(super) fn run_shortcut(
+        &mut self,
+        label: &'static str,
+        open: Result<impl FnOnce() -> Result<(), String> + 'static, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shortcut_task.is_some() {
+            return;
+        }
+        self.shortcut_error = None;
+        let section = self.section.get();
+        self.shortcut_task = Some(cx.spawn(async move |view, cx| {
+            // The shell can dispatch Windows messages before returning. Run it without an App borrow.
+            let error = open.and_then(|open| open()).err();
+            let _ = view.update(cx, |view, cx| {
+                view.shortcut_task = None;
+                if view.section.get() == section {
+                    view.shortcut_error = error.map(|error| format!("{label} 실패 · {error}"));
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     pub(super) fn game_home(&self, cx: &Context<Self>) -> Result<PathBuf, String> {
@@ -86,7 +112,7 @@ impl SettingsWindow {
             .child(div().child(self.shortcut(
                 label,
                 "settings-open-poe-re",
-                move |_, _| open_url(site),
+                move |_, _| Ok(move || open_url(site)),
                 scale,
                 cx,
             )))
@@ -621,8 +647,9 @@ impl SettingsWindow {
                                 .path
                                 .parent()
                                 .filter(|path| !path.as_os_str().is_empty())
-                                .ok_or("설정 폴더를 찾을 수 없습니다")?;
-                            open_folder(dir)
+                                .ok_or("설정 폴더를 찾을 수 없습니다")?
+                                .to_path_buf();
+                            Ok(move || open_folder(&dir))
                         },
                         scale,
                         cx,
@@ -936,7 +963,12 @@ impl SettingsWindow {
                 |this, cx| {
                     let home = this.game_home(cx)?;
                     let game = this.session.read(cx).session.game();
-                    reveal_file_or_folder(&home.join(exile_core::timer::runs_filename(game)), &home)
+                    Ok(move || {
+                        reveal_file_or_folder(
+                            &home.join(exile_core::timer::runs_filename(game)),
+                            &home,
+                        )
+                    })
                 },
                 scale,
                 cx,
@@ -1015,11 +1047,12 @@ impl SettingsWindow {
                             "settings-open-guide-folder",
                             |this, cx| {
                                 let configured = &this.edits.pending.pending().paths.guide_dir;
-                                if configured.is_empty() {
-                                    open_folder(&this.game_home(cx)?.join("guide"))
+                                let dir = if configured.is_empty() {
+                                    this.game_home(cx)?.join("guide")
                                 } else {
-                                    open_folder(Path::new(configured))
-                                }
+                                    PathBuf::from(configured)
+                                };
+                                Ok(move || open_folder(&dir))
                             },
                             scale,
                             cx,

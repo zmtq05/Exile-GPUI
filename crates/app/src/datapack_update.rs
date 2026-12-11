@@ -37,7 +37,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     app::PublicStartupError,
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeAction, NoticeLevel, UiNotice},
 };
 
 pub(crate) const RELEASE_URL: &str =
@@ -213,7 +213,11 @@ impl UpdateState {
             ),
             _ => return None,
         };
-        Some(UiNotice::new(UPDATE_NOTICE, text, level))
+        let mut notice = UiNotice::new(UPDATE_NOTICE, text, level);
+        if matches!(self, Self::Ready { .. }) {
+            notice.actions = vec![NoticeAction::RestartDatapack, NoticeAction::DismissDatapack];
+        }
+        Some(notice)
     }
 }
 

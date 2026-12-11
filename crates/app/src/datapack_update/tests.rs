@@ -392,6 +392,15 @@ fn background_states_read_as_settings_labels_and_notices() {
     for (state, label) in labels {
         assert_eq!(state.text(), label);
     }
+    assert_eq!(
+        UpdateState::Ready {
+            patch: NEW_PATCH.into()
+        }
+        .notice()
+        .unwrap()
+        .actions,
+        [NoticeAction::RestartDatapack, NoticeAction::DismissDatapack]
+    );
     let notice = |state: UpdateState| state.notice().map(|notice| (notice.text, notice.level));
     assert_eq!(
         notice(UpdateState::Ready {

@@ -37,6 +37,7 @@ impl SettingsWindow {
     ) {
         self.character.update(cx, |view, _| view.reset());
         self.edits.cancel_recording();
+        self.cancel_search_button_action();
         self.section.set(section);
         self.help_open = false;
         self.content_scroll.set_offset(point(px(0.), px(0.)));
@@ -263,6 +264,7 @@ impl Render for SettingsWindow {
         self.update_search_focus(window, cx);
         let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
+        self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
         let scale = window.scale_factor();
         let selected_section = self.section.get();
         let help = section_help(selected_section, self.poe1);
@@ -504,6 +506,13 @@ impl Render for SettingsWindow {
             .child(div().flex_shrink_0().h(border).bg(theme::SETTINGS_INK_EDGE))
             .when(self.close_armed && has_unsaved_edits, |frame| {
                 frame.child(self.close_warning(scale, cx))
+            })
+            .when(self.restart_blocked, |frame| {
+                frame.child(
+                    theme::settings_notice(true, theme, scale)
+                        .debug_selector(|| "settings-restart-blocked".into())
+                        .child("설정 편집을 마친 뒤 다시 시작하세요."),
+                )
             })
             .child(
                 div()

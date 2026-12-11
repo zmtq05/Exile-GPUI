@@ -49,20 +49,44 @@ pub enum PatchState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeAction {
+    GuideCopy(CopyNoticeAction),
+    RestartDatapack,
+    DismissDatapack,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyNoticeAction {
     ResetCopy { act: u8 },
     KeepCopy { act: u8 },
 }
 
-impl NoticeAction {
+impl CopyNoticeAction {
     pub(crate) fn act(self) -> u8 {
         let (Self::ResetCopy { act } | Self::KeepCopy { act }) = self;
         act
     }
 
-    pub fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
             Self::ResetCopy { .. } => "기본으로",
             Self::KeepCopy { .. } => "유지",
+        }
+    }
+}
+
+impl NoticeAction {
+    pub(crate) fn copy(self) -> Option<CopyNoticeAction> {
+        match self {
+            Self::GuideCopy(action) => Some(action),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GuideCopy(action) => action.label(),
+            Self::RestartDatapack => "지금 다시 시작",
+            Self::DismissDatapack => "나중에",
         }
     }
 }

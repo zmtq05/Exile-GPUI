@@ -2151,10 +2151,14 @@ fn stale_notice_per_act_with_two_actions() {
     for (notice, act) in notices.iter().zip([1, 3]) {
         assert_eq!(notice.key, format!("stale-copy-{act}"));
         assert_eq!(
-            notice.actions,
+            notice
+                .actions
+                .iter()
+                .filter_map(|action| action.copy())
+                .collect::<Vec<_>>(),
             vec![
-                NoticeAction::ResetCopy { act },
-                NoticeAction::KeepCopy { act }
+                CopyNoticeAction::ResetCopy { act },
+                CopyNoticeAction::KeepCopy { act }
             ]
         );
     }
@@ -2169,7 +2173,7 @@ fn copy_keep_then_no_notice() {
         copies_file: dirs.guide_copies_file.clone(),
         pack_dir,
     };
-    let action = select_copy_notice(&files, NoticeAction::KeepCopy { act: 1 });
+    let action = select_copy_notice(&files, CopyNoticeAction::KeepCopy { act: 1 });
     assert!(
         apply_notice_action(action, &files, "20261117010203")
             .unwrap()
@@ -2193,7 +2197,7 @@ fn copy_reset_then_no_notice_and_backup_exists() {
         copies_file: dirs.guide_copies_file.clone(),
         pack_dir,
     };
-    let action = select_copy_notice(&files, NoticeAction::ResetCopy { act: 1 });
+    let action = select_copy_notice(&files, CopyNoticeAction::ResetCopy { act: 1 });
     let notice = apply_notice_action(action, &files, "20261117010203")
         .unwrap()
         .unwrap();
@@ -2209,12 +2213,16 @@ fn copy_reset_then_no_notice_and_backup_exists() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-fn select_copy_notice(files: &CopyNoticeFiles, action: NoticeAction) -> NoticeAction {
+fn select_copy_notice(files: &CopyNoticeFiles, action: CopyNoticeAction) -> CopyNoticeAction {
     let mut queue = crate::ui::toast::NoticeQueue::default();
     let mut notices = files.notices().into_iter();
     let target = queue.push(notices.next().unwrap(), None);
     let other = queue.push(notices.next().unwrap(), None);
-    let chosen = queue.choose(target, action).unwrap();
+    let chosen = queue
+        .choose(target, crate::session::NoticeAction::GuideCopy(action))
+        .unwrap()
+        .copy()
+        .unwrap();
     assert!(queue.get(target).is_none());
     assert!(queue.get(other).is_some());
     chosen
@@ -2234,8 +2242,12 @@ fn copy_reset_collision_returns_error_without_removing_copy() {
         "기존 백업",
     )
     .unwrap();
-    let error = apply_notice_action(NoticeAction::ResetCopy { act: 1 }, &files, "20261117010203")
-        .unwrap_err();
+    let error = apply_notice_action(
+        CopyNoticeAction::ResetCopy { act: 1 },
+        &files,
+        "20261117010203",
+    )
+    .unwrap_err();
     assert_eq!(error.level, NoticeLevel::Error);
     assert!(error.actions.is_empty());
     assert!(dirs.user_guide.join("act-1.toml").exists());

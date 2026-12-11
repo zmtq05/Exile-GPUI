@@ -31,6 +31,7 @@ use crate::{
         take_menu_input,
         windows::reset_wheel,
     },
+    session::NoticeAction,
     ui::{cheatsheets::CheatSheetEvent, toast::PublishedNotice, tree_view::TreeOverlay},
     watch,
 };
@@ -331,15 +332,24 @@ impl Coordinator {
                     continue;
                 }
                 MenuInput::NoticeChoice { click, generation } => {
-                    if let Some(tx) = &self.copy_tx
-                        && self.foreground_epoch.accepts(generation)
+                    if self.foreground_epoch.accepts(generation)
                         && self
                             .attached
                             .as_ref()
                             .is_some_and(|current| game::foreground_pid() == Some(current.game.pid))
                         && let Some(action) = self.windows.notices.choose(click)
                     {
-                        let _ = tx.try_send(CopyNoticeInput::Action(action));
+                        match action {
+                            NoticeAction::GuideCopy(copy) => {
+                                if let Some(tx) = &self.copy_tx {
+                                    let _ = tx.try_send(CopyNoticeInput::Action(copy));
+                                }
+                            }
+                            NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {
+                                return true;
+                            }
+                            NoticeAction::RestartDatapack | NoticeAction::DismissDatapack => {}
+                        }
                     }
                     continue;
                 }

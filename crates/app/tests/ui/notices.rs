@@ -5,7 +5,7 @@ use std::{
 };
 
 use exile_app::{
-    session::{NoticeAction, NoticeLevel, UiNotice},
+    session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
     ui::toast::{ChoiceClick, MeasuredSize, NoticeQueue, NoticeView, PublishedNotice},
 };
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
@@ -149,8 +149,8 @@ fn choice(act: u8) -> UiNotice {
         detail: None,
         level: NoticeLevel::Info,
         actions: vec![
-            NoticeAction::ResetCopy { act },
-            NoticeAction::KeepCopy { act },
+            NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),
+            NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
         ],
     }
 }
@@ -158,8 +158,8 @@ fn choice(act: u8) -> UiNotice {
 #[test]
 fn choices_stack_at_twenty_two_percent_and_remain_until_selected() {
     for action in [
-        NoticeAction::ResetCopy { act: 3 },
-        NoticeAction::KeepCopy { act: 3 },
+        NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act: 3 }),
+        NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act: 3 }),
     ] {
         let mut queue = NoticeQueue::default();
         let first = queue.push(choice(3), Some(PhysicalPoint { x: -860, y: 360 }));
@@ -197,7 +197,7 @@ fn oversized_first_choice_moves_up_and_releases_the_next_choice() {
     for (id, act) in [(first, 1), (second, 2)] {
         queue.layout(rect(0, 0, 240, 120), 14, |_| Some((240, 300)), &mut rects);
         assert_eq!(rects, [(id, rect(0, 0, 240, 120))]);
-        let action = NoticeAction::KeepCopy { act };
+        let action = NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act });
         assert_eq!(queue.choose(id, action), Some(action));
     }
 }
@@ -296,7 +296,12 @@ fn choice_scrolls_its_explanation_while_the_actions_stay_visible() {
     );
     assert!(clicks.borrow().is_empty());
     cx.simulate_click(actions[0].center(), Modifiers::default());
-    assert_eq!(*clicks.borrow(), [NoticeAction::KeepCopy { act: 3 }]);
+    assert_eq!(
+        *clicks.borrow(),
+        [NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy {
+            act: 3
+        })]
+    );
 }
 
 #[test]
@@ -361,8 +366,8 @@ fn rendered_labels_trigger_their_own_actions() {
     assert_eq!(
         *clicks.borrow(),
         [
-            NoticeAction::KeepCopy { act: 3 },
-            NoticeAction::ResetCopy { act: 3 }
+            NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act: 3 }),
+            NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act: 3 })
         ]
     );
     let mut long = choice(3);
@@ -382,14 +387,15 @@ fn current(notices: Vec<UiNotice>) -> Vec<PublishedNotice> {
 #[test]
 fn recheck_before_the_file_operation_finishes_does_not_restore_the_choice() {
     let mut queue = NoticeQueue::default();
-    let keep = NoticeAction::KeepCopy { act: 3 };
+    let copy = CopyNoticeAction::KeepCopy { act: 3 };
+    let keep = NoticeAction::GuideCopy(copy);
     let id = queue.push(choice(3), None);
     assert_eq!(queue.choose(id, keep), Some(keep));
 
     queue.reconcile_copies(current(vec![choice(3)]), None);
     assert!(queue.keys().is_empty());
 
-    queue.reconcile_copies(current(vec![choice(3)]), Some(keep));
+    queue.reconcile_copies(current(vec![choice(3)]), Some(copy));
     assert_eq!(queue.keys(), ["stale-copy-3"]);
 }
 
@@ -399,9 +405,19 @@ fn resolved_copy_choices_are_removed_and_unrelated_notices_stay() {
     queue.push(choice(3), None);
     queue.push(choice(4), None);
     queue.push(notice("save-error", NoticeLevel::Error), None);
+    let mut ready = notice("datapack-update", NoticeLevel::Info);
+    ready.actions = vec![NoticeAction::RestartDatapack, NoticeAction::DismissDatapack];
+    let update = queue.push(ready, None);
 
     queue.reconcile_copies(current(vec![choice(4)]), None);
-    assert_eq!(queue.keys(), ["stale-copy-4", "save-error"]);
+    assert_eq!(
+        queue.keys(),
+        ["stale-copy-4", "save-error", "datapack-update"]
+    );
+    assert_eq!(
+        queue.choose(update, NoticeAction::RestartDatapack),
+        Some(NoticeAction::RestartDatapack)
+    );
 }
 
 #[test]

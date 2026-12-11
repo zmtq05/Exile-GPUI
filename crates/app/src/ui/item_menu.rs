@@ -14,6 +14,7 @@ pub enum ItemMenuEvent {
 }
 
 pub struct ItemMenuWindow {
+    title: &'static str,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
     scroll: ScrollHandle,
@@ -22,12 +23,20 @@ pub struct ItemMenuWindow {
 const ROW_HEIGHT: f32 = 34.;
 
 impl ItemMenuWindow {
+    pub(crate) const LINK_TITLE: &str = "아이템 링크";
+
     pub fn new(labels: Vec<SharedString>) -> Self {
         Self {
+            title: Self::LINK_TITLE,
             labels,
             notes: Vec::new(),
             scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(crate) fn with_title(mut self, title: &'static str) -> Self {
+        self.title = title;
+        self
     }
 
     pub fn with_notes(mut self, notes: Vec<SharedString>) -> Self {
@@ -103,7 +112,7 @@ impl Render for ItemMenuWindow {
                 }
             }))
         });
-        let header = theme::overlay_header("아이템 링크", None, theme, scale)
+        let header = theme::overlay_header(self.title, None, theme, scale)
             .debug_selector(|| "item-menu-header".into())
             .child(div().flex_1())
             .child(

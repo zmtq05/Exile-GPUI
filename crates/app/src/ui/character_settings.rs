@@ -171,6 +171,10 @@ impl CharacterSettings {
         self._rename_submit = None;
     }
 
+    pub(crate) fn is_renaming_guide(&self) -> bool {
+        self.rename.is_some()
+    }
+
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.model.read(cx).session.active_state();
         let name = if state.guide_name.is_empty() {

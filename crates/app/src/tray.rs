@@ -25,6 +25,7 @@ pub enum TrayCommand {
     OpenMapRunsFolder,
     ToggleDebug,
     ToggleLogPause,
+    Restart,
     Quit,
 }
 
@@ -164,6 +165,7 @@ struct MenuIds {
     toggle_map_tracker: MenuId,
     open_map_runs_folder: MenuId,
     toggle_log_pause: MenuId,
+    restart: MenuId,
     quit: MenuId,
 }
 
@@ -191,6 +193,8 @@ impl MenuIds {
             Some(TrayCommand::ToggleDebug)
         } else if id == &self.toggle_log_pause {
             Some(TrayCommand::ToggleLogPause)
+        } else if id == &self.restart {
+            Some(TrayCommand::Restart)
         } else if id == &self.quit {
             Some(TrayCommand::Quit)
         } else {
@@ -235,6 +239,7 @@ impl Tray {
         let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
         let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
         let separator = PredefinedMenuItem::separator();
+        let restart = MenuItem::new("다시 시작", true, None);
         let quit = MenuItem::new("종료", true, None);
         let ids = MenuIds {
             settings: settings.id().clone(),
@@ -248,6 +253,7 @@ impl Tray {
             open_map_runs_folder: open_map_runs_folder.id().clone(),
             toggle_debug: toggle_debug.id().clone(),
             toggle_log_pause: toggle_log_pause.id().clone(),
+            restart: restart.id().clone(),
             quit: quit.id().clone(),
         };
         let menu = Menu::with_items(&[
@@ -265,6 +271,7 @@ impl Tray {
             &toggle_debug,
             &toggle_log_pause,
             &separator,
+            &restart,
             &quit,
         ])
         .context("알림 영역 메뉴 생성 실패")?;
@@ -643,6 +650,7 @@ mod tests {
             open_map_runs_folder: MenuId::new("map-runs-folder"),
             toggle_debug: MenuId::new("debug"),
             toggle_log_pause: MenuId::new("log-pause"),
+            restart: MenuId::new("restart"),
             quit: MenuId::new("quit"),
         };
         for (id, expected) in [
@@ -656,6 +664,7 @@ mod tests {
             ("map-runs-folder", Some(TrayCommand::OpenMapRunsFolder)),
             ("debug", Some(TrayCommand::ToggleDebug)),
             ("log-pause", Some(TrayCommand::ToggleLogPause)),
+            ("restart", Some(TrayCommand::Restart)),
             ("quit", Some(TrayCommand::Quit)),
             (STATUS_ID, None),
             ("unrelated", None),

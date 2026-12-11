@@ -59,7 +59,7 @@ use crate::{
     paste::PasteOutcome,
     restart,
     save_queue::{SaveQueue, SaveTracker},
-    session::{DisplayedStep, NoticeAction, NoticeLevel, Session, UiNotice},
+    session::{CopyNoticeAction, DisplayedStep, NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tree_cache::TreeLoaded,
     ui::{
@@ -566,7 +566,7 @@ enum MenuInput {
     CopyNotices {
         outcome: Option<PublishedNotice>,
         notices: Vec<PublishedNotice>,
-        completed: Option<NoticeAction>,
+        completed: Option<CopyNoticeAction>,
     },
     SettingsClose(u64),
     SettingsCalibrate {

@@ -136,11 +136,20 @@ impl OpenItemMenu {
             )
         });
         let notes = menu.notes.into_iter().map(SharedString::from).collect();
-        Self::open(cx, rows, notes, current, generation, tx)
+        Self::open(
+            cx,
+            ItemMenuWindow::LINK_TITLE,
+            rows,
+            notes,
+            current,
+            generation,
+            tx,
+        )
     }
 
     pub(super) fn open_commands(
         cx: &mut AsyncApp,
+        title: &'static str,
         commands: Vec<String>,
         current: &Attached,
         generation: u64,
@@ -149,11 +158,12 @@ impl OpenItemMenu {
         let rows = commands
             .into_iter()
             .map(|command| (command.as_str().into(), ItemMenuChoice::Chat(command)));
-        Self::open(cx, rows, Vec::new(), current, generation, tx)
+        Self::open(cx, title, rows, Vec::new(), current, generation, tx)
     }
 
     fn open(
         cx: &mut AsyncApp,
+        title: &'static str,
         rows: impl Iterator<Item = (SharedString, ItemMenuChoice)>,
         notes: Vec<SharedString>,
         current: &Attached,
@@ -191,7 +201,9 @@ impl OpenItemMenu {
                     };
                     let _ = tx.try_send(input);
                 }));
-                ItemMenuWindow::new(labels).with_notes(notes)
+                ItemMenuWindow::new(labels)
+                    .with_title(title)
+                    .with_notes(notes)
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {

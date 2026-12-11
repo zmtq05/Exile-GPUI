@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use exile_core::{
@@ -36,6 +37,7 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     issues_scroll: ScrollHandle,
     path: Option<PathBuf>,
     state: LoadState,
+    pending_button_action: Option<Rc<Action>>,
     load_task: Option<Task<()>>,
     _add_list_submit: [Subscription; 2],
 }
@@ -623,6 +625,7 @@ enum Action {
     AddList,
     ConfirmListDelete(bool),
     AddEntry(bool),
+    AddUniversalString,
     DuplicateEntry,
     AddString,
     CopyExpression,
@@ -703,6 +706,7 @@ impl SearchEdits {
             issues_scroll: ScrollHandle::new(),
             path: None,
             state: LoadState::Idle,
+            pending_button_action: None,
             load_task: None,
             _add_list_submit: add_list_submit,
         }
@@ -913,6 +917,10 @@ fn level_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<[Se
 }
 
 impl SettingsWindow {
+    pub(in crate::ui::settings_window) fn cancel_search_button_action(&mut self) {
+        self.search.pending_button_action = None;
+    }
+
     pub fn update_search_calibration(
         &mut self,
         saved: &SearchStrings,
@@ -1046,7 +1054,9 @@ impl SettingsWindow {
     }
 
     fn search_blocked(&self, cx: &App) -> bool {
-        self.search_saving(cx) || self.any_composing(cx)
+        self.search_saving(cx)
+            || self.search.pending_button_action.is_some()
+            || self.any_composing(cx)
     }
 
     fn save_search(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {

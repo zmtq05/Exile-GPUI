@@ -77,7 +77,7 @@ impl SettingsWindow {
                             "settings-open-map-runs",
                             |this, cx| {
                                 let home = this.game_home(cx)?;
-                                reveal_file_or_folder(&home.join("map-runs.csv"), &home)
+                                Ok(move || reveal_file_or_folder(&home.join("map-runs.csv"), &home))
                             },
                             scale,
                             cx,
@@ -153,7 +153,7 @@ impl SettingsWindow {
             ButtonKind::Disabled
         };
         let user_sheet_button =
-            |label: &'static str, id: &'static str, run: fn(&mut Self, &Context<Self>)| {
+            |label: &'static str, id: &'static str, run: fn(&mut Self, &mut Context<Self>)| {
                 theme::settings_control(label, kind, theme, scale)
                     .id(id)
                     .debug_selector(move || id.into())
@@ -176,20 +176,20 @@ impl SettingsWindow {
             "이미지 폴더 열기",
             "settings-open-user-sheets",
             |this, cx| {
-                let result = this.game_home(cx).and_then(|home| {
-                    let dir = home.join("cheatsheets");
-                    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-                    open_folder(&dir)
+                let open = this.game_home(cx).map(|home| {
+                    move || {
+                        let dir = home.join("cheatsheets");
+                        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                        open_folder(&dir)
+                    }
                 });
-                this.shortcut_error = result
-                    .err()
-                    .map(|error| format!("이미지 폴더 열기 실패 · {error}"));
+                this.run_shortcut("이미지 폴더 열기", open, cx);
             },
         );
         let refresh = user_sheet_button(
             "다시 읽기",
             "settings-refresh-user-sheets",
-            Self::refresh_user_sheets,
+            |this, cx| this.refresh_user_sheets(cx),
         );
 
         div()

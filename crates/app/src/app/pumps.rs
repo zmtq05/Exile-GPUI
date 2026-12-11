@@ -26,7 +26,7 @@ use super::{MenuInput, OmniInput, state_recovery_notice};
 use crate::{
     omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
     paste::PasteWorker,
-    session::{NoticeAction, NoticeLevel, Session, UiNotice},
+    session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
         DebugState, SessionModel, acquire_popup::Input as AcquireInput, map_info::MAP_RANK_DIGITS,
         settings_window::UiSettings, toast::PublishedNotice,
@@ -49,8 +49,8 @@ pub(super) fn stale_notices(
                 detail: None,
                 level: NoticeLevel::Info,
                 actions: vec![
-                    NoticeAction::ResetCopy { act },
-                    NoticeAction::KeepCopy { act },
+                    NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),
+                    NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
                 ],
             }
         })
@@ -107,12 +107,12 @@ impl CopyNoticeFiles {
 }
 
 pub(super) fn apply_notice_action(
-    action: NoticeAction,
+    action: CopyNoticeAction,
     files: &CopyNoticeFiles,
     stamp: &str,
 ) -> Result<Option<UiNotice>, UiNotice> {
     let result = match action {
-        NoticeAction::ResetCopy { act } => {
+        CopyNoticeAction::ResetCopy { act } => {
             reset_act(act, &files.user_dir, &files.copies_file, stamp).map(|_| {
                 Some(UiNotice::new(
                     format!("copy-action-{act}"),
@@ -121,7 +121,7 @@ pub(super) fn apply_notice_action(
                 ))
             })
         }
-        NoticeAction::KeepCopy { act } => {
+        CopyNoticeAction::KeepCopy { act } => {
             keep_copy(act, &files.pack_dir, &files.copies_file).map(|()| None)
         }
     };
@@ -136,7 +136,7 @@ pub(super) fn apply_notice_action(
 
 pub(super) enum CopyNoticeInput {
     Recheck,
-    Action(NoticeAction),
+    Action(CopyNoticeAction),
 }
 
 pub(super) fn copy_notice_pump(
