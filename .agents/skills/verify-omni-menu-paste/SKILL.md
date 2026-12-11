@@ -1,56 +1,45 @@
 ---
 name: verify-omni-menu-paste
-description: "Formally verify Exile-GPUI's Omni-key 3-way join, SearchMenu/CursorExit dismissal lifecycle, and shared Win32 item_menu hook ownership with TLA+/TLC. Use whenever changing crates/app/src/omni/*, crates/app/src/app/coordinator/menu/{effects,commands,omni_input}.rs, crates/app/src/app/coordinator/panels.rs, or crates/app/src/app/coordinator/attachment.rs."
+description: "Check the Exile-GPUI Omni copy/capture/hold join, capture routing, search dismissal, and shared MenuWatch handoffs with TLC. Use when changing the files in the Coverage Record."
 ---
 
-# Verify Omni Key, Search Menu, and Shared Hook Ownership
-
-## Promise and Harm
-
-- **Promise 1 (`ItemMenuHookNotClobbered`):** While an `OpenItemMenu` is waiting for mouse-hook preparation or visible on screen, no stale `SearchDismissal` drop guard from a previously open `SearchMenu` wipes the shared `hook.controls.item_menu` watcher.
-  - *Harm if broken:* Opening a chat-macro menu while a search menu is open leaves `OpenItemMenu` stuck waiting forever or silently drops click-outside dismissal.
-- **Promise 2 (`NoDoubleActivateHook`):** `hook.activate_item_menu` is only called when `controls.item_menu.id == 0`.
-  - *Harm if broken:* Repositioning an already-active `SearchMenu` trips `debug_assert_eq!(self.id(), 0)` in debug builds and races `MenuWatch::outside()` in release builds.
-- **Promise 3 (`NoOverlayInBackground`):** Once the game loses foreground, no in-flight omni join, search menu, item menu, or mouse-hook dismissal remains active.
+# Verify Omni, search, and menu dismissal
 
 ## Coverage Record
 
-- **Sync commit:** `d175a05` (+ uncommitted working tree audited 2026-12-09)
-- **Covered files:**
-  - `crates/app/src/omni/mod.rs` (`MenuState`, `CursorExit`, `SearchDismissal`, `CaptureState`, `ForegroundEpoch`)
-  - `crates/app/src/omni/press.rs` (`OmniPress`, `OmniJoin`, `decide_by`)
-  - `crates/app/src/app/coordinator/menu/effects.rs` (`MenuEffect::Open`, `MenuEffect::ItemMenu`)
-  - `crates/app/src/app/coordinator/menu/commands.rs` (`handle_chat_macro_action` L270-279)
-  - `crates/app/src/app/coordinator/panels.rs` (`sync_panels` L322-343, L415-436)
-  - `crates/platform/src/hook/controls.rs` (`MenuWatch::activate` L68-80)
-- **Spec:** `.agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.tla`
-- **Config:** `.agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.cfg`
-- **View:** `.agents/skills/verify-omni-menu-paste/spec/view.mjs`
+**Sync commit** `0689b05` (previous record `d175a05` plus the fixes landed in `cdb951c`).
 
-Move the sync commit forward only after confirming that `OmniMenuPaste.tla` still describes the covered files at the new commit.
+| Model behavior | Rust sources and entry points |
+| --- | --- |
+| Omni admission, restart, copy, capture and hold | `crates/app/src/app/mod.rs` (`next_menu_input`, `route_omni_press`), `crates/app/src/omni/press.rs` (`decide_by`, `decide_screen`, `omni_effect`), `crates/app/src/app/coordinator/menu/omni_input.rs`, `crates/app/src/app/coordinator/menu/search.rs` (`handle_search_input`, `handle_paste_result`) |
+| Capture ownership, results and epochs | `crates/app/src/omni/mod.rs` (`CaptureState`, `ForegroundEpoch`), `crates/app/src/app/windows.rs` (`Attached::in_foreground`, `start_calibration`, `finish_calibration_capture`), `crates/app/src/app/coordinator/menu/calibration.rs`, `crates/app/src/app/pumps.rs` (hook foreground), `crates/app/src/app/coordinator/attachment.rs` |
+| Search and item menu handoff | `crates/app/src/omni/mod.rs` (`CursorExit`, `SearchDismissal`), `crates/app/src/omni/search.rs` (`capture_result`), `crates/app/src/app/coordinator/menu/{effects,commands,mod,overlay_inputs}.rs`, `crates/app/src/app/coordinator/{panels,lifecycle}.rs`, `crates/app/src/app/item_menu.rs` |
+| Map info and ESC widget | `crates/app/src/ui/map_info.rs` (`ClickWatch`, open/place/close), `crates/app/src/app/menu_widget.rs` (open/place/close), `crates/app/src/app/coordinator/menu/overlay_inputs.rs` (dismissal and widget input), `crates/platform/src/hook/{controls,keyboard,mouse}.rs` (`MenuWatch` and dismissal events) |
 
-## How to Run
+`cdb951c` changed the implementation of two existing promises. It drops the search guard through `close_search` before preparing the chat menu, and updates the active search rectangle via `update_item_menu_rect`. The later `12ebcdf` controls refactor retained separate item and ESC watchers. Gem-link and anoints changes move the out-of-scope outcomes of `decide_by` and do not change the modeled join. `21514e9` adds map rank interaction while retaining the outside-click watcher lifecycle.
 
-Check the model and inspect every result with the pstack `/statechart` skill on `.agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.tla` (using `--view .agents/skills/verify-omni-menu-paste/spec/view.mjs` and a fresh `--out` directory outside the repo).
+## Properties
 
-Direct TLC check (reproducible version: `tla2tools.jar` v1.7.4, Temurin Java 25):
+- `ItemMenuHookNotClobbered` requires a prepared watcher while an item menu waits and an active watcher once it is visible. A stale search guard could otherwise leave the menu waiting or unable to dismiss.
+- `NoDoubleActivateHook` checks the zero-active-ID precondition of `MenuWatch::activate` when the model arms or rearms a watch. Search reposition updates the rectangle in place. Map reposition clears before rearming.
+- `NoOverlayInBackground` requires the tracked menu, watch and join state to be cleared after foreground-loss handling. The live PID can change earlier than that cleanup.
+- `InputGuardsHold` records acceptance of invalid representative inputs or premature join decisions as a violation. In particular, a stale generation can be rejected while the game owns the current foreground, and a current generation is insufficient when another PID has focus.
+- `CaptureOwnership` checks the single detection request or full-client calibration request. Matching calibration IDs route to the calibration handler first. A matching capture ID can be consumed without producing an effect when its generation is stale.
+- TLC also checks types and deadlock.
+
+## Run from a scratch copy
+
+Copy `spec/*` into a fresh directory outside the checkout and run there with Java and `TLA2TOOLS` set.
 
 ```powershell
-java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config .agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.cfg .agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.tla
+java -XX:+UseParallelGC -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config OmniMenuPaste.cfg OmniMenuPaste.tla
+node --disable-warning=ExperimentalWarning "$statechartScript" OmniMenuPaste.tla --config OmniMenuPasteFlow.cfg --view view.mjs --out "$freshChartDirectory"
 ```
 
-## Status at Sync Commit
+Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the same invariants with `FlowOnly = TRUE` and illustrates immediate-profile search and item menu interactions. It keeps both asynchronous arrival orders, selection, outside click, and ESC dismissal.
 
-All invariants (`TypeOK`, `ItemMenuHookNotClobbered`, `NoDoubleActivateHook`, `NoOverlayInBackground`, `NoDeadlock`) **pass** after fixing:
-1. `commands.rs:270` (plus `attachment.rs:173` and `lifecycle.rs:204`): now calls `self.menu_state.close_search()` instead of direct `self.menu_state.open = None`, dropping `SearchDismissal` before `OpenItemMenu::open_commands` prepares the shared hook.
-2. `panels.rs:335`: now calls `hook.update_item_menu_rect(id, self.windows.menu_rect)` on `search_repositioned` instead of re-calling `activate_item_menu`.
+At this sync, TLC 2.19 reached 509 distinct states at depth 8 in the full config and 10 at depth 6 in the flow config. See the TLC reports and isolated mutation traces for the checked results. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant before updating the sync commit.
 
-## Bounds and Exclusions
+## Bounds
 
-- **Verified:** All interleavings of omni press, clipboard copy, screen capture, search/item menu open/close/reposition, chat-macro menu override, and foreground loss/gain (single active omni request).
-- **Not covered:** Multi-step wheel paste queue (`PasteState.pending` / `PasteWorker` OS SendInput timing), Win32 pixel coordinates, DPI scaling math, and `AcquireWindow` drag physics.
-
-## Interpreting Failures & Updating
-
-- If a covered file changed since the sync commit, first check whether the spec drifted or product code introduced a new interleaving. Replay any TLC counterexample against the real Rust code step by step.
-- Never weaken an invariant to make TLC pass. If behavior intentionally changed, update the TLA+ actions and invariants, re-run `/statechart`, and update the sync commit. Use `/maintain-formal-verification-skill` for routine resyncs.
+The model uses one attached live game process, one replaceable Omni request, one shared capture slot, one shared item/search/map watch and an independent ESC watch. ID and epoch comparisons are represented by equality classes, with no wraparound, native HWND reuse, hook inbox scheduling or pixel geometry. Coordinator input handling and its immediate menu effect share a transition. Worker copy/capture and hold events can arrive in either order. The copy result abstracts parsing, and screen outcomes omit passive-tree and direct-paste execution. Search and map placement are abstracted to the outcomes relevant to arming or disarming a watch. The calibration subflow checks routing and stale generations, starts with no menu displayed, and omits editor state, target expiry and request failure. The ESC subflow begins at delivery of the long-press event under the default-mode precondition and abstracts native dragging, submenu selection and geometry. For wheel paste and the purchase popup use `.agents/skills/wheel-paste-acquire/`.

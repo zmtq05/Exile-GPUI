@@ -1,0 +1,66 @@
+export const title = "Game connection, overlays, and auto-close";
+
+const labels = {
+    waiting: "Waiting for the first game",
+    attached: "Game connected",
+    queued: "Overlay waiting for game focus",
+    open: "Overlay open",
+    calibrating: "Calibrating from Settings",
+    interrupted: "Game disconnected with Settings hidden",
+    disconnected: "Waiting to reconnect or auto-close",
+    closed: "App closed",
+};
+
+export function state(v) {
+    if (v.quit) return labels.closed;
+    if (v.settings_hidden_by_cal) {
+        return v.attached ? labels.calibrating : labels.interrupted;
+    }
+    if (v.attached) {
+        if (v.overlay_slot === "queued") return labels.queued;
+        if (v.overlay_slot === "open") return labels.open;
+        return labels.attached;
+    }
+    return v.ever_attached ? labels.disconnected : labels.waiting;
+}
+
+export function group(v) {
+    if (v.quit) return "Closed";
+    if (v.settings_hidden_by_cal) return "Settings handoff";
+    return v.attached ? "Connected" : "Waiting";
+}
+
+export const colors = {
+    Closed: "tan",
+    "Settings handoff": "purple",
+    Connected: "teal",
+    Waiting: "orange",
+};
+
+const steps = {
+    AttachGame: "app connects to the game",
+    DetachWindow: "game connection is lost",
+    DetachWindowProcessAlive: "game connection is lost",
+    HookReconnectBlocked: "game connection is lost",
+    GameSwitchRestartFailed: "app could not restart for the other game",
+    GameProcessStarts: "game process starts",
+    ProbeIntervalElapsed: "app can check the game process again",
+    GameExits: "game connection is lost",
+    OpenSettings: "Settings or slots block auto-close",
+    CloseSettings: "Settings and slots no longer block auto-close",
+    RequestSettingsCalibration: "you start calibration from Settings",
+    AdvanceCalibration: "calibration progresses",
+    FinishOrAbortCalibration: "Settings returns after calibration ends",
+    QueueOverlayOpen: "you request an overlay [game out of focus]",
+    ConsumeOverlayOpen: "game gains focus and the overlay opens",
+    OpenOverlayNow: "you open an overlay [game in focus]",
+    AutoCloseTick: "auto-close timer expires [game process absent and Settings or slots do not block closing]",
+    Done: "app stays closed",
+};
+
+export function step(action, from) {
+    if (action === "CloseOrCancelOverlay") {
+        return from.overlay_slot === "queued" ? "queued request is canceled" : "overlay closes";
+    }
+    return steps[action];
+}

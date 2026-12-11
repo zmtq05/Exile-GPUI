@@ -1,177 +1,162 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols (post-seqlock fix):
- *   - hook::MenuWatch 7-atomic seqlock handshake & rect read (controls.rs:106-206)
- *     including panels.rs:335 calling hook.update_item_menu_rect(id, new_rect)
- *   - hook::Dispatcher per-key disposition (dispatch.rs:379-390)
- *   - Mode::Wheel WM_MOUSEWHEEL disposition with held modifiers (mouse.rs handle_mouse)
- *   - Mode::Default gem-links wheel (Controls::links_wheel, HookHandle::set_links_wheel,
- *     mouse.rs links branch, mode.rs sync_mode_at/mouse_watchdog, remove_mouse_hook)
- *   - WgcCapturer session closed flag & cached frame check (capture/wgc.rs:213-320)
+ * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to HEAD 0689b05:
+ *   - "menu":  hook::MenuWatch 7-atomic seqlock handshake & rect read (controls.rs:139-238)
+ *              including panels.rs search_repositioned -> hook.update_item_menu_rect
+ *   - "key":   hook::Dispatcher per-key latched/blocked/passed disposition (dispatch.rs:387-389)
+ *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs:228-243, 364-407)
+ *   - "wheel": Mode::Wheel modified-wheel pass-through and Mode::Default gem-links wheel
+ *              (controls.rs:59-85 set_links_wheel / links_wheel_passes, thread.rs:219-223,
+ *              mouse.rs:34-41, 181-238, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
+ *   - "cal":   calibration key ownership (keyboard.rs:95-135 calibration_pressed)
  *
- * Synced to HEAD cdb951c (+ Mode::Wheel modifier pass-through and gem-links
- * plain-wheel set stepping, links install-failure watchdog retry and try_read
- * contention pass, 2026-12-09).
+ * The parts share no variable. `part` picks one part per behavior, so TLC explores the
+ * sum of the parts instead of their product. Every invariant reads one part only, so a
+ * state that breaks it in the product projects to a reachable state of that part alone.
  *)
 EXTENDS Naturals
 
+CONSTANTS
+    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "cal"}
+    Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
+    WatchSet,        \* subset of {"off", "fixed", "scroll"}; must contain "off"
+    UseModifiers,    \* Ctrl/Shift/Alt/Win toggles
+    UseContention,   \* links_wheel try_read() may lose to a writer
+    UseInstallFail,  \* SetWindowsHookExW may fail in sync_mode_at
+    UseForeground    \* game foreground may change
+
 VARIABLES
+    part,
     \* MenuWatch cross-thread atomics (monotonic IDs; seqlock seq 0..6)
-    mw_next_id,          \* 1..2 monotonic opening IDs
-    mw_requested,        \* 0..2
-    mw_ready,            \* 0..2
-    mw_id,               \* 0..2
-    mw_seq,              \* 0..6 (even = quiescent, odd = store_rect in progress)
-    mw_origin_ver,       \* 0..2 (rect generation stored in origin atomic)
-    mw_size_ver,         \* 0..2 (rect generation stored in size atomic)
+    mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
     mw_writer_pc,        \* "idle" | "seq_odd" | "wrote_origin" | "wrote_size" | "seq_even"
     mw_writer_kind,      \* "none" | "activate" | "update"
-    mw_writer_id,        \* 0..2
-    mw_writer_ver,       \* 0..2
+    mw_writer_id, mw_writer_ver,
     mw_reader_pc,        \* "idle" | "read_seq" | "read_id" | "read_origin" | "read_size"
-    mw_reader_seq,       \* 0..6
-    mw_reader_id,        \* 0..2
-    mw_reader_origin,    \* 0..2
-    mw_reader_size,      \* 0..2
-    torn_rect_observed,  \* TRUE if outside() accepts a rect with origin_ver /= size_ver
+    mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
+    torn_rect_observed,  \* outside() accepted a rect with origin_ver /= size_ver
     \* Dispatcher single-key disposition
-    key_blocked,
-    key_passed,
-    key_latched,
+    key_blocked, key_passed, key_latched,
     \* WGC capture session
-    wgc_session,         \* "none" | "active" | "closed_flag"
-    wgc_has_cache,
-    wgc_stale_returned,
-    \* Mode::Wheel mouse-hook wheel disposition (mouse.rs handle_mouse)
+    wgc_session,         \* "none" | "active"
+    wgc_closed,          \* Session::closed (set by GraphicsCaptureItem::Closed)
+    wgc_cache,           \* Session::previous holds a cached frame
+    wgc_pc,              \* "idle" | "selected" | "checked" : WgcCapturer::capture_region progress
+    wgc_frame,           \* select_capture_frame returned a new frame
+    wgc_passed_closed,   \* the post-select check point was passed while closed was set
+    wgc_stale_returned,  \* a frame was returned after passing the check point while closed
+    \* Mode::Wheel / Mode::Default wheel disposition
     wh_mode,             \* "Default" | "Wheel" (Mode::Tree is out of scope here)
-    wh_mods,             \* Dispatcher::modifier_bits() != 0 (Ctrl/Shift/Alt/Win held)
-    wh_last,             \* "none" | "consumed" | "passed" : last WM_MOUSEWHEEL verdict
-    wh_last_mods,        \* modifiers held at the last WM_MOUSEWHEEL
-    wh_last_mode,        \* mode observed by the last WM_MOUSEWHEEL
-    wh_modified_emitted, \* TRUE if a modified wheel produced MouseEvent::Wheel/LinksWheel
-    \* Mode::Default gem-links wheel (controls.rs links_wheel, mouse.rs links branch)
+    wh_mods,             \* Dispatcher::modifier_bits() != 0
     wh_fg,               \* State::game_foreground
     wh_hook,             \* State::mouse_hook.is_some()
     wh_sync_pending,     \* WM_SYNC_MENUS posted by set_links_wheel, not yet handled
-    lw_watch,            \* "off" | "fixed" | "scroll" : links_wheel None / Some((rect,false)) / Some((rect,true))
-    wh_last_hooked,      \* hook installed and game foreground at the last WM_MOUSEWHEEL
-    wh_last_inside,      \* cursor inside the gem-links rect at the last WM_MOUSEWHEEL
-    wh_last_watch,       \* lw_watch observed by the last WM_MOUSEWHEEL
-    wh_last_event,       \* "none" | "wheel" | "links" : event emitted by the last WM_MOUSEWHEEL
-    wh_install_failed,   \* a wanted hook is missing because SetWindowsHookExW failed; mouse_watchdog retries
-    wh_last_contended    \* links_wheel try_read() lost to a writer at the last WM_MOUSEWHEEL
+    wh_install_failed,   \* a wanted hook is missing because SetWindowsHookExW failed
+    lw_watch,            \* Controls::links_wheel RwLock: "off" (None) | "fixed" | "scroll"
+    lw_active,           \* Controls::links_wheel_active AtomicBool
+    lw_writer,           \* "idle" | "locked": set_links_wheel wrote the RwLock, flag swap pending
+    wh_modified_emitted, \* a modified wheel produced MouseEvent::Wheel/LinksWheel
+    wh_last,             \* "none" | "consumed" | "passed" : last WM_MOUSEWHEEL verdict
+    wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
+    wh_last_watch,       \* RwLock content seen by the last WM_MOUSEWHEEL
+    wh_last_active,      \* links_wheel_active seen by the last WM_MOUSEWHEEL
+    wh_last_event,       \* "none" | "wheel" | "links"
+    wh_last_contended,
+    \* Calibration key (one slot, a Save key: Enter)
+    cal_active,          \* calibration_id() != 0 /\ game_foreground
+    cal_phys,            \* the key is physically held
+    cal_pressed,         \* calibration_pressed[slot]: "none" | "zero" (Some(0)) | "owner" (Some(id))
+    cal_last,            \* "none" | "consumed" | "passed" : verdict of the last key-down
+    cal_last_fresh,      \* the last key-down was a new physical press, not auto-repeat
+    cal_last_active,     \* calibration was active at the last key-down
+    cal_last_emitted     \* the last key-down emitted HookEvent::Calibration
 
-vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-          mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-          mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-          torn_rect_observed, key_blocked, key_passed, key_latched,
-          wgc_session, wgc_has_cache, wgc_stale_returned,
-          wh_mode, wh_mods, wh_last, wh_last_mods, wh_last_mode, wh_modified_emitted,
-          wh_fg, wh_hook, wh_sync_pending, lw_watch,
-          wh_last_hooked, wh_last_inside, wh_last_watch, wh_last_event,
-          wh_install_failed, wh_last_contended>>
-
-wheel_vars == <<wh_mode, wh_mods, wh_last, wh_last_mods, wh_last_mode, wh_modified_emitted,
-                wh_fg, wh_hook, wh_sync_pending, lw_watch,
-                wh_last_hooked, wh_last_inside, wh_last_watch, wh_last_event,
-                wh_install_failed, wh_last_contended>>
-
-last_vars == <<wh_last, wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
-               wh_last_watch, wh_last_event, wh_last_contended>>
+menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
+               mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
+               mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
+               torn_rect_observed>>
+key_vars == <<key_blocked, key_passed, key_latched>>
+wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
+              wgc_stale_returned>>
+wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_failed,
+                lw_watch, lw_active, lw_writer, wh_modified_emitted,
+                wh_last, wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
+                wh_last_watch, wh_last_active, wh_last_event, wh_last_contended>>
+cal_vars == <<cal_active, cal_phys, cal_pressed, cal_last, cal_last_fresh, cal_last_active,
+              cal_last_emitted>>
+vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
 
 Watches == {"off", "fixed", "scroll"}
 
-base_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-               mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-               mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-               torn_rect_observed, key_blocked, key_passed, key_latched,
-               wgc_session, wgc_has_cache, wgc_stale_returned>>
+MenuFrame == part = "menu" /\ UNCHANGED <<part, key_vars, wgc_vars, wheel_vars, cal_vars>>
+KeyFrame == part = "key" /\ UNCHANGED <<part, menu_vars, wgc_vars, wheel_vars, cal_vars>>
+WgcFrame == part = "wgc" /\ UNCHANGED <<part, menu_vars, key_vars, wheel_vars, cal_vars>>
+WheelFrame == part = "wheel" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, cal_vars>>
+CalFrame == part = "cal" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, wheel_vars>>
+
 
 TypeOK ==
+    /\ part \in Parts
     /\ mw_next_id \in 1..2
-    /\ mw_requested \in 0..2
-    /\ mw_ready \in 0..2
-    /\ mw_id \in 0..2
+    /\ mw_requested \in 0..2 /\ mw_ready \in 0..2 /\ mw_id \in 0..2
     /\ mw_seq \in 0..6
-    /\ mw_origin_ver \in 0..2
-    /\ mw_size_ver \in 0..2
+    /\ mw_origin_ver \in 0..2 /\ mw_size_ver \in 0..2
     /\ mw_writer_pc \in {"idle", "seq_odd", "wrote_origin", "wrote_size", "seq_even"}
     /\ mw_writer_kind \in {"none", "activate", "update"}
-    /\ mw_writer_id \in 0..2
-    /\ mw_writer_ver \in 0..2
+    /\ mw_writer_id \in 0..2 /\ mw_writer_ver \in 0..2
     /\ mw_reader_pc \in {"idle", "read_seq", "read_id", "read_origin", "read_size"}
     /\ mw_reader_seq \in 0..6
-    /\ mw_reader_id \in 0..2
-    /\ mw_reader_origin \in 0..2
-    /\ mw_reader_size \in 0..2
+    /\ mw_reader_id \in 0..2 /\ mw_reader_origin \in 0..2 /\ mw_reader_size \in 0..2
     /\ torn_rect_observed \in BOOLEAN
-    /\ key_blocked \in BOOLEAN
-    /\ key_passed \in BOOLEAN
-    /\ key_latched \in BOOLEAN
-    /\ wgc_session \in {"none", "active", "closed_flag"}
-    /\ wgc_has_cache \in BOOLEAN
-    /\ wgc_stale_returned \in BOOLEAN
+    /\ key_blocked \in BOOLEAN /\ key_passed \in BOOLEAN /\ key_latched \in BOOLEAN
+    /\ wgc_session \in {"none", "active"}
+    /\ wgc_closed \in BOOLEAN /\ wgc_cache \in BOOLEAN
+    /\ wgc_pc \in {"idle", "selected", "checked"}
+    /\ wgc_frame \in BOOLEAN /\ wgc_passed_closed \in BOOLEAN /\ wgc_stale_returned \in BOOLEAN
     /\ wh_mode \in {"Default", "Wheel"}
-    /\ wh_mods \in BOOLEAN
-    /\ wh_last \in {"none", "consumed", "passed"}
-    /\ wh_last_mods \in BOOLEAN
-    /\ wh_last_mode \in {"Default", "Wheel"}
+    /\ wh_mods \in BOOLEAN /\ wh_fg \in BOOLEAN /\ wh_hook \in BOOLEAN
+    /\ wh_sync_pending \in BOOLEAN /\ wh_install_failed \in BOOLEAN
+    /\ lw_watch \in Watches /\ lw_active \in BOOLEAN /\ lw_writer \in {"idle", "locked"}
     /\ wh_modified_emitted \in BOOLEAN
-    /\ wh_fg \in BOOLEAN
-    /\ wh_hook \in BOOLEAN
-    /\ wh_sync_pending \in BOOLEAN
-    /\ lw_watch \in Watches
-    /\ wh_last_hooked \in BOOLEAN
-    /\ wh_last_inside \in BOOLEAN
-    /\ wh_last_watch \in Watches
+    /\ wh_last \in {"none", "consumed", "passed"}
+    /\ wh_last_mods \in BOOLEAN /\ wh_last_mode \in {"Default", "Wheel"}
+    /\ wh_last_hooked \in BOOLEAN /\ wh_last_inside \in BOOLEAN
+    /\ wh_last_watch \in Watches /\ wh_last_active \in BOOLEAN
     /\ wh_last_event \in {"none", "wheel", "links"}
-    /\ wh_install_failed \in BOOLEAN
     /\ wh_last_contended \in BOOLEAN
+    /\ cal_active \in BOOLEAN /\ cal_phys \in BOOLEAN
+    /\ cal_pressed \in {"none", "zero", "owner"}
+    /\ cal_last \in {"none", "consumed", "passed"}
+    /\ cal_last_fresh \in BOOLEAN /\ cal_last_active \in BOOLEAN /\ cal_last_emitted \in BOOLEAN
 
 Init ==
+    /\ part \in Parts
     /\ mw_next_id = 1
-    /\ mw_requested = 0
-    /\ mw_ready = 0
-    /\ mw_id = 0
-    /\ mw_seq = 0
-    /\ mw_origin_ver = 0
-    /\ mw_size_ver = 0
-    /\ mw_writer_pc = "idle"
-    /\ mw_writer_kind = "none"
-    /\ mw_writer_id = 0
-    /\ mw_writer_ver = 0
-    /\ mw_reader_pc = "idle"
-    /\ mw_reader_seq = 0
-    /\ mw_reader_id = 0
-    /\ mw_reader_origin = 0
-    /\ mw_reader_size = 0
+    /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0 /\ mw_seq = 0
+    /\ mw_origin_ver = 0 /\ mw_size_ver = 0
+    /\ mw_writer_pc = "idle" /\ mw_writer_kind = "none" /\ mw_writer_id = 0 /\ mw_writer_ver = 0
+    /\ mw_reader_pc = "idle" /\ mw_reader_seq = 0 /\ mw_reader_id = 0
+    /\ mw_reader_origin = 0 /\ mw_reader_size = 0
     /\ torn_rect_observed = FALSE
-    /\ key_blocked = FALSE
-    /\ key_passed = FALSE
-    /\ key_latched = FALSE
-    /\ wgc_session = "none"
-    /\ wgc_has_cache = FALSE
-    /\ wgc_stale_returned = FALSE
-    /\ wh_mode = "Default"
-    /\ wh_mods = FALSE
-    /\ wh_last = "none"
-    /\ wh_last_mods = FALSE
-    /\ wh_last_mode = "Default"
+    /\ key_blocked = FALSE /\ key_passed = FALSE /\ key_latched = FALSE
+    /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
+    /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
+    /\ wh_mode = "Default" /\ wh_mods = FALSE /\ wh_fg = TRUE /\ wh_hook = FALSE
+    /\ wh_sync_pending = FALSE /\ wh_install_failed = FALSE
+    /\ lw_watch = "off" /\ lw_active = FALSE /\ lw_writer = "idle"
     /\ wh_modified_emitted = FALSE
-    /\ wh_fg = TRUE
-    /\ wh_hook = FALSE
-    /\ wh_sync_pending = FALSE
-    /\ lw_watch = "off"
-    /\ wh_last_hooked = FALSE
-    /\ wh_last_inside = FALSE
-    /\ wh_last_watch = "off"
-    /\ wh_last_event = "none"
-    /\ wh_install_failed = FALSE
-    /\ wh_last_contended = FALSE
+    /\ wh_last = "none" /\ wh_last_mods = FALSE /\ wh_last_mode = "Default"
+    /\ wh_last_hooked = FALSE /\ wh_last_inside = FALSE /\ wh_last_watch = "off"
+    /\ wh_last_active = FALSE /\ wh_last_event = "none" /\ wh_last_contended = FALSE
+    /\ cal_active = FALSE /\ cal_phys = FALSE /\ cal_pressed = "none"
+    /\ cal_last = "none" /\ cal_last_fresh = FALSE /\ cal_last_active = FALSE
+    /\ cal_last_emitted = FALSE
 
-\* --- MenuWatch 7-atomic seqlock protocol (controls.rs:117-206) ---
+\* ---------------------------------------------------------------------------
+\* MenuWatch 7-atomic seqlock protocol (controls.rs:139-238)
 
 PrepareMenu ==
+    /\ MenuFrame
     /\ mw_writer_pc = "idle"
     /\ mw_requested = 0
     /\ mw_id = 0
@@ -181,21 +166,21 @@ PrepareMenu ==
     /\ UNCHANGED <<mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
 HookConfirmReady ==
+    /\ MenuFrame
     /\ mw_requested /= 0
     /\ mw_ready /= mw_requested
     /\ mw_ready' = mw_requested
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
-\* MenuWatch::activate -> store_rect begins: seq.fetch_add(1) (controls.rs:151-177)
+\* MenuWatch::activate -> store_rect begins: seq.fetch_add(1)
 ActivateBegin ==
+    /\ MenuFrame
     /\ mw_writer_pc = "idle"
     /\ mw_requested /= 0
     /\ mw_ready = mw_requested
@@ -208,11 +193,11 @@ ActivateBegin ==
     /\ mw_writer_ver' = 1
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
-\* panels.rs:335 -> hook.update_item_menu_rect(id, new_rect) -> store_rect begins (controls.rs:158-177)
+\* panels.rs search_repositioned -> hook.update_item_menu_rect(id, rect) -> store_rect
 RepositionBegin ==
+    /\ MenuFrame
     /\ mw_writer_pc = "idle"
     /\ mw_id /= 0
     /\ mw_origin_ver = 1
@@ -224,31 +209,31 @@ RepositionBegin ==
     /\ mw_writer_ver' = 2
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
 StoreWriteOrigin ==
+    /\ MenuFrame
     /\ mw_writer_pc = "seq_odd"
     /\ mw_writer_pc' = "wrote_origin"
     /\ mw_origin_ver' = mw_writer_ver
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_size_ver,
                    mw_writer_kind, mw_writer_id, mw_writer_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
 StoreWriteSize ==
+    /\ MenuFrame
     /\ mw_writer_pc = "wrote_origin"
     /\ mw_writer_pc' = "wrote_size"
     /\ mw_size_ver' = mw_writer_ver
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver,
                    mw_writer_kind, mw_writer_id, mw_writer_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
 \* store_rect finishes: seq.fetch_add(1) (now even)
 StoreEndSeq ==
+    /\ MenuFrame
     /\ mw_writer_pc = "wrote_size"
     /\ mw_seq' = mw_seq + 1
     /\ IF mw_writer_kind = "update"
@@ -260,11 +245,11 @@ StoreEndSeq ==
             /\ UNCHANGED <<mw_writer_kind, mw_writer_id, mw_writer_ver>>
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
-\* activate publishes id after store_rect completes (controls.rs:155)
+\* activate publishes id after store_rect completes
 ActivatePublishId ==
+    /\ MenuFrame
     /\ mw_writer_pc = "seq_even"
     /\ mw_writer_kind = "activate"
     /\ mw_id' = mw_writer_id
@@ -274,10 +259,10 @@ ActivatePublishId ==
     /\ mw_writer_ver' = 0
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
 ClearMenu ==
+    /\ MenuFrame
     /\ mw_writer_pc = "idle"
     /\ (mw_id /= 0 \/ mw_requested /= 0)
     /\ mw_id' = 0
@@ -285,21 +270,21 @@ ClearMenu ==
     /\ UNCHANGED <<mw_next_id, mw_ready, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
                    mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched,
-                   wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   torn_rect_observed>>
 
-\* Hook callback MenuWatch::outside (controls.rs:184-205)
+\* Hook callback MenuWatch::outside
 ReaderReadSeq ==
+    /\ MenuFrame
     /\ mw_reader_pc = "idle"
     /\ mw_seq % 2 = 0
     /\ mw_reader_pc' = "read_seq"
     /\ mw_reader_seq' = mw_seq
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_id, mw_reader_origin, mw_reader_size, torn_rect_observed,
-                   key_blocked, key_passed, key_latched, wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   mw_reader_id, mw_reader_origin, mw_reader_size, torn_rect_observed>>
 
 ReaderReadId ==
+    /\ MenuFrame
     /\ mw_reader_pc = "read_seq"
     /\ IF mw_id = 0
        THEN /\ mw_reader_pc' = "idle"
@@ -310,28 +295,28 @@ ReaderReadId ==
             /\ UNCHANGED mw_reader_seq
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_origin, mw_reader_size, torn_rect_observed,
-                   key_blocked, key_passed, key_latched, wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   mw_reader_origin, mw_reader_size, torn_rect_observed>>
 
 ReaderReadOrigin ==
+    /\ MenuFrame
     /\ mw_reader_pc = "read_id"
     /\ mw_reader_pc' = "read_origin"
     /\ mw_reader_origin' = mw_origin_ver
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_seq, mw_reader_id, mw_reader_size, torn_rect_observed,
-                   key_blocked, key_passed, key_latched, wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   mw_reader_seq, mw_reader_id, mw_reader_size, torn_rect_observed>>
 
 ReaderReadSize ==
+    /\ MenuFrame
     /\ mw_reader_pc = "read_origin"
     /\ mw_reader_pc' = "read_size"
     /\ mw_reader_size' = mw_size_ver
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                    mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_seq, mw_reader_id, mw_reader_origin, torn_rect_observed,
-                   key_blocked, key_passed, key_latched, wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   mw_reader_seq, mw_reader_id, mw_reader_origin, torn_rect_observed>>
 
 ReaderVerifyIdAndSeq ==
+    /\ MenuFrame
     /\ mw_reader_pc = "read_size"
     /\ mw_reader_pc' = "idle"
     /\ torn_rect_observed' =
@@ -342,189 +327,265 @@ ReaderVerifyIdAndSeq ==
     /\ mw_reader_origin' = 0
     /\ mw_reader_size' = 0
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   key_blocked, key_passed, key_latched, wgc_session, wgc_has_cache, wgc_stale_returned>>
+                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver>>
 
-\* --- Dispatcher key disposition (dispatch.rs:387-389) ---
+MenuNext ==
+    \/ PrepareMenu \/ HookConfirmReady \/ ActivateBegin \/ RepositionBegin
+    \/ StoreWriteOrigin \/ StoreWriteSize \/ StoreEndSeq \/ ActivatePublishId \/ ClearMenu
+    \/ ReaderReadSeq \/ ReaderReadId \/ ReaderReadOrigin \/ ReaderReadSize
+    \/ ReaderVerifyIdAndSeq
 
-KeyDownLatch ==
-    /\ ~key_blocked /\ ~key_passed
-    /\ key_blocked' = TRUE
+\* ---------------------------------------------------------------------------
+\* Dispatcher per-key disposition (dispatch.rs:387-389, on_key 619-775)
+
+KeyIdle == ~key_blocked /\ ~key_passed /\ ~key_latched
+
+\* dispatch.rs:765-770: a consuming binding latches and blocks.
+KeyDownLatchConsume ==
+    /\ KeyFrame
+    /\ KeyIdle
+    /\ key_latched' = TRUE /\ key_blocked' = TRUE
+    /\ UNCHANGED key_passed
+
+\* dispatch.rs:765-770: a non-consuming binding (binding.consume = false) latches only;
+\* the key reaches the game and the action still fires.
+KeyDownLatchPass ==
+    /\ KeyFrame
+    /\ KeyIdle
     /\ key_latched' = TRUE
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_passed, wgc_session, wgc_has_cache, wgc_stale_returned>>
+    /\ UNCHANGED <<key_blocked, key_passed>>
 
+\* dispatch.rs:737 (acquire digit) and 567 (escape hold): blocked without a latch.
+KeyDownBlock ==
+    /\ KeyFrame
+    /\ KeyIdle
+    /\ key_blocked' = TRUE
+    /\ UNCHANGED <<key_latched, key_passed>>
+
+\* dispatch.rs:654, 712, 734, 743, 754 and pass_menu_escape 615.
 KeyDownPass ==
-    /\ ~key_blocked /\ ~key_passed
+    /\ KeyFrame
+    /\ KeyIdle
     /\ key_passed' = TRUE
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_latched, wgc_session, wgc_has_cache, wgc_stale_returned>>
+    /\ UNCHANGED <<key_latched, key_blocked>>
 
-KeyUp ==
-    /\ (key_blocked \/ key_passed)
-    /\ key_blocked' = FALSE
-    /\ key_passed' = FALSE
+\* dispatch.rs:777 cancel_key drops the latch; blocked stays until key-up.
+KeyCancel ==
+    /\ KeyFrame
+    /\ key_latched
     /\ key_latched' = FALSE
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, wgc_session, wgc_has_cache, wgc_stale_returned>>
+    /\ UNCHANGED <<key_blocked, key_passed>>
 
-\* --- WGC session closed & cached frame check (wgc.rs:228-243) ---
+\* dispatch.rs:661-695 key-up; reconcile_held_keys Some(false) (818-823) does the same.
+KeyUp ==
+    /\ KeyFrame
+    /\ (key_blocked \/ key_passed \/ key_latched)
+    /\ key_blocked' = FALSE /\ key_passed' = FALSE /\ key_latched' = FALSE
 
+\* dispatch.rs:815-817 reconcile_held_keys Some(true): passes a held key it does not own.
+KeyReconcileHeld ==
+    /\ KeyFrame
+    /\ ~key_blocked /\ ~key_latched
+    /\ ~key_passed
+    /\ key_passed' = TRUE
+    /\ UNCHANGED <<key_blocked, key_latched>>
+
+KeyNext ==
+    \/ KeyDownLatchConsume \/ KeyDownLatchPass \/ KeyDownBlock \/ KeyDownPass
+    \/ KeyCancel \/ KeyUp \/ KeyReconcileHeld
+
+\* ---------------------------------------------------------------------------
+\* WGC session closed flag vs capture (wgc.rs)
+
+\* capture_region -> bind (wgc.rs:384-390): a new Session with closed = false, no cache.
 WgcBind ==
-    /\ wgc_session = "none"
+    /\ WgcFrame
+    /\ wgc_session = "none" /\ wgc_pc = "idle"
     /\ wgc_session' = "active"
-    /\ wgc_has_cache' = FALSE
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched, wgc_stale_returned>>
+    /\ wgc_closed' = FALSE /\ wgc_cache' = FALSE
+    /\ UNCHANGED <<wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-WgcCacheFrame ==
-    /\ wgc_session = "active"
-    /\ ~wgc_has_cache
-    /\ wgc_has_cache' = TRUE
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched, wgc_session, wgc_stale_returned>>
+\* GraphicsCaptureItem::Closed handler (wgc.rs:317-319), any time.
+WgcItemClosed ==
+    /\ WgcFrame
+    /\ wgc_session = "active" /\ ~wgc_closed
+    /\ wgc_closed' = TRUE
+    /\ UNCHANGED <<wgc_session, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-WgcItemClosedCallback ==
-    /\ wgc_session = "active"
-    /\ wgc_session' = "closed_flag"
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched, wgc_has_cache, wgc_stale_returned>>
+\* capture (wgc.rs:364-367): a closed session is dropped before capture_region.
+WgcCaptureDropClosed ==
+    /\ WgcFrame
+    /\ wgc_session = "active" /\ wgc_pc = "idle" /\ wgc_closed
+    /\ wgc_session' = "none" /\ wgc_cache' = FALSE
+    /\ UNCHANGED <<wgc_closed, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-WgcCaptureAttempt ==
-    /\ wgc_session = "closed_flag"
-    /\ wgc_session' = "none"
-    /\ wgc_has_cache' = FALSE
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed, key_blocked, key_passed, key_latched, wgc_stale_returned>>
+\* select_capture_frame polls try_next_frame -> check_open (wgc.rs:239-241, 394-404).
+\* Closed -> RO_E_CLOSED -> is_session_invalid -> session = None (wgc.rs:369-375).
+WgcSelect ==
+    /\ WgcFrame
+    /\ wgc_session = "active" /\ wgc_pc = "idle"
+    /\ IF wgc_closed
+       THEN /\ wgc_session' = "none" /\ wgc_cache' = FALSE
+            /\ UNCHANGED <<wgc_pc, wgc_frame>>
+       ELSE /\ wgc_pc' = "selected" /\ wgc_frame' \in BOOLEAN
+            /\ UNCHANGED <<wgc_session, wgc_cache>>
+    /\ UNCHANGED <<wgc_closed, wgc_passed_closed, wgc_stale_returned>>
 
-\* --- Mode::Wheel / Mode::Default gem-links wheel disposition (mouse.rs handle_mouse) ---
-\* Popup pass-through and WheelGate throttling are abstracted away: a plain wheel
-\* that reaches the gate in Mode::Wheel is consumed (the gate either emits or swallows it).
-\* Every non-input step clears the last-input snapshot to keep the product small.
+\* session.check_open()? after selection (wgc.rs:406).
+WgcCheckOpen ==
+    /\ WgcFrame
+    /\ wgc_pc = "selected"
+    /\ IF wgc_closed
+       THEN /\ wgc_session' = "none" /\ wgc_cache' = FALSE /\ wgc_pc' = "idle"
+            /\ wgc_frame' = FALSE
+            /\ UNCHANGED wgc_passed_closed
+       ELSE /\ wgc_pc' = "checked" /\ wgc_passed_closed' = wgc_closed
+            /\ UNCHANGED <<wgc_session, wgc_cache, wgc_frame>>
+    /\ UNCHANGED <<wgc_closed, wgc_stale_returned>>
+
+\* New frame copied into previous (wgc.rs:458-471), or the deadline path returns the
+\* cached frame (wgc.rs:478-483); with no cache validate_cached_client_size times out.
+WgcReturn ==
+    /\ WgcFrame
+    /\ wgc_pc = "checked"
+    /\ wgc_pc' = "idle" /\ wgc_frame' = FALSE
+    /\ wgc_cache' = (wgc_cache \/ wgc_frame)
+    /\ wgc_stale_returned' = (wgc_stale_returned \/ ((wgc_frame \/ wgc_cache) /\ wgc_passed_closed))
+    /\ UNCHANGED <<wgc_session, wgc_closed, wgc_passed_closed>>
+
+WgcNext ==
+    \/ WgcBind \/ WgcItemClosed \/ WgcCaptureDropClosed \/ WgcSelect \/ WgcCheckOpen \/ WgcReturn
+
+\* ---------------------------------------------------------------------------
+\* Mode::Wheel / Mode::Default gem-links wheel (mouse.rs handle_mouse)
+\* Popup pass-through and WheelGate throttling are abstracted away: a plain wheel that
+\* reaches the gate in Mode::Wheel is consumed. Every non-input step clears the snapshot.
 
 ClearLast ==
-    /\ wh_last' = "none"
-    /\ wh_last_mods' = FALSE
-    /\ wh_last_mode' = "Default"
-    /\ wh_last_hooked' = FALSE
-    /\ wh_last_inside' = FALSE
-    /\ wh_last_watch' = "off"
-    /\ wh_last_event' = "none"
-    /\ wh_last_contended' = FALSE
+    /\ wh_last' = "none" /\ wh_last_mods' = FALSE /\ wh_last_mode' = "Default"
+    /\ wh_last_hooked' = FALSE /\ wh_last_inside' = FALSE /\ wh_last_watch' = "off"
+    /\ wh_last_active' = FALSE /\ wh_last_event' = "none" /\ wh_last_contended' = FALSE
 
-\* remove_mouse_hook keeps the hook for held tree buttons (abstracted away) and for
-\* links_wheel_needs_mouse = game_foreground /\ links_wheel_active.
-LinksNeedsMouse(fg, watch) == fg /\ watch /= "off"
+\* mouse.rs:34-36 links_wheel_needs_mouse reads the flag, never the RwLock.
+LinksNeedsMouse(fg, active) == fg /\ active
 
 \* sync_mode_at: Mode::Wheel always wants the hook; Mode::Default only for links.
-HookWanted(mode, fg, watch) == mode = "Wheel" \/ LinksNeedsMouse(fg, watch)
+HookWanted(mode, fg, active) == mode = "Wheel" \/ LinksNeedsMouse(fg, active)
 
-\* store_mode + WM_SET_MODE -> sync_mode_at installs the hook.
 EnterWheel ==
+    /\ WheelFrame
+    /\ "Wheel" \in Modes
     /\ wh_mode = "Default"
     /\ wh_mode' = "Wheel"
     /\ wh_hook' = TRUE
     /\ wh_install_failed' = FALSE
     /\ ClearLast
-    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending, lw_watch>>
+    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
+                   lw_watch, lw_active, lw_writer>>
 
-\* Mouse button down in Mode::Wheel -> end_mode -> remove_mouse_hook (unless menus/links need it).
-\* remove_mouse_hook never installs: a hook missing after a failed install stays missing.
+\* Mouse button down in Mode::Wheel -> end_mode -> remove_mouse_hook (mouse.rs:38-41).
 EndWheel ==
+    /\ WheelFrame
     /\ wh_mode = "Wheel"
     /\ wh_mode' = "Default"
-    /\ wh_hook' = (wh_hook /\ LinksNeedsMouse(wh_fg, lw_watch))
+    /\ wh_hook' = (wh_hook /\ LinksNeedsMouse(wh_fg, lw_active))
     /\ ClearLast
-    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending, lw_watch,
-                   wh_install_failed>>
+    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
+                   lw_watch, lw_active, lw_writer, wh_install_failed>>
 
-\* Ctrl/Shift/Alt/Win down or up updates Dispatcher sides; neither ends Mode::Wheel.
 ToggleModifier ==
+    /\ WheelFrame
+    /\ UseModifiers
     /\ wh_mods' = ~wh_mods
     /\ ClearLast
-    /\ UNCHANGED <<wh_mode, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending, lw_watch,
-                   wh_install_failed>>
+    /\ UNCHANGED <<wh_mode, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
+                   lw_watch, lw_active, lw_writer, wh_install_failed>>
 
-\* foreground.rs set_foreground_with: leaving ends the mode and removes the hook
-\* (game_foreground is already FALSE, so links no longer need it); returning runs
-\* reinstall -> sync_mode, which installs the hook again when links are visible.
+\* foreground.rs:119-147 set_foreground_with.
 ForegroundChange ==
+    /\ WheelFrame
+    /\ UseForeground
     /\ wh_fg' = ~wh_fg
     /\ IF wh_fg
        THEN /\ wh_mode' = "Default"
             /\ wh_hook' = FALSE
-       ELSE /\ wh_hook' = HookWanted(wh_mode, TRUE, lw_watch)
+       ELSE /\ wh_hook' = HookWanted(wh_mode, TRUE, lw_active)
             /\ UNCHANGED wh_mode
     /\ wh_install_failed' = (wh_install_failed /\ wh_fg)
     /\ ClearLast
-    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_sync_pending, lw_watch>>
+    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_sync_pending, lw_watch, lw_active, lw_writer>>
 
-\* panels.rs sync_panels / GemLinksWindow::close -> HookHandle::set_links_wheel.
-\* Only a None <-> Some change posts WM_SYNC_MENUS (rect/scroll updates do not).
-SetLinksWheel ==
-    \E w \in Watches :
-        /\ w /= lw_watch
+\* HookHandle::set_links_wheel step 1 (controls.rs:61-63): the RwLock is rewritten
+\* first. The flag still holds the old value.
+SetLinksWheelLock ==
+    /\ WheelFrame
+    /\ lw_writer = "idle"
+    /\ \E w \in WatchSet \ {lw_watch} :
         /\ lw_watch' = w
-        /\ wh_sync_pending' = (wh_sync_pending \/ ((w = "off") /= (lw_watch = "off")))
+        /\ lw_writer' = "locked"
         /\ ClearLast
-        /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_install_failed>>
+        /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
+                       wh_install_failed, lw_active>>
+
+\* Step 2 (controls.rs:64-66 swap, thread.rs:220-222 post): the flag follows the lock,
+\* and a None <-> Some change posts WM_SYNC_MENUS.
+SetLinksWheelFlag ==
+    /\ WheelFrame
+    /\ lw_writer = "locked"
+    /\ lw_active' = (lw_watch /= "off")
+    /\ wh_sync_pending' = (wh_sync_pending \/ ((lw_watch /= "off") /= lw_active))
+    /\ lw_writer' = "idle"
+    /\ ClearLast
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_install_failed,
+                   lw_watch>>
 
 \* Hook thread handles WM_SYNC_MENUS -> sync_mode -> sync_mode_at.
 SyncMode ==
+    /\ WheelFrame
     /\ wh_sync_pending
     /\ wh_sync_pending' = FALSE
-    /\ wh_hook' = HookWanted(wh_mode, wh_fg, lw_watch)
+    /\ wh_hook' = HookWanted(wh_mode, wh_fg, lw_active)
     /\ wh_install_failed' = FALSE
     /\ ClearLast
-    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, lw_watch>>
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, lw_watch, lw_active, lw_writer>>
 
-\* sync_mode_at needs a new hook but install_mouse_hook (SetWindowsHookExW) fails:
-\* finish_mouse_install leaves mouse_hook None and the message is consumed.
+\* sync_mode_at needs a new hook but SetWindowsHookExW fails.
 SyncHookFail ==
+    /\ WheelFrame
+    /\ UseInstallFail
     /\ wh_sync_pending
     /\ ~wh_hook
-    /\ HookWanted(wh_mode, wh_fg, lw_watch)
+    /\ HookWanted(wh_mode, wh_fg, lw_active)
     /\ wh_sync_pending' = FALSE
     /\ wh_install_failed' = TRUE
     /\ ClearLast
-    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, lw_watch>>
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook,
+                   lw_watch, lw_active, lw_writer>>
 
-\* mode.rs mouse_watchdog: a wanted hook that is missing (failed install) or silent is
-\* reinstalled because links_wheel_needs_mouse is part of `wanted`; Default mode re-syncs.
-\* A failed retry is a stutter step, so it is left out.
+\* mode.rs:59-81 mouse_watchdog. A failed retry is a stutter step.
 WatchdogReinstall ==
-    /\ wh_hook /= HookWanted(wh_mode, wh_fg, lw_watch)
-    /\ wh_hook' = HookWanted(wh_mode, wh_fg, lw_watch)
+    /\ WheelFrame
+    /\ wh_hook /= HookWanted(wh_mode, wh_fg, lw_active)
+    /\ wh_hook' = HookWanted(wh_mode, wh_fg, lw_active)
     /\ wh_install_failed' = FALSE
     /\ ClearLast
-    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending, lw_watch>>
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
+                   lw_watch, lw_active, lw_writer>>
 
-\* WM_MOUSEWHEEL. Without an installed hook or with the game in the background the
-\* callback does nothing. Mode::Wheel: mouse.rs `WM_MOUSEWHEEL if modifier_bits() != 0 => {}`.
-\* Mode::Default: links branch consumes only a plain wheel that is not over a scrollable window.
-\* `contended`: Controls::links_wheel_passes lost try_read() to set_links_wheel's writer and
-\* passes the wheel instead of judging by the stale cache.
+\* WM_MOUSEWHEEL (mouse.rs:181-238). The links branch is entered on the flag
+\* (mouse.rs:184) and judged by the RwLock (controls.rs:80-84): a None read gives
+\* `cache.is_some_and(..) == false`, so the wheel is consumed and LinksWheel is emitted.
+\* The hook reads the flag, then the lock; the writer writes the lock, then the flag.
+\* Reading both at one state covers every pair the hook can see.
 WheelInput ==
-    \E inside, contended \in BOOLEAN :
+    WheelFrame /\
+    \E inside \in (IF "scroll" \in WatchSet THEN BOOLEAN ELSE {FALSE}),
+       contended \in (IF UseContention THEN BOOLEAN ELSE {FALSE}) :
         LET hooked == wh_hook /\ wh_fg
             wheel == hooked /\ wh_mode = "Wheel" /\ ~wh_mods
             links == /\ hooked
                      /\ wh_mode = "Default"
-                     /\ lw_watch /= "off"
+                     /\ lw_active
                      /\ ~wh_mods
                      /\ ~contended
                      /\ ~(lw_watch = "scroll" /\ inside)
@@ -536,118 +597,148 @@ WheelInput ==
         /\ wh_last_hooked' = hooked
         /\ wh_last_inside' = inside
         /\ wh_last_watch' = lw_watch
+        /\ wh_last_active' = lw_active
         /\ wh_last_contended' = contended
         /\ wh_modified_emitted' = (wh_modified_emitted \/ (wh_mods /\ (wheel \/ links)))
-        /\ UNCHANGED <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, lw_watch,
-                       wh_install_failed>>
+        /\ UNCHANGED <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending,
+                       lw_watch, lw_active, lw_writer, wh_install_failed>>
 
 WheelNext ==
-    \/ EnterWheel
-    \/ EndWheel
-    \/ ToggleModifier
-    \/ ForegroundChange
-    \/ SetLinksWheel
-    \/ SyncMode
-    \/ SyncHookFail
-    \/ WatchdogReinstall
-    \/ WheelInput
+    \/ EnterWheel \/ EndWheel \/ ToggleModifier \/ ForegroundChange
+    \/ SetLinksWheelLock \/ SetLinksWheelFlag
+    \/ SyncMode \/ SyncHookFail \/ WatchdogReinstall \/ WheelInput
 
-BaseNext ==
-    \/ PrepareMenu
-    \/ HookConfirmReady
-    \/ ActivateBegin
-    \/ RepositionBegin
-    \/ StoreWriteOrigin
-    \/ StoreWriteSize
-    \/ StoreEndSeq
-    \/ ActivatePublishId
-    \/ ClearMenu
-    \/ ReaderReadSeq
-    \/ ReaderReadId
-    \/ ReaderReadOrigin
-    \/ ReaderReadSize
-    \/ ReaderVerifyIdAndSeq
-    \/ KeyDownLatch
-    \/ KeyDownPass
-    \/ KeyUp
-    \/ WgcBind
-    \/ WgcCacheFrame
-    \/ WgcItemClosedCallback
-    \/ WgcCaptureAttempt
+\* ---------------------------------------------------------------------------
+\* Calibration key ownership (keyboard.rs:95-135)
 
-Next ==
-    \/ BaseNext /\ UNCHANGED wheel_vars
-    \/ WheelNext /\ UNCHANGED base_vars
+ClearCal ==
+    /\ cal_last' = "none" /\ cal_last_fresh' = FALSE
+    /\ cal_last_active' = FALSE /\ cal_last_emitted' = FALSE
+
+\* HookHandle::watch_calibration(Some/None) or a game foreground change. Neither
+\* touches calibration_pressed (controls.rs:120-122, foreground.rs:119-147).
+CalToggle ==
+    /\ CalFrame
+    /\ cal_active' = ~cal_active
+    /\ ClearCal
+    /\ UNCHANGED <<cal_phys, cal_pressed>>
+
+\* Key-down seen by the hook (keyboard.rs:127-134). A held key auto-repeats.
+CalKeyDown ==
+    CalFrame /\
+    LET owner == IF cal_pressed = "none"
+                 THEN (IF cal_active THEN "owner" ELSE "zero")
+                 ELSE cal_pressed
+        repeat == cal_pressed /= "none"
+    IN
+    /\ cal_phys' = TRUE
+    /\ cal_pressed' = owner
+    /\ cal_last' = IF owner = "owner" THEN "consumed" ELSE "passed"
+    /\ cal_last_fresh' = ~cal_phys
+    /\ cal_last_active' = cal_active
+    /\ cal_last_emitted' = (cal_active /\ owner = "owner" /\ ~repeat)
+    /\ UNCHANGED cal_active
+
+\* Key-up seen by the hook (keyboard.rs:122-124).
+CalKeyUp ==
+    /\ CalFrame
+    /\ cal_phys
+    /\ cal_phys' = FALSE
+    /\ cal_pressed' = "none"
+    /\ ClearCal
+    /\ UNCHANGED cal_active
+
+\* Key-up the hook never sees: the reinstall unhook/install gap (foreground.rs:44-53),
+\* a re-entrant callback (keyboard.rs:156-158), a secure desktop, or hook eviction.
+\* reconcile_input (foreground.rs:38-42) resets the Dispatcher and tree buttons only.
+CalKeyUpLost ==
+    /\ CalFrame
+    /\ cal_phys
+    /\ cal_phys' = FALSE
+    /\ ClearCal
+    /\ UNCHANGED <<cal_active, cal_pressed>>
+
+CalNext == CalToggle \/ CalKeyDown \/ CalKeyUp \/ CalKeyUpLost
+
+\* ---------------------------------------------------------------------------
+
+Next == MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext
 
 Spec == Init /\ [][Next]_vars
 
-\* --- Invariants ---
+\* ---------------------------------------------------------------------------
+\* Invariants
 
 NoTornMenuWatchRect ==
     ~torn_rect_observed
 
+\* dispatch.rs: blocked, passed and latched are separate flags. A passed key is never
+\* also blocked or latched; latched without blocked (non-consuming binding) and blocked
+\* without latched (acquire digit, escape hold, cancel_key) are both legal.
 KeyDispositionExclusive ==
     /\ ~(key_blocked /\ key_passed)
-    /\ (key_latched => key_blocked)
+    /\ ~(key_latched /\ key_passed)
 
+\* A frame is never returned after the capture passed its open check on a closed session.
 NoWgcFrameAfterClosed ==
     ~wgc_stale_returned
 
-\* Ctrl+wheel (stash tab switch), Shift+wheel, Alt+wheel reach the game in Mode::Wheel.
 NoModifiedWheelConsumed ==
     /\ (wh_last = "consumed" => ~wh_last_mods)
     /\ ~wh_modified_emitted
 
-\* A modified wheel passes without leaving Mode::Wheel.
 ModifiedWheelKeepsWheelMode ==
     (wh_last = "passed" /\ wh_last_mods /\ wh_last_mode = "Wheel") => wh_mode = "Wheel"
 
-\* Once modifiers are released, a plain wheel in Mode::Wheel is consumed again.
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods)
         => wh_last = "consumed"
 
-\* Over a scrollable gem-links window the plain wheel reaches GPUI (body scroll, tab wheel).
 LinksScrollInsidePasses ==
     (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_watch = "scroll" /\ wh_last_inside)
         => wh_last = "passed"
 
-\* Without a multi-set gem-links window, Mode::Default never takes the wheel.
+\* Without a multi-set gem-links window (links_wheel = None), Mode::Default never takes the wheel.
 LinksOffPasses ==
     (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_watch = "off")
         => wh_last = "passed"
 
-\* Outside the window (or over an unscrollable one) a plain wheel steps sets exactly once,
-\* unless the watch was being rewritten (lock contention passes it).
+\* With the flag on and a watch set, a plain wheel outside the window (or over an
+\* unscrollable one) steps sets exactly once, unless try_read() lost to a writer.
 LinksPlainWheelStepsSets ==
     (/\ wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Default"
-     /\ wh_last_watch /= "off" /\ ~wh_last_mods /\ ~wh_last_contended
+     /\ wh_last_active /\ wh_last_watch /= "off" /\ ~wh_last_mods /\ ~wh_last_contended
      /\ ~(wh_last_watch = "scroll" /\ wh_last_inside))
         => (wh_last = "consumed" /\ wh_last_event = "links")
 
-\* Only the links branch emits LinksWheel, and only in Mode::Default.
 LinksEventOnlyInDefault ==
     (wh_last_event = "links" => wh_last_mode = "Default")
     /\ (wh_last_event = "wheel" => wh_last_mode = "Wheel")
 
-\* After WM_SYNC_MENUS is handled, closing gem links leaves no hook in Mode::Default.
+\* After set_links_wheel(None) returns and its WM_SYNC_MENUS is handled, no hook in Mode::Default.
 LinksOffReleasesHook ==
-    (~wh_sync_pending /\ wh_mode = "Default" /\ lw_watch = "off") => ~wh_hook
+    (lw_writer = "idle" /\ ~wh_sync_pending /\ wh_mode = "Default" /\ lw_watch = "off") => ~wh_hook
 
-\* While the game is foreground and multi-set gem links are visible, the hook stays
-\* installed once the toggle has been synced (end_mode, foreground return, watchdog),
-\* except between a failed install and the mouse_watchdog retry.
+\* After set_links_wheel(Some) returns and is synced, the hook stays while the game is
+\* foreground, except between a failed install and the mouse_watchdog retry.
 LinksOnKeepsHook ==
-    (~wh_sync_pending /\ ~wh_install_failed /\ wh_fg /\ lw_watch /= "off") => wh_hook
+    (lw_writer = "idle" /\ ~wh_sync_pending /\ ~wh_install_failed /\ wh_fg /\ lw_watch /= "off")
+        => wh_hook
 
-\* The failed-install exemption above lasts only until a hook is installed again
-\* (WatchdogReinstall, SyncMode, EnterWheel, foreground return all clear it).
 FailedInstallMeansNoHook ==
     wh_install_failed => ~wh_hook
 
-\* Losing try_read() to a writer never consumes the wheel with a stale cache.
 LinksContentionPasses ==
     (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_contended)
         => wh_last = "passed"
+
+\* A new physical press while calibration is inactive reaches the game.
+NoStaleCalibrationSwallow ==
+    (cal_last = "consumed" /\ cal_last_fresh) => cal_last_active
+
+\* A new physical press while calibration is active goes to the overlay and fires once.
+CalibrationPressReachesOverlay ==
+    (cal_last /= "none" /\ cal_last_fresh /\ cal_last_active)
+        => (cal_last = "consumed" /\ cal_last_emitted)
 
 ====

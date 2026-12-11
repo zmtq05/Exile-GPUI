@@ -1,0 +1,165 @@
+--------------------------- MODULE OverlayPipeline ---------------------------
+EXTENDS Naturals
+
+CONSTANT Profiles
+VARIABLE profile, s
+vars == <<profile, s>>
+Product == {"Anoints", "Alarm", "Fixed", "Notice"}
+LiveCheck == profile \in Product \ {"Fixed"}
+EntryCheck == profile \in {"Anoints", "Alarm"}
+Init ==
+    /\ profile \in Profiles
+    /\ s = [phase |-> IF profile \in Product THEN "start" ELSE "ready",
+            live |-> TRUE, adopted |-> FALSE, atEntry |-> TRUE,
+            measured |-> "none", attempts |-> 0, visible |-> FALSE,
+            confirmed |-> FALSE, trayOpen |-> FALSE, queue |-> 0,
+            latest |-> 0, scheduled |-> FALSE, batch |-> 0,
+            generation |-> 1, moved |-> 0, tooltip |-> "old", early |-> FALSE]
+
+\* All product paths create hidden. An adopt error closes the transient or
+\* aborts fixed-panel startup before a coordinator can show it.
+CreateHidden ==
+    /\ UNCHANGED profile
+    /\ s.phase = "start"
+    /\ s' = [s EXCEPT !.phase = "hidden"]
+Adopt ==
+    /\ UNCHANGED profile
+    /\ s.phase = "hidden"
+    /\ \E success \in BOOLEAN:
+        s' = [s EXCEPT !.adopted = success,
+                !.phase = IF success THEN "adopted" ELSE "adoptFailed"]
+
+\* OS focus can change independently of coordinator event delivery. Fixed
+\* starts in the desired=true branch of sync_fixed_windows (cached true).
+LoseForeground ==
+    /\ UNCHANGED profile
+    /\ s.phase \in {"adopted", "queued", "firstMiss", "measured"}
+    /\ s.live
+    /\ s' = [s EXCEPT !.live = FALSE]
+
+QueuePlacement ==
+    /\ UNCHANGED profile
+    /\ s.phase \in {"adopted", "adoptFailed"}
+    /\ s.adopted
+    /\ (~EntryCheck \/ s.live)
+    /\ s' = [s EXCEPT !.phase = "queued", !.atEntry = s.live]
+
+\* First round: enqueue, drain outside the App borrow, read outer rect.
+\* A mismatch/failed read causes one more attempt. Notice does not read the
+\* second result; this model observes it independently for the show rule.
+FlushFirst ==
+    /\ UNCHANGED profile
+    /\ s.phase = "queued"
+    /\ \E result \in {"match", "miss", "unreadable"}:
+         s' = [s EXCEPT !.attempts = 1, !.measured = result,
+                 !.phase = IF result = "match" THEN "measured" ELSE "firstMiss"]
+FlushRetry ==
+    /\ UNCHANGED profile
+    /\ s.phase = "firstMiss"
+    /\ \E result \in {"match", "miss", "unreadable"}:
+         s' = [s EXCEPT !.attempts = 2, !.measured = result, !.phase = "measured"]
+
+CanShow ==
+    /\ (~LiveCheck \/ s.live)
+    /\ (profile = "Notice" \/ s.measured = "match")
+SkipShow ==
+    /\ UNCHANGED profile
+    /\ \/ s.phase = "adopted" /\ EntryCheck /\ ~s.live
+       \/ s.phase = "measured" /\ ~CanShow
+    /\ s' = [s EXCEPT !.phase = "skipped"]
+Show ==
+    /\ UNCHANGED profile
+    /\ s.phase = "measured" /\ CanShow
+    /\ \E success \in BOOLEAN:
+         s' = [s EXCEPT !.phase = "showReturned", !.visible = success,
+                 !.confirmed = (success \/ profile \in {"Anoints", "Notice"})]
+
+\* Attached with an owned window at the reconciliation boundary. Anoints
+\* represents the open-label panels. Alarm has the same label contract.
+\* After focus loss during the placement call, sync_panels has already passed
+\* the branch that could close the window; the next tick is outside the model.
+ReconcileTray ==
+    /\ UNCHANGED profile
+    /\ profile \in {"Anoints", "Alarm"}
+    /\ s.phase \in {"skipped", "showReturned"}
+    /\ ~(s.phase = "skipped" /\ s.attempts = 0)
+    /\ s' = [s EXCEPT !.trayOpen = TRUE,
+            !.phase = IF s.phase = "skipped" THEN "skippedAndSynced" ELSE "shownAndSynced"]
+
+\* One numeric HWND, two lifetimes. Closing purges the TLS entry before
+\* destruction. The scheduled task remains and can drain an empty queue.
+RequestPlace ==
+    /\ UNCHANGED profile
+    /\ profile = "Deferred" /\ s.phase = "ready" /\ s.queue = 0
+    /\ s' = [s EXCEPT !.queue = 1, !.latest = 1, !.scheduled = TRUE]
+ReplacePlacement ==
+    /\ UNCHANGED profile
+    /\ profile = "Deferred" /\ s.phase = "ready" /\ s.queue = 1 /\ s.latest = 1
+    /\ s' = [s EXCEPT !.queue = 2, !.latest = 2]
+ForgetOnClose ==
+    /\ UNCHANGED profile
+    /\ profile = "Deferred" /\ s.phase = "ready"
+    /\ s' = [s EXCEPT !.phase = "closed", !.queue = 0]
+ReuseHwnd ==
+    /\ UNCHANGED profile
+    /\ profile = "Deferred" /\ s.phase = "closed"
+    /\ s' = [s EXCEPT !.phase = "reused", !.generation = 2]
+TakeBatch ==
+    /\ UNCHANGED profile
+    /\ profile = "Deferred" /\ s.phase \in {"ready", "closed", "reused"}
+    /\ s.scheduled
+    /\ s' = [s EXCEPT !.phase = "taken", !.batch = s.queue,
+            !.queue = 0, !.scheduled = FALSE]
+ApplyBatch ==
+    /\ UNCHANGED profile
+    /\ profile = "Deferred" /\ s.phase = "taken"
+    /\ s' = [s EXCEPT !.phase = "applied", !.moved = s.batch]
+
+\* One unchanged requested status/game key, initially different from the
+\* last successful value. A failed attempt retries at or after its deadline.
+SetTooltip ==
+    /\ UNCHANGED profile
+    /\ profile = "Tooltip"
+    /\ s.phase \in {"ready", "backoff", "due"}
+    /\ s.phase # "backoff"
+    /\ \E success \in BOOLEAN:
+        s' = [s EXCEPT !.tooltip = IF success THEN "new" ELSE "old",
+              !.early = (s.phase = "backoff"),
+              !.phase = IF success THEN "tooltipDone"
+                        ELSE IF s.phase = "ready" THEN "backoff" ELSE "retryFailed"]
+ExpireBackoff ==
+    /\ UNCHANGED profile
+    /\ profile = "Tooltip" /\ s.phase = "backoff"
+    /\ s' = [s EXCEPT !.phase = "due"]
+
+Done ==
+    /\ UNCHANGED profile
+    /\ \/ s.phase \in {"adoptFailed", "shownAndSynced", "skippedAndSynced",
+                       "applied", "tooltipDone", "retryFailed"}
+       \/ /\ s.phase \in {"skipped", "showReturned"}
+          /\ (profile \notin {"Anoints", "Alarm"} \/ s.attempts = 0)
+       \/ /\ profile = "Deferred" /\ s.phase \in {"closed", "reused"} /\ ~s.scheduled
+    /\ UNCHANGED vars
+
+Next ==
+    \/ CreateHidden \/ Adopt \/ LoseForeground \/ QueuePlacement
+    \/ FlushFirst \/ FlushRetry \/ SkipShow \/ Show \/ ReconcileTray
+    \/ RequestPlace \/ ReplacePlacement \/ ForgetOnClose \/ ReuseHwnd \/ TakeBatch
+    \/ ApplyBatch \/ SetTooltip \/ ExpireBackoff \/ Done
+Spec == Init /\ [][Next]_vars
+
+AttemptedShow == s.phase \in {"showReturned", "shownAndSynced"}
+PlacementStarted == s.phase \in {"queued", "firstMiss", "measured"} \/ AttemptedShow
+AdoptBeforePlacement == PlacementStarted => s.adopted
+FirstPlacementInForeground == EntryCheck /\ PlacementStarted => s.atEntry
+RetriedMismatch == s.phase = "measured" /\ s.measured # "match" => s.attempts = 2
+VerifiedPlacementBeforeShow == AttemptedShow => s.measured = "match"
+LiveForegroundBeforeShow == AttemptedShow => s.live
+ConfirmedMeansVisible == s.confirmed => s.visible
+TrayReflectsOwnedWindow == s.phase \in {"shownAndSynced", "skippedAndSynced"} => s.trayOpen
+NoQueuedPlacementAfterClose == s.phase \in {"closed", "reused"} => s.queue = 0
+NoOldPlacementOnReusedHwnd == s.phase = "applied" /\ s.generation = 2 => s.moved = 0
+LastRequestWins == s.phase = "applied" /\ s.moved # 0 => s.moved = s.latest
+PendingPlacementIsScheduled == s.queue # 0 => s.scheduled
+NoEarlyTooltipRetry == ~s.early
+=============================================================================

@@ -1,0 +1,268 @@
+---- MODULE SlotPersistence ----
+EXTENDS Naturals, Sequences, FiniteSets
+
+CONSTANT MaxEdits
+VARIABLES scenario, slot, queue, csv, phase
+vars == <<scenario, slot, queue, csv, phase>>
+
+Empty == [kind |-> "None", gen |-> 0, epoch |-> 0, value |-> 0]
+Token(epoch, request, isNew) ==
+    [epoch |-> epoch, request |-> request, isNew |-> isNew]
+Operation(kind, gen, epoch, value) ==
+    [kind |-> kind, gen |-> gen, epoch |-> epoch, value |-> value]
+
+Init ==
+    /\ scenario \in {"Edit", "Reuse", "Csv"}
+    /\ slot = [epoch |-> 1, value |-> 1, dirty |-> FALSE,
+               latest |-> 0, nextRequest |-> 0, reserved |-> FALSE,
+               tokens |-> {}, removal |-> 0, staleImport |-> FALSE]
+    /\ queue = [latest |-> Empty, pending |-> Empty, running |-> Empty,
+                acks |-> <<>>, disk |-> 1, diskEpoch |-> 1, diskGen |-> 0,
+                failed |-> Empty, failedRemove |-> Empty, retried |-> FALSE,
+                badRemoval |-> FALSE, badAck |-> FALSE,
+                finalGen |-> 0, attempted |-> 0]
+    /\ csv = [work |-> "Idle", retried |-> FALSE, written |-> 0,
+              payload |-> 4, observed |-> "Match", offset |-> 0]
+    /\ phase = "Live"
+
+LiveSlot == scenario # "Csv" /\ phase = "Live"
+HasSlot == slot.value # 0
+PresentRunning == queue.running # Empty
+
+Edit ==
+    /\ scenario = "Edit" /\ phase = "Live" /\ slot.value <= MaxEdits
+    /\ slot' = [slot EXCEPT !.value = @ + 1, !.dirty = TRUE]
+    /\ UNCHANGED <<scenario, queue, csv, phase>>
+
+ReserveImport ==
+    /\ LiveSlot /\ scenario = "Reuse"
+    /\ slot.nextRequest < 2 /\ ~slot.reserved
+    /\ LET request == slot.nextRequest + 1
+           token == Token(slot.epoch, request, ~HasSlot)
+       IN slot' = [slot EXCEPT !.nextRequest = request, !.latest = request,
+                              !.reserved = token.isNew, !.tokens = @ \cup {token}]
+    /\ UNCHANGED <<scenario, queue, csv, phase>>
+
+Matches(token) ==
+    /\ token.epoch = slot.epoch
+    /\ token.request = slot.latest
+    /\ token.isNew = slot.reserved
+
+FinishImport ==
+    /\ LiveSlot /\ scenario = "Reuse"
+    /\ \E token \in slot.tokens:
+        IF Matches(token)
+        THEN slot' = [slot EXCEPT !.tokens = @ \ {token}, !.latest = 0,
+                      !.reserved = FALSE, !.value = @ + 1, !.dirty = TRUE,
+                      !.staleImport = @ \/ token.epoch # slot.epoch
+                                        \/ token.request # slot.latest
+                                        \/ token.isNew # slot.reserved]
+        ELSE slot' = [slot EXCEPT !.tokens = @ \ {token}]
+    /\ UNCHANGED <<scenario, queue, csv, phase>>
+
+RetireSlot ==
+    /\ LiveSlot /\ scenario = "Reuse" /\ HasSlot /\ slot.epoch = 1
+    /\ \E replacement \in {0, 1}:
+        slot' = [slot EXCEPT !.epoch = @ + 1, !.latest = 0, !.reserved = FALSE,
+                  !.removal = slot.epoch + 1, !.value = replacement,
+                  !.dirty = replacement # 0]
+    /\ UNCHANGED <<scenario, queue, csv, phase>>
+
+\* Foreground enqueue_slots runs without yielding. Dequeue can occur between
+\* its two enqueues, but that is equivalent here to a remove dequeued before
+\* the write finishes: DrainSlots explicitly includes that outcome below.
+Enqueue(q, op) ==
+    [q EXCEPT !.latest = op, !.pending = op, !.failedRemove = Empty]
+
+DrainSlots(final) ==
+    LET remove == Operation("Remove", queue.latest.gen + 1, slot.removal, 0)
+        needsWrite == HasSlot /\ (slot.dirty \/ final)
+        write == Operation("Write", queue.latest.gen + 1 +
+                           (IF slot.removal = 0 THEN 0 ELSE 1), slot.epoch, slot.value)
+    IN
+    /\ IF slot.removal = 0
+       THEN queue' = IF needsWrite
+                     THEN [Enqueue(queue, write) EXCEPT
+                           !.finalGen = IF final THEN write.gen ELSE @]
+                     ELSE queue
+       ELSE \E started \in IF needsWrite /\ ~PresentRunning THEN BOOLEAN ELSE {FALSE}:
+            LET afterRemove == Enqueue(queue, remove)
+                afterTake == IF started
+                             THEN [afterRemove EXCEPT !.running = remove, !.pending = Empty]
+                             ELSE afterRemove
+            IN queue' = IF needsWrite
+                        THEN [Enqueue(afterTake, write) EXCEPT
+                              !.finalGen = IF final THEN write.gen ELSE @]
+                        ELSE afterTake
+    /\ slot' = [slot EXCEPT !.removal = 0,
+                  !.dirty = IF needsWrite THEN FALSE ELSE @,
+                  !.latest = IF final THEN 0 ELSE @,
+                  !.reserved = IF final THEN FALSE ELSE @,
+                  !.tokens = IF final THEN {} ELSE @]
+
+SnapshotSlots ==
+    /\ LiveSlot /\ (slot.dirty \/ slot.removal # 0)
+    /\ DrainSlots(FALSE)
+    /\ UNCHANGED <<scenario, csv, phase>>
+
+TakeOperation ==
+    /\ scenario # "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ queue.pending # Empty /\ ~PresentRunning
+    /\ queue' = [queue EXCEPT !.running = queue.pending, !.pending = Empty]
+    /\ UNCHANGED <<scenario, slot, csv, phase>>
+
+FinishOperation ==
+    /\ scenario # "Csv" /\ phase \in {"Live", "Stopping"} /\ PresentRunning
+    /\ LET op == queue.running
+       IN \E ok \in BOOLEAN:
+          queue' = [queue EXCEPT !.running = Empty,
+              !.acks = Append(@, [op |-> op, ok |-> ok]),
+              !.disk = IF ok THEN op.value ELSE @,
+              !.diskEpoch = IF ok THEN op.epoch ELSE @,
+              !.attempted = op.gen,
+              !.diskGen = IF ok THEN op.gen ELSE @,
+              !.badRemoval = @ \/ (ok /\ op.kind = "Remove" /\
+                  (queue.diskGen > op.gen /\ queue.diskEpoch = op.epoch /\ queue.disk # 0)),
+              !.failedRemove = IF ~ok /\ op.kind = "Remove" /\ ~queue.retried
+                                  /\ op.gen = queue.latest.gen THEN op ELSE @]
+    /\ UNCHANGED <<scenario, slot, csv, phase>>
+
+Accepts(op) == op.gen = queue.latest.gen /\ op.epoch = slot.epoch
+
+DeliverSaveDone ==
+    /\ scenario # "Csv" /\ phase \in {"Live", "Joined"} /\ Len(queue.acks) > 0
+    /\ LET done == Head(queue.acks)
+       IN queue' = [queue EXCEPT !.acks = Tail(@),
+           !.failed = IF Accepts(done.op) /\ done.op.kind = "Write"
+                      THEN IF done.ok THEN Empty ELSE done.op
+                      ELSE @,
+           !.badAck = @ \/ (Accepts(done.op) /\
+                        (done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch))]
+    /\ UNCHANGED <<scenario, slot, csv, phase>>
+
+\* CSV models one append path independently of the slot JSON path.
+QueueCsv ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
+    /\ csv' = [csv EXCEPT !.work = "Queued"]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+FirstCsvAttempt ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Queued" /\ csv.written = 0
+    /\ \E ok \in BOOLEAN:
+        csv' = [csv EXCEPT !.work = IF ok THEN "Done" ELSE "Parked",
+                           !.written = IF ok THEN csv.payload ELSE 2]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+ObserveCsvFile ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work \in {"Parked", "Queued"} /\ csv.written = 2
+    /\ csv.observed = "Match"
+    /\ \E observed \in {"Identity", "Length", "Missing", "ReopenedIdentity",
+                        "ReopenedLength", "Prefix", "FinalLength", "ReadError"}:
+        csv' = [csv EXCEPT !.observed = observed]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+AddCsvRow ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Parked"
+    /\ csv.payload = 4
+    /\ csv' = [csv EXCEPT !.work = "Queued", !.payload = 5]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+CanResume == csv.observed = "Match"
+
+RetryCsvAttempt ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Queued" /\ csv.written = 2
+    /\ \E ok \in BOOLEAN:
+        csv' = [csv EXCEPT !.work = IF ok /\ csv.observed # "ReadError"
+                                   THEN "Done" ELSE "Parked",
+                           !.offset = IF csv.observed = "ReadError" THEN 3
+                                      ELSE IF CanResume THEN csv.written ELSE 0]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+BeginQuit ==
+    /\ phase = "Live"
+    /\ IF scenario = "Csv" THEN UNCHANGED <<slot, queue>> ELSE DrainSlots(TRUE)
+    /\ phase' = "Stopping"
+    /\ UNCHANGED <<scenario, csv>>
+
+RetryOnShutdown ==
+    /\ phase = "Stopping"
+    /\ IF scenario = "Csv"
+       THEN /\ csv.work = "Parked" /\ ~csv.retried
+            /\ csv' = [csv EXCEPT !.work = "Queued", !.retried = TRUE]
+            /\ UNCHANGED queue
+       ELSE /\ queue.pending = Empty /\ ~PresentRunning
+            /\ queue.failedRemove # Empty /\ ~queue.retried
+            /\ queue' = [queue EXCEPT !.pending = queue.failedRemove,
+                         !.failedRemove = Empty, !.retried = TRUE]
+            /\ UNCHANGED csv
+    /\ UNCHANGED <<scenario, slot, phase>>
+
+JoinWorker ==
+    /\ phase = "Stopping"
+    /\ IF scenario = "Csv"
+       THEN csv.work # "Queued" /\ (csv.work # "Parked" \/ csv.retried)
+       ELSE queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
+    /\ phase' = "Joined"
+    /\ UNCHANGED <<scenario, slot, queue, csv>>
+
+Crash ==
+    /\ phase = "Live"
+    /\ phase' = "Crashed"
+    /\ UNCHANGED <<scenario, slot, queue, csv>>
+
+Terminal ==
+    /\ phase \in {"Crashed", "Joined"}
+    /\ UNCHANGED vars
+
+Next ==
+    \/ Edit \/ ReserveImport \/ FinishImport \/ RetireSlot \/ SnapshotSlots
+    \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
+    \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ BeginQuit \/ RetryOnShutdown \/ JoinWorker \/ Crash \/ Terminal
+
+NoStaleImportApplied == ~slot.staleImport
+NoStaleSaveDoneAccepted == ~queue.badAck
+
+\* Even if the worker coalesces both requests before I/O, a removal may
+\* never supersede a write of the replacement at the same path.
+RemovalNeverDeletesRecreatedSlot ==
+    /\ ~queue.badRemoval
+    /\ ~(HasSlot /\ slot.epoch > 1 /\ ~slot.dirty /\ queue.latest.kind = "Remove")
+
+CoversSlot(op) == op.kind = "Write" /\ op.epoch = slot.epoch /\ op.value = slot.value
+CleanSlotMatchesDiskOrInFlight ==
+    (HasSlot /\ ~slot.dirty /\ phase # "Crashed" /\ CoversSlot(queue.failed))
+    => (queue.diskEpoch = slot.epoch /\ queue.disk = slot.value)
+       \/ CoversSlot(queue.running) \/ CoversSlot(queue.pending)
+
+ShutdownDrainsAllFinalWrites ==
+    phase = "Joined" =>
+        IF scenario = "Csv"
+        THEN csv.work # "Queued" /\ (csv.work # "Parked" \/ csv.retried)
+        ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
+             /\ (IF HasSlot THEN queue.finalGen > 0 /\ queue.attempted = queue.finalGen
+                            ELSE TRUE)
+
+\* The flow chart samples one edit, one new-slot import, and one CSV
+\* prefix mismatch. The main configuration checks every Next branch.
+FlowReserveImport == ReserveImport /\ ~HasSlot
+FlowRetireSlot == RetireSlot /\ slot'.value = 0
+FlowSnapshotSlots == SnapshotSlots /\ (scenario = "Edit" \/ HasSlot)
+FlowFinishOperation == FinishOperation /\ (scenario = "Edit" \/ queue'.disk = queue.running.value)
+FlowObserveCsvFile == ObserveCsvFile /\ csv'.observed = "Prefix"
+FlowBeginQuit == BeginQuit /\ (scenario # "Reuse" \/ (slot.epoch = 2 /\ HasSlot))
+FlowCrash == Crash /\ (scenario = "Edit" /\ slot.dirty)
+
+FlowNext ==
+    \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
+    \/ FlowSnapshotSlots \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
+    \/ QueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
+
+PartialCsvResumesOnlyAtMatchingPrefix ==
+    (scenario = "Csv" /\ csv.work = "Done" /\ csv.written = 2) =>
+        csv.offset = (IF csv.observed = "Match" THEN 2 ELSE 0)
+====

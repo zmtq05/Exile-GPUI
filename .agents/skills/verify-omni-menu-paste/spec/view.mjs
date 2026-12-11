@@ -1,71 +1,66 @@
-export const title = "Exile-GPUI 핵심 사용자 흐름: 옴니 키 / 검색 메뉴 / 아이템 메뉴 훅 공유";
+export const title = "옴니 키와 메뉴 닫기";
 
-export const colors = {
-  idle: "teal",
-  joining: "blue",
-  search: "purple",
-  item: "orange",
-  background: "tan",
-  broken: "pink",
+export const state = ({m, fg, live, fault}) => {
+  if (fault !== "none") return `검증 규칙 위반 (${fault})`;
+  if (!fg) return "게임 비활성";
+  if (!live) return "다른 창이 활성화됨";
+  if (m.esc === "shown") return "ESC 메뉴 표시";
+  if (m.esc === "prepared") return "ESC 메뉴 준비";
+  if (m.menu === "itemWaiting") return "아이템 메뉴 준비";
+  if (m.menu === "item") return "아이템 메뉴 표시";
+  if (m.menu === "search") return "검색 메뉴 표시";
+  if (m.menu === "mapWaiting") return "지도 정보 준비";
+  if (m.menu === "map") return "지도 정보 표시";
+  if (m.calibration) return "보정 화면 캡처 중";
+  if (m.join !== "idle") {
+    if (m.copy === "empty" && m.cap === "none") return "화면 캡처 대기";
+    if (m.copy === "none" && m.cap === "screen") return "아이템 복사 대기";
+    return "아이템 복사 및 화면 캡처 중";
+  }
+  return "옴니 키 입력 대기";
 };
 
-export const state = (v) => {
-  if (!v.fg) return "게임 백그라운드";
-  if (v.double_activate) return "위반: 훅 이중 활성화";
-  if (v.item_menu !== "closed" && (v.hook_slot === "idle" || v.hook_slot === "prep_search" || v.hook_slot === "act_search")) {
-    return "위반: 아이템 메뉴 훅 해제됨";
-  }
-  if (v.item_menu === "waiting" && v.search_dismissal !== "none") {
-    return "아이템 메뉴 대기 (구 검색 가드 잔존)";
-  }
-  if (v.item_menu === "waiting") return "아이템 메뉴 훅 준비";
-  if (v.item_menu === "shown") return "아이템 메뉴 표시";
-  if (v.search_open && v.search_dismissal === "active") return "검색 메뉴 표시 (훅 활성)";
-  if (v.search_open) return "검색 메뉴 열림 (훅 준비)";
-  if (v.omni === "waiting") {
-    if (v.copy === "item") return "옴니 합류: 아이템 복사됨";
-    if (v.copy === "empty" && v.capture === "screen") return "옴니 합류: 화면 감지됨";
-    return "옴니 합류 대기";
-  }
-  return "게임 전경 대기";
+const labels = {
+  PressOmni: "옴니 키 누름",
+  CopyItem: "아이템 복사 성공",
+  CopyEmpty: "아이템을 읽지 못함",
+  CaptureScreen: "화면 캡처 완료",
+  OtherCopy: "복사 결과 처리",
+  CaptureError: "화면 캡처 실패",
+  ReleaseOmni: "누르기 시간 판정",
+  OmniDeadline: "길게 누르기 완료",
+  ShowItemMenu: "아이템 메뉴 표시 준비 완료",
+  OutsideClick: "메뉴 바깥 클릭 [클릭 감시 중]",
+  EscapeDismiss: "ESC 누름 [닫기 키 감시 중]",
+  PickMenu: "항목 선택",
+  CursorExit: "커서가 검색 메뉴를 벗어남 [한 번 들어간 뒤]",
+  OpenChatMacroMenu: "채팅 매크로 키 길게 누름",
+  ItemPlacementFailed: "아이템 메뉴 배치 실패",
+  CloseSearchHeader: "검색 메뉴 닫기 버튼 누름",
+  LivePidLost: "다른 창으로 전환",
+  LoseForeground: "게임 메뉴 정리",
+  GainForeground: "게임으로 복귀",
+  BeginCalibration: "보정 화면 캡처 요청",
+  FinishCalibration: "보정 화면 캡처 응답",
+  ReloadSearch: "검색 목록 다시 읽음",
+  MapLinks: "지도 정보에서 링크 열기",
+  PlaceMap: "지도 정보 배치 완료",
+  MapHookFailed: "클릭 감시 없이 지도 정보 표시",
+  OpenEscapeWidget: "ESC 길게 누름",
+  ShowEscapeWidget: "ESC 메뉴 배치 완료",
+  CloseEscapeWidget: "ESC 메뉴 닫기",
+  EscapePlacementFailed: "ESC 메뉴 배치 실패",
 };
 
-export const group = (v) => {
-  if (!v.fg) return "background";
-  if (v.double_activate) return "broken";
-  if (v.item_menu !== "closed" && (v.hook_slot === "idle" || v.hook_slot === "prep_search" || v.hook_slot === "act_search")) {
-    return "broken";
+export function step(action, from, to) {
+  if (action === "Press") {
+    return from.m.menu === "search" ? "옴니 키로 검색 메뉴 닫기" : labels.PressOmni;
   }
-  if (v.item_menu !== "closed") return "item";
-  if (v.search_open) return "search";
-  if (v.omni === "waiting") return "joining";
-  return "idle";
-};
-
-export const step = (action, from, to) => {
-  // Hide universal background interrupts except from Idle to keep chart <= 20 arrows
-  if (action === "LoseForeground" && state(from) !== "게임 전경 대기") return null;
-  if (action === "GainForeground" && state(to) !== "게임 전경 대기") return null;
-  if (action === "CloseSearchClean" && state(from) === "검색 메뉴 열림 (훅 준비)") return null;
-  if (action === "ShowItemMenu" && state(from) === "아이템 메뉴 대기 (구 검색 가드 잔존)") return null;
-  if (action === "CloseItemMenu" && state(from) === "위반: 아이템 메뉴 훅 해제됨") return null;
-
-  switch (action) {
-    case "PressOmni": return "옴니 키 누름";
-    case "CopyArrivesItem": return "아이템 복사 완료";
-    case "CopyArrivesEmpty": return "빈 복사 도착";
-    case "CaptureArrives": return "화면 감지 도착";
-    case "ResolveItemMenu": return "아이템 메뉴 열기";
-    case "ResolveSearchMenu": return "검색 메뉴 열기";
-    case "ActivateSearchDismissal": return "훅 감시 활성화";
-    case "RepositionActiveSearch": return "검색 메뉴 재배치";
-    case "CloseSearchClean": return "검색 메뉴 닫기";
-    case "OpenChatMacroMenu": return "채팅 매크로 열기 (close_search)";
-    case "SyncPanelsDisarmStaleSearch": return "패널 동기화가 구 가드 해제";
-    case "ShowItemMenu": return "아이템 메뉴 표시";
-    case "CloseItemMenu": return "아이템 메뉴 닫기";
-    case "LoseForeground": return "전경 이탈";
-    case "GainForeground": return "전경 복귀";
-    default: return action;
+  if (action === "CopyResult") {
+    if (to.m.menu === "search") return "캡처한 화면으로 검색 열기 [아이템을 읽지 못함]";
+    if (to.m.menu === "itemWaiting") return labels.CopyItem;
+    return labels.CopyEmpty;
   }
-};
+  if (action === "CaptureResult") return labels.CaptureScreen;
+  return labels[action] ?? "메뉴 상태 갱신";
+}

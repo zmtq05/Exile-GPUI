@@ -1,236 +1,263 @@
----- MODULE OmniMenuPaste ----
-(*
- * Formal model of Exile-GPUI's primary user flow:
- *   Omni-key 3-way join -> SearchMenu / ItemMenu + shared Win32 MenuWatch (item_menu)
- *
- * Synced to HEAD d175a05 (plus uncommitted working tree):
- *   - crates/app/src/omni/mod.rs (MenuState, CursorExit, SearchDismissal, CaptureState)
- *   - crates/app/src/omni/press.rs (OmniPress, OmniJoin, decide_by)
- *   - crates/app/src/app/coordinator/menu/effects.rs (MenuEffect::Open, ItemMenu)
- *   - crates/app/src/app/coordinator/menu/commands.rs:270-279 (handle_chat_macro_action)
- *   - crates/app/src/app/coordinator/panels.rs:322-343, 415-436 (sync_panels)
- *   - crates/platform/src/hook/controls.rs:39-85 (MenuWatch::activate debug_assert_eq!(id, 0))
- *)
-EXTENDS Naturals
+---------------------------- MODULE OmniMenuPaste ----------------------------
+CONSTANT FlowOnly
+VARIABLES m, fg, live, fault
+vars == <<m, fg, live, fault>>
 
-VARIABLES
-    fg,               \* Game window is foreground (ForegroundEpoch advances on FALSE)
-    omni,             \* "idle" | "waiting"
-    copy,             \* "none" | "item" | "empty"
-    capture,          \* "none" | "screen"
-    search_open,      \* MenuState.open.is_some()
-    search_dismissal, \* "none" | "prepared" | "active" (Drop -> hook.clear_item_menu)
-    item_menu,        \* "closed" | "waiting" | "shown" (overlays.item_menu)
-    hook_slot,        \* "idle" | "prep_search" | "act_search" | "prep_item" | "act_item"
-    double_activate   \* TRUE if hook.activate_item_menu called while hook id /= 0
+Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
+          hold |-> "down", pending |-> "none", calibration |-> FALSE, fullCurrent |-> FALSE,
+          menu |-> "none", hook |-> "idle", entered |-> FALSE,
+          esc |-> "closed", searchGuard |-> FALSE]
+Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
-vars == <<fg, omni, copy, capture, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
+                         !.hold = "down", !.pending = "none"]
+CloseMenu(r) == [r EXCEPT !.menu = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE]
+DropSearch(r) == IF r.menu \in {"search"} THEN CloseMenu(r) ELSE r
+NoFault(ok, name) == IF ok THEN fault ELSE name
+Update(r, f) == /\ m' = r /\ fault' = f /\ UNCHANGED <<fg, live>>
+Set(r) == Update(r, fault)
+LiveGate == fg /\ live
 
-TypeOK ==
-    /\ fg \in BOOLEAN
-    /\ omni \in {"idle", "waiting"}
-    /\ copy \in {"none", "item", "empty"}
-    /\ capture \in {"none", "screen"}
-    /\ search_open \in BOOLEAN
-    /\ search_dismissal \in {"none", "prepared", "active"}
-    /\ item_menu \in {"closed", "waiting", "shown"}
-    /\ hook_slot \in {"idle", "prep_search", "act_search", "prep_item", "act_item"}
-    /\ double_activate \in BOOLEAN
+\* app::next_menu_input checks both the queued epoch and the live PID.
+\* route_omni_press closes search instead of joining if it was already open.
+\* A new press replaces an outstanding join; map info / item menu close first.
+Press(p, cap, current) ==
+    /\ fg
+    /\ live
+    /\ current
+    /\ ~m.calibration
+    /\ Update(IF m.menu = "search" THEN CloseMenu(ClearJoin(m))
+           ELSE [CloseMenu(m) EXCEPT !.join = p, !.copy = "none", !.cap = cap,
+                    !.hold = "down", !.pending = IF cap = "none" THEN "detect" ELSE "none"],
+              NoFault(current /\ live /\ ~m.calibration, "press"))
 
-Init ==
-    /\ fg = TRUE
-    /\ omni = "idle"
-    /\ copy = "none"
-    /\ capture = "none"
-    /\ search_open = FALSE
-    /\ search_dismissal = "none"
-    /\ item_menu = "closed"
-    /\ hook_slot = "idle"
-    /\ double_activate = FALSE
-
-\* User presses Omni key while game is foreground (route_omni_press -> close_menu_for_omni + take_dismissed_item_menu)
 PressOmni ==
-    /\ fg
-    /\ omni = "idle"
-    /\ ~search_open
-    /\ item_menu = "closed"
-    /\ search_dismissal = "none"
-    /\ omni' = "waiting"
-    /\ copy' = "none"
-    /\ capture' = "none"
-    /\ UNCHANGED <<fg, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+    \E p \in (IF FlowOnly THEN {"immediate"} ELSE {"immediate", "shortLong"}),
+       cap \in (IF FlowOnly THEN {"none"} ELSE {"none", "fallback"}),
+       current \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN):
+       Press(p, cap, current)
 
-\* Clipboard worker returns item text (omni_copy)
-CopyArrivesItem ==
-    /\ fg
-    /\ omni = "waiting"
-    /\ copy = "none"
-    /\ copy' = "item"
-    /\ UNCHANGED <<fg, omni, capture, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+\* press::decide_by / decide_screen. Outcomes abstract already classified copy
+\* text and a valid Search fallback. Resolution is in the input handler turn.
+Decide(r, contextOK) ==
+    LET done == ClearJoin(r) IN
+    IF r.copy = "none" THEN r
+    ELSE IF r.copy = "item" THEN
+        [DropSearch(done) EXCEPT !.menu = "itemWaiting",
+                                !.hook = "prepItem"]
+    ELSE IF r.copy = "map" THEN
+        [CloseMenu(done) EXCEPT !.menu = "mapWaiting", !.hook = "prepMap"]
+    ELSE IF r.copy = "gem" THEN IF r.hold = "down" THEN r ELSE done
+    ELSE IF r.copy = "other" THEN done
+    ELSE IF r.cap = "none" THEN r
+    ELSE IF r.join = "shortLong" /\ r.hold = "down" THEN r
+    ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN done
+    ELSE IF r.cap = "error" \/ (r.cap = "screen" /\ ~contextOK) THEN done
+    ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE]
 
-\* Clipboard worker returns empty / non-item (omni_copy)
-CopyArrivesEmpty ==
-    /\ fg
-    /\ omni = "waiting"
-    /\ copy = "none"
-    /\ copy' = "empty"
-    /\ UNCHANGED <<fg, omni, capture, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+JoinDecision(r, contextOK) ==
+    LET result == Decide(r, contextOK) IN
+    [state |-> result, error |-> NoFault(
+        /\ (r.copy = "gem" /\ r.hold = "down" => result.join # "idle")
+        /\ (r.copy = "empty" /\ r.cap = "none" => result.join # "idle")
+        /\ (r.copy = "empty" /\ r.cap # "none" /\ r.join = "shortLong" /\ r.hold = "down"
+            => result.join # "idle")
+        /\ (r.copy = "empty" /\ r.cap = "screen" /\ ~contextOK => result.menu = r.menu),
+        "join")]
 
-\* Screen capture worker returns detection result (omni_capture)
-CaptureArrives ==
-    /\ fg
-    /\ omni = "waiting"
-    /\ capture = "none"
-    /\ capture' = "screen"
-    /\ UNCHANGED <<fg, omni, copy, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+CopyResult(kind, sameId, current, contextOK) ==
+    /\ LiveGate /\ m.join # "idle" /\ m.copy = "none"
+    /\ sameId /\ current
+    /\ IF kind = "failed" THEN Update(ClearJoin(m), NoFault(sameId /\ current, "copy"))
+       ELSE LET d == JoinDecision([m EXCEPT !.copy = kind], contextOK) IN
+            Update(d.state, IF sameId /\ current THEN d.error ELSE "copy")
 
-\* Omni join resolves to ItemMenu (decide_by -> MenuEffect::ItemMenu)
-\* effects.rs:79 calls menu_state.close_search() BEFORE OpenItemMenu::open_links.
-ResolveItemMenu ==
-    /\ fg
-    /\ omni = "waiting"
-    /\ copy = "item"
-    /\ omni' = "idle"
-    /\ copy' = "none"
-    /\ capture' = "none"
-    /\ search_open' = FALSE
-    /\ search_dismissal' = "none"
-    /\ item_menu' = "waiting"
-    /\ hook_slot' = "prep_item"
-    /\ UNCHANGED <<fg, double_activate>>
+CopyItem == CopyResult("item", TRUE, TRUE, TRUE)
+CopyEmpty == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CopyResult("empty", TRUE, TRUE, ctx)
+OtherCopy ==
+    /\ ~FlowOnly
+    /\ \E kind \in {"gem", "map", "other", "failed"}: CopyResult(kind, TRUE, TRUE, TRUE)
 
-\* Omni join resolves to SearchMenu (decide_screen -> MenuEffect::Open)
-\* effects.rs:68 closes item_menu, effects.rs:154 calls hook.prepare_item_menu + prepare_search_dismissal.
-ResolveSearchMenu ==
-    /\ fg
-    /\ omni = "waiting"
-    /\ copy = "empty"
-    /\ capture = "screen"
-    /\ omni' = "idle"
-    /\ copy' = "none"
-    /\ capture' = "none"
-    /\ search_open' = TRUE
-    /\ search_dismissal' = "prepared"
-    /\ item_menu' = "closed"
-    /\ hook_slot' = "prep_search"
-    /\ UNCHANGED <<fg, double_activate>>
+\* CaptureState::finish consumes a matching ID even if its generation is stale.
+\* search.rs routes to calibration first by Calibration.pending ID.
+CalibrationRoute(sameId) == m.calibration /\ sameId
+DetectRoute(sameId, current) ==
+    /\ ~CalibrationRoute(sameId)
+    /\ LiveGate /\ m.join # "idle" /\ sameId /\ current /\ m.pending = "detect"
+CaptureResult(kind, sameId, current, contextOK) ==
+    /\ DetectRoute(sameId, current)
+    /\ LET d == JoinDecision([m EXCEPT !.cap = kind, !.pending = "none"], contextOK) IN
+       Update(d.state, IF sameId /\ current /\ m.pending = "detect" /\ ~m.calibration
+                       THEN d.error ELSE "detect")
 
-\* sync_panels activates prepared SearchMenu dismissal (panels.rs:325-331)
-ActivateSearchDismissal ==
-    /\ fg
-    /\ search_open
-    /\ search_dismissal = "prepared"
-    /\ hook_slot = "prep_search"
-    /\ search_dismissal' = "active"
-    /\ hook_slot' = "act_search"
-    /\ UNCHANGED <<fg, omni, copy, capture, search_open, item_menu, double_activate>>
+CaptureScreen == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx)
+CaptureError == ~FlowOnly /\ CaptureResult("error", TRUE, TRUE, TRUE)
+StaleReply ==
+    /\ ~FlowOnly
+    /\ \E sameId, current \in BOOLEAN:
+       /\ ~(sameId /\ current)
+       /\ (CopyResult("empty", sameId, current, TRUE) \/ CaptureResult("screen", sameId, current, TRUE))
 
-\* sync_panels repositions an already-active SearchMenu (panels.rs:334-336)
-\* Calls hook.update_item_menu_rect(id, rect) (seqlock in-place update, no double activate).
-RepositionActiveSearch ==
-    /\ fg
-    /\ search_open
-    /\ search_dismissal = "active"
-    /\ hook_slot = "act_search"
-    /\ UNCHANGED <<fg, omni, copy, capture, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+HoldResult(h, timer, contextOK) ==
+    /\ LiveGate /\ m.join # "idle" /\ m.hold = "down"
+    /\ ~m.calibration
+    /\ (~timer \/ (m.join = "immediate" /\ m.copy = "gem" /\ h = "long"))
+    /\ LET d == JoinDecision([m EXCEPT !.hold = h], contextOK) IN
+       Update(d.state, IF ~timer \/ (m.join = "immediate" /\ m.copy = "gem" /\ h = "long")
+                       THEN d.error ELSE "hold")
+ReleaseOmni == ~FlowOnly /\ \E h \in {"short", "long"}, ctx \in BOOLEAN: HoldResult(h, FALSE, ctx)
+OmniDeadline == ~FlowOnly /\ HoldResult("long", TRUE, TRUE)
 
-\* User clicks outside SearchMenu or closes cleanly (close_search -> exit.reset -> Drop clears hook)
-CloseSearchClean ==
-    /\ search_open
-    /\ ~double_activate
-    /\ search_open' = FALSE
-    /\ search_dismissal' = "none"
-    /\ hook_slot' = IF search_dismissal /= "none" THEN "idle" ELSE hook_slot
-    /\ UNCHANGED <<fg, omni, copy, capture, item_menu, double_activate>>
+\* Calibration editor is abstracted as completion. Revision rebase preserves
+\* FullClient and invalidation discards detection. ID and epoch are independent.
+BeginCalibration ==
+    /\ ~FlowOnly /\ LiveGate /\ ~m.calibration /\ m.menu = "none"
+    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.calibration = TRUE, !.pending = "full", !.fullCurrent = TRUE])
+ReloadSearch ==
+    /\ ~FlowOnly /\ LiveGate
+    /\ Set(IF m.calibration THEN m ELSE CloseMenu(ClearJoin(m)))
+InvalidateCalibrationEpoch ==
+    /\ ~FlowOnly /\ m.calibration /\ m.fullCurrent
+    /\ Set([m EXCEPT !.fullCurrent = FALSE])
+FinishCalibration ==
+    /\ ~FlowOnly
+    /\ \E sameId \in BOOLEAN:
+        /\ CalibrationRoute(sameId)
+        /\ LET opens == m.pending = "full" /\ m.fullCurrent /\ live IN
+           Update([m EXCEPT !.calibration = FALSE, !.pending = "none", !.fullCurrent = FALSE],
+                  NoFault(sameId /\ (~opens \/ (m.fullCurrent /\ live)), "calibration"))
 
-\* User long-presses ChatMacro while SearchMenu is open (commands.rs:270-271):
-\* Calls self.menu_state.close_search() FIRST (dropping SearchDismissal -> hook.clear_item_menu),
-\* then OpenItemMenu::open_commands prepares the shared hook slot for item_menu.
+\* Shared MenuWatch, including the cleanup that made the original model useful.
 OpenChatMacroMenu ==
-    /\ fg
-    /\ search_open
-    /\ ~double_activate
-    /\ search_open' = FALSE
-    /\ search_dismissal' = "none"
-    /\ item_menu' = "waiting"
-    /\ hook_slot' = "prep_item"
-    /\ UNCHANGED <<fg, omni, copy, capture, double_activate>>
-
-\* sync_panels runs when !shown.search (panels.rs:341-343):
-\* Calls disarm_search_dismissal(), whose Drop guard calls hook.clear_item_menu() unconditionally!
-SyncPanelsDisarmStaleSearch ==
-    /\ ~search_open
-    /\ search_dismissal /= "none"
-    /\ search_dismissal' = "none"
-    /\ hook_slot' = "idle"
-    /\ UNCHANGED <<fg, omni, copy, capture, search_open, item_menu, double_activate>>
-
-\* sync_panels finishes placing OpenItemMenu once hook_slot = "prep_item" (panels.rs:415-426)
+    /\ ~FlowOnly /\ LiveGate
+    /\ LET closed == CloseMenu(m) IN
+       Set([closed EXCEPT !.esc = "closed", !.menu = "itemWaiting",
+                          !.hook = "prepItem"])
 ShowItemMenu ==
-    /\ fg
-    /\ item_menu = "waiting"
-    /\ hook_slot = "prep_item"
-    /\ item_menu' = "shown"
-    /\ hook_slot' = "act_item"
-    /\ UNCHANGED <<fg, omni, copy, capture, search_open, search_dismissal, double_activate>>
+    /\ LiveGate /\ m.menu = "itemWaiting" /\ m.hook = "prepItem"
+    /\ Set([m EXCEPT !.menu = "item", !.hook = "actItem"])
+ItemPlacementFailed ==
+    /\ ~FlowOnly /\ m.menu \in {"itemWaiting", "item"}
+    /\ Set(CloseMenu(m))
+ActivateSearchDismissal ==
+    /\ LiveGate /\ m.menu = "search" /\ m.hook = "prepSearch"
+    /\ Update([m EXCEPT !.hook = "actSearch"], NoFault(m.hook # "actSearch", "activate"))
+RepositionActiveSearch ==
+    /\ LiveGate /\ m.menu = "search" /\ m.hook = "actSearch"
+    /\ Update(m, fault)
+SearchHookFailed ==
+    /\ ~FlowOnly /\ m.menu = "search" /\ m.hook = "prepSearch"
+    /\ Set([m EXCEPT !.hook = "idle", !.searchGuard = FALSE])
+EnterSearch ==
+    /\ m.menu = "search" /\ ~m.entered
+    /\ Set([m EXCEPT !.entered = TRUE])
+CursorExit ==
+    /\ m.menu = "search" /\ m.entered
+    /\ Update(CloseMenu(m), NoFault(m.entered, "cursor"))
+SyncPanelsDisarmStaleSearch ==
+    /\ m.searchGuard /\ m.menu # "search"
+    /\ Set([m EXCEPT !.searchGuard = FALSE, !.hook = "idle"])
 
-\* User picks or dismisses OpenItemMenu (commands.rs:286 / panels.rs:434)
-CloseItemMenu ==
-    /\ item_menu = "shown"
-    /\ item_menu' = "closed"
-    /\ hook_slot' = "idle"
-    /\ UNCHANGED <<fg, omni, copy, capture, search_open, search_dismissal, double_activate>>
+\* Matching visible/opening IDs are abstracted as a Boolean on delivery.
+\* Item and ESC-widget hook dismissal use visible ID, search and map also epoch.
+DismissShared(sameId, current) ==
+    /\ sameId
+    /\ CASE m.menu = "item" -> TRUE
+         [] m.menu = "search" -> current /\ m.hook = "actSearch"
+         [] m.menu = "map" -> current
+         [] OTHER -> FALSE
+    /\ Update(CloseMenu(m), NoFault(sameId /\ (m.menu = "item" \/ current), "dismiss"))
+OutsideClick == /\ (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, TRUE)
+EscapeDismiss == /\ m.esc # "shown" /\ OutsideClick
+StaleDismiss ==
+    /\ ~FlowOnly
+    /\ \E sameId, current \in BOOLEAN:
+       /\ ~sameId \/ ~current
+       /\ DismissShared(sameId, current)
+PickMenu ==
+    /\ m.menu \in {"item", "search"}
+    /\ \E current, sameId \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN):
+        /\ current
+        /\ IF m.menu = "item" THEN
+            /\ sameId /\ LiveGate
+            /\ Update(CloseMenu(m), NoFault(sameId /\ current /\ LiveGate, "itemPick"))
+           ELSE Set(CloseMenu(m))
+CloseSearchHeader ==
+    /\ ~FlowOnly /\ m.menu = "search"
+    /\ \E sameOpening, current \in BOOLEAN:
+       /\ sameOpening /\ current
+       /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
-\* Game loses foreground (on_hook_event(Foreground(false)) + sync_panels)
-LoseForeground ==
-    /\ fg
-    /\ fg' = FALSE
-    /\ omni' = "idle"
-    /\ copy' = "none"
-    /\ capture' = "none"
-    /\ search_open' = FALSE
-    /\ search_dismissal' = "none"
-    /\ item_menu' = "closed"
-    /\ hook_slot' = "idle"
-    /\ UNCHANGED double_activate
+\* map_info::place: clear and prepare again before arming a moved rectangle.
+\* Failure turns off outside-click monitoring yet permits the window to show.
+PlaceMap ==
+    /\ ~FlowOnly /\ LiveGate /\ m.hook = "prepMap"
+    /\ Update([m EXCEPT !.menu = "map", !.hook = "actMap"],
+              NoFault(m.hook # "actMap", "activate"))
+MoveMap ==
+    /\ ~FlowOnly /\ LiveGate /\ m.menu = "map" /\ m.hook = "actMap"
+    /\ Set([m EXCEPT !.hook = "prepMap"])
+MapHookFailed ==
+    /\ ~FlowOnly /\ LiveGate /\ m.hook = "prepMap"
+    /\ Set([m EXCEPT !.menu = "map", !.hook = "idle"])
+MapLinks ==
+    /\ ~FlowOnly /\ LiveGate /\ m.menu = "map"
+    /\ Set([CloseMenu(m) EXCEPT !.menu = "itemWaiting", !.hook = "prepItem"])
 
-\* Game regains foreground
-GainForeground ==
-    /\ ~fg
-    /\ fg' = TRUE
-    /\ UNCHANGED <<omni, copy, capture, search_open, search_dismissal, item_menu, hook_slot, double_activate>>
+\* OpenMenuWidget uses a separate escape_menu watch. Cursor-leave during
+\* primary-button submenu selection can keep the window placed.
+OpenEscapeWidget ==
+    /\ ~FlowOnly /\ LiveGate /\ m.esc = "closed"
+    /\ m.menu \notin {"itemWaiting", "item"}
+    /\ Set([m EXCEPT !.esc = "prepared"])
+ShowEscapeWidget ==
+    /\ ~FlowOnly /\ LiveGate /\ m.esc = "prepared"
+    /\ Set([m EXCEPT !.esc = "shown"])
+CloseEscapeWidget ==
+    /\ ~FlowOnly /\ m.esc = "shown"
+    /\ \E sameId \in BOOLEAN:
+       /\ sameId
+       /\ Update([m EXCEPT !.esc = "closed"], NoFault(sameId, "escapeWidget"))
+EscapePlacementFailed ==
+    /\ ~FlowOnly /\ m.esc = "prepared"
+    /\ Set([m EXCEPT !.esc = "closed"])
+
+\* The OS PID may change before the hook event is consumed. NoOverlayInBackground
+\* is evaluated after foreground-loss cleanup, as in the previous model.
+LivePidLost == ~FlowOnly /\ fg /\ live /\ live' = FALSE /\ UNCHANGED <<m, fg, fault>>
+LoseForeground == ~FlowOnly /\ fg /\ ~live /\ fg' = FALSE /\ m' = Empty /\ UNCHANGED <<live, fault>>
+GainForeground == ~FlowOnly /\ ~fg /\ fg' = TRUE /\ live' = TRUE /\ UNCHANGED <<m, fault>>
 
 Next ==
-    \/ PressOmni
-    \/ CopyArrivesItem
-    \/ CopyArrivesEmpty
-    \/ CaptureArrives
-    \/ ResolveItemMenu
-    \/ ResolveSearchMenu
-    \/ ActivateSearchDismissal
-    \/ RepositionActiveSearch
-    \/ CloseSearchClean
-    \/ OpenChatMacroMenu
-    \/ SyncPanelsDisarmStaleSearch
-    \/ ShowItemMenu
-    \/ CloseItemMenu
-    \/ LoseForeground
-    \/ GainForeground
+    \/ PressOmni \/ CopyItem \/ CopyEmpty \/ OtherCopy \/ CaptureScreen \/ CaptureError \/ StaleReply
+    \/ ReleaseOmni \/ OmniDeadline \/ BeginCalibration \/ ReloadSearch \/ InvalidateCalibrationEpoch \/ FinishCalibration
+    \/ OpenChatMacroMenu \/ ShowItemMenu \/ ItemPlacementFailed
+    \/ ActivateSearchDismissal \/ RepositionActiveSearch \/ SearchHookFailed
+    \/ EnterSearch \/ CursorExit \/ SyncPanelsDisarmStaleSearch \/ OutsideClick
+    \/ EscapeDismiss \/ StaleDismiss \/ PickMenu \/ CloseSearchHeader
+    \/ PlaceMap \/ MoveMap \/ MapHookFailed \/ MapLinks
+    \/ OpenEscapeWidget \/ ShowEscapeWidget \/ CloseEscapeWidget \/ EscapePlacementFailed
+    \/ LivePidLost \/ LoseForeground \/ GainForeground
 
 Spec == Init /\ [][Next]_vars
-
-\* --- Invariants (promises to the user) ---
-
-\* An open/waiting ItemMenu must never have its shared Win32 mouse-hook watcher wiped out.
+TypeOK ==
+    /\ fg \in BOOLEAN /\ live \in BOOLEAN /\ m.entered \in BOOLEAN /\ m.calibration \in BOOLEAN
+    /\ m.fullCurrent \in BOOLEAN /\ m.searchGuard \in BOOLEAN
+    /\ m.join \in {"idle", "immediate", "shortLong"}
+    /\ m.copy \in {"none", "empty", "item", "map", "gem", "other"}
+    /\ m.cap \in {"none", "fallback", "screen", "error"}
+    /\ m.hold \in {"down", "short", "long"}
+    /\ m.pending \in {"none", "detect", "full"}
+    /\ m.menu \in {"none", "itemWaiting", "item", "search", "mapWaiting", "map"}
+    /\ m.hook \in {"idle", "prepItem", "actItem", "prepSearch", "actSearch", "prepMap", "actMap"}
+    /\ m.esc \in {"closed", "prepared", "shown"}
 ItemMenuHookNotClobbered ==
-    (item_menu \in {"waiting", "shown"}) => (hook_slot \in {"prep_item", "act_item"})
-
-\* MenuWatch::activate must never be called while id /= 0 (controls.rs:70 debug_assert_eq!).
-NoDoubleActivateHook ==
-    ~double_activate
-
-\* No overlay menu or in-flight omni join remains active while game is in background.
-NoOverlayInBackground ==
-    ~fg => (~search_open /\ item_menu = "closed" /\ omni = "idle" /\ hook_slot = "idle")
-
-====
+    /\ (m.menu = "itemWaiting" => m.hook = "prepItem")
+    /\ (m.menu = "item" => m.hook = "actItem")
+NoDoubleActivateHook == fault # "activate"
+NoOverlayInBackground == ~fg => (m = Empty /\ ~live)
+InputGuardsHold == fault = "none"
+CaptureOwnership ==
+    /\ (m.pending = "detect" => m.join # "idle" /\ ~m.calibration)
+    /\ (m.calibration => m.pending = "full" /\ m.join = "idle")
+=============================================================================
