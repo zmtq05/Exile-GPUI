@@ -157,7 +157,7 @@ fn gem_row(
                 .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
                 .child(format!("Lv {level}"))
         }))
-        .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("· {s}"))));
+        .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
         let item = theme::settings_gem_choice(label, selected, writable, theme, scale);

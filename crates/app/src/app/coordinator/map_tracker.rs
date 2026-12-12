@@ -309,7 +309,7 @@ impl Coordinator {
                 .join(", ");
             self.windows.notices.push(UiNotice::new(
                 "map-tracker-portal-reminder",
-                format!("맵에서 감지한 콘텐츠 · {labels}"),
+                format!("맵에서 감지한 콘텐츠: {labels}"),
                 NoticeLevel::Info,
             ));
         }

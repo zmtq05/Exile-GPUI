@@ -296,7 +296,7 @@ impl SearchSection<'_, '_> {
                             .truncate()
                             .text_size(self.px(11.))
                             .text_color(theme::MUTED_TEXT)
-                            .child("제어 문자 포함 · 파일에서 직접 편집하세요"),
+                            .child("제어 문자 포함: 파일에서 직접 편집하세요"),
                     );
             }
             return self
@@ -313,7 +313,7 @@ impl SearchSection<'_, '_> {
                 .child(
                     div()
                         .text_color(theme::MUTED_TEXT)
-                        .child("줄바꿈·탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다"),
+                        .child("줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다"),
                 );
         }
         let input = &field.entity;
@@ -428,7 +428,7 @@ impl SearchSection<'_, '_> {
         match need {
             CalibrationNeed::Ready => {
                 match view.search.calibration.get(id).and_then(|(_, size)| *size) {
-                    Some((width, height)) => format!("보정됨 · {width}×{height}"),
+                    Some((width, height)) => format!("보정됨: {width}×{height}"),
                     None => "보정됨".into(),
                 }
             }
@@ -617,13 +617,13 @@ impl SearchSection<'_, '_> {
                 Action::AddString,
             ));
         let preview = if matches!(strings, [value] if value.is_empty()) {
-            "꺼짐 · 문자열을 입력하면 빠른 검색에 나옵니다".to_owned()
+            "꺼짐: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned()
         } else {
             let order = (1..=strings.len())
                 .map(|index| format!("#{index}"))
                 .collect::<Vec<_>>()
                 .join(" → ");
-            format!("붙여넣기 순서 {order} · 휠로 이동, 양끝에서 멈춤")
+            format!("붙여넣기 순서 {order} | 휠로 이동, 양끝에서 멈춤")
         };
         self.column()
             .child(
@@ -650,7 +650,7 @@ impl SearchSection<'_, '_> {
                     .gap(self.theme.px(3., self.scale))
                     .child(
                         theme::settings_secondary(self.theme, self.scale)
-                            .child("템플릿 · {n}이 정확히 한 번"),
+                            .child("템플릿: {n}이 정확히 한 번"),
                     )
                     .child(
                         div()
@@ -702,7 +702,7 @@ impl SearchSection<'_, '_> {
                                 theme::MUTED_TEXT
                             })
                             .child(div().truncate().child(format!(
-                                "‘{}’ · 휠로 {}~{}, 양끝에서 멈춤",
+                                "‘{}’ | 휠로 {}~{}, 양끝에서 멈춤",
                                 single_line(&preview),
                                 n.min,
                                 n.max
@@ -737,7 +737,7 @@ impl SearchSection<'_, '_> {
                     || single_line(&list.name),
                     |entry| {
                         format!(
-                            "{} · {}",
+                            "{} | {}",
                             single_line(&list.name),
                             single_line(&list.entries[entry].name)
                         )
@@ -745,7 +745,7 @@ impl SearchSection<'_, '_> {
                 );
                 self.button(
                     format!("search-issue-{index}"),
-                    format!("● {position} · {}  이동 →", issue.message),
+                    format!("● {position}: {}  이동 →", issue.message),
                     ButtonKind::Quiet,
                     true,
                     Action::Select(issue.list, issue.entry),
@@ -780,14 +780,14 @@ impl SearchSection<'_, '_> {
                 footer.child(
                     theme::settings_notice(true, self.theme, self.scale)
                         .debug_selector(|| "search-reload-warning".into())
-                        .child("다시 읽으면 변경이 사라집니다 · 다시 누르면 진행"),
+                        .child("다시 읽으면 변경이 사라집니다 | 다시 누르면 진행"),
                 )
             })
             .when(ready.confirm_overwrite, |footer| {
                 footer.child(
                     theme::settings_notice(true, self.theme, self.scale)
                         .debug_selector(|| "search-overwrite-warning".into())
-                        .child("외부 변경을 덮어씁니다 · 다시 누르면 저장"),
+                        .child("외부 변경을 덮어씁니다 | 다시 누르면 저장"),
                 )
             });
         self.scroll("search-issues", Some(72.), self.issues_scroll, notices)
@@ -835,7 +835,7 @@ impl SearchSection<'_, '_> {
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
                                 .debug_selector(|| "search-dirty".into())
-                                .child("변경됨 · "),
+                                .child("변경됨 | "),
                         )
                     })
                     .child(
@@ -844,12 +844,12 @@ impl SearchSection<'_, '_> {
                             .when(ready.drops_comments, |text| {
                                 text.debug_selector(|| "search-drops-comments".into())
                             })
-                            .child("저장하면 주석·서식이 정리됩니다"),
+                            .child("저장하면 주석, 서식이 정리됩니다"),
                     ),
             )
             .when(errors > 0, |row| {
                 row.child(self.caption(
-                    format!("오류 {errors}개 · 저장 불가"),
+                    format!("오류 {errors}개 | 저장 불가"),
                     theme::SETTINGS_ERROR,
                 ))
             })

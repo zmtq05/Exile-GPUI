@@ -15,13 +15,13 @@ impl SettingsSection {
     fn description(self) -> &'static str {
         match self {
             Self::General => "오버레이 글꼴과 공통 단축키",
-            Self::Advanced => "게임 경로·실행 파일, 키 입력 간격, 화면 감지와 디버그 옵션",
+            Self::Advanced => "게임 경로, 실행 파일, 키 입력 간격, 화면 감지와 디버그 옵션",
             Self::Guide => "캠페인 진행 단계와 가이드 오버레이 표시 방식",
             Self::MapInfo => "지도 모드를 위험도별로 표시하는 방식",
             Self::MapTracker => "맵핑 시간과 완료 기록",
             Self::CheatSheets => "게임 내 참고표와 열기 단축키",
             Self::Qol => "고정 메모와 알람 프리셋",
-            Self::Anoints => "보유 재고로 가능한 성유 · 감정 조합",
+            Self::Anoints => "보유 재고로 가능한 성유 / 감정 조합",
             Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
             Self::SearchStrings => "게임 검색창에 붙여넣을 문자열과 목록",
         }
@@ -288,7 +288,7 @@ impl Render for SettingsWindow {
         let border = theme::px(theme::BORDER_WIDTH, scale);
         let session = &self.session.read(cx).session;
         let subtitle = format!(
-            "v{} · {}",
+            "v{} | {}",
             env!("CARGO_PKG_VERSION"),
             session.game().label()
         );

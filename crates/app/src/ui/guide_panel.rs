@@ -179,7 +179,7 @@ impl Render for GuidePanel {
                 TimerStatus::Stopped => theme::MUTED_TEXT,
             };
             footer = footer.child(small(color).child(format!(
-                "{} {} · {}",
+                "{} {} | {}",
                 timer.act,
                 format_time(timer.current),
                 format_time(timer.total),

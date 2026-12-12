@@ -146,7 +146,7 @@ impl SettingsWindow {
             .iter()
             .map(|sheet| sheet.label())
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join(" | ");
         let kind = if enabled {
             ButtonKind::Normal
         } else {

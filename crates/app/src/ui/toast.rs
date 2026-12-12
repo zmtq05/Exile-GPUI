@@ -654,7 +654,7 @@ fn pob_detail_line(
     window: &Window,
 ) -> SharedString {
     let detail = detail.replace(['\r', '\n'], " ");
-    let detail = detail.trim_end_matches([' ', '·']);
+    let detail = detail.trim_end_matches([' ', '|']);
     let mut run = gpui::TextRun {
         len: 0,
         font: gpui::font(theme.font_family.clone()),
@@ -686,7 +686,7 @@ fn pob_detail_line(
         {
             return candidate;
         }
-        let Some((cut, _)) = prefix.rsplit_once(" · ") else {
+        let Some((cut, _)) = prefix.rsplit_once(" | ") else {
             return candidate;
         };
         end = cut.len();

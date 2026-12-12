@@ -169,13 +169,13 @@ impl MapTrackerView {
                                     .text_size(theme.px(11., scale))
                                     .text_color(theme::DIM_TEXT)
                                     .child(label(area_level(self.game, current.level)))
-                                    .child(label(format!("· 입장 {}회", current.portals)))
+                                    .child(label(format!("| 입장 {}회", current.portals)))
                                     .when(current.deaths > 0, |row| {
-                                        row.child(label(format!("· 사망 {}", current.deaths)))
+                                        row.child(label(format!("| 사망 {}", current.deaths)))
                                     })
                                     .children(best.map(|best| {
                                         let behind = current.elapsed_secs > best;
-                                        label(format!("· 최고 {}", clock_time(best)))
+                                        label(format!("| 최고 {}", clock_time(best)))
                                             .when(behind, |best| {
                                                 best.text_color(theme::WARNING_TEXT)
                                             })
@@ -339,7 +339,7 @@ fn area_level(game: Game, level: u32) -> String {
     if game == Game::Poe2
         && let Some(tier) = estimated_waystone_tier(level)
     {
-        format!("경로석 T{tier} 추정 · Lv.{level}")
+        format!("경로석 T{tier} 추정 | Lv.{level}")
     } else {
         format!("Lv.{level}")
     }
@@ -387,7 +387,7 @@ fn run_row(
         .map(|mechanic: &LeagueMechanic| mechanic.label())
         .chain((!run.note.is_empty()).then_some(run.note.as_str()))
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join(" | ");
     let diff = run.elapsed_secs as i128 - stats.avg_secs as i128;
     let diff = diff.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
     div()
@@ -698,7 +698,7 @@ impl Render for MapTrackerView {
                                 .child(label("최근 기록 메카닉").text_color(theme::MUTED_TEXT))
                                 .children(mechanics.iter().map(|stat| {
                                     label(format!(
-                                        "{} {}회 · 평균 {}",
+                                        "{} {}회 | 평균 {}",
                                         stat.mechanic.label(),
                                         stat.runs,
                                         clock_time(stat.avg_secs)

@@ -1687,6 +1687,7 @@ dependencies = [
  "log",
  "notify",
  "raw-window-handle",
+ "regex",
  "reqwest_client",
  "same-file",
  "serde_json",

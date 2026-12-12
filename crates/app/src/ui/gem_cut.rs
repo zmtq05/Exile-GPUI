@@ -59,11 +59,11 @@ pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Opt
     let mut text = if levels.is_empty() {
         String::new()
     } else {
-        format!("Lv. 요구/젬 목표 · {}", levels.join(" · "))
+        format!("Lv. 요구/젬 목표: {}", levels.join(", "))
     };
     if let Some(label) = concentrated {
         if !text.is_empty() {
-            text.push_str(" · ");
+            text.push_str(" | ");
         }
         text.push_str(label);
     }
@@ -90,7 +90,7 @@ impl GemRow {
 }
 
 fn first_batch_label(batch_count: usize) -> Option<String> {
-    (batch_count > 1).then(|| format!("첫 묶음 검색 · 1/{batch_count}"))
+    (batch_count > 1).then(|| format!("첫 묶음 검색 | 1/{batch_count}"))
 }
 
 struct Group {
@@ -469,7 +469,7 @@ impl Render for GemCutView {
                     theme::selectable(self.only_eligible, theme, scale)
                         .id("eligible-gems")
                         .debug_selector(|| "gem-cut-eligible-gems".into())
-                        .child("미획득·세공 가능만 보기")
+                        .child("미획득, 세공 가능만 보기")
                         .cursor_pointer()
                         .on_click(cx.listener(|view, event, _, cx| {
                             if is_left_click(event) {
@@ -941,7 +941,7 @@ mod tests {
     fn heading_labels_only_multiple_batches() {
         assert_eq!(first_batch_label(0), None);
         assert_eq!(first_batch_label(1), None);
-        assert_eq!(first_batch_label(3).as_deref(), Some("첫 묶음 검색 · 1/3"));
+        assert_eq!(first_batch_label(3).as_deref(), Some("첫 묶음 검색 | 1/3"));
     }
 
     #[test]
@@ -970,8 +970,8 @@ mod tests {
         pack.meta.game = Game::Poe2;
         pack.gems.get_mut(&ID.into()).unwrap().color = GemColor::Int;
         for (level, selector) in [
-            (7, "gem-attributes-Lv. 요구/젬 목표 · 지 38/7"),
-            (19, "gem-attributes-Lv. 요구/젬 목표 · 지 38/19"),
+            (7, "gem-attributes-Lv. 요구/젬 목표: 지 38/7"),
+            (19, "gem-attributes-Lv. 요구/젬 목표: 지 38/19"),
         ] {
             let raw = format!(
                 r#"<PathOfBuilding2><Build className="Witch"/><Skills><SkillSet id="1"><Skill enabled="true">

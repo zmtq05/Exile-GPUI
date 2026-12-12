@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use gpui::{ClickEvent, Context, EventEmitter, MouseButton, Task, Window, div, prelude::*};
+use gpui::{
+    ClickEvent, Context, EventEmitter, MouseButton, PathBuilder, Task, Window, canvas, div,
+    prelude::*,
+};
 
 use super::{
     map_info::is_left_click,
@@ -35,6 +38,38 @@ enum Submenu {
     Timer,
 }
 
+fn with_corner_mark(
+    button: gpui::Stateful<gpui::Div>,
+    label: &'static str,
+    theme: &Theme,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    button.relative().child(
+        div()
+            .absolute()
+            .top(theme.px(3., scale))
+            .right(theme.px(3., scale))
+            .size(theme.px(7., scale))
+            .debug_selector(move || format!("menu-corner-{label}"))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    |bounds, (), window, _| {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(bounds.origin);
+                        path.line_to(bounds.top_right());
+                        path.line_to(bounds.bottom_right());
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, theme::ACCENT_TEXT);
+                        }
+                    },
+                )
+                .size_full(),
+            ),
+    )
+}
+
 #[derive(Clone, Copy)]
 enum SubmenuState {
     Held(Submenu),
@@ -44,7 +79,7 @@ enum SubmenuState {
 pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
 
 #[derive(Default)]
-pub(crate) struct WidgetModules {
+pub struct WidgetModules {
     pub guide: bool,
     pub campaign_timer: bool,
     pub cheatsheets: bool,
@@ -55,7 +90,7 @@ pub(crate) struct WidgetModules {
 }
 
 #[derive(Default)]
-pub(crate) struct MenuWidget {
+pub struct MenuWidget {
     hold: Option<Task<()>>,
     submenu: Option<SubmenuState>,
     finished: bool,
@@ -63,14 +98,14 @@ pub(crate) struct MenuWidget {
 }
 
 impl MenuWidget {
-    pub(crate) fn new(modules: WidgetModules) -> Self {
+    pub fn new(modules: WidgetModules) -> Self {
         Self {
             modules,
             ..Self::default()
         }
     }
 
-    pub(crate) fn physical_size(font_size: u8) -> (u32, u32) {
+    pub fn physical_size(font_size: u8) -> (u32, u32) {
         let size = |cell: u32| {
             ((3 * cell + 4 * theme::GAP as u32) * u32::from(font_size))
                 .div_ceil(theme::FONT_SIZE as u32)
@@ -148,7 +183,7 @@ impl Render for MenuWidget {
                 Some(("화면 보정", Some(Command::Calibrate))),
                 self.modules
                     .anoints
-                    .then_some(("성유 · 감정", Some(Command::Anoints))),
+                    .then_some(("성유 / 감정", Some(Command::Anoints))),
                 self.modules
                     .cheatsheets
                     .then_some(("치트시트", Some(Command::CheatSheet))),
@@ -227,7 +262,7 @@ impl Render for MenuWidget {
                             };
                             button
                                 .when_some(parent_submenu, |button, submenu| {
-                                    button
+                                    with_corner_mark(button, label, theme, scale)
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |this, _, _, cx| {
@@ -251,18 +286,20 @@ impl Render for MenuWidget {
                                 }))
                         }
                         None => match self.submenu {
-                            Some(SubmenuState::Pinned(submenu)) => button
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.toggle_pinned(submenu, cx);
-                                    }),
-                                )
-                                .on_click(cx.listener(move |this, click, _, cx| {
-                                    if is_left_click(click) {
-                                        this.toggle_pinned(submenu, cx);
-                                    }
-                                })),
+                            Some(SubmenuState::Pinned(submenu)) => {
+                                with_corner_mark(button, label, theme, scale)
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.toggle_pinned(submenu, cx);
+                                        }),
+                                    )
+                                    .on_click(cx.listener(move |this, click, _, cx| {
+                                        if is_left_click(click) {
+                                            this.toggle_pinned(submenu, cx);
+                                        }
+                                    }))
+                            }
                             _ => button,
                         },
                     })

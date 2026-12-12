@@ -969,6 +969,29 @@ fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
     )
 }
 
+#[test]
+fn hotkey_hover_fits_the_keycaps_without_moving_them() {
+    let (opened, _dir, _) =
+        open_pending("[hotkeys]\nomni = '`'\ntoggle_settings = 'Ctrl+Shift+Q'\n");
+    let cx = opened.cx;
+    for (button, caps) in [
+        ("settings-omni-value:`", "settings-keycaps:`"),
+        (
+            "settings-toggle_settings-value:Ctrl+Shift+Q",
+            "settings-keycaps:Ctrl+Shift+Q",
+        ),
+    ] {
+        let keys = cx.debug_bounds(caps).unwrap();
+        cx.simulate_mouse_move(keys.center(), None, Modifiers::default());
+        assert_eq!(cx.debug_bounds(caps), Some(keys));
+        let hover = cx.debug_bounds(button).unwrap();
+        assert_eq!(hover.center(), keys.center());
+        let padding = cx.update(|window, cx| cx.global::<Theme>().px(4., window.scale_factor()));
+        assert_eq!(hover.size.width - keys.size.width, padding * 2.);
+        assert!(hover.size.height > keys.size.height);
+    }
+}
+
 fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
     opened.click(field);
     assert!(opened.shows("settings-recording"));
@@ -1183,7 +1206,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-지도 정보",
         "settings-section-맵핑 트래커",
         "settings-section-치트시트",
-        "settings-section-성유 · 감정",
+        "settings-section-성유 / 감정",
         "settings-section-채팅 매크로",
         "settings-section-검색 목록",
     ]
@@ -2747,7 +2770,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     assert!(opened.shows("settings-apply-error"));
     assert!(opened.shows("settings-apply-disabled"));
     opened.view.read_with(opened.cx, |view, _| {
-        assert_eq!(view.apply_save_error(), Some("저장됨 · 직접 재시작 필요"));
+        assert_eq!(view.apply_save_error(), Some("저장됨 | 직접 재시작 필요"));
     });
     opened.click("settings-close");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);

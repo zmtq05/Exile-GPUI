@@ -513,7 +513,7 @@ impl SearchStrings {
                     error(UNIVERSAL_CONDITIONS);
                 }
                 for (group, condition) in entry.when.iter().enumerate() {
-                    let report = |message| format!("조건 묶음 {} · {message}", group + 1);
+                    let report = |message| format!("조건 묶음 {}: {message}", group + 1);
                     if condition.is_empty() {
                         error(&report(EMPTY_CONDITION));
                     }
@@ -582,7 +582,7 @@ impl SearchStrings {
                                 list: list_idx,
                                 entry: Some(entry_idx),
                                 message: format!(
-                                    "조건 묶음 {} · 데이터 팩에 없는 지역 이름: {name}",
+                                    "조건 묶음 {}: 데이터 팩에 없는 지역 이름: {name}",
                                     group + 1
                                 ),
                                 warning: true,

@@ -149,7 +149,7 @@ impl AnointsView {
         if let Some((_, path, load_status)) = &self.inventory
             && let Err(error) = load_status.save(path, &stock)
         {
-            log::warn!("성유 · 감정 재고 저장 실패: {error}");
+            log::warn!("성유 / 감정 재고 저장 실패: {error}");
             self.status = Some("재고를 저장할 수 없습니다");
             return false;
         }
@@ -160,7 +160,7 @@ impl AnointsView {
 
     pub fn set_stock(&mut self, tier: usize, count: u32) -> Result<Vec<u32>, &'static str> {
         if tier >= self.stock.len() {
-            return Err("알 수 없는 성유 · 감정 등급입니다");
+            return Err("알 수 없는 성유 / 감정 등급입니다");
         }
         if self.change_stock(tier, count, Some("옴니 키로 재고를 반영했습니다")) {
             Ok(self.stock.clone())
@@ -193,7 +193,7 @@ impl AnointsView {
         if let Some((tier, amount)) = parsed {
             self.change_stock(tier, amount, Some("클립보드 재고를 반영했습니다"));
         } else {
-            self.status = Some("클립보드에 성유 · 감정 아이템이 없습니다");
+            self.status = Some("클립보드에 성유 / 감정 아이템이 없습니다");
         }
     }
 }
@@ -407,7 +407,7 @@ impl Render for AnointsView {
             .size_full()
             .overflow_hidden()
             .child(
-                theme::overlay_header("성유 · 감정", None, theme, scale)
+                theme::overlay_header("성유 / 감정", None, theme, scale)
                     .child(div().flex_1())
                     .child(
                         theme::header_close(theme, scale)
@@ -512,7 +512,7 @@ impl AnointsWindow {
         }
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("성유 · 감정 창 이벤트 구독"),
+            _subscription: subscription.expect("성유 / 감정 창 이벤트 구독"),
             generation,
             placed: None,
         })

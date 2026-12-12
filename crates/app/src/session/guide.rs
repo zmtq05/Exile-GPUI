@@ -269,6 +269,13 @@ impl Session {
         match e {
             LogEvent::AreaGenerated { area, level, .. } => {
                 self.area_generation += 1;
+                // Area events have no character identity. Only the first level notice
+                // in the starting zone can supersede an existing binding.
+                self.awaiting_start_level = self.guide_enabled
+                    && matches!(
+                        (self.game(), area.as_str()),
+                        (Game::Poe1, "1_1_1") | (Game::Poe2, "G1_1")
+                    );
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
@@ -332,8 +339,11 @@ impl Session {
                 }
             }
             LogEvent::LevelUp { character, level } => {
+                let new_start = std::mem::take(&mut self.awaiting_start_level)
+                    && self.guide_enabled
+                    && matches!(*level, 1 | 2);
                 let runtime = self.bank.current_mut();
-                if runtime.state.character_name.is_empty() {
+                if runtime.state.character_name.is_empty() || new_start {
                     runtime.state.character_name.clone_from(character);
                 } else if runtime.state.character_name != *character {
                     // Party members level up too; say so once per character, not every level.
@@ -535,7 +545,7 @@ impl Session {
             .and_then(|slot| {
                 let label = slot
                     .label
-                    .strip_suffix(&format!(" · {}막", runtime.progress.display.act))
+                    .strip_suffix(&format!(" | {}막", runtime.progress.display.act))
                     .unwrap_or(&slot.label)
                     .trim();
                 (!label.is_empty() && label != "—").then(|| label.to_owned())
@@ -683,6 +693,7 @@ impl Session {
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.awaiting_start_level = false;
         self.last_non_town_area = None;
         self.vendor_level = None;
         self.current_area_level = None;
@@ -744,7 +755,7 @@ impl Session {
         let step = &display.step;
         step.area
             .as_ref()
-            .map(|area| format!("{}막 · 현재 {area}", step.act))
+            .map(|area| format!("{}막 | 현재 {area}", step.act))
     }
 
     pub(super) fn apply_change(&mut self, change: ProgressChange) {

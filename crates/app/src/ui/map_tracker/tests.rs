@@ -114,7 +114,7 @@ fn mechanic_row_appears_only_when_recent_runs_have_mechanics() {
         },
     );
     assert!(cx.debug_bounds("map-tracker-mechanics").is_some());
-    assert!(cx.debug_bounds("탐험 1회 · 평균 01:00").is_some());
+    assert!(cx.debug_bounds("탐험 1회 | 평균 01:00").is_some());
 }
 
 #[test]

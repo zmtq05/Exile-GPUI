@@ -178,7 +178,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     inputs.force_redraw = true;
     let sections = debug_sections(&inputs);
     let status = &sections[0].rows;
-    assert_eq!(row(status, "입력 모드").value, "기본 · 마우스 감시 꺼짐");
+    assert_eq!(row(status, "입력 모드").value, "기본 | 마우스 감시 꺼짐");
     assert_eq!(row(status, "omni-key 방식").value, "길게 구분");
     let foreground = row(status, "게임 전경");
     assert_eq!(
@@ -187,7 +187,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     );
     assert_eq!(
         row(status, "로그").value,
-        "오래된 파일 · 멈춤 · 이벤트별 화면 갱신 켬"
+        "오래된 파일 | 멈춤 | 이벤트별 화면 갱신 켬"
     );
 
     fixture.hook = Some(StatsSnapshot {
@@ -201,7 +201,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     let status = &sections[0].rows;
     assert_eq!(
         row(status, "입력 모드").value,
-        "휠 넘기기 · 마우스 감시 연결됨"
+        "휠 넘기기 | 마우스 감시 연결됨"
     );
     assert_eq!(row(status, "omni-key 방식").value, "바로");
     let foreground = row(status, "게임 전경");
@@ -211,7 +211,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     );
     assert_eq!(
         row(status, "로그").value,
-        "정상 · 읽는 중 · 이벤트별 화면 갱신 끔"
+        "정상 | 읽는 중 | 이벤트별 화면 갱신 끔"
     );
 }
 
@@ -234,20 +234,20 @@ fn screen_and_last_detection_show_the_latest_context_and_outcome() {
         outcome,
     };
     let expected = [
-        (DetectOutcome::List("상인".into()), "21:13:58.204 · 상인"),
-        (DetectOutcome::NotFound, "21:13:58.204 · 감지 실패"),
+        (DetectOutcome::List("상인".into()), "21:13:58.204 | 상인"),
+        (DetectOutcome::NotFound, "21:13:58.204 | 감지 실패"),
         (
             DetectOutcome::NeedsCalibration(vec!["상인".into(), "보관함".into()]),
-            "21:13:58.204 · 보정 필요: 상인, 보관함",
+            "21:13:58.204 | 보정 필요: 상인, 보관함",
         ),
-        (DetectOutcome::CaptureError, "21:13:58.204 · 캡처 오류"),
+        (DetectOutcome::CaptureError, "21:13:58.204 | 캡처 오류"),
     ];
     for (outcome, text) in expected {
         fixture.last_detect = Some(detect(outcome));
         let sections = debug_sections(&fixture.inputs());
         assert_eq!(
             row(&sections[1].rows, "게임 화면").value,
-            "3840×2160 · 150% · SDR · GraphicsCapture"
+            "3840×2160 | 150% | SDR | GraphicsCapture"
         );
         assert_eq!(row(&sections[1].rows, "마지막 감지").value, text);
     }
@@ -260,7 +260,7 @@ fn screen_and_last_detection_show_the_latest_context_and_outcome() {
     let sections = debug_sections(&fixture.inputs());
     assert_eq!(
         row(&sections[1].rows, "게임 화면").value,
-        "1920×1080 · 100% · HDR · PrintWindow"
+        "1920×1080 | 100% | HDR | PrintWindow"
     );
 }
 
@@ -286,7 +286,7 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
     assert_eq!(row(progress, "단계").value, "a1-001 / 최대 a1-003");
     assert_eq!(row(progress, "페이지 지역").value, "1_2_4");
     assert_eq!(row(progress, "마지막 로그 줄").value, "21:13:40");
-    assert_eq!(row(progress, "캐릭터 레벨").value, "8 · 다음 PoB Lv 12");
+    assert_eq!(row(progress, "캐릭터 레벨").value, "8 | 다음 PoB Lv 12");
     inputs.next_pob_level = None;
     assert_eq!(
         row(&debug_sections(&inputs)[2].rows, "캐릭터 레벨").value,
@@ -642,11 +642,11 @@ fn debug_state_stamps_the_detection_when_it_is_applied() {
     let sections = debug_sections(&inputs);
     assert_eq!(
         row(&sections[1].rows, "마지막 감지").value,
-        "21:13:58.204 · 감지 실패"
+        "21:13:58.204 | 감지 실패"
     );
     assert_eq!(
         row(&sections[1].rows, "게임 화면").value,
-        "1920×1080 · 150% · SDR · GraphicsCapture"
+        "1920×1080 | 150% | SDR | GraphicsCapture"
     );
 }
 

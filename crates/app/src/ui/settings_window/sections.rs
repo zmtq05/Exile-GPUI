@@ -70,7 +70,7 @@ impl SettingsWindow {
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
                 if view.section.get() == section {
-                    view.shortcut_error = error.map(|error| format!("{label} 실패 · {error}"));
+                    view.shortcut_error = error.map(|error| format!("{label} 실패: {error}"));
                 }
                 cx.notify();
             });
@@ -816,7 +816,7 @@ impl SettingsWindow {
             ),
             (
                 GuideTab::Character,
-                "캐릭터·PoB",
+                "캐릭터 / PoB",
                 "settings-guide-tab-character",
             ),
             (GuideTab::Gems, "젬", "settings-guide-tab-gems"),

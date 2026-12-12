@@ -58,7 +58,7 @@ impl ApplyResult {
     fn error_message(&self) -> Option<&str> {
         match self {
             Self::SaveFailed(error) => Some(error),
-            Self::RestartFailed => Some("저장됨 · 직접 재시작 필요"),
+            Self::RestartFailed => Some("저장됨 | 직접 재시작 필요"),
             Self::RestartStarted(_) => None,
         }
     }
@@ -126,7 +126,7 @@ impl SettingsSection {
             Self::MapInfo => "지도 정보",
             Self::MapTracker => "맵핑 트래커",
             Self::CheatSheets => "치트시트",
-            Self::Anoints => "성유 · 감정",
+            Self::Anoints => "성유 / 감정",
             Self::Qol => "편의 도구",
             Self::ChatMacros => "채팅 매크로",
             Self::SearchStrings => "검색 목록",

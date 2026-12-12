@@ -319,7 +319,7 @@ fn rendered_notice_reports_its_wrapped_physical_size() {
 
 #[test]
 fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
-    let notice = notice("guide", NoticeLevel::Info).with_detail("1막 · 현재 해안지대");
+    let notice = notice("guide", NoticeLevel::Info).with_detail("1막 | 현재 해안지대");
     let mut queue = NoticeQueue::default();
     let id = queue.push(notice.clone(), None);
     let life = queue.life(id).unwrap();
@@ -338,7 +338,7 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
     cx.run_until_parked();
     let title = cx.debug_bounds("notice-text").unwrap();
     let detail = cx
-        .debug_bounds("notice-detail:1막 · 현재 해안지대")
+        .debug_bounds("notice-detail:1막 | 현재 해안지대")
         .unwrap();
     assert!(detail.top() >= title.bottom());
     assert!(

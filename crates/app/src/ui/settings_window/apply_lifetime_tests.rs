@@ -600,7 +600,7 @@ fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
         .update(&mut app, |view, _, _| {
             assert_eq!(
                 view.shortcut_error.as_deref(),
-                Some("폴더 열기 실패 · 테스트 오류")
+                Some("폴더 열기 실패: 테스트 오류")
             );
             assert!(view.shortcut_task.is_none());
         })

@@ -29,9 +29,9 @@ impl SearchSection<'_, '_> {
     ) -> Div {
         let areas = ordered_areas(self.names);
         let summary = if when.is_empty() {
-            "조건이 없으면 늘 나옵니다 · 묶음을 추가하면 맞을 때만 나옵니다"
+            "조건이 없으면 늘 나옵니다 | 묶음을 추가하면 맞을 때만 나옵니다"
         } else {
-            "묶음 하나라도 맞으면 나옵니다 · 묶음 안의 조건은 모두 맞아야 합니다"
+            "묶음 하나라도 맞으면 나옵니다 | 묶음 안의 조건은 모두 맞아야 합니다"
         };
         panel
             .child(
@@ -152,7 +152,7 @@ impl SearchSection<'_, '_> {
             .when(empty, |body| {
                 body.child(
                     self.caption(
-                        "마을·직전 지역·레벨 중 하나 이상을 정해야 저장할 수 있습니다",
+                        "마을, 직전 지역, 레벨 중 하나 이상을 정해야 저장할 수 있습니다",
                         theme::SETTINGS_ERROR,
                     )
                     .whitespace_normal()
@@ -407,7 +407,7 @@ impl SearchSection<'_, '_> {
             .debug_selector(move || id.clone())
             .when(!known, |chip| {
                 chip.tooltip(|_, cx| {
-                    cx.new(|_| SettingHint("데이터 팩에 없는 지역 · 이 이름으로는 맞지 않습니다"))
+                    cx.new(|_| SettingHint("데이터 팩에 없는 지역: 이 이름으로는 맞지 않습니다"))
                         .into()
                 })
             })
@@ -498,7 +498,7 @@ impl SearchSection<'_, '_> {
             .child(
                 self.caption(
                     format!(
-                        "{}곳 고름 · 같은 이름은 어느 막에서나 함께 켜짐 · Esc로 닫기",
+                        "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐 | Esc로 닫기",
                         chosen.len()
                     ),
                     theme::DIM_TEXT,

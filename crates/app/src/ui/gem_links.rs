@@ -152,7 +152,7 @@ fn group_heading(slot: Option<&str>, label: &str) -> Option<SharedString> {
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join(" | ");
     (!heading.is_empty()).then(|| heading.into())
 }
 
@@ -632,7 +632,7 @@ mod tests {
         let label = "💎".repeat(4_096);
         assert_eq!(
             group_heading(Some("Boots"), &label).as_deref(),
-            Some(format!("신발 · {}", "💎".repeat(80)).as_str())
+            Some(format!("신발 | {}", "💎".repeat(80)).as_str())
         );
         assert_eq!(group_heading(None, "보조").as_deref(), Some("보조"));
         assert_eq!(

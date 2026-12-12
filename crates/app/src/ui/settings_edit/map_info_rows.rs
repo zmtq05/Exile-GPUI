@@ -122,7 +122,7 @@ impl SettingsWindow {
                     .child(
                         theme::settings_secondary(theme, scale)
                             .mt(theme.px(5., scale))
-                            .child("모드를 클릭해 치명·주의·무해로 바꿀 수 있습니다"),
+                            .child("모드를 클릭해 치명 / 주의 / 무해로 바꿀 수 있습니다"),
                     );
 
                 let query = self.map_mod_query.as_str();

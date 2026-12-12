@@ -30,9 +30,9 @@ pub enum TrayCommand {
 }
 
 const ANOINTS_LABELS: [&str; 3] = [
-    "성유 · 감정",
-    "성유 · 감정 (열기 취소)",
-    "성유 · 감정 (닫기)",
+    "성유 / 감정",
+    "성유 / 감정 (열기 취소)",
+    "성유 / 감정 (닫기)",
 ];
 const CHEATSHEET_LABELS: [&str; 3] = ["치트시트", "치트시트 (열기 취소)", "치트시트 (닫기)"];
 const ALARM_LABELS: [&str; 3] = ["알람 열기", "알람 열기 취소", "알람 닫기"];
@@ -61,11 +61,11 @@ impl TrayStatus {
         match self {
             Self::HookDead => "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요",
             Self::RestartFailed => "게임 전환 재시작 실패 — 앱을 직접 다시 시작하세요",
-            Self::Waiting => "대기 중 · 게임 실행 시 자동 감지",
+            Self::Waiting => "대기 중: 게임 실행 시 자동 감지",
             Self::Elevated => "게임이 관리자 권한 — Exile-GPUI도 관리자 권한으로 실행하세요",
             Self::HookFailed => "단축키 입력 감시 시작 실패 — 단축키 설정을 확인하세요",
             Self::LogUnreadable => "게임 로그를 읽지 못함 — 설정의 로그 파일 경로를 확인하세요",
-            Self::LogPaused => "로그 멈춤 — 가이드·맵 기록이 멈췄습니다",
+            Self::LogPaused => "로그 멈춤 — 가이드, 맵 기록이 멈췄습니다",
             Self::Connected => "연결됨",
         }
     }
@@ -79,7 +79,7 @@ impl TrayStatus {
     }
 
     fn tooltip(self, game: Game) -> String {
-        format!("Exile-GPUI · {}", self.label(game))
+        format!("Exile-GPUI | {}", self.label(game))
     }
 }
 
@@ -277,7 +277,7 @@ impl Tray {
         .context("알림 영역 메뉴 생성 실패")?;
         let icon = TrayIconBuilder::new()
             .with_icon(icon)
-            .with_tooltip(format!("Exile-GPUI · {}", TrayStatus::Waiting.text()))
+            .with_tooltip(format!("Exile-GPUI | {}", TrayStatus::Waiting.text()))
             .with_menu(Box::new(menu))
             .build()
             .context("알림 영역 아이콘 생성 실패")?;
@@ -469,7 +469,7 @@ mod tests {
         for game in [Game::Poe1, Game::Poe2] {
             for status in STATUS_PRIORITY {
                 let tooltip = status.tooltip(game);
-                assert!(tooltip.starts_with("Exile-GPUI · "));
+                assert!(tooltip.starts_with("Exile-GPUI | "));
                 assert!(tooltip.encode_utf16().count() < 128, "{status:?}");
             }
         }
@@ -481,18 +481,18 @@ mod tests {
             (
                 TrayStatus::Waiting,
                 Game::Poe1,
-                "PoE1 대기 중 · 게임 실행 시 자동 감지",
+                "PoE1 대기 중: 게임 실행 시 자동 감지",
             ),
             (
                 TrayStatus::Waiting,
                 Game::Poe2,
-                "PoE2 대기 중 · 게임 실행 시 자동 감지",
+                "PoE2 대기 중: 게임 실행 시 자동 감지",
             ),
             (TrayStatus::Connected, Game::Poe1, "PoE1 연결됨"),
             (TrayStatus::Connected, Game::Poe2, "PoE2 연결됨"),
         ] {
             assert_eq!(status.label(game), label);
-            assert_eq!(status.tooltip(game), format!("Exile-GPUI · {label}"));
+            assert_eq!(status.tooltip(game), format!("Exile-GPUI | {label}"));
         }
         assert_eq!(
             TrayStatus::LogPaused.label(Game::Poe2),
@@ -514,10 +514,7 @@ mod tests {
                 true
             });
         }
-        assert_eq!(
-            shown,
-            ["Exile-GPUI · PoE2 대기 중 · 게임 실행 시 자동 감지"]
-        );
+        assert_eq!(shown, ["Exile-GPUI | PoE2 대기 중: 게임 실행 시 자동 감지"]);
     }
 
     #[test]

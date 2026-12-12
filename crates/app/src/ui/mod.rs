@@ -21,7 +21,7 @@ pub mod keep_all;
 pub(crate) mod lab;
 pub mod map_info;
 pub mod map_tracker;
-pub(crate) mod menu_widget;
+pub mod menu_widget;
 pub mod notepad;
 pub mod pending_settings;
 pub mod pob_notes;

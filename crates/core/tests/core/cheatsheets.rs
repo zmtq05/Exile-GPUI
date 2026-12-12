@@ -10,7 +10,7 @@ fn all_tabs_expose_complete_tables_in_tab_order() {
         (SheetTab::Betrayal, "배신", 15),
         (SheetTab::Incursion, "침공", 10),
         (SheetTab::VendorRecipes, "상인 레시피", 10),
-        (SheetTab::HeistExpedition, "강탈 · 탐험", 13),
+        (SheetTab::HeistExpedition, "강탈 / 탐험", 13),
     ] {
         let table = sheet(tab);
         assert!(SheetTab::ALL.contains(&tab));
@@ -176,7 +176,7 @@ fn matrix_columns_and_versions_match_all_tabs() {
             &["1티어", "2티어", "3티어", "효과"][..],
         ),
         (SheetTab::VendorRecipes, &["판매 재료", "결과"][..]),
-        (SheetTab::HeistExpedition, &["전문 분야", "보상·특전"][..]),
+        (SheetTab::HeistExpedition, &["전문 분야", "보상, 특전"][..]),
     ] {
         assert_eq!(sheet(tab).matrix_headers().as_deref(), Some(headers));
         assert_eq!(sheet(tab).data_version, "3.30");

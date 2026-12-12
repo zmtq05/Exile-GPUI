@@ -124,8 +124,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     });
     cx.run_until_parked();
 
-    let active = "character-slot-status-1:사용 중 · 2막";
-    let read_only = "character-slot-status-2:읽기 전용 · 1막";
+    let active = "character-slot-status-1:사용 중 | 2막";
+    let read_only = "character-slot-status-2:읽기 전용 | 1막";
     assert!(cx.debug_bounds(active).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
     assert!(cx.debug_bounds("character-slot-3").is_none());
@@ -153,7 +153,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     assert!(cx.debug_bounds(read_only).is_none());
     assert!(cx.debug_bounds("character-slot-status-1:2막").is_some());
     assert!(
-        cx.debug_bounds("character-slot-status-2:사용 중 · 읽기 전용 · 1막")
+        cx.debug_bounds("character-slot-status-2:사용 중 | 읽기 전용 | 1막")
             .is_some()
     );
 
@@ -164,7 +164,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("character-slot-status-1").is_none());
     assert!(
-        cx.debug_bounds("character-slot-status-2:사용 중 · 읽기 전용")
+        cx.debug_bounds("character-slot-status-2:사용 중 | 읽기 전용")
             .is_some()
     );
 }
@@ -782,6 +782,22 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         cx.debug_bounds("character-slot-name-2:2. 리그 시작")
             .is_some()
     );
+    model.update(cx, |model, cx| {
+        model.session.apply_log(
+            &exile_core::log::LogEvent::LevelUp {
+                character: "FixtureMule".into(),
+                level: 2,
+            },
+            0,
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "character-rebind");
+    assert!(cx.debug_bounds("character-rebind").is_none());
+    model.read_with(cx, |model, _| {
+        assert!(model.session.active_state().character_name.is_empty());
+    });
     model.read_with(cx, |model, _| {
         assert_eq!(model.session.active_state().guide_name, "리그 시작");
     });

@@ -340,7 +340,7 @@ impl Coordinator {
             let state = view.state.as_ref().ok_or("보정 화면이 닫혔습니다")?;
             validate_context(captured, &context, (state.image.width, state.image.height))?;
             if !state.can_save() {
-                return Err("목록과 가로·세로 8픽셀 이상의 영역을 골라 주세요".into());
+                return Err("목록과 가로, 세로 8픽셀 이상의 영역을 골라 주세요".into());
             }
             let target = state.target.as_ref().expect("저장 가능한 대상");
             let name = view.target_name().to_owned();

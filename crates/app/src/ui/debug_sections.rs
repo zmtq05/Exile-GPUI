@@ -137,7 +137,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         Some(stats) => plain(
             "입력 모드",
             format!(
-                "{} · 마우스 감시 {}",
+                "{} | 마우스 감시 {}",
                 if stats.wheel_active {
                     "휠 넘기기"
                 } else {
@@ -170,7 +170,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     let log = plain(
         "로그",
         format!(
-            "{} · {} · 이벤트별 화면 갱신 {}",
+            "{} | {} | 이벤트별 화면 갱신 {}",
             inputs.log_status,
             if inputs.log_paused {
                 "멈춤"
@@ -188,7 +188,7 @@ fn screen_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         || NONE.to_owned(),
         |context| {
             format!(
-                "{}×{} · {}% · {} · {:?}",
+                "{}×{} | {}% | {} | {:?}",
                 context.client_size.0,
                 context.client_size.1,
                 (context.scale * 100.).round(),
@@ -201,7 +201,7 @@ fn screen_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         || NONE.to_owned(),
         |last| {
             format!(
-                "{} · {}",
+                "{} | {}",
                 ms_of_day_label(last.at_ms_of_day),
                 outcome_label(&last.outcome)
             )
@@ -232,7 +232,7 @@ fn progress_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             match (inputs.level, inputs.next_pob_level) {
                 (None, _) => NONE.to_owned(),
                 (Some(level), None) => level.to_string(),
-                (Some(level), Some(next)) => format!("{level} · 다음 PoB Lv {next}"),
+                (Some(level), Some(next)) => format!("{level} | 다음 PoB Lv {next}"),
             },
         ),
         plain(

@@ -33,13 +33,13 @@ fn import_summary_reports_availability_or_just_success_without_a_build() {
         summary,
         UiNotice::new(
             "pob-import-summary",
-            "PoB를 불러왔습니다 · 젬 6개(획득 2 · 획득 불가 1 · 미상 3)",
+            "PoB를 불러왔습니다 | 젬 6개(획득 2, 획득 불가 1, 미상 3)",
             NoticeLevel::Info,
         )
     );
     assert_eq!(
         import_summary(Some(AvailabilityCounts::default()), &[], 0, 0).text,
-        "PoB를 불러왔습니다 · 젬 0개"
+        "PoB를 불러왔습니다 | 젬 0개"
     );
     assert_eq!(import_summary(None, &[], 0, 0).text, "PoB를 불러왔습니다");
 }
@@ -51,7 +51,7 @@ fn import_summary_limits_unresolved_gem_names() {
     assert_eq!(summary.level, NoticeLevel::Error);
     assert_eq!(
         summary.text,
-        "PoB를 불러왔습니다 · 인식 못한 젬 4개: Alpha, Beta, Gamma 외 1개"
+        "PoB를 불러왔습니다 | 인식 못한 젬 4개: Alpha, Beta, Gamma 외 1개"
     );
 }
 
@@ -61,14 +61,14 @@ fn import_summary_marks_unsupported_trees_as_errors_and_legacy_trees_as_info() {
     assert_eq!(unsupported.level, NoticeLevel::Error);
     assert_eq!(
         unsupported.text,
-        "PoB를 불러왔습니다 · 트리 2개는 이 데이터 팩에서 지원하지 않습니다"
+        "PoB를 불러왔습니다 | 트리 2개는 이 데이터 팩에서 지원하지 않습니다"
     );
 
     let legacy = import_summary(None, &[], 0, 1);
     assert_eq!(legacy.level, NoticeLevel::Info);
     assert_eq!(
         legacy.text,
-        "PoB를 불러왔습니다 · 트리를 지난 리그 버전으로 표시합니다"
+        "PoB를 불러왔습니다 | 트리를 지난 리그 버전으로 표시합니다"
     );
 }
 
@@ -172,9 +172,9 @@ fn act_splits_report_the_running_total_against_the_best_run() {
     for (best, detail) in [
         (
             Some(vec![100, 200]),
-            Some("최고 기록 대비 +0:30 · 최고 1:40"),
+            Some("최고 기록 대비 +0:30 | 최고 1:40"),
         ),
-        (Some(vec![200]), Some("최고 기록 대비 −1:10 · 최고 3:20")),
+        (Some(vec![200]), Some("최고 기록 대비 −1:10 | 최고 3:20")),
         (None, None),
     ] {
         let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
@@ -203,7 +203,7 @@ fn act_splits_report_the_running_total_against_the_best_run() {
             .iter()
             .find(|notice| notice.key == "campaign-split")
             .unwrap();
-        assert_eq!(split.text, "1막 완료 · 2:10");
+        assert_eq!(split.text, "1막 완료 | 2:10");
         assert_eq!(split.detail.as_deref(), detail);
     }
 }
@@ -268,7 +268,7 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
         session
             .take_notices()
             .iter()
-            .any(|n| n.text == "10막 완료 · 2:10 · 새 최고 기록")
+            .any(|n| n.text == "10막 완료 | 2:10 | 새 최고 기록")
     );
     assert_eq!(
         session.campaign_target(),
@@ -280,7 +280,7 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
     assert_eq!(session.campaign_target(), Some(130));
     assert_eq!(
         notices[0].detail.as_deref(),
-        Some("최고 기록 대비 −0:30 · 최고 2:10")
+        Some("최고 기록 대비 −0:30 | 최고 2:10")
     );
 }
 
@@ -1147,11 +1147,11 @@ town</Notes></PathOfBuilding>"#;
     let notices = session.take_notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].key, "pob-level");
-    assert_eq!(notices[0].text, "레벨 12 · PoB 전환");
+    assert_eq!(notices[0].text, "레벨 12: PoB 전환");
     assert_eq!(
         notices[0].detail.as_deref(),
         Some(
-            "트리\u{a0}「12-30」 · 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 · 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 · 노트\u{a0}「Level\u{a0}12」 · 쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「권능\u{a0}착취」"
+            "트리\u{a0}「12-30」 | 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 | 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 | 노트\u{a0}「Level\u{a0}12」 | 쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「권능\u{a0}착취」"
         )
     );
     assert_eq!(session.active_state().tree_stage, 1);
@@ -1164,7 +1164,7 @@ town</Notes></PathOfBuilding>"#;
     session.take_notices();
     session.apply_log(&level_up(16), 0);
     let notices = session.take_notices();
-    assert_eq!(notices[0].text, "레벨 16 · 젬 사용 가능");
+    assert_eq!(notices[0].text, "레벨 16: 젬 사용 가능");
     assert_eq!(
         notices[0].detail.as_deref(),
         Some("쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「한기의\u{a0}방어구」")
@@ -1173,6 +1173,70 @@ town</Notes></PathOfBuilding>"#;
     let detail = session.take_notices()[0].detail.clone().unwrap();
     assert_eq!(detail.matches('「').count(), 4, "{detail}");
     assert!(detail.ends_with(" 외\u{a0}2개"), "{detail}");
+}
+
+#[test]
+fn campaign_start_rebinds_after_a_mule_but_town_and_party_do_not() {
+    for (game, start, town) in [
+        (Game::Poe1, "1_1_1", "1_1_town"),
+        (Game::Poe2, "G1_1", "G1_town"),
+    ] {
+        let mut pack = mini_pack();
+        pack.meta.game = game;
+        let guide = valid_guide();
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+        session.guide_enabled = true;
+        let area = |id: &str| LogEvent::AreaGenerated {
+            area: id.into(),
+            level: 1,
+            seed: None,
+        };
+        let level = |name: &str, level| LogEvent::LevelUp {
+            character: name.into(),
+            level,
+        };
+        session.apply_log(&area(start), 0);
+        session.apply_log(&level("FixtureMule", 2), 1);
+        session.apply_log(&area(town), 2);
+        session.apply_log(&area(start), 3);
+        assert_eq!(session.active_state().character_name, "FixtureMule");
+        session.take_slot_saves();
+        session.apply_log(&level("FixtureMain", 2), 4);
+        assert_eq!(session.active_state().character_name, "FixtureMain");
+        assert_eq!(session.take_slot_saves().len(), 1);
+        session.apply_log(&level("FixtureParty", 2), 5);
+        assert_eq!(session.active_state().character_name, "FixtureMain");
+        session.apply_log(&level("FixtureMain", 3), 6);
+        session.apply_log(&area(town), 7);
+        session.apply_log(&level("FixtureMule", 2), 8);
+        assert_eq!(session.active_state().character_name, "FixtureMain");
+        assert_eq!(session.active_state().last_level, Some(3));
+    }
+}
+
+#[test]
+fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
+    let mut session = reward_test_session();
+    session.rename_slot("FixtureGuide").unwrap();
+    session.set_tree_stage(3).unwrap();
+    session.take_slot_saves();
+    session.unbind_character();
+    assert!(session.active_state().character_name.is_empty());
+    assert_eq!(session.active_state().last_level, None);
+    assert_eq!(session.vendor_level, None);
+    assert_eq!(session.take_slot_saves().len(), 1);
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureMain".into(),
+            level: 17,
+        },
+        0,
+    );
+    assert_eq!(session.active_state().character_name, "FixtureMain");
+    assert_eq!(session.active_state().last_level, Some(17));
+    assert_eq!(session.active_state().guide_name, "FixtureGuide");
+    assert_eq!(session.active_state().tree_stage, 3);
 }
 
 #[test]

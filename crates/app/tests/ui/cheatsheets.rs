@@ -245,7 +245,7 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
         ),
         (
             SheetTab::HeistExpedition,
-            "cheat-sheet-tab-강탈 · 탐험",
+            "cheat-sheet-tab-강탈 / 탐험",
             "cheat-sheet-row-투젠",
         ),
     ] {
@@ -400,7 +400,7 @@ fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
         cx.read(|cx| view.read(cx).active_tab()),
         SheetTab::SocketAugments
     );
-    assert!(cx.debug_bounds("cheat-sheet-tab-강탈 · 탐험").is_none());
+    assert!(cx.debug_bounds("cheat-sheet-tab-강탈 / 탐험").is_none());
     let boots = cx.debug_bounds("cheatsheet-filter-5").unwrap().center();
     cx.simulate_click(boots, Modifiers::default());
     cx.run_until_parked();

@@ -12,6 +12,7 @@ mod icons;
 mod item_menu;
 mod map_info;
 mod map_tracker;
+mod menu_widget;
 mod notepad;
 mod notices;
 mod pob_notes;

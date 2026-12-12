@@ -164,7 +164,7 @@ impl AcquireView {
                 let name = &pack.names.gems[&row.gem].ko;
                 let carry_start = (row.original_act < purchase.act).then_some(name.len());
                 let text = if carry_start.is_some() {
-                    format!("{name} · {}막", row.original_act).into()
+                    format!("{name} | {}막", row.original_act).into()
                 } else {
                     SharedString::new(name.as_str())
                 };

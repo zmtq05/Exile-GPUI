@@ -27,6 +27,7 @@ use exile_app::{
         item_menu::ItemMenuWindow,
         map_info::MapInfoView,
         map_tracker::MapTrackerView,
+        menu_widget::{MenuWidget, WidgetModules},
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
         settings_window::{SettingsSection, SettingsWindow, UiSettings},
@@ -135,6 +136,16 @@ fn capture_ui() -> Result<()> {
             let fonts = cx.text_system().all_font_names();
             cx.spawn(async move |cx| {
                 let _home = home;
+                gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
+                    MenuWidget::new(WidgetModules {
+                        guide: true,
+                        campaign_timer: true,
+                        cheatsheets: true,
+                        anoints: true,
+                        map_tracker: true,
+                        ..Default::default()
+                    })
+                }).await;
                 for section in SETTINGS {
                     let name = format!("settings-{}", section.token());
                     gallery
@@ -403,7 +414,7 @@ fn capture_ui() -> Result<()> {
                             "견본 가이드를 불러왔습니다",
                             NoticeLevel::Info,
                         )
-                        .with_detail("1막 · 현재 해안지대");
+                        .with_detail("1막 | 현재 해안지대");
                         let id = NoticeQueue::default().push(notice.clone(), None);
                         NoticeView::new(id, &notice, None, (432, 72), Rc::default())
                     })
@@ -412,10 +423,10 @@ fn capture_ui() -> Result<()> {
                     .shot(cx, "toast-pob-level", (432, 76), |_, _| {
                         let notice = UiNotice::new(
                             "pob-level",
-                            "레벨 12 · PoB 전환",
+                            "레벨 12: PoB 전환",
                             NoticeLevel::Info,
                         )
-                        .with_detail("트리\u{a0}「12-30\u{a0}클리어\u{a0}속도」 · 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 · 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 · 노트\u{a0}「Level\u{a0}12」");
+                        .with_detail("트리\u{a0}「12-30\u{a0}클리어\u{a0}속도」 | 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 | 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 | 노트\u{a0}「Level\u{a0}12」");
                         let id = NoticeQueue::default().push(notice.clone(), None);
                         NoticeView::new(id, &notice, None, (432, 76), Rc::default())
                     })
@@ -424,10 +435,10 @@ fn capture_ui() -> Result<()> {
                     .shot(cx, "toast-campaign-split", (432, 76), |_, _| {
                         let notice = UiNotice::new(
                             "campaign-split",
-                            "3막 완료 · 1:12:40",
+                            "3막 완료 | 1:12:40",
                             NoticeLevel::Info,
                         )
-                        .with_detail("최고 기록 대비 −2:05 · 최고 1:14:45");
+                        .with_detail("최고 기록 대비 −2:05 | 최고 1:14:45");
                         let id = NoticeQueue::default().push(notice.clone(), None);
                         NoticeView::new(id, &notice, None, (432, 76), Rc::default())
                     })

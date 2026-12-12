@@ -406,7 +406,7 @@ impl Render for SearchMenu {
             .iter()
             .any(|row| matches!(row, MenuRow::Item { .. }));
         let hint = match (has_items, self.context.wheel_hint) {
-            (true, true) => Some("클릭 붙여넣기 · 휠 다음 문자열"),
+            (true, true) => Some("클릭 붙여넣기 | 휠 다음 문자열"),
             (true, false) => Some("클릭 붙여넣기"),
             (false, true) => Some("휠 다음 문자열"),
             (false, false) => None,

@@ -14,7 +14,7 @@ use super::{NoticeLevel, Session, UiNotice};
 fn split_notice(act: &str, total: u64, best: Option<u64>) -> UiNotice {
     let notice = UiNotice::new(
         "campaign-split",
-        format!("{act} 완료 · {}", format_time(total)),
+        format!("{act} 완료 | {}", format_time(total)),
         NoticeLevel::Info,
     );
     match best {
@@ -25,7 +25,7 @@ fn split_notice(act: &str, total: u64, best: Option<u64>) -> UiNotice {
                 ("+", total - best)
             };
             notice.with_detail(format!(
-                "최고 기록 대비 {sign}{} · 최고 {}",
+                "최고 기록 대비 {sign}{} | 최고 {}",
                 format_time(gap),
                 format_time(best)
             ))
@@ -196,7 +196,7 @@ impl Session {
                 .and_then(|best| best.get(timer.cumulative_splits().len() - 1));
             let mut notice = split_notice(act, total, best.copied());
             if split != Split::Advanced && best.is_none_or(|&best| total < best) {
-                notice.text.push_str(" · 새 최고 기록");
+                notice.text.push_str(" | 새 최고 기록");
             }
             self.notices.push(notice);
         }

@@ -166,7 +166,7 @@ impl SettingsWindow {
             .when_some(self.hidden_error_section(), |band, (section, count)| {
                 band.child(
                     issue(
-                        format!("{} 오류 {count}개 · 해당 설정으로 이동", section.label()).into(),
+                        format!("{} 오류 {count}개 | 해당 설정으로 이동", section.label()).into(),
                         false,
                     )
                     .cursor_pointer()

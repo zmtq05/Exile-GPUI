@@ -55,8 +55,8 @@ impl SheetTab {
             Self::Betrayal => "배신",
             Self::Incursion => "침공",
             Self::VendorRecipes => "상인 레시피",
-            Self::HeistExpedition => "강탈 · 탐험",
-            Self::SocketAugments => "룬 · 영혼 핵 · 탈리스만",
+            Self::HeistExpedition => "강탈 / 탐험",
+            Self::SocketAugments => "룬, 영혼 핵, 탈리스만",
             Self::AscendancyTrials => "전직 시련",
             Self::CampaignRewards => "캠페인 선택 보상",
         }
@@ -239,7 +239,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
             "점술 카드 완성 세트",
             "점술 카드 상자(덫)",
             "점술 카드 교환",
-            "고유 셉터·마법봉",
+            "고유 셉터, 마법봉",
             High,
             Normal,
             Normal,
@@ -260,10 +260,10 @@ static BETRAYAL: CheatSheet = CheatSheet {
         member!(
             "토라",
             "Tora",
-            "퀄리티 젬·경험치 렌즈",
+            "퀄리티 젬, 경험치 렌즈",
             "젬 상자(덫)",
             "젬 작업대",
-            "고유 활·화살통",
+            "고유 활, 화살통",
             High,
             Normal,
             High,
@@ -273,9 +273,9 @@ static BETRAYAL: CheatSheet = CheatSheet {
             "보리치",
             "Vorici",
             "화폐 묶음",
-            "홈·연결·색상 작업대",
+            "홈, 연결, 색상 작업대",
             "영혼 핵이 적용된 퀄리티 스킬 젬이 든 함정 보관함",
-            "고유 단검·클로",
+            "고유 단검, 클로",
             Normal,
             High,
             Normal,
@@ -471,7 +471,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "도리아니의 학회",
-            "Doryani’s Institute · 젬 이중 타락",
+            "Doryani’s Institute: 젬 이중 타락",
             "세공사의 작업장",
             "마법부",
             "이미 타락한 젬을 한 번 더 타락시킵니다. 젬이 파괴될 수 있습니다.",
@@ -479,7 +479,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "승천의 정점",
-            "Apex of Ascension · 고유 아이템 희생",
+            "Apex of Ascension: 고유 아이템 희생",
             "희생의 방",
             "공물의 전당",
             "고유 아이템을 희생해 같은 아이템 종류의 다른 고유 아이템을 받습니다.",
@@ -487,7 +487,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "바알의 재물",
-            "Wealth of the Vaal · 화폐",
+            "Wealth of the Vaal: 화폐",
             "금고실",
             "보물 창고",
             "화폐가 든 상자를 엽니다.",
@@ -495,7 +495,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "아틀라스의 세계",
-            "Atlas of Worlds · 지도 제작실",
+            "Atlas of Worlds: 지도 제작실",
             "측량사의 조사",
             "지도 제작소",
             "지도 보상 상자를 엽니다.",
@@ -503,7 +503,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "유물 박물관",
-            "Museum of Artefacts · 상자",
+            "Museum of Artefacts: 상자",
             "저장고",
             "창고",
             "여러 품목이 든 상자를 엽니다.",
@@ -511,7 +511,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "사원의 연결부",
-            "Temple Nexus · 방 강화",
+            "Temple Nexus: 방 강화",
             "강화의 성소",
             "단결의 지성소",
             "연결 여부와 관계없이 인접한 모든 방을 1티어 올리고 사원 몬스터의 속도를 높입니다.",
@@ -519,7 +519,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "봉인된 죽음의 법정",
-            "Court of Sealed Death · 금고",
+            "Court of Sealed Death: 금고",
             "금고의 방",
             "자물쇠의 전당",
             "여러 금고가 등장하며 고유 금고가 나올 수 있습니다.",
@@ -527,7 +527,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "번쩍이는 복도",
-            "Glittering Halls · 장신구",
+            "Glittering Halls: 장신구",
             "보석 상인의 작업장",
             "장신구 제련소",
             "장신구 상자가 나오고 사원에서 발견하는 아이템 희귀도가 36% 증가합니다.",
@@ -535,7 +535,7 @@ static INCURSION: CheatSheet = CheatSheet {
         ),
         room!(
             "용사의 전당",
-            "Hall of Champions · 치명타",
+            "Hall of Champions: 치명타",
             "격투장",
             "용맹의 투기장",
             "사원 몬스터의 치명타 확률이 증가합니다. 사원의 아이템 희귀도와 무리 규모도 증가합니다.",
@@ -565,35 +565,35 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
     rows: &[
         recipe!(
             "카오스 세트",
-            "Chaos Orb · 화폐 · 세트 최저 아이템 레벨 60~74",
-            "희귀 투구·갑옷·장갑·장화·허리띠·목걸이·반지 2개와 양손 무기 또는 양손을 채우는 한손 장비",
+            "Chaos Orb: 화폐 | 세트 최저 아이템 레벨 60~74",
+            "희귀 투구, 갑옷, 장갑, 장화, 허리띠, 목걸이, 반지 2개와 양손 무기 또는 양손을 채우는 한손 장비",
             "카오스 오브 1개. 전부 미확인이면 2개.",
             High
         ),
         recipe!(
             "리갈 세트",
-            "Regal Orb · 화폐 · 세트 최저 아이템 레벨 75 이상",
+            "Regal Orb: 화폐 | 세트 최저 아이템 레벨 75 이상",
             "카오스 세트와 같은 부위의 희귀 장비 전체",
             "제왕의 오브 1개. 전부 미확인이면 2개.",
             Normal
         ),
         recipe!(
-            "퀄리티 40% · 장비와 플라스크",
+            "퀄리티 40%: 장비와 플라스크",
             "Quality",
             "무기끼리, 방어구끼리 또는 플라스크끼리 퀄리티 합계 40% 이상",
-            "분류에 따라 대장장이의 숫돌·방어구 장인의 고철·유리직공의 방울 1개.",
+            "분류에 따라 대장장이의 숫돌, 방어구 장인의 고철, 유리직공의 방울 1개.",
             Normal
         ),
         recipe!(
-            "퀄리티 40% · 세공사의 프리즘",
-            "Gemcutter’s Prism · GCP",
+            "퀄리티 40%: 세공사의 프리즘",
+            "Gemcutter’s Prism: GCP",
             "퀄리티 합계 40% 이상의 젬 여러 개 또는 퀄리티 20% 젬 1개",
             "세공사의 프리즘 1개.",
             High
         ),
         recipe!(
             "20% 보조 젬",
-            "Support Gem · 레벨 초기화",
+            "Support Gem: 레벨 초기화",
             "레벨 20 보조 젬 1개 + 세공사의 프리즘 1개",
             "같은 보조 젬의 레벨 1, 퀄리티 20% 버전.",
             High
@@ -608,41 +608,41 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
         recipe!(
             "주문 피해 무기",
             "Spell Damage",
-            "단검·셉터·지팡이·마법봉 1개 + 마법 이상 사슬 허리띠 1개 + 대장장이의 숫돌 1개",
+            "단검, 셉터, 지팡이, 마법봉 1개 + 마법 이상 사슬 허리띠 1개 + 대장장이의 숫돌 1개",
             "주문 피해 증가가 붙은 마법 무기.",
             Normal
         ),
         recipe!(
             "주문 스킬 젬 레벨 +1 무기",
             "Spell Skill Gems",
-            "일반 룬 단검·셉터·지팡이·마법봉 1개 + 같은 피해 유형 태그의 스킬 젬 2개 이상(퀄리티 합계 40% 이상)",
+            "일반 룬 단검, 셉터, 지팡이, 마법봉 1개 + 같은 피해 유형 태그의 스킬 젬 2개 이상(퀄리티 합계 40% 이상)",
             "해당 피해 유형의 모든 주문 스킬 젬 레벨 +1 마법 무기.",
             High
         ),
         recipe!(
             "3색 연결",
-            "RGB · Chromatic Orb",
-            "빨강·초록·파랑 홈이 같은 연결 그룹에 있는 장비 1개",
+            "RGB: Chromatic Orb",
+            "빨강, 초록, 파랑 홈이 같은 연결 그룹에 있는 장비 1개",
             "색채의 오브 1개.",
             High
         ),
         recipe!(
             "6홈",
-            "6소켓 · Jeweller’s Orb",
+            "6소켓: Jeweller’s Orb",
             "홈이 6개인 장비 1개. 홈 연결 여부 무관.",
             "쥬얼러 오브 7개. 6개 모두 연결된 장비는 별도 판매 결과를 확인합니다.",
             High
         ),
         recipe!(
             "지도 3:1 승급",
-            "Map · 3 대 1",
-            "같은 종류·등급의 지도 3장",
+            "Map: 3 대 1",
+            "같은 종류, 등급의 지도 3장",
             "한 등급 높은 지도 1장.",
             Normal
         ),
         recipe!(
             "젬 레벨 내리기",
-            "Gem Level Down · 타락하지 않은 젬",
+            "Gem Level Down: 타락하지 않은 젬",
             "젬 1개 + 정제의 오브 1개(한 레벨) 또는 후회의 오브 1개(레벨 1)",
             "퀄리티를 유지한 채 레벨을 낮춘 같은 젬.",
             Normal
@@ -657,7 +657,7 @@ macro_rules! heist_entry {
             $subtitle,
             &[
                 cell("전문 분야", $role, Normal),
-                cell("보상·특전", $reward, $highlight),
+                cell("보상, 특전", $reward, $highlight),
             ],
         )
     };
@@ -666,97 +666,97 @@ macro_rules! heist_entry {
 static HEIST_EXPEDITION: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::HeistExpedition,
-    title: "강탈 · 탐험",
-    summary: "탐험 유물은 담당 상인에게 사용합니다. 강탈은 계약·도면이 요구하는 직업 레벨을 보고 도둑을 고릅니다.",
+    title: "강탈 / 탐험",
+    summary: "탐험 유물은 담당 상인에게 사용합니다. 강탈은 계약, 도면이 요구하는 직업 레벨을 보고 도둑을 고릅니다.",
     rows: &[
         heist_entry!(
             "투젠",
-            "Tujen · 탐험",
+            "Tujen: 탐험",
             "검은 낫 용병단",
             "화폐와 기타 전리품의 가격을 흥정합니다. 매물 갱신에는 특이한 주화가 필요합니다.",
             High
         ),
         heist_entry!(
             "로그",
-            "Rog · 탐험",
+            "Rog: 탐험",
             "성배 기사단",
             "희귀 장비를 고른 뒤 제시된 제작을 수락하거나 건너뜁니다. 매물은 고철로 갱신합니다.",
             High
         ),
         heist_entry!(
             "그위넨",
-            "Gwennen · 그웬 · 탐험",
+            "Gwennen / 그웬: 탐험",
             "끊어진 원의 드루이드",
             "복사뼈 1개로 보유한 희귀 장비의 제작 후보 세 쌍을 봅니다. 끊어진 원 유물로 한 쌍을 고르면 둘 중 하나가 무작위로 적용됩니다.",
             Normal
         ),
         heist_entry!(
             "대닉",
-            "Dannig · 탐험",
+            "Dannig: 탐험",
             "태양의 기사단",
             "다른 상인의 유물로 교환하거나 갱신 화폐와 탐험 일지를 삽니다. 매물은 매장용 메달리온으로 갱신합니다.",
             High
         ),
         heist_entry!(
             "카르스트",
-            "Karst · 강탈",
-            "자물쇠 따기 5 · 통찰력 3 · 민첩함 2",
+            "Karst: 강탈",
+            "자물쇠 따기 5, 통찰력 3, 민첩함 2",
             "보상 상자를 열 때 발생하는 경보를 줄입니다.",
             High
         ),
         heist_entry!(
             "티브스",
-            "Tibbs · 강탈",
-            "완력 5 · 파괴 공작 4",
+            "Tibbs: 강탈",
+            "완력 5, 파괴 공작 4",
             "폐쇄 뒤에도 기계식 보상 상자를 구역당 최대 2개 엽니다.",
             Normal
         ),
         heist_entry!(
             "아이슬라",
-            "Isla · 강탈",
-            "공학 5 · 덫 해제 4",
+            "Isla: 강탈",
+            "공학 5, 덫 해제 4",
             "경보가 가득 찬 뒤 폐쇄까지 남은 시간을 늘립니다.",
             Normal
         ),
         heist_entry!(
             "툴리나",
-            "Tullina · 강탈",
-            "민첩함 5 · 자물쇠 따기 3 · 덫 해제 2",
+            "Tullina: 강탈",
+            "민첩함 5, 자물쇠 따기 3, 덫 해제 2",
             "경보를 줄이며 비밀 보상실에서 강탈 대상을 추가로 찾을 수 있습니다.",
             Normal
         ),
         heist_entry!(
             "네넷",
-            "Nenet · 강탈",
-            "통찰력 5 · 반-마석학 4",
+            "Nenet: 강탈",
+            "통찰력 5, 반-마석학 4",
             "적의 순찰 경로를 정찰하고 경보를 줄입니다.",
             Normal
         ),
         heist_entry!(
             "나일스",
-            "Niles · 강탈",
-            "반-마석학 5 · 기만 4",
+            "Niles: 강탈",
+            "반-마석학 5, 기만 4",
             "폐쇄 뒤 마법 보상 상자를 최대 2개 열 수 있고 도면 공개 기회를 얻습니다.",
             High
         ),
         heist_entry!(
             "빈데리",
-            "Vinderi · 강탈",
-            "파괴 공작 5 · 덫 해제 5 · 공학 2",
+            "Vinderi: 강탈",
+            "파괴 공작 5, 덫 해제 5, 공학 2",
             "보상 상자의 내용물을 복제할 수 있지만 경보가 더 빨리 오릅니다.",
             High
         ),
         heist_entry!(
             "지아나",
-            "Gianna · 강탈",
-            "기만 5 · 반-마석학 3 · 통찰력 2",
+            "Gianna: 강탈",
+            "기만 5, 반-마석학 3, 통찰력 2",
             "도면 공개 기회를 얻으며 공개에 필요한 도둑의 증표가 줄어듭니다.",
             High
         ),
         heist_entry!(
             "허크",
-            "Huck · 강탈",
-            "자물쇠 따기 3 · 완력 3 · 파괴 공작 3 · 공학 3",
+            "Huck: 강탈",
+            "자물쇠 따기 3, 완력 3, 파괴 공작 3, 공학 3",
             "전투를 지원하며 획득 경험치를 늘립니다.",
             Normal
         ),
@@ -766,34 +766,34 @@ static HEIST_EXPEDITION: CheatSheet = CheatSheet {
 const POE2_SOCKETS: CheatSheet = CheatSheet {
     data_version: "0.5.5",
     tab: SheetTab::SocketAugments,
-    title: "룬 · 영혼 핵 · 탈리스만",
-    summary: "장비 부위별 대표 소켓 효과 · 0.5.5 기준",
+    title: "룬, 영혼 핵, 탈리스만",
+    summary: "장비 부위별 대표 소켓 효과 | 0.5.5 기준",
     rows: &[
         row(
             "철 룬",
-            "룬 · Iron Rune",
+            "룬: Iron Rune",
             &[
                 cell("공격 무기", "물리 피해 16% 증가", High),
-                cell("마법봉·지팡이", "주문 피해 25% 증가", High),
+                cell("마법봉, 지팡이", "주문 피해 25% 증가", High),
                 cell("방어구", "방어도, 회피, 에너지 보호막 16% 증가", Normal),
             ],
         ),
         row(
             "육체 룬",
-            "룬 · Body Rune",
+            "룬: Body Rune",
             &[
                 cell("공격 무기", "물리 피해의 4%를 생명력으로 흡수", Normal),
-                cell("마법봉·지팡이", "최대 에너지 보호막 +40", Normal),
+                cell("마법봉, 지팡이", "최대 에너지 보호막 +40", Normal),
                 cell("방어구", "최대 생명력 +45", High),
             ],
         ),
         row(
             "상급 폭풍 룬",
-            "룬 · Greater Storm Rune",
+            "룬: Greater Storm Rune",
             &[
                 cell("공격 무기", "번개 피해 1~30 추가", Normal),
                 cell(
-                    "마법봉·지팡이",
+                    "마법봉, 지팡이",
                     "피해의 10%를 추가 번개 피해로 획득",
                     Normal,
                 ),
@@ -802,7 +802,7 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
         ),
         row(
             "지콰니의 영혼 핵",
-            "영혼 핵 · Soul Core of Jiquani",
+            "영혼 핵: Soul Core of Jiquani",
             &[
                 cell("공격 무기", "처치 시 최대 생명력의 5% 회복", Normal),
                 cell("갑옷", "최대 생명력 5% 증가", High),
@@ -810,7 +810,7 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
         ),
         row(
             "에스타준티의 회복 영혼 핵",
-            "영혼 핵 · Estazunti’s Soul Core of Convalescence",
+            "영혼 핵: Estazunti’s Soul Core of Convalescence",
             &[
                 cell("투구", "받은 피해의 10%를 생명력으로 회생", Normal),
                 cell("장화", "회생 효과 속도 15% 증가", Normal),
@@ -818,7 +818,7 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
         ),
         row(
             "멧돼지 우상",
-            "탈리스만 · Boar Idol",
+            "탈리스만: Boar Idol",
             &[
                 cell("장갑", "근접 명중 시 격노 1 획득", High),
                 cell(
@@ -830,7 +830,7 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
         ),
         row(
             "영장류 우상",
-            "탈리스만 · Primate Idol",
+            "탈리스만: Primate Idol",
             &[
                 cell("투구", "소환수 최대 생명력 15% 증가", Normal),
                 cell("셉터", "위세 내 동료가 주는 피해 40% 증가", High),
@@ -838,9 +838,9 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
         ),
         row(
             "황소 우상",
-            "탈리스만 · Ox Idol",
+            "탈리스만: Ox Idol",
             &[
-                cell("방패·버클러", "막기 확률 15% 증가", High),
+                cell("방패, 버클러", "막기 확률 15% 증가", High),
                 cell("셉터", "위세 내 동료의 모든 원소 저항 +12%", Normal),
             ],
         ),
@@ -855,7 +855,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
     rows: &[
         row(
             "명예 회복 금지",
-            "세케마 · Branded Balbalakh",
+            "세케마: Branded Balbalakh",
             &[cell(
                 "위험",
                 "시련 도중 명예를 회복할 수 없다. 다음 층까지 갈 때 특히 위험하다.",
@@ -864,7 +864,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
         ),
         row(
             "방어 상실과 함정",
-            "세케마 · Corrosive Concoction / Deadly Snare",
+            "세케마: Corrosive Concoction / Deadly Snare",
             &[cell(
                 "위험",
                 "방어 상실은 방어 중심 빌드에 치명적이다. 함정 피해 3배는 함정 방을 지날수록 위험하다.",
@@ -873,7 +873,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
         ),
         row(
             "유물 우선순위",
-            "세케마 · 입장 전",
+            "세케마: 입장 전",
             &[cell(
                 "우선",
                 "명예 저항부터 확보하고, 최대 명예를 늘리는 유물로 여유를 확보한다.",
@@ -882,7 +882,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
         ),
         row(
             "방 우선순위",
-            "세케마 · 경로 선택",
+            "세케마: 경로 선택",
             &[
                 cell(
                     "명예 부족",
@@ -898,7 +898,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
         ),
         row(
             "추적하는 그림자",
-            "혼돈 · Stalking Shade",
+            "혼돈: Stalking Shade",
             &[cell(
                 "위험",
                 "그림자에게 맞으면 파멸이 쌓이며 7중첩에 시련이 끝난다. 이동 공간이 좁은 방에서 특히 주의한다.",
@@ -907,7 +907,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
         ),
         row(
             "석화 석상과 누적 피해",
-            "혼돈 · Petrification Statues / Escalating Damage Taken",
+            "혼돈: Petrification Statues / Escalating Damage Taken",
             &[cell(
                 "위험",
                 "석상의 시선을 피한다. 방 처리가 느리면 시간이 지날수록 받는 피해가 커지는 모드를 피한다.",
@@ -916,7 +916,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
         ),
         row(
             "방과 보상 선택",
-            "혼돈 · 라운드 진행",
+            "혼돈: 라운드 진행",
             &[
                 cell(
                     "우선",
@@ -937,11 +937,11 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
     data_version: "0.5.5",
     tab: SheetTab::CampaignRewards,
     title: "캠페인 선택 보상 비교",
-    summary: "1~4막 영구 보상과 변경 가능 여부 · 0.5.5 기준",
+    summary: "1~4막 영구 보상과 변경 가능 여부 | 0.5.5 기준",
     rows: &[
         row(
             "초반 고정 보상",
-            "1막 · 클리어펠 / 프레이쏜 / 오검 저택",
+            "1막: 클리어펠 / 프레이쏜 / 오검 저택",
             &[cell(
                 "고정",
                 "베이라 냉기 저항 +10%, 안개의 왕 정신력 +30, 칸들매스 최대 생명력 +20. 모두 획득할 수 있다.",
@@ -950,7 +950,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "고대의 맹세",
-            "2막 · 거신의 계곡 제단",
+            "2막: 거신의 계곡 제단",
             &[
                 cell("공통", "어느 쪽이든 호신부 슬롯 +1", Normal),
                 cell(
@@ -962,7 +962,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "독액 영약",
-            "3막 · 기어가는 망자",
+            "3막: 기어가는 망자",
             &[
                 cell(
                     "변경 불가",
@@ -978,7 +978,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "상어 지느러미",
-            "4막 · 카이마나",
+            "4막: 카이마나",
             &[
                 cell(
                     "변경 불가",
@@ -995,7 +995,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "정의의 여신",
-            "4막 · 버려진 감옥",
+            "4막: 버려진 감옥",
             &[cell(
                 "변경 가능",
                 "플라스크의 생명력 회복 30% 증가와 마나 회복 30% 증가 중 택일. 막히는 자원에 맞춰 석상에서 바꾼다.",
@@ -1004,21 +1004,21 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "타호아의 문신",
-            "4막 · 망자의 전당",
+            "4막: 망자의 전당",
             &[cell(
                 "변경 불가",
-                "민첩 +5 또는 번개 저항 +5%. 장비·젬을 착용할 민첩과 저항 부족분을 비교한다.",
+                "민첩 +5 또는 번개 저항 +5%. 장비, 젬을 착용할 민첩과 저항 부족분을 비교한다.",
                 High,
             )],
         ),
         row(
             "타살리오의 문신",
-            "4막 · 망자의 전당",
+            "4막: 망자의 전당",
             &[cell("변경 불가", "지능 +5 또는 냉기 저항 +5%", High)],
         ),
         row(
             "나마후의 문신",
-            "4막 · 망자의 전당",
+            "4막: 망자의 전당",
             &[cell("변경 불가", "힘 +5 또는 화염 저항 +5%", High)],
         ),
     ],

@@ -213,7 +213,9 @@ pub(in crate::ui) fn settings_key(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .w(theme.px(SETTINGS_KEY_WIDTH, scale))
+        .when(recording || label.is_none(), |button| {
+            button.w(theme.px(SETTINGS_KEY_WIDTH, scale))
+        })
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius)
         .whitespace_nowrap()
@@ -227,16 +229,17 @@ pub(in crate::ui) fn settings_key(
             .text_color(SETTINGS_ACCENT_TEXT)
             .child("키를 누르세요…")
     } else if let Some(label) = label {
+        let caps = if label.contains('+') && label != "+" {
+            key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
+        } else {
+            settings_keycap(label, enabled, theme, scale)
+        };
         button
-            .justify_end()
+            .px(theme.px(4., scale))
             .when(enabled, |button| {
                 button.hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
             })
-            .child(if label.contains('+') && label != "+" {
-                key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
-            } else {
-                settings_keycap(label, enabled, theme, scale)
-            })
+            .child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
     } else {
         button
             .px(theme.px(8., scale))

@@ -46,7 +46,7 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let mut notes = vec![format!("에센스 등급 {} · {}", index + 1, TIERS[index])];
+    let mut notes = vec![format!("에센스 등급 {}: {}", index + 1, TIERS[index])];
     if matches!(family, "misery" | "envy" | "dread" | "scorn") {
         notes.push("몬스터 타락 시 특수 에센스로 변환 가능".into());
         for english in SPECIAL {

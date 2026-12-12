@@ -134,10 +134,8 @@ pub(super) fn decide_by<'p, C>(
                         Decision::OpenAnoints
                     };
                 }
-                if game == Game::Poe2 {
-                    return Decision::None;
-                }
-                if item.class.as_str() == "Map"
+                if game == Game::Poe1
+                    && item.class.as_str() == "Map"
                     && let Some(report) = parse_map(&item, clip, map_info_settings)
                 {
                     return Decision::MapInfo {

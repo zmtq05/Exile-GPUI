@@ -522,6 +522,6 @@ fn map_summary_includes_present_stats_and_dangerous_mods() {
     };
     assert_eq!(
         map_summary(&report),
-        "견본 지도 T16\n수량 +72% · 희귀도 -5% · 무리 +24%\n치명: 피해 반사\n주의: 재생 불가"
+        "견본 지도 T16\n수량 +72% | 희귀도 -5% | 무리 +24%\n치명: 피해 반사\n주의: 재생 불가"
     );
 }

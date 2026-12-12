@@ -175,6 +175,7 @@ pub struct Session {
     vendor_level: Option<u32>,
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
+    awaiting_start_level: bool,
     current_area_safe: bool,
     vendor_pending: bool,
     vendor_visible_at: Option<u32>,
@@ -198,9 +199,9 @@ fn import_summary(
     let mut text = String::from("PoB를 불러왔습니다");
     if let Some(AvailabilityCounts { yes, no, unknown }) = counts {
         let total = yes + no + unknown;
-        text.push_str(&format!(" · 젬 {total}개"));
+        text.push_str(&format!(" | 젬 {total}개"));
         if total > 0 {
-            text.push_str(&format!("(획득 {yes} · 획득 불가 {no} · 미상 {unknown})"));
+            text.push_str(&format!("(획득 {yes}, 획득 불가 {no}, 미상 {unknown})"));
         }
     }
     if !unresolved.is_empty() {
@@ -213,7 +214,7 @@ fn import_summary(
             })
             .collect();
         text.push_str(&format!(
-            " · 인식 못한 젬 {}개: {}",
+            " | 인식 못한 젬 {}개: {}",
             unresolved.len(),
             names.join(", ")
         ));
@@ -223,11 +224,11 @@ fn import_summary(
     }
     if tree_bad > 0 {
         text.push_str(&format!(
-            " · 트리 {tree_bad}개는 이 데이터 팩에서 지원하지 않습니다"
+            " | 트리 {tree_bad}개는 이 데이터 팩에서 지원하지 않습니다"
         ));
     }
     if tree_legacy > 0 {
-        text.push_str(" · 트리를 지난 리그 버전으로 표시합니다");
+        text.push_str(" | 트리를 지난 리그 버전으로 표시합니다");
     }
     let level = if !unresolved.is_empty() || tree_bad > 0 {
         NoticeLevel::Error
@@ -296,6 +297,7 @@ impl Session {
             vendor_level: None,
             guide_xp_penalty_enabled: settings.guide.enabled && settings.ui.guide_xp_penalty,
             current_area_level: None,
+            awaiting_start_level: false,
             current_area_safe: false,
             vendor_pending: false,
             vendor_visible_at: None,
@@ -379,7 +381,7 @@ impl Session {
                                 if guide_missing {
                                     profession.to_owned()
                                 } else {
-                                    format!("{profession} · {}막", entry.progress.display.act)
+                                    format!("{profession} | {}막", entry.progress.display.act)
                                 }
                             } else {
                                 let state = &entry.state;
@@ -483,6 +485,7 @@ impl Session {
             self.bank.active = slot;
             self.vendor_level = None;
             self.current_area_level = None;
+            self.awaiting_start_level = false;
             self.current_area_safe = false;
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
@@ -678,6 +681,7 @@ impl Session {
         if deleting_active {
             self.vendor_level = None;
             self.current_area_level = None;
+            self.awaiting_start_level = false;
             self.current_area_safe = false;
             self.clear_vendor_alert();
             self.campaign_clock.stop();

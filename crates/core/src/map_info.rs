@@ -301,7 +301,7 @@ static RULES: &[MapModRule] = &[
     ),
     rule(
         "less_block",
-        "막기·억제 약화",
+        "막기, 억제 약화",
         Player,
         Warn,
         &[
@@ -462,7 +462,7 @@ static RULES: &[MapModRule] = &[
     ),
     rule(
         "poison_bleed",
-        "명중 시 중독·출혈",
+        "명중 시 중독, 출혈",
         Monsters,
         Info,
         &[

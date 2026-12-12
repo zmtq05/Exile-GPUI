@@ -1,10 +1,11 @@
-//! Link menu for a parsed PoE1 item. All name-based decisions use English pack data.
+//! Link menu for a parsed item. URL paths use English pack data.
 
 use std::fmt::Write;
 
 use percent_encoding::utf8_percent_encode;
 
 use crate::datapack::{BaseEntry, DataPack};
+use crate::game::Game;
 use crate::item_text::{ItemText, Rarity};
 use crate::url_encoding::ENCODE_SET;
 
@@ -277,6 +278,18 @@ pub fn build_with_options(
     pack: &DataPack,
     essence_tooltip: bool,
 ) -> ItemMenu {
+    if pack.meta.game == Game::Poe2 {
+        // PoE2DB has class pages even for equipment absent from the base index.
+        let mut menu = ItemMenu::default();
+        if let Some(class) = pack.names.item_classes.get(&item.class)
+            && !class.en.is_empty()
+        {
+            let mut url = String::from("https://poe2db.tw/kr/");
+            push_url_component(&mut url, &class.en);
+            menu.add(format!("PoE2DB: {}", class.ko), url, None);
+        }
+        return menu;
+    }
     let mut menu = ItemMenu {
         notes: if essence_tooltip {
             crate::essence::notes(item, pack)

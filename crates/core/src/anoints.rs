@@ -94,7 +94,7 @@ impl LoadStatus {
     pub fn label(self) -> String {
         match self {
             Self::Missing => format!("{EMPTY_MESSAGE} ({VENDOR_PATH})"),
-            Self::Invalid => format!("성유 · 감정 자료를 읽을 수 없습니다 ({VENDOR_PATH})"),
+            Self::Invalid => format!("성유 / 감정 자료를 읽을 수 없습니다 ({VENDOR_PATH})"),
             Self::Loaded(count) => format!("레시피 {count}개"),
         }
     }

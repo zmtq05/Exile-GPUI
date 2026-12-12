@@ -234,7 +234,7 @@ impl SearchSection<'_, '_> {
                     .px(self.px(6.))
                     .border_b(self.px(1.))
                     .border_color(theme::LINE)
-                    .child(self.caption("목록 · 항목", theme::MUTED_TEXT))
+                    .child(self.caption("목록 / 항목", theme::MUTED_TEXT))
                     .child(
                         self.button(
                             "search-add-list",
@@ -344,7 +344,7 @@ impl SearchSection<'_, '_> {
             };
             return panel
                 .child(self.caption(
-                    format!("{} · {kind}", single_line(&list.name)),
+                    format!("{} | {kind}", single_line(&list.name)),
                     theme::MUTED_TEXT,
                 ))
                 .child(self.field(view, Field::EntryName, None).flex_initial())
@@ -395,7 +395,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.caption(
                             format!(
-                                "목록 · ID {} · 항목 {}개 · {}",
+                                "목록 | ID {} | 항목 {}개 | {}",
                                 list.id,
                                 list.entries.len(),
                                 self.calibration_label(view, &list.id, need)
@@ -493,7 +493,7 @@ impl SearchSection<'_, '_> {
                     single_line(&list.name)
                 )
             } else {
-                "꺼짐 · 빠른 검색에서 이 목록을 숨깁니다".into()
+                "꺼짐: 빠른 검색에서 이 목록을 숨깁니다".into()
             }))
     }
 }

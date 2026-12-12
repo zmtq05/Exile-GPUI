@@ -273,7 +273,7 @@ impl SettingsWindow {
                             .text_size(theme.px(11., scale))
                             .line_height(theme.px(15., scale))
                             .text_color(theme::DIM_TEXT)
-                            .child("입력·로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)"),
+                            .child("입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)"),
                     )
                 } else {
                     row
@@ -820,13 +820,13 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
         ForceRedraw => {
-            "입력·로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
+            "입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
         }
         FastTravelDestinations => {
             "짧게 누르면 /hideout, 길게 누르면 이 순서의 메뉴. PoE2는 guild만 사용"
         }
         CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
-        LongPressMs => "이전·다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
+        LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
         _ => return None,
     })
 }

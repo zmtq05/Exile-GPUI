@@ -167,7 +167,7 @@ fn headings_skip_empty_parts_and_single_set_omits_tabs() {
 
     assert!(cx.debug_bounds("gem-links-sets").is_none());
     assert!(cx.debug_bounds("gem-links-set-0").is_none());
-    assert!(cx.debug_bounds("gem-links-group-투구 · 보조").is_some());
+    assert!(cx.debug_bounds("gem-links-group-투구 | 보조").is_some());
     // 미등록 슬롯은 원문, 라벨이 비면 꼬리 구분자 없이 슬롯만 둔다.
     let ring = cx.debug_bounds("gem-links-group-Ring 9").unwrap();
     // 슬롯·라벨이 모두 없는 두 번째 묶음은 머리줄 없이 첫 젬이 바로 온다.
@@ -277,18 +277,18 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     let body = cx.debug_bounds("gem-links-scroll").unwrap();
     assert!(body.size.height < px(300.), "{body:?}");
     let tabs = cx.debug_bounds("gem-links-sets").unwrap();
-    let heading = cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap();
+    let heading = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
 
     wheel(cx, "gem-links-scroll", lines(-3.));
-    let scrolled = cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap();
+    let scrolled = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
     assert!(scrolled.top() < heading.top(), "{scrolled:?}");
     assert_eq!(cx.debug_bounds("gem-links-sets").unwrap(), tabs);
-    assert!(cx.debug_bounds("gem-links-group-신발 · 묶음 11").is_some());
+    assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 11").is_some());
 
     let short = cx.debug_bounds("gem-links-set-1").unwrap();
     cx.simulate_click(short.center(), Modifiers::default());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("gem-links-group-신발 · 묶음 0").is_none());
+    assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 0").is_none());
     let dash = gem_row(cx, &ko(&pack, FLAME_DASH));
     assert!(dash.top() >= tabs.bottom(), "{dash:?}");
     let short_body = cx.debug_bounds("gem-links-scroll").unwrap();
@@ -299,7 +299,7 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     cx.simulate_click(long.center(), Modifiers::default());
     cx.run_until_parked();
     assert_eq!(
-        cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap(),
+        cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap(),
         heading
     );
 }
@@ -371,28 +371,28 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
         view.update(cx, |view, cx| view.step_set(delta, cx));
         cx.run_until_parked();
     };
-    let heading = cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap();
+    let heading = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
 
     // 위(-1)는 첫 세트에서 멈춘다.
     step(cx, -1);
     assert_eq!(seen.get(), 2);
     assert_eq!(
-        cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap(),
+        cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap(),
         heading
     );
 
     wheel(cx, "gem-links-scroll", lines(-3.));
-    let scrolled = cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap();
+    let scrolled = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
     assert!(scrolled.top() < heading.top(), "{scrolled:?}");
 
     // 아래(+1)는 한 세트씩 넘기고 본문 스크롤을 처음으로 되돌린다.
     step(cx, 1);
     assert_eq!(seen.get(), 5);
-    assert!(cx.debug_bounds("gem-links-group-신발 · 묶음 0").is_none());
+    assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 0").is_none());
     step(cx, 1);
     assert_eq!(seen.get(), 7);
     assert_eq!(
-        cx.debug_bounds("gem-links-group-신발 · 묶음 0").unwrap(),
+        cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap(),
         heading
     );
 

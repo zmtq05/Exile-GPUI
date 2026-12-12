@@ -130,7 +130,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_cheatsheet" => "치트시트",
         "toggle_notepad" => "고정 메모 표시 전환",
         "toggle_alarm" => "알람 열기",
-        "toggle_anoints" => "성유 · 감정",
+        "toggle_anoints" => "성유 / 감정",
         "toggle_map_tracker" => "맵핑 트래커",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",

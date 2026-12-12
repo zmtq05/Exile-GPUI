@@ -302,7 +302,7 @@ impl CharacterSettings {
                 .child(label),
         )
         .when(!status.is_empty(), |pick| {
-            let status = status.join(" · ");
+            let status = status.join(" | ");
             pick.child(
                 div()
                     .flex_shrink_0()
@@ -439,7 +439,7 @@ fn button_kind(enabled: bool) -> ButtonKind {
 }
 
 const PERMANENT_BONUS_HELP: &str =
-    "퀘스트·보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크되고 가이드 진행에 반영됩니다.";
+    "퀘스트, 보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크되고 가이드 진행에 반영됩니다.";
 const BONUS_SOURCE_WIDTH: f32 = 112.;
 
 /// `1. 이름` — the number reads as a list index, with the name after it.
@@ -615,11 +615,51 @@ impl CharacterSettings {
                             }),
                     ),
             })
+            .child(if state.character_name.is_empty() {
+                row(theme, scale)
+                    .text_color(theme::MUTED_TEXT)
+                    .child("다음 레벨업 시 해당 캐릭터를 추적합니다")
+            } else {
+                let tracked = state.character_name.clone();
+                row(theme, scale)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("추적 중: {tracked}")),
+                    )
+                    .child(
+                        theme::settings_control(
+                            "다음 레벨업으로 변경",
+                            button_kind(writable),
+                            theme,
+                            scale,
+                        )
+                        .id("rebind-character")
+                        .debug_selector(|| "character-rebind".into())
+                        .when(writable, |item| {
+                            item.on_click(cx.listener(move |view, click, _, cx| {
+                                if is_action_click(click) {
+                                    view.model.update(cx, |model, cx| {
+                                        if model.session.view_generation() == generation
+                                            && model.session.active_state().character_name
+                                                == tracked
+                                        {
+                                            model.session.unbind_character();
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            }))
+                        }),
+                    )
+            })
             .when(self.confirm_reset && writable, |left| {
                 left.child(if poe1 {
-                    "진행·젬·트리·캐릭터 이름 초기화?"
+                    "진행, 젬, 트리, 캐릭터 이름 초기화?"
                 } else {
-                    "진행·캐릭터 이름 초기화?"
+                    "진행, 캐릭터 이름 초기화?"
                 })
                 .child(
                     row(theme, scale)

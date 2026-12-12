@@ -589,8 +589,8 @@ fn switching_away_and_back_invalidates_the_request_even_in_the_same_act() {
 #[test]
 fn acquire_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
     for (level, selector) in [
-        (7, "gem-attributes-Lv. 요구/젬 목표 · 지 38/7"),
-        (19, "gem-attributes-Lv. 요구/젬 목표 · 지 38/19"),
+        (7, "gem-attributes-Lv. 요구/젬 목표: 지 38/7"),
+        (19, "gem-attributes-Lv. 요구/젬 목표: 지 38/19"),
     ] {
         let mut app = TestAppContext::single();
         let (_, _, _, cx) = open_purchase(

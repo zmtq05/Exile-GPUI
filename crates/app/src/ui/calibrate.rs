@@ -33,8 +33,8 @@ fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> &'static [
     match selection {
         _ if dragging => &["마우스를 놓아 영역을 확정하세요"],
         None => &["보정할 영역을 마우스로 드래그하세요"],
-        Some(rect) if !selection_large_enough(rect) => &["가로·세로 모두 8픽셀 이상으로 늘리세요"],
-        Some(_) => &["화살표 이동 · Shift+화살표 크기", "Enter 저장"],
+        Some(rect) if !selection_large_enough(rect) => &["가로, 세로 모두 8픽셀 이상으로 늘리세요"],
+        Some(_) => &["화살표 이동 | Shift+화살표 크기", "Enter 저장"],
     }
 }
 
@@ -169,7 +169,7 @@ pub fn validate_context(
     let captured = captured.as_ref().map_err(|_| "HDR 확인 실패")?;
     let current = current.as_ref().map_err(|_| "HDR 확인 실패")?;
     if captured != current || captured.client_size != image_size {
-        return Err("화면 변경됨 · 다시 보정".into());
+        return Err("화면 변경됨 | 다시 보정".into());
     }
     Ok(())
 }
@@ -579,11 +579,11 @@ mod tests {
         );
         assert_eq!(
             selection_hint(false, rect(7, 8)),
-            ["가로·세로 모두 8픽셀 이상으로 늘리세요"]
+            ["가로, 세로 모두 8픽셀 이상으로 늘리세요"]
         );
         assert_eq!(
             selection_hint(false, rect(8, 8)),
-            ["화살표 이동 · Shift+화살표 크기", "Enter 저장"]
+            ["화살표 이동 | Shift+화살표 크기", "Enter 저장"]
         );
     }
 
@@ -606,7 +606,7 @@ mod tests {
         state.end_drag();
         assert_eq!(
             hint(&state),
-            ["화살표 이동 · Shift+화살표 크기", "Enter 저장"]
+            ["화살표 이동 | Shift+화살표 크기", "Enter 저장"]
         );
     }
 

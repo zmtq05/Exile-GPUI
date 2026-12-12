@@ -74,10 +74,10 @@ impl Coordinator {
         ) {
             Ok(popup) => self.overlays.anoints.set_open(popup),
             Err(error) => {
-                log::warn!("성유 · 감정 창 열기 실패: {error}");
+                log::warn!("성유 / 감정 창 열기 실패: {error}");
                 self.windows
                     .notices
-                    .push(overlay_open_failed("성유 · 감정"));
+                    .push(overlay_open_failed("성유 / 감정"));
             }
         }
     }

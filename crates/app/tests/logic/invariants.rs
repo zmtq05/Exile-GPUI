@@ -39,6 +39,11 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
         None => source,
     };
 
+    scan_rust(prod, |_, _, _| {})
+}
+
+// Report the position in the stripped code as well as the original source offset.
+fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) -> String {
     let bytes = prod.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(prod.len());
@@ -54,6 +59,7 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
         }
         // Block comment (supports nesting)
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            out.push(' ');
             i += 2;
             let mut depth = 1usize;
             while i < len && depth > 0 {
@@ -76,6 +82,7 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
         if (bytes[i] == b'r' || (bytes[i] == b'b' && i + 1 < len && bytes[i + 1] == b'r'))
             && let Some(end) = skip_raw_string(bytes, i)
         {
+            literal(out.len(), i, &prod[i..end]);
             for &b in &bytes[i..end] {
                 if b == b'\n' {
                     out.push('\n');
@@ -87,6 +94,8 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
         }
         // Normal string literal
         if bytes[i] == b'"' {
+            let start = i;
+            let position = out.len();
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' && i + 1 < len {
@@ -102,13 +111,14 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
                 }
                 i += 1;
             }
+            literal(position, start, &prod[start..i]);
             out.push_str("\"\"");
             continue;
         }
         // Char literal (avoid lifetimes like `'static` or `'a`)
         if bytes[i] == b'\'' {
             if i + 2 < len && bytes[i + 1] == b'\\' {
-                let mut j = i + 2;
+                let mut j = i + 3;
                 while j < len && bytes[j] != b'\'' && bytes[j] != b'\n' {
                     j += 1;
                 }
@@ -507,4 +517,136 @@ fn reentrancy_scanner_catches_sync_calls_and_allows_deferred_place() {
 
     let safe_place = "cx.update(|cx| { request_place(cx, hwnd, rect); window::place(hwnd, rect); }); window::flush_deferred(); window::show(hwnd);";
     assert!(find_sync_win32_reentrancy_violations(safe_place).is_empty());
+}
+
+fn has_middle_dot(literal: &str) -> bool {
+    const DOTS: [char; 4] = ['·', '‧', '・', '∙'];
+    if literal.contains(DOTS) {
+        return true;
+    }
+    if !literal.starts_with('"') || !literal.contains(r"\u{") {
+        return false;
+    }
+    let mut chars = literal.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.next() == Some('u') && chars.next() == Some('{') {
+            let hex: String = chars
+                .by_ref()
+                .take_while(|&c| c != '}')
+                .filter(|&c| c != '_')
+                .collect();
+            if u32::from_str_radix(&hex, 16)
+                .ok()
+                .and_then(char::from_u32)
+                .is_some_and(|c| DOTS.contains(&c))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
+    static TEST_MOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"#\s*\[\s*cfg\s*\(\s*test\s*,?\s*\)\s*\]\s*",
+            r"(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])"
+        ))
+        .unwrap()
+    });
+    let mut strings = Vec::new();
+    let code = scan_rust(source, |pos, start, text| strings.push((pos, start, text)));
+    let mut tests = Vec::new();
+    for m in TEST_MOD.captures_iter(&code) {
+        let decl = m.get(0).unwrap();
+        if &m[2] == "{" {
+            let end = find_matching_delim(code.as_bytes(), decl.end() - 1, b'{', b'}').unwrap();
+            tests.push(decl.start()..end);
+        } else {
+            let parent = path.parent().unwrap();
+            if let Some((_, _, name)) = strings
+                .iter()
+                .find(|(pos, _, _)| decl.range().contains(pos))
+            {
+                // #[path = "send_tests.rs"]
+                excluded.push(parent.join(name.trim_matches('"')));
+            } else {
+                let dir = match path.file_stem().unwrap().to_str().unwrap() {
+                    "lib" | "main" | "mod" => parent.to_path_buf(),
+                    stem => parent.join(stem),
+                };
+                let module = dir.join(&m[1]);
+                excluded.push(module.with_extension("rs"));
+                excluded.push(module);
+            }
+        }
+    }
+    strings
+        .into_iter()
+        .filter(|(pos, _, text)| has_middle_dot(text) && !tests.iter().any(|r| r.contains(pos)))
+        .map(|(_, start, text)| {
+            let line = source[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+            format!("{line}: {text}")
+        })
+        .collect()
+}
+
+#[test]
+fn ui_strings_have_no_middle_dots() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for package in ["app", "core", "platform"] {
+        collect_rs_files(&root.join("crates").join(package).join("src"), &mut files);
+    }
+    let mut excluded = Vec::new();
+    let mut hits = Vec::new();
+    for path in &files {
+        if path
+            .strip_prefix(&root)
+            .unwrap()
+            .iter()
+            .any(|p| p == "tests")
+        {
+            continue;
+        }
+        for hit in check_ui_literals(path, &fs::read_to_string(path).unwrap(), &mut excluded) {
+            hits.push((path, hit));
+        }
+    }
+    let errors: Vec<_> = hits
+        .into_iter()
+        .filter(|(path, _)| !excluded.iter().any(|dir| path.starts_with(dir)))
+        .map(|(path, hit)| format!("{}:{hit}", rel_path(&root, path)))
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "UI 문자열에 가운뎃점을 쓸 수 없습니다. 나열은 쉼표나 ' / ', 라벨과 설명은 ': ', 대안은 ' / ', 구분은 ' | ' 또는 줄바꿈을 사용하세요.\n{}",
+        errors.join("\n")
+    );
+}
+
+#[test]
+fn middle_dot_scanner_handles_test_modules_and_escapes() {
+    let src = r##"/// "·"
+        /* /* "∙" */ "‧" */
+        #[cfg(test)] mod examples { fn f() { println!("}・"); } }
+        #[cfg(test)] mod fixtures;
+        const _: &str = "\\u{b7}";
+        const _: &str = r"\u{b7}";
+        println!("·", r#"‧"#, "・", "∙", "\u{00B7}");
+    "##;
+    let mut excluded = Vec::new();
+    let hits = check_ui_literals(Path::new("mod.rs"), src, &mut excluded);
+    assert_eq!(excluded, [Path::new("fixtures.rs"), Path::new("fixtures")]);
+    assert_eq!(
+        hits,
+        [
+            r#"7: "·""#,
+            r##"7: r#"‧"#"##,
+            r#"7: "・""#,
+            r#"7: "∙""#,
+            r#"7: "\u{00B7}""#
+        ]
+    );
 }

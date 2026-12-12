@@ -373,7 +373,7 @@ impl Coordinator {
             if self.game_elevated {
                 self.windows.notices.push(UiNotice::new(
                     "elevation",
-                    "게임이 관리자 권한으로 실행 중이라 단축키·붙여넣기가 막힙니다. Exile-GPUI도 관리자 권한으로 실행하세요",
+                    "게임이 관리자 권한으로 실행 중이라 단축키, 붙여넣기가 막힙니다. Exile-GPUI도 관리자 권한으로 실행하세요",
                     NoticeLevel::Error,
                 ));
             }

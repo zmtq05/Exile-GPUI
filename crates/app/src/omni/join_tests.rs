@@ -233,7 +233,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Fallback::Search,
             |_| (),
         ),
-        Decision::None
+        Decision::ItemMenu(menu) if menu.entries[0].urls == ["https://poe2db.tw/kr/Currency"]
     ));
 }
 
@@ -254,28 +254,41 @@ fn stash() -> CaptureResult {
 }
 
 #[test]
-fn poe2_item_never_opens_link_menu_but_gem_hold_still_links() {
-    let request = join(OmniProfile::ShortLong, Some(RING), stash(), Hold::Short);
-    assert!(matches!(
-        decide_by(
+fn poe2_item_links_to_localized_class_page_but_gem_hold_still_links() {
+    let mut pack = PACK.clone();
+    pack.meta.game = Game::Poe2;
+    let parse = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, &pack));
+    let armour = "아이템 종류: 갑옷\n아이템 희귀도: 희귀\n견본 이름\n견본 갑옷\n--------\n";
+    for (clip, class, slug) in [(RING, "반지", "Rings"), (armour, "갑옷", "Body_Armours")] {
+        let request = join(OmniProfile::ShortLong, Some(clip), stash(), Hold::Short);
+        let Decision::ItemMenu(menu) = decide_by(
             Game::Poe2,
             &request,
-            item,
+            parse,
             &MapInfoSettings::default(),
             true,
             ANOINTS_CLOSED,
             Fallback::Search,
-            |_| ()
-        ),
-        Decision::None
-    ));
+            |_| (),
+        ) else {
+            panic!("expected PoE2DB menu for {class}");
+        };
+        assert_eq!(
+            menu.entries,
+            [MenuEntry {
+                label: format!("PoE2DB: {class}"),
+                urls: vec![format!("https://poe2db.tw/kr/{slug}")],
+                clipboard_after: None,
+            }]
+        );
+    }
 
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
     assert!(matches!(
         decide_by(
             Game::Poe2,
             &request,
-            item,
+            parse,
             &MapInfoSettings::default(),
             true,
             ANOINTS_CLOSED,

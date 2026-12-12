@@ -64,6 +64,19 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn unbind_character(&mut self) {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable || runtime.state.character_name.is_empty() {
+            return;
+        }
+        runtime.state.character_name.clear();
+        runtime.state.last_level = None;
+        runtime.dirty = true;
+        self.vendor_level = None;
+        self.clear_vendor_alert();
+        self.other_characters.clear();
+    }
+
     /// Reset the current slot's progress, acquired gems, tree stage, and character name,
     /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
     pub fn reset_progress(&mut self) -> Result<(), UiNotice> {

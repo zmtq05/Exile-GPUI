@@ -133,7 +133,7 @@ pub fn map_summary(report: &MapReport) -> String {
     .filter_map(|(label, value)| value.map(|v| format!("{label} {v:+}%")))
     .collect::<Vec<_>>();
     if !stats.is_empty() {
-        lines.push(stats.join(" · "));
+        lines.push(stats.join(" | "));
     }
     for (danger, label) in [(ModDanger::Critical, "치명"), (ModDanger::Warn, "주의")] {
         let mods = report
@@ -421,7 +421,7 @@ impl Render for MapInfoView {
             .into_iter()
             .chain(lines.as_deref())
             .collect::<Vec<_>>()
-            .join(" · ");
+            .join(" | ");
         let body = div()
             .flex()
             .flex_col()
@@ -603,7 +603,7 @@ impl Render for MapInfoView {
                             .debug_selector(|| "map-info-rank-hint".into())
                             .text_size(theme.px(11., scale))
                             .text_color(theme::MUTED_TEXT)
-                            .child("모드 위 1 무해 · 2 참고 · 3 주의 · 4 치명 · 우클릭 기본값"),
+                            .child("모드 위 1 무해 | 2 참고 | 3 주의 | 4 치명 | 우클릭 기본값"),
                     )
                     .child(
                         theme::button("복사", ButtonKind::Normal, theme, scale)

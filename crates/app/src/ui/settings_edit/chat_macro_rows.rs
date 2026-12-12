@@ -273,7 +273,7 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(6., scale))
                 .debug_selector(move || format!("{prefix}-deleted"))
-                .child(theme::settings_secondary(theme, scale).child("행 삭제됨 ·"))
+                .child(theme::settings_secondary(theme, scale).child("행 삭제됨 |"))
                 .child(edit_button(
                     "실행 취소",
                     format!("{prefix}-undo"),
