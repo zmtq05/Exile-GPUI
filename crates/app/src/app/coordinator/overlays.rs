@@ -378,6 +378,8 @@ impl Coordinator {
                 })
                 .flatten();
             HintTarget {
+                layout_scale: self.settings.guide.layout_scale,
+                hint_scale: self.settings.guide.hint_scale,
                 client: current.rect,
                 guide,
             }

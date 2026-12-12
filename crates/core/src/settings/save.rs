@@ -52,6 +52,8 @@ custom_macros = ""
 
 [guide]
 enabled = true
+layout_scale = 70  # 지역 배치도 크기 (50~100%, 10% 단위)
+hint_scale = 70    # 그림 힌트 크기 (50~100%, 10% 단위)
 
 [chat_macros]
 enabled = true

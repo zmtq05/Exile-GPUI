@@ -138,6 +138,8 @@ pub const LONG_PRESS_MS_RANGE: RangeInclusive<u32> = 1..=60_000;
 pub const COPY_WAIT_MS_RANGE: RangeInclusive<u32> = 0..=2000;
 pub const PASTE_DELAY_MS_RANGE: RangeInclusive<u32> = 0..=2000;
 pub const WHEEL_THROTTLE_MS_RANGE: RangeInclusive<u32> = 0..=5000;
+pub const PICTURE_SCALE_RANGE: RangeInclusive<u32> = 50..=100;
+pub const PICTURE_SCALE_STEP: u32 = 10;
 pub const LOOKAHEAD_STEPS_RANGE: RangeInclusive<u32> = 0..=20;
 pub const MAP_ROLL_THRESHOLD_RANGE: RangeInclusive<u32> = 0..=999;
 pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
@@ -265,11 +267,19 @@ pub const VENDOR_ALERT_MAX_LEVEL_RANGE: RangeInclusive<u32> = 1..=100;
 #[serde(default, deny_unknown_fields)]
 pub struct GuideSettings {
     pub enabled: bool,
+    #[serde(deserialize_with = "validate::picture_scale")]
+    pub layout_scale: u32,
+    #[serde(deserialize_with = "validate::picture_scale")]
+    pub hint_scale: u32,
 }
 
 impl Default for GuideSettings {
     fn default() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            layout_scale: 70,
+            hint_scale: 70,
+        }
     }
 }
 
@@ -480,7 +490,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 55] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 57] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -537,7 +547,11 @@ setting_keys! {
         FastTravel => fast_travel: OptionalHotkey,
         CustomMacros => custom_macros: OptionalHotkey,
     },
-    guide { GuideEnabled => enabled: Flag },
+    guide {
+        GuideEnabled => enabled: Flag,
+        LayoutScale => layout_scale: Number,
+        HintScale => hint_scale: Number,
+    },
     chat_macros {
         ChatMacrosEnabled => enabled: Flag,
         FastTravelDestinations => fast_travel: Strings,
@@ -589,6 +603,8 @@ setting_keys! {
 impl SettingKey {
     pub fn label(self) -> &'static str {
         match self {
+            Self::LayoutScale => "지역 배치도 크기",
+            Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",
             Self::MapInfoEnabled => "맵 모드 위험도",
             Self::MapTrackerEnabled => "맵핑 트래커",

@@ -112,8 +112,8 @@ const GUIDE_HOTKEYS: [HotkeyField; 6] = [
     (GuideNext, |keys| Some(keys.guide_next)),
     (ToggleGuide, |keys| keys.toggle_guide),
     (ToggleGuideSelect, |keys| keys.toggle_guide_select),
-    (GuideHint, |keys| keys.guide_hint),
     (GamePassiveTree, |keys| Some(keys.game_passive_tree)),
+    (GuideHint, |keys| keys.guide_hint),
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
     [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];

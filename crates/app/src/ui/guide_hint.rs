@@ -217,6 +217,8 @@ impl LoadedHints {
 
 #[derive(Clone, Copy)]
 pub(crate) struct HintTarget {
+    pub(crate) layout_scale: u32,
+    pub(crate) hint_scale: u32,
     pub(crate) client: PhysicalRect,
     pub(crate) guide: Option<PhysicalRect>,
 }
@@ -233,7 +235,18 @@ impl GuideHintWindow {
         if !layouts {
             target.guide?;
         }
-        picture_column_rect(target.client, target.guide, layouts, sizes)
+        let percent = if layouts {
+            target.layout_scale
+        } else {
+            target.hint_scale
+        };
+        picture_column_rect(
+            target.client,
+            target.guide,
+            layouts,
+            percent as f32 / 100.,
+            sizes,
+        )
     }
 
     pub(crate) fn open(
@@ -321,11 +334,25 @@ mod tests {
             height: 600,
         };
         let target = HintTarget {
+            layout_scale: 60,
+            hint_scale: 80,
             client,
             guide: Some(client),
         };
         assert!(GuideHintWindow::plan(&[], false, target).is_none());
         assert!(GuideHintWindow::plan(&[], true, target).is_none());
+        let visible = HintTarget {
+            guide: Some(PhysicalRect {
+                x: 350,
+                width: 100,
+                ..client
+            }),
+            ..target
+        };
+        for (layouts, width) in [(true, 60), (false, 80)] {
+            let plan = GuideHintWindow::plan(&[(180., 180.)], layouts, visible).unwrap();
+            assert_eq!(plan.rect.width, width);
+        }
         let hidden_guide = HintTarget {
             guide: None,
             ..target

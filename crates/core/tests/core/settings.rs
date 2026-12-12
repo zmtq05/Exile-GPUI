@@ -9,6 +9,33 @@ use std::{
 };
 
 #[test]
+fn guide_picture_scales_default_validate_and_save_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let legacy = "[guide]\nenabled = true\n";
+    fs::write(&path, legacy).unwrap();
+    let base = Settings::parse(&path, legacy).unwrap();
+    assert_eq!((base.guide.layout_scale, base.guide.hint_scale), (70, 70));
+    let mut pending = base.clone();
+    for value in [40, 50, 60, 70, 75, 80, 90, 100, 110] {
+        let valid = matches!(value, 50 | 60 | 70 | 80 | 90 | 100);
+        pending.guide.layout_scale = value;
+        pending.guide.hint_scale = value;
+        let errors = validate(&pending, None, resolve);
+        for key in [SettingKey::LayoutScale, SettingKey::HintScale] {
+            let text = format!("{legacy}{} = {value}", key.name());
+            assert_eq!(Settings::parse(&path, &text).is_ok(), valid);
+            assert_eq!(errors.iter().any(|e| e.key == Some(key)), !valid);
+        }
+    }
+    pending.guide.layout_scale = 50;
+    pending.guide.hint_scale = 100;
+    save_settings(&path, &base, &pending, resolve).unwrap();
+    let saved = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.guide, pending.guide);
+}
+
+#[test]
 fn guide_xp_penalty_defaults_on_and_save_ui_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");

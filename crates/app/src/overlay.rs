@@ -72,11 +72,12 @@ pub(crate) struct LayoutPlan {
 /// 지역 배치도·그림 힌트 세로 열. 게임 창 좌우 30% 띠 안에만 두어 캐릭터가 있는
 /// 가운데 40%를 비운다. 배치도는 가이드 반대쪽, 그림 힌트는 가이드 쪽 띠에 둔다.
 /// 가이드가 왼쪽에 치우치지 않으면 배치도는 왼쪽, 힌트는 오른쪽이다.
-/// 가이드가 띠에 걸치면 그 위·아래 중 넓은 쪽에 둔다. 1080p에서 원본 크기가 상한이다.
+/// 가이드가 띠에 걸치면 그 위·아래 중 넓은 쪽에 둔다. 1080p 기준 원본에 설정 비율을 곱해 상한을 정한다.
 pub(crate) fn picture_column_rect(
     client: PhysicalRect,
     guide: Option<PhysicalRect>,
     layouts: bool,
+    scale: f32,
     sizes: &[(f32, f32)],
 ) -> Option<LayoutPlan> {
     let margin = i64::from(client.height / 200);
@@ -117,7 +118,7 @@ pub(crate) fn picture_column_rect(
         });
     let room_height = (span_bottom - span_top - 2 * margin) as f32;
     let room_width = (band - margin) as f32;
-    let factor = (client.height as f32 / 1080.)
+    let factor = (client.height as f32 / 1080. * scale)
         .min((room_height - gaps) / total_height)
         .min(room_width / widest);
     let width = (widest * factor).round();

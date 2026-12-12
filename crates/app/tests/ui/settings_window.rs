@@ -3024,6 +3024,29 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 }
 
 #[test]
+fn guide_picture_steppers_change_independently_in_ten_percent_steps() {
+    let (mut opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    assert!(opened.shows("settings-layout_scale-value:70%"));
+    assert!(opened.shows("settings-hint_scale-value:70%"));
+    opened.click("settings-layout_scale-minus");
+    assert!(opened.shows("settings-layout_scale-value:60%"));
+    assert!(opened.shows("settings-hint_scale-value:70%"));
+    opened.click("settings-layout_scale-minus");
+    assert!(opened.shows("settings-layout_scale-minus-disabled"));
+    for selector in [
+        "settings-hint_scale-value:80%",
+        "settings-hint_scale-value:90%",
+        "settings-hint_scale-value:100%",
+    ] {
+        opened.click("settings-hint_scale-plus");
+        assert!(opened.shows(selector));
+    }
+    assert!(opened.shows("settings-hint_scale-plus-disabled"));
+    assert!(opened.shows("settings-layout_scale-value:50%"));
+    assert!(opened.shows("settings-apply"));
+}
+
+#[test]
 fn client_path_input_accepts_composition() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-lookahead_steps-plus");

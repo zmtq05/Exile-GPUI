@@ -83,6 +83,8 @@ impl PendingSettings {
             (GuideDir, Text(path)) => pending.paths.guide_dir = path,
             (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
             (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
+            (LayoutScale, Number(value)) => pending.guide.layout_scale = value,
+            (HintScale, Number(value)) => pending.guide.hint_scale = value,
             (GuideEnabled, Bool(value)) => pending.guide.enabled = value,
             (MapTrackerEnabled, Bool(value)) => pending.map_tracker.enabled = value,
             (MapTrackerHideWhenPaused, Bool(value)) => pending.map_tracker.hide_when_paused = value,

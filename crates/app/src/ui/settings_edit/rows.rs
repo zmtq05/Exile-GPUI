@@ -1,6 +1,7 @@
 use exile_core::settings::{
-    FieldError, Hotkey, SettingKey, SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE,
-    VendorAlert as VendorAlertMode, binding_label,
+    FieldError, Hotkey, MAP_ROLL_THRESHOLD_RANGE, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP,
+    SettingKey, SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode,
+    binding_label,
 };
 use gpui::{ClickEvent, Context, Div, Focusable as _, SharedString, div, prelude::*};
 
@@ -161,7 +162,16 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
-        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx)
+        let guide = &self.edits.pending.pending().guide;
+        let sizes = [
+            (LayoutScale, guide.layout_scale),
+            (HintScale, guide.hint_scale),
+        ]
+        .map(|(key, value)| {
+            let control = self.percent_stepper(key, value, !self.edits.is_saving(), scale, cx);
+            self.field_row(key, Some(key.label()), control, scale, cx)
+        });
+        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx).chain(sizes)
     }
 
     fn hotkey_rows(
@@ -603,6 +613,55 @@ impl SettingsWindow {
             binding_label(key.name())
         };
         self.field_row(key, Some(label), control, scale, cx)
+    }
+
+    pub(super) fn percent_stepper(
+        &self,
+        key: SettingKey,
+        value: u32,
+        ready: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let (range, step) = match key {
+            LayoutScale | HintScale => (PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP as i32),
+            _ => (MAP_ROLL_THRESHOLD_RANGE, 5),
+        };
+        let button = |suffix, delta| {
+            let next = value
+                .saturating_add_signed(delta)
+                .clamp(*range.start(), *range.end());
+            let enabled = ready && next != value;
+            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
+                .id((key.name(), u32::from(delta > 0)))
+                .debug_selector(move || {
+                    let state = if enabled { "" } else { "-disabled" };
+                    format!("settings-{}-{suffix}{state}", key.name())
+                })
+                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                .when(enabled, |button| {
+                    button.on_click(cx.listener(move |this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.edits.set(key, PendingValue::Number(next));
+                            cx.notify();
+                        }
+                    }))
+                })
+        };
+        let label = if value == 0 {
+            "끔".to_owned()
+        } else {
+            format!("{value}%")
+        };
+        theme::settings_stepper(theme, scale)
+            .child(button("minus", -step))
+            .child(
+                theme::settings_stepper_value(theme, scale)
+                    .child(label.clone())
+                    .debug_selector(move || format!("settings-{}-value:{label}", key.name())),
+            )
+            .child(button("plus", step))
     }
 
     fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {

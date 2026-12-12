@@ -7,13 +7,13 @@ use crate::game::Game;
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables_for_game};
 use crate::map_info::{MapInfoSettings, all_rules};
 
-use super::MAP_ROLL_THRESHOLD_RANGE;
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError,
     GUIDE_FADE_SECONDS_RANGE, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
     OVERLAY_OPACITY_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings, SettingsSaveError,
     TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
+use super::{MAP_ROLL_THRESHOLD_RANGE, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP};
 
 pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let ms = u32::deserialize(d)?;
@@ -55,6 +55,21 @@ pub(super) fn paste_delay_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::
 
 pub(super) fn wheel_throttle_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     in_range(d, WHEEL_THROTTLE_MS_RANGE)
+}
+
+const SCALE_ERROR: &str = "크기는 50~100% 사이에서 10% 단위로 지정하세요";
+
+fn valid_picture_scale(value: u32) -> bool {
+    PICTURE_SCALE_RANGE.contains(&value) && value.is_multiple_of(PICTURE_SCALE_STEP)
+}
+
+pub(super) fn picture_scale<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if valid_picture_scale(value) {
+        Ok(value)
+    } else {
+        Err(de::Error::custom(SCALE_ERROR))
+    }
 }
 
 pub(super) fn lookahead_steps<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -234,6 +249,18 @@ fn validate_for_game(
         Game::Poe1 => map_info_errors(&pending.map_info),
         Game::Poe2 => Vec::new(),
     };
+    for (key, value) in [
+        (LayoutScale, pending.guide.layout_scale),
+        (HintScale, pending.guide.hint_scale),
+    ] {
+        if !valid_picture_scale(value) {
+            errors.push(FieldError {
+                key: Some(key),
+                message: SCALE_ERROR.into(),
+                warning: false,
+            });
+        }
+    }
     for (key, value, range) in [
         (
             MapInfoMinQuantity,

@@ -255,9 +255,8 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | CopyWaitMs | PasteDelayMs | WheelThrottleMs | Tolerance | Panel | ForceRedraw
         | SaveFailedCaptures | ToggleDebug => SettingsSection::Advanced,
         GuideDir | GuidePrev | GuideNext | GuideHint | GamePassiveTree | ToggleGuide
-        | ToggleGuideSelect | GuideEnabled | LookaheadSteps | VendorAlert | VendorAlertMaxLevel => {
-            SettingsSection::Guide
-        }
+        | ToggleGuideSelect | GuideEnabled | LayoutScale | HintScale | LookaheadSteps
+        | VendorAlert | VendorAlertMaxLevel => SettingsSection::Guide,
         MapInfoEnabled | MapInfoCritical | MapInfoWarn | MapInfoIgnored | MapInfoMinQuantity
         | MapInfoMinRarity | MapInfoMinPackSize => SettingsSection::MapInfo,
         MapTrackerEnabled

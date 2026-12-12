@@ -1016,7 +1016,7 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         theme::settings_group(
-                            "가이드 단축키",
+                            "가이드 단축키와 그림 크기",
                             theme::settings_card_rows(
                                 self.guide_hotkey_rows(scale, cx),
                                 theme,

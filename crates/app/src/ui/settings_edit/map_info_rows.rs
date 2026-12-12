@@ -1,13 +1,12 @@
 use exile_core::{
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{MAP_ROLL_THRESHOLD_RANGE, SettingKey, SettingKey::*},
+    settings::{SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, Focusable as _, SharedString, TextRun, container_query, div, prelude::*};
 
 use super::{super::SettingsWindow, button_kind, rows::field_issue};
 use crate::ui::{
     map_info::is_left_click,
-    pending_settings::PendingValue,
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
@@ -375,33 +374,6 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let button = |suffix, delta| {
-            let next = value.saturating_add_signed(delta).clamp(
-                *MAP_ROLL_THRESHOLD_RANGE.start(),
-                *MAP_ROLL_THRESHOLD_RANGE.end(),
-            );
-            let enabled = ready && next != value;
-            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
-                .id((key.name(), u32::from(delta > 0)))
-                .debug_selector(move || {
-                    let state = if enabled { "" } else { "-disabled" };
-                    format!("settings-{}-{suffix}{state}", key.name())
-                })
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, click, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
-                            this.edits.set(key, PendingValue::Number(next));
-                            cx.notify();
-                        }
-                    }))
-                })
-        };
-        let label = if value == 0 {
-            "끔".to_owned()
-        } else {
-            format!("{value}%")
-        };
         div()
             .flex()
             .flex_col()
@@ -409,17 +381,6 @@ impl SettingsWindow {
             .items_center()
             .gap(theme.px(4., scale))
             .child(theme::settings_secondary(theme, scale).child(key.label()))
-            .child(
-                theme::settings_stepper(theme, scale)
-                    .child(button("minus", -5))
-                    .child(
-                        theme::settings_stepper_value(theme, scale)
-                            .child(label.clone())
-                            .debug_selector(move || {
-                                format!("settings-{}-value:{label}", key.name())
-                            }),
-                    )
-                    .child(button("plus", 5)),
-            )
+            .child(self.percent_stepper(key, value, ready, scale, cx))
     }
 }
