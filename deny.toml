@@ -1,0 +1,44 @@
+# cargo-deny 설정. 주간 점검(.github/workflows/deny.yml)과 Cargo.lock이 바뀐 PR에서 돈다.
+# 앱은 Windows 전용이므로 Windows 대상 의존성만 본다.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+# 알려진 취약점(RustSec)과 회수된 버전은 실패로 처리한다.
+ignore = []
+
+[licenses]
+# about.toml의 accepted 목록과 같게 유지한다.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "MIT-0",
+    "CDLA-Permissive-2.0",
+    "bzip2-1.0.6",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+# Windows 대상에서 쓰이지 않는 라이선스가 목록에 있어도 경고하지 않는다.
+unused-allowed-license = "allow"
+
+[bans]
+# 같은 크레이트의 여러 버전은 GPUI 의존성에서 흔하므로 막지 않는다.
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []
+
+[sources.allow-org]
+# GPUI와 그 HTTP 클라이언트는 zed-industries 저장소들에서 커밋으로 고정해 받는다.
+github = ["zed-industries"]

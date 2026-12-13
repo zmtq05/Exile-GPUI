@@ -138,6 +138,12 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 `crates/app/Cargo.toml`의 버전과 일치하는 태그(`vX.Y.Z`)를 푸시하면 [release.yml](../.github/workflows/release.yml) 워크플로가 실행됩니다.
 
+첫 릴리스나 릴리스 절차를 바꾼 뒤에는 GitHub Actions 탭의 Release 워크플로에서 **Run workflow**로 예행연습을 먼저 돌립니다. 태그 없이 검사·빌드·패키징까지만 하고 공개 릴리스는 만들지 않으며, 만든 ZIP은 실행 결과의 아티팩트로 내려받습니다.
+
+## CI 보호 규칙과 의존성 점검
+
+main은 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok` 작업이 통과해야 머지됩니다. CI에 작업을 추가하면 `ci-ok`의 `needs`에도 넣습니다. [deny.yml](../.github/workflows/deny.yml)은 매주 월요일과 의존성이 바뀐 PR에서 [deny.toml](../deny.toml) 기준으로 취약점·라이선스·출처를 검사하고, Dependabot은 매주 Actions 업데이트 PR을 엽니다. 라이선스 허용 목록은 `about.toml`과 `deny.toml`을 같게 유지합니다.
+
 로컬 패키징 절차:
 
 ```powershell

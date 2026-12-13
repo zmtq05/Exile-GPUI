@@ -45,7 +45,7 @@ jobs:
           printf '바뀐 파일:\n%s\n' "$changed"
           # Rust 빌드·테스트에 영향이 없는 파일. tools/ai-review/review.mjs, tools/extract/vendor,
           # tools/datapack, tools/replay, guide*는 Rust 테스트가 읽으므로 여기에 넣지 않는다.
-          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(ai-review|release)\.yml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
+          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(ai-review|release|deny)\.yml$|^\.github/dependabot\.yml$|^deny\.toml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
           if grep -Evq "$no_rust" <<< "$changed"; then rust=true; else rust=false; fi
           if grep -Eq '^(tools/extract/|\.github/workflows/ci\.yml$)' <<< "$changed"; then extract=true; else extract=false; fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
@@ -125,3 +125,21 @@ jobs:
       - run: npm ci --prefix tools/extract
       - run: npm test --prefix tools/extract
       - run: npx --prefix tools/extract tsc --noEmit -p tools/extract
+
+  # main 보호 규칙이 필수로 요구하는 마무리 작업. 위 작업 중 하나라도 실패하거나 취소되면 실패한다.
+  # 바뀐 파일 때문에 건너뛴 작업은 통과로 본다. 작업을 추가하면 needs에도 넣는다.
+  ci-ok:
+    if: always()
+    needs: [changes, docs, windows, windows-release, ubuntu, extract]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "작업 결과: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "실패하거나 취소된 작업이 있습니다."; exit 1 ;;
+            esac
+          done

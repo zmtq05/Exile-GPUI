@@ -1,0 +1,37 @@
+name: Dependency audit
+
+# 의존성의 알려진 취약점(RustSec), 회수된 버전, 라이선스, 출처를 deny.toml 기준으로 검사한다.
+# 새 취약점은 코드가 그대로여도 생기므로 매주 한 번 돌린다. 의존성이 바뀐 PR에서도 돈다.
+on:
+  schedule:
+    - cron: '0 0 * * 1' # 매주 월요일 09:00 KST
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - deny.toml
+      - .github/workflows/deny.yml
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - deny.toml
+      - .github/workflows/deny.yml
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-deny:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          arguments: --all-features
