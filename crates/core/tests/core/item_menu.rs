@@ -739,3 +739,265 @@ fn unknown_identified_hides_identified_only_entries() {
 fn korean_name_unmapped_hides_entry() {
     assert!(menu("화폐", "화폐", "미등록 화폐", "").entries.is_empty());
 }
+
+const POE2_MODS: &str = "poe2db: 속성 부여";
+const POE2_VAAL: &str = "poe2db: 바알 타락 인챈트";
+
+static POE2: LazyLock<DataPack> = LazyLock::new(|| {
+    let mut pack = fixture(3);
+    pack.meta.game = exile_core::game::Game::Poe2;
+    for (id, en, ko) in [
+        ("TowerShield", "Tower Shields", "거대 방패"),
+        ("SoulCore", "Augment", "증강물"),
+        ("LifeFlask", "Life Flasks", "생명력 플라스크"),
+    ] {
+        pack.names.item_classes.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: ko.into(),
+            },
+        );
+    }
+    let mut bases = serde_json::Map::new();
+    for (class, en, ko, armour, energy_shield) in [
+        ("Gloves", "Stocky Mitts", "뭉툭한 장갑", true, false),
+        ("Gloves", "Silk Gloves", "비단 장갑", false, true),
+        (
+            "TowerShield",
+            "Painted Tower Shield",
+            "도색된 거대 방패",
+            true,
+            false,
+        ),
+        ("SoulCore", "Iron Rune", "철 룬", false, false),
+        (
+            "SoulCore",
+            "Soul Core of Tacati",
+            "타카티의 영혼핵",
+            false,
+            false,
+        ),
+        ("SoulCore", "Idol of Uldurn", "울두른의 우상", false, false),
+        (
+            "LifeFlask",
+            "Lesser Life Flask",
+            "하급 생명력 플라스크",
+            false,
+            false,
+        ),
+    ] {
+        bases.insert(
+            ko.to_owned(),
+            json!({"class":class, "en":en, "ko":ko, "armour":armour, "evasion":false, "energy_shield":energy_shield}),
+        );
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for file in ["game/names.json", "game/gems.json", "meta.json"] {
+        fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+    }
+    fs::write(
+        dir.join("game/names.json"),
+        serde_json::to_vec(&pack.names).unwrap(),
+    )
+    .unwrap();
+    for file in ["game/gems.json", "game/regex_ko.json"] {
+        fs::copy(Path::new(MINI).join(file), dir.join(file)).unwrap();
+    }
+    let mut meta: Value =
+        serde_json::from_slice(&fs::read(Path::new(MINI).join("meta.json")).unwrap()).unwrap();
+    meta["format_version"] = 3.into();
+    meta["game"] = "poe2".into();
+    fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+    let items = json!({"bases":bases, "uniques":[{"ko":"화가의 하인", "en":"Painter's Servant"}]});
+    fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
+    DataPack::load(dir, exile_core::game::Game::Poe2).unwrap()
+});
+
+fn poe2_menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
+    menu_in(&POE2, class, rarity, header, props)
+}
+
+#[test]
+fn poe2_rare_gloves_link_wiki_poe2db_attributes_and_craft_of_exile() {
+    let m = poe2_menu(
+        "장갑",
+        "희귀",
+        "고통 손아귀\n뭉툭한 장갑",
+        "아이템 레벨: 81",
+    );
+    assert_eq!(
+        labels(&m),
+        ["wiki: stocky mitts", "wiki: gloves", POE2_MODS, CRAFT]
+    );
+    link(
+        &m,
+        "wiki: stocky mitts",
+        "https://www.poe2wiki.net/wiki/Stocky_Mitts",
+        None,
+    );
+    link(
+        &m,
+        "wiki: gloves",
+        "https://www.poe2wiki.net/wiki/Gloves",
+        None,
+    );
+    link(
+        &m,
+        POE2_MODS,
+        "https://poe2db.tw/kr/Gloves_str#ModifiersCalc",
+        Some("81"),
+    );
+    link(&m, CRAFT, "https://www.craftofexile.com/?game=poe2", None);
+
+    let unidentified = poe2_menu(
+        "장갑",
+        "희귀",
+        "비단 장갑",
+        "아이템 레벨: 60\n--------\n미확인",
+    );
+    assert_eq!(
+        labels(&unidentified),
+        ["wiki: silk gloves", "wiki: gloves", POE2_MODS]
+    );
+    link(
+        &unidentified,
+        POE2_MODS,
+        "https://poe2db.tw/kr/Gloves_int#ModifiersCalc",
+        Some("60"),
+    );
+}
+
+#[test]
+fn poe2_magic_name_resolves_base_and_split_class_without_base_skips_poe2db() {
+    let m = poe2_menu("장갑", "마법", "날렵한 비단 장갑", "");
+    assert_eq!(
+        labels(&m),
+        ["wiki: silk gloves", "wiki: gloves", POE2_MODS, CRAFT]
+    );
+    let unknown = poe2_menu("장갑", "마법", "알 수 없는 장갑", "");
+    assert_eq!(labels(&unknown), ["wiki: gloves"]);
+}
+
+#[test]
+fn poe2_class_wiki_pages_follow_poe2wiki_titles() {
+    let shield = poe2_menu("거대 방패", "일반", "도색된 거대 방패", "아이템 레벨: 12");
+    link(
+        &shield,
+        "wiki: tower shields",
+        "https://www.poe2wiki.net/wiki/Shield",
+        None,
+    );
+    link(
+        &shield,
+        POE2_MODS,
+        "https://poe2db.tw/kr/Tower_Shields#ModifiersCalc",
+        Some("12"),
+    );
+    link(
+        &poe2_menu("생명력 플라스크", "일반", "하급 생명력 플라스크", ""),
+        "wiki: life flasks",
+        "https://www.poe2wiki.net/wiki/Life_flask",
+        None,
+    );
+    for (id, en, page) in [
+        ("One Hand Sword", "One Hand Swords", "Sword"),
+        ("Two Hand Axe", "Two Hand Axes", "Axe"),
+    ] {
+        let mut pack = POE2.clone();
+        pack.names.item_classes.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: "시험 무기".into(),
+            },
+        );
+        let mut label = format!("wiki: {en}");
+        label.make_ascii_lowercase();
+        link(
+            &menu_in(&pack, "시험 무기", "마법", "알 수 없는 무기", ""),
+            &label,
+            &format!("https://www.poe2wiki.net/wiki/{page}"),
+            None,
+        );
+    }
+    link(
+        &poe2_menu("갑옷", "마법", "알 수 없는 갑옷", ""),
+        "wiki: body armours",
+        "https://www.poe2wiki.net/wiki/Body_armour",
+        None,
+    );
+}
+
+#[test]
+fn poe2_unique_links_name_and_vaal_enchant_for_defence_bases() {
+    let m = poe2_menu(
+        "장갑",
+        "고유",
+        "화가의 하인\n뭉툭한 장갑",
+        "아이템 레벨: 70",
+    );
+    assert_eq!(labels(&m), ["wiki: painter's servant", POE2_VAAL]);
+    link(
+        &m,
+        "wiki: painter's servant",
+        "https://www.poe2wiki.net/wiki/Painter%27s_Servant",
+        None,
+    );
+    link(
+        &m,
+        POE2_VAAL,
+        "https://poe2db.tw/kr/Gloves_str#%EB%B0%94%EC%95%8C%EC%98%A4%EB%B8%8C%ED%83%80%EB%9D%BD%EC%9D%B8%EC%B1%88%ED%8A%B8",
+        Some("70"),
+    );
+    assert_eq!(
+        labels(&poe2_menu(
+            "장갑",
+            "고유",
+            "화가의 하인\n뭉툭한 장갑",
+            "미확인"
+        )),
+        [POE2_VAAL]
+    );
+    // 이름도 방어 속성도 모르는 고유는 종류 페이지만 남긴다.
+    let fallback = poe2_menu("반지", "고유", "미등록 고유\n빈 홈 반지", "");
+    assert_eq!(labels(&fallback), ["PoE2DB: 반지"]);
+}
+
+#[test]
+fn poe2_augments_link_rune_soul_core_and_idol_pages() {
+    for (name, label, page) in [
+        ("철 룬", "wiki: runes", "Rune"),
+        ("타카티의 영혼핵", "wiki: soul cores", "Soul_core"),
+        ("울두른의 우상", "wiki: idols", "Idol"),
+    ] {
+        let m = poe2_menu("증강물", "화폐", name, "");
+        assert_eq!(labels(&m)[1], label, "{name}");
+        link(
+            &m,
+            label,
+            &format!("https://www.poe2wiki.net/wiki/{page}"),
+            None,
+        );
+    }
+    link(
+        &poe2_menu("증강물", "화폐", "철 룬", ""),
+        "wiki: iron rune",
+        "https://www.poe2wiki.net/wiki/Iron_Rune",
+        None,
+    );
+}
+
+#[test]
+fn poe2_other_classes_keep_localized_class_page() {
+    let m = poe2_menu("화폐", "화폐", "알 수 없는 화폐", "");
+    assert_eq!(
+        m.entries,
+        [exile_core::item_menu::MenuEntry {
+            label: "PoE2DB: 화폐".into(),
+            urls: vec!["https://poe2db.tw/kr/Currency".into()],
+            clipboard_after: None,
+        }]
+    );
+}

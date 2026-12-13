@@ -5,7 +5,7 @@ use exile_core::datapack::{BaseEntry, Items, NameEntry};
 use exile_core::ids::ItemClassId;
 
 use super::Ctx;
-use super::raw::Tables;
+use super::raw::{Pair, Tables, Words};
 
 struct NameGroup<'a, T> {
     en: &'a str,
@@ -13,7 +13,7 @@ struct NameGroup<'a, T> {
     conflicting_english: BTreeSet<&'a str>,
 }
 
-fn unambiguous_names<'a, T>(
+pub(super) fn unambiguous_names<'a, T>(
     table: &str,
     rows: impl Iterator<Item = (&'a str, &'a str, T)>,
     warnings: &mut Vec<String>,
@@ -103,16 +103,27 @@ pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>)
             ))
         })
         .collect();
-    let unique_rows = t
-        .words
+    let uniques = unique_names(&t.words, warnings);
+    Items { bases, uniques }
+}
+
+/// 게임에 나오지 않는 자리용 이름(`[DNT]`·`[UNUSED]` 표시, `NameGoesHere`).
+fn placeholder_name(name: &str) -> bool {
+    name.contains("[DNT") || name.contains("[UNUSED") || name.trim() == "NameGoesHere"
+}
+
+/// `Words`의 고유 아이템 이름(Wordlist 6). 자리용 이름은 빼고, 한국어 이름이 겹치면서 영어 이름이 다르면 뺀다.
+pub(super) fn unique_names(words: &Pair<Words>, warnings: &mut Vec<String>) -> Vec<NameEntry> {
+    let unique_rows = words
         .rows()
-        .filter(|(e, _)| e.Wordlist == 6)
+        .filter(|(e, k)| {
+            e.Wordlist == 6 && !placeholder_name(&e.Text) && !placeholder_name(&k.Text2)
+        })
         .map(|(e, k)| (k.Text2.as_str(), e.Text.as_str(), ()));
-    let uniques = unambiguous_names("Words", unique_rows, warnings)
+    unambiguous_names("Words", unique_rows, warnings)
         .map(|(ko, en, ())| NameEntry {
             en: en.to_owned(),
             ko: ko.to_owned(),
         })
-        .collect();
-    Items { bases, uniques }
+        .collect()
 }

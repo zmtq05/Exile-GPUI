@@ -53,6 +53,7 @@ rows! {
     ArmourTypes { BaseItemTypesKey: usize, ArmourMin: i32, EvasionMin: i32, EnergyShieldMin: i32 } id = no;
     BaseItemTypes { Id: String, Name: String, DropLevel: u32, ItemClassesKey: usize } id = yes;
     Poe2BaseItemTypes { Id: String, Name: String, ItemClass: usize } id = yes;
+    Poe2ArmourTypes { BaseItemType: usize, Armour: i32, Evasion: i32, EnergyShield: i32 } id = no;
     Characters { Id: String, Name: String } id = yes;
     ClientStrings { Id: String, Text: String } id = yes;
     ItemClasses { Id: String, Name: String } id = yes;
@@ -127,7 +128,7 @@ impl<T: Row + Send> Pair<T> {
     }
 }
 
-fn load_words(raw_dir: &Path) -> anyhow::Result<Pair<Words>> {
+pub(super) fn load_words(raw_dir: &Path) -> anyhow::Result<Pair<Words>> {
     let words = Pair::<Words>::load(raw_dir, "Words")?;
     for (e, k) in words
         .rows()
