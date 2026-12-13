@@ -1,0 +1,16 @@
+# 워크플로의 Actions는 커밋 해시로 고정돼 있어 새 버전이 나와도 저절로 바뀌지 않는다.
+# 매주 한 번 바뀐 것을 한 PR로 묶어 올린다. Rust 의존성은 GPUI가 git 커밋으로 고정돼 있어 여기서 다루지 않는다.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: CI
