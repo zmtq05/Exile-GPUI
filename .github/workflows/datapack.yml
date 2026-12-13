@@ -127,6 +127,29 @@ jobs:
           cache: npm
           cache-dependency-path: tools/extract/package-lock.json
       - run: npm ci --prefix tools/extract
+      # 상류 스키마는 고정 주소(`latest`)를 덮어써서 옛 해시로는 다시 받을 수 없다.
+      # 해시가 바뀌었으면 새 스키마로 만들되 자동 배포하지 않고 승인을 기다린다.
+      - name: 스키마 확인
+        id: schema
+        run: |
+          set -euo pipefail
+          dir=tools/extract/schema
+          url=$(sed -n 's/^- 주소:[ \t]*//p' "$dir/SOURCE.md")
+          pin=$(sed -n 's/^- SHA-256:[ \t]*`\([0-9a-f]\{64\}\)`.*/\1/p' "$dir/SOURCE.md")
+          curl -fsSL --retry 3 "$url" -o "$dir/schema.min.json"
+          actual=$(sha256sum "$dir/schema.min.json" | cut -d' ' -f1)
+          if [ "$actual" = "$pin" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # pathofexile-dat 16.0.1이 읽는 스키마 형식 번호는 7이다.
+          version=$(jq '.version' "$dir/schema.min.json")
+          if [ "$version" != 7 ]; then
+            echo "::error::상류 스키마 형식 번호가 $version입니다. pathofexile-dat 갱신이 필요합니다."; exit 1
+          fi
+          sed -i "s/$pin/$actual/" "$dir/SOURCE.md"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "::warning::상류 스키마가 바뀌었습니다($actual). 승인 배포로 둡니다."
+          echo "스키마 변경: \`$pin\` → \`$actual\` (SOURCE.md 갱신 필요)" >> "$GITHUB_STEP_SUMMARY"
       - name: 게임 자료 추출
         run: |
           set -euo pipefail
@@ -157,6 +180,8 @@ jobs:
           ./target/debug/datapack-build --game "$GAME" check --pack "${{ steps.pack.outputs.dir }}"
           ./target/debug/datapack-build --game "$GAME" replay --pack "${{ steps.pack.outputs.dir }}"
       - name: 공개 팩과 비교
+        env:
+          SCHEMA_CHANGED: ${{ steps.schema.outputs.changed }}
         run: |
           set -euo pipefail
           new="${{ steps.pack.outputs.dir }}"
@@ -177,7 +202,7 @@ jobs:
               while read -r f; do cmp -s "$old/$f" "$new/$f" || echo "${f#./}"; done)
             printf '%s\n' "$changed" > out/changed.txt
             other=$(printf '%s\n' "$changed" | grep -v -e '^game/' -e '^meta\.json$' -e '^$' || true)
-            if [ -z "$other" ]; then auto=true; fi
+            if [ -z "$other" ] && [ "$SCHEMA_CHANGED" != true ]; then auto=true; fi
           else
             echo "공개 팩이 없어 승인 배포로 둡니다." | tee out/diff.txt
           fi
