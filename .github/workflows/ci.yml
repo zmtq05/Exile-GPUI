@@ -51,6 +51,8 @@ jobs:
           if grep -Evq "$no_rust" <<< "$changed"; then rust=true; else rust=false; fi
           # 데이터 팩 쪽만 쓰는 파일. 앱·플랫폼·core는 이 파일들을 읽지도 의존하지도 않는다.
           # datapack-build/Cargo.toml은 앱의 invariants 테스트가 읽으므로 넣지 않는다.
+          # 앱 invariants 테스트가 datapack-build/src를 훑는 disallowed_methods 예외 검사는
+          # datapack-build 테스트(tests/datapack/invariants.rs)에도 있어 ubuntu 작업이 맡는다.
           # 이 파일들만 바뀌면 Windows 앱 작업을 건너뛰고 ubuntu 작업이 fmt·clippy·테스트를 맡는다.
           datapack_only='(^crates/datapack-build/(src|tests)/|^tools/datapack/|^tools/replay/|^guide(-poe2)?/|^tools/release/publish-datapack\.ps1$|^\.github/workflows/datapack\.yml$)'
           if grep -Ev "$no_rust" <<< "$changed" | grep -Evq "$datapack_only"; then app=true; else app=false; fi
