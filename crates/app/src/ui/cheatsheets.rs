@@ -250,13 +250,15 @@ impl CheatSheetView {
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
 
-fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
+fn cell_value(name: &'static str, cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
+    let header = cell.header;
     let color = match cell.highlight {
         Highlight::High => theme::BONE,
         Highlight::Muted => theme::DANGER_TEXT,
         Highlight::Normal => theme::MUTED_TEXT,
     };
     div()
+        .debug_selector(move || format!("cheatsheet-cell-{name}-{header}"))
         .flex()
         .items_start()
         .flex_1()
@@ -285,11 +287,17 @@ fn cell_value(cell: &SheetColumn, theme: &Theme, scale: f32) -> Div {
 fn sheet_row(
     row: &SheetRow,
     matrix: bool,
+    focus: Option<&str>,
     name_width: gpui::Pixels,
     theme: &Theme,
     scale: f32,
 ) -> Div {
     let name = row.name;
+    let cells = || {
+        row.cells
+            .iter()
+            .filter(|cell| focus.is_none_or(|header| cell.header == header))
+    };
     div()
         .flex()
         .items_start()
@@ -321,7 +329,7 @@ fn sheet_row(
                 }),
         )
         .when(matrix, |r| {
-            r.children(row.cells.iter().map(|cell| cell_value(cell, theme, scale)))
+            r.children(cells().map(|cell| cell_value(name, cell, theme, scale)))
         })
         .when(!matrix, |r| {
             r.child(
@@ -331,7 +339,7 @@ fn sheet_row(
                     .flex_1()
                     .min_w_0()
                     .gap(theme.px(4., scale))
-                    .children(row.cells.iter().map(|cell| {
+                    .children(cells().map(|cell| {
                         div()
                             .flex()
                             .items_start()
@@ -344,7 +352,7 @@ fn sheet_row(
                                     .text_color(theme::DIM_TEXT)
                                     .child(cell.header),
                             )
-                            .child(cell_value(cell, theme, scale))
+                            .child(cell_value(name, cell, theme, scale))
                     })),
             )
         })
@@ -427,7 +435,11 @@ impl Render for CheatSheetView {
             return frame.child(self.user_sheet_body(index, window, theme));
         }
         let sheet = sheet(tab);
-        let matrix_headers = sheet.matrix_headers();
+        let focus = tab.focused_header(self.selected_filter);
+        let mut matrix_headers = sheet.matrix_headers();
+        if let (Some(headers), Some(selected)) = (&mut matrix_headers, focus) {
+            headers.retain(|&header| header == selected);
+        }
         let matrix = matrix_headers.is_some();
         let name_width = theme.px(
             if tab == SheetTab::Betrayal {
@@ -547,17 +559,16 @@ impl Render for CheatSheetView {
                                 .overflow_y_scroll()
                                 .pr(theme::px(4., scale))
                                 .when(rows.is_empty(), |list| {
-                                    list.child(theme::empty_state(
-                                        "필터 결과가 없습니다",
-                                        theme,
-                                        scale,
-                                    ))
+                                    let hint = if self.high_only {
+                                        "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
+                                    } else {
+                                        "필터 결과가 없습니다"
+                                    };
+                                    list.child(theme::empty_state(hint, theme, scale))
                                 })
-                                .children(
-                                    rows.into_iter().map(|row| {
-                                        sheet_row(row, matrix, name_width, theme, scale)
-                                    }),
-                                )
+                                .children(rows.into_iter().map(|row| {
+                                    sheet_row(row, matrix, focus, name_width, theme, scale)
+                                }))
                                 .child(div().h(theme.px(10., scale))),
                         )
                         .child(vertical_scrollbar_in_gutter(
