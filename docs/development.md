@@ -36,6 +36,18 @@ cargo build -p exile-app --release
 .\tools\run.ps1 -NoBuild -NoLaunch -CreateShortcut
 ```
 
+### 실제 게임 없이 더미 창으로 시험
+
+실제 게임을 닫고 Exile-GPUI와 아래 더미 창 하나를 실행합니다. Windows 내장 C# 컴파일러로 `%LOCALAPPDATA%\Exile-GPUI\dummy-game` 아래에 게임별 실행 파일과 별도 로그를 만듭니다.
+
+```powershell
+.\tools\dummy-game.ps1                            # PoE1
+.\tools\dummy-game.ps1 -Game poe2                 # PoE2
+.\tools\dummy-game.ps1 -NoLaunch -CreateShortcut # 실행 없이 빌드하고 바탕화면 바로가기 생성
+```
+
+더미 창에서 F11로 전체 화면을 전환하고 상단 입력칸에서 검색 휠·채팅 매크로·Ctrl+V를 확인합니다. 앱이 창을 감지한 뒤 1막 진입·은신처·맵 진입·레벨 업 버튼을 누르면 합성 로그가 추가됩니다. 가이드 진행과 맵 기록이 저장될 수 있으므로 테스트용 슬롯을 권장합니다.
+
 ### 수동 플랫폼 시험 (`#[ignore]`)
 
 ```powershell
