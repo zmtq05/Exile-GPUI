@@ -61,6 +61,16 @@ fn parse_count(text: &str) -> anyhow::Result<usize> {
     usize::try_from(counts[0].n).context("Wiki COUNT exceeds this platform's range")
 }
 
+/// Wiki에 닿지 못했다(연결 실패·HTTP 오류 상태). 받은 자료의 검증 실패와 구분하는 오류 문맥이다.
+#[derive(Debug)]
+pub struct Unavailable;
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Wiki에 접속하지 못했습니다")
+    }
+}
+
 fn request_cargo(
     agent: &ureq::Agent,
     endpoint: &str,
@@ -83,7 +93,7 @@ fn request_cargo(
             .query("limit", PAGE_ROWS.to_string())
             .query("offset", offset.to_string());
     }
-    let mut response = request.call()?;
+    let mut response = request.call().context(Unavailable)?;
     ensure!(
         response.status().is_success(),
         "Wiki HTTP status {}",
@@ -280,6 +290,25 @@ mod tests {
                 "{diagnostics}"
             );
         }
+    }
+
+    #[test]
+    fn http_errors_are_unavailable_but_bad_data_is_not() {
+        let (result, _, _, diagnostics) = with_server(
+            vec![(403, "blocked".into())],
+            &Mutex::new(Vec::new()),
+            |url| fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS),
+        );
+        let error = result.expect_err(&diagnostics);
+        assert!(error.downcast_ref::<Unavailable>().is_some(), "{error:#}");
+
+        let (result, _, _, diagnostics) = with_server(
+            vec![(200, r#"{"cargoquery":[]}"#.into())],
+            &Mutex::new(Vec::new()),
+            |url| fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS),
+        );
+        let error = result.expect_err(&diagnostics);
+        assert!(error.downcast_ref::<Unavailable>().is_none(), "{error:#}");
     }
 
     #[test]

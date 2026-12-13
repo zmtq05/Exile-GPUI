@@ -166,9 +166,13 @@ jobs:
           b --patch "$PATCH" assets
           wiki_reused=false
           if [ "$GAME" = poe1 ]; then
-            # poewiki.net은 GitHub 러너 IP에 403을 줄 때가 있다. 그때는 공개 팩의 상인 자료를 다시 쓴다.
-            if ! b --patch "$PATCH" wiki; then
-              echo "::warning::Wiki 수집 실패. 공개 팩의 vendor/ 상인 자료를 다시 씁니다."
+            # poewiki.net은 GitHub 러너 IP에 403을 줄 때가 있다. 접속 실패(종료 코드 3)일 때만
+            # 공개 팩의 상인 자료를 다시 쓰고, 받은 자료의 검증 실패(그 밖의 코드)는 빌드를 멈춘다.
+            status=0
+            b --patch "$PATCH" wiki || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then exit "$status"; fi
+            if [ "$status" -eq 3 ]; then
+              echo "::warning::Wiki 접속 실패. 공개 팩의 vendor/ 상인 자료를 다시 씁니다."
               gh release download datapack --repo "$REPO" --pattern manifest.json --dir wiki-reuse --clobber
               file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' wiki-reuse/manifest.json)
               if [ -z "$file" ]; then echo "::error::다시 쓸 공개 팩이 없습니다."; exit 1; fi
