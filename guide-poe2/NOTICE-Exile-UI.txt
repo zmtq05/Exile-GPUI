@@ -1,8 +1,8 @@
 원본: https://github.com/Lailloken/Exile-UI
-참조판: Exile-UI v1.67.0 (a75937da84acdd753670057b1e1b2e89eeb4a0d1)
+참조판: Exile-UI v1.67.1 (9685d0110fa518f7a38b09dee959810c57f9d43a)
 원본 경로: data/english/[leveltracker] default guide 2.json
-원본 SHA-256: 1827a66b49722b8dc555336af53a0a1a864e31b45a792084914f9d45f7fb8dd0
-이 폴더의 가이드는 원본 1~4막 경로를 한국어로 번역하여 재구성했습니다.
+원본 SHA-256: d9fb7b9bba343e7f4efa4dccdde267213baddacb828184cc29b7c2c2bba55747
+이 폴더의 가이드는 원본 1~6막 경로를 한국어로 번역하여 재구성했습니다.
 Exile-UI Act-Tracker의 PoE2 기본 가이드는 u/xebtria의 PoE2 Campaign Walkthrough Guide를 바탕으로 합니다.
 https://www.reddit.com/r/PathOfExile2/comments/1hy70wg/poe2_campaign_walkthrough_guide/
 
