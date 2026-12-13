@@ -248,7 +248,6 @@ fn run_with(
 
 #[cfg(test)]
 mod publication_tests {
-    use std::io;
     use std::sync::Mutex;
 
     use super::test_fixtures::{Temp, expect_fixture_ok, with_server, write_shop_table};
@@ -489,7 +488,10 @@ mod publication_tests {
         let Err(error) = result else {
             panic!("expected the directory lock to prevent replacement; {diagnostics}");
         };
-        assert!(error.downcast_ref::<io::Error>().is_some(), "{diagnostics}");
+        assert!(
+            error.downcast_ref::<std::io::Error>().is_some(),
+            "{diagnostics}"
+        );
         assert_eq!(requests.len(), 3, "{diagnostics}");
         assert_eq!(extra, 0, "{diagnostics}");
         assert_eq!(
