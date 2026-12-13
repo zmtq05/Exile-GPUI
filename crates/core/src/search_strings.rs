@@ -737,11 +737,15 @@ impl Entry {
     pub fn position_label(&self, c: Cursor) -> String {
         match &self.body {
             EntryBody::Strings(strings) => {
-                let mut pages = string_page_indices(strings);
-                let position = pages
-                    .position(|index| index == c.index)
-                    .map_or(0, |i| i + 1);
-                format!("{position}/{}", position + pages.count())
+                let mut position = 0;
+                let mut total = 0;
+                for index in string_page_indices(strings) {
+                    total += 1;
+                    if index == c.index {
+                        position = total;
+                    }
+                }
+                format!("{position}/{total}")
             }
             EntryBody::Template { .. } => format!("숫자 {}", c.n),
         }

@@ -519,6 +519,36 @@ fn gem_cut_labels_keep_custom_titles_and_do_not_call_a_support_the_parent() {
 }
 
 #[test]
+fn gem_cut_labels_skip_blank_parent_names_before_using_the_fallback() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let blank = add(&mut pack, "blank", "Sample Skill", "", false);
+    let spirit = add(&mut pack, "spirit", "Sample Spirit", "예시 정신력", false);
+    pack.gems.get_mut(&spirit).unwrap().kind = Some(GemKind::Spirit);
+    let support = add(&mut pack, "support", "Sample Support", "강화 보조", true);
+    let mut later = cut_group("", &[&blank, &spirit, &support]);
+    later.gems[0].name_spec = " \u{3000}".into();
+    let mut unnamed = cut_group("", &[&blank, &support]);
+    unnamed.gems[0].name_spec.clear();
+    let space = add(&mut pack, "space", "Sample Skill", "\t", false);
+    let mut fallback = cut_group("", &[&space, &support]);
+    fallback.gems[0].name_spec = "Sample Skill".into();
+    let set = SkillSet {
+        id: 1,
+        title: String::new(),
+        groups: vec![later, unnamed, fallback],
+    };
+    let cut = gem_cut::for_set(&set, GemKind::Support, &pack, &[], None, true).unwrap();
+    assert_eq!(
+        cut.groups
+            .iter()
+            .map(|group| group.label)
+            .collect::<Vec<_>>(),
+        ["예시 정신력", "보조 젬", "Sample Skill"]
+    );
+}
+
+#[test]
 fn gem_cut_keeps_matching_groups_without_a_korean_search_name() {
     let mut pack = pack();
     let gem = add(&mut pack, "sample-gem", "Sample Gem", "", false);

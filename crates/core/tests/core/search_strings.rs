@@ -486,6 +486,16 @@ fn quick_search_skips_blank_pages_both_ways_and_counts_only_pasteable_rows() {
 }
 
 #[test]
+fn position_label_keeps_the_total_for_blank_and_stale_cursors() {
+    let entry = strings(&["가", "\u{3000}", "나"]);
+    for index in [1, 3, usize::MAX] {
+        assert_eq!(entry.position_label(Cursor { index, n: 0 }), "0/2");
+    }
+    let empty = strings(&[" "]);
+    assert_eq!(empty.position_label(empty.first()), "0/0");
+}
+
+#[test]
 fn draft_warnings_point_to_original_rows_without_changing_search_text() {
     let draft = SearchStrings {
         lists: vec![list(

@@ -246,6 +246,14 @@ fn normal_and_user_raw_url_use_registered_client() {
             "PoBB.In/u/%ed%95%a9%ec%84%b1%20test/Ab_12-/#build",
             "https://pobb.in/u/%ED%95%A9%EC%84%B1%20test/Ab_12-/raw",
         ),
+        (
+            "https://pobb.in/u/합성 예제/Ab_12-",
+            "https://pobb.in/u/%ED%95%A9%EC%84%B1%20%EC%98%88%EC%A0%9C/Ab_12-/raw",
+        ),
+        (
+            "https://pobb.in/u/합성 예제/Ab_12-#build",
+            "https://pobb.in/u/%ED%95%A9%EC%84%B1%20%EC%98%88%EC%A0%9C/Ab_12-/raw",
+        ),
         ("pobb.in/Ab_12-", canonical),
         ("\u{2003}PoBB.In/Ab_12-#build\u{00a0}", canonical),
         ("https://pobb.in/Ab_12-#build", canonical),
@@ -548,6 +556,8 @@ fn invalid_link_never_requests_another_host() {
         "https://pobb.in/u/%ED%95%A9/%41b",
         "pobb.in/id?query=1#build",
         "pobb.in/u/synthetic?query=1/id#build",
+        "https://pobb.in/u/합성 예제/id#build note",
+        "pobb.in/u/합성 예제/id#build",
         "https://pobb.in/id#build note",
         "pobb.in/id#build\u{2003}note",
         "https://pobb.in/id/raw",

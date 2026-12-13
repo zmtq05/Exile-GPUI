@@ -39,7 +39,7 @@ fn display_name<'a>(entry: &'a PobGem, pack: &'a DataPack) -> &'a str {
         .as_ref()
         .and_then(|id| pack.names.gems.get(id))
         .map(|name| name.ko.as_str())
-        .filter(|name| !name.is_empty())
+        .filter(|name| !name.trim().is_empty())
         .unwrap_or(&entry.name_spec)
 }
 
@@ -98,6 +98,7 @@ pub fn for_set<'a>(
                     (matches_kind(id, GemKind::Skill, pack)
                         || matches_kind(id, GemKind::Spirit, pack))
                     .then(|| display_name(entry, pack))
+                    .filter(|name| !name.trim().is_empty())
                 })
                 .unwrap_or("보조 젬")
         } else {

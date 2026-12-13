@@ -90,12 +90,12 @@ pub async fn import_text(
 }
 
 fn parse_pasted_link(input: &str) -> Option<PobbinRef> {
-    let path = input.split_once('#').map_or(input, |(path, _)| path);
-    let bare = bare_pobbin_path(path);
-    if (bare.is_some() || path != input) && input.contains(char::is_whitespace) {
+    let (path, fragment) = input.split_once('#').unwrap_or((input, ""));
+    if fragment.contains(char::is_whitespace) {
         return None;
     }
-    match bare {
+    match bare_pobbin_path(path) {
+        Some(path) if path.contains(char::is_whitespace) => None,
         Some(path) => link::parse_pobbin_url(&format!("https://pobb.in/{path}")),
         None => link::parse_pobbin_url(path),
     }
