@@ -488,7 +488,10 @@ mod publication_tests {
         let Err(error) = result else {
             panic!("expected the directory lock to prevent replacement; {diagnostics}");
         };
-        assert!(error.downcast_ref::<std::io::Error>().is_some(), "{diagnostics}");
+        assert!(
+            error.downcast_ref::<std::io::Error>().is_some(),
+            "{diagnostics}"
+        );
         assert_eq!(requests.len(), 3, "{diagnostics}");
         assert_eq!(extra, 0, "{diagnostics}");
         assert_eq!(
