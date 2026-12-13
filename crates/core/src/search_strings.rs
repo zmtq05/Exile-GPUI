@@ -1,12 +1,12 @@
 //! 사용자 검색 목록의 TOML 검사와 붙여넣기 위치 계산.
 //!
-//! `strings = [""]` 항목은 비활성이므로 호출자가 `enabled`로 걸러야 한다.
+//! 공백뿐인 줄은 건너뛰며, 남는 줄이 없는 문자열 항목은 호출자가 `enabled`로 걸러야 한다.
 //! 범용 목록은 감지 순서에서 빠지며, 250자 제한은 읽을 때가 아니라 렌더링할 때 적용한다.
 //! 붙여넣을 `strings`와 `template`에는 NUL 문자를 쓸 수 없다. 클립보드 텍스트가 NUL에서 끝나
 //! 잘린 글자가 붙고 복원 비교도 어긋나기 때문에 읽을 때 그 값의 줄로 알린다.
 //! 현재 커서는 열린 붙여넣기 세션이 소유하고, 휠은 양끝에서 멈춘다.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -284,6 +284,14 @@ fn number_chars(n: i32) -> usize {
     n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(n < 0)
 }
 
+/// 편집기 미리보기와 휠에서 쓰는 원본 줄 인덱스. 검색식 자체의 공백은 보존한다.
+pub fn string_page_indices(strings: &[String]) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    strings
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| (!value.trim().is_empty()).then_some(index))
+}
+
 impl SearchStrings {
     pub fn parse(file: &Path, text: &str) -> Result<SearchStrings, Diagnostic> {
         let raw: RawSearchStrings = toml::from_str(text).map_err(|e: toml::de::Error| {
@@ -536,11 +544,34 @@ impl SearchStrings {
                         if strings.iter().any(|value| value.contains('\0')) {
                             error(NUL_IN_STRINGS);
                         }
-                        strings
-                            .iter()
-                            .map(|value| value.chars().count())
-                            .max()
-                            .unwrap_or(0)
+                        let mut first_rows = HashMap::new();
+                        let mut longest = 0;
+                        for (index, value) in strings.iter().enumerate() {
+                            if value.is_empty() {
+                                continue;
+                            }
+                            let row = index + 1;
+                            let message = if value.trim().is_empty() {
+                                format!("문자열 #{row}: 공백만 있어 붙여넣을 때 건너뜁니다")
+                            } else {
+                                longest = longest.max(value.chars().count());
+                                if strings.len() == 1 {
+                                    continue;
+                                }
+                                let first = *first_rows.entry(value).or_insert(row);
+                                if first == row {
+                                    continue;
+                                }
+                                format!("문자열 #{row}: #{first}와 검색어가 같습니다")
+                            };
+                            issues.push(Issue {
+                                list: list_idx,
+                                entry: Some(entry_idx),
+                                message,
+                                warning: true,
+                            });
+                        }
+                        longest
                     }
                     EntryBody::Template { template, n } => {
                         let has_placeholder = template.matches("{n}").count() == 1;
@@ -624,15 +655,21 @@ impl Entry {
     }
 
     pub fn enabled(&self) -> bool {
-        !matches!(&self.body, EntryBody::Strings(strings) if strings.len() == 1 && strings[0].is_empty())
+        match &self.body {
+            EntryBody::Strings(strings) => string_page_indices(strings).next().is_some(),
+            EntryBody::Template { .. } => true,
+        }
     }
 
     pub fn first(&self) -> Cursor {
-        Cursor {
-            index: 0,
-            n: match &self.body {
-                EntryBody::Strings(_) => 0,
-                EntryBody::Template { n, .. } => n.start,
+        match &self.body {
+            EntryBody::Strings(strings) => Cursor {
+                index: string_page_indices(strings).next().unwrap_or(0),
+                n: 0,
+            },
+            EntryBody::Template { n, .. } => Cursor {
+                index: 0,
+                n: n.start,
             },
         }
     }
@@ -670,11 +707,12 @@ impl Entry {
         match &self.body {
             EntryBody::Strings(strings) => {
                 let index = if up {
-                    c.index.checked_sub(1)?
+                    string_page_indices(strings.get(..c.index)?).next_back()?
                 } else {
-                    c.index.checked_add(1)?
+                    let start = c.index.checked_add(1)?;
+                    start + string_page_indices(strings.get(start..)?).next()?
                 };
-                (index < strings.len()).then_some(Cursor { index, ..c })
+                Some(Cursor { index, ..c })
             }
             EntryBody::Template { n, .. } => {
                 let value = if up {
@@ -691,14 +729,20 @@ impl Entry {
 
     pub fn scrollable(&self) -> bool {
         match &self.body {
-            EntryBody::Strings(strings) => strings.len() >= 2,
-            EntryBody::Template { .. } => true,
+            EntryBody::Strings(strings) => string_page_indices(strings).nth(1).is_some(),
+            EntryBody::Template { n, .. } => n.min < n.max,
         }
     }
 
     pub fn position_label(&self, c: Cursor) -> String {
         match &self.body {
-            EntryBody::Strings(strings) => format!("{}/{}", c.index + 1, strings.len()),
+            EntryBody::Strings(strings) => {
+                let mut pages = string_page_indices(strings);
+                let position = pages
+                    .position(|index| index == c.index)
+                    .map_or(0, |i| i + 1);
+                format!("{position}/{}", position + pages.count())
+            }
             EntryBody::Template { .. } => format!("숫자 {}", c.n),
         }
     }

@@ -90,22 +90,15 @@ pub async fn import_text(
 }
 
 fn parse_pasted_link(input: &str) -> Option<PobbinRef> {
-    let without_fragment = input.split_once('#').map_or(input, |(path, _)| path);
-    link::parse_pobbin(input)
-        .or_else(|| {
-            if input.contains(char::is_whitespace) {
-                return None;
-            }
-            if let Some(path) = bare_pobbin_path(without_fragment) {
-                return link::parse_pobbin(&format!("https://pobb.in/{path}"));
-            }
-            if without_fragment != input {
-                return link::parse_pobbin(without_fragment);
-            }
-            None
-        })
-        // The core parser also accepts usernames containing URL delimiters.
-        .filter(|_| !without_fragment.contains('?'))
+    let path = input.split_once('#').map_or(input, |(path, _)| path);
+    let bare = bare_pobbin_path(path);
+    if (bare.is_some() || path != input) && input.contains(char::is_whitespace) {
+        return None;
+    }
+    match bare {
+        Some(path) => link::parse_pobbin_url(&format!("https://pobb.in/{path}")),
+        None => link::parse_pobbin_url(path),
+    }
 }
 
 fn bare_pobbin_path(input: &str) -> Option<&str> {

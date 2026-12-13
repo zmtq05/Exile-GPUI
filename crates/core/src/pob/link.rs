@@ -1,9 +1,12 @@
-use percent_encoding::utf8_percent_encode;
+use std::borrow::Cow;
+
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
 
 use super::PobbinRef;
 use crate::url_encoding::ENCODE_SET;
 
 /// Classifies the design's exact pobb.in link shape, without network access.
+/// Usernames are literal data. For browser links use [`parse_pobbin_url`].
 /// Input must match in full; surrounding whitespace is the caller's concern.
 pub fn parse_pobbin(text: &str) -> Option<PobbinRef> {
     let path = text
@@ -32,6 +35,27 @@ pub fn parse_pobbin(text: &str) -> Option<PobbinRef> {
         user: user.map(str::to_owned),
         id: id.to_owned(),
     })
+}
+
+/// Parse an absolute browser link whose username may already be URL-encoded.
+/// Validate the host and path before decoding just the username, never the ID.
+/// Reject malformed or nested escapes, delimiters and dot segments rather than
+/// letting pasted data change how a later URL parser interprets the path.
+pub fn parse_pobbin_url(text: &str) -> Option<PobbinRef> {
+    let mut reference = parse_pobbin(text)?;
+    if let Some(user) = &mut reference.user {
+        let decoded = percent_decode_str(user).decode_utf8().ok()?;
+        if matches!(decoded.as_ref(), "." | "..")
+            || decoded.contains(['/', '\\', '?', '#', '%'])
+            || decoded.chars().any(char::is_control)
+        {
+            return None;
+        }
+        if let Cow::Owned(decoded) = decoded {
+            *user = decoded;
+        }
+    }
+    Some(reference)
 }
 
 /// Builds an HTTPS raw URL, treating each reference field as one path segment.

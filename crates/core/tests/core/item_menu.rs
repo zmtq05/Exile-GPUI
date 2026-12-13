@@ -773,6 +773,13 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
         ("SoulCore", "Iron Rune", "철 룬", false, false),
         (
             "SoulCore",
+            "Greater Storm Rune",
+            "상급 폭풍 룬",
+            false,
+            false,
+        ),
+        (
+            "SoulCore",
             "Soul Core of Tacati",
             "타카티의 영혼핵",
             false,
@@ -987,6 +994,56 @@ fn poe2_augments_link_rune_soul_core_and_idol_pages() {
         "https://www.poe2wiki.net/wiki/Iron_Rune",
         None,
     );
+}
+
+#[test]
+fn poe2_augment_keeps_tier_prefix_even_when_it_matches_quality() {
+    let clip = "아이템 종류: 증강물\r\n아이템 희귀도: 화폐\r\n상급 폭풍 룬\r\n--------";
+    let item = parse(clip, &POE2).unwrap();
+    assert_eq!(item.name, "상급 폭풍 룬");
+    assert_eq!(item.base.as_deref(), Some("상급 폭풍 룬"));
+    let m = build(&item, clip, &POE2);
+    assert_eq!(labels(&m), ["wiki: greater storm rune", "wiki: runes"]);
+    link(
+        &m,
+        "wiki: greater storm rune",
+        "https://www.poe2wiki.net/wiki/Greater_Storm_Rune",
+        None,
+    );
+    // 장비에 붙은 품질 접두사는 여전히 제거한다.
+    assert_eq!(
+        poe2_menu("장갑", "일반", "상급 비단 장갑", ""),
+        poe2_menu("장갑", "일반", "비단 장갑", "")
+    );
+}
+
+#[test]
+fn poe2_augment_unknown_bases_use_only_the_matching_family() {
+    for (name, label, page) in [
+        ("지콰니의 영혼 핵", "wiki: soul cores", "Soul_core"),
+        ("견본 영혼핵", "wiki: soul cores", "Soul_core"),
+        ("멧돼지 우상", "wiki: idols", "Idol"),
+        ("견본 철 룬", "wiki: runes", "Rune"),
+        ("상급 철 룬", "wiki: runes", "Rune"),
+    ] {
+        let m = poe2_menu("증강물", "화폐", name, "아이템 레벨: 70");
+        assert_eq!(labels(&m), [label], "{name}");
+        link(
+            &m,
+            label,
+            &format!("https://www.poe2wiki.net/wiki/{page}"),
+            None,
+        );
+    }
+}
+
+#[test]
+fn poe2_augment_unknown_family_keeps_the_class_page() {
+    for name in ["새 증강물", "다룬", "철 룬 조각", "우상화", "비단 장갑"] {
+        let m = poe2_menu("증강물", "일반", name, "");
+        assert_eq!(labels(&m), ["PoE2DB: 증강물"], "{name}");
+        link(&m, "PoE2DB: 증강물", "https://poe2db.tw/kr/Augment", None);
+    }
 }
 
 #[test]

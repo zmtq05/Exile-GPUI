@@ -447,6 +447,95 @@ fn universal_excluded_from_detect_lists() {
 }
 
 #[test]
+fn whitespace_only_entries_do_not_offer_quick_search() {
+    for entry in [strings(&[" \u{3000}"]), strings(&["\t", "\u{a0}"])] {
+        assert!(!entry.enabled());
+        assert!(!entry.visible(Default::default()));
+        assert!(!entry.scrollable());
+    }
+    let one = strings(&[" ", "  \"이동 속도\" ", "\u{3000}"]);
+    assert!(one.visible(Default::default()));
+    assert!(!one.scrollable());
+    assert_eq!(one.render(one.first()).unwrap(), "  \"이동 속도\" ");
+    assert_eq!(one.wheel(one.first(), false), None);
+    assert_eq!(one.wheel(one.first(), true), None);
+}
+
+#[test]
+fn quick_search_skips_blank_pages_both_ways_and_counts_only_pasteable_rows() {
+    let imported =
+        entry(r#"strings = ["\u3000", '  이동 속도 ', "\t", " ", '" "', "\u00a0"]"#).unwrap();
+    let entry = &imported.lists[0].entries[0];
+    let EntryBody::Strings(rows) = &entry.body else {
+        panic!("문자열 항목");
+    };
+    let preview = exile_core::search_strings::string_page_indices(rows).collect::<Vec<_>>();
+    assert_eq!(preview, [1, 4]);
+    assert!(entry.scrollable());
+    let first = entry.first();
+    assert_eq!(first.index, 1);
+    assert_eq!(entry.render(first).unwrap(), "  이동 속도 ");
+    assert_eq!(entry.position_label(first), "1/2");
+    assert_eq!(entry.wheel(first, true), None);
+    let second = entry.wheel(first, false).unwrap();
+    assert_eq!(second.index, 4);
+    assert_eq!(entry.render(second).unwrap(), "\" \"");
+    assert_eq!(entry.position_label(second), "2/2");
+    assert_eq!(entry.wheel(second, false), None);
+    assert_eq!(entry.wheel(second, true), Some(first));
+}
+
+#[test]
+fn draft_warnings_point_to_original_rows_without_changing_search_text() {
+    let draft = SearchStrings {
+        lists: vec![list(
+            "vendor",
+            vec![
+                strings(&["이동 속도"]),
+                strings(&[
+                    "\u{3000}",
+                    "이동 속도",
+                    " 이동 속도",
+                    "이동 속도",
+                    "이동 속도",
+                ]),
+                strings(&[""]),
+            ],
+        )],
+    };
+    let parsed = parse(&draft.to_toml()).unwrap();
+    assert_eq!(parsed, draft);
+    let issues = parsed.issues(None);
+    assert_eq!(issues.len(), 3);
+    assert!(
+        issues
+            .iter()
+            .all(|issue| issue.list == 0 && issue.entry == Some(1) && issue.warning)
+    );
+    assert!(issues[0].message.contains("#1") && issues[0].message.contains("공백"));
+    for (issue, row) in issues[1..].iter().zip(["#4", "#5"]) {
+        assert!(issue.message.contains(row) && issue.message.contains("#2"));
+    }
+    let entry = &parsed.lists[0].entries[1];
+    let mut cursor = entry.first();
+    for expected in [" 이동 속도", "이동 속도", "이동 속도"] {
+        cursor = entry.wheel(cursor, false).unwrap();
+        assert_eq!(entry.render(cursor).unwrap(), expected);
+    }
+    assert_eq!(entry.wheel(cursor, false), None);
+}
+
+#[test]
+fn fixed_number_template_can_be_pasted_but_does_not_offer_wheel_controls() {
+    let entry = template(7, 7, 7);
+    assert!(entry.enabled());
+    assert_eq!(entry.render(entry.first()).unwrap(), r"황.7\d");
+    assert!(!entry.scrollable());
+    assert_eq!(entry.wheel(entry.first(), true), None);
+    assert_eq!(entry.wheel(entry.first(), false), None);
+}
+
+#[test]
 fn wheel_stops_at_ends() {
     let entry = strings(&["가", "나", "다"]);
     let first = entry.first();

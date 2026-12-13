@@ -606,7 +606,10 @@ impl MapTracker {
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
-                            active.area_id == area.as_str() && active.seed == *seed
+                            active.area_id == area.as_str()
+                                && active.seed == *seed
+                                // Without a seed, a different level rules out portal re-entry.
+                                && (seed.is_some() || active.level == *level)
                         }) {
                             if active.location == Location::Outside {
                                 active.portals = active.portals.saturating_add(1);

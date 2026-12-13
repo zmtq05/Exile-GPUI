@@ -5,6 +5,9 @@ use crate::pob::gems;
 
 const GEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
 
+/// PoE2 룬·영혼핵·우상의 `ItemClasses` 영어 이름.
+pub const POE2_AUGMENT_CLASS: &str = "Augment";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GemItem {
     Cut(Option<GemId>),
@@ -98,8 +101,20 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     })
     .or_else(|| every_label.then(|| Rarity::Other(rarity_text.to_owned())));
 
-    let quality = template_prefix("QualityItem");
-    let synthesised = template_prefix("SynthesisedItem");
+    // 증강물의 `상급`은 장비의 품질 접두사가 아니라 이름의 일부다.
+    let augment = pack.meta.game == Game::Poe2
+        && class
+            .as_ref()
+            .and_then(|id| pack.names.item_classes.get(id))
+            .is_some_and(|entry| entry.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS));
+    let (quality, synthesised) = if augment {
+        (None, None)
+    } else {
+        (
+            template_prefix("QualityItem"),
+            template_prefix("SynthesisedItem"),
+        )
+    };
     let name = match quality.and_then(|prefix| name.strip_prefix(prefix)) {
         Some(rest) => strip_template_prefix(rest, synthesised),
         None => strip_template_prefix(strip_template_prefix(name, synthesised), quality),
@@ -138,7 +153,10 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let unidentified = unidentified_label.is_some().then_some(unidentified);
     let base = match header.next() {
         Some(base) => Some(strip_template_prefix(base, synthesised)),
-        None if unidentified == Some(true) || rarity == Some(Rarity::Normal) => Some(name),
+        // 팩에 없는 등급의 룬에서 짧은 다른 룬 이름을 찾지 않는다.
+        None if augment || unidentified == Some(true) || rarity == Some(Rarity::Normal) => {
+            Some(name)
+        }
         None => pack
             .base_by_ko(name)
             .filter(|base| Some(&base.class) == class.as_ref())

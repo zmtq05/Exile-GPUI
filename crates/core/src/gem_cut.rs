@@ -1,7 +1,7 @@
 use crate::{
     datapack::{DataPack, GemColor, GemKind},
     ids::GemId,
-    pob::SkillSet,
+    pob::{PobGem, SkillSet},
     regex::{RegexError, korean_gem_regex},
 };
 
@@ -31,6 +31,16 @@ pub(crate) fn matches_kind(id: &GemId, kind: GemKind, pack: &DataPack) -> bool {
                 stored == kind
             })
     })
+}
+
+fn display_name<'a>(entry: &'a PobGem, pack: &'a DataPack) -> &'a str {
+    entry
+        .gem
+        .as_ref()
+        .and_then(|id| pack.names.gems.get(id))
+        .map(|name| name.ko.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&entry.name_spec)
 }
 
 pub fn for_set<'a>(
@@ -63,10 +73,9 @@ pub fn for_set<'a>(
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
     for group in set.groups.iter().filter(|group| group.enabled) {
-        let mut targets = group
-            .gems
-            .iter()
-            .filter(|entry| entry.enabled)
+        let enabled = group.gems.iter().filter(|entry| entry.enabled);
+        let mut targets = enabled
+            .clone()
             .filter_map(|entry| entry.gem.as_ref())
             .filter(|id| matches_kind(id, kind, pack) && (!only_eligible || eligible(id)))
             .peekable();
@@ -79,10 +88,22 @@ pub fn for_set<'a>(
             (!name.is_empty()).then_some((id, name))
         }));
         let patterns = korean_gem_regex(all_targets[start..].iter().copied())?;
-        let gems = group
-            .gems
-            .iter()
-            .filter(|entry| entry.enabled)
+        // The eligible-only filter hides the skill a support belongs to.
+        // Read the heading from the original group, never from the search targets.
+        let label = if kind == GemKind::Support && group.label.trim().is_empty() {
+            enabled
+                .clone()
+                .find_map(|entry| {
+                    let id = entry.gem.as_ref()?;
+                    (matches_kind(id, GemKind::Skill, pack)
+                        || matches_kind(id, GemKind::Spirit, pack))
+                    .then(|| display_name(entry, pack))
+                })
+                .unwrap_or("보조 젬")
+        } else {
+            &group.label
+        };
+        let gems = enabled
             .filter(|entry| !only_eligible || entry.gem.as_ref().is_some_and(&eligible))
             .map(|entry| {
                 let id = entry.gem.as_ref();
@@ -90,11 +111,7 @@ pub fn for_set<'a>(
                     id,
                     acquired: id.is_some_and(|id| acquired.contains(id)),
                     cuttable: id.is_some_and(&cuttable),
-                    name: id
-                        .and_then(|id| pack.names.gems.get(id))
-                        .map(|name| name.ko.as_str())
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(entry.name_spec.as_str()),
+                    name: display_name(entry, pack),
                     color: id
                         .and_then(|id| pack.gems.get(id))
                         .map_or(GemColor::White, |gem| gem.color),
@@ -102,7 +119,7 @@ pub fn for_set<'a>(
             })
             .collect();
         groups.push(CutGroup {
-            label: &group.label,
+            label,
             gems,
             patterns,
         });

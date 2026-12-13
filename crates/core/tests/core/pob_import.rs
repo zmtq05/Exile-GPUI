@@ -290,6 +290,21 @@ fn non_pobbin_host_or_query_is_rejected() {
 }
 
 #[test]
+fn pasted_pobbin_user_decodes_utf8_once_without_relaxing_paths() {
+    let expected = link::parse_pobbin("https://pobb.in/u/합성 예제/Ab_12-").unwrap();
+    for user in ["합성 예제", "%ED%95%A9%EC%84%B1%20%EC%98%88%EC%A0%9C"] {
+        let input = format!("https://pobb.in/u/{user}/Ab_12-");
+        assert_eq!(link::parse_pobbin_url(&input).unwrap(), expected);
+    }
+    for user in [
+        "%2e", ".%2E", "a%2Fb", "a%5cb", "a%3Fb", "a%23b", "%00", "%FF", "%zz", "a%252Fb",
+    ] {
+        let input = format!("https://pobb.in/u/{user}/Ab_12-");
+        assert!(link::parse_pobbin_url(&input).is_none(), "{user}");
+    }
+}
+
+#[test]
 fn username_is_encoded_as_one_path_segment() {
     for (username, expected) in [
         ("합성 예제", "%ED%95%A9%EC%84%B1%20%EC%98%88%EC%A0%9C"),
