@@ -254,13 +254,13 @@ fn heading_end(after: &str) -> bool {
 /// The part to match and the title to display. In "[12렙] 젬 교체" only
 /// the bracketed label identifies the level, but the notice needs both.
 fn heading_parts(line: &str) -> (&str, &str) {
-    let title = line.trim_matches(|ch: char| {
-        ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '|' | ':')
-    });
+    let is_decoration =
+        |ch: char| ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '|' | ':');
+    let title = line.trim_matches(is_decoration);
     if let Some((label, suffix)) = title.strip_prefix('[').and_then(|s| s.split_once(']'))
         && (suffix.starts_with(char::is_whitespace) || heading_end(suffix))
     {
-        let label = label.trim();
+        let label = label.trim_matches(is_decoration);
         return (label, if suffix.is_empty() { label } else { title });
     }
     (title, title)
@@ -364,10 +364,30 @@ mod tests {
     }
 
     #[test]
+    fn decorated_level_labels_restore_navigation_and_level_up_titles() {
+        let notes = notes_from_raw(
+            "<PathOfBuilding><Notes>안내\n[**30레벨**]\n젬 교체</Notes></PathOfBuilding>",
+        )
+        .unwrap();
+        assert_eq!(notes.current_section(1, Some(29)), None);
+        assert_eq!(notes.current_section(1, Some(30)), Some(1));
+        assert_eq!(notes.level_heading(30).as_deref(), Some("30레벨"));
+    }
+
+    #[test]
+    fn decorated_act_labels_still_take_priority_over_levels() {
+        let notes = parse_notes("레벨 1\n[== Act 3 ==]\n장비 교체").unwrap();
+        assert_eq!(notes.current_section(2, Some(30)), None);
+        assert_eq!(notes.current_section(3, Some(30)), Some(1));
+    }
+
+    #[test]
     fn incomplete_tags_and_sentences_are_not_headings() {
         let long = format!("[액트 2] {}", "가".repeat(MAX_HEADING_CHARS));
         for text in [
             "[12렙",
+            "[**30레벨**",
+            "[== 2막 ==]에서 젬 구매",
             "12렙]",
             "[12렙부터] 교체",
             "[2막]에서 젬 구매",
