@@ -164,10 +164,29 @@ jobs:
           b() { ./target/debug/datapack-build --game "$GAME" "$@"; }
           b --patch "$PATCH" tables
           b --patch "$PATCH" assets
+          wiki_reused=false
           if [ "$GAME" = poe1 ]; then
-            b --patch "$PATCH" wiki
+            # poewiki.net은 GitHub 러너 IP에 403을 줄 때가 있다. 접속 실패(종료 코드 3)일 때만
+            # 공개 팩의 상인 자료를 다시 쓰고, 받은 자료의 검증 실패(그 밖의 코드)는 빌드를 멈춘다.
+            status=0
+            b --patch "$PATCH" wiki || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then exit "$status"; fi
+            if [ "$status" -eq 3 ]; then
+              echo "::warning::Wiki 접속 실패. 공개 팩의 vendor/ 상인 자료를 다시 씁니다."
+              gh release download datapack --repo "$REPO" --pattern manifest.json --dir wiki-reuse --clobber
+              file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' wiki-reuse/manifest.json)
+              if [ -z "$file" ]; then echo "::error::다시 쓸 공개 팩이 없습니다."; exit 1; fi
+              gh release download datapack --repo "$REPO" --pattern "$file" --dir wiki-reuse --clobber
+              staging="build/pack-staging/$PATCH/vendor"
+              mkdir -p "$staging"
+              for name in vendor_rewards.ko.json LICENSE-vendor-data; do
+                unzip -j -o "wiki-reuse/$file" "*/vendor/$name" -d "$staging"
+              done
+              wiki_reused=true
+            fi
             b --patch "$PATCH" tree
           fi
+          echo "wiki_reused=$wiki_reused" >> "$GITHUB_OUTPUT"
           b layouts
           b hints
           b --patch "$PATCH" pack | tee pack.log
@@ -182,6 +201,7 @@ jobs:
       - name: 공개 팩과 비교
         env:
           SCHEMA_CHANGED: ${{ steps.schema.outputs.changed }}
+          WIKI_REUSED: ${{ steps.pack.outputs.wiki_reused }}
         run: |
           set -euo pipefail
           new="${{ steps.pack.outputs.dir }}"
@@ -202,7 +222,13 @@ jobs:
               while read -r f; do cmp -s "$old/$f" "$new/$f" || echo "${f#./}"; done)
             printf '%s\n' "$changed" > out/changed.txt
             other=$(printf '%s\n' "$changed" | grep -v -e '^game/' -e '^meta\.json$' -e '^$' || true)
-            if [ -z "$other" ] && [ "$SCHEMA_CHANGED" != true ]; then auto=true; fi
+            # 상인 자료를 다시 썼다면 같은 리그(앞 두 자리) 안의 패치일 때만 자동 배포한다.
+            old_patch=$(jq -r --arg f "$file" '.packs[] | select(.file == $f) | .patch' published/manifest.json)
+            same_league=false
+            if [ "$(echo "$old_patch" | cut -d. -f1-2)" = "$(echo "$PATCH" | cut -d. -f1-2)" ]; then same_league=true; fi
+            if [ -z "$other" ] && [ "$SCHEMA_CHANGED" != true ] && { [ "$WIKI_REUSED" != true ] || [ "$same_league" = true ]; }; then
+              auto=true
+            fi
           else
             echo "공개 팩이 없어 승인 배포로 둡니다." | tee out/diff.txt
           fi
@@ -210,6 +236,7 @@ jobs:
           {
             echo "### $GAME $PATCH"
             echo "자동 배포: $auto"
+            echo "스키마 변경: ${SCHEMA_CHANGED:-false}, 상인 자료 재사용: ${WIKI_REUSED:-false}"
             echo '```'
             head -n 50 out/changed.txt 2>/dev/null || true
             echo '```'

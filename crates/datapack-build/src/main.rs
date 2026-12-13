@@ -91,13 +91,21 @@ fn parse_game(token: &str) -> Result<Game, String> {
     Game::from_token(token).ok_or_else(|| format!("지원하지 않는 게임: {token} (poe1 또는 poe2)"))
 }
 
+/// Wiki에 접속하지 못했을 때의 종료 코드. 받은 자료의 검증 실패는 1이다.
+const WIKI_UNAVAILABLE_EXIT: u8 = 3;
+
 fn main() -> ExitCode {
     env_logger::init();
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e:#}");
-            ExitCode::FAILURE
+            // 자동 갱신 워크플로가 Wiki 접속 실패만 골라 이전 상인 자료를 다시 쓴다.
+            if e.downcast_ref::<wiki::Unavailable>().is_some() {
+                ExitCode::from(WIKI_UNAVAILABLE_EXIT)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

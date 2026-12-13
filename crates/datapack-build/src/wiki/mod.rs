@@ -23,6 +23,7 @@ use crate::config::BuildConfig;
 use crate::exceptions;
 use crate::staging;
 
+pub use cargo::Unavailable;
 use cargo::{FETCH_LIMITS, fetch};
 use mapping::load_npc_shops;
 
