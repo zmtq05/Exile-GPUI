@@ -43,9 +43,9 @@ jobs:
             exit 0
           fi
           printf '바뀐 파일:\n%s\n' "$changed"
-          # Rust 빌드·테스트에 영향이 없는 파일. tools/ai-review/review.mjs, tools/extract/vendor,
+          # Rust 빌드·테스트에 영향이 없는 파일. tools/extract/vendor,
           # tools/datapack, tools/replay, guide*는 Rust 테스트가 읽으므로 여기에 넣지 않는다.
-          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(ai-review|release|deny)\.yml$|^\.github/dependabot\.yml$|^deny\.toml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
+          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(release|deny)\.yml$|^\.github/dependabot\.yml$|^deny\.toml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
           if grep -Evq "$no_rust" <<< "$changed"; then rust=true; else rust=false; fi
           if grep -Eq '^(tools/extract/|\.github/workflows/ci\.yml$)' <<< "$changed"; then extract=true; else extract=false; fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"

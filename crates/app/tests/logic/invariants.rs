@@ -296,12 +296,6 @@ fn gpui_pinned_rev_matches_lockfile() {
         lock.contains(&expected_source),
         "Cargo.lock must resolve gpui to pinned Zed commit {pinned}"
     );
-
-    let ai_review = fs::read_to_string(root.join("tools/ai-review/review.mjs")).unwrap();
-    assert!(
-        ai_review.contains(&pinned),
-        "tools/ai-review/review.mjs must reference pinned Zed commit {pinned}"
-    );
 }
 
 #[test]
