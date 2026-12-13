@@ -97,7 +97,7 @@ jobs:
           for game in poe1 poe2; do
             if [ "$want" != all ] && [ "$want" != "$game" ]; then continue; fi
             latest=$(./target/debug/datapack-build --game "$game" latest-patch)
-            published=$(jq -r --arg g "$game" '[.packs[] | select(.game == $g) | .patch][0] // ""' published/manifest.json)
+            published=$(jq -r --arg g "$game" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .patch // ""' published/manifest.json)
             echo "$game: 패치 서버 $latest, 공개 팩 ${published:-없음}" | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "$latest" != "$published" ] || [ "$force" = true ]; then
               games=$(echo "$games" | jq -c --arg g "$game" --arg p "$latest" '. + [{game: $g, patch: $p}]')
@@ -165,7 +165,7 @@ jobs:
           auto=false
           file=""
           if gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
-            file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g) | .file][0] // ""' published/manifest.json)
+            file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' published/manifest.json)
           fi
           if [ -n "$file" ] && gh release download datapack --repo "$REPO" --pattern "$file" --dir published; then
             mkdir -p old && unzip -q "published/$file" -d old
