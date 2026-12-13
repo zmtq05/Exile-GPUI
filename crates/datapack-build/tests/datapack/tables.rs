@@ -233,6 +233,7 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
                     {"_index":3, "Wordlist":6, "Text":"Highborn Lowlander", "Text2":if korean {"[DNT] Highborn Lowlander"} else {"Highborn Lowlander"}},
                     {"_index":4, "Wordlist":6, "Text":"[UNUSED Magnetic Ward", "Text2":"[UNUSED] Magnetic Ward"},
                     {"_index":5, "Wordlist":6, "Text":"NameGoesHere", "Text2":"NameGoesHere"},
+                    {"_index":6, "Wordlist":6, "Text":" DO NOT USE", "Text2":if korean {" 사용 안 함"} else {" DO NOT USE"}},
                 ]),
             ),
             (

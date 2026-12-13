@@ -107,9 +107,11 @@ pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>)
     Items { bases, uniques }
 }
 
-/// 게임에 나오지 않는 자리용 이름(`[DNT]`·`[UNUSED]` 표시, `NameGoesHere`).
+/// 게임에 나오지 않는 자리용 이름(`[DNT]`·`[UNUSED]` 표시, `NameGoesHere`, `DO NOT USE`).
 fn placeholder_name(name: &str) -> bool {
-    name.contains("[DNT") || name.contains("[UNUSED") || name.trim() == "NameGoesHere"
+    name.contains("[DNT")
+        || name.contains("[UNUSED")
+        || matches!(name.trim(), "NameGoesHere" | "DO NOT USE")
 }
 
 /// `Words`의 고유 아이템 이름(Wordlist 6). 자리용 이름은 빼고, 한국어 이름이 겹치면서 영어 이름이 다르면 뺀다.
