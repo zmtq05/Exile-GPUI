@@ -4,11 +4,12 @@ on:
   push:
     tags: ['v*']
   # 예행연습: Actions 탭에서 수동으로 돌리면 검사·빌드·패키징까지만 하고 공개 릴리스는 만들지 않는다.
-  # 만든 ZIP은 실행 결과의 아티팩트로 내려받을 수 있다.
+  # 만든 ZIP은 실행 결과의 아티팩트로 내려받을 수 있다(태그 릴리스도 같은 아티팩트를 올린 뒤 공개한다).
   workflow_dispatch:
 
+# 빌드 작업은 읽기 권한만 쓴다. 쓰기 권한은 태그 푸시 때 도는 publish 작업에만 준다.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -16,8 +17,12 @@ env:
 jobs:
   windows:
     runs-on: windows-2025
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -54,27 +59,35 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           ./tools/release/package.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA -AboutFile target/about.md
-      - name: Upload dry-run package
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-dry-run-${{ steps.version.outputs.version }}
+          name: release-${{ steps.version.outputs.version }}
           path: release/
           if-no-files-found: error
+
+  publish:
+    needs: windows
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-${{ needs.windows.outputs.version }}
+          path: release
       - name: Publish release
-        if: github.event_name == 'push'
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.windows.outputs.version }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $version = $tag.Substring(1)
           # '-'가 들어간 태그(v1.0.0-rc.1 등)는 프리릴리스로 올려 Latest 정식 릴리스가 되지 않게 한다.
-          $flags = @()
-          if ($version.Contains('-')) { $flags = @('--prerelease', '--latest=false') } else { $flags = @('--latest') }
-          gh release create $tag --verify-tag @flags `
-            "release/exile-gpui-$version-windows-x64.zip" `
-            "release/exile-gpui-$version-symbols.zip" `
-            'release/SHA256SUMS.txt' `
-            --notes-file 'release/release-notes.md' `
-            --title $tag
+          if [[ "$VERSION" == *-* ]]; then flags=(--prerelease --latest=false); else flags=(--latest); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
+            "release/exile-gpui-$VERSION-windows-x64.zip" \
+            "release/exile-gpui-$VERSION-symbols.zip" \
+            release/SHA256SUMS.txt \
+            --notes-file release/release-notes.md \
+            --title "$TAG"

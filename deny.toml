@@ -6,6 +6,7 @@ all-features = true
 
 [advisories]
 # 알려진 취약점(RustSec)과 회수된 버전은 실패로 처리한다.
+yanked = "deny"
 ignore = []
 
 [licenses]
