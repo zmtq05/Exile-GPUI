@@ -8,8 +8,15 @@ on:
 permissions:
   contents: read
 
+# PR에 새 커밋이 올라오면 같은 PR의 이전 실행을 취소한다. main 푸시는 끝까지 돌린다.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # 테스트 빌드는 줄 정보만 남겨 Windows 링크 시간을 줄인다. 실패 백트레이스의 파일:줄은 그대로 나온다.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   windows:
@@ -24,10 +31,17 @@ jobs:
         run: pwsh -NoProfile -File tools/check-docs.ps1
         shell: pwsh
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test -p exile-core
-      - run: cargo test -p datapack-build
-      - run: cargo test -p exile-platform
-      - run: cargo test -p exile-app
+      - run: cargo test --workspace
+
+  # 배포용 exe·PDB는 main 푸시에서만 만든다. PR에서는 건너뛴다.
+  windows-release:
+    if: github.event_name == 'push'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build -p exile-app --release
         env:
           EXILE_BUILD_COMMIT: ${{ github.sha }}
