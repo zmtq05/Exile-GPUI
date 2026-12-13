@@ -4,6 +4,7 @@ param(
     [switch]$Rebuild,
     [switch]$NoLaunch,
     [switch]$CreateShortcut,
+    [string]$Scenario,
     [string]$RootDir = (Join-Path $env:LOCALAPPDATA 'Exile-GPUI\dummy-game')
 )
 
@@ -37,8 +38,10 @@ if (-not [IO.File]::Exists($log)) {
 if ($Rebuild -or -not $existing -or $existing.LastWriteTimeUtc -lt (Get-Item -LiteralPath $PSCommandPath).LastWriteTimeUtc) {
     $source = @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -58,12 +61,22 @@ sealed class DummyGame : Form
     readonly TextBox input = new TextBox();
     readonly Label status = new Label();
     readonly Button toggle = new Button();
+    readonly Button next = new Button();
+    readonly Button auto = new Button();
+    readonly ComboBox speed = new ComboBox();
+    readonly Timer timer = new Timer();
+    // 재생 단계는 지역 생성 줄에서 나뉜다. 본문은 원래 시각을 뺀 나머지다.
+    readonly List<List<string>> steps = new List<List<string>>();
+    readonly List<DateTime> stepTimes = new List<DateTime>();
+    readonly List<string> stepAreas = new List<string>();
+    int position;
+    bool playing;
     Rectangle savedBounds;
     FormWindowState savedState;
     int level = 1;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         bool aware = false;
         try { aware = SetProcessDpiAwarenessContext(new IntPtr(-4)); }
@@ -86,10 +99,10 @@ sealed class DummyGame : Form
             return;
         }
         Application.EnableVisualStyles();
-        Application.Run(new DummyGame());
+        Application.Run(new DummyGame(args.Length > 0 ? args[0] : null));
     }
 
-    DummyGame()
+    DummyGame(string scenario)
     {
         bool poe2 = Folder.Name == "Path of Exile 2";
         Text = Folder.Name + " (Dummy)";
@@ -132,6 +145,25 @@ sealed class DummyGame : Form
                 c.AutoSize = true;
                 c.BackColor = Color.FromArgb(226, 231, 238);
             }
+        var replayBar = new FlowLayoutPanel {
+            Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 0, 6, 6),
+            BackColor = Color.FromArgb(36, 40, 48), WrapContents = false
+        };
+        replayBar.Controls.Add(ReplayButton(new Button(), "재생 파일…", OpenReplay));
+        replayBar.Controls.Add(ReplayButton(next, "다음 (F8)", NextStep));
+        replayBar.Controls.Add(ReplayButton(auto, "자동 재생", ToggleAuto));
+        speed.DropDownStyle = ComboBoxStyle.DropDownList;
+        speed.Items.AddRange(new object[] { "1배속", "4배속", "16배속" });
+        speed.SelectedIndex = 1;
+        speed.Width = 90;
+        speed.Margin = new Padding(3, 4, 3, 3);
+        replayBar.Controls.Add(speed);
+        next.Enabled = auto.Enabled = false;
+        timer.Tick += delegate {
+            timer.Stop();
+            if (playing && WriteStep()) ScheduleStep();
+        };
+        Controls.Add(replayBar); // 먼저 넣은 쪽이 아래에 붙는다.
         Controls.Add(bar);
         status.Dock = DockStyle.Bottom;
         status.Height = 36;
@@ -139,7 +171,14 @@ sealed class DummyGame : Form
         status.ForeColor = Color.LightSteelBlue;
         status.Text = "  입력칸에 붙여넣기 • Ctrl+F 검색 • Enter 채팅 • 버튼으로 합성 로그 기록";
         Controls.Add(status);
-        Shown += delegate { input.Focus(); };
+        Shown += delegate {
+            if (scenario != null) {
+                try { LoadReplay(scenario); }
+                catch (IOException e) { status.Text = "  " + e.Message; }
+                catch (UnauthorizedAccessException e) { status.Text = "  " + e.Message; }
+            }
+            input.Focus();
+        };
     }
 
     Button LogButton(string title, Action action)
@@ -154,6 +193,125 @@ sealed class DummyGame : Form
         return button;
     }
 
+    Button ReplayButton(Button button, string title, Action action)
+    {
+        button.Text = title;
+        button.AutoSize = true;
+        button.BackColor = Color.FromArgb(226, 231, 238);
+        button.Click += delegate { action(); input.Focus(); };
+        return button;
+    }
+    void OpenReplay()
+    {
+        using (var dialog = new OpenFileDialog {
+            Title = "재생할 로그 시나리오",
+            Filter = "텍스트 (*.txt)|*.txt|모든 파일 (*.*)|*.*"
+        })
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try { LoadReplay(dialog.FileName); }
+            catch (IOException e) { status.Text = "  " + e.Message; }
+            catch (UnauthorizedAccessException e) { status.Text = "  " + e.Message; }
+        }
+    }
+    // 줄 형식은 KakaoClient.txt와 같다. 빈 줄과 '#' 줄은 건너뛴다. 시각이 없는 줄은 앞 줄 시각을 쓴다.
+    void LoadReplay(string file)
+    {
+        StopAuto();
+        steps.Clear();
+        stepTimes.Clear();
+        stepAreas.Clear();
+        DateTime last = DateTime.MinValue;
+        foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+        {
+            if (line.Trim().Length == 0 || line.StartsWith("#")) continue;
+            DateTime time;
+            string body;
+            if (line.Length > 19 && line[19] == ' ' && DateTime.TryParseExact(line.Substring(0, 19),
+                    "yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
+            {
+                body = line.Substring(19);
+                last = time;
+            }
+            else
+            {
+                time = last;
+                body = " 1 00000000 " + line;
+            }
+            int marker = body.IndexOf("] Generating level ", StringComparison.Ordinal);
+            if (marker >= 0 || steps.Count == 0)
+            {
+                steps.Add(new List<string>());
+                stepTimes.Add(time);
+                string area = "";
+                int open = marker < 0 ? -1 : body.IndexOf('"', marker);
+                int close = open < 0 ? -1 : body.IndexOf('"', open + 1);
+                if (close > open) area = body.Substring(open + 1, close - open - 1);
+                stepAreas.Add(area);
+            }
+            steps[steps.Count - 1].Add(body);
+        }
+        position = 0;
+        next.Enabled = auto.Enabled = steps.Count > 0;
+        status.Text = "  " + Path.GetFileName(file) + " " + steps.Count +
+                      "단계 • 오버레이가 뜬 뒤 다음(F8) 또는 자동 재생 (연결 전에 쓴 줄은 앱이 읽지 않음)";
+    }
+    void NextStep()
+    {
+        StopAuto();
+        WriteStep();
+    }
+    void ToggleAuto()
+    {
+        if (playing) { StopAuto(); return; }
+        playing = true;
+        auto.Text = "정지";
+        if (WriteStep()) ScheduleStep();
+    }
+    void StopAuto()
+    {
+        playing = false;
+        timer.Stop();
+        auto.Text = "자동 재생";
+    }
+    // 원래 간격을 배속으로 나누고 0.3~3초로 자른다. 오래 쉰 구간에서도 멈추지 않는다.
+    void ScheduleStep()
+    {
+        if (position >= steps.Count) { StopAuto(); return; }
+        double ms = 1000;
+        DateTime from = stepTimes[position - 1], to = stepTimes[position];
+        if (from != DateTime.MinValue && to != DateTime.MinValue)
+            ms = (to - from).TotalMilliseconds / (new[] { 1, 4, 16 })[speed.SelectedIndex];
+        timer.Interval = (int)Math.Max(300, Math.Min(3000, ms));
+        timer.Start();
+    }
+    bool WriteStep()
+    {
+        if (position >= steps.Count)
+        {
+            StopAuto();
+            status.Text = "  재생 끝 (" + steps.Count + "단계)";
+            return false;
+        }
+        try
+        {
+            AppendLog(steps[position]);
+        }
+        catch (IOException e) { StopAuto(); status.Text = "  " + e.Message; return false; }
+        catch (UnauthorizedAccessException e) { StopAuto(); status.Text = "  " + e.Message; return false; }
+        position++;
+        string area = stepAreas[position - 1];
+        status.Text = "  재생 " + position + "/" + steps.Count + (area.Length > 0 ? " • " + area : "");
+        return true;
+    }
+    void AppendLog(List<string> bodies)
+    {
+        string stamp = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var text = new StringBuilder();
+        foreach (string body in bodies)
+            text.Append(stamp).AppendLine(body);
+        File.AppendAllText(LogFile, text.ToString(), new UTF8Encoding(false));
+    }
     void EnterArea(int areaLevel, string id, string name)
     {
         WriteLog("[DEBUG Client 1] Generating level " + areaLevel + " area \"" + id +
@@ -163,17 +321,20 @@ sealed class DummyGame : Form
 
     void WriteLog(params string[] lines)
     {
-        string stamp = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-        var text = new StringBuilder();
+        var bodies = new List<string>();
         foreach (string line in lines)
-            text.Append(stamp).Append(" 1 00000000 ").AppendLine(line);
-        File.AppendAllText(LogFile, text.ToString(), new UTF8Encoding(false));
-        status.Text = "  " + stamp + "  " + lines[lines.Length - 1];
+            bodies.Add(" 1 00000000 " + line);
+        AppendLog(bodies);
+        status.Text = "  " + lines[lines.Length - 1];
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
         if (key == Keys.F11) { ToggleScreen(); return true; }
+        if (key == Keys.F8) {
+            if (next.Enabled) NextStep();
+            return true;
+        }
         if (key == (Keys.Control | Keys.F) || key == Keys.Enter) {
             input.Focus();
             input.SelectAll();
@@ -225,5 +386,10 @@ if ($CreateShortcut) {
     Write-Host "바로가기 생성: $path"
 }
 if (-not $NoLaunch) {
-    Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Normal
+    if ($Scenario) {
+        $Scenario = (Resolve-Path -LiteralPath $Scenario).ProviderPath
+        Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Normal -ArgumentList "`"$Scenario`""
+    } else {
+        Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Normal
+    }
 }
