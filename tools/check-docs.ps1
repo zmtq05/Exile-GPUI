@@ -209,7 +209,7 @@ foreach ($m in [regex]::Matches($trayText, '_LABELS:\s*\[&str;\s*\d+\]\s*=\s*\[\
 if ($trayLabels.Count -eq 0) {
     Add-CheckError "${trayRel}: could not find tray menu labels (update tools/check-docs.ps1 if the code moved)"
 }
-$trayRow = [regex]::Match($usageText, '(?m)^\|\s*알림 영역\(트레이\) 메뉴\s*\|([^\r\n]*)$')
+$trayRow = [regex]::Match($usageText, '(?m)^\|\s*알림 영역\(트레이\) 메뉴\s*\|([^\r\n]*)\r?$')
 if (-not $trayRow.Success) {
     Add-CheckError "${usageRel}: missing the tray menu row ('| 알림 영역(트레이) 메뉴 |')"
 } else {
