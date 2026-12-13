@@ -6,7 +6,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use datapack_build::{
     anonymize, assets, check, config, content, convert_route, exceptions, hints, layouts, pack,
-    replay, tables, tree, wiki,
+    replay, replay_log, tables, tree, wiki,
 };
 use exile_core::game::Game;
 
@@ -58,6 +58,15 @@ enum Command {
         pack: PathBuf,
         #[arg(long, default_value_t = 3)]
         lookahead: usize,
+    },
+    /// 가이드 경로를 더미 게임이 재생할 합성 로그로 쓴다.
+    ReplayLog {
+        #[arg(long)]
+        pack: PathBuf,
+        /// plain, town(마을 왕복), reentry(재진입).
+        #[arg(long, default_value = "plain", value_parser = replay_log::parse_variant)]
+        variant: exile_core::replay::Variant,
+        output: PathBuf,
     },
     /// 로그의 허용된 이벤트만 익명화해 쓴다.
     AnonymizeLog {
@@ -122,6 +131,29 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Check { pack } => check::run(&pack, cli.game),
         Command::Diff { old, new } => content::diff(&old, &new),
         Command::Replay { pack, lookahead } => replay::run(&pack, cli.game, lookahead),
+        Command::ReplayLog {
+            pack: pack_dir,
+            variant,
+            output,
+        } => {
+            let pack = exile_core::datapack::DataPack::load(&pack_dir, cli.game)?;
+            let guide = check::read_checked(&pack_dir, &pack)?;
+            let text = replay_log::guide_log(
+                &guide,
+                &pack,
+                &exile_core::guide::Conditions::default(),
+                variant,
+            );
+            let mut file = std::fs::File::create_new(&output)
+                .with_context(|| format!("재생 로그 파일 생성 실패: {}", output.display()))?;
+            file.write_all(text.as_bytes())?;
+            println!(
+                "{}줄을 썼습니다: {}",
+                text.lines().count(),
+                output.display()
+            );
+            Ok(())
+        }
         Command::AnonymizeLog {
             input,
             output,

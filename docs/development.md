@@ -48,6 +48,28 @@ cargo build -p exile-app --release
 
 더미 창에서 F11로 전체 화면을 전환하고 상단 입력칸에서 검색 휠·채팅 매크로·Ctrl+V를 확인합니다. 앱이 창을 감지한 뒤 1막 진입·은신처·맵 진입·레벨 업 버튼을 누르면 합성 로그가 추가됩니다. 가이드 진행과 맵 기록이 저장될 수 있으므로 테스트용 슬롯을 권장합니다.
 
+### 로그 재생 데모
+
+더미 창 두 번째 줄의 `재생 파일…`로 로그 시나리오를 열고 `다음 (F8)`으로 지역 하나씩, `자동 재생`으로 배속(1·4·16배속, 간격 0.3~3초)에 맞춰 로그를 덧붙입니다. 시나리오는 `KakaoClient.txt`와 같은 줄 형식이며 시각은 재생할 때 현재 시각으로 바뀝니다. 빈 줄과 `#` 줄은 건너뜁니다. 앱은 연결한 뒤 덧붙은 줄만 읽으므로 오버레이가 뜬 뒤 재생합니다. 시간 측정은 게임 창이 전경이고 마지막 입력 뒤 10초 안일 때만 하므로, 손을 떼고 자동 재생하면 맵·캠페인 시간이 멈춥니다.
+
+`tools/demo.ps1`은 `%LOCALAPPDATA%\Exile-GPUI\demo-home`을 `EXILE_GPUI_HOME`으로 두고 더미 게임과 `run.ps1`이 배포한 앱을 함께 켭니다. 실제 슬롯·맵 기록은 바뀌지 않고, 데이터 팩은 실제 홈의 팩을 연결해 씁니다. 다른 Exile-GPUI가 켜져 있으면 직접 종료한 뒤 실행합니다.
+
+```powershell
+.\tools\run.ps1 -NoLaunch                                   # 앱 배포만
+.\tools\demo.ps1 -Scenario tools\replay\poe1-maps.txt        # 맵 트래커 데모
+.\tools\demo.ps1 -Game poe2 -Scenario tools\replay\poe2-maps.txt
+.\tools\demo.ps1 -Reset                                     # 데모 홈의 게임 상태만 비우고 시작
+```
+
+가이드 데모 시나리오는 설치한 데이터 팩의 가이드 경로로 만듭니다. 변형은 `plain`, `town`(마을 왕복), `reentry`(재진입)입니다. 캐릭터명은 `TestExile`이고, 마을이 아닌 지역에 들어가면 그 지역 레벨까지 레벨 업 줄을 넣습니다.
+
+```powershell
+cargo run -p datapack-build -- replay-log --pack $env:APPDATA\Exile-GPUI\datapack $env:TEMP\act-walk.txt
+cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-GPUI\datapack-poe2 --variant town $env:TEMP\act-walk-poe2.txt
+```
+
+직접 플레이한 로그를 재생하려면 `anonymize-log`로 이벤트 줄만 남기고 캐릭터명을 바꾼 파일을 씁니다. 그 파일은 저장소에 넣지 않습니다.
+
 ### 수동 플랫폼 시험 (`#[ignore]`)
 
 ```powershell
