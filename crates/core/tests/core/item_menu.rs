@@ -901,6 +901,27 @@ fn poe2_class_wiki_pages_follow_poe2wiki_titles() {
         "https://www.poe2wiki.net/wiki/Life_flask",
         None,
     );
+    for (id, en, page) in [
+        ("One Hand Sword", "One Hand Swords", "Sword"),
+        ("Two Hand Axe", "Two Hand Axes", "Axe"),
+    ] {
+        let mut pack = POE2.clone();
+        pack.names.item_classes.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: "시험 무기".into(),
+            },
+        );
+        let mut label = format!("wiki: {en}");
+        label.make_ascii_lowercase();
+        link(
+            &menu_in(&pack, "시험 무기", "마법", "알 수 없는 무기", ""),
+            &label,
+            &format!("https://www.poe2wiki.net/wiki/{page}"),
+            None,
+        );
+    }
     link(
         &poe2_menu("갑옷", "마법", "알 수 없는 갑옷", ""),
         "wiki: body armours",

@@ -319,6 +319,8 @@ fn poe2_wiki_class_page(class_en: &str) -> &str {
         "Life Flasks" => "Life flask",
         "Mana Flasks" => "Mana flask",
         "Jewels" => "Jewel",
+        "One Hand Swords" | "Two Hand Swords" => "Sword",
+        "One Hand Axes" | "Two Hand Axes" => "Axe",
         _ => class_en,
     }
 }
