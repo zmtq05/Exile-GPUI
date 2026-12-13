@@ -34,6 +34,8 @@ env:
   EARLY_DAYS: 14
   REPO: ${{ github.repository }}
   GH_TOKEN: ${{ github.token }}
+  # datapack-build tree가 GitHub API 태그 목록 요청에 쓴다(비인증 한도 회피).
+  GITHUB_TOKEN: ${{ github.token }}
 
 concurrency:
   group: datapack
