@@ -170,50 +170,101 @@ if ($cargoTomlMatch.Success -and $cargoLockMatch.Success) {
             }
         }
     }
+}
 
-    $guidePath = Join-Path $repoRoot 'docs\gpui-guide.md'
-    if (Test-Path -LiteralPath $guidePath) {
-        $guideLines = [System.IO.File]::ReadAllLines($guidePath, [System.Text.Encoding]::UTF8)
-        for ($i = 0; $i -lt $guideLines.Length; $i++) {
-            $line = $guideLines[$i]
-            foreach ($m in [regex]::Matches($line, 'https://github\.com/zed-industries/zed/blob/([0-9a-f]{40})/')) {
-                if ($m.Groups[1].Value -ne $pinnedSha) {
-                    Add-CheckError "docs/gpui-guide.md:$($i + 1): Zed blob SHA $($m.Groups[1].Value) does not match Cargo.lock ($pinnedSha)"
-                }
-            }
-            if ($line -match 'Zed 고정 커밋[^0-9a-f]*([0-9a-f]{40})') {
-                if ($Matches[1] -ne $pinnedSha) {
-                    Add-CheckError "docs/gpui-guide.md:$($i + 1): pinned Zed SHA $($Matches[1]) does not match Cargo.lock ($pinnedSha)"
-                }
-            }
+function Read-RepoText {
+    param([string]$RelativePath)
+    $full = Join-Path $repoRoot $RelativePath
+    if (-not (Test-Path -LiteralPath $full)) {
+        Add-CheckError "Missing file referenced by check-docs: $RelativePath"
+        return ''
+    }
+    return [System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8)
+}
+
+function Get-CodeMatch {
+    param([string]$RelativePath, [string]$Text, [string]$Pattern, [string]$What)
+    $m = [regex]::Match($Text, $Pattern)
+    if (-not $m.Success) {
+        Add-CheckError "${RelativePath}: could not find $What (update tools/check-docs.ps1 if the code moved)"
+        return $null
+    }
+    return $m.Groups[1].Value
+}
+
+# Check 4: Facts restated in docs must match the code that owns them
+$usageRel = 'docs/usage.md'
+$usageText = Read-RepoText $usageRel
+
+# 4a. Every tray menu label in crates/app/src/tray.rs is listed in docs/usage.md
+$trayRel = 'crates/app/src/tray.rs'
+$trayText = Read-RepoText $trayRel
+$trayLabels = [System.Collections.Generic.List[string]]::new()
+foreach ($m in [regex]::Matches($trayText, '(?<![A-Za-z_])(?:Check)?MenuItem::new\(\s*"([^"]+)"')) {
+    $trayLabels.Add($m.Groups[1].Value)
+}
+foreach ($m in [regex]::Matches($trayText, '_LABELS:\s*\[&str;\s*\d+\]\s*=\s*\[\s*"([^"]+)"')) {
+    $trayLabels.Add($m.Groups[1].Value)
+}
+if ($trayLabels.Count -eq 0) {
+    Add-CheckError "${trayRel}: could not find tray menu labels (update tools/check-docs.ps1 if the code moved)"
+}
+$trayRow = [regex]::Match($usageText, '(?m)^\|\s*알림 영역\(트레이\) 메뉴\s*\|([^\r\n]*)\r?$')
+if (-not $trayRow.Success) {
+    Add-CheckError "${usageRel}: missing the tray menu row ('| 알림 영역(트레이) 메뉴 |')"
+} else {
+    foreach ($label in $trayLabels) {
+        if (-not $trayRow.Groups[1].Value.Contains($label)) {
+            Add-CheckError "${usageRel}: tray menu row is missing '$label' from $trayRel"
         }
     }
 }
 
-# Check 4: Any section references in clippy.toml must exist as headings in docs/gpui-guide.md
-$guidePathForSections = Join-Path $repoRoot 'docs\gpui-guide.md'
-$guideHeadings = [System.Collections.Generic.HashSet[string]]::new()
-if (Test-Path -LiteralPath $guidePathForSections) {
-    $inFence = $false
-    foreach ($line in [System.IO.File]::ReadAllLines($guidePathForSections, [System.Text.Encoding]::UTF8)) {
-        if ($line -match '^\s*(```|~~~)') {
-            $inFence = -not $inFence
-            continue
-        }
-        if ($inFence) { continue }
-        if ($line -match '^#{2,3}\s+(\d+(?:\.\d+)?)\b') {
-            [void]$guideHeadings.Add($Matches[1])
-        }
+# 4b. Hold times in the usage table match the hook constants and the settings default
+$dispatchRel = 'crates/platform/src/hook/dispatch.rs'
+$dispatchText = Read-RepoText $dispatchRel
+$settingsRel = 'crates/core/src/settings/mod.rs'
+$settingsText = Read-RepoText $settingsRel
+$holdFacts = @(
+    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const GUIDE_HINT_HOLD_MS: u32 = (\d+);' 'GUIDE_HINT_HOLD_MS'); Format = '`Tab` (길게 {0}ms)' },
+    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const ESC_HOLD_MS: u32 = (\d+);' 'ESC_HOLD_MS'); Format = '길게({0}ms): ESC 메뉴' }
+)
+$longPress = Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing[\s\S]*?long_press_ms:\s*(\d+)' 'Timing default long_press_ms'
+if ($longPress) {
+    $holdFacts += @{ Value = ([int]$longPress / 1000).ToString([System.Globalization.CultureInfo]::InvariantCulture); Format = '(길게, 기본 {0}초)' }
+}
+foreach ($fact in $holdFacts) {
+    if ($null -eq $fact.Value) { continue }
+    $expected = [string]::Format($fact.Format, $fact.Value)
+    if (-not $usageText.Contains($expected)) {
+        Add-CheckError "${usageRel}: expected '$expected' to match the code value"
     }
 }
 
-$clippyTomlPath = Join-Path $repoRoot 'clippy.toml'
-$clippyLines = [System.IO.File]::ReadAllLines($clippyTomlPath, [System.Text.Encoding]::UTF8)
-for ($i = 0; $i -lt $clippyLines.Length; $i++) {
-    foreach ($m in [regex]::Matches($clippyLines[$i], 'docs/gpui-guide\.md\s+§(\d+(?:\.\d+)?)')) {
-        $sec = $m.Groups[1].Value
-        if (-not $guideHeadings.Contains($sec)) {
-            Add-CheckError "clippy.toml:$($i + 1): references missing docs/gpui-guide.md section §$sec"
+# 4c. The PoE2 hint notice names the same upstream commit that hints.rs downloads from
+$hintsRel = 'crates/datapack-build/src/hints.rs'
+$hintsSha = Get-CodeMatch $hintsRel (Read-RepoText $hintsRel) 'Lailloken/Exile-UI/([0-9a-f]{40})/' 'upstream Exile-UI commit in RAW_BASE'
+$hintsNoticeRel = 'tools/datapack/hints/poe2/NOTICE-Exile-UI-hints.txt'
+$hintsNoticeSha = Get-CodeMatch $hintsNoticeRel (Read-RepoText $hintsNoticeRel) '참조판:[^\r\n]*\(([0-9a-f]{40})\)' 'reference commit'
+if ($hintsSha -and $hintsNoticeSha -and $hintsSha -ne $hintsNoticeSha) {
+    Add-CheckError "${hintsNoticeRel}: reference commit $hintsNoticeSha does not match $hintsRel ($hintsSha)"
+}
+
+# 4d. Values owned by config files are not copied into living docs
+$ownedValues = @(
+    @{ Source = 'rust-toolchain.toml'; Pattern = '(?m)^channel\s*=\s*"([^"]+)"'; What = 'toolchain channel' },
+    @{ Source = 'tools/datapack/build-poe2.toml'; Pattern = '(?m)^patch\s*=\s*"([^"]+)"'; What = 'PoE2 patch' }
+)
+foreach ($owned in $ownedValues) {
+    $value = Get-CodeMatch $owned.Source (Read-RepoText $owned.Source) $owned.Pattern $owned.What
+    if (-not $value) { continue }
+    $valuePattern = '(?<![0-9.])' + [regex]::Escape($value) + '(?![0-9])'
+    foreach ($docPath in $livingDocs) {
+        $lines = [System.IO.File]::ReadAllLines($docPath, [System.Text.Encoding]::UTF8)
+        for ($i = 0; $i -lt $lines.Length; $i++) {
+            if ($lines[$i] -match $valuePattern) {
+                Add-CheckError "$(ConvertTo-RepoRelative $docPath):$($i + 1): restates $($owned.What) '$value'; link to $($owned.Source) instead"
+            }
         }
     }
 }

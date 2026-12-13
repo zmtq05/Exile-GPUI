@@ -11,7 +11,7 @@
 
 ## 소스에서 빌드 및 검사
 
-Rust 툴체인은 [rust-toolchain.toml](../rust-toolchain.toml)(`1.100.0`)을 사용합니다.
+Rust 툴체인 버전은 [rust-toolchain.toml](../rust-toolchain.toml)이 정합니다.
 
 ```powershell
 cargo fmt --all --check
@@ -111,12 +111,12 @@ cargo run -p datapack-build -- diff <이전 팩 폴더> <새 팩 폴더>
 
 ### PoE2 데이터 팩
 
-PoE2 데이터 팩의 기본 패치는 `tools/datapack/build-poe2.toml`의 `patch`입니다. 추출 명령에도 같은 패치를 지정합니다. 산출물은 `build/poe2/`에 생성됩니다.
+PoE2 패치 번호는 `tools/datapack/build-poe2.toml`의 `patch` 한 곳에서 정합니다. 추출 도구와 `datapack-build` 모두 이 값을 읽으므로 새 패치는 이 줄만 바꿉니다. 다른 패치를 시험할 때만 추출 명령에 `--patch <번호>`를 붙입니다. 산출물은 `build/poe2/`에 생성됩니다.
 
 ```powershell
-npm --prefix tools/extract run tables -- --game poe2 --patch 1.0.0.2
+npm --prefix tools/extract run tables -- --game poe2
 cargo run -p datapack-build -- --game poe2 tables
-npm --prefix tools/extract run assets -- --game poe2 --patch 1.0.0.2
+npm --prefix tools/extract run assets -- --game poe2
 cargo run -p datapack-build -- --game poe2 assets
 cargo run -p datapack-build -- --game poe2 layouts
 cargo run -p datapack-build -- --game poe2 hints
