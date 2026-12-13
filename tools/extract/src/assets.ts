@@ -1,4 +1,4 @@
-// 사용: npm run assets [-- --game <poe1|poe2> --patch <패치|latest>]
+// 사용: npm run assets -- [--game <poe1|poe2>] --patch <패치>
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { REPO_ROOT, openPatch, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";

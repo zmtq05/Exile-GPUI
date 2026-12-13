@@ -90,8 +90,9 @@ PowerShell에서 `.\tools\datapack\refresh-pack.ps1`을 실행하면 최신 패�
 수동 실행 절차:
 
 ```powershell
-npm run --prefix tools/extract tables
-npm run --prefix tools/extract assets
+cargo run -p datapack-build -- latest-patch   # GGG 패치 서버에 최신 번호를 묻는다
+npm run --prefix tools/extract tables -- --patch <패치>
+npm run --prefix tools/extract assets -- --patch <패치>
 cargo run -p datapack-build -- tables
 cargo run -p datapack-build -- assets
 cargo run -p datapack-build -- wiki
@@ -133,6 +134,15 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 ```
 
 공개 재배포 검토를 마친 뒤 소유자가 인증된 GitHub CLI 환경에서 같은 명령을 `-DryRun` 없이 실행합니다. 고정 태그 `datapack`에 ZIP과 `manifest.json`을 올리며, 다른 게임과 다른 팩 형식의 항목은 유지합니다. 앱 릴리스와 별개인 프리릴리스로 관리하고 오래된 ZIP 자산은 수동으로 정리합니다.
+
+### 자동 갱신 워크플로
+
+`.github/workflows/datapack.yml`이 GGG 패치 서버(`datapack-build latest-patch`)의 패치 번호를 공개 manifest와 비교해, 바뀐 게임의 팩을 만들고 `check`·`replay`로 검사합니다.
+
+- 확인 주기: 30분마다 깨어나며, 리그 첫 팩(앞 두 자리가 같은 패치의 가장 오래된 ZIP)이 올라온 지 14일 안이면 매번, 그 밖에는 UTC 0·3·6…시에만 확인합니다. 오래된 ZIP을 정리하면 남은 가장 오래된 ZIP을 기준으로 삼습니다.
+- 자동 배포: 공개 팩과 달라진 파일이 `game/` 아래와 `meta.json`뿐이면 바로 올립니다.
+- 승인 배포: 그 밖의 파일이 바뀌었거나 공개 팩이 없으면 `datapack-release` environment 승인을 기다립니다. 이 environment에 Required reviewers가 없으면 배포 작업이 실패합니다.
+- 수동 실행: Actions에서 게임·`force`·`publish`를 골라 실행합니다. `publish`를 끄면 만들고 검사만 하며, 결과 ZIP과 비교 결과는 실행 산출물로 남습니다.
 
 ## 앱 릴리스 패키징
 
