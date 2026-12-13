@@ -25,7 +25,7 @@ Use this skill for `#[gpui::test]`, `TestAppContext` or `VisualTestContext` test
 | `cargo test -p exile-app --test paste` | `tests/paste.rs` |
 | `cargo test -p exile-app --lib` | `#[cfg(test)]` modules in `src/` (for example `ui/text_input.rs`, `ui/menu_widget.rs`, `ui/gem_cut.rs`, `ui/lab.rs`, `ui/map_tracker/tests.rs`) |
 
-CI runs `cargo test -p exile-app` on `windows-2025`. Run tests on Windows.
+CI runs `cargo test --workspace` (which includes `exile-app`) on `windows-2025`. Run tests on Windows.
 
 ## Two styles in this repo
 

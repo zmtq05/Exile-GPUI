@@ -8,11 +8,61 @@ on:
 permissions:
   contents: read
 
+# PR에 새 커밋이 올라오면 같은 PR의 이전 실행을 취소한다. main 푸시는 끝까지 돌린다.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # 테스트 빌드는 줄 정보만 남겨 Windows 링크 시간을 줄인다. 실패 백트레이스의 파일:줄은 그대로 나온다.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  # PR에서 바뀐 파일을 보고 Rust 작업과 extract 작업을 돌릴지 정한다.
+  # 문서·스킬·Rust 테스트가 읽지 않는 도구만 바뀐 PR은 Rust 빌드·테스트를 건너뛴다.
+  # 목록에 없는 파일이 하나라도 바뀌면 돌린다. main 푸시는 항상 전부 돌린다.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      extract: ${{ steps.filter.outputs.extract }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != pull_request ]] || ! changed=$(git diff --name-only "$BASE_SHA" HEAD); then
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+            echo 'extract=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '바뀐 파일:\n%s\n' "$changed"
+          # Rust 빌드·테스트에 영향이 없는 파일. tools/ai-review/review.mjs, tools/extract/vendor,
+          # tools/datapack, tools/replay, guide*는 Rust 테스트가 읽으므로 여기에 넣지 않는다.
+          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(ai-review|release)\.yml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
+          if grep -Evq "$no_rust" <<< "$changed"; then rust=true; else rust=false; fi
+          if grep -Eq '^(tools/extract/|\.github/workflows/ci\.yml$)' <<< "$changed"; then extract=true; else extract=false; fi
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+          echo "extract=$extract" | tee -a "$GITHUB_OUTPUT"
+
+  # 문서 링크 검사는 바뀐 파일과 상관없이 항상 돌린다.
+  docs:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check docs
+        run: pwsh -NoProfile -File tools/check-docs.ps1
+        shell: pwsh
+
   windows:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -20,14 +70,18 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
-      - name: Check docs
-        run: pwsh -NoProfile -File tools/check-docs.ps1
-        shell: pwsh
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test -p exile-core
-      - run: cargo test -p datapack-build
-      - run: cargo test -p exile-platform
-      - run: cargo test -p exile-app
+      - run: cargo test --workspace
+
+  # 배포용 exe·PDB는 main 푸시에서만 만든다. PR에서는 건너뛴다.
+  windows-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build -p exile-app --release
         env:
           EXILE_BUILD_COMMIT: ${{ github.sha }}
@@ -46,6 +100,8 @@ jobs:
             target/release/exile_gpui.pdb
 
   ubuntu:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -56,6 +112,8 @@ jobs:
       - run: cargo test -p datapack-build
 
   extract:
+    needs: changes
+    if: needs.changes.outputs.extract == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
