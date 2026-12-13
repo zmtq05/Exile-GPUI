@@ -35,7 +35,7 @@ jobs:
 
   # 배포용 exe·PDB는 main 푸시에서만 만든다. PR에서는 건너뛴다.
   windows-release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
