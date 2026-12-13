@@ -64,7 +64,7 @@ Arguments are recognized by type name:
 - No arguments: runs once with seed `0`, unless `SEED` is set.
 - `seed = N`: runs seed `N` instead of `0`.
 - `seeds(a, b, ...)`: runs those seeds instead of `0`.
-- `iterations = N`: runs seeds `0..N`. With explicit seeds too, it runs `0..N` and then the explicit seeds.
+- `iterations = N`: runs seeds `0..N`. With explicit seeds and `N > 1`, it runs `0..N` and then the explicit seeds; with `N = 1` (the default), only the explicit seeds run.
 - `retries = N`: retries a failing seed up to `N` times before surfacing the failure.
 - `on_failure = "path::to::function"`: called after the final failure, before the panic resumes.
 - `SEED` set: runs `SEED..SEED+iterations` and ignores explicit seeds.
