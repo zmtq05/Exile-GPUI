@@ -52,6 +52,49 @@ pub const EQUIPMENT_CLASSES: [&str; 39] = [
     "Heist Brooches",
 ];
 
+/// PoE2 장비 종류(`ItemClasses` 영어 이름)와 PoE2DB 속성 부여 페이지가 방어 속성별로 나뉘는지 여부.
+/// Exile-UI `vars.omnikey.poedb`를 따르되, 1.0에서 나뉜 방패 종류를 PoE2DB 이름으로 넣었다.
+pub const POE2_EQUIPMENT_CLASSES: [(&str, bool); 35] = [
+    ("Claws", false),
+    ("Daggers", false),
+    ("Wands", false),
+    ("One Hand Swords", false),
+    ("One Hand Axes", false),
+    ("One Hand Maces", false),
+    ("Sceptres", false),
+    ("Spears", false),
+    ("Flails", false),
+    ("Bows", false),
+    ("Staves", false),
+    ("Two Hand Swords", false),
+    ("Two Hand Axes", false),
+    ("Two Hand Maces", false),
+    ("Quarterstaves", false),
+    ("Crossbows", false),
+    ("Traps", false),
+    ("Talismans", false),
+    ("Amulets", false),
+    ("Rings", false),
+    ("Belts", false),
+    ("Gloves", true),
+    ("Boots", true),
+    ("Body Armours", true),
+    ("Helmets", true),
+    ("Quivers", false),
+    ("Foci", false),
+    ("Tower Shields", false),
+    ("Targes", false),
+    ("Crest Shields", false),
+    ("Bucklers", false),
+    ("Jewels", false),
+    ("Life Flasks", false),
+    ("Mana Flasks", false),
+    ("Charms", false),
+];
+
+/// PoE2 룬·영혼핵·우상의 `ItemClasses` 영어 이름.
+pub const POE2_AUGMENT_CLASS: &str = "Augment";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemMenu {
     pub entries: Vec<MenuEntry>,
@@ -268,6 +311,134 @@ fn liquid_emotion(name: &str) -> bool {
     })
 }
 
+/// PoE2 위키 문서 이름. 종류 이름 그대로인 문서가 없는 종류만 바꾼다.
+fn poe2_wiki_class_page(class_en: &str) -> &str {
+    match class_en {
+        "Body Armours" => "Body armour",
+        "Tower Shields" | "Targes" | "Crest Shields" => "Shield",
+        "Life Flasks" => "Life flask",
+        "Mana Flasks" => "Mana flask",
+        "Jewels" => "Jewel",
+        _ => class_en,
+    }
+}
+
+fn poe2_wiki_url(page: &str) -> String {
+    let mut url = String::from("https://www.poe2wiki.net/wiki/");
+    push_url_component(&mut url, page);
+    url
+}
+
+/// 증강물 위키 문서(라벨, 문서 이름). 상류처럼 이름으로 영혼핵·우상을 가르고 나머지는 룬으로 본다.
+fn poe2_augment(name_en: &str) -> (&'static str, &'static str) {
+    if contains_ci(name_en, "Soul Core") {
+        ("soul cores", "Soul core")
+    } else if contains_ci(name_en, "Idol") {
+        ("idols", "Idol")
+    } else {
+        ("runes", "Rune")
+    }
+}
+
+/// `poe2db.tw/kr`의 장비 종류 페이지. 방어 속성으로 나뉘는 종류는 베이스를 알아야 한다.
+fn poe2db_class_page(class_en: &str, split: bool, base: Option<&BaseEntry>) -> Option<String> {
+    let mut path = class_en.to_owned();
+    if split {
+        let base = base?;
+        for (flag, suffix) in [
+            (base.armour, "_str"),
+            (base.evasion, "_dex"),
+            (base.energy_shield, "_int"),
+        ] {
+            if flag {
+                path.push_str(suffix);
+            }
+        }
+    }
+    let mut url = String::from("https://poe2db.tw/kr/");
+    push_url_component(&mut url, &path);
+    Some(url)
+}
+
+fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
+    let mut menu = ItemMenu::default();
+    let Some(class) = pack
+        .names
+        .item_classes
+        .get(&item.class)
+        .filter(|class| !class.en.is_empty())
+    else {
+        return menu;
+    };
+    let base = item.base.as_deref().and_then(|ko| pack.base_by_ko(ko));
+    let base_en = base.map(|b| b.en.as_str());
+    let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
+    let identified = item.unidentified == Some(false);
+    let name = match unique {
+        Some(true) => pack.unique_en(&item.name),
+        None => None,
+        Some(false) if item.base.as_deref() == Some(&item.name) => base_en,
+        Some(false) => pack.base_by_ko(&item.name).map(|b| b.en.as_str()),
+    };
+    if (unique == Some(false) || identified)
+        && (item.base.is_some()
+            || !matches!(
+                item.rarity,
+                Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
+            ))
+        && let Some(target) = if unique == Some(false) && item.base.is_some() {
+            base_en
+        } else {
+            name
+        }
+    {
+        let mut label = format!("wiki: {target}");
+        label.make_ascii_lowercase();
+        menu.add(label, poe2_wiki_url(target), None);
+    }
+
+    let equipment = POE2_EQUIPMENT_CLASSES
+        .iter()
+        .find(|(name, _)| class.en.eq_ignore_ascii_case(name));
+    if unique == Some(false) {
+        if let Some(&(class_en, split)) = equipment {
+            let mut label = format!("wiki: {class_en}");
+            label.make_ascii_lowercase();
+            menu.add(label, poe2_wiki_url(poe2_wiki_class_page(class_en)), None);
+            if let Some(mut url) = poe2db_class_page(class_en, split, base) {
+                url.push_str("#ModifiersCalc");
+                menu.add("poe2db: 속성 부여", url, item.item_level);
+            }
+            if identified && base.is_some() {
+                menu.add(
+                    "craft of exile",
+                    "https://www.craftofexile.com/?game=poe2",
+                    None,
+                );
+            }
+        } else if class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS) {
+            let (label, page) = poe2_augment(base_en.or(name).unwrap_or(""));
+            menu.add(format!("wiki: {label}"), poe2_wiki_url(page), None);
+        }
+    } else if unique == Some(true)
+        && let Some(&(class_en, true)) = equipment
+        && let Some(b) = base.filter(|b| b.armour || b.evasion || b.energy_shield)
+        && let Some(mut url) = poe2db_class_page(class_en, true, Some(b))
+    {
+        // PoE2DB 한국어 페이지의 바알 오브 타락 인챈트 절.
+        url.push('#');
+        url.extend(utf8_percent_encode("바알오브타락인챈트", ENCODE_SET));
+        menu.add("poe2db: 바알 타락 인챈트", url, item.item_level);
+    }
+    if menu.entries.is_empty() {
+        // PoE2DB에는 베이스 색인에 없는 종류에도 종류 페이지가 있다.
+        let mut url = String::from("https://poe2db.tw/kr/");
+        push_url_component(&mut url, &class.en);
+        menu.add(format!("PoE2DB: {}", class.ko), url, None);
+    }
+    menu
+}
+
 pub fn build(item: &ItemText, clip: &str, pack: &DataPack) -> ItemMenu {
     build_with_options(item, clip, pack, true)
 }
@@ -279,16 +450,7 @@ pub fn build_with_options(
     essence_tooltip: bool,
 ) -> ItemMenu {
     if pack.meta.game == Game::Poe2 {
-        // PoE2DB has class pages even for equipment absent from the base index.
-        let mut menu = ItemMenu::default();
-        if let Some(class) = pack.names.item_classes.get(&item.class)
-            && !class.en.is_empty()
-        {
-            let mut url = String::from("https://poe2db.tw/kr/");
-            push_url_component(&mut url, &class.en);
-            menu.add(format!("PoE2DB: {}", class.ko), url, None);
-        }
-        return menu;
+        return build_poe2(item, pack);
     }
     let mut menu = ItemMenu {
         notes: if essence_tooltip {

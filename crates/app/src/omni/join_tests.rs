@@ -254,12 +254,36 @@ fn stash() -> CaptureResult {
 }
 
 #[test]
-fn poe2_item_links_to_localized_class_page_but_gem_hold_still_links() {
+fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
     let mut pack = PACK.clone();
     pack.meta.game = Game::Poe2;
     let parse = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, &pack));
     let armour = "아이템 종류: 갑옷\n아이템 희귀도: 희귀\n견본 이름\n견본 갑옷\n--------\n";
-    for (clip, class, slug) in [(RING, "반지", "Rings"), (armour, "갑옷", "Body_Armours")] {
+    let entry = |label: &str, url: &str| MenuEntry {
+        label: label.into(),
+        urls: vec![url.into()],
+        clipboard_after: None,
+    };
+    for (clip, expected) in [
+        (
+            RING,
+            vec![
+                entry("wiki: rings", "https://www.poe2wiki.net/wiki/Rings"),
+                entry(
+                    "poe2db: 속성 부여",
+                    "https://poe2db.tw/kr/Rings#ModifiersCalc",
+                ),
+            ],
+        ),
+        // 방어 속성별로 나뉘는 종류는 베이스를 모르면 PoE2DB 항목을 만들지 않는다.
+        (
+            armour,
+            vec![entry(
+                "wiki: body armours",
+                "https://www.poe2wiki.net/wiki/Body_armour",
+            )],
+        ),
+    ] {
         let request = join(OmniProfile::ShortLong, Some(clip), stash(), Hold::Short);
         let Decision::ItemMenu(menu) = decide_by(
             Game::Poe2,
@@ -271,16 +295,9 @@ fn poe2_item_links_to_localized_class_page_but_gem_hold_still_links() {
             Fallback::Search,
             |_| (),
         ) else {
-            panic!("expected PoE2DB menu for {class}");
+            panic!("expected PoE2 item menu for {clip}");
         };
-        assert_eq!(
-            menu.entries,
-            [MenuEntry {
-                label: format!("PoE2DB: {class}"),
-                urls: vec![format!("https://poe2db.tw/kr/{slug}")],
-                clipboard_after: None,
-            }]
-        );
+        assert_eq!(menu.entries, expected);
     }
 
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);

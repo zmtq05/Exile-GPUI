@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use datapack_build::config::{self, BuildConfig};
 use datapack_build::exceptions::{self, Exceptions, QuestRule};
 use datapack_build::tables;
-use exile_core::datapack::{Gems, Names, QuestRewards};
+use exile_core::datapack::{Gems, Items, Names, QuestRewards};
 use exile_core::game::Game;
 use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, NpcId, OfferId, QuestId};
 use serde_json::{Value, json};
@@ -163,7 +163,8 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
     ] {
         let dir = raw.join("tables").join(lang);
         fs::create_dir_all(&dir).unwrap();
-        let (npc, monster, quest) = if lang == "Korean" {
+        let korean = lang == "Korean";
+        let (npc, monster, quest) = if korean {
             ("렌리", "썩은 무리의 베이라", "망각의 끝자락")
         } else {
             ("Renly", "Beira of the Rotten Pack", "The Edge of Oblivion")
@@ -194,18 +195,40 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
                 json!([
                     {"_index":0, "Id":format!("{GEMS}SkillGemFireball"), "Name":gem, "ItemClass":0},
                     {"_index":1, "Id":format!("{GEMS}SupportGemArcaneTempo"), "Name":support_gem, "ItemClass":0},
-                    {"_index":2, "Id":format!("{GEMS}UncutSkillGem"), "Name":uncut_skill, "ItemClass":1},
-                    {"_index":3, "Id":format!("{GEMS}UncutSupportGem"), "Name":uncut_support, "ItemClass":2},
-                    {"_index":4, "Id":format!("{GEMS}UncutSpiritGem"), "Name":uncut_spirit, "ItemClass":3},
+                    {"_index":2, "Id":"Metadata/Items/Armours/Gloves/FourGlovesStr1", "Name":if korean {"뭉툭한 장갑"} else {"Stocky Mitts"}, "ItemClass":1},
+                    {"_index":3, "Id":"Metadata/Items/Armours/Gloves/FourGlovesDex1", "Name":if korean {"뭉툭한 장갑"} else {"Suede Bracers"}, "ItemClass":1},
+                    {"_index":4, "Id":"Metadata/Items/Armours/Gloves/FourGlovesInt1", "Name":if korean {"비단 장갑"} else {"Silk Gloves"}, "ItemClass":1},
+                    {"_index":5, "Id":"Metadata/Items/SoulCores/RuneEnhance", "Name":if korean {"철 룬"} else {"Iron Rune"}, "ItemClass":2},
+                    {"_index":6, "Id":"Metadata/Items/Currency/CurrencyAddModToRare", "Name":if korean {"엑잘티드 오브"} else {"Exalted Orb"}, "ItemClass":3},
+                    {"_index":7, "Id":format!("{GEMS}UncutSkillGem"), "Name":uncut_skill, "ItemClass":4},
+                    {"_index":8, "Id":format!("{GEMS}UncutSupportGem"), "Name":uncut_support, "ItemClass":5},
+                    {"_index":9, "Id":format!("{GEMS}UncutSpiritGem"), "Name":uncut_spirit, "ItemClass":6},
                 ]),
             ),
             (
                 "ItemClasses",
                 json!([
                     {"_index":0, "Id":"Skill Gem", "Name":item_class},
-                    {"_index":1, "Id":"UncutSkillGemStackable", "Name":uncut_skill},
-                    {"_index":2, "Id":"UncutSupportGemStackable", "Name":uncut_support},
-                    {"_index":3, "Id":"UncutReservationGemStackable", "Name":uncut_spirit},
+                    {"_index":1, "Id":"Gloves", "Name":if korean {"장갑"} else {"Gloves"}},
+                    {"_index":2, "Id":"SoulCore", "Name":if korean {"증강물"} else {"Augment"}},
+                    {"_index":3, "Id":"Currency", "Name":if korean {"화폐"} else {"Currency"}},
+                    {"_index":4, "Id":"UncutSkillGemStackable", "Name":uncut_skill},
+                    {"_index":5, "Id":"UncutSupportGemStackable", "Name":uncut_support},
+                    {"_index":6, "Id":"UncutReservationGemStackable", "Name":uncut_spirit},
+                ]),
+            ),
+            (
+                "ArmourTypes",
+                json!([
+                    {"_index":0, "BaseItemType":2, "Armour":12, "Evasion":0, "EnergyShield":0},
+                    {"_index":1, "BaseItemType":4, "Armour":0, "Evasion":0, "EnergyShield":15},
+                ]),
+            ),
+            (
+                "Words",
+                json!([
+                    {"_index":0, "Wordlist":6, "Text":"Painter's Servant", "Text2":if korean {"화가의 하인"} else {"Painter's Servant"}},
+                    {"_index":1, "Wordlist":2, "Text":"Shining", "Text2":if korean {"빛나는"} else {"Shining"}},
                 ]),
             ),
             (
@@ -294,6 +317,55 @@ fn poe2_tables_export_localized_names_and_keep_ascendancy_owners() {
         "막별 지역 수:\n  1막: 2곳 (마을: G1_other_town, G1_town)\n  2막: 1곳 (마을 없음)\n"
     ));
     assert!(display.contains("SkillGems GemType별 행 수:\n  0: 1\n  1: 1\n"));
+}
+
+#[test]
+fn poe2_tables_export_menu_bases_with_defences_and_unique_names() {
+    let (raw, cfg) = poe2_fixture("poe2_menu_bases");
+    let out = raw.join("output");
+    let report = tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    let gloves = &items.bases["Metadata/Items/Armours/Gloves/FourGlovesInt1"];
+    assert_eq!(
+        (
+            gloves.en.as_str(),
+            gloves.ko.as_str(),
+            gloves.class.as_str()
+        ),
+        ("Silk Gloves", "비단 장갑", "Gloves")
+    );
+    assert_eq!(
+        (gloves.armour, gloves.evasion, gloves.energy_shield),
+        (false, false, true)
+    );
+    let rune = &items.bases["Metadata/Items/SoulCores/RuneEnhance"];
+    assert_eq!(
+        (rune.en.as_str(), rune.class.as_str()),
+        ("Iron Rune", "SoulCore")
+    );
+    for id in [
+        "Metadata/Items/Armours/Gloves/FourGlovesStr1",
+        "Metadata/Items/Armours/Gloves/FourGlovesDex1",
+        "Metadata/Items/Currency/CurrencyAddModToRare",
+    ] {
+        assert!(!items.bases.contains_key(id), "{id}");
+    }
+    assert_eq!(
+        items.uniques,
+        [exile_core::datapack::NameEntry {
+            en: "Painter's Servant".into(),
+            ko: "화가의 하인".into(),
+        }]
+    );
+    assert_eq!(report.rows["items.uniques"], 1);
+    assert!(
+        report
+            .item_name_warnings
+            .iter()
+            .any(|w| w.contains("뭉툭한 장갑") && w.contains("Suede Bracers")),
+        "{:?}",
+        report.item_name_warnings
+    );
 }
 
 #[test]
@@ -1229,7 +1301,8 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
         let dir = raw.join("tables").join(lang);
         let classes = dir.join("ItemClasses.json");
         let mut rows: Vec<serde_json::Value> = read(classes.clone());
-        rows.push(json!({"_index":4, "Id":"StackableCurrency", "Name":"Currency"}));
+        let class = rows.len();
+        rows.push(json!({"_index":class, "Id":"StackableCurrency", "Name":"Currency"}));
         fs::write(classes, json!(rows).to_string()).unwrap();
 
         let path = dir.join("BaseItemTypes.json");
@@ -1237,7 +1310,7 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
         for (id, en, ko) in bases {
             rows.push(json!({
                 "_index": rows.len(), "Id": format!("Metadata/Items/Currency/{id}"),
-                "Name": if korean { ko } else { en }, "ItemClass":4
+                "Name": if korean { ko } else { en }, "ItemClass":class
             }));
         }
         fs::write(path, json!(rows).to_string()).unwrap();

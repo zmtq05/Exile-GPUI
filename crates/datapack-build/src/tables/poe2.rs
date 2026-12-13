@@ -6,10 +6,12 @@ use exile_core::datapack::{
     AreaEntry, BaseEntry, GemEntry, GemKind, Gems, Items, NameEntry, Names, QuestEntry,
 };
 use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId, QuestId};
+use exile_core::item_menu::{POE2_AUGMENT_CLASS, POE2_EQUIPMENT_CLASSES};
 
 use crate::config::BuildConfig;
 use crate::staging;
 
+use super::items::{unambiguous_names, unique_names};
 use super::raw::{self, Pair, load_rows};
 use super::{
     Ctx, TablesReport, act, add_class_names, add_client_strings, areas_by_act, check_extract_meta,
@@ -23,6 +25,13 @@ const POE2_UNCUT_CLASSES: [&str; 3] = [
     "UncutSupportGemStackable",
     "UncutReservationGemStackable",
 ];
+
+fn menu_class(class_en: &str) -> bool {
+    class_en == POE2_AUGMENT_CLASS
+        || POE2_EQUIPMENT_CLASSES
+            .iter()
+            .any(|&(class, _)| class == class_en)
+}
 
 pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Result<TablesReport> {
     check_extract_meta(raw_dir, cfg)?;
@@ -106,7 +115,20 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             },
         );
     }
+    let armour_types = load_rows::<raw::Poe2ArmourTypes>(raw_dir, "English", "ArmourTypes")?;
+    let mut defence = vec![[false; 3]; bases.en.len()];
+    for row in &armour_types {
+        if let Some(flags) = defence.get_mut(row.BaseItemType) {
+            *flags = [row.Armour > 0, row.Evasion > 0, row.EnergyShield > 0];
+        } else {
+            ctx.err(format!(
+                "ArmourTypes 행 {}: 없는 BaseItemTypes 행 {}",
+                row.index, row.BaseItemType
+            ));
+        }
+    }
     let mut items = Items::default();
+    let mut menu_bases = Vec::new();
     for (e, k) in bases.rows() {
         let class = classes.en.get(e.ItemClass).with_context(|| {
             format!(
@@ -132,8 +154,33 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
                     energy_shield: false,
                 },
             );
+        } else if !e.Name.trim().is_empty() && menu_class(&class.Name) {
+            menu_bases.push((k.Name.as_str(), e.Name.as_str(), (e, class)));
         }
     }
+    // 아이템 링크 메뉴용 장비·증강물 베이스. 한국어 이름이 같은데 영어 이름이 다르면 판정할 수 없으므로 뺀다.
+    let mut item_name_warnings = Vec::new();
+    for (ko, en, (e, class)) in unambiguous_names(
+        "BaseItemTypes",
+        menu_bases.into_iter(),
+        &mut item_name_warnings,
+    ) {
+        let [armour, evasion, energy_shield] = defence[e.index];
+        ctx.insert(
+            "BaseItemTypes",
+            &mut items.bases,
+            e.Id.clone(),
+            BaseEntry {
+                en: en.to_owned(),
+                ko: ko.to_owned(),
+                class: ItemClassId::from(class.Id.as_str()),
+                armour,
+                evasion,
+                energy_shield,
+            },
+        );
+    }
+    items.uniques = unique_names(&raw::load_words(raw_dir)?, &mut item_name_warnings);
     for id in POE2_UNCUT_CLASSES {
         if !items.bases.values().any(|base| base.class.as_str() == id) {
             ctx.err(format!(
@@ -155,6 +202,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         ("Ascendancy".into(), names.ascendancies.len()),
         ("ClientStrings".into(), names.client_strings.len()),
         ("items.bases".into(), items.bases.len()),
+        ("items.uniques".into(), items.uniques.len()),
     ]);
     staging::publish_tables(out_dir, || {
         write_json(&out_dir.join("game/names.json"), &names)?;
@@ -167,7 +215,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         gem_types,
         duplicate_gem_names: duplicate_gem_names(&names),
         english_fallback: ctx.english_fallback,
-        item_name_warnings: Vec::new(),
+        item_name_warnings,
     })
 }
 
