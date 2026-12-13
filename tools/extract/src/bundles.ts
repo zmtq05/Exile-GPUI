@@ -19,7 +19,7 @@ const POE2_BUILD_CONFIG = path.join(REPO_ROOT, "tools", "datapack", "build-poe2.
 
 /** build-poe2.toml 본문에서 최상위 `patch = "..."` 값을 꺼낸다. */
 export function poe2ConfigPatch(toml: string): string {
-  const match = /^patch\s*=\s*"([^"]+)"\s*$/m.exec(toml);
+  const match = /^patch\s*=\s*"([^"]+)"\s*(?:#[^\n]*)?$/m.exec(toml);
   if (!match) throw new Error(`${POE2_BUILD_CONFIG}에서 patch를 찾을 수 없다.`);
   return match[1];
 }
