@@ -7,8 +7,9 @@ name: Datapack
 #   그 밖의 파일도 바뀌면 `datapack-release` environment 승인을 기다린다.
 
 on:
-  schedule:
-    - cron: "*/30 * * * *"
+  # 배포 없는 수동 실행으로 시험한 뒤 예약 실행을 켠다.
+  # schedule:
+  #   - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       game:
