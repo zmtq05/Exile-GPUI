@@ -19,11 +19,16 @@ if (Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue) {
     return
 }
 $dummyRoot = (Join-Path $env:LOCALAPPDATA 'Exile-GPUI\dummy-game') + '\'
+$folder = if ($Game -eq 'poe2') { 'Path of Exile 2' } else { 'Path of Exile' }
+$dummyExe = Join-Path $dummyRoot "$folder\PathOfExile_x64_KG.exe"
 foreach ($p in Get-Process -Name PathOfExile_KG,PathOfExile_x64_KG -ErrorAction SilentlyContinue) {
     if (-not $p.Path -or -not $p.Path.StartsWith($dummyRoot, [StringComparison]::OrdinalIgnoreCase)) {
         Write-Warning "실제 게임이 실행 중이거나 경로를 확인할 수 없습니다 (PID $($p.Id)). 데모를 중단합니다."
         return
     }
+    # 앱이 다른 게임의 더미 창에 붙지 않도록 이미 켜진 더미는 받지 않는다.
+    Write-Warning "더미 게임이 이미 실행 중입니다 (PID $($p.Id)). 닫은 뒤 다시 실행하세요."
+    return
 }
 $realHome = if ($env:EXILE_GPUI_HOME) { $env:EXILE_GPUI_HOME } else { Join-Path $env:APPDATA 'Exile-GPUI' }
 if ([IO.Path]::GetFullPath($realHome).TrimEnd('\') -ieq $DemoHome.TrimEnd('\')) {
@@ -53,6 +58,13 @@ foreach ($name in 'datapack', 'datapack-poe2') {
 $dummyArgs = @{ Game = $Game }
 if ($Scenario) { $dummyArgs.Scenario = $Scenario }
 & (Join-Path $PSScriptRoot 'dummy-game.ps1') @dummyArgs
+# 앱이 시작할 때 더미 창을 봐야 저장된 다른 게임으로 시작했다가 다시 시작하지 않는다.
+$deadline = (Get-Date).AddSeconds(15)
+while (-not (Get-Process -Name PathOfExile_x64_KG -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -ieq $dummyExe -and $_.MainWindowHandle -ne [IntPtr]::Zero })) {
+    if ((Get-Date) -gt $deadline) { throw "더미 게임 창이 뜨지 않았습니다. $dummyExe" }
+    Start-Sleep -Milliseconds 200
+}
 $previous = $env:EXILE_GPUI_HOME
 try {
     $env:EXILE_GPUI_HOME = $DemoHome
