@@ -7,8 +7,6 @@ import type { Game } from "./config.ts";
 export const EXTRACT_DIR = path.resolve(import.meta.dirname, "..");
 export const REPO_ROOT = path.resolve(EXTRACT_DIR, "..", "..");
 const CACHE_ROOT = path.join(EXTRACT_DIR, ".cache");
-// poe-tool-dev가 관리하는 PoE1 최신 패치 번호. GGG 공식 자료는 아니다.
-const LATEST_PATCH_URL = "https://raw.githubusercontent.com/poe-tool-dev/latest-patch-version/main/latest.txt";
 const CDN_HOST: Record<Game, string> = {
   poe1: "https://patch.poecdn.com",
   poe2: "https://patch-poe2.poecdn.com",
@@ -38,7 +36,8 @@ export class MissingGamePath extends Error {
 }
 
 export async function parsePatch(command: "tables" | "assets"): Promise<{ game: Game; patch: string }> {
-  const usage = `사용법: npm run ${command} [-- --game <poe1|poe2> --patch <패치|latest>] (PoE2 기본값: build-poe2.toml의 patch)`;
+  const usage = `사용법: npm run ${command} -- [--game <poe1|poe2>] --patch <패치> (PoE2 기본값: build-poe2.toml의 patch)
+최신 패치 번호: cargo run -p datapack-build -- --game <poe1|poe2> latest-patch`;
   let values;
   try {
     ({ values } = parseArgs({ options: { game: { type: "string" }, patch: { type: "string" } }, strict: true }));
@@ -47,14 +46,9 @@ export async function parsePatch(command: "tables" | "assets"): Promise<{ game: 
   }
   const game = values.game ?? "poe1";
   if (game !== "poe1" && game !== "poe2") throw new Error(`지원하지 않는 게임: ${game}\n${usage}`);
-  let patch = values.patch ?? (game === "poe2" ? poe2ConfigPatch(await readFile(POE2_BUILD_CONFIG, "utf8")) : "latest");
-  if (patch === "latest") {
-    if (game === "poe2") throw new Error("PoE2 CDN 패치 번호를 --patch로 지정하거나 build-poe2.toml의 patch를 쓰세요.");
-    const response = await fetch(LATEST_PATCH_URL);
-    if (!response.ok) throw new Error(`${LATEST_PATCH_URL} 응답이 ${response.status}이다.`);
-    patch = (await response.text()).trim();
-    console.log(`최신 패치: ${patch}`);
-  }
+  const patch = values.patch ?? (game === "poe2" ? poe2ConfigPatch(await readFile(POE2_BUILD_CONFIG, "utf8")) : undefined);
+  if (!patch) throw new Error(`패치 번호를 --patch로 지정하세요.
+${usage}`);
   // 패치 번호를 경로와 URL에 그대로 쓴다.
   if (!(game === "poe1" ? /^3(\.\d+)+$/ : /^(?:0|[1-9]\d*)(\.\d+)+$/).test(patch)) {
     throw new Error(`패치 번호 모양이 맞지 않는다: ${game} ${patch}`);
@@ -65,6 +59,27 @@ export async function parsePatch(command: "tables" | "assets"): Promise<{ game: 
 export function reportExtractionError(error: unknown): void {
   console.error(`오류: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
+}
+
+const FETCH_ATTEMPTS = 4;
+
+/** CDN 가장자리 서버가 새 번들에 잠시 404·5xx를 줄 때가 있어 몇 번 다시 받는다. */
+async function fetchWithRetry(url: string): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    let failure: string;
+    try {
+      const response = await fetch(url);
+      if (response.ok) return new Uint8Array(await response.arrayBuffer());
+      failure = `응답이 ${response.status}이다`;
+      if (response.status !== 404 && response.status < 500) throw new Error(`${url} ${failure}.`);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      failure = `연결 실패: ${error.message}`;
+    }
+    if (attempt >= FETCH_ATTEMPTS) throw new Error(`${url} ${failure}. ${FETCH_ATTEMPTS}번 시도했다.`);
+    console.log(`${url} ${failure}. 다시 받는다 (${attempt}/${FETCH_ATTEMPTS}).`);
+    await new Promise((resolve) => setTimeout(resolve, 2000 * 2 ** (attempt - 1)));
+  }
 }
 
 /** 같은 패치의 번들만 .cache 에 보관하고 읽는다. */
@@ -78,9 +93,7 @@ async function fetchBundle(game: Game, patch: string, name: string): Promise<Uin
   }
   const url = `${CDN_HOST[game]}/${patch}/Bundles2/${name}`;
   console.log(`받는 중: ${url}`);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url} 응답이 ${response.status}이다.`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = await fetchWithRetry(url);
   await mkdir(path.dirname(cached), { recursive: true });
   await writeFile(cached, bytes);
   return bytes;

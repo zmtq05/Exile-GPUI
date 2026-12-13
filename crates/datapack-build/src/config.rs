@@ -1,15 +1,11 @@
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::Context;
 use exile_core::game::Game;
-use exile_core::http_identity::user_agent;
 use serde::Deserialize;
 
 pub const BUILD_CONFIG_PATH: &str = "tools/datapack/build.toml";
 const POE2_BUILD_CONFIG_PATH: &str = "tools/datapack/build-poe2.toml";
-const LATEST_PATCH_URL: &str =
-    "https://raw.githubusercontent.com/poe-tool-dev/latest-patch-version/main/latest.txt";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,22 +51,4 @@ pub fn load(repo: &Path, game: Game) -> anyhow::Result<BuildConfig> {
             })
         }
     }
-}
-
-pub fn latest_patch(game: Game) -> anyhow::Result<String> {
-    if game == Game::Poe2 {
-        anyhow::bail!("PoE2 CDN 패치 번호를 --patch로 지정하세요");
-    }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .user_agent(user_agent(env!("CARGO_PKG_VERSION"))?)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
-    let text = agent
-        .get(LATEST_PATCH_URL)
-        .call()
-        .and_then(|mut response| response.body_mut().with_config().limit(64).read_to_string())
-        .with_context(|| format!("{LATEST_PATCH_URL}에서 최신 패치 번호를 받지 못했습니다"))?;
-    Ok(text.trim().to_owned())
 }

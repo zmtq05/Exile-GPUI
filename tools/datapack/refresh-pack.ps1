@@ -2,7 +2,7 @@
 .SYNOPSIS
     같은 패치의 데이터 팩을 만들고 검사한 뒤 앱의 사용자 폴더에 설치합니다.
 .PARAMETER Patch
-    게임 패치 번호입니다. 생략하면 PoE1 최신 번호를 한 번 받아 사용합니다.
+    게임 패치 번호입니다. 생략하면 GGG 패치 서버에서 PoE1 최신 번호를 한 번 받아 사용합니다.
 .PARAMETER InstallHome
     -Home으로 지정하는 사용자 폴더입니다. 기본값은 EXILE_GPUI_HOME 또는 %APPDATA%\Exile-GPUI입니다.
 .PARAMETER SkipWiki
@@ -76,7 +76,12 @@ if (-not $NoInstall) {
     $installDir = Join-Path $InstallHome 'datapack'
 }
 if (-not $PSBoundParameters.ContainsKey('Patch')) {
-    $Patch = Invoke-RestMethod -UseBasicParsing -Uri 'https://raw.githubusercontent.com/poe-tool-dev/latest-patch-version/main/latest.txt'
+    # GGG 패치 서버에 직접 묻습니다.
+    $repoRoot = Join-Path $PSScriptRoot '..\..'
+    $Patch = & cargo run --quiet --manifest-path (Join-Path $repoRoot 'Cargo.toml') -p datapack-build --target-dir (Join-Path $repoRoot 'target') -- latest-patch
+    if ($LASTEXITCODE -ne 0) {
+        throw "최신 패치 번호를 받지 못했습니다 (종료 코드: $LASTEXITCODE)"
+    }
 }
 $Patch = $Patch.Trim()
 if ($Patch -notmatch '^3(\.\d+)+$') {

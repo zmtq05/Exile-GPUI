@@ -1,0 +1,261 @@
+name: Datapack
+
+# GGG 패치 서버에서 새 패치를 감지하면 데이터 팩을 만들고 검사해 `datapack` 릴리스에 올린다.
+# - 최근 리그 패치(앞 두 자리가 바뀐 패치)가 공개된 지 EARLY_DAYS일 안이면 30분마다,
+#   그 밖에는 3시간마다(UTC 0·3·6…시) 확인한다.
+# - check·replay를 통과하고 공개 팩과 달라진 파일이 game/ 아래와 meta.json뿐이면 바로 올린다.
+#   그 밖의 파일도 바뀌면 `datapack-release` environment 승인을 기다린다.
+
+on:
+  # 배포 없는 수동 실행으로 시험한 뒤 예약 실행을 켠다.
+  # schedule:
+  #   - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      game:
+        description: 대상 게임
+        type: choice
+        options: [all, poe1, poe2]
+        default: all
+      force:
+        description: 공개 팩과 패치 번호가 같아도 만든다
+        type: boolean
+        default: false
+      publish:
+        description: 검사를 통과하면 배포한다 (끄면 만들고 검사만 한다)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  EARLY_DAYS: 14
+  REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+
+concurrency:
+  group: datapack
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      games: ${{ steps.compare.outputs.games }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: 공개 매니페스트 받기
+        run: |
+          set -euo pipefail
+          if ! gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
+            mkdir -p published
+            echo '{"manifest_version":1,"packs":[]}' > published/manifest.json
+          fi
+          cat published/manifest.json
+      - name: 확인 주기
+        id: due
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != schedule ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # 리그 첫 팩(같은 앞 두 자리 패치의 가장 오래된 ZIP)이 올라온 지 EARLY_DAYS일 안이면 매번 확인한다.
+          assets=$(gh api "repos/$REPO/releases/tags/datapack" \
+            --jq '.assets[] | select(.name | startswith("datapack-")) | "\(.name) \(.created_at)"' || true)
+          now=$(date -u +%s); early=false
+          for row in $(jq -r '.packs[] | "\(.game):\(.patch)"' published/manifest.json); do
+            game=${row%%:*}; patch=${row#*:}; league=$(echo "$patch" | cut -d. -f1-2)
+            first=$(echo "$assets" | awk -v p="datapack-$game-f" -v l="$league" '
+              index($1, p) == 1 { split($1, a, "-"); if (index(a[4], l ".") == 1) print $2 }' | sort | head -n1)
+            if [ -n "$first" ] && [ $(( now - $(date -u -d "$first" +%s) )) -lt $(( EARLY_DAYS * 86400 )) ]; then
+              echo "$game 리그 $league 초반: $first"; early=true
+            fi
+          done
+          hour=$((10#$(date -u +%H))); minute=$((10#$(date -u +%M)))
+          if [ "$early" = true ] || { [ $((hour % 3)) -eq 0 ] && [ "$minute" -lt 30 ]; }; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install toolchain from rust-toolchain.toml
+        if: steps.due.outputs.due == 'true'
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.due.outputs.due == 'true'
+      - name: 최신 패치 비교
+        id: compare
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.due.outputs.due }}" != true ]; then
+            echo "확인 주기가 아닙니다."; echo "games=[]" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          cargo build -q -p datapack-build
+          want="${{ inputs.game || 'all' }}"; force="${{ inputs.force || false }}"
+          games='[]'
+          for game in poe1 poe2; do
+            if [ "$want" != all ] && [ "$want" != "$game" ]; then continue; fi
+            latest=$(./target/debug/datapack-build --game "$game" latest-patch)
+            published=$(jq -r --arg g "$game" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .patch // ""' published/manifest.json)
+            echo "$game: 패치 서버 $latest, 공개 팩 ${published:-없음}" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$latest" != "$published" ] || [ "$force" = true ]; then
+              games=$(echo "$games" | jq -c --arg g "$game" --arg p "$latest" '. + [{game: $g, patch: $p}]')
+            fi
+          done
+          echo "games=$games" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.games != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.games) }}
+    env:
+      GAME: ${{ matrix.game }}
+      PATCH: ${{ matrix.patch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/extract/package-lock.json
+      - run: npm ci --prefix tools/extract
+      - name: 게임 자료 추출
+        run: |
+          set -euo pipefail
+          for step in tables assets; do
+            npm run --prefix tools/extract "$step" -- --game "$GAME" --patch "$PATCH"
+          done
+      - name: 팩 만들기
+        id: pack
+        run: |
+          set -euo pipefail
+          cargo build -q -p datapack-build
+          b() { ./target/debug/datapack-build --game "$GAME" "$@"; }
+          b --patch "$PATCH" tables
+          b --patch "$PATCH" assets
+          if [ "$GAME" = poe1 ]; then
+            b --patch "$PATCH" wiki
+            b --patch "$PATCH" tree
+          fi
+          b layouts
+          b hints
+          b --patch "$PATCH" pack | tee pack.log
+          out=$(sed -n 's/^출력: //p' pack.log | tail -n1)
+          if [ -z "$out" ]; then echo "::error::pack 출력 경로가 없습니다."; exit 1; fi
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
+      - name: 팩 검사
+        run: |
+          set -euo pipefail
+          ./target/debug/datapack-build --game "$GAME" check --pack "${{ steps.pack.outputs.dir }}"
+          ./target/debug/datapack-build --game "$GAME" replay --pack "${{ steps.pack.outputs.dir }}"
+      - name: 공개 팩과 비교
+        run: |
+          set -euo pipefail
+          new="${{ steps.pack.outputs.dir }}"
+          mkdir -p out
+          cp "$new.zip" "out/datapack-$GAME.zip"
+          auto=false
+          file=""
+          if gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
+            file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' published/manifest.json)
+          fi
+          if [ -n "$file" ] && gh release download datapack --repo "$REPO" --pattern "$file" --dir published; then
+            mkdir -p old && unzip -q "published/$file" -d old
+            # ZIP 안에 최상위 폴더가 하나뿐이면 그 안을 비교한다.
+            old=old
+            if [ "$(ls -A old | wc -l)" -eq 1 ] && [ -d "old/$(ls -A old)" ]; then old="old/$(ls -A old)"; fi
+            ./target/debug/datapack-build --game "$GAME" diff "$old" "$new" | tee out/diff.txt || true
+            changed=$( { (cd "$old" && find . -type f); (cd "$new" && find . -type f); } | sort -u |
+              while read -r f; do cmp -s "$old/$f" "$new/$f" || echo "${f#./}"; done)
+            printf '%s\n' "$changed" > out/changed.txt
+            other=$(printf '%s\n' "$changed" | grep -v -e '^game/' -e '^meta\.json$' -e '^$' || true)
+            if [ -z "$other" ]; then auto=true; fi
+          else
+            echo "공개 팩이 없어 승인 배포로 둡니다." | tee out/diff.txt
+          fi
+          echo "$auto" > out/auto.txt
+          {
+            echo "### $GAME $PATCH"
+            echo "자동 배포: $auto"
+            echo '```'
+            head -n 50 out/changed.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: datapack-${{ matrix.game }}
+          path: out/
+          if-no-files-found: error
+
+  # 매트릭스 작업의 출력은 게임별로 모을 수 없어서 산출물의 auto.txt로 배포 방식을 나눈다.
+  decide:
+    needs: build
+    if: github.event_name == 'schedule' || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      auto: ${{ steps.split.outputs.auto }}
+      review: ${{ steps.split.outputs.review }}
+    steps:
+      - id: split
+        run: |
+          set -euo pipefail
+          gh run download "${{ github.run_id }}" --repo "$REPO" --pattern 'datapack-*'
+          auto=(); review=()
+          for dir in datapack-*/; do
+            game=${dir#datapack-}; game=${game%/}
+            if [ "$(cat "$dir/auto.txt")" = true ]; then auto+=("\"$game\""); else review+=("\"$game\""); fi
+          done
+          echo "auto=[$(IFS=,; echo "${auto[*]}")]" >> "$GITHUB_OUTPUT"
+          echo "review=[$(IFS=,; echo "${review[*]}")]" >> "$GITHUB_OUTPUT"
+
+  publish-auto:
+    needs: decide
+    if: needs.decide.outputs.auto != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      max-parallel: 1
+      matrix:
+        game: ${{ fromJSON(needs.decide.outputs.auto) }}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: gh run download "${{ github.run_id }}" --repo "$REPO" -n "datapack-${{ matrix.game }}"
+      - run: pwsh -File tools/release/publish-datapack.ps1 -Zip "datapack-${{ matrix.game }}.zip"
+
+  publish-review:
+    needs: [decide, publish-auto]
+    if: always() && needs.decide.result == 'success' && needs.decide.outputs.review != '[]'
+    runs-on: ubuntu-24.04
+    environment: datapack-release
+    strategy:
+      max-parallel: 1
+      matrix:
+        game: ${{ fromJSON(needs.decide.outputs.review) }}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: 승인 environment 보호 확인
+        run: |
+          # environment가 없으면 GitHub가 보호 없이 새로 만들어 바로 통과시키므로 직접 확인한다.
+          reviewers=$(gh api "repos/$REPO/environments/datapack-release" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' || echo 0)
+          if [ "$reviewers" -lt 1 ]; then
+            echo "::error::datapack-release environment에 Required reviewers가 없어 배포하지 않습니다."
+            exit 1
+          fi
+      - run: gh run download "${{ github.run_id }}" --repo "$REPO" -n "datapack-${{ matrix.game }}"
+      - run: pwsh -File tools/release/publish-datapack.ps1 -Zip "datapack-${{ matrix.game }}.zip"

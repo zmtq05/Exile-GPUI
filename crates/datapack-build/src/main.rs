@@ -6,7 +6,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use datapack_build::{
     anonymize, assets, check, config, content, convert_route, exceptions, hints, layouts, pack,
-    replay, replay_log, tables, tree, wiki,
+    patch_server, replay, replay_log, tables, tree, wiki,
 };
 use exile_core::game::Game;
 
@@ -31,6 +31,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// GGG 패치 서버에 물어 최신 패치 번호를 출력한다.
+    LatestPatch,
     /// 추출한 표를 조인해 `game/*.json`과 `build-cache/area_bosses.json`을 만든다.
     Tables,
     /// 추출한 DDS 시트로 `icons/*.png`를 만든다.
@@ -128,6 +130,10 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             println!("출력: {}", hints::cache_dir(&build_dir).display());
             Ok(())
         }
+        Command::LatestPatch => {
+            println!("{}", patch_server::latest_patch(cli.game)?);
+            Ok(())
+        }
         Command::Check { pack } => check::run(&pack, cli.game),
         Command::Diff { old, new } => content::diff(&old, &new),
         Command::Replay { pack, lookahead } => replay::run(&pack, cli.game, lookahead),
@@ -185,7 +191,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 Some(patch) if patch != "latest" => patch,
                 None if cli.game == Game::Poe2 => cfg.patch,
                 _ => {
-                    let latest = config::latest_patch(cli.game)?;
+                    let latest = patch_server::latest_patch(cli.game)?;
                     println!("최신 패치: {latest}");
                     latest
                 }

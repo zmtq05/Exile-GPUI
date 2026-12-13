@@ -8,6 +8,7 @@ pub mod exceptions;
 pub mod hints;
 pub mod layouts;
 pub mod pack;
+pub mod patch_server;
 pub mod replay;
 pub mod replay_log;
 mod staging;
