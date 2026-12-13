@@ -28,9 +28,12 @@ pub struct TreeReport {
 pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport> {
     let patch = PatchVersion::parse(&cfg.patch).context("잘못된 패치 번호")?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
+    // 공유 러너 IP는 비인증 GitHub API 한도에 자주 걸려서, 있으면 토큰으로 태그 목록만 요청한다.
+    let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
     run_with(
         BASE_URL,
         TAGS_URL,
+        token.as_deref(),
         &staging,
         patch.league(),
         cfg.tree_leagues,
@@ -150,8 +153,12 @@ fn orbits() -> Orbits {
     Orbits { o16, o40 }
 }
 
-fn fetch(agent: &ureq::Agent, url: &str) -> anyhow::Result<Vec<u8>> {
-    let mut response = agent.get(url).call()?;
+fn fetch(agent: &ureq::Agent, url: &str, token: Option<&str>) -> anyhow::Result<Vec<u8>> {
+    let mut request = agent.get(url);
+    if let Some(token) = token {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
+    let mut response = request.call()?;
     ensure!(
         response.status().is_success(),
         "HTTP 상태: {}",
@@ -165,7 +172,7 @@ fn fetch(agent: &ureq::Agent, url: &str) -> anyhow::Result<Vec<u8>> {
 }
 
 fn fetch_tree(agent: &ureq::Agent, base_url: &str, tag: &str) -> anyhow::Result<Vec<u8>> {
-    fetch(agent, &format!("{base_url}/{tag}/data.json"))
+    fetch(agent, &format!("{base_url}/{tag}/data.json"), None)
 }
 
 #[derive(Deserialize)]
@@ -173,11 +180,15 @@ struct GitHubTag {
     name: String,
 }
 
-fn fetch_tags(agent: &ureq::Agent, tags_url: &str) -> anyhow::Result<Vec<GitHubTag>> {
+fn fetch_tags(
+    agent: &ureq::Agent,
+    tags_url: &str,
+    token: Option<&str>,
+) -> anyhow::Result<Vec<GitHubTag>> {
     let mut tags = Vec::new();
     for page in 1.. {
         let url = format!("{tags_url}?per_page={TAGS_PER_PAGE}&page={page}");
-        let data = fetch(agent, &url)
+        let data = fetch(agent, &url, token)
             .with_context(|| format!("GGG 트리 태그 목록 요청 실패: {page}쪽"))?;
         let batch: Vec<GitHubTag> = serde_json::from_slice(&data)
             .with_context(|| format!("GGG 트리 태그 목록 검사 실패: {page}쪽"))?;
@@ -277,6 +288,7 @@ fn comparison_nodes(tree: &Value) -> anyhow::Result<BTreeMap<u32, ComparisonNode
 fn run_with(
     base_url: &str,
     tags_url: &str,
+    tags_token: Option<&str>,
     staging: &Path,
     ceiling: (u32, u32),
     tree_leagues: u32,
@@ -290,7 +302,7 @@ fn run_with(
         .into();
     let _lock = staging::Lock::acquire(staging)?;
     let available = if tree_leagues > 0 {
-        fetch_tags(&agent, tags_url)?
+        fetch_tags(&agent, tags_url, tags_token)?
     } else {
         Vec::new()
     };
@@ -497,6 +509,7 @@ mod tests {
         run_with(
             url,
             &format!("{url}/tags"),
+            None,
             &staging.0,
             (3, 30),
             tree_leagues,
@@ -601,6 +614,7 @@ mod tests {
                 run_with(
                     url,
                     &format!("{url}/tags"),
+                    None,
                     &staging.0,
                     (3, 30),
                     tree_leagues,
@@ -654,7 +668,17 @@ mod tests {
                 (200, past),
                 (200, past),
             ],
-            |url| run_with(url, &format!("{url}/tags"), &staging.0, (3, 100), 2, 1),
+            |url| {
+                run_with(
+                    url,
+                    &format!("{url}/tags"),
+                    None,
+                    &staging.0,
+                    (3, 100),
+                    2,
+                    1,
+                )
+            },
         );
         report.unwrap();
         assert_eq!(
@@ -697,6 +721,37 @@ mod tests {
             assert!(!past[&id].differs(&reversed[&id]), "node {id}");
             assert!(past[&id].differs(&in_only[&id]), "node {id}");
         }
+    }
+
+    #[test]
+    fn sends_token_only_to_the_tag_list() {
+        let staging = Staging::new();
+        let (result, requests) = with_server(&[(200, PACK_TAGS), (200, TREE)], |url| {
+            run_with(
+                url,
+                &format!("{url}/tags"),
+                Some("fixture-token"),
+                &staging.0,
+                (3, 30),
+                1,
+                0,
+            )
+        });
+        result.unwrap();
+        let authorization: Vec<_> = requests
+            .iter()
+            .map(|request| {
+                request.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("authorization")
+                        .then(|| value.trim().to_owned())
+                })
+            })
+            .collect();
+        assert_eq!(
+            authorization,
+            [Some("Bearer fixture-token".to_owned()), None]
+        );
     }
 
     #[test]
