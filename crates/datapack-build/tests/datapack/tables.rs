@@ -229,6 +229,10 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
                 json!([
                     {"_index":0, "Wordlist":6, "Text":"Painter's Servant", "Text2":if korean {"화가의 하인"} else {"Painter's Servant"}},
                     {"_index":1, "Wordlist":2, "Text":"Shining", "Text2":if korean {"빛나는"} else {"Shining"}},
+                    {"_index":2, "Wordlist":6, "Text":"[DNT] Astral Arbiter", "Text2":"[DNT] Astral Arbiter"},
+                    {"_index":3, "Wordlist":6, "Text":"Highborn Lowlander", "Text2":if korean {"[DNT] Highborn Lowlander"} else {"Highborn Lowlander"}},
+                    {"_index":4, "Wordlist":6, "Text":"[UNUSED Magnetic Ward", "Text2":"[UNUSED] Magnetic Ward"},
+                    {"_index":5, "Wordlist":6, "Text":"NameGoesHere", "Text2":"NameGoesHere"},
                 ]),
             ),
             (

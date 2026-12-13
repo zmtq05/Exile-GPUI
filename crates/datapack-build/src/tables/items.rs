@@ -107,11 +107,18 @@ pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>)
     Items { bases, uniques }
 }
 
-/// `Words`의 고유 아이템 이름(Wordlist 6). 한국어 이름이 겹치면서 영어 이름이 다르면 뺀다.
+/// 게임에 나오지 않는 자리용 이름(`[DNT]`·`[UNUSED]` 표시, `NameGoesHere`).
+fn placeholder_name(name: &str) -> bool {
+    name.contains("[DNT") || name.contains("[UNUSED") || name.trim() == "NameGoesHere"
+}
+
+/// `Words`의 고유 아이템 이름(Wordlist 6). 자리용 이름은 빼고, 한국어 이름이 겹치면서 영어 이름이 다르면 뺀다.
 pub(super) fn unique_names(words: &Pair<Words>, warnings: &mut Vec<String>) -> Vec<NameEntry> {
     let unique_rows = words
         .rows()
-        .filter(|(e, _)| e.Wordlist == 6)
+        .filter(|(e, k)| {
+            e.Wordlist == 6 && !placeholder_name(&e.Text) && !placeholder_name(&k.Text2)
+        })
         .map(|(e, k)| (k.Text2.as_str(), e.Text.as_str(), ()));
     unambiguous_names("Words", unique_rows, warnings)
         .map(|(ko, en, ())| NameEntry {
