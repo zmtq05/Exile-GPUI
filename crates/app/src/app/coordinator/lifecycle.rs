@@ -158,6 +158,16 @@ impl Coordinator {
             }
             self.drain_save_and_notices(cx);
             let now = Instant::now();
+            if let Some(ready) = self.dev_reload.as_mut().and_then(|reload| reload.poll(now)) {
+                self.tray.set_dev_update_ready(ready);
+                if ready {
+                    self.windows.notices.push(UiNotice::new(
+                        "dev-reload",
+                        "새 빌드 준비됨 — 트레이 또는 메뉴의 '다시 시작'으로 교체",
+                        NoticeLevel::Info,
+                    ));
+                }
+            }
             let (mut refresh_targets, mut guide_client_changed) =
                 self.poll_attachment(cx, now).await;
             guide_client_changed |= prev_font_size != font_size;

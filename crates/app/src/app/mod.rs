@@ -593,6 +593,8 @@ pub fn run() -> Result<()> {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
+    // 이전 인스턴스가 종료되고 단일 인스턴스 잠금을 얻은 뒤에만 정리한다.
+    crate::dev_reload::cleanup_old_exe();
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
         .map_err(|_| PublicStartupError("EXILE_GPUI_HOME 또는 APPDATA가 필요합니다".into()))?;

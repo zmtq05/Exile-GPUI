@@ -219,6 +219,7 @@ pub struct Tray {
     toggle_map_tracker: OverlayMenuItem,
     toggle_debug: CheckMenuItem,
     toggle_log_pause: CheckMenuItem,
+    restart: MenuItem,
 }
 
 impl Tray {
@@ -299,7 +300,16 @@ impl Tray {
             toggle_map_tracker,
             toggle_debug,
             toggle_log_pause,
+            restart,
         })
+    }
+
+    pub(crate) fn set_dev_update_ready(&mut self, ready: bool) {
+        self.restart.set_text(if ready {
+            "새 빌드로 다시 시작"
+        } else {
+            "다시 시작"
+        });
     }
 
     pub fn sync(&self, debug_open: bool, paused: bool) {

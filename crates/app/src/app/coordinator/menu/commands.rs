@@ -80,6 +80,16 @@ impl Coordinator {
             self.open_settings(cx, self.settings_door.last_section(), game);
             return false;
         }
+        if let Some(reload) = self.dev_reload.as_ref().filter(|reload| reload.is_ready()) {
+            if let Err(error) = reload.swap_and_spawn(restart::spawn_without_settings) {
+                log::warn!(target: super::super::LOG_TARGET, "{error}");
+                self.windows
+                    .notices
+                    .push(UiNotice::new("dev-reload", error, NoticeLevel::Error));
+                return false;
+            }
+            return true;
+        }
         match restart::spawn_without_settings() {
             Ok(()) => true,
             Err(error) => {

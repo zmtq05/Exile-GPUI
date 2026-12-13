@@ -141,6 +141,7 @@ struct Coordinator {
     next_campaign_tick: Instant,
     notepad_visible: bool,
     pending_alarm_notices: Vec<crate::session::UiNotice>,
+    dev_reload: Option<crate::dev_reload::DevReload>,
 }
 
 pub(super) fn start(
@@ -592,6 +593,7 @@ pub(super) fn start(
         next_campaign_tick: now,
         notepad_visible: true,
         pending_alarm_notices: Vec::new(),
+        dev_reload: crate::dev_reload::DevReload::from_env(),
     };
     cx.spawn(async move |cx| {
         let tray = Tray::create().and_then(|tray| {

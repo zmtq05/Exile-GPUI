@@ -3,6 +3,7 @@ pub mod calibration_store;
 pub mod capture_worker;
 pub mod cli;
 mod datapack_update;
+mod dev_reload;
 pub mod dirs;
 pub mod logging;
 pub mod omni;
