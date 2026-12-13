@@ -10,6 +10,11 @@ id = "a6"
   area = "G6_town" # 남은 모든 것 / All That Remains
 
     [[section.page.step]]
+    id = "a6.G6_town.loot"
+    text = "{@quest}{npc} 챙기기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act5/LumeriusLootCache" }
+
+    [[section.page.step]]
     id = "a6.G6_town.beast"
     text = "{@quest}{quest} · {npc}와 대화"
     refs = { quest = "quest:A6Beast", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorAct6TownStart" }
@@ -23,12 +28,22 @@ id = "a6"
   area = "G6_1" # 타락한 광야 / Corrupted Expanse
 
     [[section.page.step]]
+    id = "a6.G6_1.dreams"
+    text = "꿈 3곳에서 {npc}, {npc_2}, {npc_3} 구출"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/AsalaDreamRescue", npc_2 = "npc:Metadata/NPC/Four_Act6/DoryaniDreamRescue", npc_3 = "npc:Metadata/NPC/Four_Act6/TavakaiDreamRescue" }
+
+    [[section.page.step]]
     id = "a6.G6_1.asala"
-    text = "{npc}와 대화한 뒤 {@area_move}{area:으로} 이동"
+    text = "{@quest}{npc}와 대화한 뒤 {@area_move}{area:으로} 이동"
     refs = { area = "area:G6_2", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorAsalaRescue" }
 
   [[section.page]]
   area = "G6_2" # 아살라의 꿈 / Asala's Dream
+
+    [[section.page.step]]
+    id = "a6.G6_2.vendor"
+    when = { optionals = true }
+    text = "{@buy}장비 상인 물품 확인"
 
     [[section.page.step]]
     id = "a6.G6_2.rescue"
@@ -111,7 +126,7 @@ id = "a6"
 
     [[section.page.step]]
     id = "a6.G6_5.oriana"
-    text = "{@quest}{npc}와 대화 · {@kill}{monster}"
+    text = "{@quest}{npc}와 대화 · 지역 끝에서 {@kill}{monster} · {@quest_item:특화의 서} 획득"
     refs = { npc = "npc:Metadata/NPC/Four_Act6/TheCountess", monster = "monster:Metadata/Monsters/TwilightCountessOrder/CountessDreamBoss" }
 
     [[section.page.step]]
@@ -123,6 +138,11 @@ id = "a6"
   area = "G6_6_1" # 짐승의 영역 / Domain of the Beast
 
     [[section.page.step]]
+    id = "a6.G6_6_1.essences"
+    when = { optionals = true }
+    text = "체크포인트 2곳에서 에센스 획득"
+
+    [[section.page.step]]
     id = "a6.G6_6_1.nexus"
     text = "{@area_move}➞ {area}"
     refs = { area = "area:G6_6_2" }
@@ -131,13 +151,23 @@ id = "a6"
   area = "G6_6_2" # 악몽의 연결부 / Nexus of Nightmare
 
     [[section.page.step]]
+    id = "a6.G6_6_2.strongboxes"
+    when = { optionals = true }
+    text = "두 번째와 세 번째 구간의 체크포인트에서 금고 2개 열기"
+
+    [[section.page.step]]
     id = "a6.G6_6_2.beast"
-    text = "{@kill}{monster} · {npc}를 지켜본 뒤 {@quest}{npc_2}와 대화"
-    refs = { monster = "monster:Metadata/Monsters/TheBeast/Phase1/TheBeastPhase1", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorTheBeastSummon", npc_2 = "npc:Metadata/NPC/Four_Act6/DoryaniTown" }
+    text = "지역 끝에서 {@kill}{monster} · {npc} 지켜보기"
+    refs = { monster = "monster:Metadata/Monsters/TheBeast/Phase1/TheBeastPhase1", npc = "npc:Metadata/NPC/Four_Act6/HoodedMentorTheBeastSummon" }
+
+    [[section.page.step]]
+    id = "a6.G6_6_2.loot"
+    text = "{@quest}{npc} 챙기기 · {@quest}{npc_2}와 대화"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/BeastLootCache", npc_2 = "npc:Metadata/NPC/Four_Act6/DoryaniTown" }
 
     [[section.page.step]]
     id = "a6.G6_6_2.endgame"
-    text = "{@area_move}➞ {area}"
+    text = "세계 지도에서 빠른 이동 {@area_move}➞ {area}"
     refs = { area = "area:G_Endgame_Town" }
 
   [[section.page]]
@@ -147,3 +177,9 @@ id = "a6"
     id = "a6.G_Endgame_Town.doryani"
     text = "{@quest}{npc}와 대화해 {quest} 완료"
     refs = { npc = "npc:Metadata/NPC/Four_Act6/DoryaniZigguratEntrance", quest = "quest:A6Beast" }
+
+    [[section.page.step]]
+    id = "a6.G_Endgame_Town.book"
+    text = "{@quest}{npc}와 다시 대화해 {@quest_item:특화의 서} 받기"
+    refs = { npc = "npc:Metadata/NPC/Four_Act6/DoryaniZigguratEntrance" }
+    sub = ["퀘스트 목록에서 남은 대화 확인 · 캠페인 가이드 종료"]
