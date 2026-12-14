@@ -44,20 +44,42 @@ pub fn tiers(game: Game) -> &'static [&'static str] {
 }
 
 /// Client names of the oils, read from the pack's base items (`Clear Oil` → `투명한 성유`).
-/// A tier the pack does not name keeps its English tier word. PoE2 emotions stay English.
+/// PoE2 emotions use the last word of their base name (`희석된 액체 진노` → `진노`), since one
+/// tier is one emotion. A tier the pack does not name keeps its English tier word.
 pub fn tier_names(pack: &DataPack, game: Game) -> Vec<String> {
     tiers(game)
         .iter()
-        .map(|&tier| {
-            let en = format!("{tier} Oil");
-            (game == Game::Poe1)
-                .then(|| pack.items.bases.values().find(|base| base.en == en))
-                .flatten()
-                .map(|base| base.ko.trim())
-                .filter(|ko| !ko.is_empty())
+        .enumerate()
+        .map(|(index, &tier)| {
+            let ko = match game {
+                Game::Poe1 => {
+                    let en = format!("{tier} Oil");
+                    pack.items
+                        .bases
+                        .values()
+                        .find(|base| base.en == en)
+                        .map(|base| base.ko.trim())
+                }
+                Game::Poe2 => pack
+                    .items
+                    .bases
+                    .iter()
+                    .find(|(id, _)| poe2_emotion_tier(id) == Some(index))
+                    .and_then(|(_, base)| base.ko.split_whitespace().next_back()),
+            };
+            ko.filter(|ko| !ko.is_empty())
                 .map_or_else(|| tier.to_owned(), str::to_owned)
         })
         .collect()
+}
+
+/// Amulet recipe title: the notable's client name with the English name its stats and wiki use,
+/// or the English name alone when the pack does not name it.
+pub fn notable_title(en: &str, pack: &DataPack) -> String {
+    match pack.passive_names.get(en) {
+        Some(ko) => format!("{ko} ({en})"),
+        None => en.to_owned(),
+    }
 }
 
 pub fn max_craftable_tier(game: Game) -> u8 {

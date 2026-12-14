@@ -2,6 +2,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use aho_corasick::AhoCorasick;
+
 use crate::item_text::{ItemText, Rarity};
 
 #[derive(
@@ -712,7 +714,7 @@ fn normalize(text: &str, normalized: &mut String) {
 }
 
 struct CompiledPatterns {
-    set: regex::RegexSet,
+    matcher: AhoCorasick,
     pattern_to_rule: Vec<usize>,
 }
 
@@ -723,12 +725,12 @@ static PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| {
     for (index, rule) in RULES.iter().enumerate() {
         for pattern in rule.patterns {
             normalize(pattern, &mut normalized);
-            patterns.push(regex::escape(&normalized));
+            patterns.push(normalized.clone());
             pattern_to_rule.push(index);
         }
     }
     CompiledPatterns {
-        set: regex::RegexSet::new(patterns).expect("map mod patterns are escaped literals"),
+        matcher: AhoCorasick::new(patterns).expect("map mod literals fit in one matcher"),
         pattern_to_rule,
     }
 });
@@ -929,9 +931,19 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                         report.explicit_lines += 1;
                     }
                     normalize(line, &mut normalized);
-                    let matches = PATTERNS.set.matches(&normalized);
-                    for pattern in matches.iter() {
-                        let index = PATTERNS.pattern_to_rule[pattern];
+                    let patterns = &*PATTERNS;
+                    // One line can match multiple rules, including overlapping literals.
+                    let mut matches = patterns
+                        .matcher
+                        .find_overlapping_iter(&normalized)
+                        .peekable();
+                    if matches.peek().is_none() {
+                        report
+                            .unknown_mods
+                            .push(raw_line.replace(['\r', '\n'], " "));
+                    }
+                    for found in matches {
+                        let index = patterns.pattern_to_rule[found.pattern().as_usize()];
                         let rule = &RULES[index];
                         matched[index].get_or_insert_with(|| MatchedMod {
                             id: rule.id,
@@ -940,11 +952,6 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                             danger: effective_danger(rule, settings),
                             raw_line: raw_line.to_owned(),
                         });
-                    }
-                    if !matches.matched_any() {
-                        report
-                            .unknown_mods
-                            .push(raw_line.replace(['\r', '\n'], " "));
                     }
                 }
             }
