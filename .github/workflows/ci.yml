@@ -47,7 +47,7 @@ jobs:
           printf '바뀐 파일:\n%s\n' "$changed"
           # Rust 빌드·테스트에 영향이 없는 파일. tools/extract/vendor,
           # tools/datapack, tools/replay, guide*는 Rust 테스트가 읽으므로 여기에 넣지 않는다.
-          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(release|deny)\.yml$|^\.github/dependabot\.yml$|^deny\.toml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
+          no_rust='(\.md$|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(release|deny|claude-review)\.yml$|^\.github/dependabot\.yml$|^deny\.toml$|^tools/[^/]+\.ps1$|^tools/extract/(src/|package(-lock)?\.json$|tsconfig[^/]*\.json$))'
           if grep -Evq "$no_rust" <<< "$changed"; then rust=true; else rust=false; fi
           # 데이터 팩 쪽만 쓰는 파일. 앱·플랫폼·core는 이 파일들을 읽지도 의존하지도 않는다.
           # datapack-build/Cargo.toml은 앱의 invariants 테스트가 읽으므로 넣지 않는다.
