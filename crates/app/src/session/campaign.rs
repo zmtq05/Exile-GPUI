@@ -2,7 +2,6 @@ use std::time::{Duration, Instant};
 
 use exile_core::{
     datapack::is_hideout,
-    game::Game,
     ids::AreaId,
     timer::{CampaignCsv, CampaignTimer, Split, TimerDisplay, format_time},
 };
@@ -86,7 +85,6 @@ impl Session {
             return Ok(true);
         }
         if !self.active_state().campaign_timer.has_started()
-            && self.game() == Game::Poe1
             && self
                 .last_observed_area
                 .as_ref()
