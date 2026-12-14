@@ -46,13 +46,37 @@ enum Armed {
 
 const RESET_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(3);
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct HistoryFilters {
+    deaths_only: bool,
+    notes_only: bool,
+    same_map: bool,
+}
+
+impl HistoryFilters {
+    fn matches(self, run: &MapRunRecord, area: Option<&str>) -> bool {
+        (!self.deaths_only || run.deaths > 0)
+            && (!self.notes_only || !run.note.trim().is_empty())
+            && (!self.same_map || area == Some(run.area_id.as_str()))
+    }
+
+    fn empty_message(self) -> &'static str {
+        match (self.deaths_only, self.notes_only, self.same_map) {
+            (true, false, false) => "사망 기록 없음",
+            (false, true, false) => "메모가 있는 기록 없음",
+            (false, false, true) => "같은 맵 기록 없음",
+            _ => "조건에 맞는 기록 없음",
+        }
+    }
+}
+
 pub struct MapTrackerView {
     game: Game,
     snapshot: MapTrackerSnapshot,
     status: Option<&'static str>,
     scroll: ScrollHandle,
     armed: Option<Armed>,
-    deaths_only: bool,
+    filters: HistoryFilters,
     limits: Option<(u32, u32)>,
     measured: Rc<Cell<u32>>,
 }
@@ -69,7 +93,7 @@ impl MapTrackerView {
             status,
             scroll: ScrollHandle::new(),
             armed: None,
-            deaths_only: false,
+            filters: HistoryFilters::default(),
             limits: None,
             measured: Rc::default(),
         }
@@ -91,6 +115,10 @@ impl MapTrackerView {
             return false;
         }
         let mut previous = std::mem::replace(&mut self.snapshot, snapshot);
+        if self.filters.same_map && current_area(&previous) != current_area(&self.snapshot) {
+            self.filters.same_map = self.snapshot.current.is_some();
+            self.scroll.set_offset(gpui::Point::default());
+        }
         if self.armed.is_some() {
             // Only the active map's elapsed seconds tick between tracker events.
             if let (Some(previous), Some(current)) = (&mut previous.current, &self.snapshot.current)
@@ -112,10 +140,11 @@ impl MapTrackerView {
     }
 
     fn visible_runs(&self) -> impl Iterator<Item = &MapRunRecord> + Clone {
+        let area = current_area(&self.snapshot);
         self.snapshot
             .recent_runs
             .iter()
-            .filter(|run| !self.deaths_only || run.deaths > 0)
+            .filter(move |run| self.filters.matches(run, area))
     }
 
     fn current_card(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
@@ -289,6 +318,10 @@ fn note_button(
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
+
+fn current_area(snapshot: &MapTrackerSnapshot) -> Option<&str> {
+    snapshot.current.as_ref().map(|map| map.area_id.as_str())
+}
 
 fn clock_time(secs: u64) -> String {
     format!("{:02}:{:02}", secs / 60, secs % 60)
@@ -534,16 +567,22 @@ impl Render for MapTrackerView {
                     cx.emit(MapTrackerEvent::CopySession);
                 }
             }));
-        let deaths_only = theme::filter_chip("사망만", self.deaths_only, theme, scale)
-            .id("map-tracker-deaths-only")
-            .debug_selector(|| "map-tracker-deaths-only".into())
-            .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
-                if is_left_click(click) {
-                    view.deaths_only = !view.deaths_only;
-                    view.scroll.set_offset(gpui::Point::default());
-                    cx.notify();
-                }
-            }));
+        let chip = |text: &'static str,
+                    id: &'static str,
+                    active: bool,
+                    change: fn(&mut HistoryFilters)| {
+            theme::filter_chip(text, active, theme, scale)
+                .px(theme.px(6., scale))
+                .id(id)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                    if is_left_click(click) {
+                        change(&mut view.filters);
+                        view.scroll.set_offset(gpui::Point::default());
+                        cx.notify();
+                    }
+                }))
+        };
         let active = self
             .snapshot
             .current
@@ -710,18 +749,46 @@ impl Render for MapTrackerView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .flex_shrink_0()
                     .items_center()
-                    .justify_between()
-                    .gap(theme.px(6., scale))
+                    .gap(theme.px(4., scale))
                     .child(
-                        label("최근 기록")
-                            .text_size(theme.px(11., scale))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme::DIM_TEXT),
+                        label(format!(
+                            "최근 기록 {run_count}/{}",
+                            self.snapshot.recent_runs.len()
+                        ))
+                        .text_size(theme.px(11., scale))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::DIM_TEXT),
                     )
                     .child(div().flex_1())
-                    .child(deaths_only),
+                    .child(chip(
+                        "전체",
+                        "map-tracker-all",
+                        self.filters == HistoryFilters::default(),
+                        |f| *f = HistoryFilters::default(),
+                    ))
+                    .child(chip(
+                        "사망만",
+                        "map-tracker-deaths-only",
+                        self.filters.deaths_only,
+                        |f| f.deaths_only = !f.deaths_only,
+                    ))
+                    .child(chip(
+                        "메모 있음",
+                        "map-tracker-notes-only",
+                        self.filters.notes_only,
+                        |f| f.notes_only = !f.notes_only,
+                    ))
+                    .when(self.snapshot.current.is_some(), |row| {
+                        row.child(chip(
+                            "같은 맵",
+                            "map-tracker-same-map",
+                            self.filters.same_map,
+                            |f| f.same_map = !f.same_map,
+                        ))
+                    }),
             )
             .child(
                 div()
@@ -736,11 +803,11 @@ impl Render for MapTrackerView {
                             .track_scroll(&self.scroll)
                             .min_h_0()
                             .overflow_y_scroll()
-                            .when(visible_runs.clone().next().is_none(), |list| {
+                            .when(run_count == 0, |list| {
                                 let message = if self.snapshot.recent_runs.is_empty() {
                                     "완료된 맵 기록이 없습니다"
                                 } else {
-                                    "사망 기록 없음"
+                                    self.filters.empty_message()
                                 };
                                 list.child(theme::empty_state(message, theme, scale))
                             })

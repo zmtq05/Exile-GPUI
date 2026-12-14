@@ -117,9 +117,8 @@ fn mechanic_row_appears_only_when_recent_runs_have_mechanics() {
     assert!(cx.debug_bounds("탐험 1회 | 평균 01:00").is_some());
 }
 
-#[test]
-fn current_map_shows_the_best_recent_time_on_the_same_map() {
-    let current = ActiveMapSnapshot {
+fn current_map() -> ActiveMapSnapshot {
+    ActiveMapSnapshot {
         generation: 1,
         area_id: "MapSyntheticSurvived".into(),
         name: "MapSyntheticSurvived".into(),
@@ -130,7 +129,12 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
         mechanics: Vec::new(),
         note: String::new(),
         active: true,
-    };
+    }
+}
+
+#[test]
+fn current_map_shows_the_best_recent_time_on_the_same_map() {
+    let current = current_map();
     let faster = MapRunRecord {
         elapsed_secs: 45,
         ..completed_run()
@@ -204,6 +208,100 @@ fn copy_session_requires_a_left_click() {
     assert!(events.borrow().is_empty());
     click(cx, copy);
     assert_eq!(*events.borrow(), [MapTrackerEvent::CopySession]);
+}
+
+fn history_runs() -> Vec<MapRunRecord> {
+    let noted = MapRunRecord {
+        name: "견본 지도".into(),
+        note: "견본 메모".into(),
+        deaths: 1,
+        ..completed_run()
+    };
+    vec![
+        MapRunRecord {
+            area_id: "MapSyntheticOther".into(),
+            deaths: 2,
+            ..noted.clone()
+        },
+        noted,
+        MapRunRecord {
+            deaths: 3,
+            note: "　 \t".into(),
+            ..completed_run()
+        },
+        MapRunRecord {
+            note: "무사 통과".into(),
+            ..completed_run()
+        },
+    ]
+}
+
+#[test]
+fn history_filters_require_matching_area_id_nonblank_notes_and_deaths() {
+    let runs = history_runs();
+    let selected = |filters: HistoryFilters| {
+        runs.iter()
+            .filter(|run| filters.matches(run, Some("MapSyntheticSurvived")))
+            .map(|run| run.deaths)
+            .collect::<Vec<_>>()
+    };
+    let mut filters = HistoryFilters::default();
+    assert_eq!(selected(filters), [2, 1, 3, 0]);
+    filters.notes_only = true;
+    assert_eq!(selected(filters), [2, 1, 0]);
+    filters.same_map = true;
+    assert_eq!(selected(filters), [1, 0]);
+    filters.deaths_only = true;
+    assert_eq!(selected(filters), [1]);
+}
+
+#[test]
+fn history_chips_combine_follow_the_current_map_and_clear_together() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = MapTrackerSnapshot {
+        current: Some(current_map()),
+        stats: MapSessionStats {
+            completed_runs: 4,
+            ..Default::default()
+        },
+        recent_runs: history_runs(),
+    };
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let notes = "map-tracker-notes-only";
+    let same = "map-tracker-same-map";
+    right_click(cx, notes);
+    assert!(cx.debug_bounds("최근 기록 4/4").is_some());
+    click(cx, notes);
+    assert!(cx.debug_bounds("최근 기록 3/4").is_some());
+    click(cx, "map-tracker-deaths-only");
+    assert!(cx.debug_bounds("최근 기록 2/4").is_some());
+    click(cx, same);
+    assert!(cx.debug_bounds("최근 기록 1/4").is_some());
+    assert!(cx.debug_bounds("†1").is_some());
+    assert!(cx.debug_bounds("완료 4").is_some());
+
+    let current = snapshot.current.as_mut().unwrap();
+    current.area_id = "MapSyntheticOther".into();
+    current.generation += 1;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("†2").is_some());
+    assert!(cx.debug_bounds("†1").is_none());
+
+    snapshot.current.as_mut().unwrap().area_id = "MapSyntheticEmpty".into();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("최근 기록 0/4").is_some());
+    assert!(cx.debug_bounds("조건에 맞는 기록 없음").is_some());
+
+    snapshot.current = None;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(same).is_none());
+    assert!(cx.debug_bounds("최근 기록 2/4").is_some());
+    click(cx, "map-tracker-all");
+    assert!(cx.debug_bounds("최근 기록 4/4").is_some());
+    assert!(cx.debug_bounds("map-tracker-run-3").is_some());
 }
 
 #[test]
@@ -397,6 +495,9 @@ fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
         "map-tracker-scrollbar",
         "map-tracker-close",
         "map-tracker-copy",
+        "map-tracker-all",
+        "map-tracker-notes-only",
+        "map-tracker-deaths-only",
     ];
     click(cx, controls[0]);
     assert!(cx.update(|_, cx| matches!(view.read(cx).armed, Some(Armed::Reset(_)))));
