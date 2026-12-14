@@ -192,6 +192,10 @@ fn datapack_with_one_mutated_file_never_panics() {
             fs::create_dir_all(target.parent().unwrap()).unwrap();
             fs::copy(source.join(name), target).unwrap();
         }
+        fs::create_dir_all(dir.join("guide")).unwrap();
+        if round == 0 {
+            DataPack::load(&dir, Game::Poe1).expect("변형 전 임시 팩은 로드돼야 합니다");
+        }
         let name = MINI_PACK_FILES[round % MINI_PACK_FILES.len()];
         let text = fs::read_to_string(source.join(name)).unwrap();
         fs::write(dir.join(name), mutate(&text, &mut rng, &FILE_PIECES)).unwrap();
