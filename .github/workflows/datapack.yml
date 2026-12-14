@@ -138,7 +138,7 @@ jobs:
           cache-dependency-path: tools/extract/package-lock.json
       - run: npm ci --prefix tools/extract
       # 상류 스키마는 고정 주소(`latest`)를 덮어써서 옛 해시로는 다시 받을 수 없다.
-      # 해시가 바뀌었으면 새 스키마로 만들되 자동 배포하지 않고 승인을 기다린다.
+      # 해시가 바뀌었으면 새 스키마로 만들되 자동 배포하지 않고 검토 경로(datapack-release environment)로 보낸다.
       - name: 스키마 확인
         id: schema
         run: |
@@ -158,7 +158,7 @@ jobs:
           fi
           sed -i "s/$pin/$actual/" "$dir/SOURCE.md"
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "::warning::상류 스키마가 바뀌었습니다($actual). 승인 배포로 둡니다."
+          echo "::warning::상류 스키마가 바뀌었습니다($actual). 검토 경로로 배포합니다."
           echo "스키마 변경: \`$pin\` → \`$actual\` (SOURCE.md 갱신 필요)" >> "$GITHUB_STEP_SUMMARY"
       - name: 게임 자료 추출
         run: |
@@ -240,12 +240,12 @@ jobs:
               auto=true
             fi
           else
-            echo "공개 팩이 없어 승인 배포로 둡니다." | tee out/diff.txt
+            echo "공개 팩이 없어 검토 경로로 배포합니다." | tee out/diff.txt
           fi
           echo "$auto" > out/auto.txt
           {
             echo "### $GAME $PATCH"
-            echo "자동 배포: $auto"
+            echo "자동 배포: $auto (false면 datapack-release environment를 거치며, 승인 규칙이 있을 때만 승인을 기다립니다)"
             echo "스키마 변경: ${SCHEMA_CHANGED:-false}, 상인 자료 재사용: ${WIKI_REUSED:-false}"
             echo '```'
             head -n 50 out/changed.txt 2>/dev/null || true
