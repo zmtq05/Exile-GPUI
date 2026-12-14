@@ -90,7 +90,9 @@ impl PobNotes {
             .sections
             .iter()
             .find(|section| section.key == Some(SectionKey::Level(level)))?;
-        Some(trim_heading(&plain(section.lines.first()?)).to_owned())
+        let line = plain(section.lines.first()?);
+        let (_, title) = heading_parts(&line);
+        Some(title.to_owned())
     }
 }
 
@@ -243,23 +245,33 @@ fn colored_spans(line: &str) -> NoteLine {
     spans
 }
 
-fn trim_heading(line: &str) -> &str {
-    line.trim_matches(|ch: char| {
-        ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '[' | ']' | '|' | ':')
-    })
+fn heading_end(after: &str) -> bool {
+    after.is_empty()
+        || after.starts_with(['-', '~', ':', '–', '—', '(', '|', '/', '+'])
+        || after.starts_with("to ")
+}
+
+/// The part to match and the title to display. In "[12렙] 젬 교체" only
+/// the bracketed label identifies the level, but the notice needs both.
+fn heading_parts(line: &str) -> (&str, &str) {
+    let is_decoration =
+        |ch: char| ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '|' | ':');
+    let title = line.trim_matches(is_decoration);
+    if let Some((label, suffix)) = title.strip_prefix('[').and_then(|s| s.split_once(']'))
+        && (suffix.starts_with(char::is_whitespace) || heading_end(suffix))
+    {
+        let label = label.trim_matches(is_decoration);
+        return (label, if suffix.is_empty() { label } else { title });
+    }
+    (title, title)
 }
 
 fn heading_key(line: &str) -> Option<SectionKey> {
-    let trimmed = trim_heading(line);
-    if trimmed.is_empty() || trimmed.chars().count() > MAX_HEADING_CHARS {
+    let (label, title) = heading_parts(line);
+    if label.is_empty() || title.chars().count() > MAX_HEADING_CHARS {
         return None;
     }
-    let lower = trimmed.to_lowercase();
-    let heading_end = |after: &str| {
-        after.is_empty()
-            || after.starts_with(['-', '~', ':', '–', '—', '(', '|', '/', '+'])
-            || after.starts_with("to ")
-    };
+    let lower = label.to_lowercase();
     let number_after = |prefix: &str| -> Option<u32> {
         let rest = lower
             .strip_prefix(prefix)?
@@ -281,20 +293,22 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         }
     }
     let digits: String = lower.chars().take_while(char::is_ascii_digit).collect();
-    let rest = lower[digits.len()..].trim_start();
-    let rest = rest
-        .strip_prefix(['~', '-'])
-        .map(|after| {
-            after
-                .trim_start()
-                .trim_start_matches(|ch: char| ch.is_ascii_digit())
-        })
-        .unwrap_or(rest)
-        .trim_start();
     if digits.is_empty() {
         return None;
     }
-    if rest.starts_with('막') {
+    let mut rest = lower[digits.len()..].trim_start();
+    if let Some(end) = rest.strip_prefix(['~', '-', '–', '—']) {
+        let end = end.trim_start();
+        let count = end.bytes().take_while(u8::is_ascii_digit).count();
+        if count == 0 {
+            return None;
+        }
+        rest = end[count..].trim_start();
+    }
+    // A prose reference like "2막에서" must not disable level navigation.
+    if let Some(after) = rest.strip_prefix('막')
+        && (after.starts_with(char::is_whitespace) || heading_end(after))
+    {
         return digits.parse().ok().map(SectionKey::Act);
     }
     // `30레벨`, `12~24렙`: Korean puts the number before the word.
@@ -305,4 +319,84 @@ fn heading_key(line: &str) -> Option<SectionKey> {
     heading_end(after)
         .then(|| digits.parse().ok().map(SectionKey::Level))
         .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn korean_act_references_in_prose_do_not_override_level_navigation() {
+        let notes =
+            parse_notes("레벨 1\n2막에서 젬 구매\n12레벨\n3막까지 사용\n30렙\n4막부터 교체")
+                .unwrap();
+        assert_eq!(notes.sections.len(), 3);
+        assert_eq!(notes.current_section(1, Some(12)), Some(1));
+        assert_eq!(notes.current_section(2, Some(30)), Some(2));
+        assert_eq!(notes.current_section(2, None), None);
+    }
+
+    #[test]
+    fn labeled_act_headings_take_priority_over_levels() {
+        let notes = parse_notes("안내\n^2[액트 2] 보스^7\n3막 준비\n레벨 30").unwrap();
+        assert_eq!(notes.current_section(1, Some(30)), None);
+        assert_eq!(notes.current_section(2, Some(30)), Some(1));
+        assert_eq!(notes.current_section(3, None), Some(2));
+        assert_eq!(notes.sections[1].lines[0][0].rgb, Some(0x00_ff00));
+    }
+
+    #[test]
+    fn labeled_level_ranges_keep_the_full_title_for_level_up() {
+        let notes = notes_from_raw(
+            "<PathOfBuilding><Notes>안내\n^3[12–24레벨]^7 젬 교체\n12레벨부터 사용\n25—29렙: 장비\n[레벨 30]</Notes></PathOfBuilding>",
+        )
+        .unwrap();
+        assert_eq!(notes.current_section(1, Some(11)), None);
+        assert_eq!(notes.current_section(1, Some(12)), Some(1));
+        assert_eq!(notes.current_section(1, Some(24)), Some(1));
+        assert_eq!(notes.current_section(1, Some(25)), Some(2));
+        assert_eq!(
+            notes.level_heading(12).as_deref(),
+            Some("[12–24레벨] 젬 교체")
+        );
+        assert_eq!(notes.level_heading(24), None);
+        assert_eq!(notes.level_heading(30).as_deref(), Some("레벨 30"));
+    }
+
+    #[test]
+    fn decorated_level_labels_restore_navigation_and_level_up_titles() {
+        let notes = notes_from_raw(
+            "<PathOfBuilding><Notes>안내\n[**30레벨**]\n젬 교체</Notes></PathOfBuilding>",
+        )
+        .unwrap();
+        assert_eq!(notes.current_section(1, Some(29)), None);
+        assert_eq!(notes.current_section(1, Some(30)), Some(1));
+        assert_eq!(notes.level_heading(30).as_deref(), Some("30레벨"));
+    }
+
+    #[test]
+    fn decorated_act_labels_still_take_priority_over_levels() {
+        let notes = parse_notes("레벨 1\n[== Act 3 ==]\n장비 교체").unwrap();
+        assert_eq!(notes.current_section(2, Some(30)), None);
+        assert_eq!(notes.current_section(3, Some(30)), Some(1));
+    }
+
+    #[test]
+    fn incomplete_tags_and_sentences_are_not_headings() {
+        let long = format!("[액트 2] {}", "가".repeat(MAX_HEADING_CHARS));
+        for text in [
+            "[12렙",
+            "[**30레벨**",
+            "[== 2막 ==]에서 젬 구매",
+            "12렙]",
+            "[12렙부터] 교체",
+            "[2막]에서 젬 구매",
+            "[장비] 12렙",
+            "12–레벨",
+            "12–24레벨부터 사용",
+            &long,
+        ] {
+            assert_eq!(heading_key(text), None, "{text}");
+        }
+    }
 }
