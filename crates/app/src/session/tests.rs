@@ -775,6 +775,7 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
         0,
     );
     session.set_tree_stage(5).unwrap();
+    assert!(session.set_gem_cut_only_eligible(true));
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/><Spec title="Level 30" classId="3" ascendClassId="0"/><Spec title="Level 60" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
     let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
@@ -788,6 +789,7 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
     ));
     assert_eq!(session.active_state().last_level, Some(42));
     assert_eq!(session.active_state().tree_stage, 1);
+    assert!(session.active_state().gem_cut_only_eligible);
 }
 
 #[test]
@@ -903,6 +905,33 @@ fn reward_test_session() -> Session {
 }
 
 #[test]
+fn gem_cut_preference_only_saves_the_writable_active_slot() {
+    let mut session = reward_test_session();
+    session.take_slot_saves();
+    let generation = session.view_generation();
+    assert!(session.set_gem_cut_only_eligible(true));
+    assert_eq!(session.view_generation(), generation);
+
+    let saves = session.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    assert_eq!(saves[0].slot, 1);
+    let restored: SlotState = serde_json::from_slice(&saves[0].bytes).unwrap();
+    assert!(restored.gem_cut_only_eligible);
+    assert!(!session.set_gem_cut_only_eligible(true));
+    assert!(session.take_slot_saves().is_empty());
+
+    assert_ne!(session.add_slot().unwrap(), 1);
+    assert!(!session.active_state().gem_cut_only_eligible);
+    session.select_slot(1).unwrap();
+    assert!(session.active_state().gem_cut_only_eligible);
+    session.take_slot_saves();
+    session.bank.current_mut().writable = false;
+    assert!(!session.set_gem_cut_only_eligible(false));
+    assert!(session.active_state().gem_cut_only_eligible);
+    assert!(session.take_slot_saves().is_empty());
+}
+
+#[test]
 fn reset_progress_clears_the_previous_character_level() {
     let mut session = reward_test_session();
     assert_eq!(session.active_state().last_level, Some(12));
@@ -919,6 +948,7 @@ fn slot_save_retries_wait_and_report_each_failure_streak_once() {
     use crate::save_queue::{SaveDone, SaveTracker};
 
     let mut session = reward_test_session();
+    assert!(session.set_gem_cut_only_eligible(true));
     let snapshot = session.take_slot_saves().pop().unwrap();
     assert!(session.take_slot_saves().is_empty());
     let mut tracker = SaveTracker::default();
@@ -966,6 +996,7 @@ fn slot_save_retries_wait_and_report_each_failure_streak_once() {
     );
     let replacement = session.bank.snapshots(false, next_due).pop().unwrap();
     assert_ne!(replacement.epoch, snapshot.epoch);
+    assert!(!session.active_state().gem_cut_only_eligible);
     assert!(session.slot_save_failed(replacement.slot, next_due));
     assert_eq!(session.bank.snapshots(true, next_due).len(), 1);
 }

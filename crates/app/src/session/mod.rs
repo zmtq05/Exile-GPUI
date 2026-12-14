@@ -642,6 +642,7 @@ impl Session {
             state.character_name.clone_from(&previous.character_name);
             state.guide_name.clone_from(&previous.guide_name);
             state.conditions = previous.conditions;
+            state.gem_cut_only_eligible = previous.gem_cut_only_eligible;
             state.tree_stage = previous.tree_stage;
             state.campaign_timer.clone_from(&previous.campaign_timer);
             state.last_level = previous.last_level;
