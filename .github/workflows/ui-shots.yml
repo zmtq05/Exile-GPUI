@@ -2,8 +2,11 @@ name: UI shots
 
 # 게임 없는 UI 갤러리(crates/app/tests/ui_shots.rs)를 리눅스에서 lavapipe(CPU Vulkan)로
 # 렌더링해 PNG를 아티팩트로 올린다. 화면 서버는 필요 없다. 병합을 막지 않는 참고용 작업이다.
+# 같은 저장소의 PR·main·수동 실행은 PNG를 `ui-shots/…` 브랜치에도 올려, 아티팩트 저장소에
+# 닿지 못하는 곳에서도 git으로 받아 볼 수 있게 한다. PR 브랜치는 PR이 닫히면 지운다.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     paths:
       - 'crates/**'
       - Cargo.lock
@@ -35,6 +38,7 @@ env:
 
 jobs:
   linux:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -63,3 +67,54 @@ jobs:
             target/ui-shots/out/*.png
             target/ui-shots/*.log
           if-no-files-found: warn
+
+  # PR 코드를 실행하지 않는 별도 작업만 쓰기 권한을 받는다. 포크 PR은 쓰기 토큰이 없어 건너뛴다.
+  publish:
+    needs: linux
+    if: >-
+      always() && needs.linux.result != 'skipped' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Push screenshots to a ui-shots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.event_name == 'pull_request' && format('ui-shots/pr-{0}', github.event.pull_request.number) || format('ui-shots/{0}', github.ref_name) }}
+        run: |
+          set -euo pipefail
+          if ! gh run download "$RUN_ID" -R "$REPO" -n ui-shots-linux -D shots; then
+            echo "::warning::스크린샷 아티팩트가 없어 브랜치에 올리지 않았습니다"
+            exit 0
+          fi
+          cd shots
+          git init -q -b "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "UI shots for $SOURCE_SHA (run $RUN_ID)"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/$BRANCH"
+          echo "Pushed to $BRANCH"
+
+  cleanup:
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the PR's ui-shots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ui-shots/pr-${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" || echo "No $BRANCH to delete"
