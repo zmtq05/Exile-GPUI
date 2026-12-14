@@ -50,6 +50,10 @@ pub struct SessionModel {
     pub force_redraw: bool,
 }
 
+pub(crate) struct LastLogLineChanged;
+
+impl gpui::EventEmitter<LastLogLineChanged> for SessionModel {}
+
 #[derive(Default)]
 pub struct InputRecordRing {
     records: VecDeque<InputRecord>,
