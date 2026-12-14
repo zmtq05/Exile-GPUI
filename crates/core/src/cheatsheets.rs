@@ -208,7 +208,7 @@ pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {
             "셉터",
         ],
         SheetTab::AscendancyTrials => &["세케마", "혼돈"],
-        SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막"],
+        SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막", "5막"],
     }
 }
 
@@ -1008,12 +1008,20 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         row(
             "화염 핵",
             "3막: 지콰니의 기계실",
-            &[cell("고정", "블랙조 처치 시 화염 저항 +10%", Normal)],
+            &[cell(
+                "고정",
+                "블랙조를 처치하고 떨어진 화염 핵을 우클릭해 사용하면 화염 저항 +10%",
+                Normal,
+            )],
         ),
         row(
             "마석부패 두개골",
             "3막: 아자크 습지대",
-            &[cell("고정", "이그나그둑 처치 시 정신력 +30", Normal)],
+            &[cell(
+                "고정",
+                "이그나그둑을 처치하고 떨어진 마석부패 두개골을 우클릭해 사용하면 정신력 +30",
+                Normal,
+            )],
         ),
         row(
             "상어 지느러미",
