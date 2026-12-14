@@ -812,7 +812,11 @@ impl Render for MapTrackerView {
                                 list.child(if self.snapshot.recent_runs.is_empty() {
                                     theme::empty_state_with_hint(
                                         "완료된 맵 기록이 없습니다",
-                                        "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르면 기록됩니다",
+                                        if self.snapshot.current.is_some() {
+                                            "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
+                                        } else {
+                                            "첫 맵을 완료하면 기록이 표시됩니다"
+                                        },
                                         theme,
                                         scale,
                                     )
