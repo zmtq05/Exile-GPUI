@@ -3,6 +3,7 @@ use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -195,16 +196,25 @@ impl DataPack {
     pub fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
         let meta_file = dir.join("meta.json");
         let meta_text = read_text(&meta_file)?;
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&meta_text)
-            && let Some(found) = v.get("format_version").and_then(|n| n.as_u64())
-            && found > u64::from(DATAPACK_FORMAT)
-        {
+        let meta = parse::<Meta>(&meta_file, &meta_text);
+        // Read the version alone if a future pack no longer matches today's schema.
+        let version = match &meta {
+            Ok(meta) => Some(u64::from(meta.format_version)),
+            Err(_) => serde_json::from_str::<serde_json::Value>(&meta_text)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("format_version")
+                        .and_then(|version| version.as_u64())
+                }),
+        };
+        if let Some(found) = version.filter(|&version| version > u64::from(DATAPACK_FORMAT)) {
             return Err(LoadError::NewerFormat {
                 found: u32::try_from(found).unwrap_or(u32::MAX),
                 supported: DATAPACK_FORMAT,
             });
         }
-        let meta: Meta = parse(&meta_file, &meta_text)?;
+        let meta = meta?;
         if meta.format_version == 0 {
             return Err(LoadError::Invalid {
                 file: meta_file,
@@ -219,17 +229,31 @@ impl DataPack {
             });
         }
 
-        let names = read_json(dir, &meta, "game/names.json")?;
-        let quest_rewards = match meta.game {
-            Game::Poe1 => read_json(dir, &meta, "game/quest_rewards.json")?,
-            Game::Poe2 => QuestRewards::default(),
-        };
-        let gems = read_json(dir, &meta, "game/gems.json")?;
-        let items: Items = if meta.format_version >= 3 {
-            read_json(dir, &meta, "game/items.json")?
-        } else {
-            Items::default()
-        };
+        let (names, quest_rewards, gems, items): (Names, _, Gems, Items) =
+            thread::scope(|scope| {
+                // PoE2's names and item tables have similar parsing costs. Keep PoE1
+                // serial, and only check the item result after the earlier required tables.
+                let load_items = || read_json(dir, &meta, "game/items.json");
+                let items_task = (meta.game == Game::Poe2
+                    && meta.format_version >= 3
+                    && thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1))
+                .then(|| thread::Builder::new().spawn_scoped(scope, load_items).ok())
+                .flatten();
+                let names = read_json(dir, &meta, "game/names.json")?;
+                let quest_rewards = match meta.game {
+                    Game::Poe1 => read_json(dir, &meta, "game/quest_rewards.json")?,
+                    Game::Poe2 => QuestRewards::default(),
+                };
+                let gems = read_json(dir, &meta, "game/gems.json")?;
+                let items = match items_task {
+                    Some(task) => task
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+                    None if meta.format_version >= 3 => load_items()?,
+                    None => Items::default(),
+                };
+                Ok::<_, LoadError>((names, quest_rewards, gems, items))
+            })?;
         let base_id_by_ko: BTreeMap<_, _> = items
             .bases
             .iter()

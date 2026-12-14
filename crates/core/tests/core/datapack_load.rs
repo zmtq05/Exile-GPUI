@@ -225,6 +225,60 @@ fn load_rejects_format4() {
 }
 
 #[test]
+fn newer_meta_schema_is_rejected_as_newer_before_other_fields() {
+    let t = copy_fixture();
+    let file = t.path().join("meta.json");
+    for (version, found) in [(4, 4), (u64::from(u32::MAX) + 1, u32::MAX)] {
+        fs::write(
+            &file,
+            json!({"format_version": version, "next_schema": []}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            DataPack::load(t.path(), Game::Poe1).unwrap_err(),
+            LoadError::NewerFormat {
+                found,
+                supported: 3
+            }
+        );
+    }
+
+    fs::write(&file, r#"{"format_version":3,"next_schema":[]}"#).unwrap();
+    assert!(
+        matches!(DataPack::load(t.path(), Game::Poe1), Err(LoadError::Parse { file: path, .. }) if path == file)
+    );
+}
+
+#[test]
+fn item_file_errors_follow_earlier_required_files() {
+    for game in [Game::Poe1, Game::Poe2] {
+        let t = format3_with_items();
+        let meta_path = t.path().join("meta.json");
+        let mut meta: Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
+        meta["game"] = json!(game);
+        fs::write(meta_path, meta.to_string()).unwrap();
+        let names = t.path().join("game/names.json");
+        let gems = t.path().join("game/gems.json");
+        let items = t.path().join("game/items.json");
+        fs::remove_file(&names).unwrap();
+        fs::remove_file(&gems).unwrap();
+        fs::remove_file(&items).unwrap();
+
+        for file in [&names, &gems, &items] {
+            assert_eq!(
+                DataPack::load(t.path(), game).unwrap_err(),
+                LoadError::Missing {
+                    file: file.to_owned()
+                }
+            );
+            if file != &items {
+                fs::copy(fixture().join(file.strip_prefix(t.path()).unwrap()), file).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn load_format3_missing_items_is_error() {
     let t = copy_fixture();
     set_pack_format(&t, 3);
