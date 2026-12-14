@@ -32,6 +32,40 @@ fn three_events() {
 }
 
 #[test]
+fn log_prefix_uses_first_complete_bracket_delimiter() {
+    for ending in ["", "\n", "\r\n"] {
+        let line = format!("[합성]앞] : 가상의 회랑에 진입했습니다.{ending}");
+        assert_eq!(
+            parse_line(&line),
+            Some(LogEvent::AreaEntered {
+                name: "가상의 회랑".to_owned(),
+            })
+        );
+    }
+    assert!(parse_line("[합성]공백없는내용").is_none());
+}
+
+#[test]
+fn dialogue_search_respects_speaker_byte_limit_and_multibyte_text() {
+    let exact = format!("{}abcd", "가".repeat(20));
+    let line = format!("[합성] {exact}: 문장…\r\n");
+    assert_eq!(
+        parse_line(&line),
+        Some(LogEvent::NpcDialogue { speaker: exact })
+    );
+
+    let over = format!("{}ab", "가".repeat(21));
+    assert!(parse_line(&format!("[합성] {over}: 대화")).is_none());
+    assert!(parse_line(&format!("[합성] {}", "가".repeat(23))).is_none());
+    assert_eq!(
+        parse_line("[합성] Synthetic: 뒤의 표식] 과 다른: 내용"),
+        Some(LogEvent::NpcDialogue {
+            speaker: "Synthetic".to_owned()
+        })
+    );
+}
+
+#[test]
 fn area_generation_does_not_require_a_numeric_seed() {
     for (suffix, seed) in [
         ("", None),
