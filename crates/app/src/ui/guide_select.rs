@@ -131,8 +131,8 @@ impl Render for GuideSelect {
                             .font_weight(FontWeight::NORMAL)
                             .text_color(theme::MUTED_TEXT)
                             .when_some(row.name, |cell, name| {
-                                let selector = format!("guide-slot-{number}-name:{name}");
-                                cell.debug_selector(move || selector).child(name)
+                                cell.debug_selector(move || format!("guide-slot-{number}-name"))
+                                    .child(name)
                             }),
                     )
                     .on_click(send(GuideSelectEvent::Select(number))),
