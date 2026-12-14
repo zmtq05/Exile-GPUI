@@ -113,6 +113,8 @@ pub struct UiNotice {
     pub actions: Vec<NoticeAction>,
 }
 
+const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
+
 impl UiNotice {
     pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
         Self {
@@ -131,7 +133,7 @@ impl UiNotice {
     }
 
     pub(crate) fn missing_gem_pob(guide_enabled: bool) -> Self {
-        let mut notice = Self::new("gem-pob-required", "PoB가 없습니다", NoticeLevel::Info);
+        let mut notice = Self::new(GEM_POB_PROMPT_KEY, "PoB가 없습니다", NoticeLevel::Info);
         if guide_enabled {
             notice.actions = vec![
                 NoticeAction::OpenGuideSelect,
@@ -139,6 +141,10 @@ impl UiNotice {
             ];
         }
         notice
+    }
+
+    pub(crate) fn is_gem_pob_prompt(&self) -> bool {
+        self.key == GEM_POB_PROMPT_KEY && self.actions.contains(&NoticeAction::OpenGuideSelect)
     }
 
     pub(crate) fn empty_acquisition_view() -> Self {
@@ -337,6 +343,10 @@ impl Session {
 
     pub(crate) fn guide_enabled(&self) -> bool {
         self.guide_enabled
+    }
+
+    pub(crate) fn gem_pob_help_available(&self) -> bool {
+        self.guide_enabled() && self.active_pob().is_none()
     }
 
     pub(crate) fn guide_missing(&self) -> bool {

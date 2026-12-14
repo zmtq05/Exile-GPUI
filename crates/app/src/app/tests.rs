@@ -196,6 +196,80 @@ fn missing_pob_choice_opens_guide_picker_without_changing_slots() {
 }
 
 #[test]
+fn gem_pob_prompt_tracks_import_and_slot_selection() {
+    use crate::{session::NoticeAction, ui::toast::NoticeQueue};
+
+    let mut session = reconnect_session(SlotState::default());
+    let mut notices = NoticeQueue::default();
+    let mut other = UiNotice::new("unrelated", "합성 알림", NoticeLevel::Info);
+    other.actions.push(NoticeAction::OpenGuideSelect);
+    let unrelated = notices.push(other, None);
+    let prompt = notices.push(UiNotice::missing_gem_pob(true), None);
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert!(notices.get(prompt).is_some());
+
+    let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+    let pob = exile_core::pob::parse(raw, session.pack()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert!(notices.get(prompt).is_some(), "가져오기가 끝날 때까지 유지");
+    assert!(session.finish_import(
+        token,
+        Ok(ImportedPob {
+            raw: raw.into(),
+            pob
+        }),
+        "synthetic"
+    ));
+    assert!(!SlotOverlay::default().open_for_missing_pob(
+        &session,
+        false,
+        &mut MenuState::default(),
+        &mut PasteState::default()
+    ));
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert!(notices.get(prompt).is_none());
+    assert_eq!(notices.choose(prompt, NoticeAction::OpenGuideSelect), None);
+
+    session.select_slot(2).unwrap();
+    let prompt = notices.push(UiNotice::missing_gem_pob(true), None);
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert!(notices.get(prompt).is_some());
+    session.select_slot(1).unwrap();
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert!(notices.get(prompt).is_none());
+    assert_eq!(notices.choose(prompt, NoticeAction::OpenGuideSelect), None);
+    assert!(notices.get(unrelated).is_some());
+}
+
+#[test]
+fn gem_pob_prompt_clears_when_guide_is_disabled_but_plain_notice_remains() {
+    use crate::{session::NoticeAction, ui::toast::NoticeQueue};
+
+    let (pack, guide) = app_fixtures();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let session = Session::new(pack, guide, bank, &settings).unwrap();
+    let mut notices = NoticeQueue::default();
+    let actionable = notices.push(UiNotice::missing_gem_pob(true), None);
+
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert_eq!(
+        notices.choose(actionable, NoticeAction::OpenGuideSelect),
+        None
+    );
+    assert!(notices.get(actionable).is_none());
+    let plain = notices.push(UiNotice::missing_gem_pob(false), None);
+    notices.sync_gem_pob_help(session.gem_pob_help_available());
+    assert!(
+        notices
+            .get(plain)
+            .is_some_and(|notice| notice.actions.is_empty())
+    );
+}
+
+#[test]
 fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
     let (pack, guide) = app_fixtures();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();

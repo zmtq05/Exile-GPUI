@@ -128,7 +128,7 @@ impl SlotOverlay {
         menu: &mut MenuState,
         paste: &mut PasteState,
     ) -> bool {
-        if !session.guide_enabled() || calibrating || session.active_pob().is_some() {
+        if calibrating || !session.gem_pob_help_available() {
             return false;
         }
         self.open(menu, paste);

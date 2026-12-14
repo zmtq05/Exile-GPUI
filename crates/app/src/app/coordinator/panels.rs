@@ -175,7 +175,7 @@ impl Coordinator {
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
-        let (foreground, active_slot, fade_visible, next_fade_check) =
+        let (foreground, active_slot, fade_visible, next_fade_check, gem_pob_help_available) =
             self.model.read_with(cx, |model, _| {
                 let foreground = model.debug.game_foreground;
                 let placement = self.windows.guide_placement;
@@ -199,7 +199,13 @@ impl Coordinator {
                     placement,
                     hold,
                 );
-                (foreground, model.session.active_slot(), visible, next)
+                (
+                    foreground,
+                    model.session.active_slot(),
+                    visible,
+                    next,
+                    model.session.gem_pob_help_available(),
+                )
             });
         let desired = panel_visibility(PanelVisibilityInput {
             attached: self.attached.is_some(),
@@ -549,6 +555,7 @@ impl Coordinator {
         self.windows.notices.sync(
             cx,
             notice_target,
+            gem_pob_help_available,
             self.windows.font_size,
             raise_notices
                 || gem_links_shown
