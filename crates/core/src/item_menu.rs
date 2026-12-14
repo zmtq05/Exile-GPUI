@@ -6,6 +6,7 @@ use percent_encoding::utf8_percent_encode;
 
 use crate::datapack::{BaseEntry, DataPack};
 use crate::game::Game;
+pub use crate::item_text::POE2_AUGMENT_CLASS;
 use crate::item_text::{ItemText, Rarity};
 use crate::url_encoding::ENCODE_SET;
 
@@ -91,9 +92,6 @@ pub const POE2_EQUIPMENT_CLASSES: [(&str, bool); 35] = [
     ("Mana Flasks", false),
     ("Charms", false),
 ];
-
-/// PoE2 룬·영혼핵·우상의 `ItemClasses` 영어 이름.
-pub const POE2_AUGMENT_CLASS: &str = "Augment";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemMenu {
@@ -331,14 +329,37 @@ fn poe2_wiki_url(page: &str) -> String {
     url
 }
 
-/// 증강물 위키 문서(라벨, 문서 이름). 상류처럼 이름으로 영혼핵·우상을 가르고 나머지는 룬으로 본다.
-fn poe2_augment(name_en: &str) -> (&'static str, &'static str) {
-    if contains_ci(name_en, "Soul Core") {
-        ("soul cores", "Soul core")
-    } else if contains_ci(name_en, "Idol") {
-        ("idols", "Idol")
-    } else {
-        ("runes", "Rune")
+/// 팩 이름이 없을 때만 한국어 끝 단어로 증강물 종류 문서를 고른다.
+fn poe2_augment(name_en: Option<&str>, name_ko: &str) -> Option<(&'static str, &'static str)> {
+    let soul_core = ("soul cores", "Soul core");
+    let idol = ("idols", "Idol");
+    let rune = ("runes", "Rune");
+    if let Some(name) = name_en {
+        let mut words = name.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            if word.eq_ignore_ascii_case("Soul")
+                && words
+                    .peek()
+                    .is_some_and(|next| next.eq_ignore_ascii_case("Core"))
+            {
+                return Some(soul_core);
+            }
+            if word.eq_ignore_ascii_case("Idol") {
+                return Some(idol);
+            }
+            if word.eq_ignore_ascii_case("Rune") {
+                return Some(rune);
+            }
+        }
+        return None;
+    }
+    let mut words = name_ko.split_whitespace().rev();
+    match words.next()? {
+        "영혼핵" => Some(soul_core),
+        "핵" if words.next() == Some("영혼") => Some(soul_core),
+        "우상" => Some(idol),
+        "룬" => Some(rune),
+        _ => None,
     }
 }
 
@@ -372,7 +393,8 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
     else {
         return menu;
     };
-    let base = item.base.as_deref().and_then(|ko| pack.base_by_ko(ko));
+    let base_by_name = |ko: &str| pack.base_by_ko(ko).filter(|base| base.class == item.class);
+    let base = item.base.as_deref().and_then(base_by_name);
     let base_en = base.map(|b| b.en.as_str());
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
     let identified = item.unidentified == Some(false);
@@ -380,7 +402,7 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
         Some(true) => pack.unique_en(&item.name),
         None => None,
         Some(false) if item.base.as_deref() == Some(&item.name) => base_en,
-        Some(false) => pack.base_by_ko(&item.name).map(|b| b.en.as_str()),
+        Some(false) => base_by_name(&item.name).map(|b| b.en.as_str()),
     };
     if (unique == Some(false) || identified)
         && (item.base.is_some()
@@ -418,8 +440,9 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
                     None,
                 );
             }
-        } else if class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS) {
-            let (label, page) = poe2_augment(base_en.or(name).unwrap_or(""));
+        } else if class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)
+            && let Some((label, page)) = poe2_augment(base_en.or(name), &item.name)
+        {
             menu.add(format!("wiki: {label}"), poe2_wiki_url(page), None);
         }
     } else if unique == Some(true)

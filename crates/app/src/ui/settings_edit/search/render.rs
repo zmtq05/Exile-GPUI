@@ -1,5 +1,7 @@
 use crate::omni::CalibrationNeed;
-use exile_core::search_strings::{MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID};
+use exile_core::search_strings::{
+    MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
+};
 use gpui::{
     ClickEvent, Context, Div, Focusable as _, ScrollHandle, SharedString, Stateful, div, prelude::*,
 };
@@ -616,14 +618,16 @@ impl SearchSection<'_, '_> {
                 true,
                 Action::AddString,
             ));
-        let preview = if matches!(strings, [value] if value.is_empty()) {
-            "꺼짐: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned()
-        } else {
-            let order = (1..=strings.len())
-                .map(|index| format!("#{index}"))
-                .collect::<Vec<_>>()
-                .join(" → ");
-            format!("붙여넣기 순서 {order} | 휠로 이동, 양끝에서 멈춤")
+        let order = string_page_indices(strings)
+            .map(|index| format!("#{}", index + 1))
+            .collect::<Vec<_>>();
+        let preview = match order.as_slice() {
+            [] => "꺼짐: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
+            [only] => format!("붙여넣기 {only}"),
+            _ => format!(
+                "붙여넣기 순서 {} | 휠로 이동, 양끝에서 멈춤",
+                order.join(" → ")
+            ),
         };
         self.column()
             .child(
@@ -693,7 +697,12 @@ impl SearchSection<'_, '_> {
                     let range_too_long = [n.min, n.max]
                         .into_iter()
                         .any(|value| chars + value.to_string().len() > MAX_STRING_CHARS);
-                    let preview = template.replace("{n}", &n.start.to_string());
+                    let preview = single_line(&template.replace("{n}", &n.start.to_string()));
+                    let hint = if n.min == n.max {
+                        format!("‘{preview}’ | 고정값")
+                    } else {
+                        format!("‘{preview}’ | 휠로 {}~{}, 양끝에서 멈춤", n.min, n.max)
+                    };
                     section.child(
                         theme::settings_field(self.theme, self.scale)
                             .text_color(if range_too_long {
@@ -701,12 +710,7 @@ impl SearchSection<'_, '_> {
                             } else {
                                 theme::MUTED_TEXT
                             })
-                            .child(div().truncate().child(format!(
-                                "‘{}’ | 휠로 {}~{}, 양끝에서 멈춤",
-                                single_line(&preview),
-                                n.min,
-                                n.max
-                            ))),
+                            .child(div().truncate().child(hint)),
                     )
                 },
                 |section| {

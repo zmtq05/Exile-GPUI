@@ -342,7 +342,7 @@ impl ReadyState {
         entry
             .render(cursor)
             .ok()
-            .filter(|text| !text.is_empty() && !text.contains('\0'))
+            .filter(|text| !text.trim().is_empty() && !text.contains('\0'))
     }
 
     fn list_mut(&mut self) -> Option<&mut List> {
