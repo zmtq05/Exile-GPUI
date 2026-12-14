@@ -140,10 +140,14 @@ mod tests {
     }
 
     /// Serves one connection: checks the request, then writes `chunks` and runs `after`.
-    fn serve(chunks: Vec<Vec<u8>>, after: impl FnOnce() + Send + 'static) -> SocketAddr {
+    /// Join the handle so a failed check on the server side fails the test.
+    fn serve(
+        chunks: Vec<Vec<u8>>,
+        after: impl FnOnce() + Send + 'static,
+    ) -> (SocketAddr, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
+        let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 2];
             stream.read_exact(&mut request).unwrap();
@@ -155,7 +159,7 @@ mod tests {
             after();
             drop(stream);
         });
-        address
+        (address, server)
     }
 
     #[test]
@@ -164,31 +168,37 @@ mod tests {
         let full = response(&[url, url]);
         let (first, second) = full.split_at(5);
         let (done, wait) = std::sync::mpsc::channel::<()>();
-        let address = serve(vec![first.to_vec(), second.to_vec()], move || {
+        let (address, server) = serve(vec![first.to_vec(), second.to_vec()], move || {
             // Hold the connection open until the client has finished.
             let _ = wait.recv();
         });
         assert_eq!(query(address, "test").unwrap(), "3.30.0.9");
         drop(done);
+        server.join().unwrap();
     }
 
     #[test]
     fn query_reports_a_truncated_response_when_the_server_closes() {
         let url = "https://patch.poecdn.com/3.30.0.9/";
         let full = response(&[url, url]);
-        let address = serve(vec![full[..full.len() - 2].to_vec()], || {});
+        let (address, server) = serve(vec![full[..full.len() - 2].to_vec()], || {});
         let error = query(address, "test").unwrap_err();
-        assert!(
-            format!("{error:#}").starts_with("test 응답을 해석하지 못했습니다"),
-            "{error:#}"
+        server.join().unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "test 응답을 해석하지 못했습니다: 주소가 잘렸습니다"
         );
     }
 
     #[test]
     fn query_reports_an_empty_reply() {
-        let address = serve(Vec::new(), || {});
+        let (address, server) = serve(Vec::new(), || {});
         let error = query(address, "test").unwrap_err();
-        assert!(format!("{error:#}").contains("빈 응답"), "{error:#}");
+        server.join().unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "test 응답을 해석하지 못했습니다: 빈 응답"
+        );
     }
 
     #[test]
