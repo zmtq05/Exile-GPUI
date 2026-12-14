@@ -1013,7 +1013,7 @@ mod tests {
         }
 
         // Pressing the filtered-empty line clears the filter where the eye already is.
-        model.update(cx, |model, _| model.session.select_slot(1).unwrap());
+        app.update(|cx| model.update(cx, |model, _| model.session.select_slot(1).unwrap()));
         let (_, cx) = app.add_window_view(|_, cx| {
             let session = &model.read(cx).session;
             let mut view = GemCutView::new(
