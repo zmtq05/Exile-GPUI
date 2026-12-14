@@ -3,9 +3,7 @@ use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
 
-use regex::{RegexSet, RegexSetBuilder};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
@@ -56,6 +54,7 @@ pub struct DataPack {
     pub items: Items,
     base_id_by_ko: BTreeMap<String, String>,
     bases_by_class: HashMap<ItemClassId, ClassBases>,
+    pub(crate) emotion_tier_by_en: BTreeMap<String, usize>,
     unique_index_by_ko: BTreeMap<String, usize>,
     pub(crate) gem_index: GemIndex,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
@@ -76,37 +75,8 @@ struct IndexedBase {
     id: String,
 }
 
-#[derive(Debug, Clone)]
-struct ClassBases {
-    entries: Vec<IndexedBase>,
-    matcher: Arc<OnceLock<Option<RegexSet>>>,
-}
-
-impl PartialEq for ClassBases {
-    fn eq(&self, other: &Self) -> bool {
-        self.entries == other.entries
-    }
-}
-
-impl ClassBases {
-    fn new(entries: Vec<IndexedBase>) -> Self {
-        Self {
-            entries,
-            matcher: Arc::new(OnceLock::new()),
-        }
-    }
-
-    fn matcher(&self) -> Option<&RegexSet> {
-        self.matcher
-            .get_or_init(|| {
-                RegexSetBuilder::new(self.entries.iter().map(|e| regex::escape(&e.ko)))
-                    .unicode(false)
-                    .build()
-                    .ok()
-            })
-            .as_ref()
-    }
-}
+// 종류별로 첫 글자가 같은 이름만 모아 첫 조회 시 정규식을 컴파일하지 않는다.
+type ClassBases = HashMap<char, Vec<IndexedBase>>;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct GemIndex {
@@ -266,11 +236,14 @@ impl DataPack {
             .filter(|(_, entry)| !entry.ko.is_empty())
             .map(|(id, entry)| (entry.ko.clone(), id.clone()))
             .collect();
-        let mut bases_by_class_raw = HashMap::<_, Vec<_>>::new();
+        let mut bases_by_class = HashMap::<ItemClassId, ClassBases>::new();
         for (ko, id) in &base_id_by_ko {
             let base = &items.bases[id];
-            bases_by_class_raw
+            let first = ko.chars().next().expect("빈 이름은 색인에서 제외됨");
+            bases_by_class
                 .entry(base.class.clone())
+                .or_default()
+                .entry(first)
                 .or_default()
                 .push(IndexedBase {
                     ko: ko.clone(),
@@ -278,13 +251,13 @@ impl DataPack {
                     id: id.clone(),
                 });
         }
-        let bases_by_class = bases_by_class_raw
-            .into_iter()
-            .map(|(class, mut bases)| {
-                bases.sort_unstable_by(|a, b| (b.char_len, &b.ko).cmp(&(a.char_len, &a.ko)));
-                (class, ClassBases::new(bases))
-            })
-            .collect();
+        // 영어 별칭은 한국어 이름이 없어도 유효하다. 기존 ID 순회의 첫 일치를 유지한다.
+        let mut emotion_tier_by_en = BTreeMap::new();
+        for (id, base) in &items.bases {
+            if let Some(tier) = crate::anoints::poe2_emotion_tier(id) {
+                emotion_tier_by_en.entry(base.en.clone()).or_insert(tier);
+            }
+        }
         let unique_index_by_ko = items
             .uniques
             .iter()
@@ -371,6 +344,7 @@ impl DataPack {
             items,
             base_id_by_ko,
             bases_by_class,
+            emotion_tier_by_en,
             unique_index_by_ko,
             gem_index,
             regex_ko,
@@ -393,32 +367,21 @@ impl DataPack {
     /// `name`에 들어 있는 `class` 종류의 베이스 가운데 한국어 이름이 가장 긴 것.
     pub fn longest_base_in(&self, name: &str, class: &ItemClassId) -> Option<&BaseEntry> {
         let group = self.bases_by_class.get(class)?;
-        if group.entries.len() > 4
-            && let Some(matcher) = group.matcher()
-        {
-            for idx in matcher.matches(name) {
-                let base = &group.entries[idx];
-                if let Some(entry) = self
-                    .items
-                    .bases
-                    .get(&base.id)
-                    .filter(|entry| entry.class == *class)
-                {
-                    return Some(entry);
-                }
-            }
-            return None;
-        }
-        group
-            .entries
-            .iter()
-            .filter(|base| name.contains(&base.ko))
-            .find_map(|base| {
-                self.items
-                    .bases
-                    .get(&base.id)
-                    .filter(|base| base.class == *class)
+        name.char_indices()
+            .flat_map(|(offset, first)| {
+                group
+                    .get(&first)
+                    .into_iter()
+                    .flatten()
+                    .filter(move |base| name[offset..].starts_with(&base.ko))
             })
+            .filter_map(|base| {
+                let entry = self.items.bases.get(&base.id)?;
+                (entry.class == *class).then_some(((base.char_len, &base.ko), entry))
+            })
+            // 겹치는 이름도 모두 고려하고, 글자 수가 같으면 기존처럼 이름 내림차순이다.
+            .max_by_key(|(key, _)| *key)
+            .map(|(_, entry)| entry)
     }
 
     pub(crate) fn gem_index_valid(&self) -> bool {

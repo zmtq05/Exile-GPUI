@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use crate::{datapack::DataPack, game::Game, item_text::ItemText};
 
 const SPECIAL: [&str; 4] = [
@@ -135,9 +137,17 @@ fn without_apostrophes(text: &str) -> impl Iterator<Item = char> + '_ {
 }
 
 fn poe2_notes(korean: &str, english: Option<&str>) -> Vec<String> {
-    let found = POE2_ESSENCES.lines().find_map(|line| {
-        let mut fields = line.splitn(3, '|');
-        let (ko, en, effects) = (fields.next()?, fields.next()?, fields.next()?);
+    // 일반 장비를 복사해도 매번 호출된다. 표 순서는 두 이름의 일치 우선순위다.
+    static ROWS: LazyLock<Vec<(&str, &str, &str)>> = LazyLock::new(|| {
+        POE2_ESSENCES
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, '|');
+                Some((fields.next()?, fields.next()?, fields.next()?))
+            })
+            .collect()
+    });
+    let found = ROWS.iter().find_map(|&(ko, en, effects)| {
         (ko == korean
             || english
                 .is_some_and(|english| without_apostrophes(en).eq(without_apostrophes(english))))
@@ -223,4 +233,23 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
         notes.push("특수 에센스로는 변환되지 않습니다.".into());
     }
     notes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::poe2_notes;
+
+    #[test]
+    fn poe2_essence_preserves_english_aliases_and_first_matching_row() {
+        let alloy = poe2_notes("룬 아버지의 합금", None);
+        assert!(!alloy.is_empty());
+        for name in ["The Runefather’s Alloy", "THE RUNEFATHER'S ALLOY"] {
+            assert_eq!(poe2_notes("다른 이름", Some(name)), alloy);
+        }
+        // 한국어와 영어가 서로 다른 행을 가리켜도 먼저 등록된 행을 쓴다.
+        assert_eq!(
+            poe2_notes("룬 아버지의 합금", Some("Lesser Essence of the Body")),
+            poe2_notes("하위 육신의 에센스", None)
+        );
+    }
 }

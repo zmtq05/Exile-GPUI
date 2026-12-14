@@ -314,6 +314,79 @@ fn longest_base_in_prefers_longer() {
 }
 
 #[test]
+fn longest_base_matches_literals_and_ranks_by_characters_then_name() {
+    let t = format3_with_items();
+    let file = t.path().join("game/items.json");
+    let mut items: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for name in ["가나", "가나마", "다라", "A.+B", "가나마바", "별"] {
+        let mut base = items["bases"]["ring"].clone();
+        base["ko"] = json!(name);
+        items["bases"][name] = base;
+    }
+    fs::write(file, items.to_string()).unwrap();
+    let mut pack = DataPack::load(t.path(), Game::Poe1).unwrap();
+    let ring = "Ring".into();
+    for (name, expected) in [
+        ("가나마바의 별", "가나마바"),
+        ("별의 가나마", "가나마"),
+        ("가나와 다라", "다라"),
+        ("다라와 가나", "다라"),
+        ("가나마 A.+B", "A.+B"),
+        ("가나다 AXXXB", "가나"),
+    ] {
+        assert_eq!(
+            pack.longest_base_in(name, &ring).unwrap().ko,
+            expected,
+            "{name}"
+        );
+    }
+    pack.items.bases.get_mut("가나마").unwrap().class = "Gloves".into();
+    assert_eq!(
+        pack.longest_base_in("별의 가나마", &ring).unwrap().ko,
+        "가나"
+    );
+}
+
+#[test]
+fn emotion_english_alias_keeps_first_valid_id_and_korean_priority() {
+    use exile_core::anoints::clipboard_stock;
+
+    let t = format3_with_items();
+    let file = t.path().join("game/items.json");
+    let mut items: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for (id, en, ko) in [
+        ("DistilledEmotion0", "Liquid Envy", "무효"),
+        ("DistilledEmotion2", "Liquid Envy", ""),
+        (
+            "Metadata/Items/Currency/DistilledEmotion5",
+            "Liquid Envy",
+            "액체 선망",
+        ),
+        ("EndgameDistilledEmotion3", "액체 선망", "다른 감정"),
+    ] {
+        let mut base = items["bases"]["ring"].clone();
+        base["class"] = json!("StackableCurrency");
+        base["en"] = json!(en);
+        base["ko"] = json!(ko);
+        items["bases"][id] = base;
+    }
+    fs::write(file, items.to_string()).unwrap();
+    let mut pack = DataPack::load(t.path(), Game::Poe1).unwrap();
+    pack.meta.game = Game::Poe2;
+    let stock = |name: &str| {
+        clipboard_stock(
+            &format!("아이템 종류: 화폐\n{name}\n--------\n중첩 개수: 7/10"),
+            &pack,
+        )
+    };
+    assert_eq!(stock("Liquid Envy"), Some((1, 7)));
+    assert_eq!(stock("액체 선망"), Some((4, 7)));
+    assert_eq!(stock("다른 감정"), Some((12, 7)));
+    assert_eq!(stock("무효"), Some((4, 7))); // Invalid ID still falls back to its English label.
+    assert_eq!(stock("가죽 링"), None);
+}
+
+#[test]
 fn format_zero_is_rejected() {
     let t = copy_fixture();
     set_pack_format(&t, 0);

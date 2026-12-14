@@ -449,13 +449,8 @@ pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, u32)> {
         .take_while(|line| *line != "--------");
     let tier = header.find_map(|name| {
         if game == Game::Poe2 {
-            let tier = poe2_emotion_tier(pack.base_id_by_ko(name).unwrap_or(name)).or_else(|| {
-                pack.items
-                    .bases
-                    .iter()
-                    .filter(|(_, base)| base.en == name)
-                    .find_map(|(id, _)| poe2_emotion_tier(id))
-            });
+            let tier = poe2_emotion_tier(pack.base_id_by_ko(name).unwrap_or(name))
+                .or_else(|| pack.emotion_tier_by_en.get(name).copied());
             if tier.is_some() {
                 return tier;
             }
