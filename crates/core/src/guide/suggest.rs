@@ -36,7 +36,7 @@ pub fn suggest<'a>(
                 } else if let Some(peq) = &peq {
                     myers_ascii_distance(peq, query_len, nb).min(outside)
                 } else {
-                    distance_bytes(query_bytes, nb, limit, &mut previous, &mut current)
+                    distance(query_bytes, nb, limit, &mut previous, &mut current)
                 }
             } else {
                 if name.len() > max_chars * 4 {
@@ -110,9 +110,11 @@ fn myers_ascii_distance(peq: &[u64; 128], query_len: usize, candidate: &[u8]) ->
     score
 }
 
-fn distance_bytes<'a>(
-    query: &[u8],
-    candidate: &[u8],
+/// Banded Levenshtein distance capped at `limit + 1`. `previous` and `current`
+/// need `query.len() + 1` cells and may hold stale values from an earlier call.
+fn distance<'a, T: PartialEq>(
+    query: &[T],
+    candidate: &[T],
     limit: usize,
     mut previous: &'a mut [usize],
     mut current: &'a mut [usize],
@@ -126,7 +128,7 @@ fn distance_bytes<'a>(
     for (column, cell) in previous.iter_mut().take(limit + 2).enumerate() {
         *cell = column;
     }
-    for (index, &ch) in candidate.iter().enumerate() {
+    for (index, ch) in candidate.iter().enumerate() {
         let row = index + 1;
         let left = row.saturating_sub(limit);
         let right = (row + limit).min(width);
@@ -136,47 +138,7 @@ fn distance_bytes<'a>(
         }
         let mut minimum = current[left.saturating_sub(1)];
         for column in left.max(1)..=right {
-            let cost = usize::from(query[column - 1] != ch);
-            current[column] = (previous[column - 1] + cost)
-                .min(previous[column] + 1)
-                .min(current[column - 1] + 1);
-            minimum = minimum.min(current[column]);
-        }
-        if minimum > limit {
-            return outside;
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-    previous[width].min(outside)
-}
-
-fn distance<'a>(
-    query: &[char],
-    candidate: &[char],
-    limit: usize,
-    mut previous: &'a mut [usize],
-    mut current: &'a mut [usize],
-) -> usize {
-    let outside = limit + 1;
-    let width = query.len();
-    if candidate.len().abs_diff(width) > limit {
-        return outside;
-    }
-
-    for (column, cell) in previous.iter_mut().take(limit + 2).enumerate() {
-        *cell = column;
-    }
-    for (index, &ch) in candidate.iter().enumerate() {
-        let row = index + 1;
-        let left = row.saturating_sub(limit);
-        let right = (row + limit).min(width);
-        current[left.saturating_sub(1)] = if left == 0 { row } else { outside };
-        if right < width {
-            current[right + 1] = outside;
-        }
-        let mut minimum = current[left.saturating_sub(1)];
-        for column in left.max(1)..=right {
-            let cost = usize::from(query[column - 1] != ch);
+            let cost = usize::from(query[column - 1] != *ch);
             current[column] = (previous[column - 1] + cost)
                 .min(previous[column] + 1)
                 .min(current[column - 1] + 1);
@@ -223,6 +185,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn banded_distance_matches_reference_for_long_ascii_bytes() {
+        // Queries over 64 bytes skip the bit-parallel path and use the banded rows.
+        let base = "Synthetic_Quest_Step_With_A_Deliberately_Long_Identifier_Name_0001";
+        let words = [
+            base.to_owned(),
+            base.replace("0001", "0002"),
+            base.replace("Quest", "Qeust"),
+            base.replace("_With_", "_"),
+            format!("{base}_extra"),
+            base[..40].to_owned(),
+            base.chars().rev().collect(),
+            String::new(),
+        ];
+        for query in &words {
+            let mut previous = vec![0; query.len() + 1];
+            let mut current = previous.clone();
+            for limit in 0..=8 {
+                for candidate in &words {
+                    assert_eq!(
+                        distance(
+                            query.as_bytes(),
+                            candidate.as_bytes(),
+                            limit,
+                            &mut previous,
+                            &mut current
+                        ),
+                        strsim::levenshtein(query, candidate).min(limit + 1),
+                        "{query:?} versus {candidate:?}, limit {limit}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_ascii_queries_still_rank_suggestions() {
+        let base = "Synthetic_Quest_Step_With_A_Deliberately_Long_Identifier_Name_0001";
+        let near = base.replace("0001", "0002");
+        let far = "z".repeat(base.len());
+        let swapped = base.replace("Quest", "Qeust");
+        let rows = [
+            (far.as_str(), "", ""),
+            (swapped.as_str(), "", ""),
+            (near.as_str(), "", ""),
+        ];
+        assert_eq!(
+            suggest(&format!("{base}x"), rows.into_iter()),
+            [near.as_str(), swapped.as_str()]
+        );
     }
 
     #[test]

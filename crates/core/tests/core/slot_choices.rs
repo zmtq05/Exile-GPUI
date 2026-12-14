@@ -2,8 +2,11 @@ use exile_core::{
     game::Game,
     guide::Bandit,
     ids::{ClassId, GemId},
-    pob::{Pob, SkillSet},
-    state::{GemChoice, SlotState, initial_skill_selection, validate_skill_selection},
+    pob::{Pob, SkillSet, TreeSpec},
+    state::{
+        GemChoice, SlotState, initial_skill_selection, initial_tree_selection,
+        validate_skill_selection, validate_tree_selection,
+    },
 };
 
 fn pob_with_ids(ids: &[u32], active: Option<u32>) -> Pob {
@@ -128,4 +131,74 @@ fn all_false_selection_is_valid() {
             .is_ok()
     );
     assert!(validate_skill_selection(&[], &pob_with_ids(&[], None)).is_ok());
+}
+
+fn pob_with_trees(count: usize) -> Pob {
+    let spec = TreeSpec {
+        title: String::new(),
+        tree_version: String::new(),
+        nodes: Default::default(),
+        mastery_effects: Default::default(),
+        class_id: 0,
+        ascendancy_id: 0,
+    };
+    Pob {
+        specs: vec![spec; count],
+        ..pob_with_ids(&[], None)
+    }
+}
+
+#[test]
+fn tree_selection_must_match_the_pob_tree_count() {
+    let pob = pob_with_trees(3);
+    assert_eq!(initial_tree_selection(&pob), [true; 3]);
+    assert!(validate_tree_selection(&[false, true, false], &pob).is_ok());
+    for wrong_length in [0, 2, 4] {
+        assert!(validate_tree_selection(&vec![true; wrong_length], &pob).is_err());
+    }
+    assert!(validate_tree_selection(&[], &pob_with_trees(0)).is_ok());
+}
+
+/// A slot saved before `tree_selection` existed gets every tree checked once its PoB is known.
+#[test]
+fn legacy_slot_without_tree_selection_is_filled_once() {
+    let mut json = serde_json::to_value(SlotState::default()).unwrap();
+    json.as_object_mut().unwrap().remove("tree_selection");
+    let mut slot: SlotState = serde_json::from_value(json).unwrap();
+    assert!(slot.tree_selection_missing());
+    assert!(
+        serde_json::to_value(&slot)
+            .unwrap()
+            .get("tree_selection")
+            .is_none(),
+        "an unfilled legacy slot keeps the field absent"
+    );
+
+    slot.fill_missing_tree_selection(&pob_with_trees(2));
+    assert!(!slot.tree_selection_missing());
+    assert_eq!(slot.tree_selection, [true, true]);
+    assert_eq!(
+        serde_json::to_value(&slot).unwrap()["tree_selection"],
+        serde_json::json!([true, true])
+    );
+
+    slot.tree_selection = vec![false, true];
+    slot.fill_missing_tree_selection(&pob_with_trees(3));
+    assert_eq!(
+        slot.tree_selection,
+        [false, true],
+        "only the first fill applies"
+    );
+}
+
+#[test]
+fn explicit_tree_selection_is_never_replaced_even_when_invalid() {
+    let mut json = serde_json::to_value(SlotState::default()).unwrap();
+    json["tree_selection"] = serde_json::json!([false]);
+    let mut slot: SlotState = serde_json::from_value(json).unwrap();
+    assert!(!slot.tree_selection_missing());
+    let pob = pob_with_trees(2);
+    slot.fill_missing_tree_selection(&pob);
+    assert_eq!(slot.tree_selection, [false]);
+    assert!(validate_tree_selection(&slot.tree_selection, &pob).is_err());
 }

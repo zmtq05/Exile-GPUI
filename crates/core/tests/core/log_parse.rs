@@ -296,3 +296,105 @@ fn npc_dialogue_falls_back_and_redacts_speaker() {
         Some(LogEvent::NpcDialogue { .. })
     ));
 }
+
+/// 캐릭터명이 없는 일반 보상 문구. 영어·한국어 이름이 모두 같은 종류로 읽혀야 한다.
+#[test]
+fn generic_reward_notices_read_every_stat_alias() {
+    use exile_core::permanent_bonuses::RewardKind::*;
+    let aliases = [
+        ("passive skill point", "패시브 스킬 포인트", PassivePoint),
+        ("passive skill points", "패시브 스킬 포인트", PassivePoint),
+        (
+            "weapon set passive skill points",
+            "무기 세트 패시브 스킬 포인트",
+            WeaponSetPoint,
+        ),
+        ("Spirit", "정신력", Spirit),
+        ("Strength", "힘", Strength),
+        ("Dexterity", "민첩", Dexterity),
+        ("Intelligence", "지능", Intelligence),
+        ("Cold Resistance", "냉기 저항", ColdResistance),
+        ("Fire Resistance", "화염 저항", FireResistance),
+        ("Lightning Resistance", "번개 저항", LightningResistance),
+        (
+            "all Elemental Resistances",
+            "모든 원소 저항",
+            ElementalResistance,
+        ),
+        ("increased maximum Life", "최대 생명력", MaximumLife),
+        ("increased maximum Mana", "최대 마나", MaximumMana),
+        ("Charm Slots", "호신부 슬롯", CharmSlot),
+        (
+            "increased Charm Charges gained",
+            "호신부 충전량",
+            CharmCharges,
+        ),
+        (
+            "increased Charm Effect Duration",
+            "호신부 효과 지속시간",
+            CharmDuration,
+        ),
+        ("increased Stun Threshold", "기절 한계치", StunThreshold),
+        (
+            "increased Elemental Ailment Threshold",
+            "원소 상태 이상 한계치",
+            AilmentThreshold,
+        ),
+        (
+            "increased Mana Regeneration Rate",
+            "마나 재생 속도",
+            ManaRegeneration,
+        ),
+        ("increased Armour", "방어력", Armour),
+        ("increased Flask Recovery", "플라스크 회복량", FlaskRecovery),
+        (
+            "increased Life Recovery from Flasks",
+            "플라스크로 얻는 생명력 회복량",
+            LifeFlaskRecovery,
+        ),
+        (
+            "increased Mana Recovery from Flasks",
+            "플라스크로 얻는 마나 회복량",
+            ManaFlaskRecovery,
+        ),
+    ];
+    for (english, korean, kind) in aliases {
+        let event = |gained| {
+            Some(LogEvent::PermanentReward {
+                character: None,
+                kind,
+                delta: 12,
+                gained,
+            })
+        };
+        for (verb, gained) in [("gained", true), ("lost", false)] {
+            let line = format!("[synthetic] : You have {verb} +12% {english}.");
+            assert_eq!(parse_line(&line), event(gained), "{line}");
+        }
+        for particle in ["을", "를"] {
+            for (verb, gained) in [("획득했습니다", true), ("잃었습니다", false)] {
+                let line = format!("[synthetic] : 12 {korean}{particle} {verb}.");
+                assert_eq!(parse_line(&line), event(gained), "{line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn generic_reward_notices_reject_zero_unknown_or_unnumbered_rewards() {
+    for message in [
+        "You have gained 0 Spirit.",
+        "You have gained 12 Example Stat.",
+        "You have gained Spirit.",
+        "You have gained twelve Spirit.",
+        "You have found 12 Spirit.",
+        "12 예시 능력치를 획득했습니다.",
+        "12 정신력을 얻었습니다.",
+    ] {
+        assert_eq!(
+            parse_line(&format!("[synthetic] : {message}")),
+            None,
+            "{message}"
+        );
+    }
+}

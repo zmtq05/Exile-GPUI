@@ -4,7 +4,7 @@ use exile_core::{
     guide::{Bandit, Conditions},
     ids::{AreaId, GemId, StepId},
     progress::StepPos,
-    state::store::{ConditionalSave, save_atomic_if_matches},
+    state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
     state::{
         AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotProgress, SlotState,
         StoreError, load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes,
@@ -218,6 +218,69 @@ fn conditional_save_does_not_recreate_a_deleted_file() {
         ConditionalSave::Stale
     );
     assert!(!path.exists());
+}
+
+fn saving_backup(path: &std::path::Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".saving-backup");
+    PathBuf::from(name)
+}
+
+/// A conditional save that stopped after moving the old file aside must not lose it.
+#[test]
+fn interrupted_conditional_save_backup_is_restored() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let backup = saving_backup(&path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&backup, b"loaded").unwrap();
+
+    assert!(recover_backup_if_missing(&path).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"loaded");
+    assert!(!backup.exists());
+    assert!(!recover_backup_if_missing(&path).unwrap());
+}
+
+#[test]
+fn backup_recovery_never_overwrites_a_present_file() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let backup = saving_backup(&path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"newer").unwrap();
+    fs::write(&backup, b"older").unwrap();
+
+    assert!(!recover_backup_if_missing(&path).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"newer");
+
+    // The next conditional save compares against the present file, not the backup.
+    assert_eq!(
+        save_atomic_if_matches(&path, Some(b"newer"), b"draft").unwrap(),
+        ConditionalSave::Saved
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"draft");
+    assert!(!backup.exists());
+}
+
+#[test]
+fn conditional_save_restores_an_interrupted_backup_before_comparing() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let backup = saving_backup(&path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&backup, b"loaded").unwrap();
+
+    assert_eq!(
+        save_atomic_if_matches(&path, Some(b"other"), b"draft").unwrap(),
+        ConditionalSave::Stale
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"loaded");
+    assert_eq!(
+        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
+        ConditionalSave::Saved
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"draft");
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[test]
