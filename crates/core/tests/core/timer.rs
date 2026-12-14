@@ -118,6 +118,56 @@ fn best_run_reads_the_fastest_finished_row_back_from_the_csv() {
 }
 
 #[test]
+fn fractional_act_times_agree_in_hud_splits_and_reloaded_campaign_csv() {
+    let game = Game::Poe2;
+    let mut timer = CampaignTimer::default();
+    timer.start(|| "synthetic".into());
+    let mut clock = CampaignClock::default();
+    let mut now = Instant::now();
+    let active = Some(Duration::ZERO);
+    clock.start();
+    assert!(clock.sample(now, true, active).is_zero());
+    for (act, expected) in [(2, 1), (3, 3), (4, 4), (5, 6), (6, 8), (10, 9)] {
+        now += Duration::from_millis(1_600);
+        timer.elapse(clock.sample(now, true, active));
+        if act == 4 {
+            // A stop, saved slot reload and resume must not lose fractional time.
+            clock.stop();
+            timer = serde_json::from_slice(&serde_json::to_vec(&timer).unwrap()).unwrap();
+            now += Duration::from_secs(30);
+            assert!(clock.sample(now, true, active).is_zero());
+            clock.start();
+            assert!(clock.sample(now, true, active).is_zero());
+        }
+        timer.enter_area(game, act, false);
+        assert_eq!(timer.display(game, false).total, expected);
+        assert_eq!(timer.last_split(game).unwrap().1, expected);
+    }
+    let csv = timer.csv(game).unwrap();
+    assert_eq!(
+        csv.row,
+        "\"synthetic\",0:01,0:02,0:01,0:02,0:02,0:01,0:09\n"
+    );
+    assert_eq!(
+        exile_core::timer::best_run(&format!("{}{}", csv.header, csv.row), game),
+        Some(vec![1, 3, 4, 6, 8, 9])
+    );
+}
+
+#[test]
+fn old_campaign_csv_uses_the_recorded_total_for_the_final_split() {
+    let csv = concat!(
+        "시작 시각(UTC),1막,2막,3막,4막,5막,6막,총 시간\n",
+        "\"inconsistent\",0:05,0:01,0:01,0:01,0:01,0:01,0:02\n",
+        "\"synthetic\",0:01,0:01,0:01,0:01,0:01,0:01,0:09\n",
+    );
+    assert_eq!(
+        exile_core::timer::best_run(csv, Game::Poe2),
+        Some(vec![1, 2, 3, 4, 5, 9])
+    );
+}
+
+#[test]
 fn timer_runtime_saturates_current_and_completed_csv() {
     let game = Game::Poe2;
     let mut timer = CampaignTimer::default();
