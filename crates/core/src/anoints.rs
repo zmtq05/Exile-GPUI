@@ -281,6 +281,26 @@ pub fn can_craft(oils: &[u8], stock: &[u32], reforge: bool, max_craftable_tier: 
     true
 }
 
+/// Which oils of a recipe the stock does not cover, in recipe order. Upgrades are not counted,
+/// so a marked oil is one to buy or upgrade.
+pub fn missing_oils(oils: &[u8], stock: &[u32]) -> Vec<bool> {
+    let mut left = stock.to_vec();
+    oils.iter()
+        .map(|&tier| {
+            match usize::from(tier)
+                .checked_sub(1)
+                .and_then(|index| left.get_mut(index))
+            {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    false
+                }
+                _ => true,
+            }
+        })
+        .collect()
+}
+
 pub fn recipe_cost(oils: &[u8]) -> u64 {
     oils.iter()
         .filter(|&&tier| tier > 0)
