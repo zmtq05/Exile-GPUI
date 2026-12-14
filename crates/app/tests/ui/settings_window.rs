@@ -1159,28 +1159,28 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
             "guide",
             "toggle_guide",
             "settings-guide-enabled",
-            "settings-toggle_guide-error:Omni 키과(와) 같은 키입니다",
+            "settings-toggle_guide-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::MapTracker,
             "map_tracker",
             "toggle_map_tracker",
             "settings-map_tracker-enabled",
-            "settings-toggle_map_tracker-error:Omni 키과(와) 같은 키입니다",
+            "settings-toggle_map_tracker-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::CheatSheets,
             "cheatsheets",
             "toggle_cheatsheet",
             "settings-cheatsheets-enabled",
-            "settings-toggle_cheatsheet-error:Omni 키과(와) 같은 키입니다",
+            "settings-toggle_cheatsheet-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::ChatMacros,
             "chat_macros",
             "fast_travel",
             "settings-chat_macros-enabled",
-            "settings-fast_travel-error:Omni 키과(와) 같은 키입니다",
+            "settings-fast_travel-error:Omni 키와 같은 키입니다",
         ),
     ] {
         let source =
@@ -1431,7 +1431,7 @@ fn recording_suppresses_settings_close_hotkey() {
     assert_recording_consumes(&mut opened, "f10", false);
     assert!(opened.events.borrow().is_empty());
     assert!(opened.shows("settings-guide_next-value:F10"));
-    assert!(opened.shows("settings-guide_next-error:설정 창과(와) 같은 키입니다"));
+    assert!(opened.shows("settings-guide_next-error:설정 창과 같은 키입니다"));
 }
 
 #[test]
