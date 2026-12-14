@@ -1058,3 +1058,46 @@ fn poe2_other_classes_keep_localized_class_page() {
         }]
     );
 }
+
+#[test]
+fn poe2_essence_notes_show_tier_action_and_slot_effects() {
+    use exile_core::item_menu::build_with_options;
+
+    let lesser = poe2_menu("화폐", "화폐", "하위 육신의 에센스", "");
+    assert_eq!(
+        lesser.notes,
+        [
+            "에센스 등급: 하위",
+            "마법 아이템을 희귀로 올리며 아래 속성 1개를 확정으로 붙입니다.",
+            "방어구 또는 허리띠: 생명력 최대치 +(30—39)",
+            "장신구: 생명력 최대치 +(20—29)",
+        ]
+    );
+    assert!(!lesser.entries.is_empty());
+    for (name, label) in [
+        ("육신의 에센스", "에센스 등급: 일반"),
+        ("상위 육신의 에센스", "에센스 등급: 상위"),
+        ("완벽한 육신의 에센스", "에센스 등급: 완벽"),
+        ("발작의 에센스", "특수 에센스"),
+        ("균열의 에센스", "특수 에센스"),
+        ("룬 합금", "합금"),
+    ] {
+        let notes = poe2_menu("화폐", "화폐", name, "").notes;
+        assert_eq!(notes.first().map(String::as_str), Some(label), "{name}");
+        assert!(notes.len() > 2, "{name}");
+    }
+    assert!(
+        poe2_menu("화폐", "화폐", "완벽한 육신의 에센스", "").notes[1].starts_with("희귀 아이템의")
+    );
+    assert!(
+        poe2_menu("화폐", "화폐", "알 수 없는 화폐", "")
+            .notes
+            .is_empty()
+    );
+
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\n하위 육신의 에센스\n--------\n";
+    let item = parse(clip, &POE2).unwrap();
+    let disabled = build_with_options(&item, clip, &POE2, false);
+    assert!(disabled.notes.is_empty());
+    assert_eq!(disabled.entries, lesser.entries);
+}

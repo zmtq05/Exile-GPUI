@@ -475,7 +475,11 @@ pub fn build_with_options(
     essence_tooltip: bool,
 ) -> ItemMenu {
     if pack.meta.game == Game::Poe2 {
-        return build_poe2(item, pack);
+        let mut menu = build_poe2(item, pack);
+        if essence_tooltip {
+            menu.notes = crate::essence::notes(item, pack);
+        }
+        return menu;
     }
     let mut menu = ItemMenu {
         notes: if essence_tooltip {
