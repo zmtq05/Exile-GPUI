@@ -932,6 +932,120 @@ fn exceptions_validate() {
 }
 
 #[test]
+fn exceptions_validate_every_section_names_the_bad_entry() {
+    let out = scratch("validate_sections");
+    tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
+    let names: Names = read(out.join("game/names.json"));
+    let npc = names.npcs.keys().next().unwrap();
+    let monster = names.monsters.keys().next().unwrap();
+    let area = names.areas.keys().next().unwrap();
+    let gem = names.gems.keys().next().unwrap();
+    let entry = |section: &str, fields: &str| {
+        format!("[[{section}]]\n{fields}\nreason = \"시험\"\nchecked_on = \"2026-11-09\"\n")
+    };
+    let valid = [
+        entry("npc_alias", &format!("name = \"견본\"\nnpc = {:?}", npc.0)),
+        entry("extra_monster", &format!("monster = {:?}", monster.0)),
+        entry("extra_area", &format!("area = {:?}", area.0)),
+        entry(
+            "monster_name",
+            &format!(
+                "name = \"견본\"\narea = {:?}\nmonster = {:?}",
+                area.0, monster.0
+            ),
+        ),
+        entry("korean_search_gem", &format!("gem = {:?}", gem.0)),
+    ]
+    .concat();
+    let ok: Exceptions = toml::from_str(&valid).unwrap();
+    assert_eq!(ok.validate(&names), Vec::<String>::new());
+
+    let missing = [
+        entry("npc_alias", "name = \"견본\"\nnpc = \"NoSuchNpc\""),
+        entry("extra_monster", "monster = \"NoSuchMonster\""),
+        entry("extra_area", "area = \"NoSuchArea\""),
+        entry(
+            "monster_name",
+            "name = \"견본\"\narea = \"NoSuchArea\"\nmonster = \"NoSuchMonster\"",
+        ),
+        entry("korean_search_gem", "gem = \"NoSuchGem\""),
+    ]
+    .concat();
+    let errs = toml::from_str::<Exceptions>(&missing)
+        .unwrap()
+        .validate(&names);
+    for expected in [
+        "npc_alias[0] (견본): 없는 NPC Id NoSuchNpc",
+        "extra_monster[0] (NoSuchMonster): 없는 몬스터 Id",
+        "extra_area[0] (NoSuchArea): 원본 WorldAreas에 없는 지역 Id",
+        "monster_name[0] (견본): 없는 지역 Id NoSuchArea",
+        "monster_name[0] (견본): 없는 몬스터 Id NoSuchMonster",
+        "korean_search_gem[0] (NoSuchGem): 없는 젬 Id",
+    ] {
+        assert!(
+            errs.iter().any(|e| e == expected),
+            "{expected} not in {errs:?}"
+        );
+    }
+    assert_eq!(errs.len(), 6, "{errs:?}");
+
+    let doubled = toml::from_str::<Exceptions>(&format!("{valid}{valid}"))
+        .unwrap()
+        .validate(&names);
+    for section in [
+        "npc_alias",
+        "extra_monster",
+        "extra_area",
+        "monster_name",
+        "korean_search_gem",
+    ] {
+        assert!(
+            doubled.iter().any(|e| e.starts_with(section)),
+            "{section} duplicate not reported: {doubled:?}"
+        );
+    }
+
+    let blank = entry("extra_area", &format!("area = {:?}", area.0))
+        .replace("reason = \"시험\"", "reason = \"  \"");
+    assert_eq!(
+        toml::from_str::<Exceptions>(&blank)
+            .unwrap()
+            .validate(&names),
+        [format!("extra_area[0] ({}): reason이 비었습니다", area.0)]
+    );
+}
+
+#[test]
+fn quest_rules_for_one_quest_overlap_only_when_gem_conditions_meet() {
+    let out = scratch("validate_overlap");
+    tables::run(&fixture(), &cfg(), &Exceptions::default(), &out).unwrap();
+    let names: Names = read(out.join("game/names.json"));
+    let skip = |gems: &[&str]| rule("a1q4", gems, None, Some(true));
+    let overlaps = |rules: Vec<QuestRule>| {
+        Exceptions {
+            quest_rule: rules,
+            ..Exceptions::default()
+        }
+        .validate(&names)
+        .iter()
+        .any(|e| e.contains("겹칩니다"))
+    };
+    assert!(!overlaps(vec![
+        skip(&["SkillGemSteelskin"]),
+        rule("a1q4", &["SkillGemDoesNotExist"], None, Some(true)),
+    ]));
+    assert!(overlaps(vec![
+        skip(&["SkillGemSteelskin"]),
+        skip(&["SkillGemSteelskin"])
+    ]));
+    assert!(overlaps(vec![skip(&["SkillGemSteelskin"]), skip(&[])]));
+    assert!(!overlaps(vec![
+        skip(&[]),
+        rule("a2q9", &[], None, Some(true))
+    ]));
+}
+
+#[test]
 fn quest_rules_apply_after_join() {
     let steelskin = GemId::from("Metadata/Items/Gems/SkillGemSteelskin");
     let plain = scratch("rules_plain");

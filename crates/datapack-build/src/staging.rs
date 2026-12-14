@@ -166,3 +166,95 @@ pub(crate) fn replace_dir(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir_with(path: &Path, text: &str) {
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join("data.txt"), text).unwrap();
+    }
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path.join("data.txt")).unwrap()
+    }
+
+    #[test]
+    fn replace_dir_installs_and_keeps_backup_for_the_caller() {
+        let root = tempfile::tempdir().unwrap();
+        let (temporary, backup) = generation_paths(root.path(), "pack", "", "1");
+        let destination = root.path().join("pack");
+        dir_with(&destination, "old");
+        dir_with(&temporary, "new");
+
+        replace_dir(&temporary, &destination, Some(&backup), || Ok(())).unwrap();
+        assert_eq!(read(&destination), "new");
+        assert_eq!(read(&backup), "old");
+        assert!(!temporary.exists());
+    }
+
+    /// A failed final step must leave the previous data where it was.
+    #[test]
+    fn replace_dir_restores_previous_data_when_finish_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let (temporary, backup) = generation_paths(root.path(), "pack", "", "1");
+        let destination = root.path().join("pack");
+        dir_with(&destination, "old");
+        dir_with(&temporary, "new");
+
+        let error = replace_dir(&temporary, &destination, Some(&backup), || {
+            anyhow::bail!("finish failed")
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "finish failed");
+        assert_eq!(read(&destination), "old");
+        assert!(!backup.exists());
+        assert!(!temporary.exists());
+    }
+
+    #[test]
+    fn replace_dir_without_previous_data_removes_the_failed_install() {
+        let root = tempfile::tempdir().unwrap();
+        let (temporary, _) = generation_paths(root.path(), "pack", "", "1");
+        let destination = root.path().join("pack");
+        dir_with(&temporary, "new");
+
+        assert!(replace_dir(&temporary, &destination, None, || anyhow::bail!("no")).is_err());
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn replace_dir_restores_backup_when_the_new_data_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let (temporary, backup) = generation_paths(root.path(), "pack", "", "1");
+        let destination = root.path().join("pack");
+        dir_with(&destination, "old");
+
+        let error = replace_dir(&temporary, &destination, Some(&backup), || Ok(())).unwrap_err();
+        assert!(format!("{error:#}").contains("자료 설치 실패"), "{error:#}");
+        assert_eq!(read(&destination), "old");
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn tables_stay_incomplete_until_the_writer_succeeds() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path();
+        assert!(publish_tables(staging, || anyhow::bail!("write failed")).is_err());
+        let error = require_complete_tables(staging).unwrap_err();
+        assert!(error.to_string().contains("tables"), "{error}");
+
+        publish_tables(staging, || Ok(())).unwrap();
+        require_complete_tables(staging).unwrap();
+    }
+
+    #[test]
+    fn incomplete_marker_must_be_a_regular_file() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(TABLES_INCOMPLETE);
+        fs::create_dir(&marker).unwrap();
+        assert!(mark_incomplete(&marker).is_err());
+        assert!(check_file(&marker).is_err());
+    }
+}
