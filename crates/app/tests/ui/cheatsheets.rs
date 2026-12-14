@@ -425,6 +425,83 @@ fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
 }
 
 #[test]
+fn betrayal_division_focus_hides_other_columns_and_resets_on_all() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let research = "cheatsheet-column-연구";
+    let transport = "cheatsheet-column-수송";
+    let member = "cheat-sheet-row-그라비시우스";
+    let width = cx.debug_bounds(research).unwrap().size.width;
+    click(cx, "cheatsheet-filter-2");
+    assert!(cx.debug_bounds(transport).is_none());
+    assert!(
+        cx.debug_bounds("cheatsheet-cell-그라비시우스-수송")
+            .is_none()
+    );
+    assert!(
+        cx.debug_bounds("cheatsheet-cell-그라비시우스-연구")
+            .is_some()
+    );
+    assert!(cx.debug_bounds(research).unwrap().size.width > width);
+    assert!(cx.debug_bounds(member).is_some());
+    click(cx, "cheatsheet-filter-high");
+    assert!(cx.debug_bounds(member).is_none());
+    assert!(cx.debug_bounds("cheat-sheet-row-아이슬링").is_some());
+    click(cx, "cheatsheet-filter-all");
+    assert!(cx.debug_bounds(transport).is_some());
+    assert_eq!(cx.debug_bounds(research).unwrap().size.width, width);
+    assert!(cx.debug_bounds(member).is_some());
+}
+
+#[test]
+fn socket_focus_shows_only_matching_effects_and_recovers_from_empty_recommendations() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, Game::Poe2, SheetTab::SocketAugments);
+    let click = |cx: &mut VisualTestContext, selector| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let weapon = "cheatsheet-cell-철 룬-공격 무기";
+    let armour = "cheatsheet-cell-철 룬-방어구";
+    let body_rune = "cheat-sheet-row-육체 룬";
+    let hint = "추천 항목이 없습니다. ‘추천만’을 꺼 보세요.";
+    cx.simulate_resize(size(px(440.), px(540.)));
+    cx.run_until_parked();
+    let last_chip = cx.debug_bounds("cheatsheet-filter-8").unwrap();
+    assert!(last_chip.right() <= px(440.));
+    assert!(last_chip.bottom() <= cx.debug_bounds(weapon).unwrap().top());
+    click(cx, "cheatsheet-filter-0");
+    assert!(cx.debug_bounds(weapon).is_some());
+    assert!(cx.debug_bounds(armour).is_none());
+    assert!(cx.debug_bounds(body_rune).is_some());
+    click(cx, "cheatsheet-filter-high");
+    assert!(cx.debug_bounds(body_rune).is_none());
+    click(cx, "cheatsheet-filter-5");
+    assert!(cx.debug_bounds(hint).is_some());
+    click(cx, "cheatsheet-filter-high");
+    assert!(cx.debug_bounds(hint).is_none());
+    assert!(
+        cx.debug_bounds("cheatsheet-cell-에스타준티의 회복 영혼 핵-장화")
+            .is_some()
+    );
+    click(cx, "cheatsheet-filter-7");
+    assert!(
+        cx.debug_bounds("cheatsheet-cell-철 룬-마법봉, 지팡이")
+            .is_some()
+    );
+    assert!(cx.debug_bounds(weapon).is_none());
+    click(cx, "cheatsheet-filter-all");
+    assert!(cx.debug_bounds(armour).is_some());
+    assert!(cx.debug_bounds(weapon).is_some());
+}
+
+#[test]
 fn betrayal_columns_align_and_legend_stays_below_the_table() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);

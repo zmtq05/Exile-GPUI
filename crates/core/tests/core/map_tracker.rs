@@ -422,6 +422,47 @@ fn reset_in_hideout_remembers_the_seed_of_the_run_it_finishes() {
 }
 
 #[test]
+fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    log(&mut tracker, &names, at(0), area(MAP, None));
+    let first = tracker.snapshot().current.unwrap().generation;
+    assert!(tracker.set_active_note(first, "첫 지도"));
+    log(&mut tracker, &names, at(1), LogEvent::PlayerDeath);
+    log(&mut tracker, &names, at(3), area(HIDEOUT, None));
+    log(&mut tracker, &names, at(20), area(MAP, None));
+    let reentry = tracker.snapshot().current.unwrap();
+    assert_eq!((reentry.generation, reentry.portals), (first, 2));
+    log(&mut tracker, &names, at(23), area(HIDEOUT, None));
+
+    let line = format!("[fixture] Generating level 79 area \"{MAP}\" with seed unavailable");
+    let next = exile_core::log::parse_line(&line).unwrap();
+    assert!(log(&mut tracker, &names, at(40), next));
+    let current = tracker.snapshot().current.unwrap();
+    assert_ne!(current.generation, first);
+    assert_eq!((current.level, current.portals, current.deaths), (79, 1, 0));
+    assert!(current.note.is_empty());
+
+    assert!(tracker.finish_active(at(42), true, INPUT));
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.stats.completed_runs, 2);
+    assert_eq!(snapshot.stats.total_secs, 8);
+    let previous = &snapshot.recent_runs[1];
+    assert_eq!((previous.level, previous.elapsed_secs), (80, 6));
+    assert_eq!((previous.portals, previous.deaths), (2, 1));
+    assert_eq!(previous.note, "첫 지도");
+    let csv: String = tracker
+        .take_finished_csv()
+        .into_iter()
+        .map(|r| r.row)
+        .collect();
+    assert_eq!(parse_map_runs_csv(&csv), snapshot.recent_runs);
+}
+
+#[test]
 fn changing_the_seed_or_area_finalizes_the_previous_run() {
     let names = Names::default();
     let mut tracker = MapTracker::new();
