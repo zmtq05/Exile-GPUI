@@ -2232,6 +2232,17 @@ fn validate_names_the_other_map_mod_list_in_korean() {
         ]
     );
 
+    pending.map_info.warn.clear();
+    let errors: Vec<_> = validate(&pending, None, resolve)
+        .into_iter()
+        .filter(|error| error.key == Some(SettingKey::MapInfoCritical))
+        .map(|error| error.message)
+        .collect();
+    assert_eq!(
+        errors,
+        [format!("맵 모드 규칙 ID {id}이(가) 무해 목록에도 있습니다")]
+    );
+
     pending.map_info.warn = vec!["no_such_rule".into()];
     pending.map_info.ignored.clear();
     assert!(
