@@ -102,7 +102,7 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "charm-slot",
         act: 2,
-        source: "고대의 맹세",
+        source: "혈족 유물",
         effect: "호신부 슬롯 +1",
         exclusive_group: None,
         areas: &["G2_6"],
@@ -112,7 +112,7 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "charm-charges",
         act: 2,
-        source: "고대의 맹세",
+        source: "혈족 유물",
         effect: "호신부 충전량 +30%",
         exclusive_group: Some("ancient-vows"),
         areas: &["G2_6"],
@@ -122,7 +122,7 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "charm-duration",
         act: 2,
-        source: "고대의 맹세",
+        source: "혈족 유물",
         effect: "호신부 지속시간 +30%",
         exclusive_group: Some("ancient-vows"),
         areas: &["G2_6"],
@@ -192,20 +192,20 @@ pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "blackjaw",
         act: 3,
-        source: "검은턱",
+        source: "블랙조",
         effect: "화염 저항 +10%",
         exclusive_group: None,
-        areas: &["G3_6_1"],
+        areas: &["G3_6_1", "G3_town"],
         kinds: &[FireResistance],
         delta: 10,
     },
     Bonus {
         id: "ignagduk",
         act: 3,
-        source: "이그나그두크",
+        source: "이그나그둑",
         effect: "정신력 +30",
         exclusive_group: None,
-        areas: &["G3_7"],
+        areas: &["G3_7", "G3_town"],
         kinds: &[Spirit],
         delta: 30,
     },
@@ -218,16 +218,6 @@ pub const BONUSES: &[Bonus] = &[
         areas: &["G3_16"],
         kinds: &[WeaponSetPoint],
         delta: 2,
-    },
-    Bonus {
-        id: "blind-beast",
-        act: 4,
-        source: "눈먼 야수",
-        effect: "번개 저항 +10%",
-        exclusive_group: None,
-        areas: &["G4_1_1", "G4_town"],
-        kinds: &[LightningResistance],
-        delta: 10,
     },
     Bonus {
         id: "dark-mists",
@@ -320,12 +310,62 @@ pub const BONUSES: &[Bonus] = &[
         delta: 2,
     },
     Bonus {
-        id: "oriath",
-        act: 4,
-        source: "오리아스 포위",
+        id: "mysterious-vial",
+        act: 5,
+        source: "수수께끼의 시약",
+        effect: "최대 생명력 +5%",
+        exclusive_group: None,
+        areas: &["G5_3_1", "G5_town"],
+        kinds: &[MaximumLife],
+        delta: 5,
+    },
+    Bonus {
+        id: "thrax",
+        act: 5,
+        source: "트락스",
         effect: "무기 세트 포인트 +2",
         exclusive_group: None,
-        areas: &["G4_town"],
+        areas: &["G5_6"],
+        kinds: &[WeaponSetPoint],
+        delta: 2,
+    },
+    Bonus {
+        id: "gemcrust-skull",
+        act: 5,
+        source: "젬껍질 해골",
+        effect: "정신력 +40",
+        exclusive_group: None,
+        areas: &["G5_8_2", "G5_town"],
+        kinds: &[Spirit],
+        delta: 40,
+    },
+    Bonus {
+        id: "armando",
+        act: 5,
+        source: "아르만도",
+        effect: "무기 세트 포인트 +2",
+        exclusive_group: None,
+        areas: &["G5_4"],
+        kinds: &[WeaponSetPoint],
+        delta: 2,
+    },
+    Bonus {
+        id: "oriana",
+        act: 6,
+        source: "오리아나",
+        effect: "무기 세트 포인트 +2",
+        exclusive_group: None,
+        areas: &["G6_5"],
+        kinds: &[WeaponSetPoint],
+        delta: 2,
+    },
+    Bonus {
+        id: "doryani",
+        act: 6,
+        source: "도리아니",
+        effect: "무기 세트 포인트 +2",
+        exclusive_group: None,
+        areas: &["G_Endgame_Town"],
         kinds: &[WeaponSetPoint],
         delta: 2,
     },
@@ -351,6 +391,24 @@ mod tests {
         assert_eq!(match_reward("G1_12", Spirit, 30).unwrap().id, "gembloom");
         assert_eq!(match_reward("G3_7", Spirit, 30).unwrap().id, "ignagduk");
         assert!(match_reward("G1_12", Spirit, 40).is_none());
+        assert_eq!(
+            match_reward("G3_town", FireResistance, 10).unwrap().id,
+            "blackjaw"
+        );
+        assert_eq!(
+            match_reward("G5_town", MaximumLife, 5).unwrap().id,
+            "mysterious-vial"
+        );
+        assert_eq!(
+            match_reward("G5_town", Spirit, 40).unwrap().id,
+            "gemcrust-skull"
+        );
+        assert_eq!(match_reward("G5_6", WeaponSetPoint, 2).unwrap().id, "thrax");
+        assert_eq!(
+            match_reward("G_Endgame_Town", PassivePoint, 2).unwrap().id,
+            "doryani"
+        );
+        assert!(match_reward("G4_1_1", LightningResistance, 10).is_none());
     }
 
     #[test]
