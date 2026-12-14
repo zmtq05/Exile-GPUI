@@ -409,7 +409,10 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
             || !matches!(
                 item.rarity,
                 Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
-            ))
+            )
+            // 화폐는 데이터 팩에 이름이 있는 것만 위키를 연다. 증강물은 아래 종류별 문서를 쓴다.
+            || (item.rarity == Some(Rarity::Currency)
+                && !class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)))
         && let Some(target) = if unique == Some(false) && item.base.is_some() {
             base_en
         } else {
@@ -478,6 +481,13 @@ pub fn build_with_options(
         let mut menu = build_poe2(item, pack);
         if essence_tooltip {
             menu.notes = crate::essence::notes(item, pack);
+            if menu.notes.is_empty()
+                && let Some(note) = pack
+                    .base_id_by_ko(item.name.trim())
+                    .and_then(|id| pack.currency_notes.get(id))
+            {
+                menu.notes = note.lines().map(str::to_owned).collect();
+            }
         }
         return menu;
     }

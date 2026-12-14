@@ -19,6 +19,8 @@ use super::{
 };
 
 const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
+const POE2_CURRENCY_CLASS: &str = "StackableCurrency";
+pub(crate) const CURRENCY_NOTES_FILE: &str = "game/currency.json";
 
 const POE2_UNCUT_CLASSES: [&str; 3] = [
     "UncutSkillGemStackable",
@@ -154,7 +156,10 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
                     energy_shield: false,
                 },
             );
-        } else if !e.Name.trim().is_empty() && menu_class(&class.Name) {
+        } else if !e.Name.trim().is_empty()
+            && !e.Name.starts_with('[')
+            && (menu_class(&class.Name) || class.Id == POE2_CURRENCY_CLASS)
+        {
             menu_bases.push((k.Name.as_str(), e.Name.as_str(), (e, class)));
         }
     }
@@ -181,6 +186,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         );
     }
     items.uniques = unique_names(&raw::load_words(raw_dir)?, &mut item_name_warnings);
+    let currency = currency_notes(raw_dir, &bases, &items, &mut ctx)?;
     for id in POE2_UNCUT_CLASSES {
         if !items.bases.values().any(|base| base.class.as_str() == id) {
             ctx.err(format!(
@@ -203,11 +209,13 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         ("ClientStrings".into(), names.client_strings.len()),
         ("items.bases".into(), items.bases.len()),
         ("items.uniques".into(), items.uniques.len()),
+        ("CurrencyItems".into(), currency.len()),
     ]);
     staging::publish_tables(out_dir, || {
         write_json(&out_dir.join("game/names.json"), &names)?;
         write_json(&out_dir.join("game/gems.json"), &gems)?;
-        write_json(&out_dir.join("game/items.json"), &items)
+        write_json(&out_dir.join("game/items.json"), &items)?;
+        write_json(&out_dir.join(CURRENCY_NOTES_FILE), &currency)
     })?;
     Ok(TablesReport {
         rows,
@@ -217,6 +225,66 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         english_fallback: ctx.english_fallback,
         item_name_warnings,
     })
+}
+
+/// 화폐 베이스 Id별 게임 안 설명. 아이템 링크 메뉴의 안내 문구로 쓴다.
+fn currency_notes(
+    raw_dir: &Path,
+    bases: &Pair<raw::Poe2BaseItemTypes>,
+    items: &Items,
+    ctx: &mut Ctx,
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let rows = Pair::<raw::Poe2CurrencyItems>::load(raw_dir, "CurrencyItems")?;
+    let mut notes = BTreeMap::new();
+    for (e, k) in rows.rows() {
+        let Some(base) = bases.en.get(e.BaseItemType) else {
+            ctx.err(format!(
+                "CurrencyItems 행 {}: 없는 BaseItemTypes 행 {}",
+                e.index, e.BaseItemType
+            ));
+            continue;
+        };
+        if !items
+            .bases
+            .get(&base.Id)
+            .is_some_and(|entry| entry.class.as_str() == POE2_CURRENCY_CLASS)
+        {
+            continue;
+        }
+        let text = strip_markup(&ctx.ko("CurrencyItems", &base.Id, &k.Description, &e.Description));
+        if !text.is_empty() {
+            notes.insert(base.Id.clone(), text);
+        }
+    }
+    Ok(notes)
+}
+
+/// `<tag>{본문}` 꼴의 게임 서식을 본문만 남기고 지운다.
+fn strip_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start..];
+        match after.find(">{") {
+            Some(end) if !after[1..end].contains(['<', '>']) => {
+                let inner = &after[end + 2..];
+                let close = inner.find('}').unwrap_or(inner.len());
+                out.push_str(&inner[..close]);
+                rest = inner.get(close + 1..).unwrap_or("");
+            }
+            _ => {
+                out.push('<');
+                rest = &after[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn add_guide_names(raw_dir: &Path, names: &mut Names, ctx: &mut Ctx) -> anyhow::Result<()> {
