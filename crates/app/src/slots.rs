@@ -338,11 +338,7 @@ impl SlotBank {
                 && (final_save
                     || runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now)))
             {
-                runtime.state.progress = runtime.progress.has_position().then(|| SlotProgress {
-                    max: runtime.progress.max.clone(),
-                    display: runtime.progress.display.clone(),
-                    last_area: runtime.progress.last_area.clone(),
-                });
+                runtime.state.progress = runtime.saved_progress();
                 saves.push(SlotSnapshot {
                     slot,
                     epoch: self.lifetimes[usize::from(slot - 1)].epoch,
@@ -359,6 +355,15 @@ impl SlotBank {
 }
 
 impl RuntimeSlot {
+    /// The live guide position in its saved form; `state.progress` holds it only after a save.
+    pub(crate) fn saved_progress(&self) -> Option<SlotProgress> {
+        self.progress.has_position().then(|| SlotProgress {
+            max: self.progress.max.clone(),
+            display: self.progress.display.clone(),
+            last_area: self.progress.last_area.clone(),
+        })
+    }
+
     pub(crate) fn restore(
         mut state: SlotState,
         writable: bool,

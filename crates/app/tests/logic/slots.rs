@@ -456,7 +456,8 @@ fn new_import_does_not_steal_active_slot() {
 }
 
 #[test]
-fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
+fn reimport_into_current_slot_keeps_conditions_progress_and_gem_records() {
+    const ABSENT: &str = "Metadata/Items/Gems/SkillGemAbsentFromPob";
     let mut s = session(BTreeMap::new(), 1);
     s.set_conditions(Conditions {
         bandit: Bandit::Oak,
@@ -466,9 +467,12 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
     })
     .unwrap();
     s.set_acquired(&GEM.into(), true).unwrap();
+    s.set_acquired(&ABSENT.into(), true).unwrap();
     s.set_gem_choice(&GEM.into(), Some(GemChoice::Skip))
         .unwrap();
     next(&mut s);
+    let displayed = s.displayed().step_id;
+    assert_ne!(displayed, "a1-001");
     let token = s.begin_import(ImportTarget::Current).unwrap();
     let value = imported();
     let bandit = value.pob.bandit;
@@ -485,9 +489,13 @@ fn new_pob_preserves_user_conditions_and_resets_acquisition_and_progress() {
     );
     assert_eq!(state.skill_set_selection, [true; 9]);
     assert_eq!(state.tree_selection, [true; 9]);
-    assert!(state.gem_choices.is_empty());
-    assert!(state.acquired.is_empty());
-    assert_eq!(s.displayed().step_id, "a1-001");
+    assert_eq!(
+        state.gem_choices,
+        BTreeMap::from([(GemId::from(GEM), GemChoice::Skip)])
+    );
+    // A gem the new PoB lacks keeps its mark for a later PoB that adds it back.
+    assert_eq!(state.acquired, [GemId::from(GEM), GemId::from(ABSENT)]);
+    assert_eq!(s.displayed().step_id, displayed);
 }
 
 #[test]

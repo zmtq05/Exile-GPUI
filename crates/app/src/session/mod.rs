@@ -632,23 +632,15 @@ impl Session {
                 }
             }
         }
-        let previous = self
-            .bank
-            .entries
-            .get(&token.slot)
-            .map(|runtime| &runtime.state);
-        let mut state = SlotState::default();
-        if let Some(previous) = previous {
-            state.character_name.clone_from(&previous.character_name);
-            state.guide_name.clone_from(&previous.guide_name);
-            state.conditions = previous.conditions;
-            state.tree_stage = previous.tree_stage;
-            state.campaign_timer.clone_from(&previous.campaign_timer);
-            state.last_level = previous.last_level;
-            state
-                .permanent_bonuses
-                .clone_from(&previous.permanent_bonuses);
-        }
+        // Re-importing into a slot updates the same character's build, so its guide position,
+        // acquired gems, gem choices and other records stay. Gem records are keyed by gem
+        // id: gems the new PoB lacks are ignored by planning and return if it adds them back.
+        // Only the selections indexed by the old PoB's sets and trees start over, below.
+        let previous = self.bank.entries.get(&token.slot);
+        let mut state = previous.map_or_else(SlotState::default, |previous| SlotState {
+            progress: previous.saved_progress(),
+            ..previous.state.clone()
+        });
         if self.game() == Game::Poe1 {
             state.conditions.bandit = imported.pob.bandit;
         }

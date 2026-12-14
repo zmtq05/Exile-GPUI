@@ -2114,9 +2114,11 @@ fn reconnect_keeps_observed_town_after_current_slot_import() {
             raw: raw.into(),
             pob: exile_core::pob::parse(raw, session.pack()).unwrap(),
         };
+        let before = session.last_area().cloned();
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "synthetic"));
-        assert!(session.last_area().is_none());
+        // Re-importing keeps the character's guide position, its last area included.
+        assert_eq!(session.last_area(), before.as_ref());
     });
 }
 
