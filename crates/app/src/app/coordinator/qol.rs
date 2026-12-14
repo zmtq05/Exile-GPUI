@@ -19,7 +19,7 @@ fn deliver_alarm_notices(
         UiNotice::new(
             format!("alarm-{}", alarm.id),
             if alarm.missed {
-                format!("{} 완료 (앱이 꺼진 동안 끝남)", alarm.label)
+                format!("{} 완료 (다시 켰을 때 이미 끝남)", alarm.label)
             } else {
                 format!("{} 완료", alarm.label)
             },
@@ -176,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn alarm_that_ended_while_closed_says_so() {
+    fn alarm_already_ended_on_restore_says_so() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
         clock.start(now, 1, Some("플라스크".into())).unwrap();
@@ -186,7 +186,7 @@ mod tests {
         restored.restore(&saved, now, 1_060);
         let notices = deliver_alarm_notices(&mut Vec::new(), restored.expired(now), true);
         assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0].text, "플라스크 완료 (앱이 꺼진 동안 끝남)");
+        assert_eq!(notices[0].text, "플라스크 완료 (다시 켰을 때 이미 끝남)");
         let later = now + Duration::from_secs(240);
         let notices = deliver_alarm_notices(&mut Vec::new(), restored.expired(later), true);
         assert_eq!(notices[0].text, "5분 알람 완료");

@@ -196,7 +196,7 @@ pub struct ActiveAlarm {
     pub total_secs: u64,
     pub deadline: Instant,
     pub notified: bool,
-    /// Restored with its end already past: it ended while the app was closed.
+    /// Restored with its end already past, so it had ended by the time the app started again.
     pub missed: bool,
 }
 
