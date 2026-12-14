@@ -75,7 +75,12 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
         end -= 1;
     }
     let trimmed = &line[..end];
-    let (_, msg) = trimmed.split_once("] ")?;
+    let (_, suffix) = trimmed.split_once(']')?;
+    // A normal header ends at the first bracket. Keep the first complete "] "
+    // delimiter for lines that have an earlier unmatched bracket.
+    let msg = suffix
+        .strip_prefix(' ')
+        .or_else(|| suffix.split_once("] ").map(|(_, msg)| msg))?;
     match *msg.as_bytes().first()? {
         b'G' => parse_area(msg).or_else(|| parse_npc_dialogue(msg)),
         b':' => parse_notice(msg.strip_prefix(": ")?),
@@ -92,8 +97,11 @@ fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
     if msg.starts_with(['#', '@', '$', '%', '&', '[', '<']) {
         return None;
     }
-    let (speaker, _) = msg.split_once(": ")?;
-    if !(1..=64).contains(&speaker.len())
+    const MAX_SPEAKER: usize = 64;
+    // The two delimiter bytes must follow a name of at most MAX_SPEAKER bytes.
+    let end = msg.floor_char_boundary(MAX_SPEAKER + 2);
+    let (speaker, _) = msg[..end].split_once(": ")?;
+    if !(1..=MAX_SPEAKER).contains(&speaker.len())
         || speaker.chars().next().is_none_or(char::is_numeric)
         || speaker.chars().any(char::is_control)
     {
