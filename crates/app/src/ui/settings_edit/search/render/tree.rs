@@ -5,7 +5,7 @@ use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
 use gpui::{Div, FontWeight, div, prelude::*};
 
 use super::super::super::reorder::{self, DraggedRow};
-use super::super::{Action, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
+use super::super::{Action, CopyFeedback, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
 use super::{SearchSection, single_line};
 use crate::ui::theme::{self, ButtonKind};
 
@@ -342,6 +342,33 @@ impl SearchSection<'_, '_> {
                 EntryBody::Strings(_) => ("문자열 항목", "식 복사".into()),
                 EntryBody::Template { .. } => ("숫자 항목", "식 복사".into()),
             };
+            let copy_enabled = self.button_enabled(
+                ready.copy_expression().is_some() || self.composing,
+                &Action::CopyExpression,
+            );
+            let copied = !self.composing && ready.copy_feedback == Some(CopyFeedback::Copied);
+            let copy_button = theme::settings_control(
+                "",
+                ButtonKind::Normal.enabled(copy_enabled),
+                self.theme,
+                self.scale,
+            )
+            .relative()
+            // Preserve the original label’s width so acknowledgement does not move nearby controls.
+            .child(div().when(copied, |label| label.opacity(0.)).child(copy))
+            .when(copied, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(theme::ACCENT_TEXT)
+                        .debug_selector(|| "search-copy-expression-copied".into())
+                        .child("복사됨"),
+                )
+            });
             return panel
                 .child(self.caption(
                     format!("{} | {kind}", single_line(&list.name)),
@@ -356,11 +383,10 @@ impl SearchSection<'_, '_> {
                     )
                 } else {
                     self.row()
-                        .child(self.button(
-                            "search-copy-expression",
-                            copy,
-                            ButtonKind::Normal,
-                            ready.copy_expression().is_some() || self.composing,
+                        .child(self.bind_button(
+                            copy_button,
+                            "search-copy-expression".into(),
+                            copy_enabled,
                             Action::CopyExpression,
                         ))
                         .child(self.button(

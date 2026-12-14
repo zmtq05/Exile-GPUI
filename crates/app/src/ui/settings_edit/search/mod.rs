@@ -231,8 +231,14 @@ struct ReadyState {
     picker: Option<Picker>,
     saving: bool,
     status: Option<SearchStatus>,
-    copy_error: bool,
+    copy_feedback: Option<CopyFeedback>,
     copy_task: Option<Task<()>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyFeedback {
+    Copied,
+    Failed,
 }
 
 enum SearchStatus {
@@ -269,7 +275,7 @@ impl ReadyState {
             picker: None,
             saving: false,
             status: None,
-            copy_error: false,
+            copy_feedback: None,
             copy_task: None,
         };
         ready.clamp_selection();
@@ -467,7 +473,7 @@ impl ReadyState {
     }
 
     fn clear_copy_feedback(&mut self) {
-        self.copy_error = false;
+        self.copy_feedback = None;
         self.copy_task = None;
     }
 }
@@ -971,6 +977,9 @@ impl SettingsWindow {
             .position(|input| input.entity.read(cx).focus_handle(cx).is_focused(window))
             && let LoadState::Ready(ready) = &mut self.search.state
         {
+            if ready.selected_string != Some(index) {
+                ready.clear_copy_feedback();
+            }
             ready.selected_string = Some(index);
             ready.reorder = RowGroup::String;
         }

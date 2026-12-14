@@ -11,7 +11,8 @@ use super::super::{
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
+    Action, CopyFeedback, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus,
+    SettingsWindow,
 };
 use crate::ui::{
     map_info::is_left_click,
@@ -726,8 +727,9 @@ impl SearchSection<'_, '_> {
 
     fn notices(&self, ready: &ReadyState) -> Div {
         let issues = ready.draft.issues(Some(self.names));
+        let copy_failed = ready.copy_feedback == Some(CopyFeedback::Failed);
         if issues.is_empty()
-            && !ready.copy_error
+            && !copy_failed
             && ready.status.is_none()
             && !ready.confirm_reload
             && !ready.confirm_overwrite
@@ -762,7 +764,7 @@ impl SearchSection<'_, '_> {
                     theme::SETTINGS_ERROR
                 })
             }))
-            .when(ready.copy_error, |content| {
+            .when(copy_failed, |content| {
                 content.child(
                     self.error(COPY_ERROR)
                         .debug_selector(|| "search-copy-expression-error".into()),

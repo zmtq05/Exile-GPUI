@@ -190,15 +190,16 @@ impl CampaignTimer {
         }
     }
 
+    fn split_boundaries(&self) -> impl Iterator<Item = u64> + '_ {
+        self.splits.iter().scan(Duration::ZERO, |total, split| {
+            *total = total.saturating_add(*split);
+            Some(total.as_secs())
+        })
+    }
+
     /// Running total, in whole seconds, at the end of each finished act.
     pub fn cumulative_splits(&self) -> Vec<u64> {
-        self.splits
-            .iter()
-            .scan(0, |total, split| {
-                *total = split.as_secs().saturating_add(*total);
-                Some(*total)
-            })
-            .collect()
+        self.split_boundaries().collect()
     }
 
     /// The act just finished and the running total at its end.
@@ -216,8 +217,11 @@ impl CampaignTimer {
         }
         header.push_str(",총 시간\n");
         let mut row = format!("\"{}\"", name.replace('"', "\"\""));
-        for time in &self.splits {
-            write!(row, ",{}", format_time(time.as_secs())).unwrap();
+        // Differences between the displayed boundaries keep the CSV splits and total in sync.
+        let mut previous = 0;
+        for boundary in self.split_boundaries() {
+            write!(row, ",{}", format_time(boundary - previous)).unwrap();
+            previous = boundary;
         }
         writeln!(row, ",{}", format_time(self.total().as_secs())).unwrap();
         Some(CampaignCsv { header, row })
@@ -287,14 +291,19 @@ pub fn best_run(csv: &str, game: Game) -> Option<Vec<u64>> {
             fields.pop();
             fields.reverse();
             let total = parse_time(fields.pop()?)?;
-            let cumulative = fields
+            let mut cumulative = fields
                 .iter()
                 .scan(0, |sum, field| {
                     *sum = parse_time(field)?.saturating_add(*sum);
                     Some(*sum)
                 })
                 .collect::<Vec<_>>();
-            (cumulative.len() == acts).then_some((total, cumulative))
+            if cumulative.len() != acts || total < *cumulative.last()? {
+                return None;
+            }
+            // Older rows rounded each act down separately, but recorded the true total.
+            *cumulative.last_mut()? = total;
+            Some((total, cumulative))
         })
         .min_by_key(|&(total, _)| total)
         .map(|(_, cumulative)| cumulative)

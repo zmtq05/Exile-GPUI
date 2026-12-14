@@ -94,13 +94,21 @@ impl SettingsWindow {
                 if let LoadState::Ready(ready) = &mut self.search.state
                     && let Some(text) = ready.copy_expression()
                 {
+                    if ready.copy_feedback == Some(CopyFeedback::Copied) {
+                        ready.clear_copy_feedback();
+                        cx.notify();
+                    }
                     let written = TextInputClipboard::copy_text(text, cx);
                     ready.copy_task = Some(cx.spawn(async move |view, cx| {
-                        let failed = !written.await;
+                        let copied = written.await;
                         let _ = view.update(cx, |view, cx| {
                             if let LoadState::Ready(ready) = &mut view.search.state {
                                 ready.copy_task = None;
-                                ready.copy_error = failed;
+                                ready.copy_feedback = Some(if copied {
+                                    CopyFeedback::Copied
+                                } else {
+                                    CopyFeedback::Failed
+                                });
                                 cx.notify();
                             }
                         });
