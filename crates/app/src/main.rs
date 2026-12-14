@@ -2,8 +2,16 @@
 
 use std::process::ExitCode;
 
+#[cfg(windows)]
 use exile_app::app::PublicStartupError;
 
+#[cfg(not(windows))]
+fn main() -> ExitCode {
+    eprintln!("exile-gpui는 Windows에서만 실행됩니다");
+    ExitCode::FAILURE
+}
+
+#[cfg(windows)]
 fn main() -> ExitCode {
     if std::env::args_os().len() > 1 {
         exile_platform::console::attach_parent_console();
@@ -17,6 +25,7 @@ fn main() -> ExitCode {
     })
 }
 
+#[cfg(windows)]
 fn gui_exit_code(result: anyhow::Result<()>, report_error: impl FnOnce(&str)) -> ExitCode {
     let Err(error) = result else {
         return ExitCode::SUCCESS;
@@ -29,7 +38,7 @@ fn gui_exit_code(result: anyhow::Result<()>, report_error: impl FnOnce(&str)) ->
     ExitCode::FAILURE
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use exile_core::{datapack::DATAPACK_FORMAT, game::Game};

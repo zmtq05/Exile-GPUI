@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeMap,
-    fmt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -11,31 +10,22 @@ use exile_core::{
     game::Game,
     guide::Guide,
     paths,
-    settings::{Paths, Settings, SettingsSaveError, default_font_size_for_dpi},
-    state::{AppState, Loaded, Notice, SlotState, load_or_default, slot_path},
+    settings::{Paths, Settings, default_font_size_for_dpi},
+    state::{AppState, Loaded, SlotState, load_or_default, slot_path},
 };
 use exile_platform::game::find_game;
 
 use super::{GuideFadeWatch, RuntimeAppState};
+pub use crate::startup_messages::PublicStartupError;
+pub(crate) use crate::startup_messages::{settings_save_error, state_recovery_notice};
 use crate::{
     datapack_update::RepairOutcome,
     dirs::{AppDirs, migrate_legacy_poe1},
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
+    startup_messages::settings_parse_error,
 };
-
-/// A redacted startup message suitable for the fatal dialog and log.
-#[derive(Debug)]
-pub struct PublicStartupError(pub(crate) String);
-
-impl fmt::Display for PublicStartupError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for PublicStartupError {}
 
 pub(super) fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
     let mut loaded = BTreeMap::new();
@@ -71,26 +61,6 @@ fn restore_slot_bank(
     notices.append(&mut bank.notices);
     bank.notices = notices;
     Ok(bank)
-}
-
-pub(crate) fn state_recovery_notice(key: impl Into<String>, notice: &Notice) -> UiNotice {
-    // The state store embeds the backup path in this recovery message.
-    let prefix = "손상된 상태 파일을 ";
-    let suffix = "에 보관하고 기본값으로 시작합니다.";
-    let text = if let Some(backup) = notice
-        .message
-        .strip_prefix(prefix)
-        .and_then(|message| message.strip_suffix(suffix))
-    {
-        let name = Path::new(backup).file_name().and_then(|name| name.to_str());
-        match name {
-            Some(name) => format!("{prefix}{name}{suffix}"),
-            None => "손상된 상태 파일을 보관하고 기본값으로 시작합니다.".to_owned(),
-        }
-    } else {
-        notice.message.clone()
-    };
-    UiNotice::new(key, text, NoticeLevel::Error)
 }
 
 pub(super) fn restore_startup_session(
@@ -175,35 +145,6 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
             ));
             Settings::default()
         }
-    }
-}
-
-fn settings_parse_error(line: u32, column: u32) -> String {
-    format!("설정 파일을 해석하지 못했습니다 (settings.toml:{line}:{column})")
-}
-
-pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
-    use SettingsSaveError::*;
-
-    match error {
-        Read(error) => format!(
-            "settings.toml: 설정 파일을 읽지 못했습니다 ({:?})",
-            error.kind()
-        ),
-        InvalidSettings(d) => settings_parse_error(d.line, d.column),
-        Parse(_) | NotATable | MissingSpan => {
-            "settings.toml: 설정 파일을 해석하지 못했습니다".into()
-        }
-        Save(_) => "settings.toml: 설정 파일을 저장하지 못했습니다".into(),
-        InvalidMapInfoOverride(_) => {
-            "settings.toml: 맵 모드 위험도 설정이 올바르지 않습니다".into()
-        }
-        InvalidFontSize(_) => "settings.toml: 글자 크기가 허용 범위를 벗어났습니다".into(),
-        InvalidOverlayOpacity(_) | InvalidAutoCloseMinutes(_) => error.to_string(),
-        InvalidGuideFadeSeconds(_) => {
-            "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
-        }
-        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(_) => error.to_string(),
     }
 }
 

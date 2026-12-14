@@ -13,7 +13,7 @@ Use this skill for `#[gpui::test]`, `TestAppContext` or `VisualTestContext` test
 
 - Only `exile-app` may depend on GPUI. `tests/logic/invariants.rs` (`crate_dependency_boundaries`) fails if `exile-core`, `exile-platform`, or `datapack-build` gains `gpui` or `gpui_platform`.
 - `crates/app/Cargo.toml` already enables `test-support` on the `gpui` **dev-dependency**, from the same workspace pin as the regular dependency. Keep `test-support` out of `[dependencies]`.
-- `#[gpui::test]` and `TestAppContext` run on GPUI's test platform and need no `gpui_platform`. The Windows-only `gpui_platform` `test-support` dev-dependency serves `tests/ui_shots.rs`, which opens real windows through `gpui_platform::application()`; it is not a `#[gpui::test]` suite.
+- `#[gpui::test]` and `TestAppContext` run on GPUI's test platform and need no `gpui_platform`. The `gpui_platform` `test-support` dev-dependency serves `tests/ui_shots.rs`, which is not a `#[gpui::test]` suite: on Windows it opens real hidden windows through `gpui_platform::application()` (`tools/ui-shots.ps1`); on Linux it drives `gpui::HeadlessAppContext` with the wgpu headless renderer and needs only a Vulkan driver such as lavapipe and a CJK font (`tools/ui-shots.sh`, CI workflow `ui-shots.yml`). Off Windows, `exile-platform` compiles a no-op stand-in (`crates/platform/src/unsupported.rs`) so the UI builds; the app itself still runs only on Windows.
 - All Zed crates share one rev (`gpui_pinned_rev_matches_lockfile`). Do not bump the pin to get a test API.
 
 ### Where tests live

@@ -18,7 +18,7 @@ use exile_core::{
 };
 use image::{ImageFormat, RgbaImage};
 
-use crate::{app::state_recovery_notice, session::UiNotice};
+use crate::{session::UiNotice, startup_messages::state_recovery_notice};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Template {

@@ -275,7 +275,13 @@ fn gpui_pinned_rev_matches_lockfile() {
     let workspace_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
 
     let mut pinned: Option<String> = None;
-    for crate_name in ["gpui", "gpui_platform", "http_client", "reqwest_client"] {
+    for crate_name in [
+        "gpui",
+        "gpui_platform",
+        "gpui_wgpu",
+        "http_client",
+        "reqwest_client",
+    ] {
         let rev = pinned_zed_rev(&workspace_toml, crate_name);
         assert_eq!(rev.len(), 40, "{crate_name} rev must be a 40-char SHA");
         assert!(

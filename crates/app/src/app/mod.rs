@@ -78,8 +78,8 @@ use crate::{
 
 use pumps::{CopyNoticeFiles, DebugRecording};
 pub(crate) use startup::{
-    default_pack_directory, load_managed_pack, load_startup_pack, settings_save_error,
-    startup_game, startup_settings, state_recovery_notice,
+    default_pack_directory, load_managed_pack, load_startup_pack, startup_game, startup_settings,
+    state_recovery_notice,
 };
 use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
 
