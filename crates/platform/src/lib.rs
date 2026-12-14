@@ -1,23 +1,48 @@
-#![cfg(windows)]
+//! Win32 호출을 모은 계층. Windows 밖에서는 `unsupported`의 같은 이름 모듈이 대신 들어가
+//! 앱 라이브러리가 빌드되게 한다(UI 스크린샷 같은 게임 없는 렌더링 전용).
 
+#[cfg(windows)]
 pub mod capture;
+#[cfg(windows)]
 pub mod clipboard;
+#[cfg(windows)]
 pub mod console;
+#[cfg(windows)]
 pub mod diag;
+#[cfg(windows)]
 pub mod dpi;
+#[cfg(windows)]
 pub mod elevation;
+#[cfg(windows)]
 pub mod file_id;
+#[cfg(windows)]
 pub mod fonts;
+#[cfg(windows)]
 pub mod game;
 pub mod hook;
+#[cfg(windows)]
 pub mod instance;
 pub mod keys;
+#[cfg(windows)]
 pub mod log_reader;
+#[cfg(windows)]
 pub mod mouse_pos;
+#[cfg(windows)]
 pub mod process;
+#[cfg(windows)]
 pub mod progress;
+#[cfg(windows)]
 pub mod send;
+#[cfg(windows)]
 pub mod window;
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(not(windows))]
+pub use unsupported::{
+    capture, clipboard, dpi, file_id, fonts, game, instance, log_reader, mouse_pos, progress, send,
+    window,
+};
 
 pub use exile_core::geometry::{PhysicalPoint, PhysicalRect};
 

@@ -36,8 +36,8 @@ use reqwest_client::ReqwestClient;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    app::PublicStartupError,
     session::{NoticeAction, NoticeLevel, UiNotice},
+    startup_messages::PublicStartupError,
 };
 
 pub(crate) const RELEASE_URL: &str =

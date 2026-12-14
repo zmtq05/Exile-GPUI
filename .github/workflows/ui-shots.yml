@@ -1,0 +1,65 @@
+name: UI shots
+
+# 게임 없는 UI 갤러리(crates/app/tests/ui_shots.rs)를 리눅스에서 lavapipe(CPU Vulkan)로
+# 렌더링해 PNG를 아티팩트로 올린다. 화면 서버는 필요 없다. 병합을 막지 않는 참고용 작업이다.
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - tools/ui-shots.sh
+      - .github/workflows/ui-shots.yml
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - tools/ui-shots.sh
+      - .github/workflows/ui-shots.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-shots-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GPUI 리눅스 플랫폼 빌드 의존성, CPU Vulkan 드라이버, 한글 글꼴.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev libglib2.0-dev libssl-dev libvulkan1 libwayland-dev \
+            libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
+            mesa-vulkan-drivers fonts-noto-cjk
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # 컴파일은 시간 제한 밖에서 끝내 둔다.
+      - run: cargo test -p exile-app --test ui_shots --no-run
+      - run: tools/ui-shots.sh --timeout 600
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-shots-linux
+          path: |
+            target/ui-shots/out/*.png
+            target/ui-shots/*.log
+          if-no-files-found: warn

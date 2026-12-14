@@ -18,7 +18,6 @@ log.workspace = true
 env_logger.workspace = true
 async-channel.workspace = true
 notify.workspace = true
-tray-icon.workspace = true
 image = { workspace = true, features = ["jpeg"] }
 clap = { workspace = true, features = ["derive"] }
 same-file.workspace = true
@@ -35,9 +34,17 @@ gpui = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true
 zip.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+tray-icon.workspace = true
+
 [target.'cfg(windows)'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support"] }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+# 게임 없는 UI 스크린샷(`tests/ui_shots.rs`)의 오프스크린 렌더러와 글꼴 셰이핑.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { workspace = true, features = ["test-support"] }
+gpui_wgpu.workspace = true
 
 [[bin]]
 name = "exile-gpui"

@@ -1,6 +1,9 @@
 //! Read back real GPUI rendering for game-free visual review in an isolated test process.
+//!
+//! Windows reads hidden native windows back through DirectX. Linux renders the same views
+//! offscreen with GPUI's headless test platform, a wgpu renderer and cosmic-text.
 
-#![cfg(all(windows, debug_assertions))]
+#![cfg(all(any(windows, target_os = "linux"), debug_assertions))]
 
 #[path = "ui_shots/fixtures.rs"]
 mod fixtures;
@@ -40,11 +43,13 @@ use exile_core::{
     geometry::{PhysicalRect, PhysicalSize},
     settings::{Hotkey, Settings},
 };
+#[cfg(windows)]
 use exile_platform::{Hwnd, window as native_window};
 use gpui::{
-    App, AppContext as _, AsyncApp, Context, Entity, PlatformInput, QuitMode, Render, ScrollDelta,
+    App, AppContext as _, AsyncApp, Context, Entity, PlatformInput, Render, ScrollDelta,
     ScrollEvent, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, point, px,
 };
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const FONT_SIZE: u8 = 14;
@@ -62,7 +67,7 @@ const SETTINGS: [SettingsSection; 10] = [
 ];
 
 #[test]
-#[ignore = "captures native GPUI windows via tools/ui-shots.ps1"]
+#[ignore = "captures GPUI windows via tools/ui-shots.ps1 or tools/ui-shots.sh"]
 fn capture_ui() -> Result<()> {
     let out = std::env::var_os("EXILE_GPUI_UI_SHOTS").context("EXILE_GPUI_UI_SHOTS is required")?;
     let out = std::path::absolute(out)?;
@@ -91,8 +96,18 @@ fn capture_ui() -> Result<()> {
     base.chat_macros.fast_travel.truncate(2);
     base.chat_macros.custom.truncate(1);
     let model = fixtures::session(&fixtures, &base)?;
-    exile_platform::dpi::enable_per_monitor_v2()?;
-    let (work, _) = native_window::settings_work_area(None)?;
+    #[cfg(windows)]
+    let work = {
+        exile_platform::dpi::enable_per_monitor_v2()?;
+        native_window::settings_work_area(None)?.0
+    };
+    #[cfg(not(windows))]
+    let work = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
     // Hidden gallery windows render at scale 1, like the fixed sizes of the other shots.
     let settings_content = SettingsWindow::content_size(FONT_SIZE);
     ensure!(
@@ -103,6 +118,7 @@ fn capture_ui() -> Result<()> {
     let settings_size = (rect.width, rect.height);
     let mut gallery = Gallery {
         out,
+        #[cfg(windows)]
         origin: (work.x + 32, work.y + 32),
         filtering: !only.is_empty(),
         only,
@@ -110,358 +126,362 @@ fn capture_ui() -> Result<()> {
     };
     let result = Rc::new(Cell::new(None));
     let finished = result.clone();
-    gpui_platform::application()
-        .with_quit_mode(QuitMode::Explicit)
-        .run(move |cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: FONT_SIZE,
-                overlay_opacity: base.ui.overlay_opacity,
-            });
-            cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
-            let model = cx.new(|_| model);
-            let condition_settings = cx.new(|_| {
-                UiSettings::new(
-                    base.clone(),
-                    home.path().join("settings.toml"),
-                    condition_list,
-                    |_| Ok(()),
-                )
-            });
-            let settings = cx.new(|_| {
-                UiSettings::new(base, home.path().join("settings.toml"), search_list, |_| {
-                    Ok(())
+    let start = move |cx: &mut App| {
+        let fonts = cx.text_system().all_font_names();
+        cx.set_global(Theme {
+            font_family: font_family(&fonts).into(),
+            font_size: FONT_SIZE,
+            overlay_opacity: base.ui.overlay_opacity,
+        });
+        cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
+        let model = cx.new(|_| model);
+        let condition_settings = cx.new(|_| {
+            UiSettings::new(
+                base.clone(),
+                home.path().join("settings.toml"),
+                condition_list,
+                |_| Ok(()),
+            )
+        });
+        let settings = cx.new(|_| {
+            UiSettings::new(base, home.path().join("settings.toml"), search_list, |_| {
+                Ok(())
+            })
+        });
+        cx.spawn(async move |cx| {
+            let _home = home;
+            gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
+                MenuWidget::new(WidgetModules {
+                    guide: true,
+                    campaign_timer: true,
+                    cheatsheets: true,
+                    anoints: true,
+                    map_tracker: true,
+                    ..Default::default()
                 })
-            });
-            let fonts = cx.text_system().all_font_names();
-            cx.spawn(async move |cx| {
-                let _home = home;
-                gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
-                    MenuWidget::new(WidgetModules {
-                        guide: true,
-                        campaign_timer: true,
-                        cheatsheets: true,
-                        anoints: true,
-                        map_tracker: true,
-                        ..Default::default()
-                    })
-                }).await;
-                for section in SETTINGS {
-                    let name = format!("settings-{}", section.token());
-                    gallery
-                        .shot(cx, &name, settings_size, |window, cx| {
-                            SettingsWindow::new(
-                                settings.clone(),
-                                model.clone(),
-                                fonts.clone(),
-                                section,
-                                window,
-                                cx,
-                            )
-                        })
-                        .await;
-                }
-                // The first vendor entry opens selected; its condition groups sit below the strings.
-                for (name, picker) in [
-                    ("settings-search-conditions", None),
-                    ("settings-search-conditions-picker", Some((1, 2))),
-                ] {
-                    gallery
-                        .prepared_shot(
+            }).await;
+            for section in SETTINGS {
+                let name = format!("settings-{}", section.token());
+                gallery
+                    .shot(cx, &name, settings_size, |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            section,
+                            window,
                             cx,
-                            name,
-                            settings_size,
-                            |window, cx| {
-                                SettingsWindow::new(
-                                    condition_settings.clone(),
-                                    model.clone(),
-                                    fonts.clone(),
-                                    SettingsSection::SearchStrings,
-                                    window,
-                                    cx,
-                                )
-                            },
-                            move |view, window, cx| match picker {
-                                Some((group, act)) => view.update(cx, |view, cx| {
-                                    view.open_search_area_picker(group, act, window, cx);
-                                }),
-                                None => {
-                                    let size = window.viewport_size();
-                                    window.dispatch_event(
-                                        PlatformInput::Scroll(ScrollEvent {
-                                            position: point(size.width * 0.75, size.height * 0.5),
-                                            delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
-                                            ..Default::default()
-                                        }),
-                                        cx,
-                                    );
-                                }
-                            },
                         )
-                        .await;
-                }
-                for (name, tab) in [
-                    (
-                        "settings-guide-character",
-                        exile_app::ui::settings_window::GuideTab::Character,
-                    ),
-                    (
-                        "settings-guide-gems",
-                        exile_app::ui::settings_window::GuideTab::Gems,
-                    ),
-                ] {
-                    gallery
-                        .shot(cx, name, settings_size, |window, cx| {
+                    })
+                    .await;
+            }
+            // The first vendor entry opens selected; its condition groups sit below the strings.
+            for (name, picker) in [
+                ("settings-search-conditions", None),
+                ("settings-search-conditions-picker", Some((1, 2))),
+            ] {
+                gallery
+                    .prepared_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
                             SettingsWindow::new(
-                                settings.clone(),
+                                condition_settings.clone(),
                                 model.clone(),
                                 fonts.clone(),
-                                SettingsSection::Guide,
+                                SettingsSection::SearchStrings,
                                 window,
                                 cx,
                             )
-                            .with_guide_tab(tab, cx)
-                        })
-                        .await;
-                }
-                gallery
-                    .shot(cx, "guide-panel", (440, 232), |_, cx| {
-                        GuidePanel::new(model.clone(), cx)
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "pob-notes", (440, 300), |_, cx| {
-                        let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
-                        view.set_limits(PhysicalSize { width: 440, height: 300 }, cx);
-                        view
-                    })
-                    .await;
-                gallery
-                    .shot(
-                        cx,
-                        "guide-select",
-                        guide_select::physical_size(FONT_SIZE, 2),
-                        |_, cx| GuideSelect::new(model.clone(), cx),
-                    )
-                    .await;
-                gallery
-                    .shot(cx, "map-info", (520, 430), |_, _| {
-                        MapInfoView::new(fixtures::map_report(), true)
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "map-tracker", (432, 430), |_, _| {
-                        MapTrackerView::new(fixtures::map_tracker())
-                    })
-                    .await;
-                gallery
-                    .shot(
-                        cx,
-                        "item-menu",
-                        (ItemMenuWindow::width(FONT_SIZE, 640), 192),
-                        |_, _| {
-                            ItemMenuWindow::new(vec![
-                                "아이템 위키".into(),
-                                "거래소 검색".into(),
-                                "빌드 참고".into(),
-                            ])
-                            .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()])
+                        },
+                        move |view, window, cx| match picker {
+                            Some((group, act)) => view.update(cx, |view, cx| {
+                                view.open_search_area_picker(group, act, window, cx);
+                            }),
+                            None => {
+                                let size = window.viewport_size();
+                                window.dispatch_event(
+                                    PlatformInput::Scroll(ScrollEvent {
+                                        position: point(size.width * 0.75, size.height * 0.5),
+                                        delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+                                        ..Default::default()
+                                    }),
+                                    cx,
+                                );
+                            }
                         },
                     )
                     .await;
-                let rows = search_rows();
-                let size = (
-                    search_menu::menu_width(FONT_SIZE, 640),
-                    search_menu::window_height(&rows, FONT_SIZE),
-                );
+            }
+            for (name, tab) in [
+                (
+                    "settings-guide-character",
+                    exile_app::ui::settings_window::GuideTab::Character,
+                ),
+                (
+                    "settings-guide-gems",
+                    exile_app::ui::settings_window::GuideTab::Gems,
+                ),
+            ] {
                 gallery
-                    .shot(cx, "search-menu", size, |_, cx| {
-                        let mut menu = SearchMenu::default();
-                        menu.set_context(
-                            search_menu::SearchContext {
-                                title: "전체 목록".into(),
-                                count: search_menu::result_count(&rows),
-                                hotkey: Some("Ctrl+D".into()),
-                                wheel_hint: true,
-                            },
+                    .shot(cx, name, settings_size, |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
                             cx,
-                        );
-                        menu.set_rows(rows, cx);
-                        menu
+                        )
+                        .with_guide_tab(tab, cx)
                     })
                     .await;
+            }
+            gallery
+                .shot(cx, "guide-panel", (440, 232), |_, cx| {
+                    GuidePanel::new(model.clone(), cx)
+                })
+                .await;
+            gallery
+                .shot(cx, "pob-notes", (440, 300), |_, cx| {
+                    let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
+                    view.set_limits(PhysicalSize { width: 440, height: 300 }, cx);
+                    view
+                })
+                .await;
+            gallery
+                .shot(
+                    cx,
+                    "guide-select",
+                    guide_select::physical_size(FONT_SIZE, 2),
+                    |_, cx| GuideSelect::new(model.clone(), cx),
+                )
+                .await;
+            gallery
+                .shot(cx, "map-info", (520, 430), |_, _| {
+                    MapInfoView::new(fixtures::map_report(), true)
+                })
+                .await;
+            gallery
+                .shot(cx, "map-tracker", (432, 430), |_, _| {
+                    MapTrackerView::new(fixtures::map_tracker())
+                })
+                .await;
+            gallery
+                .shot(
+                    cx,
+                    "item-menu",
+                    (ItemMenuWindow::width(FONT_SIZE, 640), 192),
+                    |_, _| {
+                        ItemMenuWindow::new(vec![
+                            "아이템 위키".into(),
+                            "거래소 검색".into(),
+                            "빌드 참고".into(),
+                        ])
+                        .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()])
+                    },
+                )
+                .await;
+            let rows = search_rows();
+            let size = (
+                search_menu::menu_width(FONT_SIZE, 640),
+                search_menu::window_height(&rows, FONT_SIZE),
+            );
+            gallery
+                .shot(cx, "search-menu", size, |_, cx| {
+                    let mut menu = SearchMenu::default();
+                    menu.set_context(
+                        search_menu::SearchContext {
+                            title: "전체 목록".into(),
+                            count: search_menu::result_count(&rows),
+                            hotkey: Some("Ctrl+D".into()),
+                            wheel_hint: true,
+                        },
+                        cx,
+                    );
+                    menu.set_rows(rows, cx);
+                    menu
+                })
+                .await;
+            gallery
+                .shot(cx, "cheatsheets", (760, 540), |_, _| {
+                    CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                })
+                .await;
+            gallery
+                .shot(cx, "anoints", (780, 620), |_, _| {
+                    use exile_core::{anoints::AnointDatabase, game::Game};
+                    let db = AnointDatabase::parse(Game::Poe1, r#"{
+                      "amulets": {
+                        "Swift Steps": {"recipe":"2,1,1","stats":["5% increased Movement Speed"]},
+                        "Vital Ward": {"recipe":"4,2,4","stats":["10% increased maximum Life","8% increased Armour"]},
+                        "Ember Guard": {"recipe":"7,3,2","stats":["+10% to Fire Resistance"]}
+                      },
+                      "rings": [{"recipe":"1,2","stats":["Your Fireball Towers deal 10% increased Damage"]}]
+                    }"#).unwrap();
+                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, std::sync::Arc::new(db), vec![9, 4])
+                })
+                .await;
+            gallery
+                .shot(cx, "notepad-pinned", (300, 76), |_, cx| {
+                    use exile_app::ui::notepad::{PinnedNotepadView, QolModel};
+                    let model = cx.new(|_| {
+                        let mut model = QolModel::default();
+                        model.notes.rename_tab("다음 목표");
+                        model.notes.edit_line(0, "저항 확인");
+                        model.notes.add_line();
+                        model.notes.edit_line(1, "보상 젬 받기");
+                        model.notes.toggle_pin();
+                        model
+                    });
+                    PinnedNotepadView::new(model, cx)
+                })
+                .await;
+            gallery
+                .shot(cx, "alarm", (380, 260), |_, cx| {
+                    use exile_app::ui::notepad::{AlarmView, QolModel};
+                    let model = cx.new(|_| {
+                        let mut model = QolModel::default();
+                        model.clock.start(std::time::Instant::now(), 5, None);
+                        model
+                    });
+                    AlarmView::new(model, cx)
+                })
+                .await;
+            // 여러 세트(탭 줄, `Early Game` 선택)와 한 세트(탭 줄 생략) 결과.
+            for (name, height, many) in
+                [("gem-links", 420, true), ("gem-links-compact", 300, false)]
+            {
                 gallery
-                    .shot(cx, "cheatsheets", (760, 540), |_, _| {
-                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "anoints", (780, 620), |_, _| {
-                        use exile_core::{anoints::AnointDatabase, game::Game};
-                        let db = AnointDatabase::parse(Game::Poe1, r#"{
-                          "amulets": {
-                            "Swift Steps": {"recipe":"2,1,1","stats":["5% increased Movement Speed"]},
-                            "Vital Ward": {"recipe":"4,2,4","stats":["10% increased maximum Life","8% increased Armour"]},
-                            "Ember Guard": {"recipe":"7,3,2","stats":["+10% to Fire Resistance"]}
-                          },
-                          "rings": [{"recipe":"1,2","stats":["Your Fireball Towers deal 10% increased Damage"]}]
-                        }"#).unwrap();
-                        exile_app::ui::anoints::AnointsView::new(Game::Poe1, std::sync::Arc::new(db), vec![9, 4])
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "notepad-pinned", (300, 76), |_, cx| {
-                        use exile_app::ui::notepad::{PinnedNotepadView, QolModel};
-                        let model = cx.new(|_| {
-                            let mut model = QolModel::default();
-                            model.notes.rename_tab("다음 목표");
-                            model.notes.edit_line(0, "저항 확인");
-                            model.notes.add_line();
-                            model.notes.edit_line(1, "보상 젬 받기");
-                            model.notes.toggle_pin();
-                            model
-                        });
-                        PinnedNotepadView::new(model, cx)
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "alarm", (380, 260), |_, cx| {
-                        use exile_app::ui::notepad::{AlarmView, QolModel};
-                        let model = cx.new(|_| {
-                            let mut model = QolModel::default();
-                            model.clock.start(std::time::Instant::now(), 5, None);
-                            model
-                        });
-                        AlarmView::new(model, cx)
-                    })
-                    .await;
-                // 여러 세트(탭 줄, `Early Game` 선택)와 한 세트(탭 줄 생략) 결과.
-                for (name, height, many) in
-                    [("gem-links", 420, true), ("gem-links-compact", 300, false)]
-                {
-                    gallery
-                        .shot(cx, name, (400, height), |_, _| {
-                            use exile_core::{
-                                datapack::DataPack,
-                                game::Game,
-                                gem_links::{LinkTarget, links_for},
-                                ids::GemId,
-                                pob::xml::parse_xml,
-                            };
-                            // 추적된 축소 데이터팩만 써서 어느 환경에서나 같은 샷을 만든다.
-                            let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)
-                                .expect("datapack-mini fixture");
-                            let xml = std::fs::read(fixtures.join("pob/fixed_build.xml"))
-                                .expect("fixed_build.xml PoB fixture");
-                            let pob = parse_xml(&xml, &pack).expect("parse PoB fixture");
-                            let target = LinkTarget::Cut(GemId::from(
-                                "Metadata/Items/Gems/SupportGemArcaneSurge",
-                            ));
-                            let mut sets = links_for(&pob, &target, &pack);
-                            if !many {
-                                sets.retain(|set| set.set_index == 5);
-                            }
-                            let selected = sets
-                                .iter()
-                                .position(|set| set.set_index == 5)
-                                .expect("Early Game 세트");
-                            GemLinksView::new(&pack, &target, sets)
-                                .with_width(400)
-                                .with_selected(selected)
-                                .with_level(Some(16))
-                        })
-                        .await;
-                }
-                if gallery.select("acquire-popup") {
-                    let purchase = cx.update(|cx| fixtures::purchase(model.read(cx)));
-                    let captured = match purchase {
-                        Ok(purchase) => {
-                            gallery
-                                .capture(
-                                    cx,
-                                    "acquire-popup",
-                                    (240, 96),
-                                    |_, cx| {
-                                        AcquireView::new(
-                                            model.clone(),
-                                            purchase,
-                                            240,
-                                            Rc::default(),
-                                            Rc::new(|_, _| {}),
-                                            cx,
-                                        )
-                                    },
-                                    |_, _, _| {},
-                                )
-                                .await
+                    .shot(cx, name, (400, height), |_, _| {
+                        use exile_core::{
+                            datapack::DataPack,
+                            game::Game,
+                            gem_links::{LinkTarget, links_for},
+                            ids::GemId,
+                            pob::xml::parse_xml,
+                        };
+                        // 추적된 축소 데이터팩만 써서 어느 환경에서나 같은 샷을 만든다.
+                        let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)
+                            .expect("datapack-mini fixture");
+                        let xml = std::fs::read(fixtures.join("pob/fixed_build.xml"))
+                            .expect("fixed_build.xml PoB fixture");
+                        let pob = parse_xml(&xml, &pack).expect("parse PoB fixture");
+                        let target = LinkTarget::Cut(GemId::from(
+                            "Metadata/Items/Gems/SupportGemArcaneSurge",
+                        ));
+                        let mut sets = links_for(&pob, &target, &pack);
+                        if !many {
+                            sets.retain(|set| set.set_index == 5);
                         }
-                        Err(error) => Err(error),
-                    };
-                    gallery.report("acquire-popup", captured);
-                }
-                gallery
-                    .shot(cx, "calibrate", (640, 360), fixtures::calibrate)
-                    .await;
-                gallery
-                    .shot(cx, "debug-panel", (610, 352), |_, cx| {
-                        DebugPanel::new(model.clone(), cx)
+                        let selected = sets
+                            .iter()
+                            .position(|set| set.set_index == 5)
+                            .expect("Early Game 세트");
+                        GemLinksView::new(&pack, &target, sets)
+                            .with_width(400)
+                            .with_selected(selected)
+                            .with_level(Some(16))
                     })
                     .await;
-                gallery
-                    .shot(cx, "toast", (432, 72), |_, _| {
-                        let notice = UiNotice::new(
-                            "sample",
-                            "견본 가이드를 불러왔습니다",
-                            NoticeLevel::Info,
-                        )
-                        .with_detail("1막 | 현재 해안지대");
-                        let id = NoticeQueue::default().push(notice.clone(), None);
-                        NoticeView::new(id, &notice, None, (432, 72), Rc::default())
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "toast-pob-level", (432, 76), |_, _| {
-                        let notice = UiNotice::new(
-                            "pob-level",
-                            "레벨 12: PoB 전환",
-                            NoticeLevel::Info,
-                        )
-                        .with_detail("트리\u{a0}「12-30\u{a0}클리어\u{a0}속도」 | 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 | 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 | 노트\u{a0}「Level\u{a0}12」");
-                        let id = NoticeQueue::default().push(notice.clone(), None);
-                        NoticeView::new(id, &notice, None, (432, 76), Rc::default())
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "toast-campaign-split", (432, 76), |_, _| {
-                        let notice = UiNotice::new(
-                            "campaign-split",
-                            "3막 완료 | 1:12:40",
-                            NoticeLevel::Info,
-                        )
-                        .with_detail("최고 기록 대비 −2:05 | 최고 1:14:45");
-                        let id = NoticeQueue::default().push(notice.clone(), None);
-                        NoticeView::new(id, &notice, None, (432, 76), Rc::default())
-                    })
-                    .await;
-                gallery
-                    .shot(cx, "toast-plain", (432, 56), |_, _| {
-                        let notice = UiNotice::new(
-                            "sample-plain",
-                            "지도 요약을 복사했습니다",
-                            NoticeLevel::Info,
-                        );
-                        let id = NoticeQueue::default().push(notice.clone(), None);
-                        NoticeView::new(id, &notice, None, (432, 56), Rc::default())
-                    })
-                    .await;
-                for name in std::mem::take(&mut gallery.only) {
-                    gallery.report(&name, Err(anyhow!("unknown screenshot name")));
-                }
-                finished.set(Some(gallery.failed));
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        });
+            }
+            if gallery.select("acquire-popup") {
+                let purchase = cx.update(|cx| fixtures::purchase(model.read(cx)));
+                let captured = match purchase {
+                    Ok(purchase) => {
+                        gallery
+                            .capture(
+                                cx,
+                                "acquire-popup",
+                                (240, 96),
+                                |_, cx| {
+                                    AcquireView::new(
+                                        model.clone(),
+                                        purchase,
+                                        240,
+                                        Rc::default(),
+                                        Rc::new(|_, _| {}),
+                                        cx,
+                                    )
+                                },
+                                |_, _, _| {},
+                            )
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                gallery.report("acquire-popup", captured);
+            }
+            gallery
+                .shot(cx, "calibrate", (640, 360), fixtures::calibrate)
+                .await;
+            gallery
+                .shot(cx, "debug-panel", (610, 352), |_, cx| {
+                    DebugPanel::new(model.clone(), cx)
+                })
+                .await;
+            gallery
+                .shot(cx, "toast", (432, 72), |_, _| {
+                    let notice = UiNotice::new(
+                        "sample",
+                        "견본 가이드를 불러왔습니다",
+                        NoticeLevel::Info,
+                    )
+                    .with_detail("1막 | 현재 해안지대");
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 72), Rc::default())
+                })
+                .await;
+            gallery
+                .shot(cx, "toast-pob-level", (432, 76), |_, _| {
+                    let notice = UiNotice::new(
+                        "pob-level",
+                        "레벨 12: PoB 전환",
+                        NoticeLevel::Info,
+                    )
+                    .with_detail("트리\u{a0}「12-30\u{a0}클리어\u{a0}속도」 | 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 | 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 | 노트\u{a0}「Level\u{a0}12」");
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 76), Rc::default())
+                })
+                .await;
+            gallery
+                .shot(cx, "toast-campaign-split", (432, 76), |_, _| {
+                    let notice = UiNotice::new(
+                        "campaign-split",
+                        "3막 완료 | 1:12:40",
+                        NoticeLevel::Info,
+                    )
+                    .with_detail("최고 기록 대비 −2:05 | 최고 1:14:45");
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 76), Rc::default())
+                })
+                .await;
+            gallery
+                .shot(cx, "toast-plain", (432, 56), |_, _| {
+                    let notice = UiNotice::new(
+                        "sample-plain",
+                        "지도 요약을 복사했습니다",
+                        NoticeLevel::Info,
+                    );
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 56), Rc::default())
+                })
+                .await;
+            for name in std::mem::take(&mut gallery.only) {
+                gallery.report(&name, Err(anyhow!("unknown screenshot name")));
+            }
+            finished.set(Some(gallery.failed));
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    };
+    #[cfg(windows)]
+    gpui_platform::application()
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(start);
+    #[cfg(not(windows))]
+    run_headless(start, &result)?;
     let failed = result
         .take()
         .context("GPUI exited before capture completed")?;
@@ -469,8 +489,51 @@ fn capture_ui() -> Result<()> {
     Ok(())
 }
 
+/// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.
+fn font_family(installed: &[String]) -> &'static str {
+    if cfg!(windows) || installed.iter().any(|font| font == theme::FONT_FAMILY) {
+        theme::FONT_FAMILY
+    } else {
+        LINUX_FONT_FAMILY
+    }
+}
+
+const LINUX_FONT_FAMILY: &str = "Noto Sans CJK KR";
+
+/// Drive the gallery on GPUI's deterministic test platform. Each test window renders through
+/// its own wgpu headless renderer, so windows start at scale 1 like the Windows shots.
+#[cfg(not(windows))]
+fn run_headless(start: impl FnOnce(&mut App), finished: &Cell<Option<usize>>) -> Result<()> {
+    use std::{collections::HashSet, sync::Arc};
+
+    let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new(LINUX_FONT_FAMILY));
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        text_system,
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(start);
+    let mut scaled = HashSet::new();
+    for _ in 0..100_000 {
+        cx.run_until_parked();
+        if finished.get().is_some() {
+            return Ok(());
+        }
+        for window in cx.update(|cx| cx.windows()) {
+            if scaled.insert(window.window_id()) {
+                cx.simulate_window_scale_factor_change(window, 1.0);
+            }
+        }
+        cx.advance_clock(Duration::from_millis(16));
+        // Let real threads, like the search list reader, make progress.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    bail!("UI screenshots did not finish");
+}
+
 struct Gallery {
     out: PathBuf,
+    #[cfg(windows)]
     origin: (i32, i32),
     filtering: bool,
     only: BTreeSet<String>,
@@ -528,6 +591,14 @@ impl Gallery {
     ) -> Result<PathBuf> {
         // The pinned VisualTestAppContext is macOS-only. DirectX can read the
         // scene back on Windows even when the native window stays hidden.
+        // Linux test windows take their client size from the requested bounds.
+        #[cfg(windows)]
+        let window_bounds = None;
+        #[cfg(not(windows))]
+        let window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds {
+            origin: point(px(0.), px(0.)),
+            size: gpui::size(px(width as f32), px(height as f32)),
+        }));
         #[expect(
             clippy::disallowed_methods,
             reason = "오프스크린 UI 스냅샷 캡처 테스트 전용"
@@ -543,35 +614,15 @@ impl Gallery {
                     is_minimizable: false,
                     titlebar: None,
                     window_background: WindowBackgroundAppearance::Transparent,
+                    window_bounds,
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| build(window, cx)),
             )
         })?;
         let captured = async {
-            let hwnd = cx.update_window(window.into(), |_, window, _| -> Result<_> {
-                let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
-                    bail!("expected a Win32 window");
-                };
-                Ok(Hwnd(handle.hwnd.get()))
-            })??;
-            let (x, y) = self.origin;
-            // Moving onto the primary monitor can change the native frame at its DPI.
-            for _ in 0..2 {
-                let outer =
-                    native_window::outer_rect(hwnd).context("measure hidden native window")?;
-                let (frame_w, frame_h) = native_window::settings_frame(hwnd, outer)?;
-                let target = PhysicalRect {
-                    x,
-                    y,
-                    width: width + frame_w,
-                    height: height + frame_h,
-                };
-                if outer == target {
-                    break;
-                }
-                native_window::place_now(hwnd, target)?;
-            }
+            #[cfg(windows)]
+            self.place(cx, window.into(), (width, height))?;
             // Allow queued resize events and the search settings' fixture read to settle.
             cx.background_executor()
                 .timer(Duration::from_millis(64))
@@ -613,6 +664,41 @@ impl Gallery {
             })
             .await?;
         Ok(path)
+    }
+}
+
+#[cfg(windows)]
+impl Gallery {
+    /// Size the hidden native window so its client area is exactly the shot size.
+    fn place(
+        &self,
+        cx: &mut AsyncApp,
+        window: gpui::AnyWindowHandle,
+        (width, height): (u32, u32),
+    ) -> Result<()> {
+        let hwnd = cx.update_window(window, |_, window, _| -> Result<_> {
+            let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
+                bail!("expected a Win32 window");
+            };
+            Ok(Hwnd(handle.hwnd.get()))
+        })??;
+        let (x, y) = self.origin;
+        // Moving onto the primary monitor can change the native frame at its DPI.
+        for _ in 0..2 {
+            let outer = native_window::outer_rect(hwnd).context("measure hidden native window")?;
+            let (frame_w, frame_h) = native_window::settings_frame(hwnd, outer)?;
+            let target = PhysicalRect {
+                x,
+                y,
+                width: width + frame_w,
+                height: height + frame_h,
+            };
+            if outer == target {
+                break;
+            }
+            native_window::place_now(hwnd, target)?;
+        }
+        Ok(())
     }
 }
 

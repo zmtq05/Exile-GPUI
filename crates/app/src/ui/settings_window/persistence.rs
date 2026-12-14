@@ -16,8 +16,8 @@ use super::{
     ApplyResult, DatapackStatus, SaveState, SearchSaveResult, SettingsSection, UiSettings,
 };
 use crate::{
-    app::settings_save_error,
     datapack_update::{UpdateControl, UpdateState},
+    startup_messages::settings_save_error,
     ui::theme::Theme,
 };
 
