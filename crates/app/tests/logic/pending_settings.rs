@@ -89,7 +89,7 @@ fn conflict_error_follows_last_edit() {
         model.errors(),
         &[FieldError {
             key: Some(SettingKey::GuidePrev),
-            message: "다음 단계과(와) 같은 키입니다".into(),
+            message: "다음 단계와 같은 키입니다".into(),
             warning: false,
         }]
     );
@@ -98,7 +98,7 @@ fn conflict_error_follows_last_edit() {
         model.errors(),
         &[FieldError {
             key: Some(SettingKey::GuideNext),
-            message: "이전 단계과(와) 같은 키입니다".into(),
+            message: "이전 단계와 같은 키입니다".into(),
             warning: false,
         }]
     );
