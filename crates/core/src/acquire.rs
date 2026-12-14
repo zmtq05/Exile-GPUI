@@ -180,6 +180,19 @@ struct GemSources {
     incomplete: bool,
 }
 
+// A cheap rejection key for the many vendor rows that don't contain a planned gem.
+// Buckets may collide; the full ID lookup still decides whether a row is relevant.
+fn vendor_bucket(id: &GemId) -> usize {
+    let name = id.as_str().as_bytes();
+    let [.., previous, last] = name else {
+        return usize::from(name.last().copied().unwrap_or_default());
+    };
+    usize::from(
+        last.wrapping_add(previous.rotate_left(3))
+            .wrapping_add(name.len() as u8),
+    )
+}
+
 /// Plan once per unique enabled gem, using the PoB's class, not UI conditions.
 ///
 /// Invalid selection lengths stop PoB-dependent planning without changing the
@@ -254,7 +267,14 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     let mut unresolved_pages = BTreeSet::new();
     let mut unresolved_ids = BTreeSet::new();
     if let Some(vendor) = &pack.vendor {
+        let mut wanted = [false; 256];
+        for id in sources.keys() {
+            wanted[vendor_bucket(id)] = true;
+        }
         for reward in &vendor.rewards {
+            if !wanted[vendor_bucket(&reward.gem)] {
+                continue;
+            }
             let Some(gem) = sources.get_mut(&reward.gem) else {
                 continue;
             };
