@@ -305,6 +305,11 @@ fn generic_reward_notices_read_every_stat_alias() {
         ("passive skill point", "패시브 스킬 포인트", PassivePoint),
         ("passive skill points", "패시브 스킬 포인트", PassivePoint),
         (
+            "weapon set passive skill point",
+            "무기 세트 패시브 스킬 포인트",
+            WeaponSetPoint,
+        ),
+        (
             "weapon set passive skill points",
             "무기 세트 패시브 스킬 포인트",
             WeaponSetPoint,
@@ -323,6 +328,7 @@ fn generic_reward_notices_read_every_stat_alias() {
         ),
         ("increased maximum Life", "최대 생명력", MaximumLife),
         ("increased maximum Mana", "최대 마나", MaximumMana),
+        ("Charm Slot", "호신부 슬롯", CharmSlot),
         ("Charm Slots", "호신부 슬롯", CharmSlot),
         (
             "increased Charm Charges gained",
