@@ -4,7 +4,9 @@ name: Datapack
 # - 최근 리그 패치(앞 두 자리가 바뀐 패치)가 공개된 지 EARLY_DAYS일 안이면 30분마다,
 #   그 밖에는 3시간마다(UTC 0·3·6…시) 확인한다.
 # - check·replay를 통과하고 공개 팩과 달라진 파일이 game/ 아래와 meta.json뿐이면 바로 올린다.
-#   그 밖의 파일도 바뀌면 `datapack-release` environment 승인을 기다린다.
+#   그 밖의 파일도 바뀌면 `datapack-release` environment를 거친다. 소유자 결정(2026-12-14)으로
+#   이 environment에는 Required reviewers를 두지 않아 승인 없이 올라간다. 승인을 다시 받으려면
+#   environment에 Required reviewers를 추가한다.
 # 
 
 on:
@@ -308,14 +310,5 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: 승인 environment 보호 확인
-        run: |
-          # environment가 없으면 GitHub가 보호 없이 새로 만들어 바로 통과시키므로 직접 확인한다.
-          reviewers=$(gh api "repos/$REPO/environments/datapack-release" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' || echo 0)
-          if [ "$reviewers" -lt 1 ]; then
-            echo "::error::datapack-release environment에 Required reviewers가 없어 배포하지 않습니다."
-            exit 1
-          fi
       - run: gh run download "${{ github.run_id }}" --repo "$REPO" -n "datapack-${{ matrix.game }}"
       - run: pwsh -File tools/release/publish-datapack.ps1 -Zip "datapack-${{ matrix.game }}.zip"
