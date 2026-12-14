@@ -187,24 +187,22 @@ pub(super) fn check_game_executables(settings: &Settings) -> Result<(), Settings
 pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
     use SettingKey::*;
 
+    // Same names as the danger badges in the settings window.
     let lists = [
-        (MapInfoCritical, &settings.critical),
-        (MapInfoWarn, &settings.warn),
-        (MapInfoIgnored, &settings.ignored),
+        (MapInfoCritical, "치명", &settings.critical),
+        (MapInfoWarn, "주의", &settings.warn),
+        (MapInfoIgnored, "무해", &settings.ignored),
     ];
     let mut errors = Vec::new();
-    for (key, ids) in lists {
+    for (key, _, ids) in lists {
         for id in ids {
             let message = if !all_rules().iter().any(|rule| rule.id == id) {
                 format!("알 수 없는 맵 모드 규칙 ID: {id}")
-            } else if let Some((other, _)) = lists
+            } else if let Some((_, other, _)) = lists
                 .iter()
-                .find(|(other, other_ids)| *other != key && other_ids.contains(id))
+                .find(|(other, _, other_ids)| *other != key && other_ids.contains(id))
             {
-                format!(
-                    "맵 모드 규칙 ID {id}이(가) {} 목록에도 있습니다",
-                    other.name()
-                )
+                format!("맵 모드 규칙 ID {id}이(가) {other} 목록에도 있습니다")
             } else {
                 continue;
             };
