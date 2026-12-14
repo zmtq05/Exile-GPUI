@@ -95,7 +95,7 @@ fn empty_poe2_anoints_show_the_data_notice_without_ring_tabs() {
     let mut app = TestAppContext::single();
     let cx = open(&mut app, Game::Poe2, AnointDatabase::default(), vec![]);
     assert!(
-        cx.debug_bounds("anoints-result-status:데이터 팩에 성유/감정 자료가 없습니다")
+        cx.debug_bounds("anoints-result-status:데이터 팩에 성유 / 감정 자료가 없습니다")
             .is_some()
     );
     assert!(cx.debug_bounds("anoints-rings").is_none());

@@ -48,7 +48,7 @@ impl SettingsWindow {
             self.refresh_user_sheets(cx);
         }
         self.copy_diagnostics_task = None;
-        self.copy_diagnostics_error = false;
+        self.copy_diagnostics_result = None;
         self.shortcut_error = None;
         self.font_open = false;
         self.pending_input_focus = None;

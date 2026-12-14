@@ -10,11 +10,14 @@ use super::{
     theme::{self, ButtonKind, Theme},
 };
 
+const EMPTY_HINT: &str = "PoB 코드 복사 후 ‘가져오기’를 누르세요";
+
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
     let row = (8. + theme::FONT_SIZE * 1.35) * ratio;
     let list_height = if rows == 0 {
-        (32. + theme::FONT_SIZE * 1.35) * ratio
+        // Empty message plus the 11px hint line under it.
+        (32. + theme::FONT_SIZE * 1.35 + 4. + 11. * 1.35) * ratio
     } else {
         rows as f32 * row
     };
@@ -88,7 +91,7 @@ impl Render for GuideSelect {
             .when(rows.is_empty(), |list| {
                 list.child(theme::empty_state_with_hint(
                     "선택할 가이드가 없습니다",
-                    "설정 > 액트 가이드 > 캐릭터 / PoB에서 가이드를 추가하세요",
+                    EMPTY_HINT,
                     theme,
                     scale,
                 ))

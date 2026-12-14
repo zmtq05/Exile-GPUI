@@ -495,7 +495,7 @@ impl Render for MapInfoView {
                         })
                         .when(!report.unknown_mods.is_empty(), |warning| {
                             warning.child(div().child(format!(
-                                "인식하지 못한 모드 {}개 — 직접 확인하세요",
+                                "인식하지 못한 모드가 {}개 있습니다. 직접 확인하세요",
                                 report.unknown_mods.len()
                             )))
                         }),

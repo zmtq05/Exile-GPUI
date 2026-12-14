@@ -1574,7 +1574,7 @@ fn anoints_settings_displays_loaded_recipe_count() {
 fn anoints_settings_switch_off_badge_hotkey_and_missing_vendor_status() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Anoints);
     assert!(opened.shows(
-        "settings-anoints-data:데이터 팩에 성유/감정 자료가 없습니다 (vendor/anoints.json)"
+        "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (vendor/anoints.json)"
     ));
     assert!(!opened.shows("settings-section-anoints-off"));
     opened.click("settings-anoints-enabled");

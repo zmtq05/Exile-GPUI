@@ -88,7 +88,7 @@ pub enum LoadStatus {
     Loaded(usize),
 }
 
-const EMPTY_MESSAGE: &str = "데이터 팩에 성유/감정 자료가 없습니다";
+const EMPTY_MESSAGE: &str = "데이터 팩에 성유 / 감정 자료가 없습니다";
 
 impl LoadStatus {
     pub fn label(self) -> String {

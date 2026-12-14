@@ -358,7 +358,7 @@ impl Render for AnointsView {
             });
         let rows = self.results();
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
-            "데이터 팩에 성유/감정 자료가 없습니다".to_owned()
+            "데이터 팩에 성유 / 감정 자료가 없습니다".to_owned()
         } else if rows.is_empty() {
             "조건에 맞는 조합이 없습니다".to_owned()
         } else {
