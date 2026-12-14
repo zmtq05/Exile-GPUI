@@ -774,7 +774,7 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
         (
             "SoulCore",
             "Greater Storm Rune",
-            "상급 폭풍 룬",
+            "상위 폭풍 룬",
             false,
             false,
         ),
@@ -998,10 +998,10 @@ fn poe2_augments_link_rune_soul_core_and_idol_pages() {
 
 #[test]
 fn poe2_augment_keeps_tier_prefix_even_when_it_matches_quality() {
-    let clip = "아이템 종류: 증강물\r\n아이템 희귀도: 화폐\r\n상급 폭풍 룬\r\n--------";
+    let clip = "아이템 종류: 증강물\r\n아이템 희귀도: 화폐\r\n상위 폭풍 룬\r\n--------";
     let item = parse(clip, &POE2).unwrap();
-    assert_eq!(item.name, "상급 폭풍 룬");
-    assert_eq!(item.base.as_deref(), Some("상급 폭풍 룬"));
+    assert_eq!(item.name, "상위 폭풍 룬");
+    assert_eq!(item.base.as_deref(), Some("상위 폭풍 룬"));
     let m = build(&item, clip, &POE2);
     assert_eq!(labels(&m), ["wiki: greater storm rune", "wiki: runes"]);
     link(

@@ -405,7 +405,7 @@ fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
     cx.simulate_click(boots, Modifiers::default());
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("cheat-sheet-row-에스타준티의 회복 영혼 핵")
+        cx.debug_bounds("cheat-sheet-row-에스타준티의 요양의 영혼 핵")
             .is_some()
     );
     assert!(cx.debug_bounds("cheat-sheet-row-멧돼지 우상").is_none());
@@ -467,9 +467,9 @@ fn socket_focus_shows_only_matching_effects_and_recovers_from_empty_recommendati
         cx.simulate_click(center, Modifiers::default());
         cx.run_until_parked();
     };
-    let weapon = "cheatsheet-cell-철 룬-공격 무기";
+    let weapon = "cheatsheet-cell-철 룬-무도 무기";
     let armour = "cheatsheet-cell-철 룬-방어구";
-    let body_rune = "cheat-sheet-row-육체 룬";
+    let body_rune = "cheat-sheet-row-육신 룬";
     let hint = "추천 항목이 없습니다. ‘추천만’을 꺼 보세요.";
     cx.simulate_resize(size(px(440.), px(540.)));
     cx.run_until_parked();
@@ -487,7 +487,7 @@ fn socket_focus_shows_only_matching_effects_and_recovers_from_empty_recommendati
     click(cx, "cheatsheet-filter-high");
     assert!(cx.debug_bounds(hint).is_none());
     assert!(
-        cx.debug_bounds("cheatsheet-cell-에스타준티의 회복 영혼 핵-장화")
+        cx.debug_bounds("cheatsheet-cell-에스타준티의 요양의 영혼 핵-장화")
             .is_some()
     );
     click(cx, "cheatsheet-filter-7");

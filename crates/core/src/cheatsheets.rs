@@ -56,7 +56,7 @@ impl SheetTab {
             Self::Incursion => "침공",
             Self::VendorRecipes => "상인 레시피",
             Self::HeistExpedition => "강탈 / 탐험",
-            Self::SocketAugments => "룬, 영혼 핵, 탈리스만",
+            Self::SocketAugments => "룬, 영혼 핵, 우상",
             Self::AscendancyTrials => "전직 시련",
             Self::CampaignRewards => "캠페인 선택 보상",
         }
@@ -73,8 +73,7 @@ impl SheetTab {
             .copied()
             .find(|label| normalized_chars(label).eq(normalized_chars(filter)))?;
         Some(match label {
-            "무기" => "공격 무기",
-            "방패" => "방패, 버클러",
+            "무기" => "무도 무기",
             header => header,
         })
     }
@@ -788,37 +787,37 @@ static HEIST_EXPEDITION: CheatSheet = CheatSheet {
 };
 
 const POE2_SOCKETS: CheatSheet = CheatSheet {
-    data_version: "0.5.5",
+    data_version: "1.0",
     tab: SheetTab::SocketAugments,
-    title: "룬, 영혼 핵, 탈리스만",
-    summary: "장비 부위별 대표 소켓 효과 | 0.5.5 기준",
+    title: "룬, 영혼 핵, 우상",
+    summary: "장비 부위별 대표 소켓 효과 | 1.0 기준",
     rows: &[
         row(
             "철 룬",
             "룬: Iron Rune",
             &[
-                cell("공격 무기", "물리 피해 16% 증가", High),
-                cell("마법봉, 지팡이", "주문 피해 25% 증가", High),
+                cell("무도 무기", "물리 피해 16% 증가", High),
+                cell("마법봉, 지팡이", "주문 피해 40% 증가", High),
                 cell("방어구", "방어도, 회피, 에너지 보호막 16% 증가", Normal),
             ],
         ),
         row(
-            "육체 룬",
+            "육신 룬",
             "룬: Body Rune",
             &[
-                cell("공격 무기", "물리 피해의 4%를 생명력으로 흡수", Normal),
-                cell("마법봉, 지팡이", "최대 에너지 보호막 +40", Normal),
-                cell("방어구", "최대 생명력 +45", High),
+                cell("무도 무기", "물리 공격 피해의 6%를 생명력으로 흡수", Normal),
+                cell("마법봉, 지팡이", "에너지 보호막 최대치 +45", Normal),
+                cell("방어구", "생명력 최대치 +60", High),
             ],
         ),
         row(
-            "상급 폭풍 룬",
+            "상위 폭풍 룬",
             "룬: Greater Storm Rune",
             &[
-                cell("공격 무기", "번개 피해 1~30 추가", Normal),
+                cell("무도 무기", "번개 피해 1~30 추가", Normal),
                 cell(
                     "마법봉, 지팡이",
-                    "피해의 10%를 추가 번개 피해로 획득",
+                    "피해의 16%를 추가 번개 피해로 획득",
                     Normal,
                 ),
                 cell("방어구", "번개 저항 +18%", High),
@@ -828,54 +827,54 @@ const POE2_SOCKETS: CheatSheet = CheatSheet {
             "지콰니의 영혼 핵",
             "영혼 핵: Soul Core of Jiquani",
             &[
-                cell("공격 무기", "처치 시 최대 생명력의 5% 회복", Normal),
+                cell("무도 무기", "처치 시 최대 생명력의 5% 회복", Normal),
                 cell("갑옷", "최대 생명력 5% 증가", High),
             ],
         ),
         row(
-            "에스타준티의 회복 영혼 핵",
+            "에스타준티의 요양의 영혼 핵",
             "영혼 핵: Estazunti’s Soul Core of Convalescence",
             &[
                 cell("투구", "받은 피해의 10%를 생명력으로 회생", Normal),
-                cell("장화", "회생 효과 속도 15% 증가", Normal),
+                cell("장화", "회생 효과의 속도 15% 증가", Normal),
             ],
         ),
         row(
             "멧돼지 우상",
-            "탈리스만: Boar Idol",
+            "우상: Boar Idol",
             &[
                 cell("장갑", "근접 명중 시 격노 1 획득", High),
                 cell(
                     "셉터",
-                    "위세 내 동료가 내 최대 생명력의 0.5%를 매초 재생",
+                    "접근해 있는 동료가 내 최대 생명력의 0.5%를 매초 재생",
                     Normal,
                 ),
             ],
         ),
         row(
             "영장류 우상",
-            "탈리스만: Primate Idol",
+            "우상: Primate Idol",
             &[
                 cell("투구", "소환수 최대 생명력 15% 증가", Normal),
-                cell("셉터", "위세 내 동료가 주는 피해 40% 증가", High),
+                cell("셉터", "접근해 있는 동료가 주는 피해 40% 증가", High),
             ],
         ),
         row(
-            "황소 우상",
-            "탈리스만: Ox Idol",
+            "소 우상",
+            "우상: Ox Idol",
             &[
-                cell("방패, 버클러", "막기 확률 15% 증가", High),
-                cell("셉터", "위세 내 동료의 모든 원소 저항 +12%", Normal),
+                cell("방패", "막기 확률 15% 증가", High),
+                cell("셉터", "접근해 있는 동료의 모든 원소 저항 +12%", Normal),
             ],
         ),
     ],
 };
 
 const POE2_TRIALS: CheatSheet = CheatSheet {
-    data_version: "0.5.5",
+    data_version: "1.0",
     tab: SheetTab::AscendancyTrials,
     title: "전직 시련",
-    summary: "전직이 목표라면 생존과 완료 조건을 보상보다 먼저 확인",
+    summary: "전직이 목표라면 생존과 완료 조건을 보상보다 먼저 확인 | 1.0 기준",
     rows: &[
         row(
             "명예 회복 금지",
@@ -883,6 +882,15 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
             &[cell(
                 "위험",
                 "시련 도중 명예를 회복할 수 없다. 다음 층까지 갈 때 특히 위험하다.",
+                High,
+            )],
+        ),
+        row(
+            "룬 수호 피해도 명예 손실",
+            "세케마: 1.0 변경",
+            &[cell(
+                "위험",
+                "룬 수호가 받은 피해도 명예를 깎는다. 룬 수호로 버티는 빌드도 명예 저항과 회복 수단을 챙긴다.",
                 High,
             )],
         ),
