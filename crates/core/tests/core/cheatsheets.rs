@@ -76,6 +76,26 @@ fn filter_matches_names_subtitles_headers_and_cell_text_ignoring_case_and_space(
 }
 
 #[test]
+fn text_filters_keep_fields_and_tabs_separate() {
+    let trials = SheetTab::AscendancyTrials;
+    let campaign = SheetTab::CampaignRewards;
+    let query = Some(" BrAn DeD\u{3000} BalBaLAKh ");
+    let trial_match = filter_tab_rows(trials, true, query);
+    assert_eq!(trial_match.len(), 1);
+    assert_eq!(trial_match[0].name, "명예 회복 금지");
+    assert!(filter_tab_rows(campaign, false, query).is_empty());
+
+    // A cell header plus the start of its description is not a single searchable field.
+    assert!(filter_rows(trials, "위험 시련 도중").is_empty());
+    assert_eq!(filter_tab_rows(trials, false, query), trial_match);
+    assert_eq!(
+        filter_rows(campaign, " 클리어 펠 ")[0].name,
+        "초반 고정 보상"
+    );
+    assert!(filter_tab_rows(campaign, true, Some("클리어펠")).is_empty());
+}
+
+#[test]
 fn quick_filters_match_rows_in_each_tab() {
     for (tab, expected) in [
         (SheetTab::Betrayal, &["수송", "방어", "연구", "개입"][..]),
