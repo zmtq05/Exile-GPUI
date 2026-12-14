@@ -294,7 +294,9 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
         .center();
     cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
     let error = "settings-copy-diagnostics-error";
+    let done = "settings-copy-diagnostics-done";
     assert!(cx.debug_bounds(error).is_none());
+    assert!(cx.debug_bounds(done).is_none());
 
     for succeeds in [false, true] {
         cx.simulate_click(copy, modifiers);
@@ -307,9 +309,13 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
                 .as_deref(),
             Some("sentinel")
         );
+        // A pending copy shows neither result.
+        assert!(cx.debug_bounds(error).is_none());
+        assert!(cx.debug_bounds(done).is_none());
         release.try_send(succeeds).unwrap();
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds(error).is_some(), !succeeds);
+        assert_eq!(cx.debug_bounds(done).is_some(), succeeds);
         assert!(cx.debug_bounds("settings-save-error").is_none());
         if !succeeds {
             assert!(writes.is_empty());

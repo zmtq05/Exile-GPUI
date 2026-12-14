@@ -732,12 +732,17 @@ impl SettingsWindow {
                         }
                     })),
             )
-            .when(self.copy_diagnostics_error, |section| {
-                section.child(
+            .when_some(self.copy_diagnostics_result, |section, copied| {
+                section.child(if copied {
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "settings-copy-diagnostics-done".into())
+                        .child("복사했습니다")
+                } else {
                     theme::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-copy-diagnostics-error".into())
-                        .child(COPY_ERROR),
-                )
+                        .child(COPY_ERROR)
+                })
             });
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         div()

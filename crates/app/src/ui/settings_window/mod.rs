@@ -268,7 +268,8 @@ pub struct SettingsWindow {
     font_composing: bool,
     font_open: bool,
     font_error: bool,
-    copy_diagnostics_error: bool,
+    /// `Some(true)` after a copy lands, `Some(false)` after it fails.
+    copy_diagnostics_result: Option<bool>,
     shortcut_error: Option<String>,
     shortcut_task: Option<Task<()>>,
     user_sheets: Vec<super::cheatsheets::UserSheetEntry>,
@@ -406,7 +407,7 @@ impl SettingsWindow {
             font_composing: false,
             font_open: false,
             font_error: false,
-            copy_diagnostics_error: false,
+            copy_diagnostics_result: None,
             shortcut_error: None,
             shortcut_task: None,
             user_sheets: Vec::new(),
@@ -500,11 +501,12 @@ impl SettingsWindow {
             debug.log_paused,
         );
         let written = TextInputClipboard::copy_text(summary, cx);
+        self.copy_diagnostics_result = None;
         self.copy_diagnostics_task = Some(cx.spawn(async move |view, cx| {
-            let failed = !written.await;
+            let copied = written.await;
             let _ = view.update(cx, |view, cx| {
                 view.copy_diagnostics_task = None;
-                view.copy_diagnostics_error = failed;
+                view.copy_diagnostics_result = Some(copied);
                 cx.notify();
             });
         }));
