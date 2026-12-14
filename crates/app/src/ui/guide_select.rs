@@ -86,7 +86,12 @@ impl Render for GuideSelect {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .when(rows.is_empty(), |list| {
-                list.child(theme::empty_state("선택할 가이드가 없습니다", theme, scale))
+                list.child(theme::empty_state_with_hint(
+                    "선택할 가이드가 없습니다",
+                    "설정 > 액트 가이드 > 캐릭터 / PoB에서 가이드를 추가하세요",
+                    theme,
+                    scale,
+                ))
             });
         for row in rows {
             let number = row.number;

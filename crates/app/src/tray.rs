@@ -60,12 +60,14 @@ impl TrayStatus {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::HookDead => "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요",
-            Self::RestartFailed => "게임 전환 재시작 실패 — 앱을 직접 다시 시작하세요",
+            Self::RestartFailed => "게임 전환 재시작에 실패했습니다. 앱을 직접 다시 시작하세요",
             Self::Waiting => "대기 중: 게임 실행 시 자동 감지",
-            Self::Elevated => "게임이 관리자 권한 — Exile-GPUI도 관리자 권한으로 실행하세요",
-            Self::HookFailed => "단축키 입력 감시 시작 실패 — 단축키 설정을 확인하세요",
-            Self::LogUnreadable => "게임 로그를 읽지 못함 — 설정의 로그 파일 경로를 확인하세요",
-            Self::LogPaused => "로그 멈춤 — 가이드, 맵 기록이 멈췄습니다",
+            Self::Elevated => "게임이 관리자 권한입니다. Exile-GPUI도 관리자 권한으로 실행하세요",
+            Self::HookFailed => "단축키 입력 감시를 시작하지 못했습니다. 단축키 설정을 확인하세요",
+            Self::LogUnreadable => {
+                "게임 로그를 읽지 못했습니다. 설정의 로그 파일 경로를 확인하세요"
+            }
+            Self::LogPaused => "로그 멈춤 중입니다. 가이드와 맵 기록이 진행되지 않습니다",
             Self::Connected => "연결됨",
         }
     }
@@ -229,7 +231,7 @@ impl Tray {
         let status_item = MenuItem::with_id(STATUS_ID, TrayStatus::Waiting.text(), false, None);
         let status_separator = PredefinedMenuItem::separator();
         let settings = MenuItem::new("설정", true, None);
-        let open_settings = MenuItem::new("설정 폴더", true, None);
+        let open_settings = MenuItem::new("설정 폴더 열기", true, None);
         let calibrate = MenuItem::new("화면 보정", false, None);
         let toggle_cheatsheet = OverlayMenuItem::new(CHEATSHEET_LABELS);
         let toggle_notepad = CheckMenuItem::new("고정 메모", false, false, None);
@@ -239,6 +241,9 @@ impl Tray {
         let open_map_runs_folder = MenuItem::new("맵 기록 폴더 열기", true, None);
         let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
         let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
+        let folders_separator = PredefinedMenuItem::separator();
+        let overlays_separator = PredefinedMenuItem::separator();
+        let tools_separator = PredefinedMenuItem::separator();
         let separator = PredefinedMenuItem::separator();
         let restart = MenuItem::new("다시 시작", true, None);
         let quit = MenuItem::new("종료", true, None);
@@ -261,14 +266,17 @@ impl Tray {
             &status_item,
             &status_separator,
             &settings,
+            &folders_separator,
             &open_settings,
-            &calibrate,
+            &open_map_runs_folder,
+            &overlays_separator,
             &toggle_cheatsheet.item,
             &toggle_anoints.item,
             &toggle_notepad,
             &toggle_alarm.item,
             &toggle_map_tracker.item,
-            &open_map_runs_folder,
+            &tools_separator,
+            &calibrate,
             &toggle_debug,
             &toggle_log_pause,
             &separator,

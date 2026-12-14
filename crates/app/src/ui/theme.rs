@@ -253,6 +253,27 @@ pub(super) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div 
         .child(text)
 }
 
+/// Empty state with a second line that tells the user how to fill it.
+pub(super) fn empty_state_with_hint(
+    text: &'static str,
+    hint: &'static str,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    empty_state(text, theme, scale)
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .pt(theme.px(4., scale))
+                .text_size(theme.px(11., scale))
+                .text_color(DIM_TEXT)
+                .debug_selector(move || hint.into())
+                .child(hint),
+        )
+}
+
 pub(super) fn mono_numeric(el: Div) -> Div {
     el
 }

@@ -292,7 +292,7 @@ impl Render for SettingsWindow {
             env!("CARGO_PKG_VERSION"),
             session.game().label()
         );
-        let pack_version = format!("데이터팩 {}", session.pack().meta.patch);
+        let pack_version = format!("데이터 팩 {}", session.pack().meta.patch);
         let mut nav = div()
             .id("settings-nav")
             .bg(theme::SETTINGS_CHROME)
