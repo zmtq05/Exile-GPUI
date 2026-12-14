@@ -60,6 +60,8 @@ pub struct DataPack {
     pub(crate) gem_index: GemIndex,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
     pub regex_ko: BTreeSet<GemId>,
+    /// Optional PoE2 `game/currency.json`: currency base id to its in-game description.
+    pub currency_notes: BTreeMap<String, String>,
     pub vendor: Option<VendorRewards>,
     pub tree_index: Option<TreeIndex>,
     pub orbits: Option<Orbits>,
@@ -291,6 +293,7 @@ impl DataPack {
             .map(|(index, entry)| (entry.ko.clone(), index))
             .collect();
         let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
+        let currency_notes = read_optional(dir, &meta, "game/currency.json")?.unwrap_or_default();
 
         let guide = dir.join("guide");
         if meta.game == Game::Poe1 && !guide.is_dir() {
@@ -371,6 +374,7 @@ impl DataPack {
             unique_index_by_ko,
             gem_index,
             regex_ko,
+            currency_notes,
             vendor,
             tree_index,
             orbits,

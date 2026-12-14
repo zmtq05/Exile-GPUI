@@ -261,6 +261,7 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
                 "Ascendancy",
                 json!([{"_index":0, "Id":"Witch1", "Name":infernalist, "Character":1}]),
             ),
+            ("CurrencyItems", json!([])),
         ] {
             fs::write(dir.join(format!("{table}.json")), rows.to_string()).unwrap();
         }
@@ -1444,16 +1445,11 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
     let out = raw.join("output");
     tables::run_poe2(&raw, &cfg, &out).unwrap();
     let items: exile_core::datapack::Items = read(out.join("game/items.json"));
-    for (id, en, ko) in &bases[..13] {
+    for (id, en, ko) in &bases {
         let entry = &items.bases[&format!("Metadata/Items/Currency/{id}")];
         assert_eq!((entry.en.as_str(), entry.ko.as_str()), (*en, *ko));
         assert_eq!(entry.class.as_str(), "StackableCurrency");
     }
-    assert!(
-        !items
-            .bases
-            .contains_key("Metadata/Items/Currency/DistilledEmotionTimeLost1")
-    );
     let names: Names = read(out.join("game/names.json"));
     for (id, en, ko) in labels {
         let entry = &names.client_strings[id];
@@ -1575,4 +1571,92 @@ fn class_english_names_must_be_unique() {
             "{table}: {message}"
         );
     }
+}
+
+#[test]
+fn poe2_tables_export_currency_bases_and_plain_descriptions() {
+    let (raw, cfg) = poe2_fixture("poe2_currency_notes");
+    let rows = [
+        (
+            "CurrencyAddModToRareOmen",
+            "Omen of Sinistral Exaltation",
+            "좌측 찬미의 징조",
+            "While this item is active in your inventory\n<enchanted>{Exalted Orbs} add only prefixes",
+            "이 아이템이 소지품에서 활성화되어 있을 때\n<enchanted>{엑잘티드 오브}를 사용하면 접두어 속성만 추가됩니다.",
+        ),
+        (
+            "CurrencyEmptyDescription",
+            "Plain Shard",
+            "평범한 파편",
+            "",
+            "",
+        ),
+        (
+            "CurrencyDebug",
+            "[DNT] Debug Orb",
+            "[DNT] Debug Orb",
+            "Debug",
+            "Debug",
+        ),
+    ];
+    for (lang, korean) in [("English", false), ("Korean", true)] {
+        let dir = raw.join("tables").join(lang);
+        let classes = dir.join("ItemClasses.json");
+        let mut class_rows: Vec<serde_json::Value> = read(classes.clone());
+        let class = class_rows.len();
+        class_rows
+            .push(json!({"_index":class, "Id":"StackableCurrency", "Name":"Stackable Currency"}));
+        fs::write(classes, json!(class_rows).to_string()).unwrap();
+
+        let path = dir.join("BaseItemTypes.json");
+        let mut base_rows: Vec<serde_json::Value> = read(path.clone());
+        let mut currency = Vec::new();
+        for (id, en, ko, desc_en, desc_ko) in rows {
+            let base = base_rows.len();
+            base_rows.push(json!({
+                "_index": base, "Id": format!("Metadata/Items/Currency/{id}"),
+                "Name": if korean { ko } else { en }, "ItemClass": class
+            }));
+            currency.push(json!({
+                "_index": currency.len(), "BaseItemType": base,
+                "Description": if korean { desc_ko } else { desc_en }
+            }));
+        }
+        // 화폐가 아닌 베이스의 설명은 내보내지 않는다.
+        currency.push(json!({"_index": currency.len(), "BaseItemType": 2, "Description": "glove"}));
+        fs::write(path, json!(base_rows).to_string()).unwrap();
+        fs::write(dir.join("CurrencyItems.json"), json!(currency).to_string()).unwrap();
+    }
+    let out = raw.join("output");
+    let report = tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    let omen = &items.bases["Metadata/Items/Currency/CurrencyAddModToRareOmen"];
+    assert_eq!(
+        (omen.en.as_str(), omen.ko.as_str(), omen.class.as_str()),
+        (
+            "Omen of Sinistral Exaltation",
+            "좌측 찬미의 징조",
+            "StackableCurrency"
+        )
+    );
+    assert!(
+        items
+            .bases
+            .contains_key("Metadata/Items/Currency/CurrencyEmptyDescription")
+    );
+    assert!(
+        !items
+            .bases
+            .contains_key("Metadata/Items/Currency/CurrencyDebug")
+    );
+    let notes: std::collections::BTreeMap<String, String> = read(out.join("game/currency.json"));
+    assert_eq!(
+        notes,
+        std::collections::BTreeMap::from([(
+            "Metadata/Items/Currency/CurrencyAddModToRareOmen".to_owned(),
+            "이 아이템이 소지품에서 활성화되어 있을 때\n엑잘티드 오브를 사용하면 접두어 속성만 추가됩니다."
+                .to_owned()
+        )])
+    );
+    assert_eq!(report.rows["CurrencyItems"], 1);
 }

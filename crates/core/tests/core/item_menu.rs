@@ -787,6 +787,22 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
         ),
         ("SoulCore", "Idol of Uldurn", "울두른의 우상", false, false),
         (
+            "Currency",
+            "Omen of Sinistral Exaltation",
+            "좌측 찬미의 징조",
+            false,
+            false,
+        ),
+        // 한국어 이름이 에센스 표와 달라도 영어 이름으로 찾는다.
+        (
+            "Currency",
+            "Lesser Essence of the Body",
+            "하위 몸의 에센스",
+            false,
+            false,
+        ),
+        ("Currency", "Exalted Orb", "엑잘티드 오브", false, false),
+        (
             "LifeFlask",
             "Lesser Life Flask",
             "하급 생명력 플라스크",
@@ -819,6 +835,8 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
     fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
     let items = json!({"bases":bases, "uniques":[{"ko":"화가의 하인", "en":"Painter's Servant"}]});
     fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
+    let notes = json!({"좌측 찬미의 징조": "이 아이템이 소지품에서 활성화되어 있을 때\n엑잘티드 오브를 사용하면 접두어 속성만 추가됩니다."});
+    fs::write(dir.join("game/currency.json"), notes.to_string()).unwrap();
     DataPack::load(dir, exile_core::game::Game::Poe2).unwrap()
 });
 
@@ -1100,4 +1118,40 @@ fn poe2_essence_notes_show_tier_action_and_slot_effects() {
     let disabled = build_with_options(&item, clip, &POE2, false);
     assert!(disabled.notes.is_empty());
     assert_eq!(disabled.entries, lesser.entries);
+}
+
+#[test]
+fn poe2_currency_links_its_wiki_page_and_shows_the_game_description() {
+    use exile_core::item_menu::build_with_options;
+
+    let omen = poe2_menu("화폐", "화폐", "좌측 찬미의 징조", "");
+    link(
+        &omen,
+        "wiki: omen of sinistral exaltation",
+        "https://www.poe2wiki.net/wiki/Omen_of_Sinistral_Exaltation",
+        None,
+    );
+    assert_eq!(
+        omen.notes,
+        [
+            "이 아이템이 소지품에서 활성화되어 있을 때",
+            "엑잘티드 오브를 사용하면 접두어 속성만 추가됩니다.",
+        ]
+    );
+    let orb = poe2_menu("화폐", "화폐", "엑잘티드 오브", "");
+    assert_eq!(labels(&orb), ["wiki: exalted orb"]);
+    assert!(orb.notes.is_empty());
+
+    let essence = poe2_menu("화폐", "화폐", "하위 몸의 에센스", "");
+    assert_eq!(essence.notes[0], "에센스 등급: 하위");
+    assert_eq!(
+        essence.notes[2],
+        "방어구 또는 허리띠: 생명력 최대치 +(30—39)"
+    );
+
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\n좌측 찬미의 징조\n--------\n";
+    let item = parse(clip, &POE2).unwrap();
+    let disabled = build_with_options(&item, clip, &POE2, false);
+    assert!(disabled.notes.is_empty());
+    assert_eq!(disabled.entries, omen.entries);
 }
