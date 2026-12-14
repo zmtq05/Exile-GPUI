@@ -63,10 +63,12 @@ pub fn compare(game: Game, pack: &PatchVersion, log: &PatchVersion) -> PatchMatc
     }
     let same_league = match game {
         Game::Poe1 => pack.league() == log.league(),
-        // PoE2 국제 CDN 패치와 카카오 로그 버전은 첫 번째 숫자가 다르다
-        // (0.5.5 때 실제 쌍: 0.5.5.10과 4.5.5.4). 1.0 카카오 번호는 [미검증]이다.
-        // 첫 숫자를 무시하고 (둘째, 셋째)로 비교한다.
-        Game::Poe2 => pack.0.get(1..3) == log.0.get(1..3),
+        // PoE2 1.0부터는 국제판과 카카오 모두 앞 세 숫자가 같아야 핫픽스다.
+        Game::Poe2 => pack
+            .0
+            .get(..3)
+            .zip(log.0.get(..3))
+            .is_some_and(|(a, b)| a == b),
     };
     if same_league {
         PatchMatch::HotfixOnly
