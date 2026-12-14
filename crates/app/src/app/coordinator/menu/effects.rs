@@ -282,10 +282,9 @@ impl Coordinator {
                         .ok_or_else(|| notice("PoB가 없습니다"))?;
                     GemCutView::new(
                         pob,
-                        &session.active_state().skill_set_selection,
+                        session.active_state(),
                         kind,
                         session.pack(),
-                        &session.active_state().acquired,
                         level,
                         move |window, pattern| {
                             let _ = tx.try_send(MenuInput::GemCutSearch { window, pattern });
