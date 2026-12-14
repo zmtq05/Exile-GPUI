@@ -628,7 +628,9 @@ pub fn run() -> Result<()> {
         .into_iter()
         .map(PublishedNotice::capture)
         .collect();
-    if logging::take_crash_marker(&dirs.logs) {
+    // 설치·복구 취소나 시작 오류로 알림을 띄우지 못하면 다음 실행에서 다시 알린다.
+    let crashed = logging::crash_marker_exists(&dirs.logs);
+    if crashed {
         log::warn!("지난 실행이 오류로 종료되었습니다");
         startup_notices.push(PublishedNotice::capture(crash_notice()));
     }
@@ -744,6 +746,7 @@ pub fn run() -> Result<()> {
             startup.datapack_update = Some(progress);
             worker
         });
+    let logs_dir = dirs.logs.clone();
     gpui_platform::application().run(move |cx| {
         cx.set_http_client(http_client);
         fonts::install(&settings.ui, cx);
@@ -760,6 +763,8 @@ pub fn run() -> Result<()> {
         ) {
             callback_error.set(Some(error));
             cx.quit();
+        } else if crashed {
+            logging::clear_crash_marker(&logs_dir);
         }
     });
     startup_error.take().map_or(Ok(()), Err)

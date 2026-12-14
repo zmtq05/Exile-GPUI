@@ -119,16 +119,17 @@ fn record_crash(logs: &Path) {
     );
 }
 
-/// 지난 실행이 주 스레드 패닉으로 끝났으면 표식을 지우고 `true`를 돌려준다.
-pub fn take_crash_marker(logs: &Path) -> bool {
-    let marker = logs.join(CRASH_MARKER);
-    if !marker.is_file() {
-        return false;
-    }
-    if let Err(error) = fs::remove_file(&marker) {
+/// 지난 실행이 주 스레드 패닉으로 끝났는지 본다. 알림을 띄운 뒤 `clear_crash_marker`로 지운다.
+pub fn crash_marker_exists(logs: &Path) -> bool {
+    logs.join(CRASH_MARKER).is_file()
+}
+
+pub fn clear_crash_marker(logs: &Path) {
+    if let Err(error) = fs::remove_file(logs.join(CRASH_MARKER))
+        && error.kind() != io::ErrorKind::NotFound
+    {
         log::warn!("비정상 종료 표식을 지우지 못했습니다: {error}");
     }
-    true
 }
 
 #[cfg(test)]
@@ -136,11 +137,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crash_marker_is_reported_once() {
+    fn crash_marker_stays_until_the_notice_is_shown() {
         let logs = tempfile::tempdir().unwrap();
-        assert!(!take_crash_marker(logs.path()));
+        assert!(!crash_marker_exists(logs.path()));
         record_crash(logs.path());
-        assert!(take_crash_marker(logs.path()));
-        assert!(!take_crash_marker(logs.path()));
+        // 데이터 팩 설치·복구를 취소해 알림 없이 끝난 실행은 표식을 지우지 않는다.
+        assert!(crash_marker_exists(logs.path()));
+        assert!(crash_marker_exists(logs.path()));
+        clear_crash_marker(logs.path());
+        assert!(!crash_marker_exists(logs.path()));
+        clear_crash_marker(logs.path());
     }
 }
