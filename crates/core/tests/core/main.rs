@@ -30,6 +30,7 @@ mod paths;
 mod pob_import;
 mod progress;
 mod regex_gen;
+mod robustness;
 mod search_strings;
 mod settings;
 mod slot_choices;
