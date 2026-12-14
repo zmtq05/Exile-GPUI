@@ -139,7 +139,7 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 `.github/workflows/datapack.yml`이 GGG 패치 서버(`datapack-build latest-patch`)의 패치 번호를 공개 manifest와 비교해, 바뀐 게임의 팩을 만들고 `check`·`replay`로 검사합니다.
 
-- 확인 주기: 30분마다 깨어나며, 리그 첫 팩(앞 두 자리가 같은 패치의 가장 오래된 ZIP)이 올라온 지 14일 안이면 매번, 그 밖에는 UTC 0·3·6…시에만 확인합니다. 오래된 ZIP을 정리하면 남은 가장 오래된 ZIP을 기준으로 삼습니다.
+- 확인 주기: 매시 17분·47분에 깨어나며(정각·30분은 GitHub 예약이 몰려 빠지기 쉬움), 3시간 확인은 UTC 0·3·6…시 17분 예약이 맡습니다. 리그 첫 팩(앞 두 자리가 같은 패치의 가장 오래된 ZIP)이 올라온 지 14일 안이면 매번, 그 밖에는 그 3시간 확인 예약에서만 확인합니다. 오래된 ZIP을 정리하면 남은 가장 오래된 ZIP을 기준으로 삼습니다.
 - 자동 배포: 공개 팩과 달라진 파일이 `game/` 아래와 `meta.json`뿐이면 바로 올립니다.
 - 승인 배포: 그 밖의 파일이 바뀌었거나, 상류 스키마 해시가 `tools/extract/schema/SOURCE.md`와 다르거나, 공개 팩이 없으면 `datapack-release` environment 승인을 기다립니다. 스키마 변경을 승인했다면 실행 요약의 새 해시로 `SOURCE.md`를 갱신해야 다음 실행부터 자동 배포로 돌아갑니다. 이 environment에 Required reviewers가 없으면 배포 작업이 실패합니다.
 - 상인 자료: poewiki.net에 접속하지 못하면(러너 IP 403 등, `datapack-build wiki` 종료 코드 3) 공개 팩의 `vendor/` 상인 자료를 다시 씁니다. 이때는 공개 팩과 같은 리그(앞 두 자리) 패치일 때만 자동 배포하고, 새 리그면 승인을 기다립니다. 받은 자료의 검증 실패는 빌드를 멈춥니다.
