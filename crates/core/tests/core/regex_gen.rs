@@ -618,6 +618,45 @@ fn gem_cut_eligible_patterns_exclude_acquired_and_over_level_gems() {
 }
 
 #[test]
+fn gem_cut_keeps_heading_and_candidate_state_when_filtering_poe2_supports() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let parent = add(&mut pack, "parent", "Parent", "정신력 부모", false);
+    let found = add(&mut pack, "found", "Found", "획득 보조", true);
+    let other = add(&mut pack, "other", "Other", "남은 보조", true);
+    let disabled = add(&mut pack, "off", "Off", "꺼진 보조", true);
+    let unknown = GemId::from("unknown");
+    pack.gems.get_mut(&parent).unwrap().kind = Some(GemKind::Spirit);
+    pack.gems.get_mut(&found).unwrap().color = GemColor::Dex;
+    pack.gems.get_mut(&other).unwrap().required_level = 16;
+    let mut group = cut_group("", &[&parent, &found, &other, &disabled, &unknown]);
+    group.gems[3].enabled = false;
+    let set = SkillSet {
+        id: 1,
+        title: "합성 세트".into(),
+        groups: vec![group],
+    };
+    let acquired = [found];
+    let all = gem_cut::for_set(&set, GemKind::Support, &pack, &acquired, Some(2), false).unwrap();
+    assert_eq!(all.groups[0].label, "정신력 부모");
+    assert_eq!(all.groups[0].gems.len(), 4);
+    assert_eq!(all.groups[0].gems[1].color, GemColor::Dex);
+    assert!(all.groups[0].gems[1].acquired);
+    assert!(!all.groups[0].gems[3].cuttable);
+    assert!(all.has_candidates_of_kind);
+
+    let filtered =
+        gem_cut::for_set(&set, GemKind::Support, &pack, &acquired, Some(2), true).unwrap();
+    assert_eq!(filtered.groups[0].label, "정신력 부모");
+    assert_eq!(filtered.groups[0].gems[0].id, Some(&other));
+    assert_eq!(filtered.groups[0].gems.len(), 1);
+    assert_eq!(filtered.all_patterns, ["^(남은.보조)$"]);
+    let hidden = gem_cut::for_set(&set, GemKind::Support, &pack, &acquired, Some(1), true).unwrap();
+    assert!(hidden.groups.is_empty());
+    assert!(hidden.has_candidates_of_kind);
+}
+
+#[test]
 fn attribute_summary_counts_enabled_known_gems_and_tracks_each_maximum() {
     let mut pack = pack();
     let strong = add(&mut pack, "strong", "Strong", "힘 견본", false);

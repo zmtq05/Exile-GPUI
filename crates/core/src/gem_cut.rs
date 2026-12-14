@@ -1,5 +1,5 @@
 use crate::{
-    datapack::{DataPack, GemColor, GemKind},
+    datapack::{DataPack, GemColor, GemEntry, GemKind},
     ids::GemId,
     pob::{PobGem, SkillSet},
     regex::{RegexError, korean_gem_regex},
@@ -26,12 +26,14 @@ pub struct CutSet<'a> {
 }
 
 pub(crate) fn matches_kind(id: &GemId, kind: GemKind, pack: &DataPack) -> bool {
-    pack.gems.get(id).is_some_and(|gem| {
-        gem.kind
-            .map_or(gem.support == (kind == GemKind::Support), |stored| {
-                stored == kind
-            })
-    })
+    pack.gems.get(id).is_some_and(|gem| kind_matches(gem, kind))
+}
+
+fn kind_matches(gem: &GemEntry, kind: GemKind) -> bool {
+    gem.kind
+        .map_or(gem.support == (kind == GemKind::Support), |stored| {
+            stored == kind
+        })
 }
 
 fn display_name<'a>(entry: &'a PobGem, pack: &'a DataPack) -> &'a str {
@@ -52,25 +54,20 @@ pub fn for_set<'a>(
     uncut_level: Option<u32>,
     only_eligible: bool,
 ) -> Result<CutSet<'a>, RegexError> {
-    let cuttable = |id: &GemId| {
-        matches_kind(id, kind, pack)
-            && uncut_level.is_none_or(|level| {
-                let required = pack.gems[id].required_level;
-                // Pack data stores character level. Convert the uncut rank using
-                // the pre-launch skill/spirit and support unlock tables.
-                let levels: &[u32] = match kind {
-                    GemKind::Skill | GemKind::Spirit => &[
-                        1, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90,
-                    ],
-                    GemKind::Support => &[1, 16, 33, 45, 55],
-                };
-                level
-                    .checked_sub(1)
-                    .and_then(|index| levels.get(index as usize))
-                    .is_some_and(|&max| required <= max)
-            })
+    // Pack data stores character level; resolve the uncut rank once for the set.
+    let levels: &[u32] = match kind {
+        GemKind::Skill | GemKind::Spirit => &[
+            1, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90,
+        ],
+        GemKind::Support => &[1, 16, 33, 45, 55],
     };
-    let eligible = |id: &GemId| cuttable(id) && !acquired.contains(id);
+    let max_required = match uncut_level {
+        None => Some(u32::MAX),
+        Some(level) => level
+            .checked_sub(1)
+            .and_then(|index| levels.get(index as usize).copied()),
+    };
+    let reaches_level = |gem: &GemEntry| max_required.is_some_and(|max| gem.required_level <= max);
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
     let mut has_candidates_of_kind = false;
@@ -80,9 +77,12 @@ pub fn for_set<'a>(
             .clone()
             .filter_map(|entry| entry.gem.as_ref())
             .filter(|id| {
-                let matches = matches_kind(id, kind, pack);
+                let Some(gem) = pack.gems.get(id) else {
+                    return false;
+                };
+                let matches = kind_matches(gem, kind);
                 has_candidates_of_kind |= matches;
-                matches && (!only_eligible || eligible(id))
+                matches && (!only_eligible || (reaches_level(gem) && !acquired.contains(id)))
             })
             .peekable();
         if targets.peek().is_none() {
@@ -100,29 +100,34 @@ pub fn for_set<'a>(
             enabled
                 .clone()
                 .find_map(|entry| {
-                    let id = entry.gem.as_ref()?;
-                    (matches_kind(id, GemKind::Skill, pack)
-                        || matches_kind(id, GemKind::Spirit, pack))
-                    .then(|| display_name(entry, pack))
-                    .filter(|name| !name.trim().is_empty())
+                    let gem = pack.gems.get(entry.gem.as_ref()?)?;
+                    (kind_matches(gem, GemKind::Skill) || kind_matches(gem, GemKind::Spirit))
+                        .then(|| display_name(entry, pack))
+                        .filter(|name| !name.trim().is_empty())
                 })
                 .unwrap_or("보조 젬")
         } else {
             &group.label
         };
         let gems = enabled
-            .filter(|entry| !only_eligible || entry.gem.as_ref().is_some_and(&eligible))
-            .map(|entry| {
+            .filter_map(|entry| {
                 let id = entry.gem.as_ref();
-                CutGem {
-                    id,
-                    acquired: id.is_some_and(|id| acquired.contains(id)),
-                    cuttable: id.is_some_and(&cuttable),
-                    name: display_name(entry, pack),
-                    color: id
-                        .and_then(|id| pack.gems.get(id))
-                        .map_or(GemColor::White, |gem| gem.color),
+                let gem = id.and_then(|id| pack.gems.get(id));
+                let cuttable = gem.is_some_and(|gem| kind_matches(gem, kind) && reaches_level(gem));
+                if only_eligible && !cuttable {
+                    return None;
                 }
+                let acquired = id.is_some_and(|id| acquired.contains(id));
+                if only_eligible && acquired {
+                    return None;
+                }
+                Some(CutGem {
+                    id,
+                    acquired,
+                    cuttable,
+                    name: display_name(entry, pack),
+                    color: gem.map_or(GemColor::White, |gem| gem.color),
+                })
             })
             .collect();
         groups.push(CutGroup {
