@@ -100,28 +100,34 @@ impl SettingsWindow {
             .children(list.iter().enumerate().map(|(i, dest)| {
                 let prefix = format!("settings-fast_travel-{i}");
                 let selector = format!("{prefix}:{dest}");
+                // PoE2의 길게 누름 메뉴에는 /guild만 나오므로 나머지에는 라벨을 붙이지 않는다.
+                let in_menu = self.poe1 || dest == "guild";
                 let role = format!("{prefix}-role:메뉴");
-                let dragged =
-                    DraggedRow::new("settings-fast_travel", i, format!("/{dest}")).prefix("메뉴");
+                let dragged = DraggedRow::new("settings-fast_travel", i, format!("/{dest}"));
+                let dragged = if in_menu {
+                    dragged.prefix("메뉴")
+                } else {
+                    dragged
+                };
                 let row = div()
                     .flex()
                     .w_full()
                     .min_h(theme.px(32., scale))
                     .items_center()
                     .gap(theme.px(4., scale))
-                    .child(
-                        theme::settings_secondary(theme, scale)
-                            .flex_shrink_0()
-                            .debug_selector(move || role)
-                            .child("메뉴"),
-                    )
+                    .when(in_menu, |row| {
+                        row.child(
+                            theme::settings_secondary(theme, scale)
+                                .flex_shrink_0()
+                                .debug_selector(move || role)
+                                .child("메뉴"),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .when(!self.poe1 && dest != "guild", |label| {
-                                label.text_color(theme::MUTED_TEXT)
-                            })
+                            .when(!in_menu, |label| label.text_color(theme::MUTED_TEXT))
                             .debug_selector(move || selector)
                             .child(format!("/{dest}")),
                     )

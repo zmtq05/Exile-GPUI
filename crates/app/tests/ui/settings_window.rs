@@ -2179,7 +2179,7 @@ fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
 }
 
 #[test]
-fn poe2_fast_travel_explains_that_only_guild_appears_in_the_menu() {
+fn poe2_fast_travel_marks_and_explains_that_only_guild_appears_in_the_menu() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_configured_for_game(
         UiSettings::new(
@@ -2192,6 +2192,10 @@ fn poe2_fast_travel_explains_that_only_guild_appears_in_the_menu() {
         Game::Poe2,
     );
     assert!(opened.shows("settings-fast_travel-poe2-note"));
+    assert!(opened.shows("settings-fast_travel-6:guild"));
+    assert!(opened.shows("settings-fast_travel-6-role:메뉴"));
+    assert!(opened.shows("settings-fast_travel-0:kingsmarch"));
+    assert!(!opened.shows("settings-fast_travel-0-role:메뉴"));
 }
 
 #[test]
