@@ -162,6 +162,12 @@ impl NoticeQueue {
             .retain(|item| item.expires.is_none_or(|deadline| now < deadline));
     }
 
+    pub(crate) fn sync_gem_pob_help(&mut self, available: bool) {
+        if !available {
+            self.items.retain(|entry| !entry.notice.is_gem_pob_prompt());
+        }
+    }
+
     pub fn choose(&mut self, id: NoticeId, action: NoticeAction) -> Option<NoticeAction> {
         let index = self
             .items
@@ -394,11 +400,13 @@ impl NoticeWindows {
         &mut self,
         cx: &mut AsyncApp,
         client: Option<(PhysicalRect, f32, u32)>,
+        gem_pob_help_available: bool,
         font_size: u8,
         raise: bool,
         on_choice: &Rc<dyn Fn(ChoiceClick)>,
     ) {
         self.queue.expire(Instant::now());
+        self.queue.sync_gem_pob_help(gem_pob_help_available);
         let limit_width = max_width(font_size);
         let viewport = client.map(|(rect, _, _)| (rect.width.min(limit_width), rect.height));
         for overlay in self.windows.extract_if(.., |overlay| {

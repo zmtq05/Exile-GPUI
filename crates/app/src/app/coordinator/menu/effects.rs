@@ -206,7 +206,7 @@ impl Coordinator {
                     let session = &model.session;
                     let pack = session.pack();
                     let pob = session.active_pob();
-                    let sets = omni::gem_link_groups(pob, &target, pack)?;
+                    let sets = omni::gem_link_groups(pob, &target, pack, session.guide_enabled())?;
                     let slot = session.active_slot();
                     let fingerprint = pob.map_or(0, omni::skill_set_fingerprint);
                     let selected = pob.map_or(0, |pob| {
@@ -279,7 +279,7 @@ impl Coordinator {
                     let session = &model.session;
                     let pob = session
                         .active_pob()
-                        .ok_or_else(|| notice("PoB가 없습니다"))?;
+                        .ok_or_else(|| UiNotice::missing_gem_pob(session.guide_enabled()))?;
                     GemCutView::new(
                         pob,
                         session.active_state(),

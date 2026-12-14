@@ -121,6 +121,20 @@ impl SlotOverlay {
         menu.invalidate(paste);
     }
 
+    pub(super) fn open_for_missing_pob(
+        &mut self,
+        session: &Session,
+        calibrating: bool,
+        menu: &mut MenuState,
+        paste: &mut PasteState,
+    ) -> bool {
+        if calibrating || !session.gem_pob_help_available() {
+            return false;
+        }
+        self.open(menu, paste);
+        true
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }

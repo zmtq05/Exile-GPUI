@@ -52,6 +52,13 @@ fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
 }
 
 impl Coordinator {
+    fn finish_guide_select_input(&mut self, cx: &mut AsyncApp) {
+        self.worker.set_foreground(false);
+        self.worker
+            .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
+        self.close_transient_overlays(cx);
+    }
+
     async fn yield_for_forced_redraw(&self, cx: &mut AsyncApp) {
         if self.model.read_with(cx, |model, _| model.force_redraw) {
             cx.background_executor()
@@ -212,10 +219,7 @@ impl Coordinator {
                     )
                 })
             {
-                self.worker.set_foreground(false);
-                self.worker
-                    .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
-                self.close_transient_overlays(cx);
+                self.finish_guide_select_input(cx);
                 continue;
             }
             let mut menu_anchor = None;
@@ -348,7 +352,22 @@ impl Coordinator {
                             NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {
                                 return true;
                             }
-                            NoticeAction::RestartDatapack | NoticeAction::DismissDatapack => {}
+                            NoticeAction::OpenGuideSelect => {
+                                let opened = self.model.read_with(cx, |model, _| {
+                                    self.slots.borrow_mut().open_for_missing_pob(
+                                        &model.session,
+                                        self.calibration.is_active(),
+                                        &mut self.menu_state,
+                                        &mut self.paste_state,
+                                    )
+                                });
+                                if opened {
+                                    self.finish_guide_select_input(cx);
+                                }
+                            }
+                            NoticeAction::RestartDatapack
+                            | NoticeAction::DismissDatapack
+                            | NoticeAction::DismissMissingPob => {}
                         }
                     }
                     continue;

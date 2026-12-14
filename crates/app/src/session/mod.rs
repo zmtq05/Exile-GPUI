@@ -52,6 +52,8 @@ pub enum NoticeAction {
     GuideCopy(CopyNoticeAction),
     RestartDatapack,
     DismissDatapack,
+    OpenGuideSelect,
+    DismissMissingPob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +80,10 @@ impl NoticeAction {
     pub(crate) fn copy(self) -> Option<CopyNoticeAction> {
         match self {
             Self::GuideCopy(action) => Some(action),
-            _ => None,
+            Self::RestartDatapack
+            | Self::DismissDatapack
+            | Self::OpenGuideSelect
+            | Self::DismissMissingPob => None,
         }
     }
 
@@ -87,6 +92,8 @@ impl NoticeAction {
             Self::GuideCopy(action) => action.label(),
             Self::RestartDatapack => "지금 다시 시작",
             Self::DismissDatapack => "나중에",
+            Self::OpenGuideSelect => "가이드 선택",
+            Self::DismissMissingPob => "닫기",
         }
     }
 }
@@ -106,6 +113,8 @@ pub struct UiNotice {
     pub actions: Vec<NoticeAction>,
 }
 
+const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
+
 impl UiNotice {
     pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
         Self {
@@ -121,6 +130,21 @@ impl UiNotice {
         let detail = detail.into();
         self.detail = (!detail.trim().is_empty()).then_some(detail);
         self
+    }
+
+    pub(crate) fn missing_gem_pob(guide_enabled: bool) -> Self {
+        let mut notice = Self::new(GEM_POB_PROMPT_KEY, "PoB가 없습니다", NoticeLevel::Info);
+        if guide_enabled {
+            notice.actions = vec![
+                NoticeAction::OpenGuideSelect,
+                NoticeAction::DismissMissingPob,
+            ];
+        }
+        notice
+    }
+
+    pub(crate) fn is_gem_pob_prompt(&self) -> bool {
+        self.key == GEM_POB_PROMPT_KEY && self.actions.contains(&NoticeAction::OpenGuideSelect)
     }
 
     pub(crate) fn empty_acquisition_view() -> Self {
@@ -319,6 +343,10 @@ impl Session {
 
     pub(crate) fn guide_enabled(&self) -> bool {
         self.guide_enabled
+    }
+
+    pub(crate) fn gem_pob_help_available(&self) -> bool {
+        self.guide_enabled() && self.active_pob().is_none()
     }
 
     pub(crate) fn guide_missing(&self) -> bool {
