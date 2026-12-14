@@ -1,0 +1,50 @@
+[
+  {
+    "_index": 0,
+    "Id": "acrimony",
+    "Name": "Acrimony",
+    "IsNotable": true
+  },
+  {
+    "_index": 1,
+    "Id": "strength",
+    "Name": "Strength",
+    "IsNotable": false
+  },
+  {
+    "_index": 2,
+    "Id": "untranslated",
+    "Name": "Ward",
+    "IsNotable": true
+  },
+  {
+    "_index": 3,
+    "Id": "precision_a",
+    "Name": "Precision",
+    "IsNotable": true
+  },
+  {
+    "_index": 4,
+    "Id": "precision_b",
+    "Name": "Precision",
+    "IsNotable": true
+  },
+  {
+    "_index": 5,
+    "Id": "adamant_a",
+    "Name": "Adamant",
+    "IsNotable": true
+  },
+  {
+    "_index": 6,
+    "Id": "adamant_b",
+    "Name": "Adamant",
+    "IsNotable": true
+  },
+  {
+    "_index": 7,
+    "Id": "empty",
+    "Name": "",
+    "IsNotable": true
+  }
+]

@@ -357,6 +357,9 @@ impl Render for AnointsView {
                 )
             });
         let rows = self.results();
+        // With no stock entered every oil would read as missing, so mark nothing.
+        let track_stock = self.stock.iter().any(|&count| count > 0);
+        let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
             "데이터 팩에 성유 / 감정 자료가 없습니다".to_owned()
         } else if rows.is_empty() {
@@ -374,12 +377,30 @@ impl Render for AnointsView {
             .overflow_y_scroll()
             .track_scroll(&self.results_scroll)
             .children(rows.into_iter().map(|recipe| {
+                let missing = if track_stock {
+                    anoints::missing_oils(&recipe.oils, &self.stock)
+                } else {
+                    vec![false; recipe.oils.len()]
+                };
                 let oils: Vec<_> = recipe
                     .oils
                     .iter()
-                    .filter_map(|&tier| tiers.get(usize::from(tier.saturating_sub(1))).cloned())
+                    .zip(missing)
+                    .filter_map(|(&tier, missing)| {
+                        let name = tiers.get(usize::from(tier.saturating_sub(1)))?.clone();
+                        Some((name, missing))
+                    })
                     .collect();
-                let title = recipe.name.clone().unwrap_or_else(|| oils.join(" + "));
+                let key = recipe.name.clone().unwrap_or_else(|| {
+                    oils.iter()
+                        .map(|(name, _)| name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" + ")
+                });
+                let title = match (&recipe.name, &pack) {
+                    (Some(en), Some(pack)) => anoints::notable_title(en, pack),
+                    _ => key.clone(),
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -387,19 +408,22 @@ impl Render for AnointsView {
                     .bg(theme::FILL)
                     .p(theme.px(7., scale))
                     .rounded(theme.px(4., scale))
-                    .debug_selector({
-                        let title = title.clone();
-                        move || format!("anoints-recipe-{title}")
-                    })
+                    .debug_selector(move || format!("anoints-recipe-{key}"))
                     .child(div().font_weight(FontWeight::BOLD).child(title))
-                    .child(wrap(theme, scale).children(oils.into_iter().map(|oil| {
-                        div()
-                            .bg(theme::FILL_STRONG)
-                            .text_color(theme::BODY_TEXT)
-                            .px(theme.px(5., scale))
-                            .rounded(theme.px(3., scale))
-                            .child(oil)
-                    })))
+                    .child(
+                        wrap(theme, scale).children(oils.into_iter().map(|(oil, missing)| {
+                            div()
+                                .bg(theme::FILL_STRONG)
+                                .text_color(if missing {
+                                    theme::DIM_TEXT
+                                } else {
+                                    theme::BODY_TEXT
+                                })
+                                .px(theme.px(5., scale))
+                                .rounded(theme.px(3., scale))
+                                .child(oil)
+                        })),
+                    )
                     .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
             }));
         theme::panel_frame(theme, scale)

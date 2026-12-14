@@ -42,7 +42,14 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
     let names = exile_core::anoints::tier_names(&pack, Game::Poe1);
     assert_eq!(names[0], "합성 오일");
     assert_eq!(names[1], "Sepia", "unnamed tiers keep the English word");
-    assert_eq!(exile_core::anoints::tier_names(&pack, Game::Poe2)[0], "Ire");
+    let names = exile_core::anoints::tier_names(&pack, Game::Poe2);
+    assert_eq!(
+        names[0], "진노",
+        "the emotion is the last word of the base name"
+    );
+    assert_eq!(names[4], "선망");
+    assert_eq!(names[12], "경멸", "endgame emotions follow the regular ten");
+    assert_eq!(names[1], "Guilt", "unnamed tiers keep the English word");
     pack.meta.game = Game::Poe2;
     assert_eq!(
         clipboard_stock("합성 감정\n--------\n중첩 크기: 10/10", &pack),
@@ -50,6 +57,15 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
     );
     assert_eq!(clipboard_stock("Distilled Contempt", &pack), Some((12, 1)));
     assert_eq!(clipboard_stock("합성 오일", &pack), None);
+}
+
+#[test]
+fn notable_titles_use_pack_names_and_keep_the_english_name() {
+    use exile_core::anoints::notable_title;
+
+    let pack = pack_with_bases();
+    assert_eq!(notable_title("Acrimony", &pack), "신랄함 (Acrimony)");
+    assert_eq!(notable_title("Adamant", &pack), "Adamant");
 }
 
 #[test]
@@ -169,6 +185,11 @@ fn pack_with_bases() -> DataPack {
             },
             "uniques": []
         }"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("game/passives.json"),
+        r#"{"Acrimony": "신랄함"}"#,
     )
     .unwrap();
     DataPack::load(temp.path(), Game::Poe1).unwrap()

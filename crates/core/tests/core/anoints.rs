@@ -52,6 +52,14 @@ fn upgrades_only_deficits_and_reserves_lower_tier_requirements() {
 }
 
 #[test]
+fn missing_oils_count_each_stocked_oil_once() {
+    assert_eq!(missing_oils(&[3, 3, 1], &[1, 0, 1]), [false, true, false]);
+    assert_eq!(missing_oils(&[2, 2, 2], &[0, 3]), [false, false, false]);
+    assert_eq!(missing_oils(&[0, 9], &[1, 1]), [true, true]);
+    assert_eq!(missing_oils(&[1, 2], &[]), [true, true]);
+}
+
+#[test]
 fn costs_saturate_and_sort_by_base_tier_equivalent() {
     let mut recipes = [[3, 1], [2, 2], [2, 1]];
     recipes.sort_by_key(|recipe| recipe_cost(recipe));

@@ -13,8 +13,8 @@ use crate::staging;
 use super::items::build_items;
 use super::raw::{Tables, validate_quest_rows};
 use super::{
-    Ctx, TablesReport, act, add_class_names, add_client_strings, areas_by_act, check_extract_meta,
-    check_korean, duplicate_gem_names, write_json,
+    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings, areas_by_act,
+    check_extract_meta, check_korean, duplicate_gem_names, passive_names, write_json,
 };
 
 const CONFIRM_AREA_KO: &str = "라이온아이 초소";
@@ -440,6 +440,7 @@ pub fn run(
     }
     check_korean(&names, CONFIRM_AREA_KO, &mut ctx)?;
     let duplicate_gem_names = duplicate_gem_names(&names);
+    let passives = passive_names(raw_dir)?;
 
     let rows = BTreeMap::from([
         ("WorldAreas".to_owned(), names.areas.len()),
@@ -454,6 +455,7 @@ pub fn run(
         ("QuestRewards".to_owned(), rewards.offers.len()),
         ("items.bases".to_owned(), items.bases.len()),
         ("items.uniques".to_owned(), items.uniques.len()),
+        ("PassiveSkills".to_owned(), passives.len()),
     ]);
 
     let regex_ko: BTreeSet<&GemId> = ex
@@ -467,6 +469,7 @@ pub fn run(
         write_json(&out_dir.join("game/gems.json"), &gems)?;
         write_json(&out_dir.join("game/items.json"), &items)?;
         write_json(&out_dir.join("game/regex_ko.json"), &regex_ko)?;
+        write_json(&out_dir.join(PASSIVE_NAMES_FILE), &passives)?;
         write_json(&out_dir.join("build-cache/area_bosses.json"), &area_bosses)
     })?;
 
