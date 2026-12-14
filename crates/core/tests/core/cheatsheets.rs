@@ -203,6 +203,13 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
             );
         }
     }
+    for name in quick_filters(*endgame) {
+        let rows: Vec<_> = filter_rows(*endgame, name)
+            .iter()
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(rows, [*name]);
+    }
     let act5: Vec<_> = filter_rows(*campaign, "5막")
         .iter()
         .map(|row| row.name)

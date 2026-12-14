@@ -166,10 +166,23 @@ pub fn filter_tab_rows(
     let query = normalized_chars(category_query.unwrap_or_default()).collect::<String>();
     let matches = |text| normalized_chars(text).collect::<String>().contains(&query);
     let focus = tab.focused_header(category_query);
+    // 엔드게임 콘텐츠 칩은 본문(예: 심연의 "균열을 닫으면")이 아니라 행 이름만 고른다.
+    let row_name = (tab == SheetTab::EndgameMechanics)
+        .then_some(category_query)
+        .flatten()
+        .filter(|filter| quick_filters(tab).contains(filter));
     sheet(tab)
         .rows
         .iter()
         .filter(|row| {
+            if let Some(name) = row_name {
+                return row.name == name
+                    && (!high_only
+                        || row
+                            .cells
+                            .iter()
+                            .any(|cell| cell.highlight == Highlight::High));
+            }
             if let Some(header) = focus {
                 return row.cells.iter().any(|cell| {
                     cell.header == header && (!high_only || cell.highlight == Highlight::High)
