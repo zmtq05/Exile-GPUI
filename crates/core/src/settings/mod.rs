@@ -622,7 +622,7 @@ impl SettingKey {
             Self::ToggleAlarm => "알람 열기",
             Self::AnointsEnabled => "성유 / 감정",
             Self::ToggleAnoints => "성유 / 감정 열기",
-            Self::CheatSheetsEssenceTooltip => "에센스 안내",
+            Self::CheatSheetsEssenceTooltip => "화폐 안내",
             Self::ChatMacrosEnabled => "채팅 매크로",
             Self::FastTravelDestinations => "이동 목적지",
             _ => binding_label(self.name()),

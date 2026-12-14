@@ -705,6 +705,11 @@ fn build(
                 copy_file(&staging.join(file), &output.join(file))
                     .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
             }
+            let currency = crate::tables::CURRENCY_NOTES_FILE;
+            if staging.join(currency).is_file() {
+                copy_file(&staging.join(currency), &output.join(currency))
+                    .with_context(|| format!("staging 게임 자료 복사 실패: {currency}"))?;
+            }
         }
     }
     require_gem_colors(&output.join("game/gems.json"))?;
