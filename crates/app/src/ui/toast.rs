@@ -680,7 +680,7 @@ fn pob_detail_line(
         underline: None,
         strikethrough: None,
     };
-    let font_size = theme.px(11.5, scale);
+    let font_size = theme.px(theme::TEXT_MD, scale);
     let mut end = detail.len();
     loop {
         let prefix = &detail[..end];
