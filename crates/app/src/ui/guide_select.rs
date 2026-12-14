@@ -16,8 +16,7 @@ pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
     let row = (8. + theme::FONT_SIZE * 1.35) * ratio;
     let list_height = if rows == 0 {
-        // Empty message plus the 11px hint line under it.
-        (32. + theme::FONT_SIZE * 1.35 + 4. + 11. * 1.35) * ratio
+        (32. + theme::FONT_SIZE * 1.35) * ratio
     } else {
         rows as f32 * row
     };

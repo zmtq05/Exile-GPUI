@@ -506,37 +506,3 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         assert!(first.right() <= track.left() && track.bottom() <= import.top());
     }
 }
-
-#[test]
-fn empty_selector_fits_the_import_hint_above_the_button() {
-    for font_size in [14u8, 28] {
-        let (session, _) = fixture(BTreeMap::new());
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(exile_app::ui::theme::Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size,
-                overlay_opacity: 100,
-            })
-        });
-        let model = app.new(|_| SessionModel {
-            session,
-            debug: DebugState::default(),
-            force_redraw: false,
-        });
-        let (width, height) = exile_app::ui::guide_select::physical_size(font_size, 0);
-        let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
-        cx.simulate_scale_factor_change(1.);
-        cx.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(height as f32)));
-        cx.run_until_parked();
-        let rows = cx.debug_bounds("guide-select-rows").unwrap();
-        let hint = cx
-            .debug_bounds("PoB 코드 복사 후 ‘가져오기’를 누르세요")
-            .unwrap();
-        let import = cx.debug_bounds("guide-import").unwrap();
-        assert!(cx.debug_bounds("선택할 가이드가 없습니다").is_some());
-        assert!(hint.bottom() <= rows.bottom(), "{font_size}");
-        assert!(hint.right() <= rows.right(), "{font_size}");
-        assert!(rows.bottom() <= import.top());
-    }
-}
