@@ -61,6 +61,23 @@ impl SheetTab {
             Self::CampaignRewards => "캠페인 선택 보상",
         }
     }
+
+    /// 배신 부서와 소켓 부위는 행 전체가 아니라 선택한 열의 효과를 비교한다.
+    pub fn focused_header(self, filter: Option<&str>) -> Option<&'static str> {
+        if !matches!(self, Self::Betrayal | Self::SocketAugments) {
+            return None;
+        }
+        let filter = filter?;
+        let label = quick_filters(self)
+            .iter()
+            .copied()
+            .find(|label| normalized_chars(label).eq(normalized_chars(filter)))?;
+        Some(match label {
+            "무기" => "공격 무기",
+            "방패" => "방패, 버클러",
+            header => header,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,31 +148,28 @@ pub fn filter_rows(tab: SheetTab, query: &str) -> Vec<&'static SheetRow> {
     filter_tab_rows(tab, false, Some(query))
 }
 
+fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .filter(|ch| !ch.is_whitespace())
+        .flat_map(char::to_lowercase)
+}
+
 pub fn filter_tab_rows(
     tab: SheetTab,
     high_only: bool,
     category_query: Option<&str>,
 ) -> Vec<&'static SheetRow> {
-    fn normalize(text: &str) -> String {
-        text.chars()
-            .filter(|ch| !ch.is_whitespace())
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
-
-    let query = normalize(category_query.unwrap_or_default());
-    let matches = |text| normalize(text).contains(&query);
-    let recommended_division =
-        high_only && tab == SheetTab::Betrayal && quick_filters(tab).contains(&query.as_str());
+    let query = normalized_chars(category_query.unwrap_or_default()).collect::<String>();
+    let matches = |text| normalized_chars(text).collect::<String>().contains(&query);
+    let focus = tab.focused_header(category_query);
     sheet(tab)
         .rows
         .iter()
         .filter(|row| {
-            if recommended_division {
-                return row
-                    .cells
-                    .iter()
-                    .any(|cell| cell.header == query && cell.highlight == Highlight::High);
+            if let Some(header) = focus {
+                return row.cells.iter().any(|cell| {
+                    cell.header == header && (!high_only || cell.highlight == Highlight::High)
+                });
             }
             if high_only
                 && !row
@@ -182,7 +196,17 @@ pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {
         SheetTab::Incursion => &["타락", "화폐", "지도", "제작"],
         SheetTab::VendorRecipes => &["화폐", "장비", "젬", "지도"],
         SheetTab::HeistExpedition => &["탐험", "강탈"],
-        SheetTab::SocketAugments => &["무기", "방어구", "갑옷", "투구", "장갑", "장화", "방패"],
+        SheetTab::SocketAugments => &[
+            "무기",
+            "방어구",
+            "갑옷",
+            "투구",
+            "장갑",
+            "장화",
+            "방패",
+            "마법봉, 지팡이",
+            "셉터",
+        ],
         SheetTab::AscendancyTrials => &["세케마", "혼돈"],
         SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막"],
     }

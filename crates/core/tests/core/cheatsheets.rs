@@ -115,6 +115,35 @@ fn recommended_filter_uses_the_selected_betrayal_division() {
 }
 
 #[test]
+fn socket_recommendations_must_match_the_selected_equipment_slot() {
+    let tab = SheetTab::SocketAugments;
+    for (query, expected) in [
+        (" 무\u{3000}기 ", &["철 룬"][..]),
+        ("방어구", &["육체 룬", "상급 폭풍 룬"]),
+        ("방패", &["황소 우상"]),
+        ("장화", &[]),
+        ("투구", &[]),
+        ("셉터", &["영장류 우상"]),
+        ("마법봉, 지팡이", &["철 룬"]),
+    ] {
+        let rows = filter_tab_rows(tab, true, Some(query));
+        assert_eq!(
+            rows.iter().map(|row| row.name).collect::<Vec<_>>(),
+            expected,
+            "{query}"
+        );
+    }
+    assert_eq!(filter_rows(tab, "무기").len(), 4);
+    assert_eq!(filter_rows(tab, "투구").len(), 2);
+    assert_eq!(filter_rows(tab, "셉터").len(), 3);
+    assert_eq!(filter_rows(tab, "마법봉, 지팡이").len(), 3);
+    assert_eq!(
+        filter_rows(tab, "회생 효과")[0].name,
+        "에스타준티의 회복 영혼 핵"
+    );
+}
+
+#[test]
 fn recommended_filter_combines_with_non_division_queries() {
     let tab = SheetTab::HeistExpedition;
     let high_rows = filter_tab_rows(tab, true, None);
@@ -149,7 +178,17 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
     for (tab, filters) in [
         (
             *sockets,
-            &["무기", "방어구", "갑옷", "투구", "장갑", "장화", "방패"][..],
+            &[
+                "무기",
+                "방어구",
+                "갑옷",
+                "투구",
+                "장갑",
+                "장화",
+                "방패",
+                "마법봉, 지팡이",
+                "셉터",
+            ][..],
         ),
         (*trials, &["세케마", "혼돈"]),
         (*campaign, &["1막", "2막", "3막", "4막"]),
