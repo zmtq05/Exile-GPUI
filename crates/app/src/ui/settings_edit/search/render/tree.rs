@@ -127,7 +127,7 @@ impl SearchSection<'_, '_> {
                                     .right_0()
                                     .h(self.px(22.))
                                     .px(self.px(3.))
-                                    .text_size(self.px(10.))
+                                    .text_size(self.px(theme::TEXT_XS))
                                     .when(!selected_list, |button| {
                                         button
                                             .opacity(0.)

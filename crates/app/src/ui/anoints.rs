@@ -453,7 +453,7 @@ impl Render for AnointsView {
                     .overflow_y_scroll()
                     .p(theme.px(12., scale))
                     .gap(theme.px(7., scale))
-                    .text_size(theme.px(12., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
                     .child(
                         wrap(theme, scale)
                             .child(

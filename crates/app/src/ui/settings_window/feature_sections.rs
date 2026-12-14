@@ -49,7 +49,7 @@ impl SettingsWindow {
                             )
                         }).into_iter().chain([
                             theme::settings_card_row(theme, scale)
-                                .text_size(theme.px(12., scale))
+                                .text_size(theme.px(theme::TEXT_MD, scale))
                                 .text_color(theme::DIM_TEXT)
                                 .child("콘텐츠 감지에는 production_Config.ini의 output_all_dialogue_to_chat=true 설정이 필요합니다."),
                         ]),

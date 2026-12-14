@@ -112,7 +112,7 @@ fn note_line(line: &NoteLine, heading: bool, theme: &Theme, scale: f32) -> gpui:
         .flex()
         .flex_wrap()
         .min_h(theme.px(17., scale))
-        .text_size(theme.px(12.5, scale))
+        .text_size(theme.px(theme::TEXT_MD, scale))
         .line_height(theme.px(17., scale))
         .text_color(theme::BODY_TEXT)
         .when(heading, |line| {
@@ -154,7 +154,7 @@ impl Render for PobNotesView {
         };
         let toggle = theme::button(toggle_label, ButtonKind::Normal, theme, scale)
             .px(theme.px(8., scale))
-            .text_size(theme.px(11.5, scale))
+            .text_size(theme.px(theme::TEXT_MD, scale))
             .id("pob-notes-toggle")
             .debug_selector(|| "pob-notes-toggle".into())
             .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
@@ -232,7 +232,7 @@ impl Render for PobNotesView {
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
-                                .text_size(theme.px(12.5, scale))
+                                .text_size(theme.px(theme::TEXT_MD, scale))
                                 .text_color(theme::BONE)
                                 .child("PoB 노트"),
                         )

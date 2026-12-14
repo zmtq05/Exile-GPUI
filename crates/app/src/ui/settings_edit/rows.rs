@@ -280,7 +280,7 @@ impl SettingsWindow {
                 if key == ForceRedraw {
                     row.child(
                         div()
-                            .text_size(theme.px(11., scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .line_height(theme.px(15., scale))
                             .text_color(theme::DIM_TEXT)
                             .child("입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)"),

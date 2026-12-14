@@ -20,7 +20,6 @@ const CONTEXT_MARGIN_BOTTOM: f32 = 8.;
 const HINTS_HEIGHT: f32 = 34.;
 const HEADER_HEIGHT: f32 = 20.;
 const SEPARATOR_HEIGHT: f32 = 9.;
-const HEADER_TEXT_SIZE: f32 = 11.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuRow {
@@ -251,7 +250,7 @@ impl Render for SearchMenu {
                             .w(theme.px(56., scale))
                             .flex_shrink_0()
                             .truncate()
-                            .text_size(theme.px(10.5, scale))
+                            .text_size(theme.px(theme::TEXT_XS, scale))
                             .text_color(theme::MUTED_TEXT)
                             .debug_selector(move || format!("search-row-category-{index}"))
                             .child(SharedString::from(category.replace(['\r', '\n'], " "))),
@@ -282,7 +281,7 @@ impl Render for SearchMenu {
                 .flex_shrink_0()
                 .h(theme.px(HEADER_HEIGHT, scale))
                 .px(theme.px(6., scale))
-                .text_size(theme.px(HEADER_TEXT_SIZE, scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .line_height(theme.px(15., scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme::DIM_TEXT)
@@ -337,7 +336,7 @@ impl Render for SearchMenu {
                             .px(theme.px(5., scale))
                             .rounded(theme.px(theme::RADIUS, scale))
                             .bg(theme::DANGER_BG)
-                            .text_size(theme.px(11., scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::DANGER)
                             .debug_selector(move || format!("search-row-needed-{index}"))
@@ -378,7 +377,7 @@ impl Render for SearchMenu {
             .border_color(theme::LINE)
             .child(
                 div()
-                    .text_size(theme.px(14., scale))
+                    .text_size(theme.px(theme::FONT_SIZE, scale))
                     .text_color(theme::DIM_TEXT)
                     .child("⌕"),
             )
@@ -387,7 +386,7 @@ impl Render for SearchMenu {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(theme.px(14., scale))
+                    .text_size(theme.px(theme::FONT_SIZE, scale))
                     .text_color(theme::BONE)
                     .child(self.context.title.clone()),
             )
@@ -419,7 +418,7 @@ impl Render for SearchMenu {
             .px(theme.px(if narrow { 6. } else { 14. }, scale))
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::LINE)
-            .text_size(theme.px(11., scale))
+            .text_size(theme.px(theme::TEXT_SM, scale))
             .text_color(theme::DIM_TEXT)
             .when_some(hint, |bar, text| {
                 bar.child(div().min_w_0().truncate().child(text))

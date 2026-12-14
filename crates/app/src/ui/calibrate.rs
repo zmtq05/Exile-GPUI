@@ -453,7 +453,7 @@ impl Render for CalibrateView {
                                 scale,
                             )
                             .px(theme.px(4., scale))
-                            .text_size(theme.px(11., scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .id("calibrate-move")
                             .debug_selector(|| "calibrate-move".into())
                             .on_click(cx.listener(
@@ -514,7 +514,7 @@ impl Render for CalibrateView {
                     div()
                         .h(hint_height * 2.)
                         .line_height(hint_height)
-                        .text_size(theme.px(11., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::DIM_TEXT)
                         .children(hint.iter().map(|line| div().child(*line))),
                 ),

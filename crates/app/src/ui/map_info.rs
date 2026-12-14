@@ -209,7 +209,7 @@ fn stat_cell(
         )
         .child(
             div()
-                .text_size(theme.px(11., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .line_height(theme.px(14., scale))
                 .text_color(theme::DIM_TEXT)
                 .child(state.map_or_else(
@@ -255,7 +255,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                 .w(theme.px(46., scale))
                 .flex_shrink_0()
                 .pt(theme.px(1., scale))
-                .text_size(theme.px(10.5, scale))
+                .text_size(theme.px(theme::TEXT_XS, scale))
                 .line_height(theme.px(15., scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(sev_color)
@@ -269,13 +269,13 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                     div()
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme::BONE)
-                        .text_size(theme.px(14., scale))
+                        .text_size(theme.px(theme::FONT_SIZE, scale))
                         .child(keep_all(modifier.label)),
                 )
                 .child(
                     div()
                         .debug_selector(move || format!("map-info-mod-raw-{id}"))
-                        .text_size(theme.px(11.5, scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .line_height(theme.px(15., scale))
                         .text_color(theme::BODY_TEXT)
                         .child(keep_all(&modifier.raw_line)),
@@ -286,7 +286,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                 .debug_selector(move || cat_label.to_owned())
                 .flex_shrink_0()
                 .pt(theme.px(1., scale))
-                .text_size(theme.px(11., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .text_color(theme::MUTED_TEXT)
                 .child(cat_label),
         )
@@ -341,7 +341,7 @@ impl Render for MapInfoView {
                     .items_center()
                     .flex_wrap()
                     .gap(theme.px(12., scale))
-                    .text_size(theme.px(12., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
                     .children(
                         [
                             ("치명", critical, theme::DANGER),
@@ -382,7 +382,7 @@ impl Render for MapInfoView {
                 };
                 risk.child(
                     theme::button(label.clone(), ButtonKind::Normal, theme, scale)
-                        .text_size(theme.px(11.5, scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .id("map-info-toggle-mods")
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
                         .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
@@ -441,7 +441,7 @@ impl Render for MapInfoView {
                         div()
                             .debug_selector(|| "map-info-title".into())
                             .font_family(theme::TITLE_FONT)
-                            .text_size(theme.px(20., scale))
+                            .text_size(theme.px(theme::TEXT_LG, scale))
                             .line_height(theme.px(24., scale))
                             .text_color(theme::BONE)
                             .child(report.title.clone()),
@@ -460,7 +460,7 @@ impl Render for MapInfoView {
                 body.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(theme.px(11., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::DIM_TEXT)
                         .child(subtitle),
                 )
@@ -486,7 +486,7 @@ impl Render for MapInfoView {
                         .py(theme.px(6., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
                         .bg(theme::WARNING_BG)
-                        .text_size(theme.px(12., scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .text_color(theme::WARNING_TEXT)
                         .when(report.unidentified, |warning| {
                             warning.child(div().child(
@@ -527,7 +527,7 @@ impl Render for MapInfoView {
                                                 })
                                                 .px(theme.px(6., scale))
                                                 .py(theme.px(3., scale))
-                                                .text_size(theme.px(12., scale))
+                                                .text_size(theme.px(theme::TEXT_MD, scale))
                                                 .text_color(theme::MUTED_TEXT)
                                                 .child(raw_line.replace(['\r', '\n'], " "))
                                         },
@@ -555,7 +555,7 @@ impl Render for MapInfoView {
                                             div()
                                                 .px(theme.px(6., scale))
                                                 .py(theme.px(3., scale))
-                                                .text_size(theme.px(12., scale))
+                                                .text_size(theme.px(theme::TEXT_MD, scale))
                                                 .text_color(theme::MUTED_TEXT)
                                                 .child(format!("모드 {hidden_mods}개 숨김")),
                                         )
@@ -601,14 +601,14 @@ impl Render for MapInfoView {
                         div()
                             .flex_1()
                             .debug_selector(|| "map-info-rank-hint".into())
-                            .text_size(theme.px(11., scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .text_color(theme::MUTED_TEXT)
                             .child("모드 위 1 무해 | 2 참고 | 3 주의 | 4 치명 | 우클릭 기본값"),
                     )
                     .child(
                         theme::button("복사", ButtonKind::Normal, theme, scale)
                             .px(theme.px(8., scale))
-                            .text_size(theme.px(11.5, scale))
+                            .text_size(theme.px(theme::TEXT_MD, scale))
                             .id("map-info-copy")
                             .debug_selector(|| "map-info-copy".into())
                             .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
@@ -621,7 +621,7 @@ impl Render for MapInfoView {
                         footer.child(
                             theme::button("아이템 링크 열기 ↗", ButtonKind::Primary, theme, scale)
                                 .px(theme.px(8., scale))
-                                .text_size(theme.px(11.5, scale))
+                                .text_size(theme.px(theme::TEXT_MD, scale))
                                 .id("map-info-item-links")
                                 .debug_selector(|| "map-info-item-links".into())
                                 .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
