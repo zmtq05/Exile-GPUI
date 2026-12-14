@@ -1,6 +1,6 @@
 use std::{env, io, process::Command};
 
-use crate::{app::PublicStartupError, ui::settings_window::SettingsSection};
+use crate::{startup_messages::PublicStartupError, ui::settings_window::SettingsSection};
 
 pub const RESTART_ENV: &str = "EXILE_GPUI_RESTART";
 

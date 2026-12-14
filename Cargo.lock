@@ -1682,6 +1682,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "gpui_wgpu",
  "http_client",
  "image",
  "log",
