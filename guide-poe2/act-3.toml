@@ -273,7 +273,7 @@ id = "a3"
 
     [[section.page.step]]
     id = "a3.G3_7.ignagduk"
-    text = "{@kill}{monster} · {@quest_item:젬껍질 해골}"
+    text = "{@kill}{monster} · {@quest_item:마석부패 두개골}"
     refs = { monster = "monster:Metadata/Monsters/IgnagdukBogWitch/IgnagdukBogWitch" }
     sub = ["화염피부 의식이 보스 쪽을 가리킴"]
 

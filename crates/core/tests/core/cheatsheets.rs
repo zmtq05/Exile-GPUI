@@ -222,6 +222,11 @@ fn matrix_columns_and_versions_match_all_tabs() {
     }
     for &tab in SheetTab::for_game(exile_core::game::Game::Poe2) {
         assert_eq!(sheet(tab).matrix_headers(), None, "{tab:?}");
-        assert_eq!(sheet(tab).data_version, "0.5.5");
+        let expected = if tab == SheetTab::CampaignRewards {
+            "1.0"
+        } else {
+            "0.5.5"
+        };
+        assert_eq!(sheet(tab).data_version, expected, "{tab:?}");
     }
 }
