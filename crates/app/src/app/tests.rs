@@ -1284,6 +1284,107 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
 }
 
 #[test]
+fn log_timestamp_invalidates_only_debug_unless_status_changes() {
+    use crate::ui::{DebugPanel, GuidePanel, icon_set::IconSet, theme::Theme};
+    use exile_core::log::LogTime;
+    use exile_platform::log_reader::LogStatus;
+    use gpui::TestAppContext;
+
+    let session = reconnect_session(SlotState::default());
+    let mut cx = TestAppContext::single();
+    cx.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&session.pack().dir));
+    });
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (guide, _) = cx.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (debug, _) = cx.add_window_view(|_, cx| DebugPanel::new(model.clone(), cx));
+    cx.run_until_parked();
+
+    let guide_updates = Rc::new(Cell::new(0));
+    let debug_updates = Rc::new(Cell::new(0));
+    let _guide_observation = cx.update(|cx| {
+        let count = Rc::clone(&guide_updates);
+        cx.observe(&guide, move |_, _| count.set(count.get() + 1))
+    });
+    let _debug_observation = cx.update(|cx| {
+        let count = Rc::clone(&debug_updates);
+        cx.observe(&debug, move |_, _| count.set(count.get() + 1))
+    });
+
+    let (logs, log_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (notices, _notice_rx) = async_channel::unbounded();
+    let _pump = cx.update(|cx| log_pump(cx, model.clone(), 1, 0, log_rx, notices, menus));
+    let time = |second| LogTime {
+        year: 2026,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second,
+    };
+    let timestamp = |second| logs.try_send(LogMessage::LastLine(time(second))).unwrap();
+    let counts = || (guide_updates.get(), debug_updates.get());
+
+    timestamp(1);
+    cx.run_until_parked();
+    assert_eq!(counts(), (0, 1));
+    timestamp(1);
+    cx.run_until_parked();
+    assert_eq!(counts(), (0, 1));
+
+    let entered = LogEvent::AreaEntered {
+        name: "가상의 회랑".into(),
+    };
+    logs.try_send(LogMessage::Event(entered.clone())).unwrap();
+    timestamp(2);
+    timestamp(3);
+    cx.run_until_parked();
+    assert_eq!(counts(), (0, 2));
+    assert!(matches!(
+        menu_rx.try_recv().unwrap(),
+        MenuInput::Log { attachment_id: 1, event, .. } if event == entered
+    ));
+    assert_eq!(
+        model.read_with(&cx, |model, _| model.debug.last_log_line),
+        Some(time(3))
+    );
+
+    timestamp(4);
+    logs.try_send(LogMessage::Status(LogStatus::Stale {
+        path: PathBuf::from("synthetic.log"),
+    }))
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(counts(), (1, 3));
+    assert_eq!(
+        model.read_with(&cx, |model, _| (
+            model.debug.last_log_line,
+            model.session.log_status_label()
+        )),
+        (Some(time(4)), "오래된 파일")
+    );
+
+    model.update(&mut cx, |model, _| model.force_redraw = true);
+    timestamp(5);
+    cx.run_until_parked();
+    assert_eq!(counts(), (2, 4));
+    timestamp(5);
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    assert_eq!(counts(), (2, 4));
+}
+
+#[test]
 fn hidden_guide_keeps_log_progress() {
     use exile_core::input::Action;
     use gpui::TestAppContext;

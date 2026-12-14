@@ -95,6 +95,23 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
 }
 
 #[test]
+fn recognizes_overlapping_map_mods_on_the_same_line() {
+    let both = "Area contains two Unique Bosses are Possessed";
+    let clip = format!("{both}\nUnique Bosses are Possessed\nUnrecognized bonus");
+    let report = parse_map(&map(), &clip, &MapInfoSettings::default()).unwrap();
+    assert_eq!(
+        report
+            .mods
+            .iter()
+            .map(|modifier| (modifier.id, modifier.raw_line.as_str()))
+            .collect::<Vec<_>>(),
+        [("boss_possessed", both), ("boss_twinned", both)]
+    );
+    assert_eq!(report.explicit_lines, 3);
+    assert_eq!(report.unknown_mods, ["Unrecognized bonus"]);
+}
+
+#[test]
 fn stash_notes_do_not_change_map_reports() {
     let item = map();
     let settings = MapInfoSettings::default();

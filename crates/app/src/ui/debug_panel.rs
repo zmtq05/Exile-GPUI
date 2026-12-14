@@ -4,12 +4,12 @@ use gpui::{
     Context, Div, Entity, EventEmitter, Rgba, SharedString, Subscription, Window, div, prelude::*,
 };
 
-use super::SessionModel;
 use super::debug_sections::{
     DebugClock, DebugInputs, DebugRow, DebugTone, InputTable, debug_sections, mono_family,
     recent_inputs,
 };
 use super::theme::{self, Theme};
+use super::{LastLogLineChanged, SessionModel};
 use crate::omni;
 
 const GOOD_TEXT: Rgba = theme::ACCENT;
@@ -27,6 +27,7 @@ pub struct DebugPanel {
     mono: Option<SharedString>,
     content_height: u32,
     _subscription: Subscription,
+    _last_log_line: Subscription,
     _theme_subscription: Subscription,
 }
 
@@ -36,6 +37,7 @@ impl DebugPanel {
     pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
         Self {
             _subscription: cx.observe(&model, |_, _, cx| cx.notify()),
+            _last_log_line: cx.subscribe(&model, |_, _, _: &LastLogLineChanged, cx| cx.notify()),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             model,
             mono: mono_family(exile_platform::fonts::family_installed).map(SharedString::from),

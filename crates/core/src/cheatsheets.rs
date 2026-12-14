@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use crate::game::Game;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,15 +22,17 @@ impl SheetTab {
         Self::HeistExpedition,
     ];
 
+    const POE2: [SheetTab; 4] = [
+        Self::SocketAugments,
+        Self::AscendancyTrials,
+        Self::CampaignRewards,
+        Self::EndgameMechanics,
+    ];
+
     pub fn for_game(game: Game) -> &'static [SheetTab] {
         match game {
             Game::Poe1 => &Self::ALL,
-            Game::Poe2 => &[
-                Self::SocketAugments,
-                Self::AscendancyTrials,
-                Self::CampaignRewards,
-                Self::EndgameMechanics,
-            ],
+            Game::Poe2 => &Self::POE2,
         }
     }
 
@@ -158,23 +162,47 @@ fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
         .flat_map(char::to_lowercase)
 }
 
+// Built-in sheet data is immutable. Cache only the tabs that actually use text search.
+fn normalized_row_fields(tab: SheetTab) -> &'static [Vec<String>] {
+    static FIELDS: [OnceLock<Vec<Vec<String>>>; SheetTab::ALL.len() + SheetTab::POE2.len()] =
+        [const { OnceLock::new() }; SheetTab::ALL.len() + SheetTab::POE2.len()];
+    FIELDS[tab as usize].get_or_init(|| {
+        sheet(tab)
+            .rows
+            .iter()
+            .map(|row| {
+                [row.name, row.subtitle]
+                    .into_iter()
+                    .chain(row.cells.iter().flat_map(|cell| [cell.header, cell.text]))
+                    .map(|text| normalized_chars(text).collect())
+                    .collect()
+            })
+            .collect()
+    })
+}
+
 pub fn filter_tab_rows(
     tab: SheetTab,
     high_only: bool,
     category_query: Option<&str>,
 ) -> Vec<&'static SheetRow> {
-    let query = normalized_chars(category_query.unwrap_or_default()).collect::<String>();
-    let matches = |text| normalized_chars(text).collect::<String>().contains(&query);
     let focus = tab.focused_header(category_query);
     // 엔드게임 콘텐츠 칩은 본문(예: 심연의 "균열을 닫으면")이 아니라 행 이름만 고른다.
     let row_name = (tab == SheetTab::EndgameMechanics)
         .then_some(category_query)
         .flatten()
         .filter(|filter| quick_filters(tab).contains(filter));
+    let query = (row_name.is_none() && focus.is_none())
+        .then(|| normalized_chars(category_query.unwrap_or_default()).collect::<String>());
+    let text_filter = query
+        .as_deref()
+        .filter(|query| !query.is_empty())
+        .map(|query| (query, normalized_row_fields(tab)));
     sheet(tab)
         .rows
         .iter()
-        .filter(|row| {
+        .enumerate()
+        .filter(|(index, row)| {
             if let Some(name) = row_name {
                 return row.name == name
                     && (!high_only
@@ -196,14 +224,11 @@ pub fn filter_tab_rows(
             {
                 return false;
             }
-            query.is_empty()
-                || matches(row.name)
-                || matches(row.subtitle)
-                || row
-                    .cells
-                    .iter()
-                    .any(|cell| matches(cell.header) || matches(cell.text))
+            text_filter.is_none_or(|(query, fields)| {
+                fields[*index].iter().any(|field| field.contains(query))
+            })
         })
+        .map(|(_, row)| row)
         .collect()
 }
 

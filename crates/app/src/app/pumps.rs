@@ -28,8 +28,8 @@ use crate::{
     paste::PasteWorker,
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
-        DebugState, SessionModel, acquire_popup::Input as AcquireInput, map_info::MAP_RANK_DIGITS,
-        settings_window::UiSettings, toast::PublishedNotice,
+        DebugState, LastLogLineChanged, SessionModel, acquire_popup::Input as AcquireInput,
+        map_info::MAP_RANK_DIGITS, settings_window::UiSettings, toast::PublishedNotice,
     },
     watch::WatchResult,
 };
@@ -549,6 +549,7 @@ pub(super) fn log_pump(
         while let Ok(first) = rx.recv().await {
             let force_redraw = model.update(cx, |model, cx| {
                 let mut changed = false;
+                let mut last_line_changed = false;
                 let mut event = Some(first);
                 while let Some(next) = event {
                     match next {
@@ -562,7 +563,7 @@ pub(super) fn log_pump(
                             });
                         }
                         LogMessage::LastLine(time) => {
-                            changed |= model.debug.last_log_line != Some(time);
+                            last_line_changed |= model.debug.last_log_line != Some(time);
                             model.debug.last_log_line = Some(time);
                         }
                         LogMessage::StartPatch(patch) => {
@@ -584,8 +585,11 @@ pub(super) fn log_pump(
                     }
                     event = rx.try_recv().ok();
                 }
-                if changed {
+                if changed || (model.force_redraw && last_line_changed) {
                     cx.notify();
+                } else if last_line_changed {
+                    // The timestamp is only rendered by the debug panel. Diagnostics read it on demand.
+                    cx.emit(LastLogLineChanged);
                 }
                 model.force_redraw
             });
