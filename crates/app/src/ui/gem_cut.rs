@@ -887,17 +887,24 @@ mod tests {
             skill_set_selection: vec![true],
             ..Default::default()
         };
+        let second = SlotState {
+            gem_cut_only_eligible: true,
+            ..state.clone()
+        };
         let guide = Guide::new(vec![]);
         let bank = SlotBank::new(
-            [(
-                1,
-                Loaded {
-                    value: state,
-                    writable: true,
-                    notices: vec![],
-                },
-            )]
-            .into(),
+            [(1, state), (2, second)]
+                .map(|(slot, value)| {
+                    (
+                        slot,
+                        Loaded {
+                            value,
+                            writable: true,
+                            notices: vec![],
+                        },
+                    )
+                })
+                .into(),
             1,
             &pack,
             &guide,
@@ -977,12 +984,18 @@ mod tests {
             assert!(cx.debug_bounds(absent).is_none());
             if kind == GemKind::Skill {
                 // A retired panel cannot change either slot's saved preference.
-                let new_slot = model.update(cx, |model, _| model.session.add_slot().unwrap());
+                model.update(cx, |model, _| {
+                    let session = &mut model.session;
+                    session.select_slot(2).unwrap();
+                    assert_ne!(session.view_generation(), generation);
+                    assert!(session.active_pob().is_some());
+                    assert!(session.active_state().gem_cut_only_eligible);
+                });
                 click(cx, "gem-cut-eligible-gems");
                 cx.read(|cx| {
                     let session = &model.read(cx).session;
-                    assert_eq!(session.active_slot(), new_slot);
-                    assert!(!session.active_state().gem_cut_only_eligible);
+                    assert_eq!(session.active_slot(), 2);
+                    assert!(session.active_state().gem_cut_only_eligible);
                     assert!(session.slot_state(1).unwrap().gem_cut_only_eligible);
                 });
             }
