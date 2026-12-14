@@ -14,8 +14,8 @@ use crate::staging;
 use super::items::{unambiguous_names, unique_names};
 use super::raw::{self, Pair, load_rows};
 use super::{
-    Ctx, TablesReport, act, add_class_names, add_client_strings, areas_by_act, check_extract_meta,
-    check_korean, duplicate_gem_names, write_json,
+    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings, areas_by_act,
+    check_extract_meta, check_korean, duplicate_gem_names, passive_names, write_json,
 };
 
 const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
@@ -197,6 +197,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     add_class_names(&characters, &ascendancy, &mut names, &mut ctx);
     add_client_strings(&strings, cfg, &mut names, &mut ctx);
     check_korean(&names, CONFIRM_POE2_AREA_KO, &mut ctx)?;
+    let passives = passive_names(raw_dir)?;
     let rows = BTreeMap::from([
         ("WorldAreas".into(), names.areas.len()),
         ("NPCs".into(), names.npcs.len()),
@@ -210,12 +211,14 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         ("items.bases".into(), items.bases.len()),
         ("items.uniques".into(), items.uniques.len()),
         ("CurrencyItems".into(), currency.len()),
+        ("PassiveSkills".into(), passives.len()),
     ]);
     staging::publish_tables(out_dir, || {
         write_json(&out_dir.join("game/names.json"), &names)?;
         write_json(&out_dir.join("game/gems.json"), &gems)?;
         write_json(&out_dir.join("game/items.json"), &items)?;
-        write_json(&out_dir.join(CURRENCY_NOTES_FILE), &currency)
+        write_json(&out_dir.join(CURRENCY_NOTES_FILE), &currency)?;
+        write_json(&out_dir.join(PASSIVE_NAMES_FILE), &passives)
     })?;
     Ok(TablesReport {
         rows,

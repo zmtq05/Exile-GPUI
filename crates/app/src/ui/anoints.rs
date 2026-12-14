@@ -357,6 +357,7 @@ impl Render for AnointsView {
                 )
             });
         let rows = self.results();
+        let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
             "데이터 팩에 성유 / 감정 자료가 없습니다".to_owned()
         } else if rows.is_empty() {
@@ -379,7 +380,11 @@ impl Render for AnointsView {
                     .iter()
                     .filter_map(|&tier| tiers.get(usize::from(tier.saturating_sub(1))).cloned())
                     .collect();
-                let title = recipe.name.clone().unwrap_or_else(|| oils.join(" + "));
+                let key = recipe.name.clone().unwrap_or_else(|| oils.join(" + "));
+                let title = match (&recipe.name, &pack) {
+                    (Some(en), Some(pack)) => anoints::notable_title(en, pack),
+                    _ => key.clone(),
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -387,10 +392,7 @@ impl Render for AnointsView {
                     .bg(theme::FILL)
                     .p(theme.px(7., scale))
                     .rounded(theme.px(4., scale))
-                    .debug_selector({
-                        let title = title.clone();
-                        move || format!("anoints-recipe-{title}")
-                    })
+                    .debug_selector(move || format!("anoints-recipe-{key}"))
                     .child(div().font_weight(FontWeight::BOLD).child(title))
                     .child(wrap(theme, scale).children(oils.into_iter().map(|oil| {
                         div()

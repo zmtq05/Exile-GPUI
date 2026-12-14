@@ -60,6 +60,15 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
 }
 
 #[test]
+fn notable_titles_use_pack_names_and_keep_the_english_name() {
+    use exile_core::anoints::notable_title;
+
+    let pack = pack_with_bases();
+    assert_eq!(notable_title("Acrimony", &pack), "신랄함 (Acrimony)");
+    assert_eq!(notable_title("Adamant", &pack), "Adamant");
+}
+
+#[test]
 fn poe2_emotion_clipboard_resolves_base_ids_and_liquid_names() {
     use exile_core::anoints::clipboard_stock;
 
@@ -176,6 +185,11 @@ fn pack_with_bases() -> DataPack {
             },
             "uniques": []
         }"#,
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("game/passives.json"),
+        r#"{"Acrimony": "신랄함"}"#,
     )
     .unwrap();
     DataPack::load(temp.path(), Game::Poe1).unwrap()
