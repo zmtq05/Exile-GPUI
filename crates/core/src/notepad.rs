@@ -259,7 +259,8 @@ impl AlarmClock {
         Some(self.next_id)
     }
 
-    /// Keeps the soonest alarm first; alarms ending together stay in start order.
+    /// Keeps the soonest alarm first. Alarms ending together keep the order they were
+    /// added in: start order while running, saved order when restored.
     fn insert(&mut self, alarm: ActiveAlarm) {
         let at = self
             .active
