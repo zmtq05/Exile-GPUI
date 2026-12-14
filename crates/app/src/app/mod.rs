@@ -578,6 +578,16 @@ enum MenuInput {
 
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";
 
+const CRASH_NOTICE_KEY: &str = "crash";
+
+fn crash_notice() -> UiNotice {
+    UiNotice::new(
+        CRASH_NOTICE_KEY,
+        "지난번에 앱이 오류로 종료되었습니다. 트레이 메뉴 '설정 폴더 열기'의 logs 폴더에 기록이 있습니다",
+        NoticeLevel::Error,
+    )
+}
+
 pub fn run() -> Result<()> {
     let restart_request = restart::take_from_env();
     let wait = restart_request
@@ -620,6 +630,11 @@ pub fn run() -> Result<()> {
         .into_iter()
         .map(PublishedNotice::capture)
         .collect();
+    // 표식은 coordinator가 시작 알림을 실제로 띄울 때 지운다. 그 전에 끝나면 다음 실행에서 다시 알린다.
+    if logging::crash_marker_exists(&dirs.logs) {
+        log::warn!("지난 실행이 오류로 종료되었습니다");
+        startup_notices.push(PublishedNotice::capture(crash_notice()));
+    }
     let override_dir =
         (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;

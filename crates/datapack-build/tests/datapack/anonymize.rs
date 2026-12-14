@@ -160,3 +160,46 @@ fn rejects_invalid_ranges() {
     assert!(anonymize_range(SAMPLE, Some(0), None).is_err());
     assert!(anonymize_range(SAMPLE, Some(4), Some(2)).is_err());
 }
+
+fn xorshift64(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+/// 사용자가 넘기는 로그를 줄 단위로 잘라 붙이고 조각을 끼워 넣어도 패닉하지 않는지 본다.
+#[test]
+fn mutated_logs_never_panic() {
+    const PIECES: [&str; 12] = [
+        "] ",
+        ": ",
+        " 님이 사망했습니다.",
+        " 님이 지역에 들어왔습니다.",
+        "(위치) 님이 3레벨이 되었습니다.",
+        "Generating level 9 area \"",
+        "Web root: https://x/patch/",
+        "[INFO Client 1]",
+        "\n",
+        "\r",
+        "가짜",
+        "",
+    ];
+    let lines: Vec<&str> = SAMPLE.lines().collect();
+    let mut rng = 0x2468_ace0_1357_9bdf;
+    for _ in 0..3_000 {
+        let mut input = String::new();
+        for _ in 0..1 + xorshift64(&mut rng) % 12 {
+            let line = lines[(xorshift64(&mut rng) % lines.len() as u64) as usize];
+            let mut chars: Vec<char> = line.chars().collect();
+            for _ in 0..xorshift64(&mut rng) % 4 {
+                let at = (xorshift64(&mut rng) % (chars.len() as u64 + 1)) as usize;
+                let piece = PIECES[(xorshift64(&mut rng) % PIECES.len() as u64) as usize];
+                chars.splice(at..at, piece.chars());
+            }
+            input.extend(chars);
+            input.push('\n');
+        }
+        let _ = anonymize(&input);
+    }
+}
