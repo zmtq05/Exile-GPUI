@@ -119,8 +119,8 @@ fn socket_recommendations_must_match_the_selected_equipment_slot() {
     let tab = SheetTab::SocketAugments;
     for (query, expected) in [
         (" 무\u{3000}기 ", &["철 룬"][..]),
-        ("방어구", &["육체 룬", "상급 폭풍 룬"]),
-        ("방패", &["황소 우상"]),
+        ("방어구", &["육신 룬", "상위 폭풍 룬"]),
+        ("방패", &["소 우상"]),
         ("장화", &[]),
         ("투구", &[]),
         ("셉터", &["영장류 우상"]),
@@ -139,7 +139,7 @@ fn socket_recommendations_must_match_the_selected_equipment_slot() {
     assert_eq!(filter_rows(tab, "마법봉, 지팡이").len(), 3);
     assert_eq!(
         filter_rows(tab, "회생 효과")[0].name,
-        "에스타준티의 회복 영혼 핵"
+        "에스타준티의 요양의 영혼 핵"
     );
 }
 
@@ -227,11 +227,6 @@ fn matrix_columns_and_versions_match_all_tabs() {
     }
     for &tab in SheetTab::for_game(exile_core::game::Game::Poe2) {
         assert_eq!(sheet(tab).matrix_headers(), None, "{tab:?}");
-        let expected = if tab == SheetTab::CampaignRewards {
-            "1.0"
-        } else {
-            "0.5.5"
-        };
-        assert_eq!(sheet(tab).data_version, expected, "{tab:?}");
+        assert_eq!(sheet(tab).data_version, "1.0", "{tab:?}");
     }
 }

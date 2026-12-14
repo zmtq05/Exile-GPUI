@@ -101,7 +101,7 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
     let raw = scratch(test);
     let cfg = BuildConfig {
         game: Game::Poe2,
-        patch: "0.5.5.10".into(),
+        patch: "1.0.0.1".into(),
         client_strings: vec!["ItemDisplayStringClass".into()],
         ..cfg()
     };
