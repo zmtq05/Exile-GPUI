@@ -783,6 +783,42 @@ fn quest_offer_and_npc_order_are_lexical_not_input_order() {
 }
 
 #[test]
+fn lexical_reward_winner_leaves_vendor_fallback_at_the_first_offer_anchor() {
+    let (slot, pob, mut pack) = setup(&["Zulu", "Alpha"]);
+    quest(&mut pack, "shared", "early", 1, &["Zulu", "Alpha"]);
+    quest(&mut pack, "a-anchor", "later", 2, &[]);
+    quest(&mut pack, "z-anchor", "later", 2, &["Unselected"]);
+    vendor(&mut pack, "Zulu", "unavailable", 1);
+    pack.vendor.as_mut().unwrap().rewards[0].classes = Classes::List(vec![ClassId::from("Other")]);
+    vendor(&mut pack, "Zulu", "later", 2);
+    quest(&mut pack, "other-anchor", "other", 1, &[]);
+    // Same length and suffix as Zulu, but not the same gem ID.
+    vendor(&mut pack, "Mulu", "other", 1);
+
+    let build = acquire::plan(&slot, &pob, &pack);
+    let alpha = build.gems[&GemId::from("Alpha")].selected.as_ref().unwrap();
+    assert_eq!(alpha.offer, Some(OfferId::from("shared")));
+    let zulu = build.gems[&GemId::from("Zulu")].selected.as_ref().unwrap();
+    assert_eq!(
+        (zulu.source, &zulu.quest, &zulu.offer),
+        (Source::Vendor, &QuestId::from("later"), &None)
+    );
+    assert_eq!(
+        build.vendor_offers_by_quest[&QuestId::from("later")],
+        OfferId::from("a-anchor")
+    );
+    assert!(
+        !build
+            .vendor_offers_by_quest
+            .contains_key(&QuestId::from("other"))
+    );
+    assert_eq!(
+        build.lines_by_offer[&OfferId::from("a-anchor")][0].gem,
+        GemId::from("Zulu")
+    );
+}
+
+#[test]
 fn vendor_anchor_is_first_offer_for_quest_not_a_fabricated_source_offer() {
     let (slot, pob, mut pack) = setup(&["A"]);
     quest(&mut pack, "z-anchor", "quest", 1, &[]);
