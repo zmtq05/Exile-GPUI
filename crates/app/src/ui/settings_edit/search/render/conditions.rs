@@ -46,7 +46,7 @@ impl SearchSection<'_, '_> {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(self.px(13.))
+                                    .text_size(self.px(theme::FONT_SIZE))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::TEXT)
                                     .child("표시 조건"),
@@ -95,7 +95,7 @@ impl SearchSection<'_, '_> {
             .border_color(theme::LINE)
             .child(
                 div()
-                    .text_size(self.px(12.))
+                    .text_size(self.px(theme::TEXT_MD))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::BODY_TEXT)
                     .child(format!("조건 묶음 {}", group + 1)),
@@ -113,7 +113,7 @@ impl SearchSection<'_, '_> {
                     Action::DeleteCondition(group),
                 )
                 .h(self.px(22.))
-                .text_size(self.px(12.)),
+                .text_size(self.px(theme::TEXT_MD)),
             );
         let picker = ready
             .picker
@@ -195,7 +195,7 @@ impl SearchSection<'_, '_> {
                         .flex_shrink_0()
                         .w(self.px(LABEL_WIDTH))
                         .min_h(self.px(28.))
-                        .text_size(self.px(12.))
+                        .text_size(self.px(theme::TEXT_MD))
                         .text_color(if active {
                             theme::TEXT
                         } else {
@@ -214,7 +214,7 @@ impl SearchSection<'_, '_> {
             .child(
                 div()
                     .w(self.px(LABEL_WIDTH))
-                    .text_size(self.px(10.5))
+                    .text_size(self.px(theme::TEXT_XS))
                     .text_color(theme::DIM_TEXT)
                     .child("그리고"),
             )
@@ -286,7 +286,7 @@ impl SearchSection<'_, '_> {
             .px(self.px(8.))
             .rounded(self.px(theme::RADIUS))
             .border(self.px(1.))
-            .text_size(self.px(12.))
+            .text_size(self.px(theme::TEXT_MD))
             .when_else(
                 open,
                 |chip| {
@@ -335,11 +335,11 @@ impl SearchSection<'_, '_> {
             theme::settings_gem_choice(area.ko.clone(), selected, enabled, self.theme, self.scale)
                 .h(self.px(CHIP_HEIGHT))
                 .gap(self.px(5.))
-                .text_size(self.px(12.))
+                .text_size(self.px(theme::TEXT_MD))
                 .when_some(level, |chip, level| {
                     chip.child(
                         div()
-                            .text_size(self.px(10.))
+                            .text_size(self.px(theme::TEXT_XS))
                             .text_color(if selected {
                                 theme::ACCENT
                             } else {
@@ -390,7 +390,7 @@ impl SearchSection<'_, '_> {
             .border(self.px(1.))
             .border_color(border)
             .bg(background)
-            .text_size(self.px(12.))
+            .text_size(self.px(theme::TEXT_MD))
             .text_color(text)
             .child(name.to_owned())
             .child(self.bind_button(
@@ -431,7 +431,7 @@ impl SearchSection<'_, '_> {
                 } else {
                     gpui::transparent_black().into()
                 })
-                .text_size(self.px(12.))
+                .text_size(self.px(theme::TEXT_MD))
                 .text_color(if selected {
                     theme::ACCENT_TEXT
                 } else {
@@ -491,7 +491,7 @@ impl SearchSection<'_, '_> {
                         )
                         .h(self.px(22.))
                         .mb(self.px(4.))
-                        .text_size(self.px(12.)),
+                        .text_size(self.px(theme::TEXT_MD)),
                     ),
             )
             .child(self.chips().gap(self.px(3.)).p(self.px(8.)).children(chips))
@@ -601,7 +601,7 @@ impl SearchSection<'_, '_> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(self.px(12.))
+                        .text_size(self.px(theme::TEXT_MD))
                         .text_color(theme::SETTINGS_PLACEHOLDER)
                         .child(placeholder),
                 )

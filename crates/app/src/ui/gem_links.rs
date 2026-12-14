@@ -83,7 +83,7 @@ impl GemLabel {
                     div()
                         .flex_shrink_0()
                         .debug_selector(move || format!("gem-links-required-{required}"))
-                        .text_size(theme.px(11., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::MUTED_TEXT)
                         .child(format!("Lv {required}")),
                 )
@@ -376,7 +376,7 @@ impl Render for GemLinksView {
                         block.child(
                             div()
                                 .debug_selector(move || format!("gem-links-group-{selector}"))
-                                .text_size(theme.px(11., scale))
+                                .text_size(theme.px(theme::TEXT_SM, scale))
                                 .text_color(theme::BODY_TEXT)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .whitespace_nowrap()

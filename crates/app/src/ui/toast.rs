@@ -825,7 +825,7 @@ impl Render for NoticeView {
                                 .flex_shrink_0()
                                 .w(icon_width)
                                 .h(theme.px(19., scale))
-                                .text_size(theme.px(15., scale))
+                                .text_size(theme.px(theme::FONT_SIZE, scale))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(glyph_color)
                                 .child(if is_error { "!" } else { "✓" }),
@@ -841,14 +841,14 @@ impl Render for NoticeView {
                                         .debug_selector(|| "notice-text".into())
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme::BONE)
-                                        .text_size(theme.px(13.5, scale))
+                                        .text_size(theme.px(theme::FONT_SIZE, scale))
                                         .child(keep_all(&self.text)),
                                 )
                                 .when_some(self.detail.clone(), |column, detail| {
                                     column.child(
                                         div()
                                             .debug_selector(|| format!("notice-detail:{detail}"))
-                                            .text_size(theme.px(11.5, scale))
+                                            .text_size(theme.px(theme::TEXT_MD, scale))
                                             .text_color(theme::DIM_TEXT)
                                             .when(self.pob_level, |line| line.truncate())
                                             .child(if self.pob_level {

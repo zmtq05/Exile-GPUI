@@ -152,7 +152,7 @@ fn gem_row(
             let id = gem.gem.clone();
             div()
                 .flex_shrink_0()
-                .text_size(theme.px(11., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .text_color(theme::MUTED_TEXT)
                 .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
                 .child(format!("Lv {level}"))

@@ -30,8 +30,9 @@ pub const BACKGROUND: Rgba = SLAB;
 pub const BONE: Rgba = color(0xE2E4E7);
 pub const TEXT: Rgba = Rgba { a: 0.92, ..BONE };
 pub const BODY_TEXT: Rgba = Rgba { a: 0.72, ..BONE };
-pub const MUTED_TEXT: Rgba = Rgba { a: 0.56, ..BONE };
-pub const DIM_TEXT: Rgba = Rgba { a: 0.38, ..BONE };
+pub const MUTED_TEXT: Rgba = Rgba { a: 0.62, ..BONE };
+/// Hints and placeholders: the faintest text that still reads (about 4.6:1 on black).
+pub const DIM_TEXT: Rgba = Rgba { a: 0.52, ..BONE };
 
 pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
 pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
@@ -109,7 +110,19 @@ pub const TREE_REMOVE: Rgba = DANGER;
 pub const FONT_FAMILY: &str = "Malgun Gothic";
 /// Serif face for panel and page titles; Hangul falls back to the system font.
 pub const TITLE_FONT: &str = "Georgia";
+// ── Type scale: sizes at the default font size, scaled by `Theme::px` ──
+/// Captions, badges and narrow column labels.
+pub const TEXT_XS: f32 = 10.;
+/// Secondary lines: sub-headers, meta and hints.
+pub const TEXT_SM: f32 = 11.;
+/// Controls and compact content: buttons, chips, section labels.
+pub const TEXT_MD: f32 = 12.;
+/// Body text and panel headers.
 pub const FONT_SIZE: f32 = 14.;
+/// Window and page titles, headline numbers.
+pub const TEXT_LG: f32 = 18.;
+/// Big stat figures (`stat_value`).
+const STAT_VALUE_SIZE: f32 = 24.;
 const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
 pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 30.;
@@ -218,7 +231,7 @@ pub(super) fn ledger_header_sub(
                 .min_w_0()
                 .truncate()
                 .font_family(TITLE_FONT)
-                .text_size(theme.px(14., scale))
+                .text_size(theme.px(FONT_SIZE, scale))
                 .text_color(BONE)
                 .child(title.into()),
         )
@@ -227,7 +240,7 @@ pub(super) fn ledger_header_sub(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(theme.px(11., scale))
+                    .text_size(theme.px(TEXT_SM, scale))
                     .text_color(DIM_TEXT)
                     .child(subtitle),
             )
@@ -267,7 +280,7 @@ pub(super) fn empty_state_with_hint(
         .child(
             div()
                 .pt(theme.px(4., scale))
-                .text_size(theme.px(11., scale))
+                .text_size(theme.px(TEXT_SM, scale))
                 .text_color(DIM_TEXT)
                 .debug_selector(move || hint.into())
                 .child(hint),
@@ -288,7 +301,7 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(theme.px(12., scale))
+                .text_size(theme.px(TEXT_MD, scale))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(MUTED_TEXT)
                 .child(label.into()),
@@ -323,7 +336,7 @@ pub(super) fn segmented(
                 .justify_center()
                 .min_w(theme.px(36., scale))
                 .px(theme.px(8., scale))
-                .text_size(theme.px(12., scale))
+                .text_size(theme.px(TEXT_MD, scale))
                 .line_height(theme.px(14., scale))
                 .cursor_pointer()
                 .when(index > 0, |cell| {
@@ -367,14 +380,14 @@ pub(super) fn select_box(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(theme.px(12.5, scale))
+                .text_size(theme.px(TEXT_MD, scale))
                 .text_color(TEXT)
                 .child(label.into()),
         )
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(theme.px(10., scale))
+                .text_size(theme.px(TEXT_XS, scale))
                 .text_color(DIM_TEXT)
                 .child(if open { "▲" } else { "▼" }),
         )
@@ -388,7 +401,7 @@ pub(super) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
         .justify_center()
         .w(theme.px(12., scale))
         .font_family("Segoe UI Symbol")
-        .text_size(theme.px(9., scale))
+        .text_size(theme.px(TEXT_XS, scale))
         .line_height(theme.px(10., scale))
         .text_color(if active { ACCENT } else { DIM_TEXT })
         .child(if active { "◆" } else { "◇" })
@@ -413,7 +426,7 @@ pub(super) fn stat_value(
         .items_start()
         .child(
             div()
-                .text_size(theme.px(24., scale))
+                .text_size(theme.px(STAT_VALUE_SIZE, scale))
                 .line_height(theme.px(26., scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(match tone {
@@ -429,7 +442,7 @@ pub(super) fn stat_value(
                 div()
                     .pt(theme.px(2., scale))
                     .ml(theme.px(1., scale))
-                    .text_size(theme.px(12., scale))
+                    .text_size(theme.px(TEXT_MD, scale))
                     .line_height(theme.px(14., scale))
                     .text_color(DIM_TEXT)
                     .child(SharedString::from(u.to_string())),
@@ -451,7 +464,7 @@ pub(super) fn ledger_tab(
         .h(theme.px(24., scale))
         .px(theme.px(10., scale))
         .rounded(theme.px(RADIUS, scale))
-        .text_size(theme.px(12., scale))
+        .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .cursor_pointer()
         .child(label.into());
@@ -525,7 +538,7 @@ pub(super) fn ledger_tag(
         .justify_center()
         .flex_shrink_0()
         .h(theme.px(20., scale))
-        .text_size(theme.px(11., scale))
+        .text_size(theme.px(TEXT_SM, scale))
         .line_height(theme.px(14., scale))
         .font_weight(FontWeight::BOLD)
         .text_color(text_color)
@@ -550,7 +563,7 @@ pub(super) fn filter_chip(
         .border(px(BORDER_WIDTH, scale))
         .border_color(if active { ACCENT_BORDER } else { LINE })
         .bg(if active { ACCENT_BG } else { FILL })
-        .text_size(theme.px(11.5, scale))
+        .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .text_color(if active { BONE } else { MUTED_TEXT })
         .when(active, |chip| chip.font_weight(FontWeight::BOLD))
@@ -705,7 +718,7 @@ pub fn close_button(theme: &Theme, scale: f32) -> Div {
         .border(border)
         .border_color(LINE_STRONG)
         .bg(SLAB)
-        .text_size(theme.px(11., scale))
+        .text_size(theme.px(TEXT_SM, scale))
         .line_height(theme.px(14., scale))
         .text_color(DIM_TEXT)
         .cursor_pointer()
@@ -725,7 +738,7 @@ pub fn header_close(theme: &Theme, scale: f32) -> Div {
         .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(gpui::transparent_black())
-        .text_size(theme.px(11.5, scale))
+        .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(12., scale))
         .text_color(DIM_TEXT)
         .cursor_pointer()
@@ -747,7 +760,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .border(px(BORDER_WIDTH, scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(SETTINGS_KEY_BORDER)
-        .text_size(theme.px(11., scale))
+        .text_size(theme.px(TEXT_SM, scale))
         .line_height(theme.px(14., scale))
         .text_color(TEXT)
         .font_weight(FontWeight::SEMIBOLD)
@@ -768,7 +781,7 @@ pub(super) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f3
         .border(px(BORDER_WIDTH, scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(SETTINGS_KEY_BORDER)
-        .text_size(theme.px(10., scale))
+        .text_size(theme.px(TEXT_XS, scale))
         .line_height(theme.px(12., scale))
         .text_color(TEXT)
         .font_weight(FontWeight::SEMIBOLD)
@@ -798,7 +811,7 @@ pub(super) fn key_combo(label: &str, small: bool, theme: &Theme, scale: f32) -> 
             row = row.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(theme.px(if small { 10. } else { 11. }, scale))
+                    .text_size(theme.px(if small { TEXT_XS } else { TEXT_SM }, scale))
                     .text_color(DIM_TEXT)
                     .child("+"),
             );

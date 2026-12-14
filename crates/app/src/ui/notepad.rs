@@ -103,7 +103,7 @@ impl Render for PinnedNotepadView {
             .bg(theme.background())
             .font_family(theme.font_family.clone())
             .text_color(theme::TEXT)
-            .text_size(theme.px(14., scale))
+            .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
             .p(theme.px(8., scale))
             .children(notes.pinned_tabs().map(|tab| {

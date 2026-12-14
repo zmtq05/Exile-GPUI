@@ -308,7 +308,7 @@ impl CharacterSettings {
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .text_right()
-                    .text_size(theme.px(11., scale))
+                    .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(if selected {
                         theme::ACCENT_TEXT
                     } else {
@@ -799,7 +799,7 @@ impl CharacterSettings {
                     .whitespace_nowrap()
                     .child(
                         div()
-                            .text_size(theme.px(12., scale))
+                            .text_size(theme.px(theme::TEXT_MD, scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::BODY_TEXT)
                             .flex_1()
@@ -848,7 +848,7 @@ impl CharacterSettings {
                         label.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(theme.px(11., scale))
+                                .text_size(theme.px(theme::TEXT_SM, scale))
                                 .text_color(theme::DIM_TEXT)
                                 .debug_selector(move || selector)
                                 .child(format!("Lv {level}")),
@@ -936,7 +936,7 @@ impl CharacterSettings {
                 .child(theme::section_rule("캠페인 영구 보너스", theme, scale))
                 .child(
                     div()
-                        .text_size(theme.px(12., scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .text_color(theme::MUTED_TEXT)
                         .child(super::keep_all::keep_all(PERMANENT_BONUS_HELP)),
                 );
@@ -945,7 +945,7 @@ impl CharacterSettings {
                 character = character.child(
                     div()
                         .pt(theme.px(6., scale))
-                        .text_size(theme.px(12., scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::BODY_TEXT)
                         .debug_selector(move || format!("character-bonus-act-{act}"))

@@ -303,7 +303,7 @@ impl Render for AcquireView {
             .child(
                 div()
                     .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
-                    .text_size(theme.px(11., scale))
+                    .text_size(theme.px(theme::TEXT_SM, scale))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(if checked == total && total > 0 {
                         theme::BONE
@@ -359,7 +359,7 @@ impl Render for AcquireView {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(theme::MUTED_TEXT)
-                                .text_size(theme.px(11., scale))
+                                .text_size(theme.px(theme::TEXT_SM, scale))
                                 .debug_selector(|| format!("gem-attributes-{summary}"))
                                 .child(summary),
                         )
