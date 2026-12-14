@@ -1,0 +1,40 @@
+name: UI shots cleanup
+
+# PR이 닫히면 ui-shots.yml이 올린 `ui-shots/pr-N` 브랜치를 지운다. 촬영 쪽과 달리 경로 필터가
+# 없어서, 촬영 대상 변경을 되돌린 뒤 닫힌 PR도 정리된다. 그룹을 ui-shots.yml과 같게 두어
+# 아직 도는 촬영을 취소한다.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-shots-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cleanup:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the PR's ui-shots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ui-shots/pr-${{ github.event.pull_request.number }}
+        # 브랜치가 이미 없을 때만 넘어가고, 권한·API 오류는 실패로 남긴다.
+        run: |
+          set -uo pipefail
+          if out=$(gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" 2>&1); then
+            echo "Deleted $BRANCH"
+          elif grep -qE 'Reference does not exist|HTTP 404' <<<"$out"; then
+            echo "No $BRANCH to delete"
+          else
+            echo "$out" >&2
+            exit 1
+          fi

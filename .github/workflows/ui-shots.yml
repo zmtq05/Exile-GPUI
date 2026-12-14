@@ -3,10 +3,11 @@ name: UI shots
 # 게임 없는 UI 갤러리(crates/app/tests/ui_shots.rs)를 리눅스에서 lavapipe(CPU Vulkan)로
 # 렌더링해 PNG를 아티팩트로 올린다. 화면 서버는 필요 없다. 병합을 막지 않는 참고용 작업이다.
 # 같은 저장소의 PR·main·수동 실행은 PNG를 `ui-shots/…` 브랜치에도 올려, 아티팩트 저장소에
-# 닿지 못하는 곳에서도 git으로 받아 볼 수 있게 한다. PR 브랜치는 PR이 닫히면 지운다.
+# 닿지 못하는 곳에서도 git으로 받아 볼 수 있게 한다. PR 브랜치는 PR이 닫히면
+# ui-shots-cleanup.yml이 지운다(그쪽은 경로 필터 없이 모든 닫힘을 받는다).
 on:
   pull_request:
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened]
     paths:
       - 'crates/**'
       - Cargo.lock
@@ -28,8 +29,9 @@ on:
 permissions:
   contents: read
 
-# PR은 열림·푸시·닫힘을 PR 번호 하나로 묶는다. 닫힐 때 정리 작업이 아직 도는 촬영을 취소해
-# 늦게 끝난 촬영이 지운 브랜치를 다시 만들지 못한다. main과 수동 실행은 ref별로 따로 돈다.
+# PR은 PR 번호 하나로 묶는다. ui-shots-cleanup.yml도 같은 그룹을 써서, 닫힐 때 아직 도는
+# 촬영을 취소하므로 늦게 끝난 촬영이 지운 브랜치를 다시 만들지 못한다. main과 수동 실행은
+# ref별로 따로 돈다.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ui-shots-pr-{0}', github.event.pull_request.number) || format('ui-shots-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,7 +42,6 @@ env:
 
 jobs:
   linux:
-    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -109,29 +110,3 @@ jobs:
           git commit -q -m "UI shots for $SOURCE_SHA (run $RUN_ID)"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/$BRANCH"
           echo "Pushed to $BRANCH"
-
-  cleanup:
-    if: >-
-      github.event.action == 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Delete the PR's ui-shots branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BRANCH: ui-shots/pr-${{ github.event.pull_request.number }}
-        # 브랜치가 이미 없을 때만 넘어가고, 권한·API 오류는 실패로 남긴다.
-        run: |
-          set -uo pipefail
-          if out=$(gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" 2>&1); then
-            echo "Deleted $BRANCH"
-          elif grep -qE 'Reference does not exist|HTTP 404' <<<"$out"; then
-            echo "No $BRANCH to delete"
-          else
-            echo "$out" >&2
-            exit 1
-          fi
