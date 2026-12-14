@@ -1,43 +1,76 @@
 name: UI shots cleanup
 
-# PR이 닫히면 ui-shots.yml이 올린 `ui-shots/pr-N` 브랜치를 지운다. 촬영 쪽과 달리 경로 필터가
-# 없어서, 촬영 대상 변경을 되돌린 뒤 닫힌 PR도 정리된다. 그룹을 ui-shots.yml과 같게 두어
-# 아직 도는 촬영을 취소한다.
-# `pull_request`는 병합 충돌이 있으면 돌지 않으므로, 충돌 상태로 닫힌 PR도 정리되게
-# 기본 브랜치 기준으로 도는 `pull_request_target`을 쓴다. PR 코드는 체크아웃하거나 실행하지
-# 않고 API로 브랜치만 지운다.
+# 닫힌 PR의 `ui-shots/pr-N` 브랜치(ui-shots.yml이 올린 스크린샷)를 지운다.
+# - PR이 닫히면 바로 돈다. 촬영 쪽과 달리 경로 필터가 없어서, 촬영 대상 변경을 되돌린 뒤
+#   닫힌 PR도 정리된다. 그룹을 ui-shots.yml과 같게 두어 아직 도는 촬영을 취소한다.
+# - `pull_request`는 병합 충돌이 있으면 돌지 않고, 공개 저장소에서는 `pull_request_target`이
+#   기본으로 막혀 있다. 그래서 매일 한 번 남은 브랜치를 훑어 닫힌 PR 것을 지운다.
+# PR 코드는 체크아웃하거나 실행하지 않고 API만 쓴다.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ui-shots-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('ui-shots-pr-{0}', github.event.pull_request.number) || 'ui-shots-cleanup-sweep' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   cleanup:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # 포크 PR은 쓰기 토큰이 없고 브랜치도 만들지 않으므로 건너뛴다.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: read
     steps:
-      - name: Delete the PR's ui-shots branch
+      - name: Delete ui-shots branches of closed PRs
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BRANCH: ui-shots/pr-${{ github.event.pull_request.number }}
-        # 브랜치가 이미 없을 때만 넘어가고, 권한·API 오류는 실패로 남긴다.
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        # 닫힘 실행은 그 PR 하나만 본다(같은 그룹이라 그 PR의 촬영·재오픈과 겹치지 않는다).
+        # 훑기는 지우기 직전에 PR 상태를 읽어 닫힌 지 한 시간이 넘은 것만 지운다. 한계: 상태를
+        # 읽은 바로 그 사이에 다시 열린 PR은 브랜치가 지워질 수 있고, 재오픈 촬영이 경로 필터로
+        # 건너뛰거나 렌더에 실패하면 다시 올라오지 않는다. 그때는 PR에 새로 푸시하면 된다.
+        # 브랜치가 이미 없으면 넘어가고, 목록·조회·삭제의 다른 오류는 실패로 남긴다.
         run: |
-          set -uo pipefail
-          if out=$(gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" 2>&1); then
-            echo "Deleted $BRANCH"
-          elif grep -qE 'Reference does not exist|HTTP 404' <<<"$out"; then
-            echo "No $BRANCH to delete"
-          else
-            echo "$out" >&2
-            exit 1
+          set -euo pipefail
+          closed_for() {  # 닫혀 있으면 닫힌 뒤 지난 초를, 열려 있으면 -1을 출력한다.
+            gh api "repos/$REPO/pulls/$1" --jq \
+              'if .state == "closed" then (now - (.closed_at | fromdateiso8601) | floor) else -1 end'
+          }
+          delete_branch() {
+            local out
+            if out=$(gh api -X DELETE "repos/$REPO/git/refs/heads/ui-shots/pr-$1" 2>&1); then
+              echo "Deleted ui-shots/pr-$1"
+            elif grep -qE 'Reference does not exist|HTTP 404' <<<"$out"; then
+              echo "No ui-shots/pr-$1 to delete"
+            else
+              echo "$out" >&2
+              return 1
+            fi
+          }
+          if [[ $EVENT == pull_request ]]; then
+            age=$(closed_for "$PR")
+            if (( age < 0 )); then echo "PR $PR is open again"; exit 0; fi
+            delete_branch "$PR"
+            exit 0
           fi
+          listing=$(gh api "repos/$REPO/git/matching-refs/heads/ui-shots/pr-" --jq '.[].ref')
+          for ref in $listing; do
+            n=${ref#refs/heads/ui-shots/pr-}
+            [[ $n =~ ^[0-9]+$ ]] || continue
+            age=$(closed_for "$n")
+            (( age >= 3600 )) || continue
+            delete_branch "$n"
+          done

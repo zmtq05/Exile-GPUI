@@ -4,7 +4,7 @@ name: UI shots
 # 렌더링해 PNG를 아티팩트로 올린다. 화면 서버는 필요 없다. 병합을 막지 않는 참고용 작업이다.
 # 같은 저장소의 PR·main·수동 실행은 PNG를 `ui-shots/…` 브랜치에도 올려, 아티팩트 저장소에
 # 닿지 못하는 곳에서도 git으로 받아 볼 수 있게 한다. PR 브랜치는 PR이 닫히면
-# ui-shots-cleanup.yml이 지운다(그쪽은 경로 필터 없이 모든 닫힘을 받는다).
+# ui-shots-cleanup.yml이 지운다(닫힐 때 바로, 놓친 것은 매일 한 번 훑어서).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
