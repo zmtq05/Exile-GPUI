@@ -5,7 +5,7 @@
 //! 주소 끝의 `/patch/<번호>/` 또는 마지막 경로 조각이 패치 번호다.
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
@@ -33,8 +33,12 @@ pub fn latest_patch(game: Game) -> anyhow::Result<String> {
         .with_context(|| format!("{host}의 주소를 찾지 못했습니다"))?
         .next()
         .with_context(|| format!("{host}의 주소가 없습니다"))?;
+    query(address, &format!("{host}:{port}"))
+}
+
+fn query(address: SocketAddr, label: &str) -> anyhow::Result<String> {
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT)
-        .with_context(|| format!("{host}:{port}에 연결하지 못했습니다"))?;
+        .with_context(|| format!("{label}에 연결하지 못했습니다"))?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     stream.write_all(&REQUEST)?;
@@ -47,14 +51,14 @@ pub fn latest_patch(game: Game) -> anyhow::Result<String> {
             Ok(n) => response.extend_from_slice(&buffer[..n]),
             Err(e) if !response.is_empty() && is_timeout(&e) => break,
             Err(e) => {
-                return Err(e).with_context(|| format!("{host}:{port} 응답을 읽지 못했습니다"));
+                return Err(e).with_context(|| format!("{label} 응답을 읽지 못했습니다"));
             }
         }
         if parse_response(&response).is_ok() || response.len() as u64 >= MAX_RESPONSE {
             break;
         }
     }
-    parse_response(&response).with_context(|| format!("{host}:{port} 응답을 해석하지 못했습니다"))
+    parse_response(&response).with_context(|| format!("{label} 응답을 해석하지 못했습니다"))
 }
 
 fn is_timeout(error: &std::io::Error) -> bool {
@@ -132,6 +136,68 @@ mod tests {
         assert_eq!(
             parse_response(&response(&[poe2, poe2])).unwrap(),
             "1.0.0.3.3"
+        );
+    }
+
+    /// Serves one connection: checks the request, then writes `chunks` and runs `after`.
+    /// Join the handle so a failed check on the server side fails the test.
+    fn serve(
+        chunks: Vec<Vec<u8>>,
+        after: impl FnOnce() + Send + 'static,
+    ) -> (SocketAddr, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 2];
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(request, REQUEST);
+            for chunk in chunks {
+                stream.write_all(&chunk).unwrap();
+                stream.flush().unwrap();
+            }
+            after();
+            drop(stream);
+        });
+        (address, server)
+    }
+
+    #[test]
+    fn query_stops_once_both_urls_arrive_even_if_the_server_stays_open() {
+        let url = "https://patch.poecdn.com/3.30.0.9/";
+        let full = response(&[url, url]);
+        let (first, second) = full.split_at(5);
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let (address, server) = serve(vec![first.to_vec(), second.to_vec()], move || {
+            // Hold the connection open until the client has finished.
+            let _ = wait.recv();
+        });
+        assert_eq!(query(address, "test").unwrap(), "3.30.0.9");
+        drop(done);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn query_reports_a_truncated_response_when_the_server_closes() {
+        let url = "https://patch.poecdn.com/3.30.0.9/";
+        let full = response(&[url, url]);
+        let (address, server) = serve(vec![full[..full.len() - 2].to_vec()], || {});
+        let error = query(address, "test").unwrap_err();
+        server.join().unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "test 응답을 해석하지 못했습니다: 주소가 잘렸습니다"
+        );
+    }
+
+    #[test]
+    fn query_reports_an_empty_reply() {
+        let (address, server) = serve(Vec::new(), || {});
+        let error = query(address, "test").unwrap_err();
+        server.join().unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "test 응답을 해석하지 못했습니다: 빈 응답"
         );
     }
 
