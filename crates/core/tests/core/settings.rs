@@ -421,12 +421,14 @@ fn timing_error(line_text: &str) -> Diagnostic {
 fn long_press_zero_is_rejected_at_its_line() {
     let d = timing_error("long_press_ms = 0");
     assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
+    assert!(d.message.contains("0은 허용 범위"), "{}", d.message);
 }
 
 #[test]
 fn long_press_above_limit_is_rejected_at_its_line() {
     let d = timing_error("long_press_ms = 60001");
     assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
+    assert!(d.message.contains("60001은 허용 범위"), "{}", d.message);
 }
 
 #[test]
@@ -2251,4 +2253,24 @@ fn validate_names_the_other_map_mod_list_in_korean() {
             .any(|error| error.key == Some(SettingKey::MapInfoWarn)
                 && error.message == "알 수 없는 맵 모드 규칙 ID: no_such_rule")
     );
+}
+
+#[test]
+fn range_messages_pick_the_particle_for_the_number() {
+    assert_eq!(
+        SettingsSaveError::InvalidFontSize(5).to_string(),
+        "5는 허용 범위 8..=48px 밖입니다"
+    );
+    assert_eq!(
+        SettingsSaveError::InvalidFontSize(50).to_string(),
+        "50은 허용 범위 8..=48px 밖입니다"
+    );
+    let d = Settings::parse(Path::new("settings.toml"), "[ui]\nfont_size = 7\n").unwrap_err();
+    assert!(
+        d.message.contains("7은 허용 범위 8..=48px"),
+        "{}",
+        d.message
+    );
+    let d = timing_error("long_press_ms = 60002");
+    assert!(d.message.contains("60002는 허용 범위"), "{}", d.message);
 }
