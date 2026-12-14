@@ -5,7 +5,7 @@ use std::{
 
 use exile_core::{
     geometry::{PhysicalRect, clamp_into},
-    notepad::{AlarmClock, MAX_ACTIVE_ALARMS, NotepadStore},
+    notepad::{AlarmClock, MAX_ACTIVE_ALARMS, NotepadStore, alarm_length_label, format_remaining},
     state::store::StoreError,
 };
 use exile_platform::{window, window::WindowMode};
@@ -152,7 +152,7 @@ impl Render for AlarmView {
         let now = Instant::now();
         let full = data.clock.active().len() >= MAX_ACTIVE_ALARMS;
         let presets = data.notes.alarm_presets_mins.iter().map(|&mins| {
-            theme::button(format!("{mins}분"), ButtonKind::Normal, theme, scale)
+            theme::button(alarm_length_label(mins), ButtonKind::Normal, theme, scale)
                 .id(("alarm-start", usize::from(mins)))
                 .debug_selector(move || format!("alarm-start-{mins}"))
                 .when_else(
@@ -183,7 +183,7 @@ impl Render for AlarmView {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .child(div().flex_1().truncate().child(alarm.label.clone()))
-                .child(format!("{:02}:{:02}", secs / 60, secs % 60))
+                .child(format_remaining(secs))
                 .child(
                     theme::button("취소", ButtonKind::Normal, theme, scale)
                         .id(("alarm-cancel", id as usize))

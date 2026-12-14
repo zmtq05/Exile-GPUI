@@ -18,7 +18,11 @@ fn deliver_alarm_notices(
     pending.extend(expired.into_iter().map(|alarm| {
         UiNotice::new(
             format!("alarm-{}", alarm.id),
-            format!("{} 완료", alarm.label),
+            if alarm.missed {
+                format!("{} 완료 (다시 켰을 때 이미 끝남)", alarm.label)
+            } else {
+                format!("{} 완료", alarm.label)
+            },
             NoticeLevel::Info,
         )
     }));
@@ -169,5 +173,22 @@ mod tests {
         );
         assert!(pending.is_empty());
         assert!(deliver_alarm_notices(&mut pending, clock.expired(deadline), true).is_empty());
+    }
+
+    #[test]
+    fn alarm_already_ended_on_restore_says_so() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, 1, Some("플라스크".into())).unwrap();
+        clock.start(now, 5, None).unwrap();
+        let saved = clock.saved(now, 1_000);
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 1_060);
+        let notices = deliver_alarm_notices(&mut Vec::new(), restored.expired(now), true);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].text, "플라스크 완료 (다시 켰을 때 이미 끝남)");
+        let later = now + Duration::from_secs(240);
+        let notices = deliver_alarm_notices(&mut Vec::new(), restored.expired(later), true);
+        assert_eq!(notices[0].text, "5분 알람 완료");
     }
 }
