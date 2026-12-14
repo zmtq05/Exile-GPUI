@@ -657,11 +657,7 @@ pub enum SettingsSaveError {
     NotATable,
     #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
     MissingSpan,
-    #[error(
-        "{0}은(는) 허용 범위 {min}..={max}px 밖입니다",
-        min = FONT_SIZE_RANGE.start(),
-        max = FONT_SIZE_RANGE.end()
-    )]
+    #[error("{}", validate::font_size_message(.0))]
     InvalidFontSize(u8),
     #[error("오버레이 불투명도 {0}%는 20~100% 사이여야 합니다")]
     InvalidOverlayOpacity(u8),
