@@ -416,6 +416,52 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
 }
 
 #[test]
+fn poe2_campaign_timer_starts_only_in_act_one() {
+    use exile_core::{datapack::AreaEntry, timer::TimerStatus};
+
+    let mut pack = mini_pack();
+    pack.meta.game = Game::Poe2;
+    for (area, act) in [("G1_town", 1), ("G3_town", 3)] {
+        pack.names.areas.insert(
+            AreaId::from(area),
+            AreaEntry {
+                en: area.into(),
+                ko: area.into(),
+                act,
+                is_town: true,
+                level: None,
+            },
+        );
+    }
+    let pack = Arc::new(pack);
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.set_campaign_timer_enabled(true);
+    let observe = |session: &mut Session, area: &str| {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 0,
+                area: AreaId::from(area),
+                seed: None,
+            },
+            0,
+        );
+    };
+    let stamp = || "2026-01-01T00:00:00Z".into();
+
+    observe(&mut session, "G3_town");
+    let notice = session.toggle_campaign_timer(stamp).unwrap_err();
+    assert_eq!(notice.key, "campaign-timer-start-act");
+    assert!(!session.active_state().campaign_timer.has_started());
+
+    observe(&mut session, "G1_town");
+    assert!(session.toggle_campaign_timer(stamp).unwrap());
+    let started = session.campaign_timer_display().unwrap();
+    assert_eq!((started.act, started.status), ("1막", TimerStatus::Running));
+}
+
+#[test]
 fn renaming_saves_the_guide_name_and_keeps_the_character_binding() {
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();

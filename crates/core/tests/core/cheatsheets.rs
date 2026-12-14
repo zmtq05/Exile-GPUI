@@ -170,9 +170,9 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
 
     assert_eq!(SheetTab::for_game(Game::Poe1), &SheetTab::ALL);
     let tabs = SheetTab::for_game(Game::Poe2);
-    assert_eq!(tabs.len(), 3);
+    assert_eq!(tabs.len(), 4);
     assert!(tabs.iter().all(|tab| !SheetTab::ALL.contains(tab)));
-    let [sockets, trials, campaign] = tabs else {
+    let [sockets, trials, campaign, endgame] = tabs else {
         unreachable!()
     };
     for (tab, filters) in [
@@ -192,6 +192,7 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
         ),
         (*trials, &["세케마", "혼돈"]),
         (*campaign, &["1막", "2막", "3막", "4막", "5막"]),
+        (*endgame, &["균열", "의식", "환영", "탐험", "심연"]),
     ] {
         assert_eq!(quick_filters(tab), filters);
         for query in filters {
@@ -201,6 +202,13 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
                 "{tab:?} {query}"
             );
         }
+    }
+    for name in quick_filters(*endgame) {
+        let rows: Vec<_> = filter_rows(*endgame, name)
+            .iter()
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(rows, [*name]);
     }
     let act5: Vec<_> = filter_rows(*campaign, "5막")
         .iter()
@@ -226,7 +234,9 @@ fn matrix_columns_and_versions_match_all_tabs() {
         assert_eq!(sheet(tab).data_version, "3.30");
     }
     for &tab in SheetTab::for_game(exile_core::game::Game::Poe2) {
-        assert_eq!(sheet(tab).matrix_headers(), None, "{tab:?}");
+        let headers =
+            (tab == SheetTab::EndgameMechanics).then(|| vec!["진행", "모으는 것", "정점"]);
+        assert_eq!(sheet(tab).matrix_headers(), headers, "{tab:?}");
         assert_eq!(sheet(tab).data_version, "1.0", "{tab:?}");
     }
 }

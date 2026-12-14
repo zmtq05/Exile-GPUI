@@ -9,6 +9,7 @@ pub enum SheetTab {
     SocketAugments,
     AscendancyTrials,
     CampaignRewards,
+    EndgameMechanics,
 }
 
 impl SheetTab {
@@ -26,6 +27,7 @@ impl SheetTab {
                 Self::SocketAugments,
                 Self::AscendancyTrials,
                 Self::CampaignRewards,
+                Self::EndgameMechanics,
             ],
         }
     }
@@ -39,6 +41,7 @@ impl SheetTab {
             Self::SocketAugments => "socket_augments",
             Self::AscendancyTrials => "ascendancy_trials",
             Self::CampaignRewards => "campaign_rewards",
+            Self::EndgameMechanics => "endgame_mechanics",
         }
     }
 
@@ -59,6 +62,7 @@ impl SheetTab {
             Self::SocketAugments => "룬, 영혼 핵, 우상",
             Self::AscendancyTrials => "전직 시련",
             Self::CampaignRewards => "캠페인 선택 보상",
+            Self::EndgameMechanics => "엔드게임 콘텐츠",
         }
     }
 
@@ -140,6 +144,7 @@ pub fn sheet(tab: SheetTab) -> &'static CheatSheet {
         SheetTab::SocketAugments => &POE2_SOCKETS,
         SheetTab::AscendancyTrials => &POE2_TRIALS,
         SheetTab::CampaignRewards => &POE2_CAMPAIGN,
+        SheetTab::EndgameMechanics => &POE2_ENDGAME,
     }
 }
 
@@ -161,10 +166,23 @@ pub fn filter_tab_rows(
     let query = normalized_chars(category_query.unwrap_or_default()).collect::<String>();
     let matches = |text| normalized_chars(text).collect::<String>().contains(&query);
     let focus = tab.focused_header(category_query);
+    // 엔드게임 콘텐츠 칩은 본문(예: 심연의 "균열을 닫으면")이 아니라 행 이름만 고른다.
+    let row_name = (tab == SheetTab::EndgameMechanics)
+        .then_some(category_query)
+        .flatten()
+        .filter(|filter| quick_filters(tab).contains(filter));
     sheet(tab)
         .rows
         .iter()
         .filter(|row| {
+            if let Some(name) = row_name {
+                return row.name == name
+                    && (!high_only
+                        || row
+                            .cells
+                            .iter()
+                            .any(|cell| cell.highlight == Highlight::High));
+            }
             if let Some(header) = focus {
                 return row.cells.iter().any(|cell| {
                     cell.header == header && (!high_only || cell.highlight == Highlight::High)
@@ -208,6 +226,7 @@ pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {
         ],
         SheetTab::AscendancyTrials => &["세케마", "혼돈"],
         SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막", "5막"],
+        SheetTab::EndgameMechanics => &["균열", "의식", "환영", "탐험", "심연"],
     }
 }
 
@@ -960,6 +979,117 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
                     "실패하면 쌓인 보상을 잃는다. 보상만 노린다면 안전하게 종료할 수 있는 라운드를 활용한다.",
                     Normal,
                 ),
+            ],
+        ),
+    ],
+};
+
+// 진행·아이템 설명은 PoE2DB kr 균열·의식·환영·탐험·심연 페이지(1.0.0)의 게임 내 설명을 요약했다.
+const POE2_ENDGAME: CheatSheet = CheatSheet {
+    data_version: "1.0",
+    tab: SheetTab::EndgameMechanics,
+    title: "엔드게임 콘텐츠",
+    summary: "서판은 지도에 해당 콘텐츠를 1개 추가하며 10회 사용 | 1.0 기준",
+    rows: &[
+        row(
+            "균열",
+            "서판: 균열 서판",
+            &[
+                cell(
+                    "진행",
+                    "불안정한 균열의 몬스터를 처치해 안정화한 뒤 중앙 포탈의 몬스터를 처치한다. 균열 벌레집은 아일리트가 중심부를 파괴할 때까지 지킨다.",
+                    Normal,
+                ),
+                cell(
+                    "모으는 것",
+                    "균열 파편, 기폭제(반지, 목걸이 퀄리티로 해당 속성 강화), 균열 반지(최대 퀄리티 +20%)",
+                    Normal,
+                ),
+                cell(
+                    "정점",
+                    "균열 파편을 모아 균열석으로 하나인 우리, 제쉬트에 도전",
+                    High,
+                ),
+            ],
+        ),
+        row(
+            "의식",
+            "서판: 의식 서판",
+            &[
+                cell(
+                    "진행",
+                    "제단 원 안에서 몬스터를 처치하고 의식을 활성화하면 부활한 몬스터를 한 번 더 처치해 공물을 얻는다.",
+                    Normal,
+                ),
+                cell(
+                    "모으는 것",
+                    "공물로 헌정품 교환(공물로 목록 변경, 비용 일부로 보류). 징조는 카오스, 엑잘티드, 제왕, 연금술, 소멸 오브의 결과를 접두어 또는 접미어 쪽으로 조절",
+                    High,
+                ),
+                cell(
+                    "정점",
+                    "왕 알현으로 아틀라스에서 허무의 핵심을 드러내 연무 속의 왕에 도전",
+                    Normal,
+                ),
+            ],
+        ),
+        row(
+            "환영",
+            "서판: 환영 서판",
+            &[
+                cell(
+                    "진행",
+                    "거울을 지나 안개를 퍼뜨리고 안개 안에 머문다. 깊이 갈수록 분열의 거울 파편 보상이 다양해지고, 지도 보스를 잡으면 주변 지도에 웅장한 거울이 생길 수 있다.",
+                    Normal,
+                ),
+                cell(
+                    "모으는 것",
+                    "복제된 영토 파편, 액체 감정(희귀 기본 주얼의 속성 1개를 확정 속성으로 교체)",
+                    High,
+                ),
+                cell(
+                    "정점",
+                    "복제된 영토를 지도에 추가. 큰까마귀의 투영은 시든 버드나무의 거울로 가져간다.",
+                    Normal,
+                ),
+            ],
+        ),
+        row(
+            "탐험",
+            "서판: 탐험 서판 | NPC: 대닉, 그위넨, 로그, 투젠",
+            &[
+                cell(
+                    "진행",
+                    "폭발물로 매장지를 파낸다. 베리시움 유적을 터뜨린 폭발물로 나온 몬스터, 상자와 그 뒤에 나오는 것에는 그 유적의 속성이 붙는다.",
+                    Normal,
+                ),
+                cell(
+                    "모으는 것",
+                    "액체 베리시움(룬 유적 인카운터 시작), 칼구르 장비 강화 아이템(속성 슬롯, 제작 속성 추가 등)",
+                    Normal,
+                ),
+                cell(
+                    "정점",
+                    "탐험 일지로 아틀라스에 해양 환경의 대탐험을 드러낸다(특수 유적 등장).",
+                    High,
+                ),
+            ],
+        ),
+        row(
+            "심연",
+            "서판: 심연 서판",
+            &[
+                cell(
+                    "진행",
+                    "심연 근처의 약해진 몬스터를 처치해 균열을 닫으면 구덩이에서 심연 몬스터가 나온다. 마지막 심연에서 심연 지하 던전이 열릴 수 있다.",
+                    Normal,
+                ),
+                cell(
+                    "모으는 것",
+                    "보존된 뼈로 희귀 아이템 훼손(턱뼈: 무기 / 화살통, 갈비뼈: 방어구, 빗장뼈: 장신구, 두개골: 주얼, 등골: 경로석). 갉힌 뼈는 아이템 레벨 64 이하, 고대 뼈는 속성 레벨 40 이상",
+                    High,
+                ),
+                cell("정점", "쿨레막의 초대로 쿨레막에 도전", Normal),
             ],
         ),
     ],
