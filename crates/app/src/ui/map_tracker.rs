@@ -340,12 +340,13 @@ pub fn format_delta(diff_secs: i64) -> String {
     format!("{sign}{}:{:02}", magnitude / 60, magnitude % 60)
 }
 
-fn maps_per_hour(completed_runs: u32, total_secs: u64) -> String {
+/// 시간당 완료 맵 수("4.0"). 완료 맵이나 추적 시간이 없으면 `None`.
+fn maps_per_hour(completed_runs: u32, total_secs: u64) -> Option<String> {
     if completed_runs == 0 || total_secs == 0 {
-        return "—/시간".into();
+        return None;
     }
     let mph = f64::from(completed_runs) * 3600.0 / total_secs as f64;
-    format!("{mph:.1}맵/시간")
+    Some(format!("{mph:.1}"))
 }
 
 pub(crate) fn session_summary(stats: &MapSessionStats) -> String {
@@ -353,7 +354,8 @@ pub(crate) fn session_summary(stats: &MapSessionStats) -> String {
         "완료 맵 {}\n추적 시간 {}\n속도 {}\n사망 {}",
         stats.completed_runs,
         format_time(stats.total_secs),
-        maps_per_hour(stats.completed_runs, stats.total_secs),
+        maps_per_hour(stats.completed_runs, stats.total_secs)
+            .map_or_else(|| "—/시간".into(), |mph| format!("{mph}맵/시간")),
         stats.total_deaths,
     )
 }
@@ -409,6 +411,7 @@ fn trio_cell(caption: &'static str, value: Div, first: bool, theme: &Theme, scal
                 .text_size(theme.px(theme::TEXT_SM, scale))
                 .line_height(theme.px(14., scale))
                 .text_color(theme::DIM_TEXT)
+                .debug_selector(move || format!("map-tracker-caption:{caption}"))
                 .child(caption),
         )
 }
@@ -682,37 +685,18 @@ impl Render for MapTrackerView {
                                 scale,
                             ))
                             .child(trio_cell(
-                                "시간당 지도",
+                                "시간당 맵",
                                 {
-                                    let mph_text =
-                                        maps_per_hour(stats.completed_runs, stats.total_secs);
-                                    let (num, unit) = mph_text
-                                        .strip_suffix("맵/시간")
-                                        .map_or((mph_text.as_str(), ""), |n| (n, "/h"));
+                                    let mph = maps_per_hour(stats.completed_runs, stats.total_secs)
+                                        .unwrap_or_else(|| "—".into());
                                     div()
-                                        .debug_selector(|| "map-tracker-mph".into())
-                                        .flex()
-                                        .items_baseline()
-                                        .gap(theme.px(1., scale))
-                                        .flex_shrink_0()
-                                        .child(
-                                            div()
-                                                .debug_selector({
-                                                    let s = mph_text.clone();
-                                                    move || s.clone()
-                                                })
-                                                .whitespace_nowrap()
-                                                .child(num.to_owned()),
-                                        )
-                                        .when(!unit.is_empty(), |r| {
-                                            r.child(
-                                                div()
-                                                    .text_size(theme.px(theme::TEXT_MD, scale))
-                                                    .font_weight(FontWeight::NORMAL)
-                                                    .text_color(theme::DIM_TEXT)
-                                                    .child(unit),
-                                            )
+                                        .debug_selector({
+                                            let mph = mph.clone();
+                                            move || format!("map-tracker-mph-value:{mph}")
                                         })
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .child(mph)
                                 },
                                 false,
                                 theme,
