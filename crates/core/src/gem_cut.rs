@@ -109,27 +109,32 @@ pub fn for_set<'a>(
         } else {
             &group.label
         };
-        let gems = enabled
-            .filter_map(|entry| {
-                let id = entry.gem.as_ref();
-                let gem = id.and_then(|id| pack.gems.get(id));
-                let cuttable = gem.is_some_and(|gem| kind_matches(gem, kind) && reaches_level(gem));
-                if only_eligible && !cuttable {
-                    return None;
-                }
-                let acquired = id.is_some_and(|id| acquired.contains(id));
-                if only_eligible && acquired {
-                    return None;
-                }
-                Some(CutGem {
-                    id,
-                    acquired,
-                    cuttable,
-                    name: display_name(entry, pack),
-                    color: gem.map_or(GemColor::White, |gem| gem.color),
+        let metadata = |entry: &'a PobGem| entry.gem.as_ref().and_then(|id| pack.gems.get(id));
+        let cuttable = |gem: &GemEntry| kind_matches(gem, kind) && reaches_level(gem);
+        let is_acquired =
+            |entry: &PobGem| entry.gem.as_ref().is_some_and(|id| acquired.contains(id));
+        let make_row = |entry: &'a PobGem, gem: Option<&GemEntry>, acquired, cuttable| CutGem {
+            id: entry.gem.as_ref(),
+            acquired,
+            cuttable,
+            name: display_name(entry, pack),
+            color: gem.map_or(GemColor::White, |gem| gem.color),
+        };
+        let gems = if only_eligible {
+            enabled
+                .filter_map(|entry| {
+                    let gem = metadata(entry).filter(|gem| cuttable(gem))?;
+                    (!is_acquired(entry)).then(|| make_row(entry, Some(gem), false, true))
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            enabled
+                .map(|entry| {
+                    let gem = metadata(entry);
+                    make_row(entry, gem, is_acquired(entry), gem.is_some_and(cuttable))
+                })
+                .collect()
+        };
         groups.push(CutGroup {
             label,
             gems,
