@@ -96,6 +96,10 @@ impl PublishedNotice {
         let anchor = notice.actions.is_empty().then(cursor_physical).flatten();
         Self::new(notice, anchor)
     }
+
+    pub fn key(&self) -> &str {
+        &self.notice.key
+    }
 }
 
 #[derive(Default)]

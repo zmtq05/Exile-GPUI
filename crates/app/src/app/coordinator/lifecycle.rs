@@ -126,8 +126,13 @@ impl Coordinator {
         startup_notices: Vec<PublishedNotice>,
         restart_section: Option<SettingsSection>,
     ) {
+        let mut crash_notice_shown = false;
         for notice in startup_notices {
+            crash_notice_shown |= notice.key() == crate::app::CRASH_NOTICE_KEY;
             self.windows.notices.publish(notice);
+        }
+        if crash_notice_shown {
+            crate::logging::clear_crash_marker(&self.dirs.logs);
         }
         log::info!(target: LOG_TARGET, "startup ready; waiting for game");
         if let Some(section) = restart_section {
