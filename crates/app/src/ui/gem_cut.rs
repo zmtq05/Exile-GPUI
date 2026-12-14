@@ -423,12 +423,23 @@ impl Render for GemCutView {
                     .child(self.search_row(Some(index), theme, scale, cx))
             }))
             .when(set.groups.is_empty(), |body| {
-                let text = if self.only_eligible && set.has_candidates_of_kind {
-                    "필터로 젬이 모두 숨겨졌습니다"
+                if self.only_eligible && set.has_candidates_of_kind {
+                    // The line names the filter, so pressing it turns the filter off in place.
+                    body.child(
+                        theme::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
+                            .id("filtered-empty")
+                            .rounded(theme.px(theme::RADIUS, scale))
+                            .cursor_pointer()
+                            .hover(|row| row.bg(theme::FILL_STRONG).text_color(theme::BONE))
+                            .on_click(cx.listener(|view, event, _, cx| {
+                                if is_left_click(event) {
+                                    view.update_gems(None, cx);
+                                }
+                            })),
+                    )
                 } else {
-                    "이 종류의 젬이 없습니다"
-                };
-                body.child(theme::empty_state(text, theme, scale))
+                    body.child(theme::empty_state("이 종류의 젬이 없습니다", theme, scale))
+                }
             })
         } else {
             body.child(theme::empty_state_with_hint(
@@ -1000,6 +1011,35 @@ mod tests {
                 });
             }
         }
+
+        // Pressing the filtered-empty line clears the filter where the eye already is.
+        model.update(cx, |model, _| model.session.select_slot(1).unwrap());
+        let (_, cx) = app.add_window_view(|_, cx| {
+            let session = &model.read(cx).session;
+            let mut view = GemCutView::new(
+                session.active_pob().unwrap(),
+                session.active_state(),
+                GemKind::Skill,
+                session.pack(),
+                None,
+                |_, _| {},
+            )
+            .unwrap();
+            view.bind(model.clone(), session.view_generation());
+            view
+        });
+        cx.simulate_resize(size(px(380.), px(440.)));
+        cx.run_until_parked();
+        let generation = cx.read(|cx| model.read(cx).session.view_generation());
+        click(cx, FILTERED);
+        assert!(cx.debug_bounds(FILTERED).is_none());
+        assert!(cx.debug_bounds("gem-cut-search-합성 연결").is_some());
+        cx.read(|cx| {
+            let session = &model.read(cx).session;
+            assert_eq!(session.active_slot(), 1);
+            assert_eq!(session.view_generation(), generation);
+            assert!(!session.active_state().gem_cut_only_eligible);
+        });
     }
 
     #[test]
