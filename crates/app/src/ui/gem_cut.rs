@@ -8,6 +8,7 @@ use exile_core::{
     ids::GemId,
     pob::Pob,
     regex::RegexError,
+    state::SlotState,
 };
 use exile_platform::{
     hook::HookHandle,
@@ -104,6 +105,7 @@ struct Set {
     all_patterns: Vec<String>,
     groups: Vec<Group>,
     attribute_summary: Option<SharedString>,
+    has_candidates_of_kind: bool,
 }
 
 pub(crate) struct GemCutView {
@@ -122,15 +124,16 @@ pub(crate) struct GemCutView {
 impl GemCutView {
     pub(crate) fn new(
         pob: &Pob,
-        selection: &[bool],
+        state: &SlotState,
         kind: GemKind,
         pack: &DataPack,
-        acquired: &[GemId],
         uncut_level: Option<u32>,
         on_search: impl Fn(WindowId, String) + 'static,
     ) -> Result<Self, RegexError> {
-        let sets = Self::build_sets(pob, kind, pack, acquired, uncut_level, false)?;
-        let selected = selection
+        let only_eligible = state.gem_cut_only_eligible;
+        let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
+        let selected = state
+            .skill_set_selection
             .iter()
             .take(sets.len())
             .position(|&selected| selected)
@@ -150,7 +153,7 @@ impl GemCutView {
             model: None,
             kind,
             uncut_level,
-            only_eligible: false,
+            only_eligible,
             error: None,
             all_label,
             scroll: ScrollHandle::new(),
@@ -188,6 +191,7 @@ impl GemCutView {
                 Ok(Set {
                     title: set.title.as_str().into(),
                     all_patterns: cut.all_patterns,
+                    has_candidates_of_kind: cut.has_candidates_of_kind,
                     groups: groups.collect(),
                     attribute_summary: attribute_summary_text(&gem_cut::attribute_summary(
                         [set],
@@ -206,7 +210,7 @@ impl GemCutView {
         let Some((model, generation)) = &self.model else {
             return;
         };
-        let updated = model.update(cx, |model, cx| {
+        let updated: Result<_, String> = model.update(cx, |model, cx| {
             let session = &mut model.session;
             if session.view_generation() != *generation {
                 return Ok(None);
@@ -223,7 +227,7 @@ impl GemCutView {
             let Some(pob) = session.active_pob() else {
                 return Ok(None);
             };
-            Self::build_sets(
+            let sets = Self::build_sets(
                 pob,
                 self.kind,
                 session.pack(),
@@ -231,8 +235,11 @@ impl GemCutView {
                 self.uncut_level,
                 only_eligible,
             )
-            .map(|sets| Some((sets, only_eligible)))
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+            if gem.is_none() && session.set_gem_cut_only_eligible(only_eligible) {
+                cx.notify();
+            }
+            Ok(Some((sets, only_eligible)))
         });
         self.error = match updated {
             Ok(Some((sets, only_eligible))) => {
@@ -292,7 +299,7 @@ impl GemCutView {
             .when_some(first_batch_label(batch_count), |heading, suffix| {
                 heading.child(
                     div()
-                        .text_size(theme.px(11., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::MUTED_TEXT)
                         .child(suffix),
                 )
@@ -416,7 +423,23 @@ impl Render for GemCutView {
                     .child(self.search_row(Some(index), theme, scale, cx))
             }))
             .when(set.groups.is_empty(), |body| {
-                body.child(theme::empty_state("이 종류의 젬이 없습니다", theme, scale))
+                if self.only_eligible && set.has_candidates_of_kind {
+                    // The line names the filter, so pressing it turns the filter off in place.
+                    body.child(
+                        theme::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
+                            .id("filtered-empty")
+                            .rounded(theme.px(theme::RADIUS, scale))
+                            .cursor_pointer()
+                            .hover(|row| row.bg(theme::FILL_STRONG).text_color(theme::BONE))
+                            .on_click(cx.listener(|view, event, _, cx| {
+                                if is_left_click(event) {
+                                    view.update_gems(None, cx);
+                                }
+                            })),
+                    )
+                } else {
+                    body.child(theme::empty_state("이 종류의 젬이 없습니다", theme, scale))
+                }
             })
         } else {
             body.child(theme::empty_state_with_hint(
@@ -452,7 +475,7 @@ impl Render for GemCutView {
                             .min_w_0()
                             .truncate()
                             .text_color(theme::MUTED_TEXT)
-                            .text_size(theme.px(11., scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .debug_selector(|| format!("gem-attributes-{summary}"))
                             .child(summary),
                     )
@@ -627,6 +650,7 @@ mod tests {
                 sets: vec![Set {
                     title: "세트 1".into(),
                     attribute_summary: None,
+                    has_candidates_of_kind: true,
                     all_patterns: all_buttons[batches.clone()]
                         .iter()
                         .map(|&(_, pattern)| pattern.into())
@@ -710,6 +734,7 @@ mod tests {
             sets: vec![Set {
                 title: "세트 1".into(),
                 attribute_summary: None,
+                has_candidates_of_kind: true,
                 all_patterns: vec![],
                 groups: vec![Group {
                     label: "Group".into(),
@@ -801,10 +826,12 @@ mod tests {
         let (_, cx) = app.add_window_view(|_, _| {
             GemCutView::new(
                 &pob,
-                &[false, true],
+                &SlotState {
+                    skill_set_selection: vec![false, true],
+                    ..Default::default()
+                },
                 GemKind::Skill,
                 &pack,
-                &[],
                 None,
                 move |_, pattern| {
                     callback.borrow_mut().push(pattern);
@@ -850,7 +877,7 @@ mod tests {
         use exile_core::{
             guide::Guide,
             settings::Settings,
-            state::{Loaded, PobRaw, SlotState},
+            state::{Loaded, PobRaw},
         };
         use gpui::AppContext;
         use std::sync::Arc;
@@ -871,17 +898,24 @@ mod tests {
             skill_set_selection: vec![true],
             ..Default::default()
         };
+        let second = SlotState {
+            gem_cut_only_eligible: true,
+            ..state.clone()
+        };
         let guide = Guide::new(vec![]);
         let bank = SlotBank::new(
-            [(
-                1,
-                Loaded {
-                    value: state,
-                    writable: true,
-                    notices: vec![],
-                },
-            )]
-            .into(),
+            [(1, state), (2, second)]
+                .map(|(slot, value)| {
+                    (
+                        slot,
+                        Loaded {
+                            value,
+                            writable: true,
+                            notices: vec![],
+                        },
+                    )
+                })
+                .into(),
             1,
             &pack,
             &guide,
@@ -901,10 +935,9 @@ mod tests {
             let session = &model.read(cx).session;
             let mut view = GemCutView::new(
                 session.active_pob().unwrap(),
-                &[true],
+                session.active_state(),
                 GemKind::Skill,
                 session.pack(),
-                &[],
                 None,
                 move |_, pattern| callback.borrow_mut().push(pattern),
             )
@@ -931,6 +964,81 @@ mod tests {
             let session = &model.read(cx).session;
             assert_eq!(session.view_generation(), generation);
             assert_eq!(session.active_state().acquired.len(), 2);
+            assert!(session.active_state().gem_cut_only_eligible);
+        });
+        const FILTERED: &str = "필터로 젬이 모두 숨겨졌습니다";
+        const EMPTY: &str = "이 종류의 젬이 없습니다";
+        assert!(cx.debug_bounds(FILTERED).is_some());
+        assert!(cx.debug_bounds(EMPTY).is_none());
+
+        for (kind, expected, absent) in [
+            (GemKind::Support, EMPTY, FILTERED),
+            (GemKind::Skill, FILTERED, EMPTY),
+        ] {
+            let (_, cx) = app.add_window_view(|_, cx| {
+                let session = &model.read(cx).session;
+                let mut view = GemCutView::new(
+                    session.active_pob().unwrap(),
+                    session.active_state(),
+                    kind,
+                    session.pack(),
+                    None,
+                    |_, _| {},
+                )
+                .unwrap();
+                view.bind(model.clone(), session.view_generation());
+                view
+            });
+            cx.simulate_resize(size(px(380.), px(440.)));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds(expected).is_some());
+            assert!(cx.debug_bounds(absent).is_none());
+            if kind == GemKind::Skill {
+                // A retired panel cannot change either slot's saved preference.
+                model.update(cx, |model, _| {
+                    let session = &mut model.session;
+                    session.select_slot(2).unwrap();
+                    assert_ne!(session.view_generation(), generation);
+                    assert!(session.active_pob().is_some());
+                    assert!(session.active_state().gem_cut_only_eligible);
+                });
+                click(cx, "gem-cut-eligible-gems");
+                cx.read(|cx| {
+                    let session = &model.read(cx).session;
+                    assert_eq!(session.active_slot(), 2);
+                    assert!(session.active_state().gem_cut_only_eligible);
+                    assert!(session.slot_state(1).unwrap().gem_cut_only_eligible);
+                });
+            }
+        }
+
+        // Pressing the filtered-empty line clears the filter where the eye already is.
+        app.update(|cx| model.update(cx, |model, _| model.session.select_slot(1).unwrap()));
+        let (_, cx) = app.add_window_view(|_, cx| {
+            let session = &model.read(cx).session;
+            let mut view = GemCutView::new(
+                session.active_pob().unwrap(),
+                session.active_state(),
+                GemKind::Skill,
+                session.pack(),
+                None,
+                |_, _| {},
+            )
+            .unwrap();
+            view.bind(model.clone(), session.view_generation());
+            view
+        });
+        cx.simulate_resize(size(px(380.), px(440.)));
+        cx.run_until_parked();
+        let generation = cx.read(|cx| model.read(cx).session.view_generation());
+        click(cx, FILTERED);
+        assert!(cx.debug_bounds(FILTERED).is_none());
+        assert!(cx.debug_bounds("gem-cut-search-합성 연결").is_some());
+        cx.read(|cx| {
+            let session = &model.read(cx).session;
+            assert_eq!(session.active_slot(), 1);
+            assert_eq!(session.view_generation(), generation);
+            assert!(!session.active_state().gem_cut_only_eligible);
         });
     }
 
@@ -978,7 +1086,18 @@ mod tests {
             let pob = exile_core::pob::parse(&raw, &pack).unwrap();
             let mut app = test_app();
             let (_, cx) = app.add_window_view(|_, _| {
-                GemCutView::new(&pob, &[true], GemKind::Skill, &pack, &[], None, |_, _| {}).unwrap()
+                GemCutView::new(
+                    &pob,
+                    &SlotState {
+                        skill_set_selection: vec![true],
+                        ..Default::default()
+                    },
+                    GemKind::Skill,
+                    &pack,
+                    None,
+                    |_, _| {},
+                )
+                .unwrap()
             });
             cx.simulate_resize(size(px(380.), px(440.)));
             cx.run_until_parked();

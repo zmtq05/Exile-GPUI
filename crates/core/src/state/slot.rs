@@ -51,6 +51,7 @@ pub struct SlotState {
     pub conditions: Conditions,
     pub pob: Option<PobRaw>,
     pub skill_set_selection: Vec<bool>,
+    pub gem_cut_only_eligible: bool,
     pub tree_selection: Vec<bool>,
     /// Remembers that a legacy file had no `tree_selection`. Opaque: only reading a file can
     /// set it, and only [`SlotState::fill_missing_tree_selection`] clears it.
@@ -74,6 +75,7 @@ impl Default for SlotState {
             conditions: Conditions::default(),
             pob: None,
             skill_set_selection: Vec::new(),
+            gem_cut_only_eligible: false,
             tree_selection: Vec::new(),
             tree_selection_origin: TreeSelectionOrigin::default(),
             gem_choices: BTreeMap::new(),
@@ -99,6 +101,8 @@ struct StoredSlot {
     conditions: Conditions,
     pob: Option<PobRaw>,
     skill_set_selection: Vec<bool>,
+    #[serde(default)]
+    gem_cut_only_eligible: bool,
     #[serde(default, deserialize_with = "read_tree_selection")]
     tree_selection: Option<Vec<bool>>,
     gem_choices: BTreeMap<GemId, GemChoice>,
@@ -128,6 +132,7 @@ impl<'de> Deserialize<'de> for SlotState {
             conditions: s.conditions,
             pob: s.pob,
             skill_set_selection: s.skill_set_selection,
+            gem_cut_only_eligible: s.gem_cut_only_eligible,
             tree_selection_origin: TreeSelectionOrigin(s.tree_selection.is_none()),
             tree_selection: s.tree_selection.unwrap_or_default(),
             gem_choices: s.gem_choices,
@@ -148,6 +153,7 @@ impl Serialize for SlotState {
             10 + usize::from(!self.tree_selection_origin.0)
                 + usize::from(!self.guide_name.is_empty())
                 + usize::from(self.last_level.is_some())
+                + usize::from(self.gem_cut_only_eligible)
                 + usize::from(!self.permanent_bonuses.is_empty())
                 + usize::from(!self.map_mod_dangers.is_empty()),
         )?;
@@ -162,6 +168,9 @@ impl Serialize for SlotState {
         slot.serialize_field("conditions", &self.conditions)?;
         slot.serialize_field("pob", &self.pob)?;
         slot.serialize_field("skill_set_selection", &self.skill_set_selection)?;
+        if self.gem_cut_only_eligible {
+            slot.serialize_field("gem_cut_only_eligible", &self.gem_cut_only_eligible)?;
+        }
         if !self.tree_selection_origin.0 {
             slot.serialize_field("tree_selection", &self.tree_selection)?;
         }

@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
 use crate::game::Game;
+use crate::guide::{particle::choose, placeholder::Particle};
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables_for_game};
 use crate::map_info::{MapInfoSettings, all_rules};
 
@@ -21,7 +22,8 @@ pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::E
         Ok(ms)
     } else {
         Err(de::Error::custom(format!(
-            "{ms}은(는) 허용 범위 {}..={}(ms) 밖입니다",
+            "{ms}{} 허용 범위 {}..={}(ms) 밖입니다",
+            choose(&ms.to_string(), Particle::Eun),
             LONG_PRESS_MS_RANGE.start(),
             LONG_PRESS_MS_RANGE.end()
         )))
@@ -89,11 +91,7 @@ pub(super) fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error>
     if FONT_SIZE_RANGE.contains(&size) {
         Ok(size)
     } else {
-        Err(de::Error::custom(format!(
-            "{size}은(는) 허용 범위 {}..={}px 밖입니다",
-            FONT_SIZE_RANGE.start(),
-            FONT_SIZE_RANGE.end()
-        )))
+        Err(de::Error::custom(font_size_message(&size)))
     }
 }
 
@@ -161,6 +159,21 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "wheel_exit" => "휠 넘기기의 Esc",
         _ => name,
     }
+}
+
+/// `{size}은/는 허용 범위 …px 밖입니다`, with the particle that fits the number.
+pub(super) fn font_size_message(size: &u8) -> String {
+    format!(
+        "{size}{} 허용 범위 {}..={}px 밖입니다",
+        choose(&size.to_string(), Particle::Eun),
+        FONT_SIZE_RANGE.start(),
+        FONT_SIZE_RANGE.end()
+    )
+}
+
+/// `label` with 과/와 picked by its last sound; `과(와)` when it ends in a Latin letter.
+fn with_gwa(label: &str) -> String {
+    format!("{label}{}", choose(label, Particle::Gwa))
 }
 
 fn binding_key(name: &str) -> Option<SettingKey> {
@@ -354,7 +367,7 @@ fn validate_for_game(
                     {
                         errors.push(FieldError {
                             key: Some(key),
-                            message: format!("{}과(와) 같은 키입니다", binding_label(other)),
+                            message: format!("{} 같은 키입니다", with_gwa(binding_label(other))),
                             warning: false,
                         });
                     }
@@ -375,8 +388,8 @@ impl fmt::Display for BindingSaveMessage<'_> {
             BindingError::Conflict { first, second } => {
                 write!(
                     f,
-                    "{}과(와) {}에 같은 키가 지정되어 있습니다",
-                    binding_label(first),
+                    "{} {}에 같은 키가 지정되어 있습니다",
+                    with_gwa(binding_label(first)),
                     binding_label(second)
                 )
             }

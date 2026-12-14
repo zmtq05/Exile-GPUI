@@ -112,7 +112,7 @@ impl Render for GuideSelect {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(theme.px(11., scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::BOLD)
                             .text_color(if active {
                                 theme::ACCENT

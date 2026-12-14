@@ -1159,28 +1159,28 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
             "guide",
             "toggle_guide",
             "settings-guide-enabled",
-            "settings-toggle_guide-error:Omni 키과(와) 같은 키입니다",
+            "settings-toggle_guide-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::MapTracker,
             "map_tracker",
             "toggle_map_tracker",
             "settings-map_tracker-enabled",
-            "settings-toggle_map_tracker-error:Omni 키과(와) 같은 키입니다",
+            "settings-toggle_map_tracker-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::CheatSheets,
             "cheatsheets",
             "toggle_cheatsheet",
             "settings-cheatsheets-enabled",
-            "settings-toggle_cheatsheet-error:Omni 키과(와) 같은 키입니다",
+            "settings-toggle_cheatsheet-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::ChatMacros,
             "chat_macros",
             "fast_travel",
             "settings-chat_macros-enabled",
-            "settings-fast_travel-error:Omni 키과(와) 같은 키입니다",
+            "settings-fast_travel-error:Omni 키와 같은 키입니다",
         ),
     ] {
         let source =
@@ -1431,7 +1431,7 @@ fn recording_suppresses_settings_close_hotkey() {
     assert_recording_consumes(&mut opened, "f10", false);
     assert!(opened.events.borrow().is_empty());
     assert!(opened.shows("settings-guide_next-value:F10"));
-    assert!(opened.shows("settings-guide_next-error:설정 창과(와) 같은 키입니다"));
+    assert!(opened.shows("settings-guide_next-error:설정 창과 같은 키입니다"));
 }
 
 #[test]
@@ -2013,6 +2013,17 @@ fn assert_settings_button_guards(
 }
 
 #[test]
+fn chat_macro_rows_label_the_short_press_and_the_menu_entries() {
+    let (mut opened, _dir, _) =
+        open_pending_on(CUSTOM_TIMING_AND_MACROS, SettingsSection::ChatMacros);
+    assert!(opened.shows("settings-fast_travel-hideout-role:짧게 누름"));
+    assert!(opened.shows("settings-fast_travel-0-role:메뉴"));
+    assert!(opened.shows("settings-fast_travel-1-role:메뉴"));
+    assert!(opened.shows("settings-custom-0-role:짧게 누름"));
+    assert!(opened.shows("settings-custom-1-role:메뉴"));
+}
+
+#[test]
 fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-fast_travel-0:guild"));
@@ -2168,7 +2179,7 @@ fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
 }
 
 #[test]
-fn poe2_fast_travel_explains_that_only_guild_appears_in_the_menu() {
+fn poe2_fast_travel_marks_and_explains_that_only_guild_appears_in_the_menu() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_configured_for_game(
         UiSettings::new(
@@ -2181,6 +2192,10 @@ fn poe2_fast_travel_explains_that_only_guild_appears_in_the_menu() {
         Game::Poe2,
     );
     assert!(opened.shows("settings-fast_travel-poe2-note"));
+    assert!(opened.shows("settings-fast_travel-6:guild"));
+    assert!(opened.shows("settings-fast_travel-6-role:메뉴"));
+    assert!(opened.shows("settings-fast_travel-0:kingsmarch"));
+    assert!(!opened.shows("settings-fast_travel-0-role:메뉴"));
 }
 
 #[test]

@@ -165,7 +165,7 @@ impl Render for GuidePanel {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(theme.px(11.5, scale))
+                .text_size(theme.px(theme::TEXT_MD, scale))
                 .line_height(theme.px(15., scale))
                 .text_color(color)
         };

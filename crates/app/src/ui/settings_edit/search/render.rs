@@ -296,7 +296,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         div()
                             .truncate()
-                            .text_size(self.px(11.))
+                            .text_size(self.px(theme::TEXT_SM))
                             .text_color(theme::MUTED_TEXT)
                             .child("제어 문자 포함: 파일에서 직접 편집하세요"),
                     );
@@ -329,7 +329,9 @@ impl SearchSection<'_, '_> {
             .min_w_0()
             .debug_selector(move || id.clone())
             .when(title, |field| {
-                field.font_family(theme::TITLE_FONT).text_size(self.px(18.))
+                field
+                    .font_family(theme::TITLE_FONT)
+                    .text_size(self.px(theme::TEXT_LG))
             })
             .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
                 if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
@@ -514,7 +516,7 @@ impl SearchSection<'_, '_> {
         div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(self.theme.px(11., self.scale))
+            .text_size(self.theme.px(theme::TEXT_SM, self.scale))
             .text_color(color)
             .child(text.into())
     }
@@ -831,7 +833,7 @@ impl SearchSection<'_, '_> {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .text_size(self.theme.px(11.5, self.scale))
+                    .text_size(self.theme.px(theme::TEXT_MD, self.scale))
                     .text_color(theme::DIM_TEXT)
                     .when(dirty, |status| {
                         status.child(

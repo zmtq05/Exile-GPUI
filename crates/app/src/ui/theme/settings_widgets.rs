@@ -398,6 +398,6 @@ pub(in crate::ui) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
 pub(in crate::ui) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
     div()
         .text_color(SETTINGS_LABEL)
-        .text_size(theme.px(12., scale))
+        .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(16., scale))
 }

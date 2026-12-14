@@ -62,6 +62,25 @@ pub fn single_line(text: &str) -> String {
         .collect()
 }
 
+/// An alarm length as people say it: `5분`, `2시간`, `1시간 30분`.
+pub fn alarm_length_label(mins: u16) -> String {
+    match (mins / 60, mins % 60) {
+        (0, mins) => format!("{mins}분"),
+        (hours, 0) => format!("{hours}시간"),
+        (hours, mins) => format!("{hours}시간 {mins}분"),
+    }
+}
+
+/// Time left on a running alarm: `mm:ss`, or `h:mm:ss` from an hour up.
+pub fn format_remaining(secs: u64) -> String {
+    let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if hours == 0 {
+        format!("{mins:02}:{secs:02}")
+    } else {
+        format!("{hours}:{mins:02}:{secs:02}")
+    }
+}
+
 fn valid_preset(mins: u16) -> bool {
     (1..=720).contains(&mins)
 }
@@ -196,6 +215,8 @@ pub struct ActiveAlarm {
     pub total_secs: u64,
     pub deadline: Instant,
     pub notified: bool,
+    /// Restored with its end already past, so it had ended by the time the app started again.
+    pub missed: bool,
 }
 
 impl ActiveAlarm {
@@ -210,6 +231,7 @@ pub struct ExpiredAlarm {
     pub id: u64,
     pub label: String,
     pub total_secs: u64,
+    pub missed: bool,
 }
 
 #[derive(Clone, Default)]
@@ -226,14 +248,24 @@ impl AlarmClock {
         let total_secs = u64::from(mins) * 60;
         let deadline = now.checked_add(Duration::from_secs(total_secs))?;
         self.next_id = self.next_id.checked_add(1)?;
-        self.active.push(ActiveAlarm {
+        self.insert(ActiveAlarm {
             id: self.next_id,
-            label: label.unwrap_or_else(|| format!("{mins}분 알람")),
+            label: label.unwrap_or_else(|| format!("{} 알람", alarm_length_label(mins))),
             total_secs,
             deadline,
             notified: false,
+            missed: false,
         });
         Some(self.next_id)
+    }
+
+    /// Keeps the soonest alarm first. Alarms ending together keep the order they were
+    /// added in: start order while running, saved order when restored.
+    fn insert(&mut self, alarm: ActiveAlarm) {
+        let at = self
+            .active
+            .partition_point(|other| other.deadline <= alarm.deadline);
+        self.active.insert(at, alarm);
     }
 
     pub fn cancel(&mut self, id: u64) -> bool {
@@ -258,12 +290,13 @@ impl AlarmClock {
                 break;
             };
             self.next_id = id;
-            self.active.push(ActiveAlarm {
+            self.insert(ActiveAlarm {
                 id,
                 label: alarm.label.clone(),
                 total_secs: alarm.total_secs,
                 deadline,
                 notified: false,
+                missed: alarm.ends_at_unix_secs <= now_unix,
             });
         }
     }
@@ -288,6 +321,7 @@ impl AlarmClock {
                     id: alarm.id,
                     label: std::mem::take(&mut alarm.label),
                     total_secs: alarm.total_secs,
+                    missed: alarm.missed,
                 });
             }
             !alarm.notified
@@ -301,6 +335,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn alarm_lengths_read_in_hours_from_an_hour_up() {
+        assert_eq!(alarm_length_label(5), "5분");
+        assert_eq!(alarm_length_label(59), "59분");
+        assert_eq!(alarm_length_label(60), "1시간");
+        assert_eq!(alarm_length_label(90), "1시간 30분");
+        assert_eq!(alarm_length_label(720), "12시간");
+
+        assert_eq!(format_remaining(0), "00:00");
+        assert_eq!(format_remaining(3599), "59:59");
+        assert_eq!(format_remaining(3600), "1:00:00");
+        assert_eq!(format_remaining(720 * 60), "12:00:00");
+
+        let mut clock = AlarmClock::default();
+        clock.start(Instant::now(), 90, None).unwrap();
+        assert_eq!(clock.active()[0].label, "1시간 30분 알람");
+    }
+
+    #[test]
     fn saved_alarms_restore_remaining_time_and_fire_if_ended_while_closed() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
@@ -311,14 +363,14 @@ mod tests {
             saved,
             [
                 SavedAlarm {
-                    label: "5분 알람".into(),
-                    total_secs: 300,
-                    ends_at_unix_secs: 1_270
-                },
-                SavedAlarm {
                     label: "플라스크".into(),
                     total_secs: 60,
                     ends_at_unix_secs: 1_030
+                },
+                SavedAlarm {
+                    label: "5분 알람".into(),
+                    total_secs: 300,
+                    ends_at_unix_secs: 1_270
                 },
             ]
         );
@@ -326,16 +378,54 @@ mod tests {
         let later = Instant::now();
         let mut restored = AlarmClock::default();
         restored.restore(&saved, later, 1_100);
-        assert_eq!(restored.active()[0].remaining_secs(later), 170);
+        assert_eq!(restored.active()[1].remaining_secs(later), 170);
         assert_eq!(
             restored.expired(later),
             [ExpiredAlarm {
-                id: 2,
+                id: 1,
                 label: "플라스크".into(),
-                total_secs: 60
+                total_secs: 60,
+                missed: true,
             }]
         );
         assert_eq!(restored.active().len(), 1);
+    }
+
+    #[test]
+    fn running_alarms_list_the_soonest_first() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, 30, Some("30".into())).unwrap();
+        clock.start(now, 5, Some("5a".into())).unwrap();
+        clock
+            .start(now + Duration::from_secs(60), 10, Some("10".into()))
+            .unwrap();
+        clock.start(now, 5, Some("5b".into())).unwrap();
+        let labels = |clock: &AlarmClock| -> Vec<String> {
+            clock
+                .active()
+                .iter()
+                .map(|alarm| alarm.label.clone())
+                .collect()
+        };
+        assert_eq!(labels(&clock), ["5a", "5b", "10", "30"]);
+
+        // An older notepad.json may have saved them in start order.
+        let saved = [
+            SavedAlarm {
+                label: "늦음".into(),
+                total_secs: 600,
+                ends_at_unix_secs: 1_600,
+            },
+            SavedAlarm {
+                label: "빠름".into(),
+                total_secs: 60,
+                ends_at_unix_secs: 1_060,
+            },
+        ];
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 1_000);
+        assert_eq!(labels(&restored), ["빠름", "늦음"]);
     }
 
     #[test]
@@ -438,7 +528,8 @@ mod tests {
             [ExpiredAlarm {
                 id: first,
                 label: "예시".into(),
-                total_secs: 60
+                total_secs: 60,
+                missed: false,
             }]
         );
         assert!(clock.expired(deadline).is_empty());

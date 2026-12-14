@@ -70,7 +70,7 @@ impl Render for ItemMenuWindow {
                 .flex()
                 .items_center()
                 .px(theme.px(10., scale))
-                .text_size(theme.px(11., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .text_color(theme::ACCENT_TEXT)
                 .child(note.clone())
         });
@@ -102,7 +102,7 @@ impl Render for ItemMenuWindow {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(theme.px(11., scale))
+                    .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(theme::DIM_TEXT)
                     .child("↗"),
             )

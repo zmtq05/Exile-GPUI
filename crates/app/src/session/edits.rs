@@ -335,6 +335,17 @@ impl Session {
         Ok(changed)
     }
 
+    /// A read-only slot can still use the filter in the open panel.
+    pub(crate) fn set_gem_cut_only_eligible(&mut self, only_eligible: bool) -> bool {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable || runtime.state.gem_cut_only_eligible == only_eligible {
+            return false;
+        }
+        runtime.state.gem_cut_only_eligible = only_eligible;
+        runtime.dirty = true;
+        true
+    }
+
     pub fn set_acquired(&mut self, gem: &GemId, acquired: bool) -> Result<(), UiNotice> {
         self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, acquired)))
     }

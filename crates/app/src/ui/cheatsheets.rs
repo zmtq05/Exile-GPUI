@@ -270,7 +270,7 @@ fn cell_value(name: &'static str, cell: &SheetColumn, theme: &Theme, scale: f32)
                 div()
                     .flex_shrink_0()
                     .pt(theme.px(3., scale))
-                    .text_size(theme.px(10., scale))
+                    .text_size(theme.px(theme::TEXT_XS, scale))
                     .line_height(theme.px(10., scale))
                     .text_color(theme::BONE)
                     .child("◆"),
@@ -279,7 +279,7 @@ fn cell_value(name: &'static str, cell: &SheetColumn, theme: &Theme, scale: f32)
         .child(
             div()
                 .min_w_0()
-                .text_size(theme.px(12., scale))
+                .text_size(theme.px(theme::TEXT_MD, scale))
                 .child(keep_all(cell.text)),
         )
 }
@@ -322,7 +322,7 @@ fn sheet_row(
                 .when(!row.subtitle.is_empty(), |col| {
                     col.child(
                         div()
-                            .text_size(theme.px(10., scale))
+                            .text_size(theme.px(theme::TEXT_XS, scale))
                             .text_color(theme::DIM_TEXT)
                             .child(row.subtitle),
                     )
@@ -348,7 +348,7 @@ fn sheet_row(
                                 div()
                                     .w(theme.px(90., scale))
                                     .flex_shrink_0()
-                                    .text_size(theme.px(11., scale))
+                                    .text_size(theme.px(theme::TEXT_SM, scale))
                                     .text_color(theme::DIM_TEXT)
                                     .child(cell.header),
                             )
@@ -471,7 +471,7 @@ impl Render for CheatSheetView {
                         .flex_wrap()
                         .flex_shrink_0()
                         .gap_x(theme.px(4., scale))
-                        .text_size(theme.px(12., scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .text_color(theme::MUTED_TEXT)
                         .children(
                             sheet
@@ -524,7 +524,7 @@ impl Render for CheatSheetView {
                             .pb(theme.px(5., scale))
                             .border_b(theme::px(theme::BORDER_WIDTH, scale))
                             .border_color(theme::LINE_STRONG)
-                            .text_size(theme.px(10.5, scale))
+                            .text_size(theme.px(theme::TEXT_XS, scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::DIM_TEXT)
                             .child(div().w(name_width).flex_shrink_0().child(
@@ -586,7 +586,7 @@ impl Render for CheatSheetView {
                         .pt(theme.px(6., scale))
                         .border_t(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(theme::LINE)
-                        .text_size(theme.px(11., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::DIM_TEXT)
                         .debug_selector(|| "cheatsheet-legend".into())
                         .child(
@@ -596,7 +596,7 @@ impl Render for CheatSheetView {
                                 .gap(theme.px(4., scale))
                                 .child(
                                     div()
-                                        .text_size(theme.px(10., scale))
+                                        .text_size(theme.px(theme::TEXT_XS, scale))
                                         .text_color(theme::BONE)
                                         .child("◆"),
                                 )

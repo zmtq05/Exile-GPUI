@@ -22,6 +22,7 @@ pub struct CutGroup<'a> {
 pub struct CutSet<'a> {
     pub groups: Vec<CutGroup<'a>>,
     pub all_patterns: Vec<String>,
+    pub has_candidates_of_kind: bool,
 }
 
 pub(crate) fn matches_kind(id: &GemId, kind: GemKind, pack: &DataPack) -> bool {
@@ -72,12 +73,17 @@ pub fn for_set<'a>(
     let eligible = |id: &GemId| cuttable(id) && !acquired.contains(id);
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
+    let mut has_candidates_of_kind = false;
     for group in set.groups.iter().filter(|group| group.enabled) {
         let enabled = group.gems.iter().filter(|entry| entry.enabled);
         let mut targets = enabled
             .clone()
             .filter_map(|entry| entry.gem.as_ref())
-            .filter(|id| matches_kind(id, kind, pack) && (!only_eligible || eligible(id)))
+            .filter(|id| {
+                let matches = matches_kind(id, kind, pack);
+                has_candidates_of_kind |= matches;
+                matches && (!only_eligible || eligible(id))
+            })
             .peekable();
         if targets.peek().is_none() {
             continue;
@@ -128,6 +134,7 @@ pub fn for_set<'a>(
     Ok(CutSet {
         groups,
         all_patterns: korean_gem_regex(all_targets)?,
+        has_candidates_of_kind,
     })
 }
 

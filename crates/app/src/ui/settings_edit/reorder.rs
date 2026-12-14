@@ -96,7 +96,7 @@ impl Render for DraggedRow {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(theme.px(11., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .text_color(theme::DIM_TEXT)
                 .child(text)
         };
@@ -154,7 +154,7 @@ pub(super) fn grip(
         .flex_shrink_0()
         .w(theme.px(10., scale))
         .self_stretch()
-        .text_size(theme.px(10., scale))
+        .text_size(theme.px(theme::TEXT_XS, scale))
         .text_color(if selected {
             theme::MUTED_TEXT
         } else {
