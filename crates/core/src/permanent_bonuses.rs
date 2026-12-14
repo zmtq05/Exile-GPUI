@@ -325,7 +325,7 @@ pub const BONUSES: &[Bonus] = &[
         source: "트락스",
         effect: "무기 세트 포인트 +2",
         exclusive_group: None,
-        areas: &["G5_6"],
+        areas: &["G5_6", "G5_town"],
         kinds: &[WeaponSetPoint],
         delta: 2,
     },
@@ -345,7 +345,7 @@ pub const BONUSES: &[Bonus] = &[
         source: "아르만도",
         effect: "무기 세트 포인트 +2",
         exclusive_group: None,
-        areas: &["G5_4"],
+        areas: &["G5_4", "G5_town"],
         kinds: &[WeaponSetPoint],
         delta: 2,
     },
@@ -404,6 +404,9 @@ mod tests {
             "gemcrust-skull"
         );
         assert_eq!(match_reward("G5_6", WeaponSetPoint, 2).unwrap().id, "thrax");
+        // 트락스의 특화의 서는 은신처에서 받고 아르만도 것도 은신처에서 쓸 수 있어 구분하지 않는다.
+        assert!(match_reward("G5_town", WeaponSetPoint, 2).is_none());
+        assert!(match_reward("G5_town", PassivePoint, 2).is_none());
         assert_eq!(
             match_reward("G_Endgame_Town", PassivePoint, 2).unwrap().id,
             "doryani"
