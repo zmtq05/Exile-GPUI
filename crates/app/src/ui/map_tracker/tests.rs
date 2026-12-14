@@ -46,9 +46,9 @@ fn mouse_click(
 
 #[test]
 fn maps_per_hour_uses_completed_runs_and_tracked_seconds() {
-    assert_eq!(maps_per_hour(2, 0), "—/시간");
-    assert_eq!(maps_per_hour(0, 1800), "—/시간");
-    assert_eq!(maps_per_hour(2, 1800), "4.0맵/시간");
+    assert_eq!(maps_per_hour(2, 0), None);
+    assert_eq!(maps_per_hour(0, 1800), None);
+    assert_eq!(maps_per_hour(2, 1800).as_deref(), Some("4.0"));
 }
 
 fn completed_run() -> MapRunRecord {
@@ -87,6 +87,30 @@ fn session_summary_contains_only_the_four_aggregate_metrics() {
         session_summary(&snapshot.stats),
         "완료 맵 2\n추적 시간 0:00\n속도 —/시간\n사망 3"
     );
+}
+
+#[test]
+fn hourly_cell_reads_maps_per_hour_and_a_dash_before_the_first_map() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            stats: MapSessionStats {
+                completed_runs: 2,
+                total_secs: 1800,
+                avg_secs: 900,
+                total_deaths: 0,
+                total_portals: 2,
+            },
+            ..Default::default()
+        },
+    );
+    assert!(cx.debug_bounds("map-tracker-caption:시간당 맵").is_some());
+    assert!(cx.debug_bounds("map-tracker-mph-value:4.0").is_some());
+
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, MapTrackerSnapshot::default());
+    assert!(cx.debug_bounds("map-tracker-mph-value:—").is_some());
 }
 
 #[test]
