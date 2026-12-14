@@ -191,7 +191,7 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
             ][..],
         ),
         (*trials, &["세케마", "혼돈"]),
-        (*campaign, &["1막", "2막", "3막", "4막"]),
+        (*campaign, &["1막", "2막", "3막", "4막", "5막"]),
     ] {
         assert_eq!(quick_filters(tab), filters);
         for query in filters {
@@ -202,6 +202,11 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
             );
         }
     }
+    let act5: Vec<_> = filter_rows(*campaign, "5막")
+        .iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(act5, ["수수께끼의 시약", "젬껍질 해골"]);
     assert!(!filter_rows(*campaign, "변경 가능").is_empty());
     assert!(!filter_rows(*campaign, "변경 불가").is_empty());
 }
@@ -222,6 +227,11 @@ fn matrix_columns_and_versions_match_all_tabs() {
     }
     for &tab in SheetTab::for_game(exile_core::game::Game::Poe2) {
         assert_eq!(sheet(tab).matrix_headers(), None, "{tab:?}");
-        assert_eq!(sheet(tab).data_version, "0.5.5");
+        let expected = if tab == SheetTab::CampaignRewards {
+            "1.0"
+        } else {
+            "0.5.5"
+        };
+        assert_eq!(sheet(tab).data_version, expected, "{tab:?}");
     }
 }

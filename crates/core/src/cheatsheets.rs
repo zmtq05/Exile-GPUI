@@ -208,7 +208,7 @@ pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {
             "셉터",
         ],
         SheetTab::AscendancyTrials => &["세케마", "혼돈"],
-        SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막"],
+        SheetTab::CampaignRewards => &["1막", "2막", "3막", "4막", "5막"],
     }
 }
 
@@ -958,10 +958,10 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
 };
 
 const POE2_CAMPAIGN: CheatSheet = CheatSheet {
-    data_version: "0.5.5",
+    data_version: "1.0",
     tab: SheetTab::CampaignRewards,
     title: "캠페인 선택 보상 비교",
-    summary: "1~4막 영구 보상과 변경 가능 여부 | 0.5.5 기준",
+    summary: "1~5막 영구 보상과 변경 가능 여부 (6막은 패시브 포인트뿐) | 1.0 기준",
     rows: &[
         row(
             "초반 고정 보상",
@@ -973,20 +973,25 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
             )],
         ),
         row(
-            "고대의 맹세",
+            "혈족 유물",
             "2막: 거신의 계곡 제단",
             &[
                 cell("공통", "어느 쪽이든 호신부 슬롯 +1", Normal),
                 cell(
                     "변경 가능",
-                    "충전량 30% 증가로 더 자주 발동하거나, 지속시간 30% 증가로 발동 효과를 오래 유지한다.",
+                    "충전량 30% 증가로 더 자주 발동하거나, 지속시간 30% 증가로 발동 효과를 오래 유지한다. 제단에서 언제든 바꾼다.",
                     High,
                 ),
             ],
         ),
         row(
+            "가루칸의 자매들",
+            "2막: 데샤르의 첨탑",
+            &[cell("고정", "석상을 활성화하면 번개 저항 +10%", Normal)],
+        ),
+        row(
             "독액 영약",
-            "3막: 기어가는 망자",
+            "3막: 독액 지하실",
             &[
                 cell(
                     "변경 불가",
@@ -1001,8 +1006,26 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
             ],
         ),
         row(
+            "화염 핵",
+            "3막: 지콰니의 기계실",
+            &[cell(
+                "고정",
+                "블랙조를 처치하고 떨어진 화염 핵을 우클릭해 사용하면 화염 저항 +10%",
+                Normal,
+            )],
+        ),
+        row(
+            "마석부패 두개골",
+            "3막: 아자크 습지대",
+            &[cell(
+                "고정",
+                "이그나그둑을 처치하고 떨어진 마석부패 두개골을 우클릭해 사용하면 정신력 +30",
+                Normal,
+            )],
+        ),
+        row(
             "상어 지느러미",
-            "4막: 카이마나",
+            "4막: 와카파누 섬",
             &[
                 cell(
                     "변경 불가",
@@ -1018,6 +1041,15 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
             ],
         ),
         row(
+            "히네코라의 눈",
+            "4막: 히네코라의 눈",
+            &[cell(
+                "고정",
+                "나발리의 휴식처에서 경의를 표하면 최대 마나 5% 증가",
+                Normal,
+            )],
+        ),
+        row(
             "정의의 여신",
             "4막: 버려진 감옥",
             &[cell(
@@ -1028,7 +1060,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "타호아의 문신",
-            "4막: 망자의 전당",
+            "4막: 죽음의 전당",
             &[cell(
                 "변경 불가",
                 "민첩 +5 또는 번개 저항 +5%. 장비, 젬을 착용할 민첩과 저항 부족분을 비교한다.",
@@ -1037,13 +1069,31 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         ),
         row(
             "타살리오의 문신",
-            "4막: 망자의 전당",
+            "4막: 죽음의 전당",
             &[cell("변경 불가", "지능 +5 또는 냉기 저항 +5%", High)],
         ),
         row(
             "나마후의 문신",
-            "4막: 망자의 전당",
+            "4막: 죽음의 전당",
             &[cell("변경 불가", "힘 +5 또는 화염 저항 +5%", High)],
+        ),
+        row(
+            "수수께끼의 시약",
+            "5막: 수로",
+            &[cell(
+                "고정",
+                "수로 퀘스트를 마치고 사용하면 최대 생명력 5% 증가",
+                Normal,
+            )],
+        ),
+        row(
+            "젬껍질 해골",
+            "5막: 역병 걸린 지하실",
+            &[cell(
+                "고정",
+                "역병의 심장을 파괴하고 사용하면 정신력 +40",
+                Normal,
+            )],
         ),
     ],
 };
