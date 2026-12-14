@@ -4,7 +4,9 @@ name: Datapack
 # - 최근 리그 패치(앞 두 자리가 바뀐 패치)가 공개된 지 EARLY_DAYS일 안이면 30분마다,
 #   그 밖에는 3시간마다(UTC 0·3·6…시) 확인한다.
 # - check·replay를 통과하고 공개 팩과 달라진 파일이 game/ 아래와 meta.json뿐이면 바로 올린다.
-#   그 밖의 파일도 바뀌면 `datapack-release` environment 승인을 기다린다.
+#   그 밖의 파일도 바뀌면 `datapack-release` environment를 거친다. 소유자 결정(2026-12-14)으로
+#   이 environment에는 Required reviewers를 두지 않아 승인 없이 올라간다. 승인을 다시 받으려면
+#   environment에 Required reviewers를 추가한다.
 # 
 
 on:
@@ -124,6 +126,8 @@ jobs:
     env:
       GAME: ${{ matrix.game }}
       PATCH: ${{ matrix.patch }}
+      # 배포를 끈 수동 실행(publish=false)이면 배포 판단과 배포 단계가 생략된다.
+      PUBLISHING: ${{ github.event_name == 'schedule' || inputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain from rust-toolchain.toml
@@ -136,7 +140,7 @@ jobs:
           cache-dependency-path: tools/extract/package-lock.json
       - run: npm ci --prefix tools/extract
       # 상류 스키마는 고정 주소(`latest`)를 덮어써서 옛 해시로는 다시 받을 수 없다.
-      # 해시가 바뀌었으면 새 스키마로 만들되 자동 배포하지 않고 승인을 기다린다.
+      # 해시가 바뀌었으면 새 스키마로 만들되 자동 배포하지 않고 검토 경로(datapack-release environment)로 보낸다.
       - name: 스키마 확인
         id: schema
         run: |
@@ -156,7 +160,11 @@ jobs:
           fi
           sed -i "s/$pin/$actual/" "$dir/SOURCE.md"
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "::warning::상류 스키마가 바뀌었습니다($actual). 승인 배포로 둡니다."
+          if [ "$PUBLISHING" = true ]; then
+            echo "::warning::상류 스키마가 바뀌었습니다($actual). 검토 경로로 배포합니다."
+          else
+            echo "::warning::상류 스키마가 바뀌었습니다($actual). 배포를 끈 실행이라 올리지 않습니다(배포하면 검토 경로)."
+          fi
           echo "스키마 변경: \`$pin\` → \`$actual\` (SOURCE.md 갱신 필요)" >> "$GITHUB_STEP_SUMMARY"
       - name: 게임 자료 추출
         run: |
@@ -238,12 +246,20 @@ jobs:
               auto=true
             fi
           else
-            echo "공개 팩이 없어 승인 배포로 둡니다." | tee out/diff.txt
+            if [ "$PUBLISHING" = true ]; then
+              echo "공개 팩이 없어 검토 경로로 배포합니다." | tee out/diff.txt
+            else
+              echo "공개 팩이 없습니다. 배포를 끈 실행이라 올리지 않습니다(배포하면 검토 경로)." | tee out/diff.txt
+            fi
           fi
           echo "$auto" > out/auto.txt
           {
             echo "### $GAME $PATCH"
-            echo "자동 배포: $auto"
+            if [ "$PUBLISHING" = true ]; then
+              echo "자동 배포: $auto (false면 datapack-release environment를 거치며, 승인 규칙이 있을 때만 승인을 기다립니다)"
+            else
+              echo "자동 배포 대상: $auto (배포를 끈 실행이라 올리지 않습니다)"
+            fi
             echo "스키마 변경: ${SCHEMA_CHANGED:-false}, 상인 자료 재사용: ${WIKI_REUSED:-false}"
             echo '```'
             head -n 50 out/changed.txt 2>/dev/null || true
@@ -308,14 +324,5 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: 승인 environment 보호 확인
-        run: |
-          # environment가 없으면 GitHub가 보호 없이 새로 만들어 바로 통과시키므로 직접 확인한다.
-          reviewers=$(gh api "repos/$REPO/environments/datapack-release" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' || echo 0)
-          if [ "$reviewers" -lt 1 ]; then
-            echo "::error::datapack-release environment에 Required reviewers가 없어 배포하지 않습니다."
-            exit 1
-          fi
       - run: gh run download "${{ github.run_id }}" --repo "$REPO" -n "datapack-${{ matrix.game }}"
       - run: pwsh -File tools/release/publish-datapack.ps1 -Zip "datapack-${{ matrix.game }}.zip"
