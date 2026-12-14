@@ -25,6 +25,34 @@ pub(crate) use poe2::CURRENCY_NOTES_FILE;
 pub use poe2::run_poe2;
 
 const CONFIRM_GEM_KO: &str = "화염구";
+pub(crate) const PASSIVE_NAMES_FILE: &str = "game/passives.json";
+
+/// 특화 패시브의 영어 이름 → 한국어 이름. 기름 부음 목록이 영어 이름만 담아서 쓴다.
+/// 번역되지 않은 이름과 같은 영어 이름이 서로 다른 한국어로 나오는 이름은 넣지 않는다.
+fn passive_names(raw_dir: &Path) -> anyhow::Result<BTreeMap<String, String>> {
+    let passives = Pair::<raw::PassiveSkills>::load(raw_dir, "PassiveSkills")?;
+    let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (e, k) in passives.rows().filter(|(e, _)| e.IsNotable) {
+        let (en, ko) = (e.Name.trim(), k.Name.trim());
+        if en.is_empty() || ko.is_empty() || en == ko {
+            continue;
+        }
+        match names.entry(en.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(Some(ko.to_owned()));
+            }
+            Entry::Occupied(mut entry) => {
+                if entry.get().as_deref() != Some(ko) {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+    Ok(names
+        .into_iter()
+        .filter_map(|(en, ko)| Some((en, ko?)))
+        .collect())
+}
 const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

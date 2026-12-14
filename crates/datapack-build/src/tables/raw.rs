@@ -61,6 +61,7 @@ rows! {
     MonsterVarieties { Id: String, Name: String } id = yes;
     NPCTalk { NPCKey: usize, QuestRewardOffersKey: Option<usize> } id = no;
     NPCs { Id: String, Name: String } id = yes;
+    PassiveSkills { Id: String, Name: String, IsNotable: bool } id = yes;
     Quest { Id: String, Act: i32, Name: String } id = yes;
     QuestRewardOffers { Id: String, QuestKey: usize } id = yes;
     QuestRewards { RewardOffer: usize, Characters: Vec<usize>, Reward: usize } id = no;
