@@ -171,7 +171,12 @@ impl NoticeQueue {
     }
 
     pub fn publish(&mut self, pending: PublishedNotice) -> NoticeId {
-        log::warn!(
+        let level = match pending.notice.level {
+            NoticeLevel::Info => log::Level::Info,
+            NoticeLevel::Error => log::Level::Warn,
+        };
+        log::log!(
+            level,
             "알림 key={} level={:?}",
             pending.notice.key,
             pending.notice.level
