@@ -7,8 +7,9 @@ name: Datapack
 #   그 밖의 파일도 바뀌면 `datapack-release` environment 승인을 기다린다.
 
 on:
+  # 정각·30분은 GitHub 예약이 몰려 늦거나 빠지기 쉬워 비켜 둔다. 확인 주기 단계는 앞 30분(17분)만 3시간 확인으로 센다.
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
     inputs:
       game:
