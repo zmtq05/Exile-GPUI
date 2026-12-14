@@ -1460,3 +1460,119 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
         assert_eq!((entry.en.as_str(), entry.ko.as_str()), (en, ko));
     }
 }
+
+/// 원본 표끼리의 행 참조가 깨지면 빌드는 멈추고, 어느 표의 어떤 참조인지 알려야 한다.
+#[test]
+fn dangling_row_references_name_the_table_and_target() {
+    let missing = 1_000_000;
+    for (table, field, value, expected) in [
+        (
+            "SkillGems",
+            "BaseItemTypesKey",
+            json!(missing),
+            "없는 BaseItemTypes 행 1000000",
+        ),
+        (
+            "QuestRewardOffers",
+            "QuestKey",
+            json!(missing),
+            "없는 Quest 행 1000000",
+        ),
+        ("NPCTalk", "NPCKey", json!(missing), "없는 NPCs 행 1000000"),
+        (
+            "QuestRewards",
+            "Characters",
+            json!([missing]),
+            "없는 Characters 행 1000000",
+        ),
+        (
+            "WorldAreas",
+            "Bosses_MonsterVarietiesKeys",
+            json!([missing]),
+            "없는 몬스터 행 1000000",
+        ),
+    ] {
+        let raw = scratch(&format!("dangling-{table}"));
+        copy_dir(&fixture(), &raw);
+        let out = raw.join("output");
+        for locale in ["English", "Korean"] {
+            let file = raw.join(format!("tables/{locale}/{table}.json"));
+            let mut rows: Vec<Value> = read(file.clone());
+            for row in &mut rows {
+                row[field] = value.clone();
+            }
+            fs::write(file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        }
+        let error = tables::run(&raw, &cfg(), &Exceptions::default(), &out)
+            .expect_err(&format!("{table}.{field}: dangling reference must fail"));
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(table) && message.contains(expected),
+            "{table}.{field}: {message}"
+        );
+        assert!(!out.join("game/names.json").exists(), "{table}.{field}");
+    }
+}
+
+#[test]
+fn quest_rule_target_must_belong_to_the_same_quest() {
+    let ex = Exceptions {
+        quest_rule: vec![rule("a1q4", &["SkillGemSteelskin"], Some("a1q2b"), None)],
+        ..Exceptions::default()
+    };
+    let err = tables::run(&fixture(), &cfg(), &ex, &scratch("rules_other_quest")).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("quest_rule a1q4: a1q2b는 퀘스트 a1q2의 묶음입니다"),
+        "{err:#}"
+    );
+}
+
+/// 젬 아이템 종류의 한국어 이름은 아이템 메뉴가 젬을 알아보는 기준이라 비거나 겹치면 안 된다.
+#[test]
+fn gem_item_class_names_must_exist_and_be_unique() {
+    for (step, (row, name, expected)) in [
+        (
+            2,
+            "",
+            "ItemClasses Active Skill Gem: 한국어 이름이 있는 행이 없습니다",
+        ),
+        (
+            3,
+            "화폐",
+            "ItemClasses Support Skill Gem: 한국어 이름 \"화폐\"이 Currency, Support Skill Gem에도 쓰입니다",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let raw = scratch(&format!("gem-item-class-{step}"));
+        copy_dir(&fixture(), &raw);
+        let file = raw.join("tables/Korean/ItemClasses.json");
+        let mut rows: Vec<Value> = read(file.clone());
+        rows[row]["Name"] = json!(name);
+        fs::write(file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let error = tables::run(&raw, &cfg(), &Exceptions::default(), &raw.join("out"))
+            .expect_err(&format!("step={step}: must fail"));
+        assert!(format!("{error:#}").contains(expected), "step={step}: {error:#}");
+    }
+}
+
+#[test]
+fn class_english_names_must_be_unique() {
+    for table in ["Characters", "Ascendancy"] {
+        let raw = scratch(&format!("unique-en-{table}"));
+        copy_dir(&fixture(), &raw);
+        let file = raw.join(format!("tables/English/{table}.json"));
+        let mut rows: Vec<Value> = read(file.clone());
+        let first = rows[0]["Name"].clone();
+        rows[1]["Name"] = first.clone();
+        fs::write(file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let error = tables::run(&raw, &cfg(), &Exceptions::default(), &raw.join("out"))
+            .expect_err(&format!("{table}: must fail"));
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(&format!("{table}: 영어 이름 {first}이")),
+            "{table}: {message}"
+        );
+    }
+}
