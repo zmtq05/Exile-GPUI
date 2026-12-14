@@ -2013,6 +2013,17 @@ fn assert_settings_button_guards(
 }
 
 #[test]
+fn chat_macro_rows_label_the_short_press_and_the_menu_entries() {
+    let (mut opened, _dir, _) =
+        open_pending_on(CUSTOM_TIMING_AND_MACROS, SettingsSection::ChatMacros);
+    assert!(opened.shows("settings-fast_travel-hideout-role:짧게 누름"));
+    assert!(opened.shows("settings-fast_travel-0-role:메뉴"));
+    assert!(opened.shows("settings-fast_travel-1-role:메뉴"));
+    assert!(opened.shows("settings-custom-0-role:짧게 누름"));
+    assert!(opened.shows("settings-custom-1-role:메뉴"));
+}
+
+#[test]
 fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-fast_travel-0:guild"));

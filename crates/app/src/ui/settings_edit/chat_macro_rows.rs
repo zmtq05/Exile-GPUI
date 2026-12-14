@@ -90,19 +90,31 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .gap(theme.px(6., scale))
-                    .child(theme::settings_secondary(theme, scale).child("짧게 누름"))
+                    .child(
+                        theme::settings_secondary(theme, scale)
+                            .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
+                            .child("짧게 누름"),
+                    )
                     .child("/hideout (고정)"),
             )
             .children(list.iter().enumerate().map(|(i, dest)| {
                 let prefix = format!("settings-fast_travel-{i}");
                 let selector = format!("{prefix}:{dest}");
-                let dragged = DraggedRow::new("settings-fast_travel", i, format!("/{dest}"));
+                let role = format!("{prefix}-role:메뉴");
+                let dragged =
+                    DraggedRow::new("settings-fast_travel", i, format!("/{dest}")).prefix("메뉴");
                 let row = div()
                     .flex()
                     .w_full()
                     .min_h(theme.px(32., scale))
                     .items_center()
                     .gap(theme.px(4., scale))
+                    .child(
+                        theme::settings_secondary(theme, scale)
+                            .flex_shrink_0()
+                            .debug_selector(move || role)
+                            .child("메뉴"),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -194,8 +206,9 @@ impl SettingsWindow {
             .children(list.iter().enumerate().map(|(i, cmd)| {
                 let prefix = format!("settings-custom-{i}");
                 let selector = format!("{prefix}:{cmd}");
-                let dragged = DraggedRow::new("settings-custom", i, cmd.clone())
-                    .prefix(if i == 0 { "짧게 누름" } else { "메뉴" });
+                let label = if i == 0 { "짧게 누름" } else { "메뉴" };
+                let role = format!("{prefix}-role:{label}");
+                let dragged = DraggedRow::new("settings-custom", i, cmd.clone()).prefix(label);
                 let row = div()
                     .flex()
                     .w_full()
@@ -205,7 +218,8 @@ impl SettingsWindow {
                     .child(
                         theme::settings_secondary(theme, scale)
                             .flex_shrink_0()
-                            .child(if i == 0 { "짧게 누름" } else { "메뉴" }),
+                            .debug_selector(move || role)
+                            .child(label),
                     )
                     .child(
                         div()
