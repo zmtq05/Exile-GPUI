@@ -27,17 +27,45 @@ fn five_part_patch_is_hotfix() {
 }
 
 #[test]
-fn poe2_patch_compares_league_across_regional_version_numbers() {
-    let pack = p("0.5.5.10");
+fn poe2_hotfixes_share_all_three_release_numbers() {
+    let pack = p("1.0.0.3.3");
     assert_eq!(compare(Poe2, &pack, &pack), PatchMatch::Same);
-    assert_eq!(compare(Poe2, &pack, &p("4.5.5.4")), PatchMatch::HotfixOnly);
+    for version in ["1.0.0", "1.0.0.2", "1.0.0.3.2"] {
+        assert_eq!(
+            compare(Poe2, &pack, &p(version)),
+            PatchMatch::HotfixOnly,
+            "{version}"
+        );
+    }
+    for version in ["2.0.0.3.3", "1.1.0.3.3", "1.0.1.3.3"] {
+        assert_eq!(
+            compare(Poe2, &pack, &p(version)),
+            PatchMatch::DifferentMinor,
+            "{version}"
+        );
+    }
     assert_eq!(
-        compare(Poe2, &pack, &p("4.6.0.1")),
+        compare(Poe2, &p("0.5.5.10"), &p("4.5.5.4")),
         PatchMatch::DifferentMinor
     );
+}
+
+#[test]
+fn poe2_short_versions_match_only_when_equal() {
+    let short = p("1.0");
+    assert_eq!(compare(Poe2, &short, &short), PatchMatch::Same);
+    for version in ["4.1", "1.1", "1.0.0"] {
+        let other = p(version);
+        assert_eq!(compare(Poe2, &short, &other), PatchMatch::DifferentMinor);
+        assert_eq!(compare(Poe2, &other, &short), PatchMatch::DifferentMinor);
+    }
+}
+
+#[test]
+fn poe1_still_compares_only_the_first_two_numbers() {
     assert_eq!(
-        compare(Poe2, &pack, &p("4.5.6.1")),
-        PatchMatch::DifferentMinor
+        compare(Poe1, &p("3.29.3.4"), &p("3.29.4.1")),
+        PatchMatch::HotfixOnly
     );
     assert_eq!(
         compare(Poe1, &p("3.29.3.4"), &p("4.29.3.4")),

@@ -56,11 +56,11 @@ fn area_generation_does_not_require_a_numeric_seed() {
 
 #[test]
 fn web_root_preserves_poe2_patch_version() {
-    let line = "[INFO Client 1] Web root: https://example.invalid/live/patch/4.5.5.4/";
+    let line = "[INFO Client 1] Web root: https://example.invalid/production/patch/1.0.0.3.3/";
     assert_eq!(
         parse_line(line),
         Some(LogEvent::WebRoot {
-            patch: "4.5.5.4".to_owned(),
+            patch: "1.0.0.3.3".to_owned(),
         }),
     );
 }
@@ -214,7 +214,7 @@ fn game_time_rejects_lines_without_a_valid_prefix() {
 
 pub(super) fn synthetic_events(poe2: bool) -> [(String, LogEvent); 4] {
     let (patch, area) = if poe2 {
-        ("4.5.5.4", "G1_1")
+        ("1.0.0.3.3", "G1_1")
     } else {
         ("3.29.3.4", "1_1_1")
     };
