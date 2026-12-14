@@ -60,6 +60,15 @@ pub fn tier_names(pack: &DataPack, game: Game) -> Vec<String> {
         .collect()
 }
 
+/// Amulet recipe title: the notable's client name with the English name its stats and wiki use,
+/// or the English name alone when the pack does not name it.
+pub fn notable_title(en: &str, pack: &DataPack) -> String {
+    match pack.passive_names.get(en) {
+        Some(ko) => format!("{ko} ({en})"),
+        None => en.to_owned(),
+    }
+}
+
 pub fn max_craftable_tier(game: Game) -> u8 {
     match game {
         Game::Poe1 => 13,

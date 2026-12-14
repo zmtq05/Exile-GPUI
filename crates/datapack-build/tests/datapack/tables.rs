@@ -262,6 +262,7 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
                 json!([{"_index":0, "Id":"Witch1", "Name":infernalist, "Character":1}]),
             ),
             ("CurrencyItems", json!([])),
+            ("PassiveSkills", json!([])),
         ] {
             fs::write(dir.join(format!("{table}.json")), rows.to_string()).unwrap();
         }
@@ -482,6 +483,17 @@ fn builds_mini_tables() {
     assert_eq!(report.rows["QuestRewards"], rewards.offers.len());
     assert_eq!(report.rows["items.bases"], 18);
     assert_eq!(report.rows["items.uniques"], 0);
+
+    // 특화 패시브만, 번역된 이름만, 한국어가 하나로 정해지는 이름만 내보낸다.
+    let passives: BTreeMap<String, String> = read(out.join("game/passives.json"));
+    assert_eq!(
+        passives,
+        BTreeMap::from([
+            ("Acrimony".to_owned(), "신랄함".to_owned()),
+            ("Adamant".to_owned(), "견고함".to_owned()),
+        ])
+    );
+    assert_eq!(report.rows["PassiveSkills"], 2);
 }
 
 fn build_item_fixture(
@@ -1659,4 +1671,28 @@ fn poe2_tables_export_currency_bases_and_plain_descriptions() {
         )])
     );
     assert_eq!(report.rows["CurrencyItems"], 1);
+}
+
+#[test]
+fn poe2_tables_export_translated_notable_names() {
+    let (raw, cfg) = poe2_fixture("poe2_passive_names");
+    for (lang, korean) in [("English", false), ("Korean", true)] {
+        let rows = json!([
+            {"_index":0, "Id":"notable", "Name": if korean { "철벽" } else { "Bulwark" }, "IsNotable":true},
+            {"_index":1, "Id":"small", "Name": if korean { "힘" } else { "Strength" }, "IsNotable":false},
+        ]);
+        fs::write(
+            raw.join("tables").join(lang).join("PassiveSkills.json"),
+            rows.to_string(),
+        )
+        .unwrap();
+    }
+    let out = raw.join("output");
+    let report = tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let passives: BTreeMap<String, String> = read(out.join("game/passives.json"));
+    assert_eq!(
+        passives,
+        BTreeMap::from([("Bulwark".to_owned(), "철벽".to_owned())])
+    );
+    assert_eq!(report.rows["PassiveSkills"], 1);
 }
