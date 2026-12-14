@@ -2200,3 +2200,44 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
     let preserved = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(preserved.ui.font_size, 21);
 }
+
+/// 같은 규칙이 두 목록에 있으면 설정 화면의 위험도 이름(치명·주의·무해)으로 알린다.
+#[test]
+fn validate_names_the_other_map_mod_list_in_korean() {
+    let id = exile_core::map_info::all_rules()[0].id.to_owned();
+    let mut pending = Settings::default();
+    pending.map_info.critical = vec![id.clone()];
+    pending.map_info.warn = vec![id.clone()];
+    pending.map_info.ignored = vec![id.clone()];
+    let mut errors: Vec<_> = validate(&pending, None, resolve)
+        .into_iter()
+        .map(|error| (error.key.unwrap(), error.message))
+        .collect();
+    errors.sort_by_key(|(key, _)| key.name());
+    assert_eq!(
+        errors,
+        [
+            (
+                SettingKey::MapInfoCritical,
+                format!("맵 모드 규칙 ID {id}이(가) 주의 목록에도 있습니다")
+            ),
+            (
+                SettingKey::MapInfoIgnored,
+                format!("맵 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
+            ),
+            (
+                SettingKey::MapInfoWarn,
+                format!("맵 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
+            ),
+        ]
+    );
+
+    pending.map_info.warn = vec!["no_such_rule".into()];
+    pending.map_info.ignored.clear();
+    assert!(
+        validate(&pending, None, resolve)
+            .iter()
+            .any(|error| error.key == Some(SettingKey::MapInfoWarn)
+                && error.message == "알 수 없는 맵 모드 규칙 ID: no_such_rule")
+    );
+}

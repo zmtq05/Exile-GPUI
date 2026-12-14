@@ -618,4 +618,114 @@ mod tests {
         );
         assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"damaged");
     }
+
+    /// Appends entries to a fixture ZIP. `extract_and_install` trusts the caller's ZIP hash check.
+    fn append(zip: &Path, add: impl FnOnce(&mut ZipWriter<File>)) {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(zip)
+            .unwrap();
+        let mut writer = ZipWriter::new_append(file).unwrap();
+        add(&mut writer);
+        writer.finish().unwrap();
+    }
+
+    fn with_live_pack(home: &Path) -> PathBuf {
+        let live = home.join(ROOT);
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("old-file"), b"live pack").unwrap();
+        live
+    }
+
+    fn assert_live_pack_untouched(live: &Path) {
+        assert_eq!(fs::read(live.join("old-file")).unwrap(), b"live pack");
+        assert!(!live.with_extension("prev").exists());
+    }
+
+    #[test]
+    fn missing_or_corrupt_archives_leave_the_live_pack() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, pack) = fixture_zip(home.path(), None, false);
+        let live = with_live_pack(home.path());
+        let cancel = InstallCancellation::default();
+
+        let missing = home.path().join("missing.zip");
+        assert_eq!(
+            extract_and_install(home.path(), &missing, &pack, &cancel),
+            Err(InstallError::Open)
+        );
+        fs::write(&zip, b"not a zip archive").unwrap();
+        assert_eq!(
+            extract_and_install(home.path(), &zip, &pack, &cancel),
+            Err(InstallError::Archive)
+        );
+        assert_live_pack_untouched(&live);
+    }
+
+    #[test]
+    fn rejects_a_pack_whose_meta_disagrees_with_the_manifest() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, mut pack) = fixture_zip(home.path(), None, false);
+        let live = with_live_pack(home.path());
+        let check = |pack: &Pack| {
+            assert_eq!(
+                extract_and_install(home.path(), &zip, pack, &InstallCancellation::default()),
+                Err(InstallError::Integrity)
+            );
+            assert_live_pack_untouched(&live);
+        };
+        let patch = std::mem::replace(&mut pack.patch, "0.0.0.0".into());
+        check(&pack);
+        pack.patch = patch;
+        pack.format_version += 1;
+        check(&pack);
+    }
+
+    #[test]
+    fn cancelled_install_stops_before_touching_the_live_pack() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, pack) = fixture_zip(home.path(), None, false);
+        let live = with_live_pack(home.path());
+        let cancel = InstallCancellation::default();
+        assert!(cancel.request_cancel());
+        assert_eq!(
+            extract_and_install(home.path(), &zip, &pack, &cancel),
+            Err(InstallError::Cancelled)
+        );
+        assert_live_pack_untouched(&live);
+    }
+
+    #[test]
+    fn rejects_symlink_entries() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, pack) = fixture_zip(home.path(), None, false);
+        append(&zip, |writer| {
+            writer
+                .add_symlink(
+                    format!("{ROOT}/guide/link"),
+                    "../../outside",
+                    SimpleFileOptions::default(),
+                )
+                .unwrap();
+        });
+        assert_eq!(
+            extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()),
+            Err(InstallError::Entry)
+        );
+        assert!(!home.path().join(ROOT).exists());
+    }
+
+    #[test]
+    fn explicit_directory_entries_are_allowed_but_must_be_empty() {
+        let home = tempfile::tempdir().unwrap();
+        let (zip, pack) = fixture_zip(home.path(), None, false);
+        append(&zip, |writer| {
+            writer
+                .add_directory(format!("{ROOT}/guide/empty/"), SimpleFileOptions::default())
+                .unwrap();
+        });
+        extract_and_install(home.path(), &zip, &pack, &InstallCancellation::default()).unwrap();
+        assert!(home.path().join(ROOT).join("guide/empty").is_dir());
+    }
 }
