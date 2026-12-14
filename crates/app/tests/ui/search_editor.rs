@@ -782,8 +782,6 @@ fn copy_expression_uses_the_selected_string_without_saving() {
 fn copy_expression_reports_background_failure_until_a_successful_retry() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-entry-1");
-    editor.replace("search-value", "등급:{n} 이상");
-    editor.replace("search-n-start", "7");
     editor
         .cx
         .write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
@@ -813,6 +811,8 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     let button_size = editor.cx.debug_bounds(copy).unwrap().size;
     assert!(!editor.shows(error));
     assert!(!editor.shows(copied));
+    assert!(!editor.shows("search-dirty"));
+    assert!(!editor.shows("search-issue-0"));
     for succeeds in [false, true] {
         editor.click(copy);
         attempts.try_recv().unwrap();
@@ -825,12 +825,31 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
         assert_eq!(editor.shows(copied), succeeds);
         assert_eq!(editor.cx.debug_bounds(copy).unwrap().size, button_size);
         assert!(!editor.shows("search-save-error"));
-        assert!(editor.shows("search-dirty"));
+        assert!(!editor.shows("search-dirty"));
+        assert!(!editor.shows("search-issue-0"));
         if !succeeds {
             assert!(writes.is_empty());
         }
     }
-    assert_eq!(writes.try_recv().unwrap(), "등급:7 이상");
+    assert_eq!(writes.try_recv().unwrap(), "tier:2");
+
+    // Selecting another entry clears a completed result.
+    editor.click("search-entry-0");
+    assert_eq!(editor.text("search-entry-name"), "품질");
+    assert!(!editor.shows(copied));
+
+    // Reordering keeps the active entry but invalidates any pending feedback.
+    editor.click("search-entry-1");
+    editor.click(copy);
+    attempts.try_recv().unwrap();
+    editor.drag("search-entry-1-handle", "search-entry-0");
+    assert_eq!(editor.text("search-entry-name"), "등급");
+    assert!(editor.shows("search-dirty"));
+    release.try_send(true).unwrap();
+    editor.cx.run_until_parked();
+    assert_eq!(writes.try_recv().unwrap(), "tier:2");
+    assert!(!editor.shows(copied));
+    assert!(!editor.shows(error));
 
     editor.click(copy);
     attempts.try_recv().unwrap();
@@ -838,7 +857,7 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     editor.replace("search-value", "바뀐:{n}");
     release.try_send(true).unwrap();
     editor.cx.run_until_parked();
-    assert_eq!(writes.try_recv().unwrap(), "등급:7 이상");
+    assert_eq!(writes.try_recv().unwrap(), "tier:2");
     assert!(!editor.shows(copied));
     assert!(!editor.shows(error));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
