@@ -769,6 +769,11 @@ fn copy_expression_uses_the_selected_string_without_saving() {
     editor.click("search-copy-expression");
 
     assert_eq!(editor.clipboard_text().as_deref(), Some("level"));
+    let copied = "search-copy-expression-copied";
+    assert!(editor.shows(copied));
+    editor.click("search-string-0");
+    assert!(!editor.shows(copied));
+    assert_eq!(editor.clipboard_text().as_deref(), Some("level"));
     assert!(!editor.shows("search-dirty"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
@@ -803,15 +808,22 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     });
 
     let error = "search-copy-expression-error";
+    let copied = "search-copy-expression-copied";
+    let copy = "search-copy-expression";
+    let button_size = editor.cx.debug_bounds(copy).unwrap().size;
     assert!(!editor.shows(error));
+    assert!(!editor.shows(copied));
     for succeeds in [false, true] {
-        editor.click("search-copy-expression");
+        editor.click(copy);
         attempts.try_recv().unwrap();
+        assert!(!editor.shows(copied));
         assert!(writes.is_empty());
         assert_eq!(editor.clipboard_text().as_deref(), Some("sentinel"));
         release.try_send(succeeds).unwrap();
         editor.cx.run_until_parked();
         assert_eq!(editor.shows(error), !succeeds);
+        assert_eq!(editor.shows(copied), succeeds);
+        assert_eq!(editor.cx.debug_bounds(copy).unwrap().size, button_size);
         assert!(!editor.shows("search-save-error"));
         assert!(editor.shows("search-dirty"));
         if !succeeds {
@@ -820,11 +832,14 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     }
     assert_eq!(writes.try_recv().unwrap(), "등급:7 이상");
 
-    editor.click("search-copy-expression");
+    editor.click(copy);
     attempts.try_recv().unwrap();
+    assert!(!editor.shows(copied));
     editor.replace("search-value", "바뀐:{n}");
-    release.try_send(false).unwrap();
+    release.try_send(true).unwrap();
     editor.cx.run_until_parked();
+    assert_eq!(writes.try_recv().unwrap(), "등급:7 이상");
+    assert!(!editor.shows(copied));
     assert!(!editor.shows(error));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
