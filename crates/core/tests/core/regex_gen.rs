@@ -609,6 +609,12 @@ fn gem_cut_eligible_patterns_exclude_acquired_and_over_level_gems() {
     assert_eq!(filtered.groups[0].gems[0].id, Some(&eligible));
     let out_of_range = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], Some(21), true).unwrap();
     assert!(out_of_range.all_patterns.is_empty());
+    assert!(out_of_range.groups.is_empty());
+    assert!(out_of_range.has_candidates_of_kind);
+
+    let other_kind = gem_cut::for_set(&set, GemKind::Support, &pack, &[], Some(1), true).unwrap();
+    assert!(other_kind.groups.is_empty());
+    assert!(!other_kind.has_candidates_of_kind);
 }
 
 #[test]

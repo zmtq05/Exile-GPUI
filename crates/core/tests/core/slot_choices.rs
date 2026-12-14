@@ -192,6 +192,32 @@ fn legacy_slot_without_tree_selection_is_filled_once() {
 }
 
 #[test]
+fn gem_cut_filter_preference_defaults_off_and_round_trips_when_on() {
+    let mut json = serde_json::to_value(SlotState::default()).unwrap();
+    assert!(json.get("gem_cut_only_eligible").is_none());
+    assert!(
+        !serde_json::from_value::<SlotState>(json.clone())
+            .unwrap()
+            .gem_cut_only_eligible
+    );
+
+    json["gem_cut_only_eligible"] = serde_json::json!(true);
+    let mut slot: SlotState = serde_json::from_value(json).unwrap();
+    assert!(slot.gem_cut_only_eligible);
+    assert_eq!(
+        serde_json::to_value(&slot).unwrap()["gem_cut_only_eligible"],
+        true
+    );
+    slot.gem_cut_only_eligible = false;
+    assert!(
+        serde_json::to_value(&slot)
+            .unwrap()
+            .get("gem_cut_only_eligible")
+            .is_none()
+    );
+}
+
+#[test]
 fn explicit_tree_selection_is_never_replaced_even_when_invalid() {
     let mut json = serde_json::to_value(SlotState::default()).unwrap();
     json["tree_selection"] = serde_json::json!([false]);
