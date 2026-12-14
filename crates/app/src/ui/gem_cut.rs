@@ -240,7 +240,7 @@ impl GemCutView {
                 self.only_eligible = only_eligible;
                 None
             }
-            Ok(None) => Some("가이드 또는 PoB가 변경되었습니다. 세공 창을 다시 열어 주세요".into()),
+            Ok(None) => Some("가이드 또는 PoB가 변경되었습니다. 세공 창을 다시 여세요".into()),
             Err(error) => Some(error.into()),
         };
         cx.notify();
@@ -416,18 +416,15 @@ impl Render for GemCutView {
                     .child(self.search_row(Some(index), theme, scale, cx))
             }))
             .when(set.groups.is_empty(), |body| {
-                body.child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .child("이 종류의 젬이 없습니다"),
-                )
+                body.child(theme::empty_state("이 종류의 젬이 없습니다", theme, scale))
             })
         } else {
-            body.child(
-                div()
-                    .text_color(theme::MUTED_TEXT)
-                    .child("PoB 스킬 세트가 없습니다"),
-            )
+            body.child(theme::empty_state_with_hint(
+                "PoB 스킬 세트가 없습니다",
+                "설정 > 액트 가이드 > 캐릭터 / PoB에서 PoB를 가져오세요",
+                theme,
+                scale,
+            ))
         };
         theme::panel(theme, scale)
             .size_full()

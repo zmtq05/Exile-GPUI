@@ -262,7 +262,7 @@ impl Coordinator {
                     Some(send::TapOutcome::NotSent { blocked: false }) | None => {
                         self.windows
                             .notices
-                            .push(notice("미가공 젬에 커서를 두고 다시 눌러 주세요"));
+                            .push(notice("미가공 젬에 커서를 두고 다시 누르세요"));
                         return;
                     }
                     Some(send::TapOutcome::ReleaseUnconfirmed { .. }) => {

@@ -152,7 +152,12 @@ impl MapTrackerView {
             return div()
                 .flex_shrink_0()
                 .debug_selector(|| "map-tracker-empty-current".into())
-                .child(theme::empty_state("진행 중인 맵 없음", theme, scale));
+                .child(theme::empty_state_with_hint(
+                    "진행 중인 맵 없음",
+                    "맵에 들어가면 시간 측정을 시작합니다",
+                    theme,
+                    scale,
+                ));
         };
         let generation = current.generation;
         let best = self
@@ -609,7 +614,7 @@ impl Render for MapTrackerView {
                 })
                 .child(status)
         };
-        let header = theme::overlay_header("매핑 트래커", None, theme, scale)
+        let header = theme::overlay_header("맵핑 트래커", None, theme, scale)
             .child(div().flex_1())
             .child(live_badge)
             .child(close);
@@ -804,12 +809,16 @@ impl Render for MapTrackerView {
                             .min_h_0()
                             .overflow_y_scroll()
                             .when(run_count == 0, |list| {
-                                let message = if self.snapshot.recent_runs.is_empty() {
-                                    "완료된 맵 기록이 없습니다"
+                                list.child(if self.snapshot.recent_runs.is_empty() {
+                                    theme::empty_state_with_hint(
+                                        "완료된 맵 기록이 없습니다",
+                                        "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르면 기록됩니다",
+                                        theme,
+                                        scale,
+                                    )
                                 } else {
-                                    self.filters.empty_message()
-                                };
-                                list.child(theme::empty_state(message, theme, scale))
+                                    theme::empty_state(self.filters.empty_message(), theme, scale)
+                                })
                             })
                             .children(visible_runs.enumerate().map(|(idx, run)| {
                                 run_row(idx, run, stats, idx + 1 == run_count, theme, scale)

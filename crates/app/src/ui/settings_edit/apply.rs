@@ -186,7 +186,7 @@ impl SettingsWindow {
             .when(self.search_blocks_apply(cx), |band| {
                 band.child(
                     issue(
-                        "검색 목록 변경 사항을 먼저 저장하거나 되돌려 주세요".into(),
+                        "검색 목록 변경 사항을 먼저 저장하거나 되돌리세요".into(),
                         false,
                     )
                     .debug_selector(|| "settings-apply-search-dirty".into()),

@@ -228,6 +228,17 @@ fn renders_both_empty_states() {
         assert!(message.left() >= region.left() && message.right() <= region.right());
         assert!(message.size.height > px(32. / scale), "{selector}");
     }
+    for (message, hint) in [
+        ("진행 중인 맵 없음", "맵에 들어가면 시간 측정을 시작합니다"),
+        (
+            "완료된 맵 기록이 없습니다",
+            "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르면 기록됩니다",
+        ),
+    ] {
+        let message = cx.debug_bounds(message).unwrap();
+        let hint = cx.debug_bounds(hint).unwrap();
+        assert!(hint.top() >= message.top() && hint.bottom() <= message.bottom());
+    }
     let current = cx.debug_bounds("진행 중인 맵 없음").unwrap();
     assert!(current.bottom() <= summary.top() && summary.bottom() <= runs.top());
     assert!(cx.debug_bounds("map-tracker-run-0").is_none());

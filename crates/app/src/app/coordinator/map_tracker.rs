@@ -36,7 +36,7 @@ pub(super) fn enqueue_map_runs(
 
 pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str> {
     if paused {
-        Some("로그 멈춤 중 — 맵을 기록하지 않습니다(트레이에서 해제)")
+        Some("로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요")
     } else if !log_ok {
         Some("게임 로그를 읽지 못해 맵을 기록하지 않습니다")
     } else {
@@ -420,7 +420,7 @@ mod tests {
     fn recording_warning_prefers_manual_pause_and_clears_when_healthy() {
         use super::tracker_status;
 
-        let paused = Some("로그 멈춤 중 — 맵을 기록하지 않습니다(트레이에서 해제)");
+        let paused = Some("로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요");
         assert_eq!(tracker_status(true, true), paused);
         assert_eq!(tracker_status(true, false), paused);
         assert_eq!(
