@@ -310,7 +310,7 @@ impl SettingsWindow {
             .children(notes.alarm_presets_mins.iter().map(|&mins| {
                 self.qol_button(
                     format!("qol-delete-preset-{mins}"),
-                    format!("{mins}분 ×"),
+                    format!("{} ×", notepad::alarm_length_label(mins)),
                     alarm,
                     scale,
                     cx,

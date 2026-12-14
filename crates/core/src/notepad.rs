@@ -62,6 +62,25 @@ pub fn single_line(text: &str) -> String {
         .collect()
 }
 
+/// An alarm length as people say it: `5분`, `2시간`, `1시간 30분`.
+pub fn alarm_length_label(mins: u16) -> String {
+    match (mins / 60, mins % 60) {
+        (0, mins) => format!("{mins}분"),
+        (hours, 0) => format!("{hours}시간"),
+        (hours, mins) => format!("{hours}시간 {mins}분"),
+    }
+}
+
+/// Time left on a running alarm: `mm:ss`, or `h:mm:ss` from an hour up.
+pub fn format_remaining(secs: u64) -> String {
+    let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if hours == 0 {
+        format!("{mins:02}:{secs:02}")
+    } else {
+        format!("{hours}:{mins:02}:{secs:02}")
+    }
+}
+
 fn valid_preset(mins: u16) -> bool {
     (1..=720).contains(&mins)
 }
@@ -231,7 +250,7 @@ impl AlarmClock {
         self.next_id = self.next_id.checked_add(1)?;
         self.active.push(ActiveAlarm {
             id: self.next_id,
-            label: label.unwrap_or_else(|| format!("{mins}분 알람")),
+            label: label.unwrap_or_else(|| format!("{} 알람", alarm_length_label(mins))),
             total_secs,
             deadline,
             notified: false,
@@ -305,6 +324,24 @@ impl AlarmClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alarm_lengths_read_in_hours_from_an_hour_up() {
+        assert_eq!(alarm_length_label(5), "5분");
+        assert_eq!(alarm_length_label(59), "59분");
+        assert_eq!(alarm_length_label(60), "1시간");
+        assert_eq!(alarm_length_label(90), "1시간 30분");
+        assert_eq!(alarm_length_label(720), "12시간");
+
+        assert_eq!(format_remaining(0), "00:00");
+        assert_eq!(format_remaining(3599), "59:59");
+        assert_eq!(format_remaining(3600), "1:00:00");
+        assert_eq!(format_remaining(720 * 60), "12:00:00");
+
+        let mut clock = AlarmClock::default();
+        clock.start(Instant::now(), 90, None).unwrap();
+        assert_eq!(clock.active()[0].label, "1시간 30분 알람");
+    }
 
     #[test]
     fn saved_alarms_restore_remaining_time_and_fire_if_ended_while_closed() {
