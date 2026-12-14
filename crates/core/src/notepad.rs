@@ -196,6 +196,8 @@ pub struct ActiveAlarm {
     pub total_secs: u64,
     pub deadline: Instant,
     pub notified: bool,
+    /// Restored with its end already past, so it had ended by the time the app started again.
+    pub missed: bool,
 }
 
 impl ActiveAlarm {
@@ -210,6 +212,7 @@ pub struct ExpiredAlarm {
     pub id: u64,
     pub label: String,
     pub total_secs: u64,
+    pub missed: bool,
 }
 
 #[derive(Clone, Default)]
@@ -232,6 +235,7 @@ impl AlarmClock {
             total_secs,
             deadline,
             notified: false,
+            missed: false,
         });
         Some(self.next_id)
     }
@@ -264,6 +268,7 @@ impl AlarmClock {
                 total_secs: alarm.total_secs,
                 deadline,
                 notified: false,
+                missed: alarm.ends_at_unix_secs <= now_unix,
             });
         }
     }
@@ -288,6 +293,7 @@ impl AlarmClock {
                     id: alarm.id,
                     label: std::mem::take(&mut alarm.label),
                     total_secs: alarm.total_secs,
+                    missed: alarm.missed,
                 });
             }
             !alarm.notified
@@ -332,7 +338,8 @@ mod tests {
             [ExpiredAlarm {
                 id: 2,
                 label: "플라스크".into(),
-                total_secs: 60
+                total_secs: 60,
+                missed: true,
             }]
         );
         assert_eq!(restored.active().len(), 1);
@@ -438,7 +445,8 @@ mod tests {
             [ExpiredAlarm {
                 id: first,
                 label: "예시".into(),
-                total_secs: 60
+                total_secs: 60,
+                missed: false,
             }]
         );
         assert!(clock.expired(deadline).is_empty());
