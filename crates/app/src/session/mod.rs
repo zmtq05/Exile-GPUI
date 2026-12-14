@@ -52,6 +52,8 @@ pub enum NoticeAction {
     GuideCopy(CopyNoticeAction),
     RestartDatapack,
     DismissDatapack,
+    OpenGuideSelect,
+    DismissMissingPob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +80,10 @@ impl NoticeAction {
     pub(crate) fn copy(self) -> Option<CopyNoticeAction> {
         match self {
             Self::GuideCopy(action) => Some(action),
-            _ => None,
+            Self::RestartDatapack
+            | Self::DismissDatapack
+            | Self::OpenGuideSelect
+            | Self::DismissMissingPob => None,
         }
     }
 
@@ -87,6 +92,8 @@ impl NoticeAction {
             Self::GuideCopy(action) => action.label(),
             Self::RestartDatapack => "지금 다시 시작",
             Self::DismissDatapack => "나중에",
+            Self::OpenGuideSelect => "가이드 선택",
+            Self::DismissMissingPob => "닫기",
         }
     }
 }
@@ -121,6 +128,17 @@ impl UiNotice {
         let detail = detail.into();
         self.detail = (!detail.trim().is_empty()).then_some(detail);
         self
+    }
+
+    pub(crate) fn missing_gem_pob(guide_enabled: bool) -> Self {
+        let mut notice = Self::new("gem-pob-required", "PoB가 없습니다", NoticeLevel::Info);
+        if guide_enabled {
+            notice.actions = vec![
+                NoticeAction::OpenGuideSelect,
+                NoticeAction::DismissMissingPob,
+            ];
+        }
+        notice
     }
 
     pub(crate) fn empty_acquisition_view() -> Self {

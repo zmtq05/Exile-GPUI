@@ -496,6 +496,45 @@ fn gem_short_press_opens_menu() {
 }
 
 #[test]
+fn missing_pob_gem_notice_offers_guide_selection_only_when_enabled() {
+    use crate::{session::NoticeAction, ui::toast::NoticeQueue};
+
+    let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
+    let Decision::Gem(target) = decide_for_test(&request, item, Fallback::Search) else {
+        panic!("길게 누른 젬이 다른 동작으로 넘어감");
+    };
+
+    let notice = gem_link_groups(None, &target, &PACK, true).unwrap_err();
+    assert_eq!(
+        notice.actions,
+        [
+            NoticeAction::OpenGuideSelect,
+            NoticeAction::DismissMissingPob
+        ]
+    );
+    assert_eq!(NoticeAction::OpenGuideSelect.label(), "가이드 선택");
+
+    let mut queue = NoticeQueue::default();
+    let first = queue.push(notice.clone(), None);
+    let latest = queue.push(notice.clone(), None);
+    assert_eq!(queue.choose(first, NoticeAction::OpenGuideSelect), None);
+    assert_eq!(
+        queue.choose(latest, NoticeAction::DismissMissingPob),
+        Some(NoticeAction::DismissMissingPob)
+    );
+    assert_eq!(queue.choose(latest, NoticeAction::OpenGuideSelect), None);
+    let latest = queue.push(notice, None);
+    assert_eq!(
+        queue.choose(latest, NoticeAction::OpenGuideSelect),
+        Some(NoticeAction::OpenGuideSelect)
+    );
+
+    let guide_disabled = gem_link_groups(None, &target, &PACK, false).unwrap_err();
+    assert_eq!(guide_disabled.text, "PoB가 없습니다");
+    assert!(guide_disabled.actions.is_empty());
+}
+
+#[test]
 fn gem_not_in_pob_is_notice_not_fallthrough() {
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
     let Decision::Gem(target) = decide_for_test(&request, item, Fallback::Search) else {
@@ -516,12 +555,9 @@ fn gem_not_in_pob_is_notice_not_fallthrough() {
         specs: Vec::new(),
         warnings: Vec::new(),
     };
-    assert_eq!(
-        gem_link_groups(Some(&pob), &target, &PACK)
-            .unwrap_err()
-            .text,
-        "PoB 링크에 없는 젬입니다: 화염구"
-    );
+    let notice = gem_link_groups(Some(&pob), &target, &PACK, true).unwrap_err();
+    assert_eq!(notice.text, "PoB 링크에 없는 젬입니다: 화염구");
+    assert!(notice.actions.is_empty());
 }
 
 #[test]

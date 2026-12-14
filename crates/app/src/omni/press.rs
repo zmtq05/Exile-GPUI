@@ -201,9 +201,10 @@ pub(crate) fn gem_link_groups(
     pob: Option<&Pob>,
     target: &LinkTarget,
     pack: &DataPack,
+    guide_enabled: bool,
 ) -> Result<Vec<LinkSet>, UiNotice> {
     let notice = |text: &str| UiNotice::new("gem-links", text, NoticeLevel::Info);
-    let pob = pob.ok_or_else(|| notice("PoB가 없습니다"))?;
+    let pob = pob.ok_or_else(|| UiNotice::missing_gem_pob(guide_enabled))?;
     let sets = links_for(pob, target, pack);
     if !sets.is_empty() {
         return Ok(sets);

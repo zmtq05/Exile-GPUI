@@ -166,6 +166,36 @@ fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
 }
 
 #[test]
+fn missing_pob_choice_opens_guide_picker_without_changing_slots() {
+    let session = reconnect_session(slot_with_saved_area("1_1_9a"));
+    let before = session.active_state().clone();
+    let slot_number = session.active_slot();
+    let occupancy = |session: &Session| {
+        session
+            .slot_summaries()
+            .into_iter()
+            .map(|row| (row.number, row.occupied))
+            .collect::<Vec<_>>()
+    };
+    let before_occupancy = occupancy(&session);
+    let mut overlay = SlotOverlay::default();
+    let mut menu = MenuState::default();
+    menu.open = Some(omni::MenuRequest::All);
+    let mut paste = PasteState::default();
+
+    assert!(!overlay.open_for_missing_pob(&session, true, &mut menu, &mut paste));
+    assert!(!overlay.is_open());
+    assert_eq!(menu.open, Some(omni::MenuRequest::All));
+    assert!(overlay.open_for_missing_pob(&session, false, &mut menu, &mut paste));
+    assert!(overlay.is_open());
+    assert_eq!(menu.open, None);
+    assert!(!overlay.has_pending_import());
+    assert_eq!(session.active_slot(), slot_number);
+    assert_eq!(session.active_state(), &before);
+    assert_eq!(occupancy(&session), before_occupancy);
+}
+
+#[test]
 fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
     let (pack, guide) = app_fixtures();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
@@ -186,6 +216,8 @@ fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
     let mut menu = MenuState::default();
     menu.open = Some(omni::MenuRequest::All);
     let mut paste = PasteState::default();
+    assert!(!slots.open_for_missing_pob(&session, false, &mut menu, &mut paste));
+    assert!(!slots.is_open());
     for input in [
         MenuInput::CoastEntered,
         MenuInput::Ui {
