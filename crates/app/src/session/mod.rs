@@ -160,6 +160,8 @@ impl UiNotice {
 pub struct SlotSummary {
     pub number: u8,
     pub label: String,
+    /// 사용자가 붙인 가이드 이름, 없으면 로그에서 읽은 캐릭터 이름. 둘 다 없으면 `None`.
+    pub name: Option<String>,
     pub occupied: bool,
     pub writable: bool,
     pub guide_max_act: Option<u8>,
@@ -424,6 +426,12 @@ impl Session {
                             }
                         },
                     ),
+                    name: entry.and_then(|entry| {
+                        [&entry.state.guide_name, &entry.state.character_name]
+                            .into_iter()
+                            .find(|name| !name.is_empty())
+                            .cloned()
+                    }),
                     occupied: entry.is_some(),
                     writable: entry.is_some_and(|entry| entry.writable),
                     guide_max_act: entry

@@ -161,6 +161,51 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
 }
 
 #[test]
+fn guide_select_shows_each_slot_name_so_same_class_and_act_rows_differ() {
+    let mut renamed = named_slot("Synthetic Tracked", true);
+    renamed.value.guide_name = "Synthetic Guide Name".into();
+    let (session, _) = fixture(
+        [
+            (1, renamed),
+            (2, named_slot("Synthetic Tracked Two", true)),
+            (3, named_slot("", true)),
+        ]
+        .into(),
+    );
+    let guide = session.guide_slot_summaries();
+    assert_eq!(
+        guide[..3]
+            .iter()
+            .map(|row| (row.label.as_str(), row.name.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("— | 1막", Some("Synthetic Guide Name")),
+            ("— | 1막", Some("Synthetic Tracked Two")),
+            ("— | 1막", None),
+        ]
+    );
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(exile_app::ui::theme::Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (_view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-slot-1-name").is_some());
+    assert!(cx.debug_bounds("guide-slot-2-name").is_some());
+    assert!(cx.debug_bounds("guide-slot-3").is_some());
+    assert!(cx.debug_bounds("guide-slot-3-name").is_none());
+}
+
+#[test]
 fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_top() {
     let (session, _) = fixture((1..=8).map(|slot| (slot, named_slot("", true))).collect());
     let mut app = TestAppContext::single();
