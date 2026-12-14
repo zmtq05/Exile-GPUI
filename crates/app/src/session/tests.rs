@@ -793,6 +793,34 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
 }
 
 #[test]
+fn reimport_keeps_the_character_map_mod_dangers() {
+    use exile_core::map_info::ModDanger;
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    assert_eq!(
+        session.set_map_mod_danger("reflect_phys", Some(ModDanger::Safe)),
+        Ok(true)
+    );
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
+    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(
+        token,
+        Ok(ImportedPob {
+            raw: raw.into(),
+            pob
+        }),
+        "fixture"
+    ));
+    assert_eq!(
+        session.active_state().map_mod_dangers.get("reflect_phys"),
+        Some(&ModDanger::Safe)
+    );
+}
+
+#[test]
 fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
     use exile_core::{datapack::AreaEntry, settings::VendorAlert};
 
