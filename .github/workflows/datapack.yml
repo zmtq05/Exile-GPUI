@@ -5,6 +5,7 @@ name: Datapack
 #   그 밖에는 3시간마다(UTC 0·3·6…시) 확인한다.
 # - check·replay를 통과하고 공개 팩과 달라진 파일이 game/ 아래와 meta.json뿐이면 바로 올린다.
 #   그 밖의 파일도 바뀌면 `datapack-release` environment 승인을 기다린다.
+# 
 
 on:
   # 정각·30분은 GitHub 예약이 몰려 늦거나 빠지기 쉬워 비켜 둔다.
