@@ -351,11 +351,13 @@ impl Render for AnointsView {
                 } else {
                     label.to_owned()
                 };
-                theme::ledger_tab(label, included, theme, scale)
+                theme::filter_chip(label, included, theme, scale)
                     .id(("anoints-keyword", index))
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .when(excluded, |chip| {
-                        chip.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
+                        chip.bg(theme::DANGER_BG)
+                            .border_color(theme::DANGER_BORDER)
+                            .text_color(theme::DANGER_TEXT)
                     })
                     .on_click(cx.listener(move |view, click, _, cx| {
                         if is_left_click(click) {

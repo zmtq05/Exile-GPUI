@@ -356,19 +356,8 @@ impl Render for SettingsWindow {
                         .cursor_pointer()
                         .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
                         .when(selected, |row| {
-                            row.bg(theme::SETTINGS_CHOICE)
-                                .text_color(theme::SETTINGS_TITLE)
-                                .font_weight(FontWeight::BOLD)
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .top(theme.px(7., scale))
-                                        .bottom(theme.px(7., scale))
-                                        .w(theme.px(2., scale))
-                                        .rounded_r(theme.px(2., scale))
-                                        .bg(theme::ACCENT),
-                                )
+                            theme::selected_label(row.bg(theme::SETTINGS_CHOICE))
+                                .child(theme::selection_rail(theme, scale))
                         })
                         .when(!selected, |row| {
                             row.hover(|style| {

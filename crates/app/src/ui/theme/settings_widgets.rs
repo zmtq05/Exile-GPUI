@@ -79,19 +79,14 @@ pub(in crate::ui) fn settings_control_hover(element: Div, selected: bool) -> Div
 
 pub(in crate::ui) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div {
     div()
+        .relative()
         .flex()
         .items_center()
         .min_h(theme.px(28., scale))
         .rounded(theme.px(SETTINGS_RADIUS, scale))
-        .border_l(theme.px(2., scale))
-        .border_color(if selected {
-            SETTINGS_ACCENT
-        } else {
-            gpui::transparent_black().into()
-        })
         .px(theme.px(8., scale))
         .when(selected, |row| {
-            row.text_color(SETTINGS_ACCENT_TEXT).bg(SETTINGS_CHOICE)
+            selected_label(row.bg(SETTINGS_CHOICE)).child(selection_rail(theme, scale))
         })
 }
 
@@ -281,21 +276,24 @@ pub(in crate::ui) fn settings_gem_choice(
         .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .bg(if selected {
-            SETTINGS_SELECTED
+            ACCENT_BG
         } else {
             SETTINGS_CONTROL
         })
         .border_color(if selected {
-            SETTINGS_ACCENT
+            ACCENT_BORDER
         } else {
             SETTINGS_CONTROL_BORDER
         })
-        .text_color(if selected {
-            SETTINGS_ACCENT_TEXT
-        } else {
-            SETTINGS_BODY_TEXT
+        .text_color(SETTINGS_BODY_TEXT)
+        .when(selected, selected_label)
+        .when(enabled, |button| {
+            if selected {
+                button.cursor_pointer()
+            } else {
+                settings_control_hover(button, false)
+            }
         })
-        .when(enabled, |button| settings_control_hover(button, selected))
         .child(label)
 }
 

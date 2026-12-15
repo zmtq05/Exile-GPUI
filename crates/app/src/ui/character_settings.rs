@@ -310,7 +310,7 @@ impl CharacterSettings {
                     .text_right()
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(if selected {
-                        theme::ACCENT_TEXT
+                        theme::BODY_TEXT
                     } else {
                         theme::MUTED_TEXT
                     })
@@ -726,8 +726,13 @@ impl CharacterSettings {
                                         let selected = bandit == draft.bandit;
                                         stage(
                                             label,
-                                            theme::settings_choice(selected, theme, scale)
-                                                .child(label),
+                                            theme::settings_gem_choice(
+                                                label.to_owned(),
+                                                selected,
+                                                writable,
+                                                theme,
+                                                scale,
+                                            ),
                                             Conditions { bandit, ..draft },
                                         )
                                     }),

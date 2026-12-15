@@ -389,11 +389,6 @@ impl SearchSection<'_, '_> {
             } else {
                 theme::BODY_TEXT
             })
-            .border_color(if selected {
-                theme::ACCENT
-            } else {
-                gpui::transparent_black().into()
-            })
             .px(self.theme.px(4., self.scale))
             .flex_1()
             .min_w_0()

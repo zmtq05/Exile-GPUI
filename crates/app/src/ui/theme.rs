@@ -309,6 +309,29 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
         .child(div().flex_1())
 }
 
+// ── Selection: one look per kind of control ──
+// 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
+// 칩(목록을 거르는 필터, 값 고르기): 초록 테두리와 옅은 초록 바탕 — `filter_chip`, `segmented`.
+// 목록 항목(세로 목록에서 지금 고른 줄): 왼쪽 막대와 옅은 바탕 — `rail_row`, `settings_choice`.
+// 고른 글자는 셋 다 `selected_label`로 같게 쓰고, 초록 글자만으로 선택을 나타내지 않는다.
+
+/// Label of the selected tab, chip or list row.
+pub(super) fn selected_label(el: Div) -> Div {
+    el.text_color(BONE).font_weight(FontWeight::SEMIBOLD)
+}
+
+/// Left accent rail of the selected list row; its parent must be `relative`.
+pub(super) fn selection_rail(theme: &Theme, scale: f32) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(theme.px(6., scale))
+        .bottom(theme.px(6., scale))
+        .w(px(2., scale))
+        .rounded_r(px(1., scale))
+        .bg(ACCENT)
+}
+
 pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -344,9 +367,7 @@ pub(super) fn segmented(
                 })
                 .child(label);
             if active {
-                cell.bg(ACCENT_BG)
-                    .text_color(ACCENT_TEXT)
-                    .font_weight(FontWeight::BOLD)
+                selected_label(cell.bg(ACCENT_BG))
             } else {
                 cell.text_color(BODY_TEXT)
                     .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
@@ -469,9 +490,7 @@ pub(super) fn ledger_tab(
         .cursor_pointer()
         .child(label.into());
     if active {
-        tab.bg(FILL_STRONG)
-            .text_color(BONE)
-            .font_weight(FontWeight::SEMIBOLD)
+        selected_label(tab.bg(FILL_STRONG))
             .border_b(px(2., scale))
             .border_color(ACCENT)
     } else {
@@ -486,15 +505,9 @@ pub(super) fn rail_row(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let rail = div()
-        .absolute()
-        .left_0()
-        .top(theme.px(8., scale))
-        .bottom(theme.px(8., scale))
-        .w(px(2., scale))
-        .rounded_r(px(1., scale));
+    let rail = selection_rail(theme, scale);
     let rail = if active {
-        rail.bg(ACCENT)
+        rail
     } else if let Some(ref g) = group_name {
         rail.bg(gpui::transparent_black())
             .group_hover(g.clone(), |style| style.bg(ACCENT))
@@ -514,7 +527,7 @@ pub(super) fn rail_row(
         row
     };
     if active {
-        row.bg(FILL_STRONG).text_color(BONE)
+        selected_label(row.bg(FILL_STRONG))
     } else {
         row.text_color(BODY_TEXT)
             .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
@@ -565,8 +578,8 @@ pub(super) fn filter_chip(
         .bg(if active { ACCENT_BG } else { FILL })
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .text_color(if active { BONE } else { MUTED_TEXT })
-        .when(active, |chip| chip.font_weight(FontWeight::BOLD))
+        .text_color(MUTED_TEXT)
+        .when(active, selected_label)
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |style| {
@@ -677,10 +690,7 @@ pub fn selectable(selected: bool, theme: &Theme, scale: f32) -> Div {
         .border_color(gpui::transparent_black())
         .cursor_pointer()
         .when(selected, |row| {
-            row.bg(ACCENT_BG)
-                .border_color(ACCENT_BORDER)
-                .text_color(BONE)
-                .font_weight(FontWeight::BOLD)
+            selected_label(row.bg(ACCENT_BG).border_color(ACCENT_BORDER))
         })
         .when(!selected, |row| {
             row.hover(|style| style.bg(FILL_STRONG).text_color(BONE))
