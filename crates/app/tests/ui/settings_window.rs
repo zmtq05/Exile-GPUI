@@ -1032,25 +1032,31 @@ fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
 }
 
 #[test]
-fn hotkey_hover_fits_the_keycaps_without_moving_them() {
-    let (opened, _dir, _) =
-        open_pending("[hotkeys]\nomni = '`'\ntoggle_settings = 'Ctrl+Shift+Q'\n");
+fn hotkey_controls_share_a_minimum_width_and_right_edge() {
+    let (opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nguide_next = '`'\ntoggle_guide = 'Ctrl+Shift+Q'\nguide_hint = ''\n",
+        SettingsSection::Guide,
+    );
     let cx = opened.cx;
+    let min_width = cx.update(|window, cx| cx.global::<Theme>().px(120., window.scale_factor()));
+    let unset = cx.debug_bounds("settings-guide_hint-value:(없음)").unwrap();
+    assert_eq!(unset.size.width, min_width);
     for (button, caps) in [
-        ("settings-omni-value:`", "settings-keycaps:`"),
+        ("settings-guide_next-value:`", "settings-keycaps:`"),
         (
-            "settings-toggle_settings-value:Ctrl+Shift+Q",
+            "settings-toggle_guide-value:Ctrl+Shift+Q",
             "settings-keycaps:Ctrl+Shift+Q",
         ),
     ] {
+        let control = cx.debug_bounds(button).unwrap();
         let keys = cx.debug_bounds(caps).unwrap();
+        assert!(control.size.width >= min_width);
+        assert_eq!(control.right(), unset.right());
+        assert_eq!(control.size.height, unset.size.height);
+        assert_eq!(control.center(), keys.center());
+        assert!(control.left() < keys.left() && keys.right() < control.right());
         cx.simulate_mouse_move(keys.center(), None, Modifiers::default());
         assert_eq!(cx.debug_bounds(caps), Some(keys));
-        let hover = cx.debug_bounds(button).unwrap();
-        assert_eq!(hover.center(), keys.center());
-        let padding = cx.update(|window, cx| cx.global::<Theme>().px(4., window.scale_factor()));
-        assert_eq!(hover.size.width - keys.size.width, padding * 2.);
-        assert!(hover.size.height > keys.size.height);
     }
 }
 
@@ -1744,6 +1750,44 @@ fn disabling_map_info_restores_last_valid_threshold_and_allows_apply() {
     assert!(!saved.map_info.enabled);
     assert_eq!(saved.map_info.min_quantity, 72);
 }
+
+#[test]
+fn map_info_threshold_error_sits_under_its_own_input() {
+    for (key, column, error) in [
+        (
+            SettingKey::MapInfoMinQuantity,
+            "settings-min_quantity",
+            "settings-min_quantity-error:0~999 사이여야 합니다",
+        ),
+        (
+            SettingKey::MapInfoMinRarity,
+            "settings-min_rarity",
+            "settings-min_rarity-error:0~999 사이여야 합니다",
+        ),
+        (
+            SettingKey::MapInfoMinPackSize,
+            "settings-min_pack_size",
+            "settings-min_pack_size-error:0~999 사이여야 합니다",
+        ),
+    ] {
+        let (mut opened, _dir, _) =
+            open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+        settings_edit_input(&mut opened, key)
+            .update(opened.cx, |input, cx| input.set_text("1000", cx));
+        opened.cx.run_until_parked();
+
+        let input = opened.cx.debug_bounds(column).unwrap();
+        let error = opened.cx.debug_bounds(error).unwrap();
+        let mods = opened
+            .cx
+            .debug_bounds("settings-group-모드 위험도")
+            .unwrap();
+        assert!(error.top() >= input.bottom(), "{column}");
+        assert!(error.bottom() <= mods.top(), "{column}");
+        assert!(error.left() <= input.center().x && input.center().x <= error.right());
+    }
+}
+
 #[test]
 fn map_info_threshold_steppers_share_a_row_and_save() {
     let (mut opened, _dir, path) =
@@ -3161,6 +3205,36 @@ fn guide_picture_steppers_change_independently_in_ten_percent_steps() {
     assert!(opened.shows("settings-hint_scale-plus-disabled"));
     assert!(opened.shows("settings-layout_scale-value:50%"));
     assert!(opened.shows("settings-apply"));
+}
+
+#[test]
+fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
+    let (opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let cx = opened.cx;
+    let scale = cx.update(|window, _| window.scale_factor());
+    let (width, height) = SettingsWindow::content_size(14);
+    assert_eq!((width, height), (780, 620));
+    cx.simulate_resize(gpui::size(
+        gpui::px(width as f32 / scale),
+        gpui::px(height as f32 / scale),
+    ));
+    cx.run_until_parked();
+
+    let content = cx.debug_bounds("settings-group-가이드 폴더").unwrap();
+    let rows = [
+        ["settings-layout_scale-slider", "settings-layout_scale-plus"],
+        ["settings-hint_scale-slider", "settings-hint_scale-plus"],
+    ]
+    .map(|selectors| selectors.map(|selector| cx.debug_bounds(selector).unwrap()));
+    for [slider, plus] in &rows {
+        // Leave room for the label to stay on one line.
+        assert!(slider.left() - content.left() > gpui::px(100. / scale));
+        assert!(slider.right() < plus.left());
+        assert!(plus.right() <= content.right());
+        assert_eq!(slider.center().y, plus.center().y);
+    }
+    let pitch = f32::from(rows[1][1].center().y - rows[0][1].center().y) * scale;
+    assert!((37. ..=40.).contains(&pitch), "row pitch {pitch}");
 }
 
 #[test]

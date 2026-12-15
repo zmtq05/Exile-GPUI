@@ -161,16 +161,23 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
+        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx)
+    }
+
+    pub(in crate::ui::settings_window) fn picture_size_rows(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> [Div; 2] {
         let guide = &self.edits.pending.pending().guide;
-        let sizes = [
+        [
             (LayoutScale, guide.layout_scale),
             (HintScale, guide.hint_scale),
         ]
         .map(|(key, value)| {
             let control = self.percent_stepper(key, value, !self.edits.is_saving(), scale, cx);
             self.field_row(key, Some(key.label()), control, scale, cx)
-        });
-        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx).chain(sizes)
+        })
     }
 
     fn hotkey_rows(
@@ -705,7 +712,18 @@ impl SettingsWindow {
                 })
         };
         let label = format!("{value}%");
-        theme::settings_stepper(theme, scale)
+        let stepper = theme::settings_stepper(theme, scale)
+            .child(button("minus", -step))
+            .child(
+                theme::settings_stepper_value(theme, scale)
+                    .child(label.clone())
+                    .debug_selector(move || format!("settings-{}-value:{label}", key.name())),
+            )
+            .child(button("plus", step));
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
             .child(theme::percent_slider(
                 key.name(),
                 value,
@@ -720,13 +738,7 @@ impl SettingsWindow {
                     }
                 }),
             ))
-            .child(button("minus", -step))
-            .child(
-                theme::settings_stepper_value(theme, scale)
-                    .child(label.clone())
-                    .debug_selector(move || format!("settings-{}-value:{label}", key.name())),
-            )
-            .child(button("plus", step))
+            .child(stepper)
     }
 
     fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {

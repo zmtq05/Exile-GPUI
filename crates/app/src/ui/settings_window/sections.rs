@@ -616,7 +616,10 @@ impl SettingsWindow {
                     theme::settings_single_row(theme, scale)
                         .child(self.setting_label(label, None))
                         .child(
-                            theme::settings_stepper(theme, scale)
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
                                 .when_some(slider, |row, opacity| {
                                     row.child(theme::percent_slider(
                                         "overlay-opacity",
@@ -638,9 +641,29 @@ impl SettingsWindow {
                                         }),
                                     ))
                                 })
-                                .child(Self::step_button(-5, can_decrease, minus, step, scale, cx))
-                                .child(theme::settings_stepper_value(theme, scale).child(value))
-                                .child(Self::step_button(5, can_increase, plus, step, scale, cx)),
+                                .child(
+                                    theme::settings_stepper(theme, scale)
+                                        .child(Self::step_button(
+                                            -5,
+                                            can_decrease,
+                                            minus,
+                                            step,
+                                            scale,
+                                            cx,
+                                        ))
+                                        .child(
+                                            theme::settings_stepper_value(theme, scale)
+                                                .child(value),
+                                        )
+                                        .child(Self::step_button(
+                                            5,
+                                            can_increase,
+                                            plus,
+                                            step,
+                                            scale,
+                                            cx,
+                                        )),
+                                ),
                         ),
                 )
             },
@@ -1044,7 +1067,7 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         theme::settings_group(
-                            "가이드 단축키와 그림 크기",
+                            "가이드 단축키",
                             theme::settings_card_rows(
                                 self.guide_hotkey_rows(scale, cx),
                                 theme,
@@ -1065,6 +1088,12 @@ impl SettingsWindow {
                         .when(wide, |group| group.flex_1()),
                     ),
             )
+            .child(theme::settings_group(
+                "그림 크기",
+                theme::settings_card_rows(self.picture_size_rows(scale, cx), theme, scale),
+                theme,
+                scale,
+            ))
             .child(theme::settings_group(
                 "가이드 폴더",
                 theme::settings_card_rows(

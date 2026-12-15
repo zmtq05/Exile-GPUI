@@ -34,6 +34,12 @@ impl SettingsWindow {
                         [theme::settings_card_row(theme, scale).child(
                             div().flex().gap(theme.px(8., scale)).children(
                                 super::MAP_THRESHOLDS.iter().map(|field| {
+                                    let issues = self
+                                        .edits
+                                        .pending
+                                        .errors()
+                                        .iter()
+                                        .filter(|error| error.key == Some(field.key));
                                     div()
                                         .flex()
                                         .flex_col()
@@ -50,6 +56,7 @@ impl SettingsWindow {
                                             scale,
                                             cx,
                                         ))
+                                        .children(issues.map(field_issue))
                                 }),
                             ),
                         )],
@@ -327,14 +334,7 @@ impl SettingsWindow {
                     .filter(|error| {
                         matches!(
                             error.key,
-                            Some(
-                                MapInfoMinQuantity
-                                    | MapInfoMinRarity
-                                    | MapInfoMinPackSize
-                                    | MapInfoCritical
-                                    | MapInfoWarn
-                                    | MapInfoIgnored
-                            )
+                            Some(MapInfoCritical | MapInfoWarn | MapInfoIgnored)
                         )
                     })
                     .map(field_issue),

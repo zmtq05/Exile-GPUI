@@ -193,7 +193,7 @@ pub(in crate::ui) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .h(theme.px(26., scale))
 }
 
-const SETTINGS_KEY_WIDTH: f32 = 120.;
+const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
 
 pub(in crate::ui) fn settings_key(
     label: Option<&str>,
@@ -201,44 +201,41 @@ pub(in crate::ui) fn settings_key(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let radius = theme.px(RADIUS, scale);
     let button = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .when(label.is_none(), |button| {
-            button.w(theme.px(SETTINGS_KEY_WIDTH, scale))
-        })
+        .min_w(theme.px(SETTINGS_KEY_MIN_WIDTH, scale))
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .rounded(radius)
+        .px(theme.px(8., scale))
+        .rounded(theme.px(RADIUS, scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(LINE)
+        .bg(if enabled {
+            SETTINGS_INSET
+        } else {
+            SETTINGS_DISABLED
+        })
         .whitespace_nowrap()
-        .when(enabled, |button| button.cursor_pointer());
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
+        });
     if let Some(label) = label {
         let caps = if label.contains('+') && label != "+" {
             key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
         } else {
             settings_keycap(label, enabled, theme, scale)
         };
-        button
-            .px(theme.px(4., scale))
-            .when(enabled, |button| {
-                button.hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
-            })
-            .child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
+        button.child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
     } else {
         button
-            .px(theme.px(8., scale))
-            .border(px(BORDER_WIDTH, scale))
-            .border_color(LINE)
-            .bg(if enabled {
-                SETTINGS_INSET
+            .text_color(if enabled {
+                SETTINGS_LABEL
             } else {
-                SETTINGS_DISABLED
-            })
-            .text_color(DIM_TEXT)
-            .when(enabled, |button| {
-                button.hover(|style| style.bg(SETTINGS_KEY_BACKGROUND))
+                SETTINGS_DISABLED_TEXT
             })
             .child("미지정")
     }
@@ -418,7 +415,13 @@ pub(in crate::ui) fn percent_slider(
                 .h(theme.px(4., scale))
                 .rounded_full()
                 .bg(SETTINGS_CONTROL_BORDER)
-                .child(div().h_full().w(width * fraction).bg(SETTINGS_EMBER))
+                .child(
+                    div()
+                        .h_full()
+                        .w(width * fraction)
+                        .rounded_full()
+                        .bg(SETTINGS_ACCENT),
+                )
                 .child(
                     div()
                         .absolute()
