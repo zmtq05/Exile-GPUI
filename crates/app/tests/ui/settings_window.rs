@@ -1249,7 +1249,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(gpui::rgb(0x1C1C1C));
+            let selected = gpui::Background::from(gpui::rgb(0x1D1F22));
             window
                 .painted_quads()
                 .iter()
