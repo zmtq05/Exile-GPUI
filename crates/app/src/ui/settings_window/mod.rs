@@ -568,7 +568,7 @@ impl SettingsWindow {
 
     /// Keep navigation steady while leaving room to scroll the longest forms on a 1080p screen.
     pub fn content_size(font_size: u8) -> (u32, u32) {
-        let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+        let scaled = |base: u32| (base * u32::from(font_size.min(16))).div_ceil(14);
         (scaled(780), scaled(620))
     }
 

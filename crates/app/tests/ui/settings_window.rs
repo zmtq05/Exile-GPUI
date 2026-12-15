@@ -474,7 +474,7 @@ fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() 
     assert!(opened.changes().is_empty());
 }
 
-#[test]
+#[gpui::test]
 fn opening_font_dropdown_scrolls_the_current_font_into_view() {
     let dir = tempfile::tempdir().unwrap();
     let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
@@ -491,7 +491,7 @@ fn opening_font_dropdown_scrolls_the_current_font_into_view() {
         open_configured_with_fonts(settings, SettingsSection::Guide, fonts, Game::Poe1, None);
     opened
         .cx
-        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(400.)));
+        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(200.)));
     opened.cx.run_until_parked();
     opened.click("settings-section-일반");
     open_font_dropdown(&mut opened);
@@ -506,6 +506,37 @@ fn opening_font_dropdown_scrolls_the_current_font_into_view() {
         "list: {list:?}; first row: {first:?}; last row: {last:?}",
     );
 
+    let wheel = |opened: &mut Opened, position, dy| {
+        opened
+            .cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        opened.cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+            ..Default::default()
+        });
+        opened.cx.run_until_parked();
+    };
+    let select = opened.cx.debug_bounds("settings-font-select").unwrap();
+    let inside = gpui::point(list.center().x, list.top() + gpui::px(10.));
+    wheel(&mut opened, inside, -100.);
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        select
+    );
+    wheel(&mut opened, inside, 160.);
+    assert!(!opened.shows("settings-font-row:Fixture Font 63"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        select
+    );
+    wheel(&mut opened, select.center(), -60.);
+    let after = opened.cx.debug_bounds("settings-font-select").unwrap();
+    assert!(
+        after.top() < select.top(),
+        "before {select:?}, after {after:?}, list {list:?}"
+    );
+    wheel(&mut opened, select.center(), 60.);
     opened.type_name("");
     assert!(opened.shows("settings-font-row:Fixture Font 00"));
     assert!(!opened.shows("settings-font-row:Fixture Font 63"));
@@ -3341,5 +3372,40 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
             assert!(!opened.shows("settings-apply-band"));
             assert!(opened.events.borrow().is_empty());
         });
+    }
+}
+
+#[gpui::test]
+fn plus_stays_under_cursor_after_sixteen() {
+    let (opened, _dir) = open(ui("Gulim", 16));
+    opened.cx.update(|_, cx| {
+        cx.global_mut::<Theme>().font_size = 16;
+        cx.refresh_windows();
+    });
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(892.), gpui::px(709.)));
+    opened.cx.run_until_parked();
+    let center = opened
+        .cx
+        .debug_bounds("settings-size-plus")
+        .unwrap()
+        .center();
+    for size in 17..=21 {
+        opened.cx.simulate_click(center, Modifiers::default());
+        assert_eq!(opened.changes().last(), Some(&ui("Gulim", size)));
+        opened.cx.update(|_, cx| {
+            cx.global_mut::<Theme>().font_size = size;
+            cx.refresh_windows();
+        });
+        opened.cx.run_until_parked();
+        assert_eq!(
+            opened
+                .cx
+                .debug_bounds("settings-size-plus")
+                .unwrap()
+                .center(),
+            center
+        );
     }
 }

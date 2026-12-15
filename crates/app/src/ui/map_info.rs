@@ -440,7 +440,6 @@ impl Render for MapInfoView {
                     .child(
                         div()
                             .debug_selector(|| "map-info-title".into())
-                            .font_family(theme::TITLE_FONT)
                             .text_size(theme.px(theme::TEXT_LG, scale))
                             .line_height(theme.px(24., scale))
                             .text_color(theme::BONE)

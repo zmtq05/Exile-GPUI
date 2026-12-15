@@ -147,7 +147,7 @@ impl SettingsWindow {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let id = id.into();
-        theme::button(label, kind, cx.global::<Theme>(), scale)
+        theme::button(label, kind, &cx.global::<Theme>().settings(), scale)
             .id(id.clone())
             .debug_selector(move || id.to_string())
             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -190,7 +190,7 @@ impl SettingsWindow {
                 },
                 |field| {
                     field.child(
-                        theme::settings_field(cx.global::<Theme>(), scale)
+                        theme::settings_field(&cx.global::<Theme>().settings(), scale)
                             .text_color(theme::MUTED_TEXT)
                             .truncate()
                             .child(input.read(cx).text().to_owned()),
@@ -200,7 +200,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn qol_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let settings = self.edits.pending.pending();
         let notepad = settings.qol.notepad_enabled;
         let alarm = settings.qol.alarm_enabled;

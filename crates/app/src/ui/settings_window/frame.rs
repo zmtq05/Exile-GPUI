@@ -144,7 +144,7 @@ impl SettingsWindow {
 
 impl SettingsWindow {
     fn help_toggle(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let open = self.help_open;
         div()
             .flex()
@@ -188,7 +188,7 @@ impl SettingsWindow {
     }
 
     fn close_warning(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let button = |id: &'static str, label: &'static str, kind, discard: bool| {
             theme::settings_control(label, kind, theme, scale)
                 .id(id)
@@ -268,7 +268,7 @@ impl Render for SettingsWindow {
         let scale = window.scale_factor();
         let selected_section = self.section.get();
         let help = section_help(selected_section, self.poe1);
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
@@ -561,7 +561,6 @@ impl Render for SettingsWindow {
                                             .min_w_0()
                                             .child(
                                                 div()
-                                                    .font_family(theme::TITLE_FONT)
                                                     .text_size(theme.px(theme::TEXT_LG, scale))
                                                     .line_height(theme.px(26., scale))
                                                     .text_color(theme::SETTINGS_TITLE)

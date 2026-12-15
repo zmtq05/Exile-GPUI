@@ -131,8 +131,6 @@ pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;
 pub const FONT_FAMILY: &str = "Malgun Gothic";
-/// Serif face for panel and page titles; Hangul falls back to the system font.
-pub const TITLE_FONT: &str = "Georgia";
 /// Face for the shared glyphs below, so a mark looks the same in every window.
 pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
 
@@ -200,6 +198,55 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
+    // Keep the settings controls reachable while the overlay grows.
+    pub(super) fn settings(&self) -> Self {
+        Self {
+            font_family: self.font_family.clone(),
+            font_size: self.font_size.min(16),
+            overlay_opacity: self.overlay_opacity,
+        }
+    }
+
+    pub(crate) fn font(&self) -> gpui::Font {
+        let mut font = gpui::font(self.font_family.clone());
+        let name = self.font_family.to_ascii_lowercase();
+        if name.split_whitespace().any(|part| part == "serif")
+            || name.contains("명조")
+            || name.contains("바탕")
+            || matches!(
+                name.as_str(),
+                "batang"
+                    | "batangche"
+                    | "gungsuh"
+                    | "gungsuhche"
+                    | "궁서"
+                    | "궁서체"
+                    | "georgia"
+                    | "times new roman"
+                    | "cambria"
+                    | "garamond"
+                    | "nanummyeongjo"
+                    | "palatino linotype"
+            )
+        {
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(
+                [
+                    "Noto Serif KR",
+                    "Batang",
+                    "바탕",
+                    "Gungsuh",
+                    "궁서",
+                    "Georgia",
+                    "Times New Roman",
+                ]
+                .into_iter()
+                .filter(|family| !family.eq_ignore_ascii_case(&name))
+                .map(String::from)
+                .collect(),
+            ));
+        }
+        font
+    }
     pub fn background(&self) -> Rgba {
         Rgba {
             a: f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
@@ -258,7 +305,7 @@ pub(super) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .rounded(px(PANEL_RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(LINE_STRONG)
-        .font_family(theme.font_family.clone())
+        .font(theme.font())
         .text_size(theme.px(FONT_SIZE, scale))
         .line_height(theme.px(LINE_HEIGHT, scale))
         .text_color(TEXT)
@@ -295,7 +342,6 @@ fn header_bar(
             div()
                 .min_w_0()
                 .truncate()
-                .font_family(TITLE_FONT)
                 .text_size(theme.px(FONT_SIZE, scale))
                 .text_color(title_color)
                 .child(title),
@@ -1113,4 +1159,24 @@ mod tests {
         );
         assert_eq!(icon_word_end("가나다라마바사아자"), Some("가".len()));
     }
+}
+
+#[test]
+fn serif_fallbacks_follow_selected_family() {
+    let make = |name: &str| {
+        Theme {
+            font_family: name.to_owned().into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        }
+        .font()
+    };
+    for name in ["Georgia", "Batang", "Noto Serif KR"] {
+        let selected = make(name);
+        assert_eq!(selected.family.as_ref(), name);
+        let fallbacks = selected.fallbacks.unwrap();
+        assert!(fallbacks.fallback_list().iter().any(|f| f == "바탕"));
+        assert!(!fallbacks.fallback_list().iter().any(|f| f == name));
+    }
+    assert!(make("Malgun Gothic").fallbacks.is_none());
 }

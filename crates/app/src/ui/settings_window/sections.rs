@@ -38,19 +38,24 @@ impl SettingsWindow {
     where
         Open: FnOnce() -> Result<(), String> + 'static,
     {
-        theme::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
-            .self_start()
-            .id(id)
-            .debug_selector(move || id.into())
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-            .on_click(cx.listener(move |this, click, _, cx| {
-                if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                    && !this.any_composing(cx)
-                {
-                    let open = prepare(this, cx);
-                    this.run_shortcut(label, open, cx);
-                }
-            }))
+        theme::settings_control(
+            label,
+            ButtonKind::Normal,
+            &cx.global::<Theme>().settings(),
+            scale,
+        )
+        .self_start()
+        .id(id)
+        .debug_selector(move || id.into())
+        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+        .on_click(cx.listener(move |this, click, _, cx| {
+            if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
+                && !this.any_composing(cx)
+            {
+                let open = prepare(this, cx);
+                this.run_shortcut(label, open, cx);
+            }
+        }))
     }
 
     pub(super) fn run_shortcut(
@@ -89,7 +94,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn search_controls(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let (site, label) = if self.poe1 {
             ("https://poe.re", "poe.re 열기")
         } else {
@@ -119,7 +124,7 @@ impl SettingsWindow {
     }
 
     fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let total = self.search.calibration.len();
         let ready = self
             .search
@@ -375,7 +380,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         theme::settings_stepper_button(delta > 0, enabled, theme, scale)
             .debug_selector(move || selector.into())
             .id(selector)
@@ -395,7 +400,7 @@ impl SettingsWindow {
     }
 
     fn font_dropdown(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let gap = theme.px(theme::SETTINGS_GAP, scale);
         let row_height = theme.px(32., scale);
         let fonts = if self.filtered_fonts.is_empty() {
@@ -410,7 +415,7 @@ impl SettingsWindow {
                 self.filtered_fonts.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     let scale = window.scale_factor();
-                    let theme = cx.global::<Theme>();
+                    let theme = &cx.global::<Theme>().settings();
                     this.filtered_fonts[range]
                         .iter()
                         .map(|&index| {
@@ -522,6 +527,8 @@ impl SettingsWindow {
                     .h(row_height * 5.)
                     .relative()
                     .pr(theme::px(TRACK_WIDTH, scale))
+                    .id("settings-font-viewport")
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .child(fonts)
                     .when(!self.filtered_fonts.is_empty(), |list| {
                         list.child(uniform_list_scrollbar(
@@ -534,7 +541,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let font = theme::settings_card_row(theme, scale)
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
@@ -663,7 +670,7 @@ impl SettingsWindow {
     }
 
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let current = self.ui.font_size;
         let mut sizes: Vec<_> = (12..=16).collect();
         if let Err(index) = sizes.binary_search(&current) {
@@ -699,7 +706,9 @@ impl SettingsWindow {
                         (format!("settings-size-{size}"), Some(size), 0, true)
                     }
                 };
-                cell.when(!enabled, |cell| cell.cursor_default().opacity(0.55))
+                cell.w(theme.px(36., scale))
+                    .flex_shrink_0()
+                    .when(!enabled, |cell| cell.cursor_default().opacity(0.55))
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
                     .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -718,7 +727,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let diagnostics = theme::settings_card_row(theme, scale)
             .child(
                 theme::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
@@ -807,7 +816,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let enabled = self.guide_enabled();
         let selected = match self.section.guide_tab {
             GuideTab::Gems if !self.poe1 => GuideTab::General,
@@ -889,7 +898,7 @@ impl SettingsWindow {
     }
 
     fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let fade_enabled = self.ui.guide_fade;
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {

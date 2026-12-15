@@ -10,7 +10,7 @@ use crate::ui::{
 
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let settings = self.edits.pending.pending();
         div()
             .flex()
@@ -101,7 +101,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let settings = self.edits.pending.pending();
         let enabled = settings.anoints.enabled;
         let status = self.session.read(cx).session.anoints.1.label();
@@ -139,7 +139,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let settings = self.edits.pending.pending();
         let enabled = settings.cheatsheets.enabled;
         let sheets = SheetTab::for_game(self.session.read(cx).session.game())

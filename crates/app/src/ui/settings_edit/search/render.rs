@@ -329,11 +329,7 @@ impl SearchSection<'_, '_> {
             .flex_1()
             .min_w_0()
             .debug_selector(move || id.clone())
-            .when(title, |field| {
-                field
-                    .font_family(theme::TITLE_FONT)
-                    .text_size(self.px(theme::TEXT_LG))
-            })
+            .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
             .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
                 if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
                     window.prevent_default();
