@@ -26,7 +26,7 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
-    ui::{item_menu::ItemMenuWindow, menu_widget::WidgetCommand},
+    ui::{icon_set::IconSet, item_menu::ItemMenuWindow, menu_widget::WidgetCommand},
 };
 
 fn finish_slot_import(
@@ -248,7 +248,7 @@ impl Coordinator {
             }
             return;
         }
-        let (title, commands, travel_icons) = match (action.key, action.phase) {
+        let (title, commands, travel) = match (action.key, action.phase) {
             (ActionKey::FastTravel, ActionPhase::Long) => (
                 "빠른 이동",
                 chat_macros::fast_travel_menu(settings, self.settings.game),
@@ -282,8 +282,14 @@ impl Coordinator {
                 .collect(),
         )
         .with_title(title);
-        let window = if travel_icons {
-            window.with_travel_icons()
+        // 팩에 모든 목적지 그림이 있을 때만 글자 없는 그림 줄로 보인다.
+        let icon_row = travel
+            && cx.update(|cx| {
+                cx.try_global::<IconSet>()
+                    .is_some_and(|icons| commands.iter().all(|command| icons.has_travel(command)))
+            });
+        let window = if icon_row {
+            window.with_icon_row()
         } else {
             window
         };

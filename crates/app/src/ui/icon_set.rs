@@ -42,6 +42,11 @@ impl IconSet {
         }
     }
 
+    pub fn has_travel(&self, destination: &str) -> bool {
+        let destination = destination.strip_prefix('/').unwrap_or(destination);
+        self.travel.contains_key(destination)
+    }
+
     /// 빠른 이동 목적지(`kingsmarch`, `/kingsmarch` 모두 받는다)의 지도 핀 그림.
     pub fn travel(&self, destination: &str, size: Pixels) -> Option<Img> {
         let destination = destination.strip_prefix('/').unwrap_or(destination);
