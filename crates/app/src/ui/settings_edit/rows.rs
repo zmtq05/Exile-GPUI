@@ -730,11 +730,12 @@ impl SettingsWindow {
             .occlude()
             .flex()
             .flex_col()
-            .gap(theme.px(12., scale))
-            .min_w(theme.px(220., scale))
-            .max_w(theme.px(320., scale))
-            .p(theme.px(16., scale))
-            .rounded(theme.px(8., scale))
+            .gap(theme.px(16., scale))
+            .min_w(theme.px(240., scale))
+            .max_w(theme.px(340., scale))
+            .px(theme.px(24., scale))
+            .py(theme.px(22., scale))
+            .rounded(theme.px(theme::PANEL_RADIUS, scale))
             .bg(theme::SETTINGS_BACKGROUND)
             .border_1()
             .border_color(theme::SETTINGS_CONTROL_BORDER)
@@ -999,14 +1000,14 @@ pub(super) fn edit_button(
     )
 }
 
-const RECORD_KEYCAP_HEIGHT: f32 = 32.;
+const RECORD_KEYCAP_HEIGHT: f32 = 28.;
 
 /// A large keycap for the key recording modal.
 fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
     theme::keycap(label.to_owned(), theme, scale)
         .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
-        .min_w(theme.px(46., scale))
-        .px(theme.px(10., scale))
+        .min_w(theme.px(36., scale))
+        .px(theme.px(7., scale))
         .text_size(theme.px(theme::TEXT_MD, scale))
         .line_height(theme.px(16., scale))
         .whitespace_nowrap()
