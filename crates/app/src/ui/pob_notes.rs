@@ -147,17 +147,8 @@ impl Render for PobNotesView {
             return div().size_full();
         };
 
-        let toggle_label = if self.expanded {
-            "접기"
-        } else {
-            "PoB 노트"
-        };
-        let toggle = theme::button(toggle_label, ButtonKind::Normal, theme, scale)
-            .px(theme.px(8., scale))
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .id("pob-notes-toggle")
-            .debug_selector(|| "pob-notes-toggle".into())
-            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+        let toggle =
+            |view: &mut Self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 if is_left_click(event) {
                     view.expanded = !view.expanded;
                     if view.expanded {
@@ -165,7 +156,7 @@ impl Render for PobNotesView {
                     }
                     cx.notify();
                 }
-            }));
+            };
 
         let limits = self.limits;
         let panel = if self.expanded {
@@ -220,23 +211,16 @@ impl Render for PobNotesView {
                 .w(theme::px(limits.width as f32, scale))
                 .max_h(theme::px(limits.height as f32, scale))
                 .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_between()
-                        .px(theme.px(12., scale))
-                        .py(theme.px(6., scale))
-                        .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                        .border_color(theme::LINE)
+                    // 닫기는 창을 숨기지 않고 접힌 "PoB 노트" 버튼으로 되돌린다.
+                    // 노트 창은 가이드가 열려 있는 동안 늘 떠 있어서, 다시 펼칠 자리가 그 버튼뿐이다.
+                    theme::overlay_header("PoB 노트", None, theme, scale)
+                        .child(div().flex_1())
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .text_size(theme.px(theme::TEXT_MD, scale))
-                                .text_color(theme::BONE)
-                                .child("PoB 노트"),
-                        )
-                        .child(toggle),
+                            theme::header_close(theme, scale)
+                                .id("pob-notes-toggle")
+                                .debug_selector(|| "pob-notes-toggle".into())
+                                .on_click(cx.listener(toggle)),
+                        ),
                 )
                 .child(
                     div()
@@ -260,7 +244,14 @@ impl Render for PobNotesView {
                         )),
                 )
         } else {
-            div().flex_shrink_0().child(toggle)
+            div().flex_shrink_0().child(
+                theme::button("PoB 노트", ButtonKind::Normal, theme, scale)
+                    .px(theme.px(8., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .id("pob-notes-toggle")
+                    .debug_selector(|| "pob-notes-toggle".into())
+                    .on_click(cx.listener(toggle)),
+            )
         };
 
         div()
