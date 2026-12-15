@@ -523,7 +523,7 @@ impl SearchSection<'_, '_> {
                     single_line(&list.name)
                 )
             } else {
-                "끔 · 빠른 검색에서 이 목록을 숨깁니다".into()
+                "끔: 빠른 검색에서 이 목록을 숨깁니다".into()
             }))
     }
 }
