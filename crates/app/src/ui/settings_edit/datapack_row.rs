@@ -61,7 +61,7 @@ impl SettingsWindow {
                 .gap(theme.px(3., scale))
                 .child(
                     theme::settings_single_row(theme, scale)
-                        .child(self.setting_label(LABEL, Some(HELP)))
+                        .child(self.setting_label(LABEL, Some(HELP), theme, scale))
                         .child(
                             div()
                                 .flex()

@@ -17,6 +17,8 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        const THRESHOLD_HELP: &str =
+            "기준치 단위는 %입니다. 0(끔)을 입력하면 이 조건을 검사하지 않습니다.";
         let theme = cx.global::<Theme>();
         let settings = &self.edits.pending.pending().map_info;
         let ready = !self.edits.is_saving();
@@ -27,41 +29,35 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
             .child(
-                theme::settings_group(
-                    "수치 기준치 (%, 0=끔)",
-                    theme::settings_card_rows(
-                        [theme::settings_card_row(theme, scale).child(
-                            div().flex().flex_wrap().gap(theme.px(8., scale)).children(
-                                super::MAP_THRESHOLDS.iter().map(|field| {
-                                    let issues = self
-                                        .edits
-                                        .pending
-                                        .errors()
-                                        .iter()
-                                        .filter(|error| error.key == Some(field.key));
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .flex_1()
-                                        .items_center()
-                                        .gap(theme.px(4., scale))
-                                        .child(
-                                            theme::settings_secondary(theme, scale)
-                                                .child(field.label),
-                                        )
-                                        .child(self.number_control(
-                                            field,
-                                            settings.enabled,
+                theme::settings_card_rows(
+                    [theme::settings_card_row(theme, scale).child(
+                        div().flex().flex_wrap().gap(theme.px(8., scale)).children(
+                            super::MAP_THRESHOLDS.iter().map(|field| {
+                                let issues = self
+                                    .edits
+                                    .pending
+                                    .errors()
+                                    .iter()
+                                    .filter(|error| error.key == Some(field.key));
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .items_center()
+                                    .gap(theme.px(4., scale))
+                                    .child(theme::settings_secondary(theme, scale).child(
+                                        self.setting_label(
+                                            field.label,
+                                            Some(THRESHOLD_HELP),
+                                            theme,
                                             scale,
-                                            cx,
-                                        ))
-                                        .children(issues.map(field_issue))
-                                }),
-                            ),
-                        )],
-                        theme,
-                        scale,
-                    ),
+                                        ),
+                                    ))
+                                    .child(self.number_control(field, settings.enabled, scale, cx))
+                                    .children(issues.map(field_issue))
+                            }),
+                        ),
+                    )],
                     theme,
                     scale,
                 )
@@ -289,44 +285,38 @@ impl SettingsWindow {
                             ),
                         )
                     }));
-                theme::settings_group(
-                    "모드 위험도",
-                    theme::settings_card(theme, scale)
-                        .flex_1()
-                        .min_h_0()
-                        .child(toolbar)
-                        .child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_h_0()
-                                .child(list)
-                                .child(vertical_scrollbar(
-                                    &self.map_mod_scroll,
-                                    "settings-map-mods",
-                                    scale,
-                                )),
+                theme::settings_card(theme, scale)
+                    .debug_selector(|| "settings-map-mod-card".into())
+                    .flex_1()
+                    // Scroll the page when the window is too short for the font.
+                    .min_h(theme.px(260., scale))
+                    .child(toolbar)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(list)
+                            .child(vertical_scrollbar(
+                                &self.map_mod_scroll,
+                                "settings-map-mods",
+                                scale,
+                            )),
+                    )
+                    .when(!empty, |card| {
+                        card.child(
+                            theme::settings_secondary(theme, scale)
+                                .flex_shrink_0()
+                                .px(theme.px(14., scale))
+                                .py(theme.px(4., scale))
+                                .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_color(theme::SETTINGS_DIVIDER)
+                                .child("스크롤하여 모드 더 보기"),
                         )
-                        .when(!empty, |card| {
-                            card.child(
-                                theme::settings_secondary(theme, scale)
-                                    .flex_shrink_0()
-                                    .px(theme.px(14., scale))
-                                    .py(theme.px(4., scale))
-                                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                                    .border_color(theme::SETTINGS_DIVIDER)
-                                    .child("스크롤하여 모드 더 보기"),
-                            )
-                        }),
-                    theme,
-                    scale,
-                )
-                .flex_1()
-                // When the window is too short for the font, the page scrolls instead.
-                .min_h(theme.px(260., scale))
-                .when(!settings.enabled, |group| group.opacity(0.55))
+                    })
+                    .when(!settings.enabled, |group| group.opacity(0.55))
             })
             .children(
                 self.edits

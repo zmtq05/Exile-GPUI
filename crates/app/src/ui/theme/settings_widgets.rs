@@ -332,23 +332,6 @@ pub(in crate::ui) fn settings_card_rows(
     card
 }
 
-pub(in crate::ui) fn settings_group(
-    label: &'static str,
-    card: Div,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .min_w_0()
-        .child(
-            section_rule(label, theme, scale)
-                .debug_selector(move || format!("settings-group-{label}")),
-        )
-        .child(card)
-}
-
 pub(in crate::ui) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()

@@ -191,7 +191,7 @@ fn sliders_fit_narrow_content_at_max_font_size() {
     for (section, group, sliders) in [
         (
             SettingsSection::General,
-            "settings-group-화면과 오버레이",
+            "settings-display-card",
             &[
                 "settings-overlay-opacity-slider",
                 "settings-overlay-opacity-thumb",
@@ -200,7 +200,7 @@ fn sliders_fit_narrow_content_at_max_font_size() {
         ),
         (
             SettingsSection::Guide,
-            "settings-group-그림 크기",
+            "settings-picture-card",
             &[
                 "settings-layout_scale-slider",
                 "settings-layout_scale-thumb",
@@ -1029,11 +1029,12 @@ fn guide_toggles_require_a_matched_left_click_outside_composition() {
 }
 
 #[test]
-fn campaign_records_shortcut_shows_only_while_the_timer_is_on() {
+fn campaign_records_and_guide_folder_are_in_advanced() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
     opened.click("settings-section-액트 가이드");
     assert!(!opened.shows("settings-open-campaign-runs"));
-    opened.click("settings-campaign-timer");
+    assert!(!opened.shows("settings-open-guide-folder"));
+    opened.click("settings-section-고급");
     assert!(opened.shows("settings-open-campaign-runs"));
 }
 
@@ -1429,8 +1430,113 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
 }
 
 #[test]
+fn guide_help_underlines_are_clear_of_their_controls() {
+    for (game, font_size) in [(Game::Poe1, 14), (Game::Poe2, 14), (Game::Poe2, 20)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let settings = UiSettings::new(
+            Settings::parse(&path, "").unwrap(),
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let opened = open_configured_for_game(settings, SettingsSection::Guide, game);
+        opened.cx.update(|_, cx| {
+            cx.global_mut::<Theme>().font_size = font_size;
+            cx.refresh_windows();
+        });
+        opened.cx.run_until_parked();
+        let mut rows = vec![(
+            "settings-help-자동 진행 확인 범위",
+            "settings-lookahead_steps-minus",
+        )];
+        if game == Game::Poe2 {
+            rows.extend([
+                ("settings-help-상인 알림 시점", "settings-vendor-alert-off"),
+                (
+                    "settings-help-상인 알림 레벨 상한",
+                    "settings-vendor-alert-level-minus",
+                ),
+            ]);
+        }
+        let hotkeys = opened.cx.debug_bounds("settings-guide_hint").unwrap();
+        for (label, control) in rows {
+            let underline = opened.cx.debug_bounds(label).unwrap();
+            let control = opened.cx.debug_bounds(control).unwrap();
+            assert!(underline.right() < control.left(), "{label}");
+            // The half-width right column cannot hold these labels beside their controls.
+            assert!(underline.left() < hotkeys.right(), "{label}");
+        }
+    }
+}
+
+#[test]
+fn stacked_help_label_underline_is_only_as_wide_as_its_text() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::ChatMacros);
+    let mut underline = |label| opened.cx.debug_bounds(label).unwrap().size.width;
+    let destinations = underline("settings-help-이동 목적지");
+    let commands = underline("settings-help-사용자 명령");
+    let row = opened.cx.debug_bounds("settings-fast_travel").unwrap();
+    assert_eq!(destinations, commands);
+    assert!(destinations < row.left() / 2.);
+}
+
+#[test]
+fn open_help_tooltip_box_holds_every_wrapped_line() {
+    use exile_app::ui::{keep_all::keep_all, theme};
+
+    for (section, label, help, wraps) in [
+        (
+            SettingsSection::Guide,
+            "settings-help-자동 진행 확인 범위",
+            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다.",
+            true,
+        ),
+        (
+            SettingsSection::General,
+            "settings-help-글자 크기",
+            "오버레이 전체에 적용",
+            false,
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let target = opened.cx.debug_bounds(label).unwrap().center();
+        opened
+            .cx
+            .simulate_mouse_move(target, None, Modifiers::default());
+        assert!(!opened.shows("settings-hint"));
+        advance(&mut opened, 600);
+        let hint = opened.cx.debug_bounds("settings-hint").unwrap();
+
+        let needed = opened.cx.update(|window, cx| {
+            let (theme, scale) = (cx.global::<Theme>(), window.scale_factor());
+            let inset = theme.px(theme::PADDING, scale) + theme::px(theme::BORDER_WIDTH, scale);
+            let text = keep_all(help);
+            let mut style = window.text_style();
+            style.font_family = theme.font_family.clone();
+            let lines: usize = window
+                .text_system()
+                .shape_text(
+                    text.clone(),
+                    theme.px(theme::FONT_SIZE, scale),
+                    &[style.to_run(text.len())],
+                    Some(hint.size.width - inset * 2.),
+                    None,
+                )
+                .unwrap()
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum();
+            assert_eq!(lines > 1, wraps, "{help}");
+            theme.px(theme::FONT_SIZE * 1.35, scale) * lines as f32 + inset * 2.
+        });
+        assert!(hint.size.height >= needed, "{hint:?} < {needed:?}");
+    }
+}
+
+#[test]
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
-    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     assert!(!dir.path().join("guide").exists());
     opened.click("settings-open-guide-folder");
     assert!(opened.shows("settings-shortcut-error"));
@@ -1986,7 +2092,6 @@ fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
 fn map_tracker_display_and_tracking_toggles_save() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
-    assert!(opened.shows("settings-group-표시와 추적"));
     opened.click("settings-hide_when_paused");
     opened.click("settings-track_side_areas");
     opened.click("settings-track_league_mechanics");
@@ -2082,10 +2187,7 @@ fn map_info_threshold_error_sits_under_its_own_input() {
 
         let input = opened.cx.debug_bounds(column).unwrap();
         let error = opened.cx.debug_bounds(error).unwrap();
-        let mods = opened
-            .cx
-            .debug_bounds("settings-group-모드 위험도")
-            .unwrap();
+        let mods = opened.cx.debug_bounds("settings-map-mod-card").unwrap();
         assert!(error.top() >= input.bottom(), "{column}");
         assert!(error.bottom() <= mods.top(), "{column}");
         assert!(error.left() <= input.center().x && input.center().x <= error.right());
@@ -2101,7 +2203,6 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
         "settings-min_rarity-plus",
         "settings-min_pack_size-plus",
     ];
-    assert!(opened.shows("settings-group-수치 기준치 (%, 0=끔)"));
     assert!(opened.shows("settings-min_rarity"));
     let [quantity, rarity, pack] =
         plus.map(|selector| opened.cx.debug_bounds(selector).unwrap().center());
@@ -2220,10 +2321,13 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     assert!(opened.shows("settings-recording"));
 
     opened.click("settings-record-cancel");
+    assert!(!opened.shows(HOTKEY_RESET));
+    opened.click("settings-section-고급");
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
-    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_prev-value:F3"));
     assert!(opened.shows("settings-guide_hint-value:Tab"));
@@ -2243,9 +2347,9 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
     opened.click("settings-section-일반");
-    assert!(opened.shows(HOTKEY_RESET));
     assert!(opened.shows("settings-toggle_settings-value:F10"));
     assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-section-고급");
     opened.click(HOTKEY_RESET);
     opened.click("settings-apply");
     opened.cx.run_until_parked();
@@ -2258,7 +2362,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     assert!(saved.ends_with(CUSTOM_TIMING_AND_MACROS));
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::General)]
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
     );
 }
 
@@ -2364,7 +2468,6 @@ fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
     let source = format!("[hotkeys]\nguide_prev = 'F4'\n{CUSTOM_TIMING_AND_MACROS}");
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
-    opened.click("settings-section-일반");
     let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
     assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
         assert!(opened.shows(HOTKEY_RESET));
@@ -3635,7 +3738,7 @@ fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
     ));
     cx.run_until_parked();
 
-    let content = cx.debug_bounds("settings-group-가이드 폴더").unwrap();
+    let content = cx.debug_bounds("settings-picture-card").unwrap();
     let rows = [
         [
             "settings-layout_scale-slider",

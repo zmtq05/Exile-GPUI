@@ -13,6 +13,7 @@ use gpui::{
 use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::ui::{
     character_settings::CharacterViewMode,
+    keep_all::keep_all,
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, uniform_list_scrollbar},
     text_input::{COPY_ERROR, TextInput},
@@ -546,7 +547,7 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("글꼴", None))
+                    .child(self.setting_label("글꼴", None, theme, scale))
                     .child(
                         theme::select_box(
                             self.ui.font_family.clone(),
@@ -586,7 +587,12 @@ impl SettingsWindow {
         let size = theme::settings_card_row(theme, scale)
             .child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
+                    .child(self.setting_label(
+                        "글자 크기",
+                        Some("오버레이 전체에 적용"),
+                        theme,
+                        scale,
+                    ))
                     .child(self.font_size_control(scale, cx)),
             )
             .when(self.size_error, |row| {
@@ -606,7 +612,7 @@ impl SettingsWindow {
         let opacity = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
                 .flex_wrap()
-                .child(self.setting_label("오버레이 불투명도", None))
+                .child(self.setting_label("오버레이 불투명도", None, theme, scale))
                 .child(
                     theme::percent_slider(
                         "overlay-opacity",
@@ -633,7 +639,7 @@ impl SettingsWindow {
         let minutes = self.ui.auto_close_minutes;
         let auto_close = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("게임 종료 후 자동 종료", None))
+                .child(self.setting_label("게임 종료 후 자동 종료", None, theme, scale))
                 .child(
                     theme::settings_stepper(theme, scale)
                         .child(Self::step_button(
@@ -665,36 +671,29 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(theme::settings_group(
-                "화면과 오버레이",
-                theme::settings_card_rows([font, size, opacity, auto_close], theme, scale),
-                theme,
-                scale,
-            ))
+            .child(
+                theme::settings_card_rows([font, size, opacity, auto_close], theme, scale)
+                    .debug_selector(|| "settings-display-card".into()),
+            )
             .child(self.common_hotkeys(scale, cx))
-            .child(theme::settings_group(
-                "바로가기",
-                theme::settings_card_rows(
-                    [theme::settings_card_row(theme, scale).child(self.shortcut(
-                        "설정 폴더 열기",
-                        "settings-open-folder",
-                        |this, cx| {
-                            let dir = this
-                                .settings
-                                .read(cx)
-                                .path
-                                .parent()
-                                .filter(|path| !path.as_os_str().is_empty())
-                                .ok_or("설정 폴더를 찾을 수 없습니다")?
-                                .to_path_buf();
-                            Ok(move || open_folder(&dir))
-                        },
-                        scale,
-                        cx,
-                    ))],
-                    theme,
+            .child(theme::settings_card_rows(
+                [theme::settings_card_row(theme, scale).child(self.shortcut(
+                    "설정 폴더 열기",
+                    "settings-open-folder",
+                    |this, cx| {
+                        let dir = this
+                            .settings
+                            .read(cx)
+                            .path
+                            .parent()
+                            .filter(|path| !path.as_os_str().is_empty())
+                            .ok_or("설정 폴더를 찾을 수 없습니다")?
+                            .to_path_buf();
+                        Ok(move || open_folder(&dir))
+                    },
                     scale,
-                ),
+                    cx,
+                ))],
                 theme,
                 scale,
             ))
@@ -762,6 +761,26 @@ impl SettingsWindow {
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        const CAMPAIGN_HELP: &str = "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.";
+        let campaign = theme::settings_card_row(theme, scale)
+            .gap(theme.px(4., scale))
+            .child(self.shortcut(
+                "캠페인 기록 폴더 열기",
+                "settings-open-campaign-runs",
+                |this, cx| {
+                    let home = this.game_home(cx)?;
+                    let game = this.session.read(cx).session.game();
+                    Ok(move || {
+                        reveal_file_or_folder(
+                            &home.join(exile_core::timer::runs_filename(game)),
+                            &home,
+                        )
+                    })
+                },
+                scale,
+                cx,
+            ))
+            .child(theme::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
         let diagnostics = theme::settings_card_row(theme, scale)
             .child(
                 theme::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
@@ -793,9 +812,36 @@ impl SettingsWindow {
             .flex_col()
             .gap(gap)
             .children(self.client_groups(scale, cx))
-            .child(theme::settings_group(
-                "키 타이밍 (ms)",
-                theme::settings_card_rows(self.timing_fields(scale, cx), theme, scale),
+            .child(theme::settings_card_rows(
+                [self.reset_hotkeys_row(scale, cx)],
+                theme,
+                scale,
+            ))
+            .child(theme::settings_card_rows(
+                [
+                    self.guide_folder_row(scale, cx),
+                    theme::settings_card_row(theme, scale).child(self.shortcut(
+                        "폴더 열기",
+                        "settings-open-guide-folder",
+                        |this, cx| {
+                            let configured = &this.edits.pending.pending().paths.guide_dir;
+                            let dir = if configured.is_empty() {
+                                this.game_home(cx)?.join("guide")
+                            } else {
+                                PathBuf::from(configured)
+                            };
+                            Ok(move || open_folder(&dir))
+                        },
+                        scale,
+                        cx,
+                    )),
+                ],
+                theme,
+                scale,
+            ))
+            .child(theme::settings_card_rows([campaign], theme, scale))
+            .child(theme::settings_card_rows(
+                self.timing_fields(scale, cx),
                 theme,
                 scale,
             ))
@@ -805,38 +851,26 @@ impl SettingsWindow {
                     .items_stretch()
                     .gap(gap)
                     .child(
-                        theme::settings_group(
-                            "화면 감지",
-                            theme::settings_card_rows(
-                                self.screen_fields(scale, cx)
-                                    .into_iter()
-                                    .chain([self.calibration_summary(scale, cx)]),
-                                theme,
-                                scale,
-                            )
-                            .flex_1(),
+                        theme::settings_card_rows(
+                            self.screen_fields(scale, cx)
+                                .into_iter()
+                                .chain([self.calibration_summary(scale, cx)]),
                             theme,
                             scale,
                         )
                         .flex_1(),
                     )
                     .child(
-                        theme::settings_group(
-                            "디버그",
-                            theme::settings_card_rows(
-                                self.debug_flags(scale, cx).chain([
-                                    self.key_row(
-                                        SettingKey::ToggleDebug,
-                                        self.edits.pending.pending().hotkeys.toggle_debug,
-                                        scale,
-                                        cx,
-                                    ),
-                                    diagnostics,
-                                ]),
-                                theme,
-                                scale,
-                            )
-                            .flex_1(),
+                        theme::settings_card_rows(
+                            self.debug_flags(scale, cx).chain([
+                                self.key_row(
+                                    SettingKey::ToggleDebug,
+                                    self.edits.pending.pending().hotkeys.toggle_debug,
+                                    scale,
+                                    cx,
+                                ),
+                                diagnostics,
+                            ]),
                             theme,
                             scale,
                         )
@@ -966,6 +1000,8 @@ impl SettingsWindow {
                 .child(self.setting_label(
                     "자동 숨김",
                     Some("끔(0초)으로 설정하면 가이드가 계속 표시됩니다."),
+                    theme,
+                    scale,
                 ))
                 .child(
                     theme::settings_stepper(theme, scale)
@@ -995,24 +1031,6 @@ impl SettingsWindow {
             ),
         ]
         .into_iter()
-        .chain(self.ui.campaign_timer.then(|| {
-            theme::settings_card_row(theme, scale).child(self.shortcut(
-                "캠페인 기록 폴더 열기",
-                "settings-open-campaign-runs",
-                |this, cx| {
-                    let home = this.game_home(cx)?;
-                    let game = this.session.read(cx).session.game();
-                    Ok(move || {
-                        reveal_file_or_folder(
-                            &home.join(exile_core::timer::runs_filename(game)),
-                            &home,
-                        )
-                    })
-                },
-                scale,
-                cx,
-            ))
-        }))
         .chain([
             toggle_row(
                 "경험치 패널티",
@@ -1021,7 +1039,7 @@ impl SettingsWindow {
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
-                "지역 배치 그림",
+                "지역 배치도",
                 self.ui.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
@@ -1034,9 +1052,9 @@ impl SettingsWindow {
                 "settings-lab-layout",
                 Self::toggle_lab_layout,
             )
-        }))
-        .chain([self.guide_progress_row(scale, cx)])
-        .chain(
+        }));
+        // Too wide for a half-width column beside their controls.
+        let progress_rows = [self.guide_progress_row(scale, cx)].into_iter().chain(
             (!self.poe1)
                 .then(|| self.vendor_alert_rows(scale, cx))
                 .into_iter()
@@ -1054,60 +1072,18 @@ impl SettingsWindow {
                     .when(!wide, |group| group.flex_col())
                     .gap(gap)
                     .child(
-                        theme::settings_group(
-                            "가이드 단축키",
-                            theme::settings_card_rows(
-                                self.guide_hotkey_rows(scale, cx),
-                                theme,
-                                scale,
-                            ),
-                            theme,
-                            scale,
-                        )
-                        .when(wide, |group| group.flex_1()),
+                        theme::settings_card_rows(self.guide_hotkey_rows(scale, cx), theme, scale)
+                            .when(wide, |group| group.flex_1()),
                     )
                     .child(
-                        theme::settings_group(
-                            "표시와 진행",
-                            theme::settings_card_rows(display_rows, theme, scale),
-                            theme,
-                            scale,
-                        )
-                        .when(wide, |group| group.flex_1()),
+                        theme::settings_card_rows(display_rows, theme, scale)
+                            .when(wide, |group| group.flex_1()),
                     ),
             )
-            .child(theme::settings_group(
-                "그림 크기",
-                theme::settings_card_rows(self.picture_size_rows(scale, cx), theme, scale),
-                theme,
-                scale,
-            ))
-            .child(theme::settings_group(
-                "가이드 폴더",
-                theme::settings_card_rows(
-                    [
-                        self.guide_folder_row(scale, cx),
-                        theme::settings_card_row(theme, scale).child(self.shortcut(
-                            "폴더 열기",
-                            "settings-open-guide-folder",
-                            |this, cx| {
-                                let configured = &this.edits.pending.pending().paths.guide_dir;
-                                let dir = if configured.is_empty() {
-                                    this.game_home(cx)?.join("guide")
-                                } else {
-                                    PathBuf::from(configured)
-                                };
-                                Ok(move || open_folder(&dir))
-                            },
-                            scale,
-                            cx,
-                        )),
-                    ],
-                    theme,
-                    scale,
-                ),
-                theme,
-                scale,
-            ))
+            .child(
+                theme::settings_card_rows(self.picture_size_rows(scale, cx), theme, scale)
+                    .debug_selector(|| "settings-picture-card".into()),
+            )
+            .child(theme::settings_card_rows(progress_rows, theme, scale))
     }
 }

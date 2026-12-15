@@ -109,7 +109,7 @@ impl Render for GuidePanel {
         }
         if model.session.guide_missing() {
             body = body.child(div().text_color(theme::MUTED_TEXT).child(
-                "가이드 파일을 찾지 못했습니다. 설정 > 액트 가이드의 가이드 폴더를 확인하세요",
+                "가이드 파일을 찾지 못했습니다. 설정 > 고급의 사용자 가이드 폴더를 확인하세요",
             ));
         }
         let gap = theme.px(6., scale);

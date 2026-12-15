@@ -336,6 +336,16 @@ fn enabled_settings_have_section_specific_labels() {
     ] {
         assert_eq!(key.label(), label);
     }
+    for (enabled, hotkey) in [
+        (SettingKey::MapTrackerEnabled, SettingKey::ToggleMapTracker),
+        (SettingKey::CheatSheetsEnabled, SettingKey::ToggleCheatSheet),
+        (SettingKey::AnointsEnabled, SettingKey::ToggleAnoints),
+        (SettingKey::AlarmEnabled, SettingKey::ToggleAlarm),
+        (SettingKey::NotepadEnabled, SettingKey::ToggleNotepad),
+    ] {
+        // Both rows share a page without headings, so the hotkey needs its own name.
+        assert_ne!(enabled.label(), binding_label(hotkey.name()));
+    }
     assert_eq!(binding_label("enabled"), "enabled");
     assert_eq!(
         SettingKey::Omni.label(),
@@ -1127,7 +1137,7 @@ fn map_tracker_hotkey_saves_and_clears_in_existing_settings() {
     assert!(Settings::parse(&file, "[hotkeys]\ntoggle_map_tracker = 'Ctrl'\n").is_err());
     assert_eq!(
         binding_label(SettingKey::ToggleMapTracker.name()),
-        "맵핑 트래커"
+        "맵핑 트래커 열기"
     );
 
     let mut pending = base.clone();
@@ -1260,7 +1270,7 @@ fn saves_new_settings_without_rewriting_map_override_lists() {
     assert_eq!(changed_count(&base, &pending), 2);
     assert_eq!(
         binding_label(SettingKey::ToggleCheatSheet.name()),
-        "치트시트"
+        "치트시트 열기"
     );
     assert_eq!(SettingKey::MapInfoEnabled.label(), "맵 모드 위험도");
     assert_eq!(

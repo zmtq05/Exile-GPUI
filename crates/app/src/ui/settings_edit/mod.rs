@@ -4,7 +4,7 @@ use exile_core::settings::{
     COPY_WAIT_MS_RANGE, Hotkey, Hotkeys, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
     PASTE_DELAY_MS_RANGE, SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
-use gpui::{Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
 
 use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, ButtonKind, Theme};
@@ -24,7 +24,7 @@ mod state;
 pub(super) use self::{focus::PendingInputFocus, search::SearchEdits, state::SettingsEdits};
 
 type PathField = (SettingKey, &'static str, Option<&'static str>);
-const GUIDE_PATH: PathField = (GuideDir, "가이드 폴더", Some("자동"));
+const GUIDE_PATH: PathField = (GuideDir, "사용자 가이드 폴더", Some("자동"));
 const CLIENT_PATHS: [PathField; 3] = [
     (LogFile, "로그 파일", Some("자동")),
     (GameDir, "게임 폴더", Some("자동")),
@@ -51,42 +51,42 @@ struct NumberField {
 const TIMINGS: [NumberField; 6] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "Omni 키 길게",
+        label: "Omni 키 길게 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.omni_long_press_ms,
     },
     NumberField {
         key: GuideHintHoldMs,
-        label: "그림 힌트 길게 누르기",
+        label: "그림 힌트 길게 누르기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.guide_hint_hold_ms,
     },
     NumberField {
         key: LongPressMs,
-        label: "단계 키 길게",
+        label: "단계 키 길게 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.long_press_ms,
     },
     NumberField {
         key: CopyWaitMs,
-        label: "복사 대기",
+        label: "복사 대기 (ms)",
         range: COPY_WAIT_MS_RANGE,
         step: 10,
         value: |s| s.timing.copy_wait_ms,
     },
     NumberField {
         key: PasteDelayMs,
-        label: "붙여넣기 간격",
+        label: "붙여넣기 간격 (ms)",
         range: PASTE_DELAY_MS_RANGE,
         step: 10,
         value: |s| s.timing.paste_delay_ms,
     },
     NumberField {
         key: WheelThrottleMs,
-        label: "휠 간격",
+        label: "휠 간격 (ms)",
         range: WHEEL_THROTTLE_MS_RANGE,
         step: 10,
         value: |s| s.timing.wheel_throttle_ms,
@@ -95,7 +95,7 @@ const TIMINGS: [NumberField; 6] = [
 
 const LOOKAHEAD: NumberField = NumberField {
     key: LookaheadSteps,
-    label: "앞보기",
+    label: "자동 진행 확인 범위",
     range: LOOKAHEAD_STEPS_RANGE,
     step: 1,
     value: |s| s.progress.lookahead_steps,
@@ -159,12 +159,71 @@ impl gpui::Render for SettingHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
+        let text = crate::ui::keep_all::keep_all(self.0);
+        let mut style = window.text_style();
+        style.font_family = theme.font_family.clone();
+        let text_width = window
+            .text_system()
+            .shape_line(
+                text.clone(),
+                theme.px(theme::FONT_SIZE, scale),
+                &[style.to_run(text.len())],
+                None,
+            )
+            .width;
+        let max_width = theme.px(280., scale);
+        // GPUI lays tooltips out at min-content width, where text measures as one line. With only
+        // a max width the box keeps that height, so wrapped text needs a definite width.
+        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
         theme::panel(theme, scale)
+            .debug_selector(|| "settings-hint".into())
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)
-            .max_w(theme.px(280., scale))
-            .child(crate::ui::keep_all::keep_all(self.0))
+            .map(|panel| {
+                if wraps {
+                    panel.w(max_width)
+                } else {
+                    panel.whitespace_nowrap()
+                }
+            })
+            .child(text)
     }
+}
+
+/// Path of Exile marks words that have a tooltip this way. `border_dashed` at 1px draws 2px
+/// dashes that read as dots.
+fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
+    let (dash, gap) = (theme.px(5., scale), theme.px(3., scale));
+    div()
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .w_full()
+        .h(theme::px(theme::BORDER_WIDTH, scale))
+        .text_color(theme::SETTINGS_CONTROL_BORDER)
+        .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let color = window.text_style().color;
+                    let (dash, gap) = (window.pixel_snap(dash), window.pixel_snap(gap));
+                    let mut x = bounds.left();
+                    while x < bounds.right() {
+                        let width = dash.min(bounds.right() - x);
+                        window.paint_quad(fill(
+                            gpui::Bounds::new(
+                                point(x, bounds.top()),
+                                size(width, bounds.size.height),
+                            ),
+                            color,
+                        ));
+                        x += dash + gap;
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
 
 impl SettingsWindow {
@@ -186,13 +245,25 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn setting_label(&self, label: &'static str, help: Option<&'static str>) -> Div {
+    pub(super) fn setting_label(
+        &self,
+        label: &'static str,
+        help: Option<&'static str>,
+        theme: &Theme,
+        scale: f32,
+    ) -> Div {
         let row = div().min_w_0();
         if let Some(help) = help {
-            row.child(
+            // A flex parent keeps the underline as wide as the text.
+            row.flex().child(
                 div()
                     .id(label)
+                    .debug_selector(move || format!("settings-help-{label}"))
+                    .group(label)
+                    .relative()
+                    .pb(theme::px(theme::BORDER_WIDTH, scale))
                     .child(label)
+                    .child(dashed_underline(label, theme, scale))
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
             )
         } else {

@@ -468,10 +468,12 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     cx.simulate_click(hotkeys, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
+    assert!(cx.debug_bounds("settings-hotkeys-reset-disabled").is_none());
+    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    cx.simulate_click(advanced, Modifiers::default());
+    cx.run_until_parked();
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
-    let last_key = cx.debug_bounds("settings-toggle_settings").unwrap();
     assert!(reset.right() <= viewport.width);
-    assert!(last_key.bottom() <= reset.top());
 
     let guide = cx
         .debug_bounds("settings-section-액트 가이드")
