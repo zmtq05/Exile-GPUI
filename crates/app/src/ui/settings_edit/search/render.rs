@@ -389,7 +389,9 @@ impl SearchSection<'_, '_> {
             } else {
                 theme::BODY_TEXT
             })
-            .px(self.theme.px(4., self.scale))
+            // The rail takes the first 2px, so the text keeps 4px clear of it.
+            .pl(self.theme.px(6., self.scale))
+            .pr(self.theme.px(4., self.scale))
             .flex_1()
             .min_w_0()
             .child(content.w_full());

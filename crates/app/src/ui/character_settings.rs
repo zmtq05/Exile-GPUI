@@ -729,7 +729,8 @@ impl CharacterSettings {
                                             theme::settings_gem_choice(
                                                 label.to_owned(),
                                                 selected,
-                                                writable,
+                                                // `stage` adds the hover and the pointer.
+                                                false,
                                                 theme,
                                                 scale,
                                             ),
