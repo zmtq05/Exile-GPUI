@@ -622,7 +622,7 @@ impl SearchSection<'_, '_> {
             .map(|index| format!("#{}", index + 1))
             .collect::<Vec<_>>();
         let preview = match order.as_slice() {
-            [] => "꺼짐: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
+            [] => "끔: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
             [only] => format!("붙여넣기 {only}"),
             _ => format!(
                 "붙여넣기 순서 {} | 휠로 이동, 양끝에서 멈춤",

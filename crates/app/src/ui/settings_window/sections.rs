@@ -599,7 +599,7 @@ impl SettingsWindow {
             (
                 "게임 종료 후 자동 종료",
                 if minutes == 0 {
-                    "끄기".into()
+                    "끔".into()
                 } else {
                     format!("{minutes}분")
                 },
