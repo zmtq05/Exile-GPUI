@@ -1,6 +1,6 @@
 use exile_core::{
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{SettingKey, SettingKey::*},
+    settings::SettingKey::*,
 };
 use gpui::{Context, Div, Focusable as _, SharedString, TextRun, container_query, div, prelude::*};
 
@@ -33,19 +33,23 @@ impl SettingsWindow {
                     theme::settings_card_rows(
                         [theme::settings_card_row(theme, scale).child(
                             div().flex().gap(theme.px(8., scale)).children(
-                                [
-                                    (MapInfoMinQuantity, settings.min_quantity),
-                                    (MapInfoMinRarity, settings.min_rarity),
-                                    (MapInfoMinPackSize, settings.min_pack_size),
-                                ]
-                                .map(|(key, value)| {
-                                    self.map_roll_stepper(
-                                        key,
-                                        value,
-                                        ready && settings.enabled,
-                                        scale,
-                                        cx,
-                                    )
+                                super::MAP_THRESHOLDS.iter().map(|field| {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .items_center()
+                                        .gap(theme.px(4., scale))
+                                        .child(
+                                            theme::settings_secondary(theme, scale)
+                                                .child(field.label),
+                                        )
+                                        .child(self.number_control(
+                                            field,
+                                            settings.enabled,
+                                            scale,
+                                            cx,
+                                        ))
                                 }),
                             ),
                         )],
@@ -323,7 +327,14 @@ impl SettingsWindow {
                     .filter(|error| {
                         matches!(
                             error.key,
-                            Some(MapInfoCritical | MapInfoWarn | MapInfoIgnored)
+                            Some(
+                                MapInfoMinQuantity
+                                    | MapInfoMinRarity
+                                    | MapInfoMinPackSize
+                                    | MapInfoCritical
+                                    | MapInfoWarn
+                                    | MapInfoIgnored
+                            )
                         )
                     })
                     .map(field_issue),
@@ -363,24 +374,5 @@ impl SettingsWindow {
                         .child("모드 검색"),
                 )
             })
-    }
-
-    fn map_roll_stepper(
-        &self,
-        key: SettingKey,
-        value: u32,
-        ready: bool,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .gap(theme.px(4., scale))
-            .child(theme::settings_secondary(theme, scale).child(key.label()))
-            .child(self.percent_stepper(key, value, ready, scale, cx))
     }
 }

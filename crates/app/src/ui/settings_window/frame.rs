@@ -626,12 +626,14 @@ impl Render for SettingsWindow {
                 })
             },
         );
-        frame.when(self.edits.show_band(), |frame| {
-            let band = self.apply_band(scale, cx);
-            frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                this.disarm_close(cx);
-            })))
-        })
+        frame
+            .when(self.edits.show_band(), |frame| {
+                let band = self.apply_band(scale, cx);
+                frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                    this.disarm_close(cx);
+                })))
+            })
+            .children(self.recording_modal(scale, cx))
     }
 }
 

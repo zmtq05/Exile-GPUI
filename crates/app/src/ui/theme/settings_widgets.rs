@@ -197,7 +197,6 @@ const SETTINGS_KEY_WIDTH: f32 = 120.;
 
 pub(in crate::ui) fn settings_key(
     label: Option<&str>,
-    recording: bool,
     enabled: bool,
     theme: &Theme,
     scale: f32,
@@ -208,22 +207,14 @@ pub(in crate::ui) fn settings_key(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .when(recording || label.is_none(), |button| {
+        .when(label.is_none(), |button| {
             button.w(theme.px(SETTINGS_KEY_WIDTH, scale))
         })
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius)
         .whitespace_nowrap()
         .when(enabled, |button| button.cursor_pointer());
-    if recording {
-        button
-            .px(theme.px(8., scale))
-            .border(px(BORDER_WIDTH, scale))
-            .border_color(SETTINGS_EMBER)
-            .bg(SETTINGS_SELECTED)
-            .text_color(SETTINGS_ACCENT_TEXT)
-            .child("키를 누르세요…")
-    } else if let Some(label) = label {
+    if let Some(label) = label {
         let caps = if label.contains('+') && label != "+" {
             key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
         } else {
@@ -249,7 +240,7 @@ pub(in crate::ui) fn settings_key(
             .when(enabled, |button| {
                 button.hover(|style| style.bg(SETTINGS_KEY_BACKGROUND))
             })
-            .child("지정 안 함")
+            .child("미지정")
     }
 }
 
@@ -295,30 +286,6 @@ pub(in crate::ui) fn settings_gem_choice(
             }
         })
         .child(label)
-}
-
-pub(in crate::ui) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(28., scale))
-        .px(theme.px(10., scale))
-        .rounded(theme.px(RADIUS, scale))
-        .text_color(if enabled {
-            SETTINGS_LABEL
-        } else {
-            SETTINGS_GHOST_DISABLED
-        })
-        .when(enabled, |button| {
-            button.cursor_pointer().hover(|style| {
-                style
-                    .bg(SETTINGS_CONTROL_HOVER)
-                    .text_color(SETTINGS_EMBER_HOVER)
-            })
-        })
-        .child("해제")
 }
 
 pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
@@ -398,4 +365,85 @@ pub(in crate::ui) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
         .text_color(SETTINGS_LABEL)
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(16., scale))
+}
+
+struct SliderDrag(&'static str);
+
+fn slider_value(fraction: f32, min: u32, step: u32) -> u32 {
+    let offset = fraction.clamp(0., 1.) * (100 - min) as f32;
+    (min + (offset / step as f32).round() as u32 * step).min(100)
+}
+
+pub(in crate::ui) fn percent_slider(
+    id: &'static str,
+    value: u32,
+    min: u32,
+    step: u32,
+    theme: &Theme,
+    scale: f32,
+    change: impl Fn(&u32, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<Div> {
+    use std::rc::Rc;
+    let start = Rc::new(std::cell::Cell::new(gpui::px(0.)));
+    let origin = start.clone();
+    let width = theme.px(124., scale);
+    let fraction = value.saturating_sub(min) as f32 / (100 - min) as f32;
+    let set = Rc::new(
+        move |x: Pixels, window: &mut gpui::Window, cx: &mut gpui::App| {
+            let next = slider_value((x - start.get()) / width, min, step);
+            if next != value {
+                change(&next, window, cx);
+            }
+        },
+    );
+    let press = set.clone();
+    div()
+        .flex()
+        .items_center()
+        .w(width)
+        .h(theme.px(28., scale))
+        .mx(theme.px(12., scale))
+        .cursor_pointer()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(theme.px(4., scale))
+                .rounded_full()
+                .bg(SETTINGS_CONTROL_BORDER)
+                .child(div().h_full().w(width * fraction).bg(SETTINGS_EMBER))
+                .child(
+                    div()
+                        .absolute()
+                        .left(width * fraction - theme.px(6., scale))
+                        .top(theme.px(-4., scale))
+                        .size(theme.px(12., scale))
+                        .rounded_full()
+                        .bg(SETTINGS_ACCENT_TEXT),
+                ),
+        )
+        .on_children_prepainted(move |bounds, _, _| origin.set(bounds[0].origin.x))
+        .debug_selector(move || format!("settings-{id}-slider"))
+        .id(SharedString::from(format!("slider-{id}")))
+        .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            press(event.position.x, window, cx)
+        })
+        .on_drag(SliderDrag(id), |_, _, _, cx| cx.new(|_| gpui::Empty))
+        .on_drag_move::<SliderDrag>(move |event, window, cx| {
+            if event
+                .dragged_item()
+                .downcast_ref::<SliderDrag>()
+                .is_some_and(|drag| drag.0 == id)
+            {
+                set(event.event.position.x, window, cx);
+            }
+        })
+}
+
+#[test]
+fn slider_snaps_and_clamps() {
+    assert_eq!(slider_value(-0.3, 20, 5), 20);
+    assert_eq!(slider_value(0.54, 20, 5), 65);
+    assert_eq!(slider_value(0.5, 50, 10), 80);
+    assert_eq!(slider_value(1.2, 50, 10), 100);
 }

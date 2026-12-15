@@ -151,6 +151,25 @@ fn open_configured_with_fonts(
 }
 
 #[test]
+fn opacity_slider_clicks_and_drags_to_bounds() {
+    let (mut opened, _dir) = open(Ui::default());
+    let id = "settings-overlay-opacity-slider";
+    opened.click(id);
+    assert_eq!(opened.changes().last().unwrap().overlay_opacity, 60);
+    let b = opened.cx.debug_bounds(id).unwrap();
+    let m = Modifiers::default();
+    let mut p = b.center();
+    opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
+    p.x = b.origin.x;
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    p.x -= gpui::px(12.);
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes().last().unwrap().overlay_opacity, 20);
+}
+
+#[test]
 fn general_overlay_steppers_step_by_five_and_clamp_at_bounds() {
     let (mut opened, _dir) = open(Ui {
         overlay_opacity: 22,
@@ -1455,6 +1474,11 @@ fn clear_sets_optional_hotkey_to_none() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-검색 목록");
     assert!(opened.shows("settings-universal-value:F8"));
+    assert!(!opened.shows("settings-universal-clear"));
+    opened.click("settings-universal");
+    opened.click("settings-record-cancel");
+    assert!(opened.shows("settings-universal-value:F8"));
+    opened.click("settings-universal");
     opened.click("settings-universal-clear");
     assert!(opened.shows("settings-universal-value:(없음)"));
     assert!(opened.shows("settings-change-count:변경 1개"));
@@ -1523,7 +1547,7 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     opened.click("settings-notepad_enabled");
     assert!(!opened.shows("settings-section-qol-off"));
     opened.click("settings-toggle_notepad-value:(없음)");
-    assert!(!opened.shows("settings-toggle_notepad-value:키 입력…"));
+    assert!(!opened.shows("settings-recording"));
     opened.click("qol-add-tab");
     assert!(!opened.shows("qol-tab-2"));
     opened.click("qol-pin");
@@ -1535,7 +1559,7 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     opened.click("settings-alarm_enabled");
     assert!(opened.shows("settings-section-qol-off"));
     opened.click("settings-toggle_alarm-value:(없음)");
-    assert!(!opened.shows("settings-toggle_alarm-value:키 입력…"));
+    assert!(!opened.shows("settings-recording"));
     opened.click("qol-delete-preset-1");
     assert!(opened.shows("qol-delete-preset-1"));
     opened.click("settings-notepad_enabled");
@@ -1581,10 +1605,10 @@ fn anoints_settings_switch_off_badge_hotkey_and_missing_vendor_status() {
     opened.click("settings-anoints-enabled");
     assert!(opened.shows("settings-section-anoints-off"));
     opened.click("settings-toggle_anoints-value:(없음)");
-    assert!(!opened.shows("settings-toggle_anoints-value:키 입력…"));
+    assert!(!opened.shows("settings-recording"));
     opened.click("settings-anoints-enabled");
     opened.click("settings-toggle_anoints-value:(없음)");
-    assert!(opened.shows("settings-toggle_anoints-value:키 입력…"));
+    assert!(opened.shows("settings-recording"));
 }
 
 #[test]
@@ -1666,7 +1690,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
         "settings-min_pack_size-plus",
     ];
     assert!(opened.shows("settings-group-수치 기준치 (%, 0=끔)"));
-    assert!(opened.shows("settings-min_rarity-value:끔"));
+    assert!(opened.shows("settings-min_rarity"));
     let [quantity, rarity, pack] =
         plus.map(|selector| opened.cx.debug_bounds(selector).unwrap().center());
     assert_eq!(quantity.y, rarity.y);
@@ -1687,11 +1711,22 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
     for selector in plus {
         opened.click(selector);
     }
-    assert!(opened.shows("settings-min_quantity-value:999%"));
+    assert_eq!(
+        settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity)
+            .read_with(opened.cx, |input, _| input.text().to_owned()),
+        "999"
+    );
     assert!(opened.shows("settings-min_quantity-plus-disabled"));
+    settings_edit_input(&mut opened, SettingKey::MapInfoMinPackSize)
+        .update(opened.cx, |input, cx| input.set_text("37", cx));
+    opened.cx.run_until_parked();
     opened.click("settings-min_pack_size-plus");
     opened.click("settings-min_rarity-minus");
-    assert!(opened.shows("settings-min_rarity-value:끔"));
+    assert_eq!(
+        settings_edit_input(&mut opened, SettingKey::MapInfoMinRarity)
+            .read_with(opened.cx, |input, _| input.text().to_owned()),
+        "0"
+    );
     opened.click("settings-min_rarity-plus");
     assert!(opened.shows("settings-change-count:변경 3개"));
     opened.click("settings-apply");
@@ -1700,7 +1735,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.map_info.min_quantity, 999);
     assert_eq!(saved.map_info.min_rarity, 5);
-    assert_eq!(saved.map_info.min_pack_size, 10);
+    assert_eq!(saved.map_info.min_pack_size, 42);
 }
 
 #[test]
@@ -1712,6 +1747,7 @@ fn map_tracker_section_records_and_clears_its_hotkey() {
     assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
     assert!(opened.shows("settings-change-count:변경 1개"));
 
+    opened.click("settings-toggle_map_tracker");
     opened.click("settings-toggle_map_tracker-clear");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
     assert!(!opened.shows("settings-apply-band"));
@@ -1769,6 +1805,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
 
+    opened.click("settings-record-cancel");
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
@@ -3314,7 +3351,7 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
         ),
         (
             "settings-section-검색 목록",
-            "settings-universal-clear",
+            "settings-universal",
             Some("settings-universal-value:F8"),
         ),
         (

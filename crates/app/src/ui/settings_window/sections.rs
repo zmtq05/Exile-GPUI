@@ -587,6 +587,7 @@ impl SettingsWindow {
             (
                 "오버레이 불투명도",
                 format!("{opacity}%"),
+                Some(opacity),
                 opacity > *OVERLAY_OPACITY_RANGE.start(),
                 opacity < *OVERLAY_OPACITY_RANGE.end(),
                 [
@@ -602,6 +603,7 @@ impl SettingsWindow {
                 } else {
                     format!("{minutes}분")
                 },
+                None,
                 minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
                 minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
                 ["settings-auto-close-minus", "settings-auto-close-plus"],
@@ -609,12 +611,33 @@ impl SettingsWindow {
             ),
         ]
         .map(
-            |(label, value, can_decrease, can_increase, [minus, plus], step)| {
+            |(label, value, slider, can_decrease, can_increase, [minus, plus], step)| {
                 theme::settings_card_row(theme, scale).child(
                     theme::settings_single_row(theme, scale)
                         .child(self.setting_label(label, None))
                         .child(
                             theme::settings_stepper(theme, scale)
+                                .when_some(slider, |row, opacity| {
+                                    row.child(theme::percent_slider(
+                                        "overlay-opacity",
+                                        opacity.into(),
+                                        (*OVERLAY_OPACITY_RANGE.start()).into(),
+                                        5,
+                                        theme,
+                                        scale,
+                                        cx.listener(|this, value: &u32, _, cx| {
+                                            if !this.any_composing(cx) {
+                                                this.change(
+                                                    Ui {
+                                                        overlay_opacity: *value as u8,
+                                                        ..this.ui.clone()
+                                                    },
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    ))
+                                })
                                 .child(Self::step_button(-5, can_decrease, minus, step, scale, cx))
                                 .child(theme::settings_stepper_value(theme, scale).child(value))
                                 .child(Self::step_button(5, can_increase, plus, step, scale, cx)),

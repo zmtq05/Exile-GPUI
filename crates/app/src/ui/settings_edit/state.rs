@@ -94,6 +94,7 @@ impl EditInput {
 }
 
 pub(super) struct Recording {
+    pub(super) current: Option<String>,
     pub(super) key: SettingKey,
     pub(super) unsupported: bool,
 }
