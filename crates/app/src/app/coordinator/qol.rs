@@ -10,6 +10,11 @@ use crate::{
     ui::notepad::AlarmWindow,
 };
 
+pub(super) fn is_alarm_notice_key(key: &str) -> bool {
+    key.strip_prefix("alarm-")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn deliver_alarm_notices(
     pending: &mut Vec<UiNotice>,
     expired: Vec<ExpiredAlarm>,
@@ -150,6 +155,42 @@ mod tests {
     use super::*;
     use exile_core::notepad::AlarmClock;
     use std::time::Duration;
+
+    #[test]
+    fn only_numeric_alarm_notice_keys_block_restart() {
+        assert!(is_alarm_notice_key("alarm-1"));
+        assert!(is_alarm_notice_key("alarm-42"));
+        assert!(!is_alarm_notice_key("alarm-window"));
+        assert!(!is_alarm_notice_key("alarm-"));
+        assert!(!is_alarm_notice_key("datapack-update"));
+    }
+
+    #[test]
+    fn delivered_alarm_toast_blocks_until_two_seconds_after_first_show() {
+        use crate::ui::toast::NoticeWindows;
+
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, 1, None).unwrap();
+        let deadline = now + Duration::from_secs(60);
+        let mut pending = Vec::new();
+        assert!(deliver_alarm_notices(&mut pending, clock.expired(deadline), false).is_empty());
+        let notice = deliver_alarm_notices(&mut pending, vec![], true)
+            .pop()
+            .unwrap();
+        let mut windows = NoticeWindows::default();
+        let id = windows.queue_mut().push(notice, None);
+        let shown = deadline + Duration::from_secs(10);
+        windows.queue_mut().expire(shown);
+        assert!(windows.has_key(is_alarm_notice_key));
+        windows.queue_mut().first_shown(id, shown);
+        windows
+            .queue_mut()
+            .expire(shown + Duration::from_millis(1999));
+        assert!(windows.has_key(is_alarm_notice_key));
+        windows.queue_mut().expire(shown + Duration::from_secs(2));
+        assert!(!windows.has_key(is_alarm_notice_key));
+    }
 
     #[test]
     fn background_expiration_is_delivered_once_on_foreground_return() {

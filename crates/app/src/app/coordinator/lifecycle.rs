@@ -149,6 +149,7 @@ struct DatapackRestartBlockers {
     menu_open: bool,
     transient_popup_open: bool,
     map_run_active: bool,
+    campaign_timer_running: bool,
     pending_alarm_notices: bool,
     log_paused: bool,
 }
@@ -164,6 +165,7 @@ impl DatapackRestartBlockers {
             menu_open,
             transient_popup_open,
             map_run_active,
+            campaign_timer_running,
             pending_alarm_notices,
             log_paused,
         } = self;
@@ -175,6 +177,7 @@ impl DatapackRestartBlockers {
             || menu_open
             || transient_popup_open
             || map_run_active
+            || campaign_timer_running
             || pending_alarm_notices
             || log_paused
     }
@@ -252,7 +255,14 @@ impl Coordinator {
                 || self.overlays.menu_widget.is_some()
                 || self.overlays.gem_cut.is_some(),
             map_run_active: self.settings.map_tracker.enabled && self.map_tracker.has_active(),
-            pending_alarm_notices: !self.pending_alarm_notices.is_empty(),
+            campaign_timer_running: self
+                .model
+                .read_with(cx, |model, _| model.session.campaign_timer_running()),
+            pending_alarm_notices: !self.pending_alarm_notices.is_empty()
+                || self
+                    .windows
+                    .notices
+                    .has_key(super::qol::is_alarm_notice_key),
             log_paused: self.paused,
         }
     }
@@ -1033,6 +1043,13 @@ mod datapack_tests {
         assert!(
             Blockers {
                 map_run_active: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                campaign_timer_running: true,
                 ..Default::default()
             }
             .is_blocked()

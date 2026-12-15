@@ -349,6 +349,18 @@ pub(crate) struct NoticeWindows {
 }
 
 impl NoticeWindows {
+    pub(crate) fn has_key(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.queue
+            .items
+            .iter()
+            .any(|entry| matches(&entry.notice.key))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queue_mut(&mut self) -> &mut NoticeQueue {
+        &mut self.queue
+    }
+
     pub(crate) fn publish(&mut self, pending: PublishedNotice) {
         self.queue.publish(pending);
     }
