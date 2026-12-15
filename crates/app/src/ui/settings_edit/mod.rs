@@ -151,33 +151,20 @@ impl SettingsWindow {
         &self,
         label: &'static str,
         help: Option<&'static str>,
-        theme: &Theme,
         scale: f32,
     ) -> Div {
         let row = div().min_w_0();
         if let Some(help) = help {
-            row.child(
+            // A flex parent keeps the underline as wide as the text.
+            row.flex().child(
                 div()
                     .id(label)
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(4., scale))
+                    .debug_selector(move || format!("settings-help-{label}"))
+                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_dashed()
+                    .border_color(theme::SETTINGS_CONTROL_BORDER)
+                    .hover(|style| style.border_color(theme::SETTINGS_LABEL))
                     .child(label)
-                    .child(
-                        div()
-                            .debug_selector(move || format!("settings-help-{label}"))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(theme.px(16., scale))
-                            .rounded_full()
-                            .border(theme::px(theme::BORDER_WIDTH, scale))
-                            .border_color(theme::SETTINGS_CONTROL_BORDER)
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .line_height(theme.px(14., scale))
-                            .child("?"),
-                    )
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
             )
         } else {

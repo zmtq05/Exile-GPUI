@@ -540,7 +540,7 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("글꼴", None, theme, scale))
+                    .child(self.setting_label("글꼴", None, scale))
                     .child(
                         theme::select_box(
                             self.ui.font_family.clone(),
@@ -579,7 +579,7 @@ impl SettingsWindow {
             });
         let size = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용"), theme, scale))
+                .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용"), scale))
                 .child(self.font_size_control(scale, cx)),
         );
         let opacity = self.ui.overlay_opacity;
@@ -613,7 +613,7 @@ impl SettingsWindow {
             |(label, value, can_decrease, can_increase, [minus, plus], step)| {
                 theme::settings_card_row(theme, scale).child(
                     theme::settings_single_row(theme, scale)
-                        .child(self.setting_label(label, None, theme, scale))
+                        .child(self.setting_label(label, None, scale))
                         .child(
                             theme::settings_stepper(theme, scale)
                                 .child(Self::step_button(-5, can_decrease, minus, step, scale, cx))
@@ -945,7 +945,7 @@ impl SettingsWindow {
         };
         let fade = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("자동 숨김", None, theme, scale))
+                .child(self.setting_label("자동 숨김", None, scale))
                 .child(
                     div()
                         .flex()

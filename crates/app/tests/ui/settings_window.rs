@@ -1097,7 +1097,7 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
 }
 
 #[test]
-fn guide_help_badges_are_round_and_clear_of_their_controls() {
+fn guide_help_underlines_are_clear_of_their_controls() {
     for (game, font_size) in [(Game::Poe1, 14), (Game::Poe2, 14), (Game::Poe2, 20)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
@@ -1127,15 +1127,25 @@ fn guide_help_badges_are_round_and_clear_of_their_controls() {
             ]);
         }
         let hotkeys = opened.cx.debug_bounds("settings-guide_hint").unwrap();
-        for (badge, control) in rows {
-            let badge_bounds = opened.cx.debug_bounds(badge).unwrap();
+        for (label, control) in rows {
+            let underline = opened.cx.debug_bounds(label).unwrap();
             let control = opened.cx.debug_bounds(control).unwrap();
-            assert_eq!(badge_bounds.size.width, badge_bounds.size.height, "{badge}");
-            assert!(badge_bounds.right() < control.left(), "{badge}");
+            assert!(underline.right() < control.left(), "{label}");
             // The half-width right column cannot hold these labels beside their controls.
-            assert!(badge_bounds.left() < hotkeys.right(), "{badge}");
+            assert!(underline.left() < hotkeys.right(), "{label}");
         }
     }
+}
+
+#[test]
+fn stacked_help_label_underline_is_only_as_wide_as_its_text() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::ChatMacros);
+    let mut underline = |label| opened.cx.debug_bounds(label).unwrap().size.width;
+    let destinations = underline("settings-help-이동 목적지");
+    let commands = underline("settings-help-사용자 명령");
+    let row = opened.cx.debug_bounds("settings-fast_travel").unwrap();
+    assert_eq!(destinations, commands);
+    assert!(destinations < row.left() / 2.);
 }
 
 #[test]
