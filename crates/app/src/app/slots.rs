@@ -143,6 +143,15 @@ impl SlotOverlay {
         self.jobs.iter().any(Option::is_some)
     }
 
+    pub fn pending_guide_import(&self, session: &Session) -> Option<ImportToken> {
+        self.jobs.iter().flatten().find_map(|job| {
+            (job.origin == ImportOrigin::Guide
+                && job.token.is_new
+                && session.import_is_current(job.token))
+            .then_some(job.token)
+        })
+    }
+
     pub fn start_import(
         &mut self,
         session: &mut Session,
@@ -150,6 +159,13 @@ impl SlotOverlay {
         target: ImportTarget,
         spawn: impl FnOnce(ImportToken) -> Task<()>,
     ) -> Result<ImportToken, UiNotice> {
+        // A second click can arrive before the disabled button has rendered.
+        if origin == ImportOrigin::Guide
+            && target == ImportTarget::New
+            && let Some(token) = self.pending_guide_import(session)
+        {
+            return Ok(token);
+        }
         let token = session.begin_import(target)?;
         let job = &mut self.jobs[usize::from(token.slot - 1)];
         if let Some(old) = job.take() {
