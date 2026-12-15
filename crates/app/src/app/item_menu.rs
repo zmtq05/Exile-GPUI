@@ -126,58 +126,40 @@ impl OpenItemMenu {
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
-        let rows = menu.entries.into_iter().map(|entry| {
-            (
-                entry.label.into(),
-                ItemMenuChoice::Link(ItemLinks {
-                    urls: entry.urls,
-                    clipboard_after: entry.clipboard_after,
-                }),
-            )
-        });
+        let (labels, choices): (Vec<SharedString>, _) = menu
+            .entries
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.label.into(),
+                    ItemMenuChoice::Link(ItemLinks {
+                        urls: entry.urls,
+                        clipboard_after: entry.clipboard_after,
+                    }),
+                )
+            })
+            .unzip();
         let notes = menu.notes.into_iter().map(SharedString::from).collect();
-        Self::open(
-            cx,
-            ItemMenuWindow::LINK_TITLE,
-            rows,
-            notes,
-            false,
-            current,
-            generation,
-            tx,
-        )
+        let window = ItemMenuWindow::new(labels).with_notes(notes);
+        Self::open(cx, window, choices, current, generation, tx)
     }
 
     pub(super) fn open_commands(
         cx: &mut AsyncApp,
-        title: &'static str,
+        window: ItemMenuWindow,
         commands: Vec<String>,
-        travel_icons: bool,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
-        let rows = commands
-            .into_iter()
-            .map(|command| (command.as_str().into(), ItemMenuChoice::Chat(command)));
-        Self::open(
-            cx,
-            title,
-            rows,
-            Vec::new(),
-            travel_icons,
-            current,
-            generation,
-            tx,
-        )
+        let choices = commands.into_iter().map(ItemMenuChoice::Chat).collect();
+        Self::open(cx, window, choices, current, generation, tx)
     }
 
     fn open(
         cx: &mut AsyncApp,
-        title: &'static str,
-        rows: impl Iterator<Item = (SharedString, ItemMenuChoice)>,
-        notes: Vec<SharedString>,
-        travel_icons: bool,
+        menu: ItemMenuWindow,
+        choices: Vec<ItemMenuChoice>,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
@@ -187,8 +169,7 @@ impl OpenItemMenu {
             .as_deref()
             .context("선택 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
-        let (labels, choices): (Vec<_>, Vec<_>) = rows.unzip();
-        let row_count = labels.len() + notes.len();
+        let row_count = menu.row_count();
         let mut subscription = None;
         let opened = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;
@@ -213,14 +194,7 @@ impl OpenItemMenu {
                     };
                     let _ = tx.try_send(input);
                 }));
-                let menu = ItemMenuWindow::new(labels)
-                    .with_title(title)
-                    .with_notes(notes);
-                if travel_icons {
-                    menu.with_travel_icons()
-                } else {
-                    menu
-                }
+                menu
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {

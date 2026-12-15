@@ -53,6 +53,11 @@ impl ItemMenuWindow {
         self
     }
 
+    /// Rows the window shows: notes first, then the choices.
+    pub(crate) fn row_count(&self) -> usize {
+        self.notes.len() + self.labels.len()
+    }
+
     pub fn width(font_size: u8, client_width: u32) -> u32 {
         (240 * u32::from(font_size)).div_ceil(14).min(client_width)
     }

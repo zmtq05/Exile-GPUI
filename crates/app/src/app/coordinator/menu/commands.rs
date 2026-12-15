@@ -26,7 +26,7 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
-    ui::menu_widget::WidgetCommand,
+    ui::{item_menu::ItemMenuWindow, menu_widget::WidgetCommand},
 };
 
 fn finish_slot_import(
@@ -275,11 +275,22 @@ impl Coordinator {
             popup.close(cx, hook);
         }
         self.menu_state.close_search();
+        let window = ItemMenuWindow::new(
+            commands
+                .iter()
+                .map(|command| command.as_str().into())
+                .collect(),
+        )
+        .with_title(title);
+        let window = if travel_icons {
+            window.with_travel_icons()
+        } else {
+            window
+        };
         match OpenItemMenu::open_commands(
             cx,
-            title,
+            window,
             commands,
-            travel_icons,
             current,
             generation,
             self.menu_tx.clone(),
