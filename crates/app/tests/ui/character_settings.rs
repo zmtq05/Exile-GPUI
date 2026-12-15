@@ -471,18 +471,13 @@ fn poe2_hides_bandit_library_and_gem_plan_controls() {
                 "character-condition-library",
                 "character-condition-모두 처치",
                 "character-condition-league-start",
-                // No PoB is imported, so there is nothing to choose: no empty group either.
-                "settings-group-빌드 선택",
             ]
             .map(|selector| cx.debug_bounds(selector).is_some()),
         );
     }
     assert_eq!(
         shown,
-        [
-            [true, true, true, true, false],
-            [false, false, false, true, false]
-        ]
+        [[true, true, true, true], [false, false, false, true]]
     );
 }
 

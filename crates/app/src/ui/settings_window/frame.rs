@@ -49,7 +49,6 @@ impl SettingsWindow {
         }
         self.copy_diagnostics_task = None;
         self.copy_diagnostics_result = None;
-        self.preset_error = None;
         self.shortcut_error = None;
         self.font_open = false;
         self.pending_input_focus = None;
@@ -273,7 +272,11 @@ impl Render for SettingsWindow {
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
-            SettingsSection::Guide => self.guide_section(scale, cx),
+            SettingsSection::Guide => self.guide_section(
+                window.viewport_size().width >= theme.px(770., scale),
+                scale,
+                cx,
+            ),
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
             SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
@@ -560,7 +563,7 @@ impl Render for SettingsWindow {
                                     .items_start()
                                     .flex_shrink_0()
                                     .gap(theme.px(8., scale))
-                                    .mb(theme.px(14., scale))
+                                    .mb(theme.px(10., scale))
                                     .child(
                                         div()
                                             .flex()
