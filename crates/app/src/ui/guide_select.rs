@@ -176,6 +176,8 @@ impl Render for GuideSelect {
             )
             .child(
                 div()
+                    .flex()
+                    .justify_end()
                     .flex_shrink_0()
                     .px(theme.px(8., scale))
                     .pt(theme.px(6., scale))
@@ -184,7 +186,6 @@ impl Render for GuideSelect {
                     .border_color(theme::LINE)
                     .child(
                         theme::button("가져오기", ButtonKind::Primary, theme, scale)
-                            .w_full()
                             .id("guide-import")
                             .debug_selector(|| "guide-import".into())
                             .on_click(send(GuideSelectEvent::Import)),

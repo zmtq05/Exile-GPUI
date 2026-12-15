@@ -619,7 +619,7 @@ impl Render for MapInfoView {
                     )
                     .when(self.has_item_links, |footer| {
                         footer.child(
-                            theme::button("아이템 링크 열기 ↗", ButtonKind::Primary, theme, scale)
+                            theme::button("아이템 링크 열기 ↗", ButtonKind::Normal, theme, scale)
                                 .px(theme.px(8., scale))
                                 .text_size(theme.px(theme::TEXT_MD, scale))
                                 .id("map-info-item-links")
