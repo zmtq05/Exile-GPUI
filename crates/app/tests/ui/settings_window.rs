@@ -1098,19 +1098,24 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
 #[test]
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
     let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    // Short enough that the folder button is only reachable by scrolling.
+    let height = gpui::px(300.);
     opened
         .cx
-        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+        .simulate_resize(gpui::size(gpui::px(780.), height));
     opened.cx.run_until_parked();
     assert!(!dir.path().join("guide").exists());
-    // The folder button sits at the bottom of the page: scroll down to reach it, as a user would.
-    let row = opened
-        .cx
-        .debug_bounds("settings-guide-xp-penalty")
-        .unwrap()
-        .center();
+    let row = opened.cx.debug_bounds("settings-guide-xp-penalty").unwrap();
+    assert!(
+        opened
+            .cx
+            .debug_bounds("settings-open-guide-folder")
+            .unwrap()
+            .top()
+            > height
+    );
     opened.cx.simulate_event(gpui::ScrollEvent {
-        position: row,
+        position: row.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
         ..Default::default()
     });
@@ -1119,12 +1124,12 @@ fn unavailable_guide_folder_shows_an_error_until_section_change() {
         .cx
         .debug_bounds("settings-open-guide-folder")
         .unwrap();
-    assert!(button.bottom() <= gpui::px(620.), "{button:?}");
+    assert!(button.bottom() <= height, "{button:?}");
     opened.click("settings-open-guide-folder");
     opened.cx.run_until_parked();
     let error = opened.cx.debug_bounds("settings-shortcut-error").unwrap();
     assert!(
-        error.top() >= gpui::px(0.) && error.bottom() <= gpui::px(620.),
+        error.top() >= gpui::px(0.) && error.bottom() <= height,
         "the failure notice must be on screen: {error:?}"
     );
     opened.click("settings-section-일반");
