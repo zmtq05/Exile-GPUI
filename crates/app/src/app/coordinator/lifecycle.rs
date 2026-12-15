@@ -147,6 +147,7 @@ struct DatapackRestartBlockers {
     calibration_busy: bool,
     lab_importing: bool,
     menu_open: bool,
+    paste_busy: bool,
     transient_popup_open: bool,
     map_run_active: bool,
     campaign_timer_running: bool,
@@ -163,6 +164,7 @@ impl DatapackRestartBlockers {
             calibration_busy,
             lab_importing,
             menu_open,
+            paste_busy,
             transient_popup_open,
             map_run_active,
             campaign_timer_running,
@@ -175,6 +177,7 @@ impl DatapackRestartBlockers {
             || calibration_busy
             || lab_importing
             || menu_open
+            || paste_busy
             || transient_popup_open
             || map_run_active
             || campaign_timer_running
@@ -250,6 +253,7 @@ impl Coordinator {
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
             menu_open: self.menu_state.open.is_some(),
+            paste_busy: self.worker.has_pending() || !self.outcomes.is_empty(),
             transient_popup_open: self.overlays.acquire.is_some()
                 || self.overlays.item_menu.is_some()
                 || self.overlays.menu_widget.is_some()
@@ -1029,6 +1033,13 @@ mod datapack_tests {
         assert!(
             Blockers {
                 menu_open: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                paste_busy: true,
                 ..Default::default()
             }
             .is_blocked()
