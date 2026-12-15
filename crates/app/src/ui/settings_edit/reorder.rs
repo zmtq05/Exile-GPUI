@@ -90,7 +90,7 @@ impl DraggedRow {
 
 impl Render for DraggedRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let scale = window.scale_factor();
         let caption = |text: SharedString| {
             div()

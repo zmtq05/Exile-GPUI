@@ -90,7 +90,7 @@ impl SettingsWindow {
     }
 
     pub(in crate::ui::settings_window) fn apply_band(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let enabled = self.can_apply(cx);
         let saving = self.edits.is_saving();
         let can_revert = !saving && !self.any_composing(cx);

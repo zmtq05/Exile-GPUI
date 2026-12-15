@@ -14,7 +14,7 @@ impl SettingsWindow {
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
         let model = self.settings.read(cx);
         let state = model.datapack_state()?;
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let failed = matches!(state, UpdateState::Failed(_) | UpdateState::CheckFailed(_));
         let ready = matches!(state, UpdateState::Ready { .. });
         let unsaved = ready && self.has_unsaved_edits(cx);

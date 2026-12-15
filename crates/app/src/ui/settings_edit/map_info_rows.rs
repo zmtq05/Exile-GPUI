@@ -17,7 +17,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         let settings = &self.edits.pending.pending().map_info;
         let ready = !self.edits.is_saving();
         div()
@@ -188,7 +188,7 @@ impl SettingsWindow {
                         )
                         .child(
                             container_query(move |bounds, window, cx| {
-                                let theme = cx.global::<Theme>();
+                                let theme = &cx.global::<Theme>().settings();
                                 let text = window.text_style();
                                 let run = TextRun {
                                     len: label.len(),
@@ -331,7 +331,7 @@ impl SettingsWindow {
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         div()
             .relative()
             .flex()
@@ -373,7 +373,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().settings();
         div()
             .flex()
             .flex_col()

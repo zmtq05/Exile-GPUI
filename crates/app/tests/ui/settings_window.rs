@@ -2960,6 +2960,52 @@ fn search_editor_remains_visible_at_max_font_size() {
     assert!(editor.size.height > gpui::px(0.));
 }
 
+#[gpui::test]
+fn settings_controls_stop_growing_with_the_window() {
+    let (mut opened, _dir, _path) = open_search();
+    let (width, _) = SettingsWindow::content_size(48);
+    // Tall enough that no section clips its rows, which would hide them from the comparison.
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(width as f32 / scale), gpui::px(6000.)));
+    let mut painted = |size: u8, tab: &'static str| {
+        opened.cx.update(|_, cx| {
+            cx.global_mut::<Theme>().font_size = size;
+            cx.refresh_windows();
+        });
+        opened.cx.run_until_parked();
+        opened.click(tab);
+        opened.cx.run_until_parked();
+        opened.cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .map(|quad| (quad.bounds, quad.corner_radii, quad.border_widths))
+                .collect::<Vec<_>>()
+        })
+    };
+    for tab in [
+        "settings-section-일반",
+        "settings-section-고급",
+        "settings-section-지도 정보",
+        "settings-section-맵핑 트래커",
+        "settings-section-치트시트",
+        "settings-section-성유 / 감정",
+        "settings-section-편의 도구",
+        "settings-section-채팅 매크로",
+        "settings-section-검색 목록",
+        "settings-section-액트 가이드",
+        "settings-guide-tab-character",
+        "settings-guide-tab-gems",
+    ] {
+        let largest = painted(16, tab);
+        assert!(!largest.is_empty(), "{tab}");
+        assert!(painted(48, tab) == largest, "{tab} grew past the window");
+        assert!(painted(14, tab) != largest, "{tab} ignores the font size");
+    }
+}
+
 fn search_input(opened: &mut Opened, id: &str) -> Entity<TextInput> {
     opened
         .view
