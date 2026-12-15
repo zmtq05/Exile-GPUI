@@ -560,6 +560,12 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds(track).is_none());
+    assert!(
+        cx.debug_bounds(
+            "settings-datapack-update-unsaved:바뀐 설정을 저장하면 다시 시작하면서 함께 적용됩니다"
+        )
+        .is_some()
+    );
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     let restart = "settings-datapack-update-restart";
     let button = cx.debug_bounds(restart).unwrap().center();
@@ -1014,6 +1020,49 @@ fn note_window_with_write_failure(
     });
     std::fs::remove_file(path).unwrap();
     (dir, handle)
+}
+
+#[test]
+fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-datapack");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(620.)));
+    handle
+        .update(cx, |view, _, cx| {
+            view.settings.update(cx, |model, cx| {
+                model.track_datapack_update(Arc::new(UpdateControl::new().0));
+                model.set_datapack_state(UpdateState::Ready {
+                    patch: "3.29.3.5".into(),
+                });
+                cx.notify();
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click(cx, "qol-line-0");
+    cx.simulate_input("미저장");
+    click(cx, "settings-section-고급");
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
+    let restart = "settings-datapack-update-restart";
+    let restarting = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, cx| view.settings.read(cx).applying)
+            .unwrap()
+    };
+    click(cx, restart);
+    assert!(!restarting(cx));
+    let hint = "settings-datapack-update-unsaved:편의 도구에서 메모를 저장한 뒤 다시 시작하세요";
+    assert!(cx.debug_bounds(hint).is_some());
+
+    click(cx, "settings-section-편의 도구");
+    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+    click(cx, "qol-retry-note");
+    click(cx, "settings-section-고급");
+    assert!(cx.debug_bounds(hint).is_none());
+    assert!(!restarting(cx));
+    click(cx, restart);
+    assert!(restarting(cx));
 }
 
 #[test]
