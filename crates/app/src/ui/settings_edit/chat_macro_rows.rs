@@ -24,7 +24,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
         let enabled = settings.chat_macros.enabled;
         let keys = &settings.hotkeys;
@@ -77,7 +77,7 @@ impl SettingsWindow {
     }
 
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let list = &self.edits.pending.pending().chat_macros.fast_travel;
         let ready = !self.edits.is_saving();
         let column = div()
@@ -182,7 +182,7 @@ impl SettingsWindow {
     }
 
     fn custom_macro_row(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let list = &self.edits.pending.pending().chat_macros.custom;
         let ready = !self.edits.is_saving();
         let draft = self
@@ -286,7 +286,7 @@ impl SettingsWindow {
             .deleted_macro
             .as_ref()
             .filter(|row| row.key == key)?;
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         Some(
             div()
                 .flex()

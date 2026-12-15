@@ -123,7 +123,7 @@ struct SettingHint(&'static str);
 impl gpui::Render for SettingHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         theme::panel(theme, scale)
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)
@@ -172,7 +172,7 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
     }
 }
 
-fn issue(message: SharedString, warning: bool) -> Div {
+pub(super) fn issue(message: SharedString, warning: bool) -> Div {
     div()
         .min_w_0()
         .text_color(if warning {

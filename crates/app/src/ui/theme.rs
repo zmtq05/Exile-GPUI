@@ -198,15 +198,6 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
-    // Keep the settings controls reachable while the overlay grows.
-    pub(super) fn settings(&self) -> Self {
-        Self {
-            font_family: self.font_family.clone(),
-            font_size: self.font_size.min(16),
-            overlay_opacity: self.overlay_opacity,
-        }
-    }
-
     pub(crate) fn font(&self) -> gpui::Font {
         let mut font = gpui::font(self.font_family.clone());
         let name = self.font_family.to_ascii_lowercase();
@@ -466,50 +457,6 @@ pub(super) fn selection_rail(scale: f32) -> Div {
         .w(px(2., scale))
         .rounded_r(px(1., scale))
         .bg(ACCENT)
-}
-
-pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_stretch()
-        .h(theme.px(28., scale))
-        .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
-        .border_color(LINE_STRONG)
-        .bg(INK)
-        .overflow_hidden()
-}
-
-pub(super) fn segmented(
-    items: impl IntoIterator<Item = (SharedString, bool)>,
-    theme: &Theme,
-    scale: f32,
-) -> Vec<Div> {
-    items
-        .into_iter()
-        .enumerate()
-        .map(|(index, (label, active))| {
-            let cell = div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_w(theme.px(36., scale))
-                .px(theme.px(8., scale))
-                .text_size(theme.px(TEXT_MD, scale))
-                .line_height(theme.px(14., scale))
-                .cursor_pointer()
-                .when(index > 0, |cell| {
-                    cell.border_l(px(BORDER_WIDTH, scale)).border_color(LINE)
-                })
-                .child(label);
-            if active {
-                selected_label(cell.bg(ACCENT_BG))
-            } else {
-                cell.text_color(BODY_TEXT)
-                    .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
-            }
-        })
-        .collect()
 }
 
 pub(super) fn select_box(

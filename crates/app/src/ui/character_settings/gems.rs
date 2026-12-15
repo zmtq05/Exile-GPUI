@@ -24,7 +24,7 @@ impl CharacterSettings {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let plan = session.active_plan();
         let mut visible_gems = plan
             .into_iter()
@@ -92,7 +92,7 @@ fn gem_row(
     scale: f32,
     cx: &Context<CharacterSettings>,
 ) -> gpui::Stateful<Div> {
-    let theme = &cx.global::<Theme>().settings();
+    let theme = cx.global::<Theme>();
     let pack = session.pack();
     let names = &pack.names;
     let name = names

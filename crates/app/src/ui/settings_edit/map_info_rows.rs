@@ -17,14 +17,13 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let settings = &self.edits.pending.pending().map_info;
         let ready = !self.edits.is_saving();
         div()
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
             .child(
@@ -32,7 +31,7 @@ impl SettingsWindow {
                     "수치 기준치 (%, 0=끔)",
                     theme::settings_card_rows(
                         [theme::settings_card_row(theme, scale).child(
-                            div().flex().gap(theme.px(8., scale)).children(
+                            div().flex().flex_wrap().gap(theme.px(8., scale)).children(
                                 [
                                     (MapInfoMinQuantity, settings.min_quantity),
                                     (MapInfoMinRarity, settings.min_rarity),
@@ -188,7 +187,7 @@ impl SettingsWindow {
                         )
                         .child(
                             container_query(move |bounds, window, cx| {
-                                let theme = &cx.global::<Theme>().settings();
+                                let theme = cx.global::<Theme>();
                                 let text = window.text_style();
                                 let run = TextRun {
                                     len: label.len(),
@@ -248,10 +247,12 @@ impl SettingsWindow {
                 let gap = theme.px(8., scale);
                 let list = div()
                     .id("settings-map-mod-list")
+                    .debug_selector(|| "settings-map-mod-list".into())
+                    // Out of the flow, so the page never grows to fit every rule.
+                    .absolute()
+                    .size_full()
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_h_0()
                     .gap(gap)
                     .pl(theme.px(14., scale))
                     .pr(theme.px(4., scale) + theme::px(TRACK_WIDTH, scale))
@@ -312,7 +313,8 @@ impl SettingsWindow {
                     scale,
                 )
                 .flex_1()
-                .min_h_0()
+                // When the window is too short for the font, the page scrolls instead.
+                .min_h(theme.px(260., scale))
                 .when(!settings.enabled, |group| group.opacity(0.55))
             })
             .children(
@@ -331,7 +333,7 @@ impl SettingsWindow {
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         div()
             .relative()
             .flex()
@@ -373,7 +375,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         div()
             .flex()
             .flex_col()

@@ -263,7 +263,7 @@ impl CharacterSettings {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let number = row.number;
         let can_delete = row.can_delete();
         let selected = number == active;
@@ -489,7 +489,7 @@ impl CharacterSettings {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let poe1 = session.game() == Game::Poe1;
         let active = session.active_slot();
         let can_copy_pob = session.selected_raw_pob().is_some();
@@ -999,7 +999,7 @@ impl CharacterSettings {
 impl Render for CharacterSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let session = &self.model.read(cx).session;
         let poe1 = session.game() == Game::Poe1;
         let generation = session.view_generation();

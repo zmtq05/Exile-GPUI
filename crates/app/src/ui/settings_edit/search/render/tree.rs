@@ -274,7 +274,8 @@ impl SearchSection<'_, '_> {
             )
             .child(
                 self.row()
-                    .h(self.px(30.))
+                    .flex_wrap()
+                    .min_h(self.px(30.))
                     .px(self.px(6.))
                     .gap(self.px(4.))
                     .border_t(self.px(1.))
@@ -389,6 +390,7 @@ impl SearchSection<'_, '_> {
                     )
                 } else {
                     self.row()
+                        .flex_wrap()
                         .child(self.bind_button(
                             copy_button,
                             "search-copy-expression".into(),

@@ -425,9 +425,7 @@ fn settings_size_scales_with_font_and_fits_the_work_area() {
     assert_eq!(base, (780, 620));
     let larger = SettingsWindow::content_size(16);
     assert!(larger.0 > base.0 && larger.1 > base.1);
-    for size in 17..=48 {
-        assert_eq!(SettingsWindow::content_size(size), larger);
-    }
+    assert_eq!(SettingsWindow::content_size(21), (1170, 930));
     assert_eq!(settings_rect(work, larger, None), work);
 }
 

@@ -26,7 +26,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let can_reset = self.edits.can_restore_hotkey_defaults();
         let reset = div().flex().flex_wrap().child(edit_button(
             "모든 섹션의 단축키를 기본값으로 복원",
@@ -85,7 +85,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> [Div; 2] {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
         let ready = !self.edits.is_saving();
         let mode = settings.vendor_alert;
@@ -194,7 +194,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let enabled = !self.edits.is_saving();
         bind_edit_button(
             theme::settings_control(
@@ -224,7 +224,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let group = dragged.group();
         let index = dragged.index();
         let row = dragged.measure(row.flex_1().min_w_0());
@@ -270,7 +270,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
-        let theme = cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let debug = &self.edits.pending.pending().debug;
         DEBUG_FLAGS
             .into_iter()
@@ -296,7 +296,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> [Div; 2] {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         [
             theme::settings_group(
                 "경로",
@@ -323,7 +323,7 @@ impl SettingsWindow {
     }
 
     fn game_exe_names_row(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let names = &self.edits.pending.pending().paths.game_exe_names;
         let input = self
             .edit_input(GameExeNames)
@@ -427,7 +427,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let control = self
             .text_field(key, placeholder, scale, cx)
             .flex_initial()
@@ -444,7 +444,7 @@ impl SettingsWindow {
     ) -> Div {
         theme::settings_card_rows(
             [self.toggle_row(key, key.label(), checked, scale, cx)],
-            &cx.global::<Theme>().settings(),
+            cx.global::<Theme>(),
             scale,
         )
         .flex_shrink_0()
@@ -470,7 +470,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let ready = enabled && !self.edits.is_saving();
         let toggle = theme::settings_toggle(checked, theme, scale)
             .when(ready, |toggle| theme::settings_control_hover(toggle, false))
@@ -507,7 +507,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let editing = self.edits.recording_key() == Some(key);
         let unsupported = self
             .edits
@@ -623,7 +623,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let (range, step) = match key {
             LayoutScale | HintScale => (PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP as i32),
             _ => (MAP_ROLL_THRESHOLD_RANGE, 5),
@@ -666,7 +666,7 @@ impl SettingsWindow {
 
     fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
         let key = field.key;
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let value = (field.value)(self.edits.pending.pending());
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
         let ready = !self.edits.is_saving() && !input.is_composing();
@@ -722,7 +722,7 @@ impl SettingsWindow {
         let text = (!matches!(key, CustomMacroCommands | GameExeNames)
             || !input_state.is_composing())
         .then(|| input_state.text());
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let selector = key.name();
         let field = div()
             .relative()
@@ -794,7 +794,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let issues = self
             .edits
             .pending

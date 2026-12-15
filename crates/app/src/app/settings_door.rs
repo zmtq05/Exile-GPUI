@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    pin::pin,
     rc::Rc,
     time::Duration,
 };
@@ -10,7 +11,8 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
 };
 use exile_platform::{Hwnd, hook::HookEvent, window};
-use gpui::{App, AsyncApp, Entity, Subscription, Task};
+use futures::future::select;
+use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task, WindowHandle};
 
 use super::{
     MenuInput,
@@ -302,22 +304,31 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
             open.close(self.cx);
             return Err(error);
         }
+        let (changed_tx, changed) = async_channel::bounded(1);
         let resize = self.cx.update(|cx| {
+            let observer = cx.observe(&wiring.settings, move |_, _| {
+                // A full channel already has a wakeup pending.
+                let _ = changed_tx.try_send(());
+            });
             cx.spawn(async move |cx| {
+                let _observer = observer;
                 let mut applied = (work, font_size);
                 loop {
+                    // A font size change is followed at once, before another click can land.
                     // GPUI does not expose work-area-only changes, such as changes to the taskbar.
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
+                    select(
+                        pin!(changed.recv()),
+                        cx.background_executor().timer(Duration::from_millis(250)),
+                    )
+                    .await;
                     let Ok(font_size) = handle.read_with(cx, |view, _| view.ui().font_size) else {
                         break;
                     };
-                    let update = || -> Result<_> {
+                    let mut update = || -> Result<_> {
                         let (work, _) = window::settings_work_area(Some(hwnd))?;
                         let inputs = (work, font_size);
                         if inputs != applied {
-                            resize_settings(hwnd, work, SettingsWindow::content_size(font_size))?;
+                            follow_font_size(cx, handle, hwnd, work, font_size)?;
                         }
                         Ok(inputs)
                     };
@@ -410,10 +421,39 @@ fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> R
     Ok(())
 }
 
-fn resize_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> Result<()> {
+/// Resize the window for its font size, keeping a clicked step button under the cursor.
+fn follow_font_size(
+    cx: &mut AsyncApp,
+    handle: WindowHandle<SettingsWindow>,
+    hwnd: Hwnd,
+    work: PhysicalRect,
+    font_size: u8,
+) -> Result<()> {
+    let size = SettingsWindow::content_size(font_size);
+    let anchor = handle.update(cx, |view, _, _| view.take_size_anchor())?;
+    let before = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
+    resize_settings(hwnd, work, size, before)?;
+    let Some(anchor) = anchor else {
+        return Ok(());
+    };
+    // Lay out at the new size now; waiting for the next frame would show the button moving.
+    let moved = cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        anchor.moved_origin(before, window.scale_factor())
+    })?;
+    resize_settings(hwnd, work, size, moved)
+}
+
+/// Give the window `size` with its top-left corner at that of `from`, kept inside `work`.
+fn resize_settings(
+    hwnd: Hwnd,
+    work: PhysicalRect,
+    size: (u32, u32),
+    from: PhysicalRect,
+) -> Result<()> {
     let current = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
     let frame = window::settings_frame(hwnd, current)?;
-    let rect = settings_rect(work, with_frame(size, frame), Some(current));
+    let rect = settings_rect(work, with_frame(size, frame), Some(from));
     if rect != current {
         place_overlay_and_measure(hwnd, rect).context("설정 창을 배치하지 못했습니다")?;
     }

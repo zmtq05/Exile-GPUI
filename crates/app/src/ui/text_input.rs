@@ -646,7 +646,7 @@ impl EntityInputHandler for TextInput {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = &cx.global::<theme::Theme>().settings();
+        let theme = cx.global::<theme::Theme>();
         let focused = self.focus_handle.is_focused(window);
         theme::settings_field(theme, scale)
             .id("text-input")

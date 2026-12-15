@@ -205,7 +205,7 @@ pub struct Debug {
     pub save_failed_captures: bool,
 }
 
-const FONT_SIZE_RANGE: std::ops::RangeInclusive<u8> = 8..=48;
+pub const FONT_SIZE_RANGE: RangeInclusive<u8> = 8..=48;
 
 pub const OVERLAY_OPACITY_RANGE: RangeInclusive<u8> = 20..=100;
 pub const AUTO_CLOSE_MINUTES_RANGE: RangeInclusive<u16> = 0..=120;

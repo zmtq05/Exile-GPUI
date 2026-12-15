@@ -31,16 +31,15 @@ pub(super) const FIRST_CONDITION_CHILD: usize = 5;
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn search_section(
         &self,
-        theme: &Theme,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let ui = self.search_ui(theme, scale, cx);
+        let ui = self.search_ui(scale, cx);
         let content = ui
             .column()
             .flex_1()
-            .min_h_0()
-            .overflow_hidden()
+            // When the window is too short for the font, the page scrolls instead.
+            .min_h(ui.px(260.))
             .debug_selector(|| "search-editor".into());
         match &self.search.state {
             LoadState::Loading if ui.saving => content.child(
@@ -90,7 +89,6 @@ impl SettingsWindow {
     }
     pub(in crate::ui::settings_window) fn search_footer(
         &self,
-        theme: &Theme,
         scale: f32,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -98,19 +96,18 @@ impl SettingsWindow {
             return None;
         };
         Some(
-            self.search_ui(theme, scale, cx)
+            self.search_ui(scale, cx)
                 .footer(ready, self.edits.is_saving()),
         )
     }
 
     fn search_ui<'a, 'app>(
         &'a self,
-        theme: &'a Theme,
         scale: f32,
         cx: &'a Context<'app, Self>,
     ) -> SearchSection<'a, 'app> {
         SearchSection {
-            theme,
+            theme: cx.global::<Theme>(),
             names: &self.session.read(cx).session.pack().names,
             scale,
             cx,
@@ -749,15 +746,19 @@ impl SearchSection<'_, '_> {
                 );
                 self.button(
                     format!("search-issue-{index}"),
-                    format!(
-                        "{} {position}: {}  이동 →",
-                        theme::glyph::DOT,
-                        issue.message
-                    ),
+                    "",
                     ButtonKind::Quiet,
                     true,
                     Action::Select(issue.list, issue.entry),
                 )
+                .justify_start()
+                .gap(self.px(8.))
+                .child(div().min_w_0().truncate().child(format!(
+                    "{} {position}: {}",
+                    theme::glyph::DOT,
+                    issue.message
+                )))
+                .child(div().flex_shrink_0().child("이동 →"))
                 .text_color(if issue.warning {
                     theme::SETTINGS_CAUTION
                 } else {

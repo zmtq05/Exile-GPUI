@@ -144,7 +144,7 @@ impl SettingsWindow {
 
 impl SettingsWindow {
     fn help_toggle(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let open = self.help_open;
         div()
             .flex()
@@ -188,7 +188,7 @@ impl SettingsWindow {
     }
 
     fn close_warning(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let button = |id: &'static str, label: &'static str, kind, discard: bool| {
             theme::settings_control(label, kind, theme, scale)
                 .id(id)
@@ -268,7 +268,7 @@ impl Render for SettingsWindow {
         let scale = window.scale_factor();
         let selected_section = self.section.get();
         let help = section_help(selected_section, self.poe1);
-        let theme = &cx.global::<Theme>().settings();
+        let theme = cx.global::<Theme>();
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
@@ -283,7 +283,7 @@ impl Render for SettingsWindow {
             SettingsSection::Anoints => self.anoints_section(scale, cx),
             SettingsSection::Qol => self.qol_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
-            SettingsSection::SearchStrings => self.search_section(theme, scale, cx),
+            SettingsSection::SearchStrings => self.search_section(scale, cx),
         };
         let border = theme::px(theme::BORDER_WIDTH, scale);
         let session = &self.session.read(cx).session;
@@ -527,20 +527,19 @@ impl Render for SettingsWindow {
                             .flex_auto()
                             .min_w_0()
                             .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.content_scroll)
                             .when_else(
                                 selected_section == SettingsSection::SearchStrings,
                                 |content| {
                                     content
                                         .flex_1()
-                                        .overflow_hidden()
                                         .px(theme.px(16., scale))
                                         .pt(theme.px(12., scale))
                                         .pb_0()
                                 },
                                 |content| {
                                     content
-                                        .overflow_y_scroll()
-                                        .track_scroll(&self.content_scroll)
                                         .px(theme.px(20., scale))
                                         .pt(theme.px(14., scale))
                                         .pb(theme.px(10., scale))
@@ -606,19 +605,17 @@ impl Render for SettingsWindow {
                             .min_w_0()
                             .min_h_0()
                             .child(content)
-                            .when(selected_section != SettingsSection::SearchStrings, |body| {
-                                body.child(vertical_scrollbar(
-                                    &self.content_scroll,
-                                    "settings-content",
-                                    scale,
-                                ))
-                            })
+                            .child(vertical_scrollbar(
+                                &self.content_scroll,
+                                "settings-content",
+                                scale,
+                            ))
                     }),
             );
         let frame = frame.when(
             selected_section == SettingsSection::SearchStrings,
             |frame| {
-                frame.when_some(self.search_footer(theme, scale, cx), |frame, footer| {
+                frame.when_some(self.search_footer(scale, cx), |frame, footer| {
                     frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                         this.disarm_close(cx);
                     })))

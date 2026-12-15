@@ -592,19 +592,95 @@ fn font_size_steps_by_one_and_stops_at_8_and_48() {
     assert_eq!(opened.changes(), [ui("Gulim", 8), ui("Gulim", 9)]);
 }
 
+fn type_font_size(opened: &mut Opened, text: &str) {
+    opened.click("settings-size-input");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input(text);
+}
+
 #[test]
-fn font_size_presets_select_and_out_of_range_shows_a_custom_cell() {
-    for (custom, selector, preset, before) in [
-        (11, "settings-size-11", "settings-size-12", true),
-        (17, "settings-size-17", "settings-size-16", false),
+fn typed_font_size_applies_on_enter_and_rejects_other_values() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    type_font_size(&mut opened, "21");
+    assert!(opened.changes().is_empty());
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(opened.changes(), [ui("Gulim", 21)]);
+
+    for bad in ["7", "49", "300", "1.5", "큰"] {
+        type_font_size(&mut opened, bad);
+        opened.cx.simulate_keystrokes("enter");
+        assert!(opened.shows("settings-size-error"), "{bad}");
+        assert_eq!(opened.changes().len(), 1, "{bad}");
+        type_font_size(&mut opened, "2");
+        assert!(!opened.shows("settings-size-error"), "{bad}");
+    }
+    for (edge, count) in [("8", 2), ("48", 3)] {
+        type_font_size(&mut opened, edge);
+        opened.cx.simulate_keystrokes("enter");
+        assert_eq!(opened.changes().len(), count);
+        assert_eq!(
+            opened.changes().last(),
+            Some(&ui("Gulim", edge.parse().unwrap()))
+        );
+    }
+}
+
+#[test]
+fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+
+    type_font_size(&mut opened, "20");
+    opened.click("settings-font-select");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes(), [ui("Gulim", 20)]);
+
+    type_font_size(&mut opened, "99");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("settings-size-error"));
+    opened.click("settings-font-select");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-size-error"));
+    assert_eq!(opened.changes(), [ui("Gulim", 20)]);
+    // The field is back at 20, so a step continues from there.
+    opened.click("settings-size-plus");
+    assert_eq!(opened.changes().last(), Some(&ui("Gulim", 21)));
+}
+
+#[test]
+fn font_size_steps_continue_from_a_typed_size() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    // Back to the current size: nothing resizes, so nothing may wait to move the window.
+    type_font_size(&mut opened, "13");
+    opened.click("settings-size-plus");
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty());
+    let anchor = opened
+        .view
+        .update(opened.cx, |view, _| view.take_size_anchor());
+    assert!(anchor.is_none());
+
+    type_font_size(&mut opened, "30");
+    opened.click("settings-size-plus");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes(), [ui("Gulim", 31)]);
+    type_font_size(&mut opened, "abc");
+    opened.click("settings-size-minus");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes().last(), Some(&ui("Gulim", 30)));
+    for (limit, button, expected) in [
+        (48, "settings-size-plus", 21),
+        (8, "settings-size-minus", 19),
     ] {
-        let (mut opened, _dir) = open(ui("Gulim", custom));
-        let cell = opened.cx.debug_bounds(selector).unwrap();
-        let adjacent = opened.cx.debug_bounds(preset).unwrap();
-        assert_eq!(cell.left() < adjacent.left(), before);
-        opened.click("settings-size-13");
-        assert_eq!(opened.changes(), [ui("Gulim", 13)]);
-        assert!(!opened.shows(selector));
+        let (mut opened, _dir) = open(ui("Gulim", limit));
+        type_font_size(&mut opened, "20");
+        opened.click(button);
+        assert_eq!(opened.changes(), [ui("Gulim", expected)]);
     }
 }
 
@@ -2960,50 +3036,76 @@ fn search_editor_remains_visible_at_max_font_size() {
     assert!(editor.size.height > gpui::px(0.));
 }
 
+/// Switch to the largest font on a 1920×1040 work area, smaller than the window wants to be.
+fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
+    let scale = opened.cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        cx.refresh_windows();
+        window.scale_factor()
+    });
+    let size = gpui::size(gpui::px(1920. / scale), gpui::px(1040. / scale));
+    opened.cx.simulate_resize(size);
+    opened.cx.run_until_parked();
+    size
+}
+
+/// Scroll the page to its end with the wheel over the section title.
+fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
+    opened.cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(size.width * 0.5, size.height * 0.2),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
+        ..Default::default()
+    });
+    opened.cx.run_until_parked();
+}
+
 #[gpui::test]
-fn settings_controls_stop_growing_with_the_window() {
+fn search_lists_stay_reachable_at_max_font_size_on_a_small_screen() {
     let (mut opened, _dir, _path) = open_search();
-    let (width, _) = SettingsWindow::content_size(48);
-    // Tall enough that no section clips its rows, which would hide them from the comparison.
-    let scale = opened.cx.update(|window, _| window.scale_factor());
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(width as f32 / scale), gpui::px(6000.)));
-    let mut painted = |size: u8, tab: &'static str| {
-        opened.cx.update(|_, cx| {
-            cx.global_mut::<Theme>().font_size = size;
-            cx.refresh_windows();
-        });
-        opened.cx.run_until_parked();
-        opened.click(tab);
-        opened.cx.run_until_parked();
-        opened.cx.update(|window, _| {
-            window
-                .painted_quads()
-                .into_iter()
-                .map(|quad| (quad.bounds, quad.corner_radii, quad.border_widths))
-                .collect::<Vec<_>>()
-        })
-    };
-    for tab in [
-        "settings-section-일반",
-        "settings-section-고급",
-        "settings-section-지도 정보",
-        "settings-section-맵핑 트래커",
-        "settings-section-치트시트",
-        "settings-section-성유 / 감정",
-        "settings-section-편의 도구",
-        "settings-section-채팅 매크로",
-        "settings-section-검색 목록",
-        "settings-section-액트 가이드",
-        "settings-guide-tab-character",
-        "settings-guide-tab-gems",
-    ] {
-        let largest = painted(16, tab);
-        assert!(!largest.is_empty(), "{tab}");
-        assert!(painted(48, tab) == largest, "{tab} grew past the window");
-        assert!(painted(14, tab) != largest, "{tab} ignores the font size");
+    let size = cramp(&mut opened);
+    let delete = opened.cx.debug_bounds("search-entry-0-delete").unwrap();
+    let editor = opened.cx.debug_bounds("search-entry-editor").unwrap();
+    assert!(delete.right() <= editor.right(), "{delete:?} {editor:?}");
+    let entries = opened.cx.debug_bounds("search-entries").unwrap();
+    assert!(entries.size.height >= delete.size.height, "{entries:?}");
+
+    scroll_page(&mut opened, size);
+    let footer = opened.cx.debug_bounds("search-save").unwrap();
+    for selector in ["search-add-strings", "search-add-template"] {
+        let button = opened.cx.debug_bounds(selector).unwrap();
+        assert!(button.bottom() <= footer.top(), "{selector} {button:?}");
+        assert!(button.right() <= editor.left(), "{selector} {button:?}");
     }
+}
+
+#[gpui::test]
+fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    let (width, height) = SettingsWindow::content_size(14);
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened.cx.simulate_resize(gpui::size(
+        gpui::px(width as f32 / scale),
+        gpui::px(height as f32 / scale),
+    ));
+    opened.cx.run_until_parked();
+    // At the usual size the rules scroll in their own list and the page does not.
+    let list = opened.cx.debug_bounds("settings-map-mod-list").unwrap();
+    assert!(list.bottom() < gpui::px(height as f32 / scale), "{list:?}");
+
+    let size = cramp(&mut opened);
+    let stepper = opened
+        .cx
+        .debug_bounds("settings-min_pack_size-plus")
+        .unwrap();
+    assert!(stepper.right() <= size.width, "{stepper:?}");
+    scroll_page(&mut opened, size);
+    let list = opened.cx.debug_bounds("settings-map-mod-list").unwrap();
+    assert!(list.size.height >= stepper.size.height * 2., "{list:?}");
+    assert!(
+        list.top() >= gpui::px(0.) && list.bottom() <= size.height,
+        "{list:?}"
+    );
 }
 
 fn search_input(opened: &mut Opened, id: &str) -> Entity<TextInput> {
@@ -3445,37 +3547,172 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
     }
 }
 
-#[gpui::test]
-fn plus_stays_under_cursor_after_sixteen() {
-    let (opened, _dir) = open(ui("Gulim", 16));
-    opened.cx.update(|_, cx| {
-        cx.global_mut::<Theme>().font_size = 16;
-        cx.refresh_windows();
-    });
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(892.), gpui::px(709.)));
-    opened.cx.run_until_parked();
-    let center = opened
-        .cx
-        .debug_bounds("settings-size-plus")
-        .unwrap()
-        .center();
-    for size in 17..=21 {
-        opened.cx.simulate_click(center, Modifiers::default());
-        assert_eq!(opened.changes().last(), Some(&ui("Gulim", size)));
-        opened.cx.update(|_, cx| {
-            cx.global_mut::<Theme>().font_size = size;
+/// A settings window on a virtual desktop, resized and moved the way the app does it.
+struct OnScreen {
+    opened: Opened,
+    _dir: TempDir,
+    work: PhysicalRect,
+    window: PhysicalRect,
+    scale: f32,
+}
+
+impl OnScreen {
+    fn new(font_size: u8, work: PhysicalRect) -> Self {
+        let (opened, dir) = open(ui("Gulim", font_size));
+        let scale = opened.cx.update(|window, cx| {
+            cx.global_mut::<Theme>().font_size = font_size;
             cx.refresh_windows();
+            window.scale_factor()
         });
-        opened.cx.run_until_parked();
-        assert_eq!(
-            opened
-                .cx
-                .debug_bounds("settings-size-plus")
-                .unwrap()
-                .center(),
-            center
+        let window = settings_rect(work, SettingsWindow::content_size(font_size), None);
+        let mut screen = Self {
+            opened,
+            _dir: dir,
+            work,
+            window,
+            scale,
+        };
+        screen.lay_out();
+        screen
+    }
+
+    fn lay_out(&mut self) {
+        self.opened.cx.simulate_resize(gpui::size(
+            gpui::px(self.window.width as f32 / self.scale),
+            gpui::px(self.window.height as f32 / self.scale),
+        ));
+        self.opened.cx.run_until_parked();
+    }
+
+    /// The button's left, top, right and bottom edges on the screen.
+    fn button(&mut self, selector: &'static str) -> [f32; 4] {
+        let bounds = self.opened.cx.debug_bounds(selector).unwrap();
+        let (x, y) = (self.window.x as f32, self.window.y as f32);
+        [
+            x + f32::from(bounds.left()) * self.scale,
+            y + f32::from(bounds.top()) * self.scale,
+            x + f32::from(bounds.right()) * self.scale,
+            y + f32::from(bounds.bottom()) * self.scale,
+        ]
+    }
+
+    /// Click at a fixed screen position and let the window follow the new font size.
+    fn click(&mut self, (x, y): (f32, f32)) {
+        self.opened.cx.simulate_click(
+            gpui::point(
+                gpui::px((x - self.window.x as f32) / self.scale),
+                gpui::px((y - self.window.y as f32) / self.scale),
+            ),
+            Modifiers::default(),
+        );
+        let ui = self.opened.changes().last().unwrap().clone();
+        self.opened
+            .settings
+            .update(self.opened.cx, |settings, cx| settings.apply(ui, cx));
+        let (anchor, size) = self.opened.view.update(self.opened.cx, |view, _| {
+            (
+                view.take_size_anchor().expect("the click must hit a step"),
+                SettingsWindow::content_size(view.ui().font_size),
+            )
+        });
+        let before = self.window;
+        self.window = settings_rect(self.work, size, Some(before));
+        self.lay_out();
+        let moved = anchor.moved_origin(before, self.scale);
+        self.window = settings_rect(self.work, size, Some(moved));
+    }
+}
+
+#[gpui::test]
+fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
+    let work = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 2560,
+        height: 1400,
+    };
+    for (start, end, selector) in [
+        (14_u8, 24_u8, "settings-size-plus"),
+        (24, 10, "settings-size-minus"),
+    ] {
+        // Near the corners too: the button itself grows and shrinks around the cursor.
+        for (fx, fy) in [(0.5, 0.5), (0.1, 0.1), (0.9, 0.9)] {
+            let mut screen = OnScreen::new(start, work);
+            let [left, top, right, bottom] = screen.button(selector);
+            let cursor = (left + (right - left) * fx, top + (bottom - top) * fy);
+            let mut size = start;
+            while size != end {
+                let window = screen.window;
+                let [left, _, right, _] = screen.button(selector);
+                let width = right - left;
+                screen.click(cursor);
+                size = if end > start { size + 1 } else { size - 1 };
+                assert_eq!(screen.opened.changes().last(), Some(&ui("Gulim", size)));
+                assert_eq!(
+                    screen
+                        .opened
+                        .cx
+                        .update(|_, cx| cx.global::<Theme>().font_size),
+                    size
+                );
+
+                let [left, top, right, bottom] = screen.button(selector);
+                if fx == 0.5 && (16..=21).contains(&size) {
+                    assert!(
+                        ((left + right) / 2. - cursor.0).abs() <= 1.,
+                        "{size}: {left} {right} {cursor:?}"
+                    );
+                    assert!(
+                        ((top + bottom) / 2. - cursor.1).abs() <= 1.,
+                        "{size}: {top} {bottom} {cursor:?}"
+                    );
+                }
+                assert!(
+                    (left..right).contains(&cursor.0) && (top..bottom).contains(&cursor.1),
+                    "{size}: {cursor:?} outside {:?}",
+                    (left, top, right, bottom),
+                );
+
+                let grew = |before: f32, after: f32| {
+                    if end > start {
+                        after > before
+                    } else {
+                        after < before
+                    }
+                };
+                assert!(
+                    grew(window.width as f32, screen.window.width as f32),
+                    "{size}"
+                );
+                assert!(
+                    grew(window.height as f32, screen.window.height as f32),
+                    "{size}"
+                );
+                assert!(grew(width, right - left), "{size}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn font_size_steps_never_push_the_window_off_the_work_area() {
+    let work = PhysicalRect {
+        x: -1280,
+        y: 40,
+        width: 1280,
+        height: 984,
+    };
+    let mut screen = OnScreen::new(14, work);
+    for _ in 14..48 {
+        let [left, top, right, bottom] = screen.button("settings-size-plus");
+        screen.click(((left + right) / 2., (top + bottom) / 2.));
+        let window = screen.window;
+        assert!(window.x >= work.x && window.y >= work.y, "{window:?}");
+        assert!(
+            window.x + window.width as i32 <= work.x + work.width as i32
+                && window.y + window.height as i32 <= work.y + work.height as i32,
+            "{window:?}"
         );
     }
+    assert_eq!(screen.opened.changes().last(), Some(&ui("Gulim", 48)));
 }
