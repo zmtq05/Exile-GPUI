@@ -489,7 +489,7 @@ impl Render for SettingsWindow {
                             .hover(|style| {
                                 style.bg(theme::SETTINGS_EMBER).text_color(gpui::white())
                             })
-                            .child("✕")
+                            .child(theme::glyph::CLOSE)
                             .debug_selector(|| "settings-close".into())
                             .id("settings-close")
                             .capture_any_mouse_down(cx.listener(Self::block_composing_press))

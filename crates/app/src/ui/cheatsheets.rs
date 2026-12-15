@@ -267,13 +267,11 @@ fn cell_value(name: &'static str, cell: &SheetColumn, theme: &Theme, scale: f32)
         .text_color(color)
         .when(cell.highlight == Highlight::High, |value| {
             value.font_weight(FontWeight::BOLD).child(
-                div()
-                    .flex_shrink_0()
+                theme::symbol(theme::glyph::MARK)
                     .pt(theme.px(3., scale))
                     .text_size(theme.px(theme::TEXT_XS, scale))
                     .line_height(theme.px(10., scale))
-                    .text_color(theme::BONE)
-                    .child("◆"),
+                    .text_color(theme::BONE),
             )
         })
         .child(
@@ -595,14 +593,24 @@ impl Render for CheatSheetView {
                                 .items_center()
                                 .gap(theme.px(4., scale))
                                 .child(
-                                    div()
+                                    theme::symbol(theme::glyph::MARK)
                                         .text_size(theme.px(theme::TEXT_XS, scale))
-                                        .text_color(theme::BONE)
-                                        .child("◆"),
+                                        .text_color(theme::BONE),
                                 )
                                 .child("우선 배치"),
                         )
-                        .child(div().text_color(theme::DANGER).child("■ 기피"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme.px(4., scale))
+                                .text_color(theme::DANGER)
+                                .child(
+                                    theme::symbol(theme::glyph::AVOID)
+                                        .text_size(theme.px(theme::TEXT_XS, scale)),
+                                )
+                                .child("기피"),
+                        )
                         .child(
                             div()
                                 .debug_selector(move || {
