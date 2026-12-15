@@ -1,10 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use datapack_build::convert_route::{RouteJson, convert_act, step_id_hash};
+use datapack_build::convert_route::{RouteJson, convert_act};
 use datapack_build::exceptions::Exceptions;
 use exile_core::datapack::{Names, QuestRewards};
-use exile_core::guide::conditions::{Bandit, When};
 use exile_core::guide::{GuideFile, parse_file};
 use serde_json::{Value, json};
 
@@ -33,43 +32,6 @@ fn parsed(r: &RouteJson) -> GuideFile {
     parse_file(Path::new("act-1.toml"), &convert(r).0).unwrap()
 }
 
-#[test]
-fn id_hash_examples() {
-    let refs = BTreeMap::from([(
-        "monster".into(),
-        "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".into(),
-    )]);
-    assert_eq!(
-        step_id_hash("Kill {monster}", &[], &refs, &When::default()),
-        "1b6700"
-    );
-    let refs = BTreeMap::from([("area".into(), "area:1_1_town".into())]);
-    let when = When {
-        bandit: Some(vec![Bandit::Alira, Bandit::None]),
-        league_start: Some(true),
-        ..When::default()
-    };
-    assert_eq!(
-        step_id_hash("{area} ➞ Waypoint", &["Talk to {npc}".into()], &refs, &when),
-        "487bbd"
-    );
-}
-#[test]
-fn hash_normalizes_unicode_and_edge_whitespace() {
-    assert_eq!(
-        step_id_hash(" é ", &[" é ".into()], &BTreeMap::new(), &When::default()),
-        step_id_hash(
-            "e\u{301}",
-            &["e\u{301}".into()],
-            &BTreeMap::new(),
-            &When::default()
-        )
-    );
-    assert_ne!(
-        step_id_hash("a b", &[], &BTreeMap::new(), &When::default()),
-        step_id_hash("a  b", &[], &BTreeMap::new(), &When::default())
-    );
-}
 #[test]
 fn matches_fixture() {
     let r = serde_json::from_str(include_str!("../fixtures/routes_act1.json")).unwrap();
@@ -222,13 +184,8 @@ fn inline_icons_stay_with_their_fragments() {
         step.text,
         "{@area_move}➞ {area}, kill {@kill}{monster}, complete {@quest}{quest}, then {@waypoint}Waypoint ➞ {area2}"
     );
-    let hash = step_id_hash(
-        "➞ {area}, kill {monster}, complete {quest}, then Waypoint ➞ {area2}",
-        &[],
-        &step.refs,
-        &step.when,
-    );
-    assert_eq!(step.id.as_str(), format!("a1.1_1_1.{hash}"));
+    // The ID hashes the text without inline icons.
+    assert_eq!(step.id.as_str(), "a1.1_1_1.7bdd4c");
 }
 
 #[test]

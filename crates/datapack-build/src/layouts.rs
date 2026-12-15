@@ -307,8 +307,10 @@ pub(crate) fn read_cache(cache: &Path) -> anyhow::Result<Option<(Vec<String>, Pa
 mod tests {
     use std::collections::BTreeMap;
     use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
+    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
 
     use super::*;
 
@@ -320,36 +322,76 @@ mod tests {
         bytes
     }
 
-    fn serve(files: BTreeMap<String, Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>) {
+    struct TestServer {
+        base: String,
+        seen: Arc<Mutex<Vec<String>>>,
+        addr: SocketAddr,
+        stop: Arc<AtomicBool>,
+        worker: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            let _ = TcpStream::connect(self.addr);
+            if let Some(worker) = self.worker.take()
+                && let Err(error) = worker.join()
+                && !thread::panicking()
+            {
+                std::panic::resume_unwind(error);
+            }
+        }
+    }
+
+    fn serve(files: BTreeMap<String, Vec<u8>>) -> TestServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        let addr = listener.local_addr().unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
-        let files = Arc::new(files);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let (files, log) = (Arc::clone(&files), Arc::clone(&log));
-                std::thread::spawn(move || {
-                    let mut reader = BufReader::new(stream.try_clone().unwrap());
-                    let mut request = String::new();
-                    reader.read_line(&mut request).unwrap();
-                    let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-                    log.lock().unwrap().push(path.clone());
-                    let mut stream = stream;
-                    let (status, body) = match files.get(&path) {
-                        Some(body) => ("200 OK", body.as_slice()),
-                        None => ("404 Not Found", &b"missing"[..]),
-                    };
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(body);
-                });
-            }
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let worker = thread::spawn(move || {
+            thread::scope(|scope| {
+                for stream in listener.incoming() {
+                    if stopping.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let stream = stream.unwrap();
+                    let (files, log) = (&files, &log);
+                    scope.spawn(move || respond(stream, files, log));
+                }
+            });
         });
-        (base, seen)
+        TestServer {
+            base: format!("http://{addr}"),
+            seen,
+            addr,
+            stop,
+            worker: Some(worker),
+        }
+    }
+
+    fn respond(mut stream: TcpStream, files: &BTreeMap<String, Vec<u8>>, log: &Mutex<Vec<String>>) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut request = String::new();
+        if !matches!(BufReader::new(&stream).read_line(&mut request), Ok(n) if n > 0) {
+            return;
+        }
+        let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+        log.lock().unwrap().push(path.clone());
+
+        let (status, body) = match files.get(&path) {
+            Some(body) => ("200 OK", body.as_slice()),
+            None => ("404 Not Found", &b"missing"[..]),
+        };
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(body);
     }
 
     fn branch(version: u64, names: &[&str], image: &[u8]) -> BTreeMap<String, Vec<u8>> {
@@ -376,12 +418,12 @@ mod tests {
 
     #[test]
     fn downloads_once_per_version_and_mirrors_the_list() {
-        let (base, seen) = serve(branch(3, &NAMES, &jpeg()));
+        let server = serve(branch(3, &NAMES, &jpeg()));
         let build = tempfile::tempdir().unwrap();
         let cache = cache_dir(build.path());
         let source = source(Game::Poe1);
 
-        let first = run_with(&base, &source, build.path()).unwrap();
+        let first = run_with(&server.base, &source, build.path()).unwrap();
         assert_eq!(
             first,
             Report {
@@ -394,22 +436,24 @@ mod tests {
             assert!(cache.join("zones").join(name).is_file(), "{name}");
         }
         assert!(
-            seen.lock()
+            server
+                .seen
+                .lock()
                 .unwrap()
                 .contains(&"/layouts/zones/1_1_2%201.jpg".to_owned())
         );
         let (names, _) = read_cache(&cache).unwrap().unwrap();
         assert_eq!(names, NAMES);
 
-        let requests = seen.lock().unwrap().len();
-        let second = run_with(&base, &source, build.path()).unwrap();
+        let requests = server.seen.lock().unwrap().len();
+        let second = run_with(&server.base, &source, build.path()).unwrap();
         assert_eq!(second.downloaded, 0);
-        assert_eq!(seen.lock().unwrap().len(), requests + 2);
+        assert_eq!(server.seen.lock().unwrap().len(), requests + 2);
     }
 
     #[test]
     fn a_new_version_replaces_cached_pictures_and_drops_stale_ones() {
-        let (base, _) = serve(branch(4, &NAMES, &jpeg()));
+        let server = serve(branch(4, &NAMES, &jpeg()));
         let build = tempfile::tempdir().unwrap();
         let cache = cache_dir(build.path());
         let zones = cache.join("zones");
@@ -418,7 +462,7 @@ mod tests {
         fs::write(zones.join("1_1_2 1.jpg"), b"old").unwrap();
         fs::write(zones.join("9_9_9 1.jpg"), b"old").unwrap();
 
-        let report = run_with(&base, &source(Game::Poe1), build.path()).unwrap();
+        let report = run_with(&server.base, &source(Game::Poe1), build.path()).unwrap();
         assert_eq!(report.downloaded, 3);
         assert!(decodes_as_jpeg(
             &fs::read(zones.join("1_1_2 1.jpg")).unwrap()
@@ -428,9 +472,9 @@ mod tests {
 
     #[test]
     fn a_non_jpeg_body_fails_without_leaving_a_picture_or_a_list() {
-        let (base, _) = serve(branch(1, &["1_1_2 1.jpg"], b"<html>nope</html>"));
+        let server = serve(branch(1, &["1_1_2 1.jpg"], b"<html>nope</html>"));
         let build = tempfile::tempdir().unwrap();
-        let error = run_with(&base, &source(Game::Poe1), build.path()).unwrap_err();
+        let error = run_with(&server.base, &source(Game::Poe1), build.path()).unwrap_err();
         assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
         assert!(!cache_dir(build.path()).exists());
         assert!(read_cache(&cache_dir(build.path())).unwrap().is_none());
@@ -444,8 +488,8 @@ mod tests {
         let source = source(Game::Poe1);
         let image = jpeg();
         let v1 = branch(1, &NAMES, &image);
-        let (base, _) = serve(v1.clone());
-        run_with(&base, &source, &build).unwrap();
+        let server = serve(v1.clone());
+        run_with(&server.base, &source, &build).unwrap();
 
         let mut updated = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut updated)
@@ -456,8 +500,8 @@ mod tests {
             "/layouts/zones/1_1_2%202.jpg".into(),
             b"not a JPEG".to_vec(),
         );
-        let (base, _) = serve(v2);
-        let error = run_with(&base, &source, &build).unwrap_err();
+        let server = serve(v2);
+        let error = run_with(&server.base, &source, &build).unwrap_err();
         assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
         for file in [VERSION_FILE, LIST_FILE] {
             assert_eq!(
@@ -552,29 +596,29 @@ mod tests {
 
     #[test]
     fn a_broken_cached_picture_is_downloaded_again_but_good_ones_are_not() {
-        let (base, seen) = serve(branch(5, &NAMES, &jpeg()));
+        let server = serve(branch(5, &NAMES, &jpeg()));
         let build = tempfile::tempdir().unwrap();
         let source = source(Game::Poe1);
-        run_with(&base, &source, build.path()).unwrap();
+        run_with(&server.base, &source, build.path()).unwrap();
         let zones = cache_dir(build.path()).join("zones");
         fs::write(zones.join("1_1_2 x.jpg"), &jpeg()[..20]).unwrap();
-        let before = seen.lock().unwrap().len();
+        let before = server.seen.lock().unwrap().len();
 
-        let report = run_with(&base, &source, build.path()).unwrap();
+        let report = run_with(&server.base, &source, build.path()).unwrap();
         assert_eq!(report.downloaded, 1);
         assert!(decodes_as_jpeg(
             &fs::read(zones.join("1_1_2 x.jpg")).unwrap()
         ));
-        assert_eq!(seen.lock().unwrap().len(), before + 3);
+        assert_eq!(server.seen.lock().unwrap().len(), before + 3);
     }
 
     #[test]
     fn a_truncated_jpeg_body_is_rejected_even_with_a_valid_header() {
         let truncated = jpeg()[..20].to_vec();
         assert!(truncated.starts_with(&[0xFF, 0xD8, 0xFF]));
-        let (base, _) = serve(branch(1, &["1_1_2 1.jpg"], &truncated));
+        let server = serve(branch(1, &["1_1_2 1.jpg"], &truncated));
         let build = tempfile::tempdir().unwrap();
-        let error = run_with(&base, &source(Game::Poe1), build.path()).unwrap_err();
+        let error = run_with(&server.base, &source(Game::Poe1), build.path()).unwrap_err();
         assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
         assert!(!cache_dir(build.path()).exists());
     }

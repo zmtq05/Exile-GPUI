@@ -73,15 +73,6 @@ struct CanonicalWhen {
 }
 
 /// 정규 JSON: NFC, 문장 양끝 공백 제거, 정렬된 키와 밴딧, 없는 축은 null.
-pub fn step_id_hash(
-    text: &str,
-    sub: &[String],
-    refs: &BTreeMap<String, String>,
-    when: &When,
-) -> String {
-    step_id_hash_from_lines(text, sub.iter().map(String::as_str), refs, when)
-}
-
 fn canonical_step<'a>(
     text: &str,
     sub: impl Iterator<Item = &'a str>,
@@ -770,6 +761,70 @@ mod tests {
     }
 
     #[test]
+    fn id_hash_examples() {
+        let refs = BTreeMap::from([(
+            "monster".into(),
+            "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".into(),
+        )]);
+        assert_eq!(
+            step_id_hash_from_lines(
+                "Kill {monster}",
+                std::iter::empty(),
+                &refs,
+                &When::default()
+            ),
+            "1b6700"
+        );
+        let refs = BTreeMap::from([("area".into(), "area:1_1_town".into())]);
+        let when = When {
+            bandit: Some(vec![Bandit::Alira, Bandit::None]),
+            league_start: Some(true),
+            ..When::default()
+        };
+        assert_eq!(
+            step_id_hash_from_lines(
+                "{area} ➞ Waypoint",
+                ["Talk to {npc}"].into_iter(),
+                &refs,
+                &when
+            ),
+            "487bbd"
+        );
+    }
+
+    #[test]
+    fn hash_normalizes_unicode_and_edge_whitespace() {
+        assert_eq!(
+            step_id_hash_from_lines(
+                " é ",
+                [" é "].into_iter(),
+                &BTreeMap::new(),
+                &When::default()
+            ),
+            step_id_hash_from_lines(
+                "e\u{301}",
+                ["e\u{301}"].into_iter(),
+                &BTreeMap::new(),
+                &When::default()
+            )
+        );
+        assert_ne!(
+            step_id_hash_from_lines(
+                "a b",
+                std::iter::empty(),
+                &BTreeMap::new(),
+                &When::default()
+            ),
+            step_id_hash_from_lines(
+                "a  b",
+                std::iter::empty(),
+                &BTreeMap::new(),
+                &When::default()
+            )
+        );
+    }
+
+    #[test]
     fn canonical_step_serializes_fields_in_hash_order() {
         let refs = BTreeMap::from([("area".into(), "area:1_1_town".into())]);
         let when = When {
@@ -787,10 +842,6 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&canonical).unwrap(),
             r#"{"refs":{"area":"area:1_1_town"},"sub":["Talk to {npc}"],"text":"{area} ➞ Waypoint","when":{"bandit":["none","alira"],"league_start":true,"library":null}}"#
-        );
-        assert_eq!(
-            step_id_hash("{area} ➞ Waypoint", &sub, &refs, &when),
-            "487bbd"
         );
     }
 }
