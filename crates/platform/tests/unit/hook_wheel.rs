@@ -2,18 +2,27 @@
 
 use exile_platform::hook::{MouseEvent, WheelGate};
 
+fn admit_wheel(gate: &mut WheelGate, up: bool, now: u32, epoch: u32) -> Option<MouseEvent> {
+    let mut event = None;
+    let _ = gate.try_wheel(up, now, epoch, |candidate| {
+        event = Some(candidate);
+        true
+    });
+    event
+}
+
 #[test]
 fn wheel_throttled_events_blocked_not_sent() {
     let mut gate = WheelGate::new(300, 0);
     let epoch = 1;
     assert_eq!(
-        gate.on_wheel(true, 0, epoch),
+        admit_wheel(&mut gate, true, 0, epoch),
         Some(MouseEvent::Wheel { up: true, epoch })
     );
-    assert_eq!(gate.on_wheel(false, 100, epoch), None);
-    assert_eq!(gate.on_wheel(true, 299, epoch), None);
+    assert_eq!(admit_wheel(&mut gate, false, 100, epoch), None);
+    assert_eq!(admit_wheel(&mut gate, true, 299, epoch), None);
     assert_eq!(
-        gate.on_wheel(false, 300, epoch),
+        admit_wheel(&mut gate, false, 300, epoch),
         Some(MouseEvent::Wheel { up: false, epoch })
     );
 }
@@ -48,8 +57,8 @@ fn idle_expires_after_10s_from_entry() {
 #[test]
 fn idle_resets_on_wheel_even_when_throttled() {
     let mut gate = WheelGate::new(300, 0);
-    gate.on_wheel(true, 9_900, 1);
-    assert_eq!(gate.on_wheel(true, 10_000, 1), None);
+    admit_wheel(&mut gate, true, 9_900, 1);
+    assert_eq!(admit_wheel(&mut gate, true, 10_000, 1), None);
     assert!(!gate.idle_expired(19_999));
     assert!(gate.idle_expired(20_000));
 }
@@ -59,12 +68,12 @@ fn wraps_across_u32() {
     let mut gate = WheelGate::new(300, u32::MAX - 100);
     let epoch = 1;
     assert_eq!(
-        gate.on_wheel(true, u32::MAX - 100, epoch),
+        admit_wheel(&mut gate, true, u32::MAX - 100, epoch),
         Some(MouseEvent::Wheel { up: true, epoch })
     );
-    assert_eq!(gate.on_wheel(false, 198, epoch), None);
+    assert_eq!(admit_wheel(&mut gate, false, 198, epoch), None);
     assert_eq!(
-        gate.on_wheel(false, 199, epoch),
+        admit_wheel(&mut gate, false, 199, epoch),
         Some(MouseEvent::Wheel { up: false, epoch })
     );
     assert!(!gate.idle_expired(10_198));
