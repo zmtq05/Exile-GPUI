@@ -41,11 +41,21 @@ pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 pub const BUTTON_BORDER: Rgba = LINE_STRONG;
 
+// ── 색 역할: 색 하나에 뜻 하나 ──
+// 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
+// 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
+
+/// 선택(라임): 고른 탭·행·칩, 현재 위치, 포커스, 켜진 토글. 이 밖에는 쓰지 않는다.
 pub const ACCENT: Rgba = color(0x4CD44C);
 pub const ACCENT_TEXT: Rgba = color(0x74E074);
 pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
 pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
 
+/// 진행·성공(파랑): 진행 중 표시, 진행 막대, 달성·완료·복사됨.
+pub const POSITIVE: Rgba = color(0x5AA8F0);
+pub const POSITIVE_TEXT: Rgba = color(0x86BEF4);
+
+/// 경고(황토): 사용자가 손봐야 하는 주의. 단축키 없음, 위험도 주의, 기준 미달.
 pub const WARNING: Rgba = color(0xC4A870);
 pub const WARNING_TEXT: Rgba = color(0xD6BC88);
 pub const WARNING_BG: Rgba = Rgba { a: 0.11, ..WARNING };
@@ -53,14 +63,27 @@ pub const WARNING_BORDER: Rgba = Rgba { a: 0.30, ..WARNING };
 /// 다음 목표 지역이 더 높은 저레벨 경험치 경고(Exile-UI Fuchsia).
 pub const XP_NEXT_HIGHER_TEXT: Rgba = color(0xE47AE4);
 
+/// 위험(빨강): 오류, 치명, 삭제.
 pub const DANGER: Rgba = color(0xCC6666);
 pub const DANGER_TEXT: Rgba = color(0xE29494);
 pub const DANGER_BG: Rgba = Rgba { a: 0.12, ..DANGER };
 pub const DANGER_BORDER: Rgba = Rgba { a: 0.34, ..DANGER };
 
+/// 안내(청회색): 참고 문장, 알림. 행동을 요구하지 않는다.
 pub const INFO: Rgba = color(0x7FAAB5);
+pub const INFO_TEXT: Rgba = color(0x9CC0C9);
 pub const INFO_BG: Rgba = Rgba { a: 0.10, ..INFO };
 pub const INFO_BORDER: Rgba = Rgba { a: 0.28, ..INFO };
+
+/// 스크롤바 홈과 손잡이.
+pub const SCROLL_TRACK: Rgba = Rgba {
+    a: 0x48 as f32 / 255.,
+    ..INK
+};
+pub const SCROLL_THUMB: Rgba = Rgba {
+    a: 0xbb as f32 / 255.,
+    ..color(0x6E7580)
+};
 
 // ── Settings Window Tokens (Opus Ledger Slab) ──
 pub(super) const SETTINGS_BACKGROUND: Rgba = SLAB;
@@ -474,7 +497,7 @@ pub(super) fn stat_value(
                 .text_color(match tone {
                     StatTone::Normal => BODY_TEXT,
                     StatTone::Highlight => BONE,
-                    StatTone::Met => ACCENT_TEXT,
+                    StatTone::Met => POSITIVE_TEXT,
                     StatTone::Below => WARNING_TEXT,
                 })
                 .child(value.into()),

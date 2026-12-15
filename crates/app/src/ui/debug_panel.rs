@@ -12,7 +12,7 @@ use super::theme::{self, Theme};
 use super::{LastLogLineChanged, SessionModel};
 use crate::omni;
 
-const GOOD_TEXT: Rgba = theme::ACCENT;
+const GOOD_TEXT: Rgba = theme::POSITIVE_TEXT;
 const ERROR_TEXT: Rgba = theme::DANGER_TEXT;
 const HEADER_TEXT: Rgba = theme::DIM_TEXT;
 const SEPARATOR: Rgba = theme::LINE;

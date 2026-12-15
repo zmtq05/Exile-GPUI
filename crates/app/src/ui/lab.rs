@@ -154,7 +154,7 @@ impl Render for LabView {
                             .when(
                                 self.snapshot.highlight_candidates && marker.matches_area,
                                 |room| {
-                                    room.border_2().border_color(theme::WARNING).debug_selector(
+                                    room.border_2().border_color(theme::ACCENT).debug_selector(
                                         move || format!("lab-candidate-room-{index}"),
                                     )
                                 },
