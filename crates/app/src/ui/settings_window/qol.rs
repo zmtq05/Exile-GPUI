@@ -53,13 +53,21 @@ impl SettingsWindow {
                 if text != field.text() {
                     input.update(cx, |input, cx| input.set_text(text.clone(), cx));
                 }
-                this.edit_qol(cx, |notes| {
-                    if index == 0 {
-                        notes.rename_tab(&text);
-                    } else {
-                        notes.edit_line(index - 1, &text);
-                    }
-                });
+                // Selection changes notify observers too. Only retry on a real edit.
+                let notes = &this.qol.read(cx).notes;
+                let saved = notes
+                    .tabs
+                    .get(notes.active_tab)
+                    .and_then(|tab| std::iter::once(&tab.title).chain(&tab.lines).nth(index));
+                if this.note_drafts.get(&index).or(saved) == Some(&text) {
+                    return;
+                }
+                if saved == Some(&text) {
+                    this.note_drafts.remove(&index);
+                } else {
+                    this.note_drafts.insert(index, text);
+                }
+                this.save_note_drafts(cx);
             })
             .detach();
             self.note_inputs.push(input);
@@ -84,8 +92,20 @@ impl SettingsWindow {
         }
     }
 
+    fn save_note_drafts(&mut self, cx: &mut Context<Self>) {
+        self.edit_qol(cx, |_| {});
+    }
+
     fn edit_qol(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut NotepadStore)) -> bool {
+        // Alarms can change independently. Merge only edited fields before changing tabs or rows.
         let mut notes = self.qol.read(cx).notes.clone();
+        for (&index, text) in &self.note_drafts {
+            if index == 0 {
+                notes.rename_tab(text);
+            } else {
+                notes.edit_line(index - 1, text);
+            }
+        }
         change(&mut notes);
         let result = self.qol.update(cx, |model, cx| {
             let result = model.save(notes);
@@ -94,6 +114,9 @@ impl SettingsWindow {
             }
             result
         });
+        if result.is_ok() {
+            self.note_drafts.clear();
+        }
         self.qol_error = result.as_ref().err().map(ToString::to_string);
         cx.notify();
         result.is_ok()
@@ -206,7 +229,9 @@ impl SettingsWindow {
                         scale,
                         cx,
                         move |this, cx| {
-                            if this.edit_qol(cx, |notes| notes.select_tab(index)) {
+                            if this.qol.read(cx).notes.active_tab != index
+                                && this.edit_qol(cx, |notes| notes.select_tab(index))
+                            {
                                 this.refresh_note_inputs(cx);
                             }
                         },
@@ -223,7 +248,17 @@ impl SettingsWindow {
                         this.refresh_note_inputs(cx);
                     }
                 },
-            ));
+            ))
+            .when(!self.note_drafts.is_empty(), |tabs| {
+                tabs.child(self.qol_button(
+                    "qol-retry-note",
+                    "메모 다시 저장",
+                    true,
+                    scale,
+                    cx,
+                    Self::save_note_drafts,
+                ))
+            });
         let mut editor = div().flex().flex_col().gap(theme.px(6., scale)).child(tabs);
         if let Some(tab) = notes.tabs.get(notes.active_tab) {
             let active = notes.active_tab;
