@@ -65,10 +65,14 @@ pub const INFO_BORDER: Rgba = Rgba { a: 0.28, ..INFO };
 
 // ── Settings Window Tokens (Opus Ledger Slab) ──
 // Content sits one step above the chrome so the nav, header and body read as separate layers.
-pub(super) const SETTINGS_BACKGROUND: Rgba = color(0x111214);
+pub(super) const SETTINGS_BACKGROUND: Rgba = color(0x0F1012);
 pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0B0C);
-pub(super) const SETTINGS_CARD: Rgba = SETTINGS_BACKGROUND;
-pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
+// Groups sit on raised cards; rows inside are split by a faint hairline.
+pub(super) const SETTINGS_CARD: Rgba = color(0x16171A);
+pub(super) const SETTINGS_CARD_BORDER: Rgba = Rgba { a: 0.09, ..BONE };
+pub(super) const SETTINGS_CARD_RULE: Rgba = Rgba { a: 0.06, ..BONE };
+pub(super) const SETTINGS_CARD_RADIUS: f32 = 8.;
+pub(super) const SETTINGS_CARD_PADDING: f32 = 14.;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
 pub(super) const SETTINGS_INSET: Rgba = color(0x08090A);
 pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE_STRONG;
@@ -295,26 +299,17 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
     div()
         .flex()
         .items_center()
-        .gap(theme.px(8., scale))
-        .mt(theme.px(6., scale))
-        .mb(theme.px(2., scale))
-        .child(
-            div()
-                .flex_shrink_0()
-                .w(theme.px(3., scale))
-                .h(theme.px(12., scale))
-                .rounded(theme.px(1., scale))
-                .bg(ACCENT),
-        )
+        .px(theme.px(2., scale))
+        .mt(theme.px(4., scale))
+        .mb(theme.px(6., scale))
         .child(
             div()
                 .flex_shrink_0()
                 .text_size(theme.px(TEXT_MD, scale))
-                .font_weight(FontWeight::BOLD)
-                .text_color(TEXT)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(MUTED_TEXT)
                 .child(label.into()),
         )
-        .child(div().flex_1().h(px(BORDER_WIDTH, scale)).bg(LINE))
 }
 
 pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {

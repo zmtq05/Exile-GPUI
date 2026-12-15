@@ -323,53 +323,96 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::NotepadEnabled, notepad, scale, cx))
-            .child(self.key_row(
-                SettingKey::ToggleNotepad,
-                settings.hotkeys.toggle_notepad,
+            .child(theme::settings_card_rows(
+                [
+                    self.toggle_row(
+                        SettingKey::NotepadEnabled,
+                        SettingKey::NotepadEnabled.label(),
+                        notepad,
+                        scale,
+                        cx,
+                    ),
+                    self.key_row(
+                        SettingKey::ToggleNotepad,
+                        settings.hotkeys.toggle_notepad,
+                        scale,
+                        cx,
+                    ),
+                ],
+                theme,
                 scale,
-                cx,
             ))
-            .child(editor)
-            .child(self.module_switch(SettingKey::AlarmEnabled, alarm, scale, cx))
-            .child(self.key_row(
-                SettingKey::ToggleAlarm,
-                settings.hotkeys.toggle_alarm,
+            .child(theme::settings_group(
+                "메모 내용",
+                theme::settings_card(theme, scale)
+                    .py(theme.px(12., scale))
+                    .child(editor),
+                theme,
                 scale,
-                cx,
             ))
-            .child(presets)
-            .child(
-                row()
-                    .child("프리셋 (1~720분)")
-                    .child(self.qol_input(
-                        "qol-preset-input".into(),
-                        &self.preset_input,
+            .child(theme::settings_card_rows(
+                [
+                    self.toggle_row(
+                        SettingKey::AlarmEnabled,
+                        SettingKey::AlarmEnabled.label(),
                         alarm,
                         scale,
                         cx,
-                    ))
-                    .child(self.qol_button(
-                        "qol-add-preset",
-                        "추가",
-                        alarm,
+                    ),
+                    self.key_row(
+                        SettingKey::ToggleAlarm,
+                        settings.hotkeys.toggle_alarm,
                         scale,
                         cx,
-                        Self::add_alarm_preset,
-                    ))
-                    .child(self.qol_button(
-                        "qol-reset-presets",
-                        "기본값으로 복원",
-                        alarm,
-                        scale,
-                        cx,
-                        |this, cx| {
-                            this.edit_qol(cx, |notes| {
-                                notes.alarm_presets_mins = DEFAULT_PRESETS.into()
-                            });
-                        },
-                    )),
-            )
+                    ),
+                ],
+                theme,
+                scale,
+            ))
+            .child(theme::settings_group(
+                "알람 프리셋",
+                theme::settings_card(theme, scale)
+                    .py(theme.px(12., scale))
+                    .gap(theme.px(10., scale))
+                    .child(presets)
+                    .child(
+                        row()
+                            .child(
+                                theme::settings_secondary(theme, scale)
+                                    .flex_shrink_0()
+                                    .child("새 프리셋 (1~720분)"),
+                            )
+                            .child(self.qol_input(
+                                "qol-preset-input".into(),
+                                &self.preset_input,
+                                alarm,
+                                scale,
+                                cx,
+                            ))
+                            .child(self.qol_button(
+                                "qol-add-preset",
+                                "추가",
+                                alarm,
+                                scale,
+                                cx,
+                                Self::add_alarm_preset,
+                            ))
+                            .child(self.qol_button(
+                                "qol-reset-presets",
+                                "기본값으로 복원",
+                                alarm,
+                                scale,
+                                cx,
+                                |this, cx| {
+                                    this.edit_qol(cx, |notes| {
+                                        notes.alarm_presets_mins = DEFAULT_PRESETS.into()
+                                    });
+                                },
+                            )),
+                    ),
+                theme,
+                scale,
+            ))
             .when_some(
                 self.qol_error.as_ref().or(model.load_warning.as_ref()),
                 |section, error| section.child(error.clone()),

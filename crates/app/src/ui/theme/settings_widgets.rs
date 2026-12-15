@@ -333,9 +333,17 @@ pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -
         .border_color(text)
 }
 
-pub(in crate::ui) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
-    // Opus Ledger: flat open ledger rows separated by 1px rules (no redundant card box borders).
-    div().flex().flex_col().min_w_0()
+pub(in crate::ui) fn settings_card(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .px(theme.px(SETTINGS_CARD_PADDING, scale))
+        .py(theme.px(4., scale))
+        .rounded(theme.px(SETTINGS_CARD_RADIUS, scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(SETTINGS_CARD_BORDER)
+        .bg(SETTINGS_CARD)
 }
 
 pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
@@ -343,8 +351,8 @@ pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .min_h(theme.px(32., scale))
-        .py(theme.px(2., scale))
+        .min_h(theme.px(40., scale))
+        .py(theme.px(4., scale))
         .justify_center()
 }
 
@@ -357,7 +365,8 @@ pub(in crate::ui) fn settings_card_rows(
     let mut card = settings_card(theme, scale);
     while let Some(row) = rows.next() {
         card = card.child(row.when(rows.peek().is_some(), |row| {
-            row.border_b(px(BORDER_WIDTH, scale)).border_color(LINE)
+            row.border_b(px(BORDER_WIDTH, scale))
+                .border_color(SETTINGS_CARD_RULE)
         }));
     }
     card

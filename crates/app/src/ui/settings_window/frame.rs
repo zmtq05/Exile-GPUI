@@ -559,10 +559,7 @@ impl Render for SettingsWindow {
                                     .items_start()
                                     .flex_shrink_0()
                                     .gap(theme.px(8., scale))
-                                    .pb(theme.px(12., scale))
-                                    .mb(theme.px(4., scale))
-                                    .border_b(border)
-                                    .border_color(theme::SETTINGS_DIVIDER)
+                                    .mb(theme.px(14., scale))
                                     .child(
                                         div()
                                             .flex()

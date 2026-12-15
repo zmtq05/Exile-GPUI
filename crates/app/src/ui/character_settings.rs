@@ -519,9 +519,11 @@ impl CharacterSettings {
         };
         let summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
+        // Each titled part of the page becomes its own card, like the other settings pages.
+        let mut sections: Vec<(&'static str, Div)> = Vec::new();
+        let mut title = "저장된 가이드";
         let mut character = column()
             .flex_shrink_0()
-            .child(theme::section_rule("저장된 가이드", theme, scale))
             .children(
                 summaries
                     .into_iter()
@@ -702,8 +704,10 @@ impl CharacterSettings {
                         line.text_color(theme::SETTINGS_ERROR)
                     })
                     .child(notice.text.clone())
-            }))
-            .child(theme::section_rule("가이드 조건", theme, scale))
+            }));
+        sections.push((title, std::mem::replace(&mut character, column())));
+        title = "가이드 조건";
+        character = character
             .when(poe1, |left| {
                 left.child(
                     ruled_row(theme, scale)
@@ -791,7 +795,8 @@ impl CharacterSettings {
                 );
         }
         if session.active_pob().is_some() || !poe1 {
-            character = character.child(theme::section_rule("빌드 선택", theme, scale));
+            sections.push((title, std::mem::replace(&mut character, column())));
+            title = "빌드 선택";
         }
         if let Some(pob) = session.active_pob() {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
@@ -932,14 +937,14 @@ impl CharacterSettings {
             );
         }
         if !poe1 {
-            character = character
-                .child(theme::section_rule("캠페인 영구 보너스", theme, scale))
-                .child(
-                    div()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme::MUTED_TEXT)
-                        .child(super::keep_all::keep_all(PERMANENT_BONUS_HELP)),
-                );
+            sections.push((title, std::mem::replace(&mut character, column())));
+            title = "캠페인 영구 보너스";
+            character = character.child(
+                div()
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .child(super::keep_all::keep_all(PERMANENT_BONUS_HELP)),
+            );
             for bonuses in exile_core::permanent_bonuses::BONUSES.chunk_by(|a, b| a.act == b.act) {
                 let act = bonuses[0].act;
                 character = character.child(
@@ -983,7 +988,21 @@ impl CharacterSettings {
                 }
             }
         }
-        character
+        sections.push((title, character));
+        column()
+            .flex_shrink_0()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .children(sections.into_iter().map(|(title, body)| {
+                theme::settings_group(
+                    title,
+                    theme::settings_card(theme, scale)
+                        .py(theme.px(10., scale))
+                        .gap(theme.px(4., scale))
+                        .child(body),
+                    theme,
+                    scale,
+                )
+            }))
     }
 }
 
