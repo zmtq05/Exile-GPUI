@@ -309,6 +309,7 @@ impl CharacterSettings {
                     .whitespace_nowrap()
                     .text_right()
                     .text_size(theme.px(theme::TEXT_SM, scale))
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(if selected {
                         theme::BODY_TEXT
                     } else {
@@ -345,8 +346,10 @@ impl CharacterSettings {
             .filter(|p| p.slot == number)
             .map(|p| tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.);
         let bounds = self.bounds.clone();
+        // Only the slot name takes the selected row's weight.
         let delete =
-            theme::settings_control_hover(theme::settings_choice(false, theme, scale), false);
+            theme::settings_control_hover(theme::settings_choice(false, theme, scale), false)
+                .font_weight(FontWeight::NORMAL);
         row.child(
             div()
                 .flex_shrink_0()
