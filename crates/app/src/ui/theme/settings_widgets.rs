@@ -387,14 +387,19 @@ pub(in crate::ui) fn percent_slider(
     change: impl Fn(&u32, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Div {
     use std::rc::Rc;
-    let start = Rc::new(std::cell::Cell::new(gpui::px(0.)));
-    let origin = start.clone();
-    let width = theme.px(124., scale);
+    let track = Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
+    let measured = track.clone();
+    let preferred_track_width = theme.px(124., scale);
+    let value_width = theme.px(44., scale);
     let fraction = value.saturating_sub(min) as f32 / (100 - min) as f32;
     let last = std::cell::Cell::new(value);
     let set: SetSlider = Rc::new(
         move |x: Pixels, window: &mut gpui::Window, cx: &mut gpui::App| {
-            let next = slider_value((x - start.get()) / width, min, step);
+            let bounds = track.get();
+            if bounds.size.width <= gpui::px(0.) {
+                return;
+            }
+            let next = slider_value((x - bounds.left()) / bounds.size.width, min, step);
             if last.replace(next) != next {
                 change(&next, window, cx);
             }
@@ -406,7 +411,8 @@ pub(in crate::ui) fn percent_slider(
     let slider = div()
         .flex()
         .items_center()
-        .w(width + radius * 2.)
+        .flex_1()
+        .min_w_0()
         .px(radius)
         .h(theme.px(28., scale))
         .cursor_pointer()
@@ -421,14 +427,15 @@ pub(in crate::ui) fn percent_slider(
                 .child(
                     div()
                         .h_full()
-                        .w(width * fraction)
+                        .w(gpui::relative(fraction))
                         .rounded_full()
                         .bg(SETTINGS_ACCENT),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(width * fraction - radius)
+                        .left(gpui::relative(fraction))
+                        .ml(-radius)
                         .top(theme.px(-4., scale))
                         .size(radius * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
@@ -436,7 +443,7 @@ pub(in crate::ui) fn percent_slider(
                         .bg(SETTINGS_ACCENT_TEXT),
                 ),
         )
-        .on_children_prepainted(move |bounds, _, _| origin.set(bounds[0].origin.x))
+        .on_children_prepainted(move |bounds, _, _| measured.set(bounds[0]))
         .id(SharedString::from(format!("slider-{id}")))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             press(event.position.x, window, cx)
@@ -448,7 +455,9 @@ pub(in crate::ui) fn percent_slider(
     div()
         .flex()
         .items_center()
-        .flex_shrink_0()
+        .w(preferred_track_width + radius * 3. + value_width)
+        .max_w_full()
+        .min_w_0()
         .gap(radius)
         .child(slider)
         .child(
@@ -456,7 +465,8 @@ pub(in crate::ui) fn percent_slider(
             div()
                 .flex()
                 .justify_end()
-                .w(theme.px(44., scale))
+                .w(value_width)
+                .flex_shrink_0()
                 .whitespace_nowrap()
                 .debug_selector(move || format!("settings-{id}-value:{value}%"))
                 .child(format!("{value}%")),

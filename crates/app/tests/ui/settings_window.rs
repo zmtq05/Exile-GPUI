@@ -151,6 +151,90 @@ fn open_configured_with_fonts(
 }
 
 #[test]
+fn opacity_slider_ignores_drag_started_during_font_composition() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "체", None, window, cx)
+    });
+    opened.cx.run_until_parked();
+    let thumb = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-thumb")
+        .unwrap()
+        .center();
+    let target = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap()
+        .center();
+    let m = Modifiers::default();
+    opened.cx.simulate_mouse_down(thumb, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    opened.cx.update(|window, cx| {
+        let input = opened.input.read(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        assert!(input.is_composing());
+    });
+    opened
+        .input
+        .update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    opened.cx.simulate_mouse_move(target, MouseButton::Left, m);
+    opened.cx.simulate_mouse_up(target, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty(), "{:?}", opened.changes());
+}
+
+#[test]
+fn sliders_fit_narrow_content_at_max_font_size() {
+    for (section, group, sliders) in [
+        (
+            SettingsSection::General,
+            "settings-group-화면과 오버레이",
+            &[
+                "settings-overlay-opacity-slider",
+                "settings-overlay-opacity-thumb",
+                "settings-overlay-opacity-value:100%",
+            ][..],
+        ),
+        (
+            SettingsSection::Guide,
+            "settings-group-그림 크기",
+            &[
+                "settings-layout_scale-slider",
+                "settings-layout_scale-thumb",
+                "settings-layout_scale-value:70%",
+                "settings-hint_scale-slider",
+                "settings-hint_scale-thumb",
+                "settings-hint_scale-value:70%",
+            ][..],
+        ),
+    ] {
+        let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let cx = opened.cx;
+        let scale = cx.update(|window, cx| {
+            cx.global_mut::<Theme>().font_size = 48;
+            cx.refresh_windows();
+            window.scale_factor()
+        });
+        let width = gpui::px(1280. / scale);
+        cx.simulate_resize(gpui::size(width, gpui::px(984. / scale)));
+        cx.run_until_parked();
+        let content = cx.debug_bounds(group).unwrap();
+        for &selector in sliders {
+            let b = cx.debug_bounds(selector).unwrap();
+            assert!(
+                b.size.width > gpui::px(0.)
+                    && b.left() >= content.left()
+                    && b.right() <= content.right().min(width),
+                "{selector} {b:?} {content:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn opacity_slider_clicks_and_drags_to_bounds() {
     let (mut opened, _dir) = open(Ui::default());
     let id = "settings-overlay-opacity-slider";

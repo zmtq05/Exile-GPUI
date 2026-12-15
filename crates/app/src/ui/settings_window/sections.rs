@@ -605,26 +605,30 @@ impl SettingsWindow {
             });
         let opacity = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
+                .flex_wrap()
                 .child(self.setting_label("오버레이 불투명도", None))
-                .child(theme::percent_slider(
-                    "overlay-opacity",
-                    self.ui.overlay_opacity.into(),
-                    (*OVERLAY_OPACITY_RANGE.start()).into(),
-                    5,
-                    theme,
-                    scale,
-                    cx.listener(|this, value: &u32, _, cx| {
-                        if !this.any_composing(cx) {
-                            this.change(
-                                Ui {
-                                    overlay_opacity: *value as u8,
-                                    ..this.ui.clone()
-                                },
-                                cx,
-                            );
-                        }
-                    }),
-                )),
+                .child(
+                    theme::percent_slider(
+                        "overlay-opacity",
+                        self.ui.overlay_opacity.into(),
+                        (*OVERLAY_OPACITY_RANGE.start()).into(),
+                        5,
+                        theme,
+                        scale,
+                        cx.listener(|this, value: &u32, _, cx| {
+                            if !this.any_composing(cx) {
+                                this.change(
+                                    Ui {
+                                        overlay_opacity: *value as u8,
+                                        ..this.ui.clone()
+                                    },
+                                    cx,
+                                );
+                            }
+                        }),
+                    )
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press)),
+                ),
         );
         let minutes = self.ui.auto_close_minutes;
         let auto_close = theme::settings_card_row(theme, scale).child(

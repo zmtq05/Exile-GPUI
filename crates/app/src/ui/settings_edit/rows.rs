@@ -189,7 +189,8 @@ impl SettingsWindow {
                         cx.notify();
                     }
                 }),
-            );
+            )
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press));
             self.field_row(key, Some(key.label()), control, scale, cx)
         })
     }
@@ -860,6 +861,9 @@ impl SettingsWindow {
                 .child(control)
         } else {
             theme::settings_single_row(theme, scale)
+                .when(matches!(key, LayoutScale | HintScale), |row| {
+                    row.flex_wrap()
+                })
                 .children(label.map(|label| self.setting_label(label, value_help(key))))
                 .child(control.min_w_0())
         };
