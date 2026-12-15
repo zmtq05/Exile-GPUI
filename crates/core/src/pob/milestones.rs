@@ -38,10 +38,10 @@ pub fn title_level(title: &str) -> Option<u32> {
     let after = trimmed
         .trim_start_matches(|ch: char| ch.is_ascii_digit())
         .trim_start();
+    // Without a level marker, require the entire range: not "4 — 6 Links".
     let em_dash_range = after
         .strip_prefix('—')
-        .and_then(|end| end.split_whitespace().next())
-        .is_some_and(|end| end.parse::<u32>().is_ok());
+        .is_some_and(|end| end.trim().parse::<u32>().is_ok());
     (after.is_empty() || after.starts_with(['-', '~', '+', '–']) || em_dash_range).then_some(level)
 }
 
@@ -54,21 +54,25 @@ fn leading_number(text: &str) -> Option<u32> {
 fn trailing_number(text: &str) -> Option<u32> {
     let start = text.len() - text.bytes().rev().take_while(u8::is_ascii_digit).count();
     let last = text[start..].parse().ok()?;
-    let first = text[..start]
-        .trim_end()
-        .strip_suffix(['~', '-', '–', '—'])
-        .and_then(|range| {
-            let range = range.trim_end();
-            let from = range.len() - range.bytes().rev().take_while(u8::is_ascii_digit).count();
-            // "Act 3 — 12레벨" is not a level range starting at 3.
-            if matches!(
-                range[..from].split_whitespace().next_back(),
-                Some("act" | "acts" | "액트")
-            ) {
-                return None;
-            }
-            range[from..].parse().ok()
-        });
+    let before = text[..start].trim_end();
+    // An em dash can also separate a label or game version from a level.
+    // Only a leading number, as in "[12—24레벨]", starts a range here.
+    if let Some(left) = before.strip_suffix('—') {
+        let left = left.trim_start_matches(['[', '(']).trim();
+        return Some(left.parse().unwrap_or(last));
+    }
+    let first = before.strip_suffix(['~', '-', '–']).and_then(|range| {
+        let range = range.trim_end();
+        let from = range.len() - range.bytes().rev().take_while(u8::is_ascii_digit).count();
+        // "Act 3 - 12레벨" is not a level range starting at 3.
+        if matches!(
+            range[..from].split_whitespace().next_back(),
+            Some("act" | "acts" | "액트")
+        ) {
+            return None;
+        }
+        range[from..].parse().ok()
+    });
     Some(first.unwrap_or(last))
 }
 

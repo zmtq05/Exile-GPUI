@@ -1266,9 +1266,13 @@ fn pob_titles_name_the_level_they_start_at() {
         ("30렙 트리", Some(30)),
         ("12-24렙", Some(12)),
         ("12—24레벨", Some(12)),
+        ("[12—24레벨]", Some(12)),
+        ("(12 — 24렙)", Some(12)),
         ("12렙 ~ 24레벨", Some(12)),
         ("Lv.12 - Level 24", Some(12)),
         ("12—24", Some(12)),
+        ("12 — 24", Some(12)),
+        ("Act 3 - 12레벨", Some(12)),
         ("12레벨 4링크", Some(12)),
         ("Act 3 — 12레벨", Some(12)),
         ("4링크 무기 (12렙)", Some(12)),
@@ -1319,6 +1323,25 @@ fn imported_level_ranges_switch_at_the_start_not_the_end() {
     assert_eq!(switch.skill_sets, [(1, "12렙 ~ 24레벨")]);
     assert_eq!(switch.groups, ["Lv.12 - Level 24"]);
     assert!(pob.level_milestones(24, &checked, &checked).is_empty());
+}
+
+#[test]
+fn imported_level_titles_do_not_use_act_version_or_link_counts() {
+    let titles = [
+        ("[Act 3 — 30레벨]", Some(30)),
+        ("(액트 3 — 30레벨)", Some(30)),
+        ("Act: 3 — 30레벨", Some(30)),
+        ("3.25 — 12레벨", Some(12)),
+        ("4—6 링크 무기", None),
+        ("4 — 6 Links", None),
+    ];
+    let levels = titles.map(|(title, _)| {
+        let pob = parsed(&format!(
+            r#"<Skills><SkillSet id="1" title="{title}"/></Skills>"#
+        ));
+        pob.next_milestone_level(1, &[], &[])
+    });
+    assert_eq!(levels, titles.map(|(_, expected)| expected));
 }
 
 #[test]
