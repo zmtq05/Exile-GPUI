@@ -349,11 +349,11 @@ pub(crate) struct NoticeWindows {
 }
 
 impl NoticeWindows {
-    pub(crate) fn has_key(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+    pub(crate) fn has_passive_notice_except(&self, mut ignored: impl FnMut(&str) -> bool) -> bool {
         self.queue
             .items
             .iter()
-            .any(|entry| matches(&entry.notice.key))
+            .any(|entry| entry.notice.actions.is_empty() && !ignored(&entry.notice.key))
     }
 
     #[cfg(test)]

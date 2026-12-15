@@ -45,7 +45,7 @@ pub(crate) const RELEASE_URL: &str =
 const MANIFEST_BYTES: u64 = 64 * 1024;
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
 const PACK_READ_TIMEOUT: Duration = Duration::from_secs(30);
-const UPDATE_NOTICE: &str = "datapack-update";
+pub(crate) const UPDATE_NOTICE: &str = "datapack-update";
 
 /// Display-only stage of a pack download, shown as the progress window title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

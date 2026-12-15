@@ -18,7 +18,7 @@ use crate::{
         settings_door::NativeSettings,
         windows::reset_wheel,
     },
-    datapack_update::UpdateState,
+    datapack_update::{UPDATE_NOTICE, UpdateState},
     restart,
     save_queue::SaveQueue,
     session::{NoticeLevel, Session, UiNotice},
@@ -34,6 +34,10 @@ pub(super) fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &
     for csv in session.take_campaign_runs() {
         queue.append_csv(path.to_owned(), csv);
     }
+}
+
+pub(super) fn is_datapack_notice(key: &str) -> bool {
+    matches!(key, crate::app::startup::FORMAT_NOTICE | UPDATE_NOTICE)
 }
 
 fn save_failure_notice(message: String) -> UiNotice {
@@ -151,7 +155,7 @@ struct DatapackRestartBlockers {
     transient_popup_open: bool,
     map_run_active: bool,
     campaign_timer_running: bool,
-    pending_alarm_notices: bool,
+    active_notices: bool,
     log_paused: bool,
 }
 
@@ -168,7 +172,7 @@ impl DatapackRestartBlockers {
             transient_popup_open,
             map_run_active,
             campaign_timer_running,
-            pending_alarm_notices,
+            active_notices,
             log_paused,
         } = self;
         settings_open
@@ -181,7 +185,7 @@ impl DatapackRestartBlockers {
             || transient_popup_open
             || map_run_active
             || campaign_timer_running
-            || pending_alarm_notices
+            || active_notices
             || log_paused
     }
 }
@@ -262,11 +266,11 @@ impl Coordinator {
             campaign_timer_running: self
                 .model
                 .read_with(cx, |model, _| model.session.campaign_timer_running()),
-            pending_alarm_notices: !self.pending_alarm_notices.is_empty()
+            active_notices: !self.pending_alarm_notices.is_empty()
                 || self
                     .windows
                     .notices
-                    .has_key(super::qol::is_alarm_notice_key),
+                    .has_passive_notice_except(is_datapack_notice),
             log_paused: self.paused,
         }
     }
@@ -299,7 +303,7 @@ impl Coordinator {
                         self.settings_wiring
                             .settings
                             .update(cx, |s, cx| s.set_datapack_restart_failed(cx));
-                        self.windows.notices.push(UiNotice::new("datapack-update", "새 데이터 팩을 적용하려다 다시 시작하지 못했습니다. 직접 다시 시작하세요", NoticeLevel::Error));
+                        self.windows.notices.push(UiNotice::new(UPDATE_NOTICE, "새 데이터 팩을 적용하려다 다시 시작하지 못했습니다. 직접 다시 시작하세요", NoticeLevel::Error));
                         false
                     }
                 }
@@ -1067,7 +1071,7 @@ mod datapack_tests {
         );
         assert!(
             Blockers {
-                pending_alarm_notices: true,
+                active_notices: true,
                 ..Default::default()
             }
             .is_blocked()
