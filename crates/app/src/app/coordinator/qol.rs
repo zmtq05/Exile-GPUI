@@ -56,7 +56,7 @@ impl Coordinator {
         }
     }
 
-    fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
+    pub(super) fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
         self.attached
             .as_ref()
             .is_some_and(|current| current.in_foreground())
@@ -152,6 +152,27 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn crash_toast_blocks_only_when_displayable_or_already_shown() {
+        let mut windows = crate::ui::toast::NoticeWindows::default();
+        let key = crate::app::CRASH_NOTICE_KEY;
+        let id = windows.queue_mut().push(crate::app::crash_notice(), None);
+        assert!(!windows.has_passive_notice_except(false, is_datapack_notice));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice));
+        assert!(!windows.is_shown_or_gone(key));
+
+        let shown = Instant::now();
+        windows.queue_mut().first_shown(id, shown);
+        assert!(windows.is_shown_or_gone(key));
+        windows
+            .queue_mut()
+            .expire(shown + Duration::from_millis(3999));
+        assert!(windows.has_passive_notice_except(false, is_datapack_notice));
+        windows.queue_mut().expire(shown + Duration::from_secs(4));
+        assert!(!windows.has_passive_notice_except(false, is_datapack_notice));
+        assert!(windows.is_shown_or_gone(key));
+    }
+
+    #[test]
     fn chat_error_toast_blocks_until_four_seconds_after_first_show() {
         use crate::ui::toast::NoticeWindows;
 
@@ -161,14 +182,14 @@ mod tests {
         let id = windows.queue_mut().push(notice, None);
         let shown = now + Duration::from_secs(10);
         windows.queue_mut().expire(shown);
-        assert!(windows.has_passive_notice_except(is_datapack_notice));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice));
         windows.queue_mut().first_shown(id, shown);
         windows
             .queue_mut()
             .expire(shown + Duration::from_millis(3999));
-        assert!(windows.has_passive_notice_except(is_datapack_notice));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice));
         windows.queue_mut().expire(shown + Duration::from_secs(4));
-        assert!(!windows.has_passive_notice_except(is_datapack_notice));
+        assert!(!windows.has_passive_notice_except(true, is_datapack_notice));
     }
 
     #[test]
@@ -178,7 +199,7 @@ mod tests {
             windows.push(UiNotice::new(key, "pack", NoticeLevel::Info));
         }
         windows.push(UiNotice::missing_gem_pob(true));
-        assert!(!windows.has_passive_notice_except(is_datapack_notice));
+        assert!(!windows.has_passive_notice_except(true, is_datapack_notice));
     }
 
     #[test]
@@ -198,14 +219,14 @@ mod tests {
         let id = windows.queue_mut().push(notice, None);
         let shown = deadline + Duration::from_secs(10);
         windows.queue_mut().expire(shown);
-        assert!(windows.has_passive_notice_except(is_datapack_notice));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice));
         windows.queue_mut().first_shown(id, shown);
         windows
             .queue_mut()
             .expire(shown + Duration::from_millis(1999));
-        assert!(windows.has_passive_notice_except(is_datapack_notice));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice));
         windows.queue_mut().expire(shown + Duration::from_secs(2));
-        assert!(!windows.has_passive_notice_except(is_datapack_notice));
+        assert!(!windows.has_passive_notice_except(true, is_datapack_notice));
     }
 
     #[test]

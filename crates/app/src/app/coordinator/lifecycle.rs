@@ -246,6 +246,7 @@ impl Coordinator {
     }
 
     fn datapack_restart_blockers(&self, cx: &AsyncApp) -> DatapackRestartBlockers {
+        let can_show_notice = self.alarm_foreground(cx);
         let slots = self.slots.borrow();
         DatapackRestartBlockers {
             settings_open: self.settings_door.open.is_some(),
@@ -270,7 +271,7 @@ impl Coordinator {
                 || self
                     .windows
                     .notices
-                    .has_passive_notice_except(is_datapack_notice),
+                    .has_passive_notice_except(can_show_notice, is_datapack_notice),
             log_paused: self.paused,
         }
     }
@@ -317,13 +318,10 @@ impl Coordinator {
         startup_notices: Vec<PublishedNotice>,
         restart_section: Option<SettingsSection>,
     ) {
-        let mut crash_notice_shown = false;
+        let mut pending_crash_marker = false;
         for notice in startup_notices {
-            crash_notice_shown |= notice.key() == crate::app::CRASH_NOTICE_KEY;
+            pending_crash_marker |= notice.key() == crate::app::CRASH_NOTICE_KEY;
             self.windows.notices.publish(notice);
-        }
-        if crash_notice_shown {
-            crate::logging::clear_crash_marker(&self.dirs.logs);
         }
         log::info!(target: LOG_TARGET, "startup ready; waiting for game");
         if let Some(section) = restart_section {
@@ -423,6 +421,15 @@ impl Coordinator {
                 prev_debug_height,
                 guide_client_changed,
             );
+            if pending_crash_marker
+                && self
+                    .windows
+                    .notices
+                    .is_shown_or_gone(crate::app::CRASH_NOTICE_KEY)
+            {
+                crate::logging::clear_crash_marker(&self.dirs.logs);
+                pending_crash_marker = false;
+            }
             self.poll_debug_stats(cx, now);
             let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
             let has_pinned_tab = self

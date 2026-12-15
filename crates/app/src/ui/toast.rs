@@ -349,11 +349,24 @@ pub(crate) struct NoticeWindows {
 }
 
 impl NoticeWindows {
-    pub(crate) fn has_passive_notice_except(&self, mut ignored: impl FnMut(&str) -> bool) -> bool {
-        self.queue
+    pub(crate) fn has_passive_notice_except(
+        &self,
+        can_show_now: bool,
+        mut ignored: impl FnMut(&str) -> bool,
+    ) -> bool {
+        self.queue.items.iter().any(|entry| {
+            entry.notice.actions.is_empty()
+                && !ignored(&entry.notice.key)
+                && (can_show_now || entry.expires.is_some())
+        })
+    }
+
+    pub(crate) fn is_shown_or_gone(&self, key: &str) -> bool {
+        !self
+            .queue
             .items
             .iter()
-            .any(|entry| entry.notice.actions.is_empty() && !ignored(&entry.notice.key))
+            .any(|entry| entry.notice.key == key && entry.expires.is_none())
     }
 
     #[cfg(test)]
