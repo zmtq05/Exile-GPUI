@@ -4,8 +4,8 @@
  * SaveQueue CSV barrier, and SearchEdits::ReadyState confirmation modals.
  *
  * Synced to HEAD 0689b05:
- *   - crates/app/src/ui/settings_window/mod.rs:132-155 (UiSettings, SaveState)
- *   - crates/app/src/ui/settings_window/persistence.rs:18-235 (submit_apply, submit_search_save)
+ *   - crates/app/src/ui/settings_window/mod.rs:138-172 (SettingsStore, SaveState)
+ *   - crates/app/src/ui/settings_window/persistence.rs:24-312 (submit_apply, submit_search_save)
  *   - crates/app/src/ui/settings_edit/apply.rs:14-43 (can_apply -> search_blocks_apply)
  *   - crates/app/src/ui/settings_edit/search/actions.rs (SearchEdits modals)
  *   - crates/app/src/ui/settings_edit/search/search/render/tree.rs and search/render.rs (panel visibility)
@@ -16,11 +16,11 @@ EXTENDS Naturals
 VARIABLE life
 
 VARIABLES
-    \* UiSettings apply / search save concurrency
-    applying,           \* UiSettings.applying (TRUE while writing OR after RestartStarted)
-    apply_task,         \* UiSettings.apply_task.is_some()
-    search_saving,      \* UiSettings.search_saving.is_some()
-    quitting,           \* UiSettings.quitting
+    \* SettingsStore apply / search save concurrency
+    applying,           \* SettingsStore.applying (TRUE while writing OR after RestartStarted)
+    apply_task,         \* SettingsStore.apply_task.is_some()
+    search_saving,      \* SettingsStore.search_saving.is_some()
+    quitting,           \* SettingsStore.quitting
     \* SaveQueue CSV barrier
     csv_gen,            \* latest enqueued generation (0..2)
     csv_inflight_gen,   \* 0 = none, else generation of in-flight AppendCsv
@@ -67,7 +67,7 @@ PersistenceInit ==
     /\ confirm_reload = FALSE
     /\ confirm_overwrite = FALSE
 
-\* --- UiSettings apply / search_saving transitions (apply.rs:28 & persistence.rs:128-234) ---
+\* --- SettingsStore apply / search_saving transitions (apply.rs:28 & persistence.rs:205-312) ---
 
 SubmitApply ==
     /\ life.phase = "off"
@@ -402,7 +402,7 @@ ApplyWriteFailed ==
     /\ life.apply = "saving"
     /\ life' = [life EXCEPT !.apply = "idle"]
 
-\* Changed -> UiSettings::apply -> SaveState::request. The handler itself
+\* Changed -> SettingsStore::apply_live -> SaveState::request. The handler itself
 \* has no quitting check. The coordinator removes its window/subscriptions.
 ChangeLiveSetting ==
     /\ life.phase # "off"
