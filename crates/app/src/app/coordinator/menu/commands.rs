@@ -26,7 +26,12 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
-    ui::{icon_set::IconSet, item_menu::ItemMenuWindow, menu_widget::WidgetCommand},
+    ui::{
+        icon_set::IconSet,
+        item_menu::{ItemMenuWindow, icon_row_fits},
+        menu_widget::WidgetCommand,
+        theme::Theme,
+    },
 };
 
 fn finish_slot_import(
@@ -282,11 +287,14 @@ impl Coordinator {
                 .collect(),
         )
         .with_title(title);
-        // 팩에 모든 목적지 그림이 있을 때만 글자 없는 그림 줄로 보인다.
+        // 팩에 모든 목적지 그림이 있고 한 줄이 게임 창에 들어갈 때만 글자 없는 그림 줄로 보인다.
         let icon_row = travel
             && cx.update(|cx| {
-                cx.try_global::<IconSet>()
-                    .is_some_and(|icons| commands.iter().all(|command| icons.has_travel(command)))
+                let font_size = cx.global::<Theme>().font_size;
+                icon_row_fits(commands.len(), font_size, current.rect.width)
+                    && cx.try_global::<IconSet>().is_some_and(|icons| {
+                        commands.iter().all(|command| icons.has_travel(command))
+                    })
             });
         let window = if icon_row {
             window.with_icon_row()

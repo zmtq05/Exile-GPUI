@@ -99,20 +99,27 @@ impl MenuLayout {
                 ItemMenuWindow::width(font_size, client_width),
                 ItemMenuWindow::height(rows, font_size),
             ),
-            Self::Icons(count) => {
-                let scale = f32::from(font_size) / theme::FONT_SIZE;
-                let count = count as f32;
-                let content_w =
-                    count * ICON_CELL + (count - 1.).max(0.) * ICON_GAP + 2. * ICON_PADDING;
-                let content_h = ICON_CELL + 2. * ICON_PADDING;
-                let edge = 2. * theme::BORDER_WIDTH;
-                (
-                    ((content_w * scale + edge).ceil() as u32).min(client_width),
-                    (content_h * scale + edge).ceil() as u32,
-                )
-            }
+            Self::Icons(count) => icon_row_size(count, font_size),
         }
     }
+}
+
+/// 그림 `count`개를 한 줄로 놓은 창의 물리 크기(테두리 포함).
+fn icon_row_size(count: usize, font_size: u8) -> (u32, u32) {
+    let scale = f32::from(font_size) / theme::FONT_SIZE;
+    let count = count as f32;
+    let content_w = count * ICON_CELL + (count - 1.).max(0.) * ICON_GAP + 2. * ICON_PADDING;
+    let content_h = ICON_CELL + 2. * ICON_PADDING;
+    let edge = 2. * theme::BORDER_WIDTH;
+    (
+        (content_w * scale + edge).ceil() as u32,
+        (content_h * scale + edge).ceil() as u32,
+    )
+}
+
+/// 그림 `count`개 한 줄이 게임 창 폭 안에 들어가는지. 넘치면 글자 목록을 써야 모든 명령을 누를 수 있다.
+pub fn icon_row_fits(count: usize, font_size: u8, client_width: u32) -> bool {
+    icon_row_size(count, font_size).0 <= client_width
 }
 
 impl EventEmitter<ItemMenuEvent> for ItemMenuWindow {}
@@ -262,5 +269,20 @@ impl ItemMenuWindow {
             .gap(theme.px(ICON_GAP, scale))
             .p(theme.px(ICON_PADDING, scale))
             .children(cells)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_row_falls_back_when_wider_than_the_game_window() {
+        // PoE1 기본 빠른 이동 메뉴 7개.
+        assert!(icon_row_fits(7, 14, 640));
+        assert!(!icon_row_fits(7, 48, 640));
+        assert!(icon_row_fits(7, 48, 1920));
+        let (width, _) = MenuLayout::Icons(7).physical_size(14, 640);
+        assert!(icon_row_fits(7, 14, width) && !icon_row_fits(7, 14, width - 1));
     }
 }
