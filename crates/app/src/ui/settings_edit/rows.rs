@@ -120,7 +120,7 @@ impl SettingsWindow {
         [
             theme::settings_card_row(theme, scale).child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("상인 알림 시점", Some("상인 검색어를 확인하도록 알림 배지를 마을 진입 시 또는 레벨 업 직후 표시합니다.")))
+                    .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다.")))
                     .child(choices),
             ),
             theme::settings_card_row(theme, scale).child(
@@ -868,7 +868,7 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
             "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다."
         }
         GuideDir => {
-            "비워 두면 기본 내장 가이드를 사용합니다. 폴더에 액트 TOML 파일(예: act-1.toml)을 넣으면 해당 파일로 덮어씁니다."
+            "경로를 비워 두고 ‘폴더 열기’로 연 기본 폴더에 act-1.toml만 넣으면 1막만 바뀌고 나머지 막은 데이터 팩에서 읽습니다. 경로를 직접 지정하면 해당 폴더만 읽고 빠진 막은 채우지 않습니다."
         }
         Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
         CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
