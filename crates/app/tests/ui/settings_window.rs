@@ -1249,7 +1249,8 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(gpui::rgb(0x1C1C1C));
+            // A chosen bandit is drawn as a selected chip.
+            let selected = gpui::Background::from(exile_app::ui::theme::ACCENT_BG);
             window
                 .painted_quads()
                 .iter()
