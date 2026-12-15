@@ -232,7 +232,7 @@ fn progress_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             match (inputs.level, inputs.next_pob_level) {
                 (None, _) => NONE.to_owned(),
                 (Some(level), None) => level.to_string(),
-                (Some(level), Some(next)) => format!("{level} | 다음 PoB Lv {next}"),
+                (Some(level), Some(next)) => format!("{level} | 다음 PoB Lv.{next}"),
             },
         ),
         plain(

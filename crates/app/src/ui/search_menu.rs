@@ -394,7 +394,7 @@ impl Render for SearchMenu {
                 div()
                     .debug_selector(|| "search-context-count".into())
                     .child(theme::ledger_tag(
-                        format!("{}건", self.context.count),
+                        format!("{}개", self.context.count),
                         theme::MUTED_TEXT,
                         theme,
                         scale,

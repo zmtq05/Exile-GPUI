@@ -89,7 +89,7 @@ pub(super) fn pob_level_up(
         };
         UiNotice::new(
             "pob-level",
-            format!("레벨 {level}: {what}"),
+            format!("Lv.{level}: {what}"),
             NoticeLevel::Info,
         )
         .with_detail(parts.join(" | "))

@@ -345,7 +345,7 @@ impl SearchSection<'_, '_> {
                             } else {
                                 theme::DIM_TEXT
                             })
-                            .child(format!("Lv{level}")),
+                            .child(format!("Lv.{level}")),
                     )
                 });
         self.bind_button(chip, id.into(), enabled, action)
