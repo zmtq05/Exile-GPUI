@@ -346,7 +346,7 @@ fn recent_inputs_list_the_newest_twenty_with_readable_cells() {
     );
     assert_eq!(table.rows[2][3..], ["아니요", "—"]);
     assert_eq!(table.rows[19][0], time_of_day_label(inputs.clock, 7));
-    assert_eq!(fixture.records.len(), 27);
+    assert_eq!(fixture.records.newest_first().count(), 27);
 }
 
 #[test]

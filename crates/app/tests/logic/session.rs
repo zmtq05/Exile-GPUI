@@ -1094,19 +1094,17 @@ fn backward_and_unmatched_navigation_do_not_collect_rewards() {
 fn acquired_change_relocates_hidden_current_step() {
     let mut s = acquisition_session();
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    s.update_acquisition(
-        vec![true],
-        Default::default(),
-        vec![FIREBALL.into(), FREEZING.into(), SURGE.into()],
-    )
-    .unwrap();
+    for gem in [FIREBALL, FREEZING, SURGE] {
+        s.set_acquired(&gem.into(), true).unwrap();
+    }
     assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
     assert_eq!(s.build_plan().unwrap().gems.len(), 3);
     assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "after");
-    s.update_acquisition(vec![true], Default::default(), Vec::new())
-        .unwrap();
+    for gem in [FIREBALL, FREEZING, SURGE] {
+        s.set_acquired(&gem.into(), false).unwrap();
+    }
     action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "reward");
 }
@@ -1116,13 +1114,16 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
     use exile_core::state::GemChoice;
     let (pack, mut guide, slot) = acquisition_fixture();
     guide.files[0].sections[0].pages[1].steps[0].optional = false;
+    // Allow choosing Act 10 without providing any offers there.
+    let mut later = guide.files[0].clone();
+    later.meta.act = 10;
+    later.sections.clear();
+    guide.files.push(later);
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
-    let choices = [FIREBALL, FREEZING, SURGE]
-        .into_iter()
-        .map(|gem| (gem.into(), GemChoice::Act(10)))
-        .collect();
-    s.update_acquisition(vec![true], choices, Vec::new())
-        .unwrap();
+    for gem in [FIREBALL, FREEZING, SURGE] {
+        s.set_gem_choice(&gem.into(), Some(GemChoice::Act(10)))
+            .unwrap();
+    }
     assert_eq!(s.build_plan().unwrap().gems.len(), 3);
     assert!(
         s.build_plan()
@@ -1138,12 +1139,9 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
 #[test]
 fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     let mut s = acquisition_session();
-    s.update_acquisition(
-        vec![true],
-        Default::default(),
-        vec![FIREBALL.into(), FREEZING.into(), SURGE.into()],
-    )
-    .unwrap();
+    for gem in [FIREBALL, FREEZING, SURGE] {
+        s.set_acquired(&gem.into(), true).unwrap();
+    }
     let (_, mut guide, _) = acquisition_fixture();
     keep_only_reward(&mut guide);
     guide.files[0].sections[0].pages[0].steps[0]
@@ -1158,21 +1156,6 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     s.reload_guide(guide).unwrap();
     assert_eq!(text(&s.displayed().lines[0].text), "새 본문");
     assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
-}
-
-#[test]
-fn empty_acquisition_update_keeps_previous_state_and_plan() {
-    let (pack, mut guide, slot) = acquisition_fixture();
-    keep_only_reward(&mut guide);
-    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
-    let before = s.displayed();
-    assert!(
-        s.update_acquisition(vec![false], Default::default(), Vec::new())
-            .is_err()
-    );
-    assert_eq!(s.displayed(), before);
-    assert_eq!(s.build_plan().unwrap().gems.len(), 3);
-    assert!(s.take_slot_saves().is_empty());
 }
 
 #[test]
