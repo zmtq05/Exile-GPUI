@@ -357,7 +357,7 @@ impl Render for SettingsWindow {
                         .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
                         .when(selected, |row| {
                             theme::selected_label(row.bg(theme::SETTINGS_CHOICE))
-                                .child(theme::selection_rail(theme, scale))
+                                .child(theme::selection_rail(scale))
                         })
                         .when(!selected, |row| {
                             row.hover(|style| {

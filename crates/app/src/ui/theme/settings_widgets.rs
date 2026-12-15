@@ -86,7 +86,7 @@ pub(in crate::ui) fn settings_choice(selected: bool, theme: &Theme, scale: f32) 
         .rounded(theme.px(SETTINGS_RADIUS, scale))
         .px(theme.px(8., scale))
         .when(selected, |row| {
-            selected_label(row.bg(SETTINGS_CHOICE)).child(selection_rail(theme, scale))
+            selected_label(row.bg(SETTINGS_CHOICE)).child(selection_rail(scale))
         })
 }
 

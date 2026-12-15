@@ -363,12 +363,13 @@ pub(super) fn selected_label(el: Div) -> Div {
 }
 
 /// Left accent rail of the selected list row; its parent must be `relative`.
-pub(super) fn selection_rail(theme: &Theme, scale: f32) -> Div {
+/// It covers the middle 60% of the row, so short and tall rows show the same proportion.
+pub(super) fn selection_rail(scale: f32) -> Div {
     div()
         .absolute()
         .left_0()
-        .top(theme.px(6., scale))
-        .bottom(theme.px(6., scale))
+        .top(gpui::relative(0.2))
+        .bottom(gpui::relative(0.2))
         .w(px(2., scale))
         .rounded_r(px(1., scale))
         .bg(ACCENT)
@@ -547,7 +548,7 @@ pub(super) fn rail_row(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let rail = selection_rail(theme, scale);
+    let rail = selection_rail(scale);
     let rail = if active {
         rail
     } else if let Some(ref g) = group_name {
