@@ -132,11 +132,19 @@ impl GemCutView {
     ) -> Result<Self, RegexError> {
         let only_eligible = state.gem_cut_only_eligible;
         let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
+        let selection = &state.skill_set_selection;
+        // 체크 수가 맞지 않는 옛 슬롯이나 표시할 젬이 없는 단계는 기존 선택 순서를 유지한다.
         let selected = state
-            .skill_set_selection
-            .iter()
-            .take(sets.len())
-            .position(|&selected| selected)
+            .last_level
+            .filter(|_| selection.len() == sets.len())
+            .and_then(|level| pob.skill_set_for_level(level, selection))
+            .filter(|&index| !sets[index].groups.is_empty())
+            .or_else(|| {
+                selection
+                    .iter()
+                    .take(sets.len())
+                    .position(|&checked| checked)
+            })
             .or_else(|| {
                 let id = pob.active_skill_set?;
                 pob.skill_sets.iter().position(|set| set.id == id)
@@ -785,6 +793,78 @@ mod tests {
         cx.simulate_click(up, Modifiers::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds(last).unwrap().top() > last_at_bottom.top());
+    }
+
+    #[test]
+    fn gem_cut_starts_on_the_checked_character_stage_and_keeps_manual_tab_changes() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+        pack.meta.game = Game::Poe2;
+        let raw = r#"<PathOfBuilding2><Build className="Witch"/><Skills activeSkillSet="9">
+            <SkillSet id="7" title="Level 1"><Skill enabled="true">
+                <Gem nameSpec="Added Cold Damage Support"/>
+            </Skill></SkillSet>
+            <SkillSet id="9" title="Level 30"><Skill enabled="true">
+                <Gem nameSpec="Added Fire Damage Support"/>
+            </Skill></SkillSet>
+        </Skills></PathOfBuilding2>"#;
+        let pob = exile_core::pob::parse(raw, &pack).unwrap();
+        let mut state = SlotState {
+            last_level: Some(35),
+            skill_set_selection: exile_core::state::initial_skill_selection(&pob),
+            gem_cut_only_eligible: true,
+            ..Default::default()
+        };
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let open = |state: &SlotState| {
+            let picked = Rc::clone(&picked);
+            GemCutView::new(
+                &pob,
+                state,
+                GemKind::Support,
+                &pack,
+                Some(3),
+                move |_, pattern| {
+                    picked.borrow_mut().push(pattern);
+                },
+            )
+            .unwrap()
+        };
+
+        let mut app = test_app();
+        let (_, cx) = app.add_window_view(|_, _| open(&state));
+        cx.simulate_resize(size(px(360.), px(440.)));
+        cx.run_until_parked();
+        let search = "gem-cut-search-모든 보조 젬";
+        for selector in [search, "gem-cut-set-0", search] {
+            let center = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(center, Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            *picked.borrow(),
+            ["^(화염.피해.추가.보조)$", "^(냉기.피해.추가.보조)$"]
+        );
+
+        // A filtered-out stage must not replace a tab with usable search results.
+        state
+            .acquired
+            .push("Metadata/Items/Gems/SupportGemAddedFireDamage".into());
+        assert_eq!(open(&state).selected, 0);
+        state.acquired.clear();
+        for (level, checked, expected) in [
+            (Some(29), vec![true, true], 0),
+            (None, vec![true, true], 0),
+            (Some(35), vec![true, false], 0),
+            (Some(12), vec![false, true], 1),
+            (Some(35), vec![false, false], 1),
+            (Some(35), vec![true], 0),
+        ] {
+            state.last_level = level;
+            state.skill_set_selection = checked;
+            assert_eq!(open(&state).selected, expected);
+        }
     }
 
     #[test]

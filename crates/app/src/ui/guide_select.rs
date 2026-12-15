@@ -3,6 +3,8 @@ use gpui::{
     point, prelude::*, px,
 };
 
+use crate::session::Session;
+
 use super::{
     SessionModel,
     map_info::is_left_click,
@@ -38,6 +40,7 @@ pub struct GuideSelect {
     _model: Subscription,
     scroll: ScrollHandle,
     occupied_slots: Vec<u8>,
+    import_pending: Box<dyn Fn(&Session) -> bool>,
 }
 impl EventEmitter<GuideSelectEvent> for GuideSelect {}
 impl GuideSelect {
@@ -47,7 +50,13 @@ impl GuideSelect {
             model,
             scroll: ScrollHandle::new(),
             occupied_slots: Vec::new(),
+            import_pending: Box::new(|_| false),
         }
+    }
+
+    pub fn with_import_pending(mut self, pending: impl Fn(&Session) -> bool + 'static) -> Self {
+        self.import_pending = Box::new(pending);
+        self
     }
 
     pub fn reset_scroll(&self) {
@@ -60,6 +69,12 @@ impl Render for GuideSelect {
         let theme = cx.global::<Theme>();
         let session = &self.model.read(cx).session;
         let generation = session.view_generation();
+        let importing = (self.import_pending)(session);
+        let (import_label, import_kind) = if importing {
+            ("가져오는 중", ButtonKind::Disabled)
+        } else {
+            ("가져오기", ButtonKind::Primary)
+        };
         let mut rows = session.guide_slot_summaries();
         rows.retain(|row| row.occupied);
         let occupied_slots: Vec<_> = rows.iter().map(|row| row.number).collect();
@@ -185,10 +200,12 @@ impl Render for GuideSelect {
                     .border_t(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::LINE)
                     .child(
-                        theme::button("가져오기", ButtonKind::Primary, theme, scale)
+                        theme::button(import_label, import_kind, theme, scale)
                             .id("guide-import")
                             .debug_selector(|| "guide-import".into())
-                            .on_click(send(GuideSelectEvent::Import)),
+                            .when(!importing, |button| {
+                                button.on_click(send(GuideSelectEvent::Import))
+                            }),
                     ),
             )
     }

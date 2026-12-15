@@ -106,10 +106,7 @@ fn empty_or_reserved_slot_cannot_be_selected() {
     assert!(session.slot_summaries()[1].occupied);
 }
 
-#[test]
-fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
-    let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
-    let mut app = TestAppContext::single();
+fn picker_model(app: &mut TestAppContext, session: Session) -> gpui::Entity<SessionModel> {
     app.update(|cx| {
         cx.set_global(exile_app::ui::theme::Theme {
             font_family: "Malgun Gothic".into(),
@@ -117,14 +114,21 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
             overlay_opacity: 100,
         })
     });
-    let model = app.new(|_| SessionModel {
+    app.new(|_| SessionModel {
         session,
         debug: DebugState {
             game_foreground: true,
             ..Default::default()
         },
         force_redraw: false,
-    });
+    })
+}
+
+#[test]
+fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
+    let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
     let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
@@ -349,6 +353,83 @@ fn opening_slots_cancels_search_work() {
     assert!(menu.open.is_none());
     assert!(menu.capture.finish(pending_capture, 1).is_none());
     assert!(paste.pending_id().is_none());
+}
+
+#[test]
+fn guide_import_button_tracks_only_the_live_picker_request() {
+    use exile_app::app::SlotImportError;
+
+    let (mut session, pack) = fixture(BTreeMap::new());
+    let slots = Rc::new(RefCell::new(SlotOverlay::default()));
+    open_slots(&mut slots.borrow_mut());
+    let start = |session: &mut Session, origin, target| {
+        slots
+            .borrow_mut()
+            .start_import(session, origin, target, |_| gpui::Task::ready(()))
+            .unwrap()
+    };
+    start(
+        &mut session,
+        ImportOrigin::Settings(1),
+        ImportTarget::Current,
+    );
+    let old = start(&mut session, ImportOrigin::Guide, ImportTarget::New);
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let picker_slots = Rc::clone(&slots);
+    let (view, cx) = app.add_window_view(|_, cx| {
+        GuideSelect::new(model.clone(), cx).with_import_pending(move |session| {
+            picker_slots
+                .borrow()
+                .pending_guide_import(session)
+                .is_some()
+        })
+    });
+    let mut events = cx.events(&view);
+    let mut click = |cx: &mut VisualTestContext, selector| {
+        cx.run_until_parked();
+        let pos = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(pos, Modifiers::default());
+        events.try_recv().ok()
+    };
+
+    assert_eq!(click(cx, "guide-import"), None);
+    assert_eq!(click(cx, "guide-close"), Some(GuideSelectEvent::Close));
+    model.update(cx, |model, cx| {
+        slots.borrow_mut().close(&mut model.session);
+        open_slots(&mut slots.borrow_mut());
+        cx.notify();
+    });
+    assert_eq!(click(cx, "guide-import"), Some(GuideSelectEvent::Import));
+
+    let current = model.update(cx, |model, cx| {
+        let current = start(&mut model.session, ImportOrigin::Guide, ImportTarget::New);
+        let late = slots.borrow_mut().finish_import(
+            &mut model.session,
+            old,
+            Ok(imported(XML, &pack)),
+            "late",
+        );
+        assert!(late.unwrap().is_none());
+        cx.notify();
+        current
+    });
+    assert_eq!(
+        click(cx, "guide-import"),
+        None,
+        "a stale reply must not enable the button"
+    );
+    model.update(cx, |model, cx| {
+        let error = SlotImportError::Pob(pob::PobError::Empty);
+        assert!(
+            slots
+                .borrow_mut()
+                .finish_import(&mut model.session, current, Err(error), "error")
+                .is_err()
+        );
+        cx.notify();
+    });
+    assert_eq!(click(cx, "guide-import"), Some(GuideSelectEvent::Import));
 }
 
 #[test]
