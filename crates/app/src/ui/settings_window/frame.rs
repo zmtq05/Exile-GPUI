@@ -272,11 +272,7 @@ impl Render for SettingsWindow {
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
-            SettingsSection::Guide => self.guide_section(
-                window.viewport_size().width >= theme.px(770., scale),
-                scale,
-                cx,
-            ),
+            SettingsSection::Guide => self.guide_section(scale, cx),
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
             SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),

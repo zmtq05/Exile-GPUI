@@ -157,21 +157,29 @@ impl SettingsWindow {
         ]
     }
 
-    pub(in crate::ui::settings_window) fn guide_hotkey_rows(
+    /// One guide hotkey row, looked up by key so the guide page can place it in any group.
+    pub(in crate::ui::settings_window) fn guide_key_row(
         &self,
+        key: SettingKey,
         scale: f32,
         cx: &Context<Self>,
-    ) -> impl Iterator<Item = Div> {
-        let guide = &self.edits.pending.pending().guide;
-        let sizes = [
-            (LayoutScale, guide.layout_scale),
-            (HintScale, guide.hint_scale),
-        ]
-        .map(|(key, value)| {
-            let control = self.percent_stepper(key, value, !self.edits.is_saving(), scale, cx);
-            self.field_row(key, Some(key.label()), control, scale, cx)
-        });
-        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx).chain(sizes)
+    ) -> Div {
+        let (_, value) = GUIDE_HOTKEYS
+            .iter()
+            .find(|(field, _)| *field == key)
+            .expect("가이드 단축키 목록에 없는 키입니다");
+        self.key_row(key, value(&self.edits.pending.pending().hotkeys), scale, cx)
+    }
+
+    pub(in crate::ui::settings_window) fn guide_scale_row(
+        &self,
+        key: SettingKey,
+        value: u32,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let control = self.percent_stepper(key, value, !self.edits.is_saving(), scale, cx);
+        self.field_row(key, Some(key.label()), control, scale, cx)
     }
 
     fn hotkey_rows(
@@ -410,13 +418,26 @@ impl SettingsWindow {
         self.number_row(&LOOKAHEAD, scale, cx)
     }
 
+    /// The guide folder field with its open button on the same line.
     pub(in crate::ui::settings_window) fn guide_folder_row(
         &self,
+        open: impl IntoElement,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        let theme = cx.global::<Theme>();
         let (key, label, placeholder) = GUIDE_PATH;
-        self.path_row(key, label, placeholder, scale, cx)
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .child(
+                self.text_field(key, placeholder, scale, cx)
+                    .flex_initial()
+                    .w(theme.px(260., scale)),
+            )
+            .child(open);
+        self.field_row(key, Some(label), control, scale, cx)
     }
 
     fn path_row(
@@ -549,7 +570,6 @@ impl SettingsWindow {
                     }
                 }))
             });
-        // Required bindings keep a dimmed 해제 so every hotkey row lines up the same way.
         let optional = matches!(
             key,
             GuideHint
@@ -591,22 +611,23 @@ impl SettingsWindow {
                     .debug_selector(move || format!("settings-{}", key.name()))
                     .child(control),
             )
-            .child(
-                theme::settings_clear(clearable, theme, scale)
-                    .id((key.name(), 1_u32))
-                    .when(optional, |button| {
-                        button.debug_selector(move || format!("settings-{}-clear", key.name()))
-                    })
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                    .when(clearable, |button| {
-                        button.on_click(cx.listener(move |this, click, _, cx| {
-                            if is_left_click(click) && !this.any_composing(cx) {
-                                this.edits.set(key, PendingValue::Hotkey(None));
-                                cx.notify();
-                            }
-                        }))
-                    }),
-            );
+            // Only a set optional key gets 해제; rows stay right-aligned, so no empty slot is left.
+            .when(optional && value.is_some(), |row| {
+                row.child(
+                    theme::settings_clear(clearable, theme, scale)
+                        .id((key.name(), 1_u32))
+                        .debug_selector(move || format!("settings-{}-clear", key.name()))
+                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                        .when(clearable, |button| {
+                            button.on_click(cx.listener(move |this, click, _, cx| {
+                                if is_left_click(click) && !this.any_composing(cx) {
+                                    this.edits.set(key, PendingValue::Hotkey(None));
+                                    cx.notify();
+                                }
+                            }))
+                        }),
+                )
+            });
         let label = if key == FastTravel {
             "빠른 이동"
         } else {

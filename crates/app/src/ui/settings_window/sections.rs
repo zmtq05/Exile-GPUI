@@ -806,7 +806,7 @@ impl SettingsWindow {
         self.edits.pending.pending().guide.enabled
     }
 
-    pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn guide_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let enabled = self.guide_enabled();
         let selected = match self.section.guide_tab {
@@ -879,7 +879,7 @@ impl SettingsWindow {
             )
             .when(selected == GuideTab::General, |content| {
                 content.child(
-                    self.guide_general(wide, scale, cx)
+                    self.guide_general(scale, cx)
                         .when(!enabled, |group| group.opacity(0.55)),
                 )
             })
@@ -888,10 +888,13 @@ impl SettingsWindow {
             })
     }
 
-    fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
+    /// Guide options grouped by what the player is doing: moving through steps, the guide
+    /// window itself, pictures, then the guide files. One column, so every row reads the same way.
+    fn guide_general(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let fade_enabled = self.ui.guide_fade;
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
+        let guide = &self.edits.pending.pending().guide;
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
             theme::settings_control_hover(theme::settings_toggle(checked, theme, scale), false)
                 .id(id)
@@ -922,11 +925,8 @@ impl SettingsWindow {
                         .items_center()
                         .gap(theme.px(10., scale))
                         .child(
-                            toggle(fade_enabled, "settings-guide-fade", Self::toggle_guide_fade)
-                                .px_0(),
-                        )
-                        .child(
                             theme::settings_stepper(theme, scale)
+                                .when(!fade_enabled, |stepper| stepper.opacity(0.55))
                                 .child(step(
                                     -1,
                                     fade_enabled
@@ -948,51 +948,82 @@ impl SettingsWindow {
                                             < *GUIDE_FADE_SECONDS_RANGE.end(),
                                     "settings-guide-fade-plus",
                                 )),
+                        )
+                        .child(
+                            toggle(fade_enabled, "settings-guide-fade", Self::toggle_guide_fade)
+                                .px_0(),
                         ),
                 ),
         );
-        let display_rows = [
+        let campaign_timer = theme::settings_card_row(theme, scale).child(
+            theme::settings_single_row(theme, scale)
+                .child("캠페인 타이머")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(10., scale))
+                        .when(self.ui.campaign_timer, |row| {
+                            row.child(self.shortcut(
+                                "기록 폴더 열기",
+                                "settings-open-campaign-runs",
+                                |this, cx| {
+                                    let home = this.game_home(cx)?;
+                                    let game = this.session.read(cx).session.game();
+                                    Ok(move || {
+                                        reveal_file_or_folder(
+                                            &home.join(exile_core::timer::runs_filename(game)),
+                                            &home,
+                                        )
+                                    })
+                                },
+                                scale,
+                                cx,
+                            ))
+                        })
+                        .child(toggle(
+                            self.ui.campaign_timer,
+                            "settings-campaign-timer",
+                            Self::toggle_campaign_timer,
+                        )),
+                ),
+        );
+        let steps = [
+            self.guide_key_row(SettingKey::GuidePrev, scale, cx),
+            self.guide_key_row(SettingKey::GuideNext, scale, cx),
+            self.guide_progress_row(scale, cx),
+        ];
+        let window_rows = [
+            self.guide_key_row(SettingKey::ToggleGuide, scale, cx),
+            self.guide_key_row(SettingKey::ToggleGuideSelect, scale, cx),
             fade,
-            toggle_row(
-                "캠페인 타이머",
-                self.ui.campaign_timer,
-                "settings-campaign-timer",
-                Self::toggle_campaign_timer,
-            ),
-        ]
-        .into_iter()
-        .chain(self.ui.campaign_timer.then(|| {
-            theme::settings_card_row(theme, scale).child(self.shortcut(
-                "캠페인 기록 폴더 열기",
-                "settings-open-campaign-runs",
-                |this, cx| {
-                    let home = this.game_home(cx)?;
-                    let game = this.session.read(cx).session.game();
-                    Ok(move || {
-                        reveal_file_or_folder(
-                            &home.join(exile_core::timer::runs_filename(game)),
-                            &home,
-                        )
-                    })
-                },
-                scale,
-                cx,
-            ))
-        }))
-        .chain([
             toggle_row(
                 "경험치 패널티",
                 self.ui.guide_xp_penalty,
                 "settings-guide-xp-penalty",
                 Self::toggle_guide_xp_penalty,
             ),
+            campaign_timer,
+        ]
+        .into_iter()
+        .chain(
+            (!self.poe1)
+                .then(|| self.vendor_alert_rows(scale, cx))
+                .into_iter()
+                .flatten(),
+        );
+        let picture_rows = [
+            self.guide_key_row(SettingKey::GuideHint, scale, cx),
+            self.guide_scale_row(SettingKey::HintScale, guide.hint_scale, scale, cx),
             toggle_row(
                 "지역 배치 그림",
                 self.ui.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
             ),
-        ])
+            self.guide_scale_row(SettingKey::LayoutScale, guide.layout_scale, scale, cx),
+        ]
+        .into_iter()
         .chain(self.poe1.then(|| {
             toggle_row(
                 "미궁 배치 오버레이",
@@ -1001,73 +1032,42 @@ impl SettingsWindow {
                 Self::toggle_lab_layout,
             )
         }))
-        .chain([self.guide_progress_row(scale, cx)])
-        .chain(
-            (!self.poe1)
-                .then(|| self.vendor_alert_rows(scale, cx))
-                .into_iter()
-                .flatten(),
+        .chain([self.guide_key_row(SettingKey::GamePassiveTree, scale, cx)]);
+        let open_folder_button = self.shortcut(
+            "폴더 열기",
+            "settings-open-guide-folder",
+            |this, cx| {
+                let configured = &this.edits.pending.pending().paths.guide_dir;
+                let dir = if configured.is_empty() {
+                    this.game_home(cx)?.join("guide")
+                } else {
+                    PathBuf::from(configured)
+                };
+                Ok(move || open_folder(&dir))
+            },
+            scale,
+            cx,
         );
+        let group = |label, rows: Vec<Div>| {
+            theme::settings_group(
+                label,
+                theme::settings_card_rows(rows, theme, scale),
+                theme,
+                scale,
+            )
+        };
         div()
             .flex()
             .flex_col()
             .flex_shrink_0()
             .gap(gap)
             .pb(gap)
-            .child(
-                div()
-                    .flex()
-                    .when(!wide, |group| group.flex_col())
-                    .gap(gap)
-                    .child(
-                        theme::settings_group(
-                            "가이드 단축키와 그림 크기",
-                            theme::settings_card_rows(
-                                self.guide_hotkey_rows(scale, cx),
-                                theme,
-                                scale,
-                            ),
-                            theme,
-                            scale,
-                        )
-                        .when(wide, |group| group.flex_1()),
-                    )
-                    .child(
-                        theme::settings_group(
-                            "표시와 진행",
-                            theme::settings_card_rows(display_rows, theme, scale),
-                            theme,
-                            scale,
-                        )
-                        .when(wide, |group| group.flex_1()),
-                    ),
-            )
-            .child(theme::settings_group(
-                "가이드 폴더",
-                theme::settings_card_rows(
-                    [
-                        self.guide_folder_row(scale, cx),
-                        theme::settings_card_row(theme, scale).child(self.shortcut(
-                            "폴더 열기",
-                            "settings-open-guide-folder",
-                            |this, cx| {
-                                let configured = &this.edits.pending.pending().paths.guide_dir;
-                                let dir = if configured.is_empty() {
-                                    this.game_home(cx)?.join("guide")
-                                } else {
-                                    PathBuf::from(configured)
-                                };
-                                Ok(move || open_folder(&dir))
-                            },
-                            scale,
-                            cx,
-                        )),
-                    ],
-                    theme,
-                    scale,
-                ),
-                theme,
-                scale,
+            .child(group("단계 이동", steps.into()))
+            .child(group("가이드 창", window_rows.collect()))
+            .child(group("그림과 트리", picture_rows.collect()))
+            .child(group(
+                "가이드 파일",
+                vec![self.guide_folder_row(open_folder_button, scale, cx)],
             ))
     }
 }

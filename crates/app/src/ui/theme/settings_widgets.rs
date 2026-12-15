@@ -303,11 +303,10 @@ pub(in crate::ui) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) ->
         .h(theme.px(28., scale))
         .px(theme.px(10., scale))
         .rounded(theme.px(SETTINGS_RADIUS, scale))
-        // Nothing to clear: keep the slot so the row does not shift, but show no dead label.
         .text_color(if enabled {
             SETTINGS_LABEL
         } else {
-            gpui::transparent_black().into()
+            SETTINGS_DISABLED_TEXT
         })
         .when(enabled, |button| {
             button
