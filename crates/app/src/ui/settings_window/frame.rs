@@ -434,6 +434,22 @@ impl Render for SettingsWindow {
             .text_color(theme::SETTINGS_BODY_TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                if event.button == gpui::MouseButton::Left {
+                    this.size_blur = super::SizeBlur::Pressed;
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                if event.button == gpui::MouseButton::Left {
+                    this.finish_size_press(window, cx);
+                }
+            }))
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.finish_size_press(window, cx);
+                }),
+            )
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key(
                     LocalKey::Down {

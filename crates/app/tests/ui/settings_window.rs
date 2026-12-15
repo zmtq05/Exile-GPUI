@@ -625,6 +625,32 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
     }
 }
 
+#[gpui::test]
+fn font_size_blur_waits_for_the_first_font_button_click() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    type_font_size(&mut opened, "20");
+    let button = opened.cx.debug_bounds("settings-font-select").unwrap();
+    opened
+        .cx
+        .simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::default());
+    opened.cx.update(|_, cx| cx.refresh_windows());
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty(), "resized during the press");
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        button
+    );
+    opened
+        .cx
+        .simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-font-input"));
+    assert_eq!(opened.changes(), [ui("Gulim", 20)]);
+}
+
 #[test]
 fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     let (mut opened, _dir) = open(ui("Gulim", 14));

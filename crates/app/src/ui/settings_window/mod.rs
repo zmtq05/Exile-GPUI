@@ -252,6 +252,12 @@ impl SettingsNavigation {
     }
 }
 
+enum SizeBlur {
+    Idle,
+    Pressed,
+    ApplyOnRelease,
+}
+
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -270,6 +276,7 @@ pub struct SettingsWindow {
     font_open: bool,
     font_error: bool,
     size_input: Entity<TextInput>,
+    size_blur: SizeBlur,
     size_error: bool,
     /// `Some(true)` after a copy lands, `Some(false)` after it fails.
     copy_diagnostics_result: Option<bool>,
@@ -411,9 +418,14 @@ impl SettingsWindow {
                 this.size_error = false;
                 cx.notify();
             }),
-            cx.on_blur(&size_focus, window, |_, window, cx| {
-                // Focus changes arrive during a draw, when GPUI drops notifications.
-                cx.defer_in(window, |this, _, cx| this.leave_font_size(cx));
+            cx.on_blur(&size_focus, window, |this, window, cx| {
+                // Resizing between press and release can move the click target away.
+                match this.size_blur {
+                    SizeBlur::Idle => cx.defer_in(window, |this, _, cx| this.leave_font_size(cx)),
+                    SizeBlur::Pressed | SizeBlur::ApplyOnRelease => {
+                        this.size_blur = SizeBlur::ApplyOnRelease;
+                    }
+                }
             }),
             cx.observe(&map_mod_search, |this, input, cx| {
                 let input = input.read(cx);
@@ -436,6 +448,7 @@ impl SettingsWindow {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
                         cx.notify();
@@ -479,6 +492,7 @@ impl SettingsWindow {
             font_open: false,
             font_error: false,
             size_input,
+            size_blur: SizeBlur::Idle,
             size_error: false,
             copy_diagnostics_result: None,
             shortcut_error: None,
@@ -642,6 +656,16 @@ impl SettingsWindow {
     pub fn content_size(font_size: u8) -> (u32, u32) {
         let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
         (scaled(780), scaled(620))
+    }
+
+    fn finish_size_press(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if matches!(
+            std::mem::replace(&mut self.size_blur, SizeBlur::Idle),
+            SizeBlur::ApplyOnRelease
+        ) {
+            // Run after the button's click handler, even when release was captured first.
+            cx.defer_in(window, |this, _, cx| this.leave_font_size(cx));
+        }
     }
 
     /// The step click that caused the current font size change, if one did.
