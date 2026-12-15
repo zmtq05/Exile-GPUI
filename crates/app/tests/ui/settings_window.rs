@@ -1149,6 +1149,59 @@ fn stacked_help_label_underline_is_only_as_wide_as_its_text() {
 }
 
 #[test]
+fn open_help_tooltip_box_holds_every_wrapped_line() {
+    use exile_app::ui::{keep_all::keep_all, theme};
+
+    for (section, label, help, wraps) in [
+        (
+            SettingsSection::Guide,
+            "settings-help-자동 진행 확인 범위",
+            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다.",
+            true,
+        ),
+        (
+            SettingsSection::General,
+            "settings-help-글자 크기",
+            "오버레이 전체에 적용",
+            false,
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let target = opened.cx.debug_bounds(label).unwrap().center();
+        opened
+            .cx
+            .simulate_mouse_move(target, None, Modifiers::default());
+        assert!(!opened.shows("settings-hint"));
+        advance(&mut opened, 600);
+        let hint = opened.cx.debug_bounds("settings-hint").unwrap();
+
+        let needed = opened.cx.update(|window, cx| {
+            let (theme, scale) = (cx.global::<Theme>(), window.scale_factor());
+            let inset = theme.px(theme::PADDING, scale) + theme::px(theme::BORDER_WIDTH, scale);
+            let text = keep_all(help);
+            let mut style = window.text_style();
+            style.font_family = theme.font_family.clone();
+            let lines: usize = window
+                .text_system()
+                .shape_text(
+                    text.clone(),
+                    theme.px(theme::FONT_SIZE, scale),
+                    &[style.to_run(text.len())],
+                    Some(hint.size.width - inset * 2.),
+                    None,
+                )
+                .unwrap()
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum();
+            assert_eq!(lines > 1, wraps, "{help}");
+            theme.px(theme::FONT_SIZE * 1.35, scale) * lines as f32 + inset * 2.
+        });
+        assert!(hint.size.height >= needed, "{hint:?} < {needed:?}");
+    }
+}
+
+#[test]
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
     let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     assert!(!dir.path().join("guide").exists());

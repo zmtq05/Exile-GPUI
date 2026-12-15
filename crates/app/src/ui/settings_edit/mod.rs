@@ -4,7 +4,7 @@ use exile_core::settings::{
     COPY_WAIT_MS_RANGE, Hotkey, Hotkeys, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
     PASTE_DELAY_MS_RANGE, SettingKey, Settings, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
-use gpui::{Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
 
 use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, ButtonKind, Theme};
@@ -124,12 +124,71 @@ impl gpui::Render for SettingHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
+        let text = crate::ui::keep_all::keep_all(self.0);
+        let mut style = window.text_style();
+        style.font_family = theme.font_family.clone();
+        let text_width = window
+            .text_system()
+            .shape_line(
+                text.clone(),
+                theme.px(theme::FONT_SIZE, scale),
+                &[style.to_run(text.len())],
+                None,
+            )
+            .width;
+        let max_width = theme.px(280., scale);
+        // GPUI lays tooltips out at min-content width, where text measures as one line. With only
+        // a max width the box keeps that height, so wrapped text needs a definite width.
+        let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
         theme::panel(theme, scale)
+            .debug_selector(|| "settings-hint".into())
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)
-            .max_w(theme.px(280., scale))
-            .child(crate::ui::keep_all::keep_all(self.0))
+            .map(|panel| {
+                if wraps {
+                    panel.w(max_width)
+                } else {
+                    panel.whitespace_nowrap()
+                }
+            })
+            .child(text)
     }
+}
+
+/// Path of Exile marks words that have a tooltip this way. `border_dashed` at 1px draws 2px
+/// dashes that read as dots.
+fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
+    let (dash, gap) = (theme.px(5., scale), theme.px(3., scale));
+    div()
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .w_full()
+        .h(theme::px(theme::BORDER_WIDTH, scale))
+        .text_color(theme::SETTINGS_CONTROL_BORDER)
+        .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let color = window.text_style().color;
+                    let (dash, gap) = (window.pixel_snap(dash), window.pixel_snap(gap));
+                    let mut x = bounds.left();
+                    while x < bounds.right() {
+                        let width = dash.min(bounds.right() - x);
+                        window.paint_quad(fill(
+                            gpui::Bounds::new(
+                                point(x, bounds.top()),
+                                size(width, bounds.size.height),
+                            ),
+                            color,
+                        ));
+                        x += dash + gap;
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
 
 impl SettingsWindow {
@@ -151,6 +210,7 @@ impl SettingsWindow {
         &self,
         label: &'static str,
         help: Option<&'static str>,
+        theme: &Theme,
         scale: f32,
     ) -> Div {
         let row = div().min_w_0();
@@ -160,11 +220,11 @@ impl SettingsWindow {
                 div()
                     .id(label)
                     .debug_selector(move || format!("settings-help-{label}"))
-                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_dashed()
-                    .border_color(theme::SETTINGS_CONTROL_BORDER)
-                    .hover(|style| style.border_color(theme::SETTINGS_LABEL))
+                    .group(label)
+                    .relative()
+                    .pb(theme::px(theme::BORDER_WIDTH, scale))
                     .child(label)
+                    .child(dashed_underline(label, theme, scale))
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
             )
         } else {
