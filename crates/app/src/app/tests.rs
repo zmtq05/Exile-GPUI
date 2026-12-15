@@ -2479,7 +2479,7 @@ fn reload_diagnostics_use_file_names_lines_and_overflow_count() {
         .collect::<Vec<_>>();
     assert_eq!(
         diagnostics_text(&diagnostics),
-        "act-3.toml:1: 검사 실패\nact-3.toml:2: 검사 실패\nact-3.toml:3: 검사 실패\nact-3.toml:4: 검사 실패\nact-3.toml:5: 검사 실패\n외 2건"
+        "act-3.toml:1: 검사 실패\nact-3.toml:2: 검사 실패\nact-3.toml:3: 검사 실패\nact-3.toml:4: 검사 실패\nact-3.toml:5: 검사 실패\n외 2개"
     );
 }
 

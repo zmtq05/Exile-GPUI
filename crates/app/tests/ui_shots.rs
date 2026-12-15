@@ -444,7 +444,7 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "toast-pob-level", (432, 76), |_, _| {
                     let notice = UiNotice::new(
                         "pob-level",
-                        "레벨 12: PoB 전환",
+                        "Lv.12: PoB 전환",
                         NoticeLevel::Info,
                     )
                     .with_detail("트리\u{a0}「12-30\u{a0}클리어\u{a0}속도」 | 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 | 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 | 노트\u{a0}「Level\u{a0}12」");

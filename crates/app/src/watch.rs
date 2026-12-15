@@ -237,7 +237,7 @@ pub(crate) fn diagnostics_text(diagnostics: &[Diagnostic]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     if diagnostics.len() > 5 {
-        text.push_str(&format!("\n외 {}건", diagnostics.len() - 5));
+        text.push_str(&format!("\n외 {}개", diagnostics.len() - 5));
     }
     text
 }

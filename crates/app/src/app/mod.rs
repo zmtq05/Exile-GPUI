@@ -823,7 +823,7 @@ fn load_startup_files(
         }
         Err(diagnostics) => {
             log::warn!(
-                "비활성 가이드를 읽지 못했습니다 (진단 {}건)",
+                "비활성 가이드를 읽지 못했습니다 (진단 {}개)",
                 diagnostics.len()
             );
             (Guide::new(Vec::new()), Vec::new())

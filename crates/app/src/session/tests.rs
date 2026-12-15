@@ -1252,7 +1252,7 @@ town</Notes></PathOfBuilding>"#;
     let notices = session.take_notices();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].key, "pob-level");
-    assert_eq!(notices[0].text, "레벨 12: PoB 전환");
+    assert_eq!(notices[0].text, "Lv.12: PoB 전환");
     assert_eq!(
         notices[0].detail.as_deref(),
         Some(
@@ -1269,7 +1269,7 @@ town</Notes></PathOfBuilding>"#;
     session.take_notices();
     session.apply_log(&level_up(16), 0);
     let notices = session.take_notices();
-    assert_eq!(notices[0].text, "레벨 16: 젬 사용 가능");
+    assert_eq!(notices[0].text, "Lv.16: 젬 사용 가능");
     assert_eq!(
         notices[0].detail.as_deref(),
         Some("쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「한기의\u{a0}방어구」")

@@ -286,7 +286,7 @@ fn progress_rows_show_values_or_a_dash_and_the_game_log_time() {
     assert_eq!(row(progress, "단계").value, "a1-001 / 최대 a1-003");
     assert_eq!(row(progress, "페이지 지역").value, "1_2_4");
     assert_eq!(row(progress, "마지막 로그 줄").value, "21:13:40");
-    assert_eq!(row(progress, "캐릭터 레벨").value, "8 | 다음 PoB Lv 12");
+    assert_eq!(row(progress, "캐릭터 레벨").value, "8 | 다음 PoB Lv.12");
     inputs.next_pob_level = None;
     assert_eq!(
         row(&debug_sections(&inputs)[2].rows, "캐릭터 레벨").value,
