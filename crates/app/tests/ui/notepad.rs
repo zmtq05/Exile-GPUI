@@ -66,3 +66,36 @@ fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
     assert!(cx.debug_bounds("alarm-cancel-1").is_none());
 }
+
+#[test]
+fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_resize(size(px(380.), px(260.)));
+    assert!(cx.debug_bounds("진행 중인 알람 없음").is_some());
+    assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
+
+    let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
+    cx.simulate_click(preset, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("진행 중인 알람 없음").is_none());
+    assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_some());
+
+    model.update(cx, |data, cx| {
+        let now = std::time::Instant::now();
+        for mins in [1, 10, 30] {
+            data.clock.start(now, mins, None);
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
+    assert!(
+        cx.debug_bounds(
+            "alarm-running-count:진행 중 4/4 | 하나를 취소해야 새로 시작할 수 있습니다"
+        )
+        .is_some()
+    );
+}

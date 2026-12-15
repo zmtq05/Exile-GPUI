@@ -151,12 +151,14 @@ impl Render for AlarmView {
         let data = self.model.read(cx);
         let now = Instant::now();
         let full = data.clock.active().len() >= MAX_ACTIVE_ALARMS;
+        // 저장 파일을 쓸 수 없으면 시작·취소가 저장 단계에서 거부되므로 버튼부터 막는다.
+        let read_only = data.read_only;
         let presets = data.notes.alarm_presets_mins.iter().map(|&mins| {
             theme::button(alarm_length_label(mins), ButtonKind::Normal, theme, scale)
                 .id(("alarm-start", usize::from(mins)))
                 .debug_selector(move || format!("alarm-start-{mins}"))
                 .when_else(
-                    full,
+                    full || read_only,
                     |button| button.opacity(0.5),
                     |button| {
                         button.on_click(cx.listener(move |this, click, _, cx| {
@@ -181,29 +183,67 @@ impl Render for AlarmView {
             div()
                 .flex()
                 .items_center()
-                .gap(theme.px(8., scale))
-                .child(div().flex_1().truncate().child(alarm.label.clone()))
-                .child(format_remaining(secs))
+                .gap(theme.px(10., scale))
+                .px(theme.px(10., scale))
+                .py(theme.px(6., scale))
+                .rounded(theme.px(theme::RADIUS, scale))
+                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::LINE)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::BODY_TEXT)
+                        .child(alarm.label.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(theme.px(theme::TEXT_LG, scale))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::TEXT)
+                        .child(format_remaining(secs)),
+                )
                 .child(
                     theme::button("취소", ButtonKind::Normal, theme, scale)
                         .id(("alarm-cancel", id as usize))
                         .debug_selector(move || format!("alarm-cancel-{id}"))
-                        .on_click(cx.listener(move |this, click, _, cx| {
-                            if super::map_info::is_left_click(click) {
-                                this.model.update(cx, |data, cx| {
-                                    if data
-                                        .update_alarms(Instant::now(), |clock| {
-                                            clock.cancel(id).then_some(())
-                                        })
-                                        .is_some()
-                                    {
-                                        cx.notify();
+                        .when_else(
+                            read_only,
+                            |button| button.opacity(0.5),
+                            |button| {
+                                button.on_click(cx.listener(move |this, click, _, cx| {
+                                    if super::map_info::is_left_click(click) {
+                                        this.model.update(cx, |data, cx| {
+                                            if data
+                                                .update_alarms(Instant::now(), |clock| {
+                                                    clock.cancel(id).then_some(())
+                                                })
+                                                .is_some()
+                                            {
+                                                cx.notify();
+                                            }
+                                        });
                                     }
-                                });
-                            }
-                        })),
+                                }))
+                            },
+                        ),
                 )
         });
+        let active = data.clock.active().len();
+        let count = if read_only {
+            format!(
+                "진행 중 {active}/{MAX_ACTIVE_ALARMS} | 알람 파일을 저장할 수 없어 바꿀 수 없습니다"
+            )
+        } else if full {
+            format!(
+                "진행 중 {active}/{MAX_ACTIVE_ALARMS} | 하나를 취소해야 새로 시작할 수 있습니다"
+            )
+        } else {
+            format!("진행 중 {active}/{MAX_ACTIVE_ALARMS}")
+        };
+        let has_presets = !data.notes.alarm_presets_mins.is_empty();
         let header = theme::overlay_header("알람", None, theme, scale)
             .child(div().flex_1())
             .child(
@@ -232,11 +272,61 @@ impl Render for AlarmView {
                     .gap(theme.px(6., scale))
                     .children(presets),
             )
-            .when(data.notes.alarm_presets_mins.is_empty(), |body| {
-                body.child("편의 도구에서 알람 프리셋을 추가할 수 있습니다.")
+            .when(!has_presets, |body| {
+                body.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .child("편의 도구에서 알람 프리셋을 추가할 수 있습니다."),
+                )
             })
-            .when(full, |body| body.child("진행 중인 알람은 최대 4개입니다."))
-            .children(running);
+            .when(active > 0 || has_presets, |body| {
+                body.child(
+                    div()
+                        .mt(theme.px(2., scale))
+                        .pt(theme.px(8., scale))
+                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                        .border_color(theme::LINE)
+                        .flex()
+                        .flex_col()
+                        .gap(theme.px(6., scale))
+                        .when_else(
+                            active == 0,
+                            |section| {
+                                section.when(has_presets, |section| {
+                                    section.child(theme::empty_state_with_hint(
+                                        "진행 중인 알람 없음",
+                                        if read_only {
+                                            "알람 파일을 저장할 수 없어 새로 시작할 수 없습니다"
+                                        } else {
+                                            "위 버튼을 누르면 바로 시작합니다"
+                                        },
+                                        theme,
+                                        scale,
+                                    ))
+                                })
+                            },
+                            |section| {
+                                section
+                                    .child(
+                                        div()
+                                            .text_size(theme.px(theme::TEXT_SM, scale))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if full || read_only {
+                                                theme::WARNING_TEXT
+                                            } else {
+                                                theme::MUTED_TEXT
+                                            })
+                                            .debug_selector({
+                                                let count = count.clone();
+                                                move || format!("alarm-running-count:{count}")
+                                            })
+                                            .child(count),
+                                    )
+                                    .children(running)
+                            },
+                        ),
+                )
+            });
         theme::panel_frame(theme, scale)
             .size_full()
             .gap_0()
@@ -405,5 +495,62 @@ mod persistence_tests {
         assert_eq!(model.update_alarms(deadline, expire).unwrap()[0].id, id);
         assert!(model.update_alarms(deadline, expire).is_none());
         assert!(QolModel::load(path).clock.active().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use std::time::Instant;
+
+    use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+
+    use super::{AlarmView, QolModel};
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn read_only_alarm_window_says_alarms_cannot_start_or_change() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            })
+        });
+        let model = app.new(|_| QolModel {
+            read_only: true,
+            ..QolModel::default()
+        });
+        let source = model.clone();
+        let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+        cx.simulate_resize(size(px(380.), px(260.)));
+        assert!(
+            cx.debug_bounds("알람 파일을 저장할 수 없어 새로 시작할 수 없습니다")
+                .is_some()
+        );
+        assert!(
+            cx.debug_bounds("위 버튼을 누르면 바로 시작합니다")
+                .is_none()
+        );
+        let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
+        cx.simulate_click(preset, Modifiers::default());
+        cx.run_until_parked();
+        assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+
+        model.update(cx, |data, cx| {
+            data.clock.start(Instant::now(), 5, None);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds(
+                "alarm-running-count:진행 중 1/4 | 알람 파일을 저장할 수 없어 바꿀 수 없습니다"
+            )
+            .is_some()
+        );
+        let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
+        cx.simulate_click(cancel, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 1);
     }
 }
