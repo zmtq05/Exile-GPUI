@@ -228,6 +228,8 @@ impl SearchSection<'_, '_> {
             .flex_shrink_0()
             .min_h_0()
             .w(self.px(184.))
+            .max_w(gpui::relative(0.4))
+            .min_w_0()
             .rounded(self.px(2.))
             .border(self.px(1.))
             .border_color(theme::LINE)

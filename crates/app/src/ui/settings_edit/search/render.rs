@@ -31,10 +31,11 @@ pub(super) const FIRST_CONDITION_CHILD: usize = 5;
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn search_section(
         &self,
+        theme: &Theme,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let ui = self.search_ui(scale, cx);
+        let ui = self.search_ui(theme, scale, cx);
         let content = ui
             .column()
             .flex_1()
@@ -89,6 +90,7 @@ impl SettingsWindow {
     }
     pub(in crate::ui::settings_window) fn search_footer(
         &self,
+        theme: &Theme,
         scale: f32,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -96,18 +98,19 @@ impl SettingsWindow {
             return None;
         };
         Some(
-            self.search_ui(scale, cx)
+            self.search_ui(theme, scale, cx)
                 .footer(ready, self.edits.is_saving()),
         )
     }
 
     fn search_ui<'a, 'app>(
         &'a self,
+        theme: &'a Theme,
         scale: f32,
         cx: &'a Context<'app, Self>,
     ) -> SearchSection<'a, 'app> {
         SearchSection {
-            theme: cx.global::<Theme>(),
+            theme,
             names: &self.session.read(cx).session.pack().names,
             scale,
             cx,

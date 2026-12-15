@@ -210,6 +210,9 @@ impl Theme {
     pub(crate) fn font(&self) -> gpui::Font {
         let mut font = gpui::font(self.font_family.clone());
         let name = self.font_family.to_ascii_lowercase();
+        if name.contains("sans serif") || name.contains("sans-serif") {
+            return font;
+        }
         if name.split_whitespace().any(|part| part == "serif")
             || name.contains("명조")
             || name.contains("바탕")
@@ -1177,6 +1180,8 @@ mod tests {
             assert!(fallbacks.fallback_list().iter().any(|f| f == "바탕"));
             assert!(!fallbacks.fallback_list().iter().any(|f| f == name));
         }
-        assert!(make("Malgun Gothic").fallbacks.is_none());
+        for name in ["Malgun Gothic", "Microsoft Sans Serif", "Sans-Serif"] {
+            assert!(make(name).fallbacks.is_none(), "{name}");
+        }
     }
 }

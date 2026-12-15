@@ -283,7 +283,7 @@ impl Render for SettingsWindow {
             SettingsSection::Anoints => self.anoints_section(scale, cx),
             SettingsSection::Qol => self.qol_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
-            SettingsSection::SearchStrings => self.search_section(scale, cx),
+            SettingsSection::SearchStrings => self.search_section(theme, scale, cx),
         };
         let border = theme::px(theme::BORDER_WIDTH, scale);
         let session = &self.session.read(cx).session;
@@ -618,7 +618,7 @@ impl Render for SettingsWindow {
         let frame = frame.when(
             selected_section == SettingsSection::SearchStrings,
             |frame| {
-                frame.when_some(self.search_footer(scale, cx), |frame, footer| {
+                frame.when_some(self.search_footer(theme, scale, cx), |frame, footer| {
                     frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                         this.disarm_close(cx);
                     })))

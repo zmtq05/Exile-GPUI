@@ -2936,6 +2936,30 @@ n = { start = 2, min = 1, max = 10 }
     (opened, dir, path)
 }
 
+#[gpui::test]
+fn search_editor_remains_visible_at_max_font_size() {
+    let (opened, _dir, _path) = open_search();
+    let scale = opened.cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        cx.refresh_windows();
+        window.scale_factor()
+    });
+    let (width, height) = SettingsWindow::content_size(48);
+    opened.cx.simulate_resize(gpui::size(
+        gpui::px(width as f32 / scale),
+        gpui::px(height as f32 / scale),
+    ));
+    opened.cx.run_until_parked();
+    let content = opened.cx.debug_bounds("search-editor").unwrap();
+    let editor = opened.cx.debug_bounds("search-entry-editor").unwrap();
+    assert!(
+        editor.size.width >= content.size.width * 0.5,
+        "{content:?} {editor:?}"
+    );
+    assert!(editor.left() >= content.left() && editor.right() <= content.right());
+    assert!(editor.size.height > gpui::px(0.));
+}
+
 fn search_input(opened: &mut Opened, id: &str) -> Entity<TextInput> {
     opened
         .view
