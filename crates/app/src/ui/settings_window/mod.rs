@@ -279,8 +279,6 @@ pub struct SettingsWindow {
     note_inputs: Vec<Entity<TextInput>>,
     preset_input: Entity<TextInput>,
     qol_error: Option<String>,
-    /// Why the last alarm preset was refused, shown right under the preset input.
-    preset_error: Option<&'static str>,
     map_mod_query: String,
     hotkey: Option<Hotkey>,
     capslock: bool,
@@ -393,7 +391,6 @@ impl SettingsWindow {
             note_inputs: Vec::new(),
             preset_input,
             qol_error: None,
-            preset_error: None,
             focus_handle,
             rendered_text_input: None,
             pending_input_focus: None,

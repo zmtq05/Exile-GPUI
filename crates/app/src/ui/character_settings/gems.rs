@@ -39,7 +39,9 @@ impl CharacterSettings {
         } else {
             "젬 계획"
         };
-        let body = column()
+        column()
+            .debug_selector(|| "character-gems".into())
+            .child(theme::section_rule(label, theme, scale))
             .child(
                 row(theme, scale)
                     .justify_end()
@@ -79,17 +81,7 @@ impl CharacterSettings {
             })
             .children(
                 visible_gems.map(|gem| gem_row(session, gem, writable, generation, scale, cx)),
-            );
-        column()
-            .debug_selector(|| "character-gems".into())
-            .child(theme::settings_group(
-                label,
-                theme::settings_card(theme, scale)
-                    .py(theme.px(10., scale))
-                    .child(body),
-                theme,
-                scale,
-            ))
+            )
     }
 }
 fn gem_row(
