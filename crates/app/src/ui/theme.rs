@@ -41,8 +41,9 @@ pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 pub const BUTTON_BORDER: Rgba = LINE_STRONG;
 
-pub const ACCENT: Rgba = color(0x4CD44C);
-pub const ACCENT_TEXT: Rgba = color(0x74E074);
+// Softened from a neon green (0x4CD44C) so selected states read calmly on dark panels.
+pub const ACCENT: Rgba = color(0x6CC46C);
+pub const ACCENT_TEXT: Rgba = color(0x98D898);
 pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
 pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
 
@@ -63,12 +64,17 @@ pub const INFO_BG: Rgba = Rgba { a: 0.10, ..INFO };
 pub const INFO_BORDER: Rgba = Rgba { a: 0.28, ..INFO };
 
 // ── Settings Window Tokens (Opus Ledger Slab) ──
-pub(super) const SETTINGS_BACKGROUND: Rgba = SLAB;
-pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
-pub(super) const SETTINGS_CARD: Rgba = SLAB;
-pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
+// Content sits one step above the chrome so the nav, header and body read as separate layers.
+pub(super) const SETTINGS_BACKGROUND: Rgba = color(0x0F1012);
+pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0B0C);
+// Groups sit on raised cards; rows inside are split by a faint hairline.
+pub(super) const SETTINGS_CARD: Rgba = color(0x16171A);
+pub(super) const SETTINGS_CARD_BORDER: Rgba = Rgba { a: 0.09, ..BONE };
+pub(super) const SETTINGS_CARD_RULE: Rgba = Rgba { a: 0.06, ..BONE };
+pub(super) const SETTINGS_CARD_RADIUS: f32 = 8.;
+pub(super) const SETTINGS_CARD_PADDING: f32 = 14.;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
-pub(super) const SETTINGS_INSET: Rgba = INK;
+pub(super) const SETTINGS_INSET: Rgba = color(0x08090A);
 pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_INK_EDGE: Rgba = INK;
 pub(super) const SETTINGS_TITLE: Rgba = BONE;
@@ -79,29 +85,27 @@ pub(super) const SETTINGS_ACCENT: Rgba = ACCENT;
 pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
 pub(super) const SETTINGS_GOLD_RULE: Rgba = LINE;
 pub(super) const SETTINGS_EMBER: Rgba = color(0x9E4A4A);
-const SETTINGS_EMBER_HOVER: Rgba = color(0xB85C5C);
-pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
-const SETTINGS_TOGGLE_OFF: Rgba = color(0x1C1C1C);
+pub(super) const SETTINGS_CHOICE: Rgba = color(0x1D1F22);
+const SETTINGS_TOGGLE_OFF: Rgba = color(0x202226);
 const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
 const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
-const SETTINGS_GHOST_DISABLED: Rgba = color(0x404040);
-const SETTINGS_DISABLED: Rgba = color(0x0A0A0A);
+const SETTINGS_DISABLED: Rgba = color(0x0D0E10);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
-pub(super) const SETTINGS_CRITICAL: Rgba = DANGER;
-pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
+pub(super) const SETTINGS_CRITICAL: Rgba = DANGER_TEXT;
+pub(super) const SETTINGS_CAUTION: Rgba = WARNING_TEXT;
 pub(super) const SETTINGS_INFO: Rgba = INFO;
 pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
-pub(super) const SETTINGS_CONTROL: Rgba = color(0x141414);
-const SETTINGS_BUTTON: Rgba = color(0x1C1C1C);
-pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
-const SETTINGS_SELECTED: Rgba = color(0x1F1F1F);
-const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
+pub(super) const SETTINGS_CONTROL: Rgba = color(0x191A1D);
+const SETTINGS_BUTTON: Rgba = color(0x1D1F22);
+pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x26282C);
+const SETTINGS_SELECTED: Rgba = color(0x1F2224);
+const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2D30);
 const SETTINGS_ERROR_BACKGROUND: Rgba = color(0x281617);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
-pub(super) const SETTINGS_RADIUS: f32 = RADIUS;
+pub(super) const SETTINGS_RADIUS: f32 = 4.;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub const TREE_KEEP: Rgba = BONE;
@@ -295,8 +299,8 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
     div()
         .flex()
         .items_center()
-        .gap(theme.px(8., scale))
-        .mt(theme.px(10., scale))
+        .px(theme.px(2., scale))
+        .mt(theme.px(4., scale))
         .mb(theme.px(6., scale))
         .child(
             div()
@@ -306,7 +310,6 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
                 .text_color(MUTED_TEXT)
                 .child(label.into()),
         )
-        .child(div().flex_1())
 }
 
 pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {

@@ -176,7 +176,7 @@ fn issue(message: SharedString, warning: bool) -> Div {
     div()
         .min_w_0()
         .text_color(if warning {
-            theme::WARNING
+            theme::WARNING_TEXT
         } else {
             theme::SETTINGS_ERROR
         })

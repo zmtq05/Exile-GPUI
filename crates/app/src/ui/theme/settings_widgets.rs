@@ -15,7 +15,7 @@ pub fn settings_button(
         .flex_shrink_0()
         .px(theme.px(8., scale))
         .py(theme.px(2., scale))
-        .rounded(theme.px(CONTROL_RADIUS, scale))
+        .rounded(theme.px(SETTINGS_RADIUS, scale))
         .whitespace_nowrap()
         .text_color(if kind == ButtonKind::Primary {
             BONE
@@ -132,17 +132,12 @@ pub(in crate::ui) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -
                 .when(checked, |track| track.justify_end())
                 .w(theme.px(36., scale))
                 .h(theme.px(20., scale))
-                .rounded(theme.px(RADIUS, scale))
+                .rounded_full()
                 .border(px(BORDER_WIDTH, scale))
                 .border_color(border)
                 .p(theme.px(2., scale))
                 .bg(background)
-                .child(
-                    div()
-                        .size(theme.px(14., scale))
-                        .rounded(theme.px(RADIUS, scale))
-                        .bg(knob),
-                ),
+                .child(div().size(theme.px(14., scale)).rounded_full().bg(knob)),
         )
 }
 
@@ -151,7 +146,7 @@ pub(in crate::ui) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .flex_shrink_0()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(theme.px(SETTINGS_RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(SETTINGS_CONTROL_BORDER)
         .overflow_hidden()
@@ -207,7 +202,7 @@ pub(in crate::ui) fn settings_key(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let radius = theme.px(RADIUS, scale);
+    let radius = theme.px(SETTINGS_RADIUS, scale);
     let button = div()
         .flex()
         .flex_shrink_0()
@@ -224,7 +219,7 @@ pub(in crate::ui) fn settings_key(
         button
             .px(theme.px(8., scale))
             .border(px(BORDER_WIDTH, scale))
-            .border_color(SETTINGS_EMBER)
+            .border_color(SETTINGS_ACCENT)
             .bg(SETTINGS_SELECTED)
             .text_color(SETTINGS_ACCENT_TEXT)
             .child("키를 누르세요…")
@@ -278,7 +273,7 @@ pub(in crate::ui) fn settings_gem_choice(
         .flex_shrink_0()
         .h(theme.px(24., scale))
         .px(theme.px(8., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(theme.px(SETTINGS_RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .bg(if selected {
             SETTINGS_SELECTED
@@ -307,25 +302,23 @@ pub(in crate::ui) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) ->
         .flex_shrink_0()
         .h(theme.px(28., scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(theme.px(SETTINGS_RADIUS, scale))
         .text_color(if enabled {
             SETTINGS_LABEL
         } else {
-            SETTINGS_GHOST_DISABLED
+            SETTINGS_DISABLED_TEXT
         })
         .when(enabled, |button| {
-            button.cursor_pointer().hover(|style| {
-                style
-                    .bg(SETTINGS_CONTROL_HOVER)
-                    .text_color(SETTINGS_EMBER_HOVER)
-            })
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(DANGER_TEXT))
         })
         .child("해제")
 }
 
 pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
     let (background, text) = if warning {
-        (SETTINGS_SELECTED, WARNING)
+        (SETTINGS_SELECTED, WARNING_TEXT)
     } else {
         (SETTINGS_ERROR_BACKGROUND, SETTINGS_ERROR)
     };
@@ -340,9 +333,17 @@ pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -
         .border_color(text)
 }
 
-pub(in crate::ui) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
-    // Opus Ledger: flat open ledger rows separated by 1px rules (no redundant card box borders).
-    div().flex().flex_col().min_w_0()
+pub(in crate::ui) fn settings_card(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .px(theme.px(SETTINGS_CARD_PADDING, scale))
+        .py(theme.px(4., scale))
+        .rounded(theme.px(SETTINGS_CARD_RADIUS, scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(SETTINGS_CARD_BORDER)
+        .bg(SETTINGS_CARD)
 }
 
 pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
@@ -350,7 +351,7 @@ pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .min_h(theme.px(38., scale))
+        .min_h(theme.px(40., scale))
         .py(theme.px(4., scale))
         .justify_center()
 }
@@ -364,7 +365,8 @@ pub(in crate::ui) fn settings_card_rows(
     let mut card = settings_card(theme, scale);
     while let Some(row) = rows.next() {
         card = card.child(row.when(rows.peek().is_some(), |row| {
-            row.border_b(px(BORDER_WIDTH, scale)).border_color(LINE)
+            row.border_b(px(BORDER_WIDTH, scale))
+                .border_color(SETTINGS_CARD_RULE)
         }));
     }
     card

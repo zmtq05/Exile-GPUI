@@ -341,7 +341,7 @@ impl SearchSection<'_, '_> {
                         div()
                             .text_size(self.px(theme::TEXT_XS))
                             .text_color(if selected {
-                                theme::ACCENT
+                                theme::ACCENT_TEXT
                             } else {
                                 theme::DIM_TEXT
                             })
