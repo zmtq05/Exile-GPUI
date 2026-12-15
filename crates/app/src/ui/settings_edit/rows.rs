@@ -553,6 +553,7 @@ impl SettingsWindow {
         let optional = matches!(
             key,
             GuideHint
+                | ZoneLayout
                 | Universal
                 | ToggleGuide
                 | ToggleGuideSelect
@@ -877,6 +878,12 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
+        GuideHintHoldMs => {
+            "그림 힌트와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
+        }
+        ZoneLayout => {
+            "그림 힌트와 같은 키를 지정하면 함께 표시합니다. 해제하면 단축키로 열리지 않습니다."
+        }
         OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
         ForceRedraw => {
             "입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."

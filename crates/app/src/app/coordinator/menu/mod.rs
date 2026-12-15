@@ -38,9 +38,10 @@ use crate::{
 
 fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
     match key {
-        ActionKey::ToggleGuide | ActionKey::ToggleGuideSelect | ActionKey::GuideHint => {
-            settings.guide.enabled
-        }
+        ActionKey::ToggleGuide
+        | ActionKey::ToggleGuideSelect
+        | ActionKey::GuideHint
+        | ActionKey::ZoneLayout => settings.guide.enabled,
         ActionKey::ToggleMapTracker => settings.map_tracker.enabled,
         ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
         ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
@@ -133,8 +134,10 @@ impl Coordinator {
                 if !module_action_enabled(&self.settings, action.key) {
                     continue;
                 }
-                if action.key == ActionKey::GuideHint {
-                    self.overlays.guide_hint.key(cx, action.phase, *generation);
+                if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
+                    self.overlays
+                        .guide_hint
+                        .key(cx, action.key, action.phase, *generation);
                     continue;
                 }
                 if matches!(action.key, ActionKey::FastTravel | ActionKey::CustomMacros) {
@@ -307,8 +310,12 @@ impl Coordinator {
                     self.windows.notes_size = size;
                     continue;
                 }
-                MenuInput::GuideHintLoaded { request, result } => {
-                    self.overlays.guide_hint.loaded(request, result);
+                MenuInput::GuideHintLoaded {
+                    layout,
+                    request,
+                    result,
+                } => {
+                    self.overlays.guide_hint.loaded(layout, request, result);
                     continue;
                 }
                 MenuInput::LabLoaded { token, assets } => {

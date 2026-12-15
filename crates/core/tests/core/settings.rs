@@ -541,7 +541,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
             overlay_opacity: 100,
             auto_close_minutes: 0,
             guide_fade: false,
-            guide_fade_seconds: 5,
+            guide_fade_seconds: 0,
             campaign_timer: false,
             guide_xp_penalty: true,
             zone_layouts: true,
@@ -554,7 +554,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
     assert!(settings.ui.zone_layouts);
     assert!(!settings.ui.lab_layout);
     assert!(!settings.ui.guide_fade);
-    assert_eq!(settings.ui.guide_fade_seconds, 5);
+    assert_eq!(settings.ui.guide_fade_seconds, 0);
     assert!(!settings.ui.campaign_timer);
 }
 
@@ -575,13 +575,13 @@ fn font_size_bounds_are_inclusive() {
 #[test]
 fn guide_fade_seconds_bounds_are_inclusive() {
     let path = Path::new("settings.toml");
-    for seconds in [1, 60] {
+    for seconds in [0, 1, 60] {
         let text = format!("[ui]\nguide_fade = true\nguide_fade_seconds = {seconds}\n");
         let ui = Settings::parse(path, &text).unwrap().ui;
-        assert!(ui.guide_fade);
+        assert_eq!(ui.guide_fade, seconds != 0);
         assert_eq!(ui.guide_fade_seconds, seconds);
     }
-    for seconds in [0, 61] {
+    for seconds in [-1, 61] {
         let text = format!("[ui]\nguide_fade_seconds = {seconds}\n");
         let err = Settings::parse(path, &text).unwrap_err();
         assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
@@ -779,8 +779,7 @@ fn save_ui_creates_full_default_file_with_selected_font() {
                 "font_family = \"Spoqa Han Sans Neo\""
             )
             .replace("font_size = 14", "font_size = 21")
-            .replace("guide_fade = false", "guide_fade = true")
-            .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
+            .replace("guide_fade_seconds = 0", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
             .replace("lab_layout = false", "lab_layout = true")
@@ -901,6 +900,7 @@ fn save_ui_preserves_external_font_edit_between_toggle_saves() {
     fs::write(&file, &external).unwrap();
     let next = Ui {
         guide_fade: true,
+        guide_fade_seconds: 5,
         ..baseline.clone()
     };
     save_ui(&file, &baseline, &next).unwrap();
@@ -908,7 +908,10 @@ fn save_ui_preserves_external_font_edit_between_toggle_saves() {
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
-        external.replace("guide_fade = false", "guide_fade = true")
+        external.replace(
+            "guide_fade = false",
+            "guide_fade = true\r\nguide_fade_seconds = 5"
+        )
     );
     let parsed = Settings::parse(&file, &saved).unwrap();
     assert_eq!(parsed.ui.font_family, "External Font");
@@ -929,7 +932,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "[ui] # 화면\r\n[debug]\npanel = true\n",
             concat!(
                 "[ui] # 화면\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
-                "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
+                "guide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
                 "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
@@ -938,7 +941,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "[ui]\nfont_family = 'Original' # 글꼴\r\n[debug]\npanel = true\n",
             concat!(
                 "[ui]\nfont_family = \"Segoe UI\" # 글꼴\r\nfont_size = 21\r\n",
-                "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
+                "guide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
                 "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
@@ -947,7 +950,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "[debug]\npanel = true\r\n",
             concat!(
                 "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
-                "guide_fade = true\r\nguide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
+                "guide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
                 "lab_layout = true\r\n",
             ),
         ),
@@ -955,7 +958,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "ui.font_size = 17 # 크기\r\n[debug]\npanel = true\n",
             concat!(
                 "ui.font_size = 21 # 크기\r\nui.font_family = \"Segoe UI\"\r\n",
-                "ui.guide_fade = true\r\nui.guide_fade_seconds = 12\r\nui.campaign_timer = true\r\nui.zone_layouts = false\r\n",
+                "ui.guide_fade_seconds = 12\r\nui.campaign_timer = true\r\nui.zone_layouts = false\r\n",
                 "ui.lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
@@ -964,7 +967,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
             concat!(
                 "ui = { font_size = 21, font_family = \"Segoe UI\", ",
-                "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true } # 화면\r\n",
+                "guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true } # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -972,7 +975,7 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "ui = {} # 화면\r\n[debug]\npanel = true\n",
             concat!(
                 "ui = {font_family = \"Segoe UI\", font_size = 21, ",
-                "guide_fade = true, guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true} # 화면\r\n",
+                "guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true} # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -1027,7 +1030,7 @@ fn save_ui_rejects_invalid_guide_fade_seconds_without_replacing_settings() {
     let file = dir.file();
     let before = b"[ui]\nguide_fade = false\n";
     fs::write(&file, before).unwrap();
-    for guide_fade_seconds in [0, 61] {
+    for guide_fade_seconds in [61, 255] {
         let ui = Ui {
             guide_fade_seconds,
             ..custom_ui()
@@ -2273,4 +2276,82 @@ fn range_messages_pick_the_particle_for_the_number() {
     );
     let d = timing_error("long_press_ms = 60002");
     assert!(d.message.contains("60002는 허용 범위"), "{}", d.message);
+}
+
+#[test]
+fn guide_options_legacy_and_bounds() {
+    let parse = |text: &str| Settings::parse(Path::new("settings.toml"), text);
+    assert_eq!(
+        parse("[ui]\nguide_fade=false\nguide_fade_seconds=14")
+            .unwrap()
+            .ui
+            .guide_fade_seconds,
+        0
+    );
+    for ms in [0, 1, 60000, 60001] {
+        assert_eq!(
+            parse(&format!("[timing]\nguide_hint_hold_ms={ms}")).is_ok(),
+            (1..=60000).contains(&ms)
+        );
+    }
+    let shared = parse("[hotkeys]\nguide_hint='F6'\nzone_layout='F6'").unwrap();
+    assert!(shared.hotkeys.shared_guide_key());
+    assert!(validate(&shared, None, resolve).is_empty());
+    assert_eq!(
+        build_tables(&shared, resolve).unwrap()[0]
+            .get(0xb6, 0)
+            .unwrap()
+            .action,
+        ActionKey::GuideHint
+    );
+    assert_eq!(
+        parse("[ui]\nguide_fade=true")
+            .unwrap()
+            .ui
+            .guide_fade_seconds,
+        5
+    );
+    assert_eq!(
+        parse("[ui]\nguide_fade_seconds=12")
+            .unwrap()
+            .ui
+            .guide_fade_seconds,
+        12
+    );
+}
+
+#[test]
+fn legacy_hint_and_layout_can_be_edited_independently() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let source = "[hotkeys]\nguide_hint = 'F6' # keep\n";
+    fs::write(&path, source).unwrap();
+    let base = Settings::parse(&path, source).unwrap();
+    assert_eq!(base.timing.guide_hint_hold_ms, 200);
+    assert_eq!(base.hotkeys.zone_layout, base.hotkeys.guide_hint);
+    let mut pending = base.clone();
+    pending.hotkeys.guide_hint = Hotkey::parse("F7").ok();
+    pending.timing.guide_hint_hold_ms = 0;
+    assert!(
+        validate(&pending, None, resolve)
+            .iter()
+            .any(|e| e.key == Some(SettingKey::GuideHintHoldMs))
+    );
+    pending.timing.guide_hint_hold_ms = 350;
+    let saved = save_settings(&path, &base, &pending, resolve).unwrap();
+    assert_eq!(saved, pending);
+    assert!(fs::read_to_string(&path).unwrap().contains("# keep"));
+    pending.hotkeys.zone_layout = Some(pending.hotkeys.guide_next);
+    assert!(
+        validate(&pending, Some(SettingKey::ZoneLayout), resolve)
+            .iter()
+            .any(|e| e.key == Some(SettingKey::ZoneLayout))
+    );
+    pending.hotkeys.zone_layout = None;
+    let cleared = save_settings(&path, &saved, &pending, resolve).unwrap();
+    assert_eq!(cleared.hotkeys.zone_layout, None);
+    assert!(!cleared.hotkeys.shared_guide_key());
+    let tables = build_tables(&cleared, resolve).unwrap();
+    assert!(tables[0].get(0xb6, 0).is_none());
+    assert_eq!(tables[0].get(0xb7, 0).unwrap().action, ActionKey::GuideHint);
 }

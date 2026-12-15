@@ -122,6 +122,12 @@ pub(super) fn optional_hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<Option<
     }
 }
 
+impl Hotkeys {
+    pub fn shared_guide_key(&self) -> bool {
+        self.zone_layout.is_some() && self.zone_layout == self.guide_hint
+    }
+}
+
 impl Default for Hotkeys {
     fn default() -> Self {
         let plain = |key| Hotkey {
@@ -132,6 +138,7 @@ impl Default for Hotkeys {
             guide_prev: plain(KeyName::F(3)),
             guide_next: plain(KeyName::F(4)),
             guide_hint: Some(plain(KeyName::Tab)),
+            zone_layout: Some(plain(KeyName::Tab)),
             omni: plain(KeyName::CapsLock),
             game_passive_tree: plain(KeyName::Letter(b'P')),
             universal: None,

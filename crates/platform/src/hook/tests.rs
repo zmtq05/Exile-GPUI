@@ -38,6 +38,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 build_tables(&settings, crate::keys::resolve).unwrap(),
                 1000,
                 200,
+                200,
             ),
             tx,
             records: async_channel::bounded(1).0,
@@ -56,7 +57,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             watchdog_timer: 1,
             deadline_timer: 0,
             pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
-            pending_hint_release: None,
+            pending_hint_release: [None; 2],
             controls: Arc::new(Controls {
                 mode: AtomicU64::new(Mode::Wheel as u64),
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
@@ -689,6 +690,7 @@ fn escape_as_the_game_tree_key_is_only_observed_in_tree_mode() {
         s.dispatcher = Dispatcher::new(
             build_tables(&settings, crate::keys::resolve).unwrap(),
             1000,
+            200,
             200,
         );
     });
@@ -1963,6 +1965,7 @@ fn wheel_exit_keys_block_repeat_and_release_without_actions() {
             build_tables(&settings, crate::keys::resolve).unwrap(),
             1000,
             200,
+            200,
         );
         mock_foreground(&mut state, true);
         state
@@ -2411,4 +2414,24 @@ fn links_wheel_first_install_failure_is_retried_by_the_mouse_watchdog() {
     assert!(wheel_at(-120, 0, 0));
     assert_eq!(rx.try_recv(), links_wheel_event(false));
     STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn live_picture_timing_changes_only_the_next_hold() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| {
+        s.dispatcher.guide_hint_hold_ms.store(25, Ordering::Relaxed);
+        emit_deadlines(s, 125);
+    });
+    assert!(rx.is_empty());
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    assert!(key_input(0x0f, false, 301));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(key_input(0x0f, true, 400));
+    with_state(|s| emit_deadlines(s, 425));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    assert!(key_input(0x0f, false, 426));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
 }

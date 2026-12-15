@@ -138,7 +138,7 @@ pub(super) fn set_foreground_with(
         }
     }
     s.pending_key_taps.clear();
-    s.pending_hint_release = None;
+    s.pending_hint_release = [None; 2];
     // The async key-state query can return zero on an inactive desktop.
     if (s.foreground_pid)().is_some() {
         reconcile_calibration_keys(s, async_key_down);

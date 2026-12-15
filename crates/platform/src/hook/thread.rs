@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -109,6 +109,7 @@ pub struct HookInbox {
 }
 
 pub struct HookHandle {
+    guide_hint_hold_ms: Arc<AtomicU32>,
     thread_id: u32,
     initial_foreground: bool,
     stats: Arc<HookStats>,
@@ -132,7 +133,13 @@ impl HookThread {
         let (tx, events) = async_channel::bounded(CHANNEL_CAPACITY);
         let (record_tx, records) = async_channel::bounded(RECORD_CAPACITY);
         let stats = Arc::new(HookStats::default());
-        let dispatcher = Dispatcher::new(tables, timing.long_press_ms, timing.omni_long_press_ms);
+        let dispatcher = Dispatcher::new(
+            tables,
+            timing.long_press_ms,
+            timing.omni_long_press_ms,
+            timing.guide_hint_hold_ms,
+        );
+        let guide_hint_hold_ms = Arc::clone(&dispatcher.guide_hint_hold_ms);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         // SAFETY: 이름과 보안 속성 없이 신호가 꺼진 수동 리셋 이벤트를 만든다.
         let event = unsafe { CreateEventW(None, true, false, None) }
@@ -180,6 +187,7 @@ impl HookThread {
         match ready_rx.recv() {
             Ok(Ok((thread_id, initial_foreground))) => Ok((
                 HookHandle {
+                    guide_hint_hold_ms,
                     thread_id,
                     initial_foreground,
                     stats,
@@ -205,6 +213,10 @@ impl HookHandle {
     /// 전경 알림 훅 설치 직후 훅 스레드가 읽은 값이다.
     pub fn initial_foreground(&self) -> bool {
         self.initial_foreground
+    }
+
+    pub fn set_guide_hint_hold_ms(&self, ms: u32) {
+        self.guide_hint_hold_ms.store(ms, Ordering::Relaxed);
     }
 
     pub fn set_acquire_digits(&self, count: u8, generation: u64) {
@@ -415,7 +427,7 @@ fn initialize(
         watchdog_timer: 0,
         deadline_timer: 0,
         pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
-        pending_hint_release: None,
+        pending_hint_release: [None; 2],
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,

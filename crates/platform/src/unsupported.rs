@@ -321,6 +321,7 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn set_guide_hint_hold_ms(&self, _ms: u32) {}
         pub fn set_acquire_digits(&self, _count: u8, _generation: u64) {
             match self.never {}
         }

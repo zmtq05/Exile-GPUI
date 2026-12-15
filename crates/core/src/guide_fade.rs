@@ -16,6 +16,7 @@ impl GuideFade {
         hold: bool,
         reveal: bool,
     ) -> (bool, Option<Instant>) {
+        let timeout = timeout.filter(|duration| !duration.is_zero());
         let timeout_changed = self.timeout != timeout;
         self.timeout = timeout;
         let Some(timeout) = timeout.filter(|_| !hold) else {
@@ -35,6 +36,22 @@ mod tests {
     use super::*;
 
     const FIVE_SECONDS: Option<Duration> = Some(Duration::from_secs(5));
+
+    #[test]
+    fn zero_cancels_an_expired_timeout() {
+        let mut fade = GuideFade::default();
+        let now = Instant::now();
+        fade.update(now, FIVE_SECONDS, false, false);
+        assert_eq!(
+            fade.update(
+                now + Duration::from_secs(6),
+                Some(Duration::ZERO),
+                false,
+                false
+            ),
+            (true, None)
+        );
+    }
 
     #[test]
     fn hides_at_the_deadline() {

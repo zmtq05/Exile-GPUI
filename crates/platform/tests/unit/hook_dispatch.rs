@@ -108,7 +108,7 @@ fn dispatcher() -> Dispatcher {
     s.hotkeys.guide_prev = Hotkey::parse("Ctrl+F5").unwrap();
     s.hotkeys.guide_next = Hotkey::parse("F4").unwrap();
     let tables = build_tables(&s, keys::resolve).unwrap();
-    Dispatcher::new(tables, 1000, 200)
+    Dispatcher::new(tables, 1000, 200, 200)
 }
 
 fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
@@ -134,7 +134,7 @@ fn guide_hint_short_tap_replays_the_bound_extended_scan_and_modifiers() {
         Ok(resolved)
     })
     .unwrap();
-    let mut d = Dispatcher::new(tables, 1000, 200);
+    let mut d = Dispatcher::new(tables, 1000, 200, 200);
     let index = 0x11c;
     let start = u32::MAX - 100;
     d.on_key(
@@ -684,6 +684,7 @@ fn short_before_200_long_at_200_only_once() {
         tables,
         settings.timing.long_press_ms,
         settings.timing.omni_long_press_ms,
+        settings.timing.guide_hint_hold_ms,
     );
     let profile = OmniProfile::ShortLong;
     let mut due = Vec::new();
@@ -797,7 +798,7 @@ fn omni_machine_is_preallocated_without_shortlong_binding() {
             BindingKind::PressRelease,
         );
     }
-    let mut d = Dispatcher::new(tables, 1000, 350);
+    let mut d = Dispatcher::new(tables, 1000, 350, 200);
     assert_eq!(
         omni_press(
             &mut d,
@@ -849,7 +850,7 @@ fn universal_remains_immediate() {
     let index = keys::resolve(&hotkey).unwrap().index();
     settings.hotkeys.universal = Some(hotkey);
     let tables = build_tables(&settings, keys::resolve).unwrap();
-    let mut d = Dispatcher::new(tables, 1000, 200);
+    let mut d = Dispatcher::new(tables, 1000, 200, 200);
     let verdict = d
         .on_key(
             ev(index, true, 0),
@@ -908,7 +909,12 @@ toggle_debug = "F11"
 "#,
     )
     .unwrap();
-    let mut d = Dispatcher::new(build_tables(&settings, keys::resolve).unwrap(), 1000, 200);
+    let mut d = Dispatcher::new(
+        build_tables(&settings, keys::resolve).unwrap(),
+        1000,
+        200,
+        200,
+    );
     for (index, key) in [
         (0x41, ActionKey::ToggleGuide),
         (0x42, ActionKey::ToggleGuideSelect),
@@ -951,6 +957,7 @@ fn wheel_omni_is_an_immediate_exit_trigger_under_short_long() {
         build_tables(&settings, keys::resolve).unwrap(),
         settings.timing.long_press_ms,
         settings.timing.omni_long_press_ms,
+        settings.timing.guide_hint_hold_ms,
     );
     let event = KeyEvent {
         index: keys::resolve(&settings.hotkeys.omni).unwrap().index(),
@@ -978,7 +985,12 @@ fn wheel_omni_is_an_immediate_exit_trigger_under_short_long() {
 fn acquire_digit_takes_precedence_over_window_toggle() {
     let mut settings = Settings::default();
     settings.hotkeys.toggle_guide = Some(Hotkey::parse("5").unwrap());
-    let mut d = Dispatcher::new(build_tables(&settings, keys::resolve).unwrap(), 1000, 200);
+    let mut d = Dispatcher::new(
+        build_tables(&settings, keys::resolve).unwrap(),
+        1000,
+        200,
+        200,
+    );
     let key = |d: &mut Dispatcher, pressed, foreground| {
         d.on_key(
             KeyEvent {
@@ -1012,5 +1024,40 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
             ActionKey::ToggleGuide
         );
         key(&mut d, false, true);
+    }
+}
+
+#[test]
+fn split_picture_holds_use_custom_deadline_and_release_independently() {
+    let settings = Settings::parse(
+        std::path::Path::new("settings.toml"),
+        "[hotkeys]\nzone_layout='F6'\n[timing]\nguide_hint_hold_ms=375",
+    )
+    .unwrap();
+    let mut d = Dispatcher::new(
+        build_tables(&settings, keys::resolve).unwrap(),
+        1000,
+        200,
+        settings.timing.guide_hint_hold_ms,
+    );
+    let press = |d: &mut Dispatcher, scan, down, at| {
+        d.on_key(ev(scan, down, at), true, Mode::Default, Immediate, || true)
+            .unwrap()
+    };
+    for scan in [0x0f, 0x40] {
+        assert!(press(&mut d, scan, true, 10).consume);
+    }
+    d.on_deadline(384, |_| panic!("early"));
+    let mut fired = Vec::new();
+    d.on_deadline(385, |a| fired.push(a));
+    assert_eq!(fired.len(), 2);
+    for scan in [0x0f, 0x40] {
+        let release = press(&mut d, scan, false, 400).action.unwrap();
+        assert_eq!(release.phase, ActionPhase::Release);
+        assert!(fired.contains(&Action {
+            key: release.key,
+            phase: ActionPhase::Long
+        }));
+        assert_eq!(release.key == ActionKey::GuideHint, scan == 0x0f);
     }
 }
