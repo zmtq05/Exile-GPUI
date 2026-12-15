@@ -1049,7 +1049,9 @@ mod tests {
             fn wait_modifiers_released(&mut self, _: u32) -> bool {
                 true
             }
-            fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
+            fn save_with_sequence(
+                &mut self,
+            ) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
                 Ok(((), 1))
             }
             fn game_foreground(&mut self, _: u32) -> bool {
