@@ -1517,9 +1517,11 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
 #[test]
 fn refused_alarm_preset_explains_why_next_to_the_input() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened.cx.simulate_scale_factor_change(1.);
+    // Short enough that the preset input sits at the very bottom after scrolling.
     opened
         .cx
-        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(300.)));
     opened.cx.run_until_parked();
     let row = opened
         .cx
@@ -1539,9 +1541,12 @@ fn refused_alarm_preset_explains_why_next_to_the_input() {
     assert!(!opened.shows("qol-delete-preset-721"));
     let input = opened.cx.debug_bounds("qol-preset-input").unwrap();
     let error = opened.cx.debug_bounds("qol-preset-error").unwrap();
+    // The reason takes the input's own row, so nothing grows below the scrolled-to bottom.
     assert!(
-        error.top() >= input.bottom() && error.bottom() <= gpui::px(620.),
-        "the refusal must show on screen under the input: {input:?} {error:?}"
+        error.top() < input.bottom()
+            && error.bottom() > input.top()
+            && error.bottom() <= gpui::px(300.),
+        "the refusal must show on screen beside the input: {input:?} {error:?}"
     );
 }
 

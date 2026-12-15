@@ -393,11 +393,18 @@ impl SettingsWindow {
                     .child(presets)
                     .child(
                         row()
-                            .child(
-                                theme::settings_secondary(theme, scale)
+                            // A refusal replaces the label in place, so the reason shows on the
+                            // input's own row even when the page is scrolled to the bottom.
+                            .child(match self.preset_error {
+                                Some(error) => theme::settings_secondary(theme, scale)
+                                    .flex_shrink_0()
+                                    .text_color(theme::SETTINGS_ERROR)
+                                    .debug_selector(|| "qol-preset-error".into())
+                                    .child(error),
+                                None => theme::settings_secondary(theme, scale)
                                     .flex_shrink_0()
                                     .child("새 프리셋 (1~720분)"),
-                            )
+                            })
                             .child(self.qol_input(
                                 "qol-preset-input".into(),
                                 &self.preset_input,
@@ -425,14 +432,7 @@ impl SettingsWindow {
                                     });
                                 },
                             )),
-                    )
-                    .when_some(self.preset_error, |card, error| {
-                        card.child(
-                            theme::settings_notice(false, theme, scale)
-                                .debug_selector(|| "qol-preset-error".into())
-                                .child(error),
-                        )
-                    }),
+                    ),
                 theme,
                 scale,
             ))
