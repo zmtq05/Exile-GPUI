@@ -16,8 +16,8 @@ use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomi
 use super::fields::changed_values;
 use super::validate::{check_game_executables, map_info_errors};
 use super::{
-    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey,
-    OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, Ui, changed_edits,
+    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
+    OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, changed_edits,
 };
 
 pub const DEFAULT_SETTINGS_TOML: &str = r#"# PoE2 상점 갱신 표시: off / town / level_up
@@ -55,6 +55,11 @@ custom_macros = ""
 enabled = true
 layout_scale = 70  # 지역 배치도 크기 (50~100%, 10% 단위)
 hint_scale = 70    # 그림 힌트 크기 (50~100%, 10% 단위)
+guide_fade_seconds = 0   # 가이드 자동 숨김 (0=끔, 1~60초)
+campaign_timer = false  # 캠페인 타이머
+guide_xp_penalty = true  # 경험치 패널티
+zone_layouts = true     # 지역 배치도
+lab_layout = false      # 미궁 배치 오버레이(PoE1)
 
 [chat_macros]
 enabled = true
@@ -107,17 +112,14 @@ panel = false
 force_redraw = false
 save_failed_captures = false
 
+[app]
+auto_close_minutes = 0
+datapack_auto_restart = true  # 새 데이터 팩 자동 재시작
+
 [ui]
 overlay_opacity = 100
-auto_close_minutes = 0
 font_family = "Malgun Gothic"
 font_size = 14        # 물리 픽셀, 8~48
-guide_fade_seconds = 0   # 가이드 자동 숨김 (0=끔, 1~60초)
-campaign_timer = false  # 캠페인 타이머
-guide_xp_penalty = true  # 경험치 패널티
-datapack_auto_restart = true  # 새 데이터 팩 자동 재시작
-zone_layouts = true     # 지역 배치도
-lab_layout = false      # 미궁 배치 오버레이(PoE1)
 "#;
 
 pub fn default_font_size_for_dpi(scale: f32) -> u8 {
@@ -394,10 +396,7 @@ fn edit_settings_text(
                 .transpose()?
                 .and_then(|table| table.get(edit.key))
         };
-        // 이전 버전의 토글은 이미 있는 파일에서만 초 값과 동기화한다.
-        if edit.section == "ui" && edit.key == "guide_fade" && value.is_none() {
-            continue;
-        }
+
         if let Some(value) = value {
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
             let start = replacement.len();
@@ -548,87 +547,96 @@ pub fn save_settings(
     })
 }
 
-/// 이전에 저장한 UI와 비교해 바뀐 키만 최신 파일에 원자적으로 병합한다.
-pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSaveError> {
-    if !FONT_SIZE_RANGE.contains(&next.font_size) {
-        return Err(SettingsSaveError::InvalidFontSize(next.font_size));
+/// 이전에 저장한 실시간 설정과 비교해 바뀐 키만 최신 파일에 원자적으로 병합한다.
+pub fn save_live_settings(
+    path: &Path,
+    previous: &LiveSettings,
+    next: &LiveSettings,
+) -> Result<(), SettingsSaveError> {
+    if !FONT_SIZE_RANGE.contains(&next.ui.font_size) {
+        return Err(SettingsSaveError::InvalidFontSize(next.ui.font_size));
     }
-    if !OVERLAY_OPACITY_RANGE.contains(&next.overlay_opacity) {
+    if !OVERLAY_OPACITY_RANGE.contains(&next.ui.overlay_opacity) {
         return Err(SettingsSaveError::InvalidOverlayOpacity(
-            next.overlay_opacity,
+            next.ui.overlay_opacity,
         ));
     }
-    if !AUTO_CLOSE_MINUTES_RANGE.contains(&next.auto_close_minutes) {
+    if !AUTO_CLOSE_MINUTES_RANGE.contains(&next.app.auto_close_minutes) {
         return Err(SettingsSaveError::InvalidAutoCloseMinutes(
-            next.auto_close_minutes,
+            next.app.auto_close_minutes,
         ));
     }
-    if !GUIDE_FADE_SECONDS_RANGE.contains(&next.guide_fade_seconds) {
+    if !GUIDE_FADE_SECONDS_RANGE.contains(&next.guide.guide_fade_seconds) {
         return Err(SettingsSaveError::InvalidGuideFadeSeconds(
-            next.guide_fade_seconds,
+            next.guide.guide_fade_seconds,
         ));
     }
     let edits: Vec<_> = [
         (
+            "ui",
             "font_family",
-            previous.font_family != next.font_family,
-            Value::from(next.font_family.as_str()),
+            previous.ui.font_family != next.ui.font_family,
+            Value::from(next.ui.font_family.as_str()),
         ),
         (
+            "ui",
             "font_size",
-            previous.font_size != next.font_size,
-            Value::from(i64::from(next.font_size)),
+            previous.ui.font_size != next.ui.font_size,
+            Value::from(i64::from(next.ui.font_size)),
         ),
         (
+            "ui",
             "overlay_opacity",
-            previous.overlay_opacity != next.overlay_opacity,
-            Value::from(i64::from(next.overlay_opacity)),
+            previous.ui.overlay_opacity != next.ui.overlay_opacity,
+            Value::from(i64::from(next.ui.overlay_opacity)),
         ),
         (
+            "app",
             "auto_close_minutes",
-            previous.auto_close_minutes != next.auto_close_minutes,
-            Value::from(i64::from(next.auto_close_minutes)),
+            previous.app.auto_close_minutes != next.app.auto_close_minutes,
+            Value::from(i64::from(next.app.auto_close_minutes)),
         ),
         (
-            "guide_fade",
-            (previous.guide_fade_seconds != 0) != (next.guide_fade_seconds != 0),
-            Value::from(next.guide_fade_seconds != 0),
-        ),
-        (
-            "guide_fade_seconds",
-            previous.guide_fade_seconds != next.guide_fade_seconds,
-            Value::from(i64::from(next.guide_fade_seconds)),
-        ),
-        (
-            "campaign_timer",
-            previous.campaign_timer != next.campaign_timer,
-            Value::from(next.campaign_timer),
-        ),
-        (
-            "guide_xp_penalty",
-            previous.guide_xp_penalty != next.guide_xp_penalty,
-            Value::from(next.guide_xp_penalty),
-        ),
-        (
+            "app",
             "datapack_auto_restart",
-            previous.datapack_auto_restart != next.datapack_auto_restart,
-            Value::from(next.datapack_auto_restart),
+            previous.app.datapack_auto_restart != next.app.datapack_auto_restart,
+            Value::from(next.app.datapack_auto_restart),
         ),
         (
+            "guide",
+            "guide_fade_seconds",
+            previous.guide.guide_fade_seconds != next.guide.guide_fade_seconds,
+            Value::from(i64::from(next.guide.guide_fade_seconds)),
+        ),
+        (
+            "guide",
+            "campaign_timer",
+            previous.guide.campaign_timer != next.guide.campaign_timer,
+            Value::from(next.guide.campaign_timer),
+        ),
+        (
+            "guide",
+            "guide_xp_penalty",
+            previous.guide.guide_xp_penalty != next.guide.guide_xp_penalty,
+            Value::from(next.guide.guide_xp_penalty),
+        ),
+        (
+            "guide",
             "zone_layouts",
-            previous.zone_layouts != next.zone_layouts,
-            Value::from(next.zone_layouts),
+            previous.guide.zone_layouts != next.guide.zone_layouts,
+            Value::from(next.guide.zone_layouts),
         ),
         (
+            "guide",
             "lab_layout",
-            previous.lab_layout != next.lab_layout,
-            Value::from(next.lab_layout),
+            previous.guide.lab_layout != next.guide.lab_layout,
+            Value::from(next.guide.lab_layout),
         ),
     ]
     .into_iter()
-    .filter(|(_, changed, _)| *changed)
-    .map(|(key, _, value)| SettingEdit {
-        section: "ui",
+    .filter(|(_, _, changed, _)| *changed)
+    .map(|(section, key, _, value)| SettingEdit {
+        section,
         key,
         value,
     })

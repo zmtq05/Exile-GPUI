@@ -7,13 +7,13 @@ use std::{
 
 use exile_core::{
     search_strings::SearchStrings,
-    settings::{Settings, Ui, save_settings, save_ui},
+    settings::{LiveSettings, Settings, save_live_settings, save_settings},
     state::store::{ConditionalSave, save_atomic_bytes, save_atomic_if_matches},
 };
 use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 
 use super::{
-    ApplyResult, DatapackStatus, SaveState, SearchSaveResult, SettingsSection, UiSettings,
+    ApplyResult, DatapackStatus, SaveState, SearchSaveResult, SettingsSection, SettingsStore,
 };
 use crate::{
     datapack_update::{UpdateControl, UpdateState},
@@ -22,12 +22,12 @@ use crate::{
 };
 
 impl SaveState {
-    pub fn request(&mut self, ui: Ui) -> bool {
-        self.pending = Some(ui);
+    pub fn request(&mut self, live: LiveSettings) -> bool {
+        self.pending = Some(live);
         !std::mem::replace(&mut self.running, true)
     }
 
-    pub fn take_next(&mut self) -> Option<Ui> {
+    pub fn take_next(&mut self) -> Option<LiveSettings> {
         let next = self.pending.take();
         self.running = next.is_some();
         next
@@ -44,10 +44,10 @@ impl SaveState {
     }
 }
 
-impl EventEmitter<ApplyResult> for UiSettings {}
-impl EventEmitter<SearchSaveResult> for UiSettings {}
+impl EventEmitter<ApplyResult> for SettingsStore {}
+impl EventEmitter<SearchSaveResult> for SettingsStore {}
 
-impl UiSettings {
+impl SettingsStore {
     pub fn new(
         base: Settings,
         path: PathBuf,
@@ -55,11 +55,11 @@ impl UiSettings {
         restart: fn(SettingsSection) -> io::Result<()>,
     ) -> Self {
         let queue = SaveState {
-            baseline: base.ui.clone(),
+            baseline: base.live_settings(),
             ..SaveState::default()
         };
         Self {
-            ui: base.ui.clone(),
+            live: base.live_settings(),
             running_hotkey: base.hotkeys.toggle_settings,
             base,
             restart,
@@ -149,8 +149,8 @@ impl UiSettings {
         self.base.timing.guide_hint_hold_ms
     }
 
-    pub fn ui(&self) -> &Ui {
-        &self.ui
+    pub fn live(&self) -> &LiveSettings {
+        &self.live
     }
 
     pub fn search_strings_file(&self) -> &Path {
@@ -161,22 +161,19 @@ impl UiSettings {
         self.queue.error()
     }
 
-    pub fn apply(&mut self, ui: Ui, cx: &mut Context<Self>) {
-        let font_changed = ui.font_family != self.ui.font_family;
-        if font_changed
-            || ui.font_size != self.ui.font_size
-            || ui.overlay_opacity != self.ui.overlay_opacity
-        {
+    pub fn apply_live(&mut self, live: LiveSettings, cx: &mut Context<Self>) {
+        let font_changed = live.ui.font_family != self.live.ui.font_family;
+        if live.ui != self.live.ui {
             let theme = cx.global_mut::<Theme>();
             if font_changed {
-                theme.font_family = ui.font_family.clone().into();
+                theme.font_family = live.ui.font_family.clone().into();
             }
-            theme.font_size = ui.font_size;
-            theme.overlay_opacity = ui.overlay_opacity;
+            theme.font_size = live.ui.font_size;
+            theme.overlay_opacity = live.ui.overlay_opacity;
             cx.refresh_windows();
         }
-        self.ui = ui.clone();
-        if self.queue.request(ui) {
+        self.live = live.clone();
+        if self.queue.request(live) {
             self.saving = Some(cx.spawn(Self::save_pending));
         }
         cx.notify();
@@ -318,32 +315,33 @@ impl UiSettings {
     async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             let job = this.update(cx, |settings, _| {
-                settings.queue.take_next().map(|ui| {
+                settings.queue.take_next().map(|live| {
                     (
                         settings.queue.baseline.clone(),
-                        ui,
+                        live,
                         settings.path.clone(),
                         settings.file_write.clone(),
                     )
                 })
             });
-            let Ok(Some((baseline, ui, path, file_write))) = job else {
+            let Ok(Some((baseline, live, path, file_write))) = job else {
                 return;
             };
-            let (ui, result) = cx
+            let (live, result) = cx
                 .background_executor()
                 .spawn(async move {
                     let _write = file_write.lock().await;
-                    let result = save_ui(&path, &baseline, &ui).map_err(settings_save_error);
-                    (ui, result)
+                    let result =
+                        save_live_settings(&path, &baseline, &live).map_err(settings_save_error);
+                    (live, result)
                 })
                 .await;
             if let Err(error) = &result {
-                log::warn!("[ui] 저장 실패: {error}");
+                log::warn!("실시간 설정 저장 실패: {error}");
             }
             let updated = this.update(cx, |settings, cx| {
                 if result.is_ok() {
-                    settings.queue.baseline = ui;
+                    settings.queue.baseline = live;
                 }
                 settings.queue.finished(result);
                 cx.notify();
@@ -366,10 +364,10 @@ mod tests {
         std::fs::create_dir(&private).unwrap();
         let path = private.join("settings.toml");
         std::fs::write(&path, "[chat_macros]\ncustom = 'secret-macro-val'\n").unwrap();
-        let ui = Ui::default();
-        let mut next = ui.clone();
-        next.font_size += 1;
-        let error = save_ui(&path, &ui, &next).unwrap_err();
+        let live = LiveSettings::default();
+        let mut next = live.clone();
+        next.ui.font_size += 1;
+        let error = save_live_settings(&path, &live, &next).unwrap_err();
         let detail = settings_save_error(error);
         let log_text = format!("설정을 저장하지 못했습니다: {detail}");
         let outcome = ApplyResult::SaveFailed(detail);

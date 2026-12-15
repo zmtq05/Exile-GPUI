@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, OVERLAY_OPACITY_RANGE,
-    SettingKey, Ui,
+    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
+    OVERLAY_OPACITY_RANGE, SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
@@ -180,19 +180,25 @@ impl SettingsWindow {
         if let Some(index) = self
             .filtered_fonts
             .iter()
-            .position(|&index| self.fonts[index].eq_ignore_ascii_case(&self.ui.font_family))
+            .position(|&index| self.fonts[index].eq_ignore_ascii_case(&self.live.ui.font_family))
         {
             self.font_list
                 .scroll_to_item(index, ScrollStrategy::Nearest);
         }
     }
 
-    fn change(&mut self, ui: Ui, cx: &mut Context<Self>) {
-        if ui == self.ui {
+    fn update_live(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LiveSettings)) {
+        let mut live = self.live.clone();
+        edit(&mut live);
+        self.change(live, cx);
+    }
+
+    fn change(&mut self, live: LiveSettings, cx: &mut Context<Self>) {
+        if live == self.live {
             return;
         }
-        self.ui = ui.clone();
-        cx.emit(SettingsEvent::Changed(ui));
+        self.live = live.clone();
+        cx.emit(SettingsEvent::Changed(live));
         cx.notify();
     }
 
@@ -219,11 +225,7 @@ impl SettingsWindow {
             }
         };
         self.font_error = false;
-        let ui = Ui {
-            font_family: family,
-            ..self.ui.clone()
-        };
-        self.change(ui, cx);
+        self.update_live(cx, |live| live.ui.font_family = family);
         cx.notify();
     }
 
@@ -266,14 +268,14 @@ impl SettingsWindow {
 
     /// Leaving the field keeps a usable size and drops anything else.
     pub(super) fn leave_font_size(&mut self, cx: &mut Context<Self>) {
-        let size = self.typed_font_size(cx).unwrap_or(self.ui.font_size);
+        let size = self.typed_font_size(cx).unwrap_or(self.live.ui.font_size);
         self.set_font_size(size, cx);
     }
 
     fn step_font_size(&mut self, delta: i8, cx: &mut Context<Self>) {
         let size = self
             .typed_font_size(cx)
-            .unwrap_or(self.ui.font_size)
+            .unwrap_or(self.live.ui.font_size)
             .saturating_add_signed(delta)
             .clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
         self.set_font_size(size, cx);
@@ -285,102 +287,61 @@ impl SettingsWindow {
             self.size_input
                 .update(cx, |input, cx| input.set_text(text, cx));
         }
-        self.change(
-            Ui {
-                font_size: size,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| live.ui.font_size = size);
     }
 
     fn toggle_campaign_timer(&mut self, cx: &mut Context<Self>) {
-        self.change(
-            Ui {
-                campaign_timer: !self.ui.campaign_timer,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| {
+            live.guide.campaign_timer = !live.guide.campaign_timer
+        });
     }
 
     fn toggle_guide_xp_penalty(&mut self, cx: &mut Context<Self>) {
-        self.change(
-            Ui {
-                guide_xp_penalty: !self.ui.guide_xp_penalty,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| {
+            live.guide.guide_xp_penalty = !live.guide.guide_xp_penalty
+        });
     }
 
     pub(super) fn toggle_datapack_auto_restart(&mut self, cx: &mut Context<Self>) {
-        self.change(
-            Ui {
-                datapack_auto_restart: !self.ui.datapack_auto_restart,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| {
+            live.app.datapack_auto_restart = !live.app.datapack_auto_restart
+        });
     }
 
     fn toggle_zone_layouts(&mut self, cx: &mut Context<Self>) {
-        self.change(
-            Ui {
-                zone_layouts: !self.ui.zone_layouts,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| {
+            live.guide.zone_layouts = !live.guide.zone_layouts
+        });
     }
 
     fn toggle_lab_layout(&mut self, cx: &mut Context<Self>) {
-        self.change(
-            Ui {
-                lab_layout: !self.ui.lab_layout,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| live.guide.lab_layout = !live.guide.lab_layout);
     }
 
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
         let seconds = self
-            .ui
+            .live
+            .guide
             .guide_fade_seconds
             .saturating_add_signed(delta)
             .clamp(
                 *GUIDE_FADE_SECONDS_RANGE.start(),
                 *GUIDE_FADE_SECONDS_RANGE.end(),
             );
-        if seconds != self.ui.guide_fade_seconds {
-            self.change(
-                Ui {
-                    guide_fade: seconds != 0,
-                    guide_fade_seconds: seconds,
-                    ..self.ui.clone()
-                },
-                cx,
-            );
-        }
+        self.update_live(cx, |live| live.guide.guide_fade_seconds = seconds);
     }
 
     fn step_auto_close(&mut self, delta: i8, cx: &mut Context<Self>) {
         let auto_close_minutes = self
-            .ui
+            .live
+            .app
             .auto_close_minutes
             .saturating_add_signed(i16::from(delta))
             .clamp(
                 *AUTO_CLOSE_MINUTES_RANGE.start(),
                 *AUTO_CLOSE_MINUTES_RANGE.end(),
             );
-        self.change(
-            Ui {
-                auto_close_minutes,
-                ..self.ui.clone()
-            },
-            cx,
-        );
+        self.update_live(cx, |live| live.app.auto_close_minutes = auto_close_minutes);
     }
 
     pub(super) fn step_button(
@@ -431,7 +392,7 @@ impl SettingsWindow {
                         .iter()
                         .map(|&index| {
                             let name = &this.fonts[index];
-                            let selected = name.eq_ignore_ascii_case(&this.ui.font_family);
+                            let selected = name.eq_ignore_ascii_case(&this.live.ui.font_family);
                             let picked = name.clone();
                             let selector = format!("settings-font-row:{name}");
                             theme::settings_control_hover(
@@ -560,7 +521,7 @@ impl SettingsWindow {
                     .child(self.setting_label("글꼴", None, theme, scale))
                     .child(
                         theme::select_box(
-                            self.ui.font_family.clone(),
+                            self.live.ui.font_family.clone(),
                             self.font_open,
                             theme,
                             scale,
@@ -626,27 +587,21 @@ impl SettingsWindow {
                 .child(
                     theme::percent_slider(
                         "overlay-opacity",
-                        self.ui.overlay_opacity.into(),
+                        self.live.ui.overlay_opacity.into(),
                         (*OVERLAY_OPACITY_RANGE.start()).into(),
                         5,
                         theme,
                         scale,
                         cx.listener(|this, value: &u32, _, cx| {
                             if !this.any_composing(cx) {
-                                this.change(
-                                    Ui {
-                                        overlay_opacity: *value as u8,
-                                        ..this.ui.clone()
-                                    },
-                                    cx,
-                                );
+                                this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
                             }
                         }),
                     )
                     .capture_any_mouse_down(cx.listener(Self::block_composing_press)),
                 ),
         );
-        let minutes = self.ui.auto_close_minutes;
+        let minutes = self.live.app.auto_close_minutes;
         let auto_close = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
                 .child(self.setting_label("게임 종료 후 자동 종료", None, theme, scale))
@@ -712,7 +667,7 @@ impl SettingsWindow {
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let button = |selector: &'static str, index: usize, delta: i8, limit: u8| {
-            let enabled = self.ui.font_size != limit
+            let enabled = self.live.ui.font_size != limit
                 || self.typed_font_size(cx).is_some_and(|size| size != limit);
             let painted = self.size_steps[index].clone();
             let anchor = painted.clone();
@@ -736,9 +691,9 @@ impl SettingsWindow {
                 .when(enabled, |button| {
                     button.on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
                         if is_left_click(click) && !this.any_composing(cx) {
-                            let before = this.ui.font_size;
+                            let before = this.live.ui.font_size;
                             this.step_font_size(delta, cx);
-                            this.size_anchor = (this.ui.font_size != before)
+                            this.size_anchor = (this.live.ui.font_size != before)
                                 .then(|| SizeAnchor::new(anchor.clone(), click.position()));
                         }
                     }))
@@ -977,7 +932,7 @@ impl SettingsWindow {
 
     fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let seconds = self.ui.guide_fade_seconds;
+        let seconds = self.live.guide.guide_fade_seconds;
         let fade_label = if seconds == 0 {
             "끔".to_owned()
         } else {
@@ -1035,7 +990,7 @@ impl SettingsWindow {
             fade,
             toggle_row(
                 "캠페인 타이머",
-                self.ui.campaign_timer,
+                self.live.guide.campaign_timer,
                 "settings-campaign-timer",
                 Self::toggle_campaign_timer,
             ),
@@ -1044,13 +999,13 @@ impl SettingsWindow {
         .chain([
             toggle_row(
                 "경험치 패널티",
-                self.ui.guide_xp_penalty,
+                self.live.guide.guide_xp_penalty,
                 "settings-guide-xp-penalty",
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
                 "지역 배치도",
-                self.ui.zone_layouts,
+                self.live.guide.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
             ),
@@ -1058,7 +1013,7 @@ impl SettingsWindow {
         .chain(self.poe1.then(|| {
             toggle_row(
                 "미궁 배치 오버레이",
-                self.ui.lab_layout,
+                self.live.guide.lab_layout,
                 "settings-lab-layout",
                 Self::toggle_lab_layout,
             )

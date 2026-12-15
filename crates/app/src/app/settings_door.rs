@@ -24,7 +24,7 @@ use crate::{
     ui::{
         SessionModel,
         character_settings::{CharacterEvent, CharacterSettings},
-        settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
+        settings_window::{SettingsEvent, SettingsSection, SettingsStore, SettingsWindow},
     },
 };
 
@@ -161,14 +161,14 @@ pub(super) fn settings_input<H: SettingsHost>(
 }
 
 pub(super) fn settings_events(
-    settings: Entity<UiSettings>,
+    settings: Entity<SettingsStore>,
     tx: async_channel::Sender<MenuInput>,
     id: u64,
     close_requested: Rc<Cell<bool>>,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
     move |_, event, cx| match event {
-        SettingsEvent::Changed(ui) => {
-            settings.update(cx, |settings, cx| settings.apply(ui.clone(), cx));
+        SettingsEvent::Changed(live) => {
+            settings.update(cx, |settings, cx| settings.apply_live(live.clone(), cx));
         }
         SettingsEvent::Calibrate { list_id } => {
             let _ = tx.try_send(MenuInput::SettingsCalibrate {
@@ -216,7 +216,7 @@ pub(super) struct SettingsWiring {
     pub(super) qol: Entity<crate::ui::notepad::QolModel>,
     pub(super) model: Entity<SessionModel>,
     pub(super) slots: Rc<RefCell<SlotOverlay>>,
-    pub(super) settings: Entity<UiSettings>,
+    pub(super) settings: Entity<SettingsStore>,
     pub(super) tx: async_channel::Sender<MenuInput>,
 }
 
@@ -250,7 +250,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
         let wiring = self.wiring;
         let close_requested = Rc::new(Cell::new(false));
         let (open, character, events, section, font_size) = self.cx.update(|cx| -> Result<_> {
-            let font_size = wiring.settings.read(cx).ui().font_size;
+            let font_size = wiring.settings.read(cx).live().ui.font_size;
             let rect = settings_rect(work, SettingsWindow::content_size(font_size), None);
             let fonts = cx.text_system().all_font_names();
             let open = open_settings_window(cx, rect, scale, |window, cx| {
@@ -321,7 +321,8 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                         cx.background_executor().timer(Duration::from_millis(250)),
                     )
                     .await;
-                    let Ok(font_size) = handle.read_with(cx, |view, _| view.ui().font_size) else {
+                    let Ok(font_size) = handle.read_with(cx, |view, _| view.live().ui.font_size)
+                    else {
                         break;
                     };
                     let mut update = || -> Result<_> {

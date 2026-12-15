@@ -66,7 +66,7 @@ use crate::{
         guide_select::{self, GuideSelect, GuideSelectEvent},
         pob_notes::{PobNotesEvent, PobNotesView},
         search_menu::{SearchMenu, SearchMenuEvent},
-        settings_window::{ApplyResult, UiSettings},
+        settings_window::{ApplyResult, SettingsStore},
         toast::{ChoiceClick, NoticeWindows, PublishedNotice},
         tree_view::TreeOverlay,
     },
@@ -429,7 +429,7 @@ pub(super) fn start(
         model: model.clone(),
         slots: slots.clone(),
         settings: cx.new(|_| {
-            UiSettings::new(
+            SettingsStore::new(
                 settings.clone(),
                 dirs.settings_file.clone(),
                 dirs.search_strings_file.clone(),
@@ -450,9 +450,9 @@ pub(super) fn start(
     let campaign_model = model.clone();
     let guide_enabled = settings.guide.enabled;
     let campaign_settings = cx.observe(&settings_wiring.settings, move |settings, cx| {
-        let ui = settings.read(cx).ui();
-        let enabled = guide_enabled && ui.campaign_timer;
-        let xp_enabled = guide_enabled && ui.guide_xp_penalty;
+        let guide = &settings.read(cx).live().guide;
+        let enabled = guide_enabled && guide.campaign_timer;
+        let xp_enabled = guide_enabled && guide.guide_xp_penalty;
         campaign_model.update(cx, |model, cx| {
             let timer_changed = model.session.campaign_timer_enabled() != enabled;
             if timer_changed {

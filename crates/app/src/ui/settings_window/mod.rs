@@ -4,7 +4,7 @@ use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Ar
 use exile_core::{
     game::Game,
     geometry::PhysicalRect,
-    settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
+    settings::{Hotkey, KeyName, LiveSettings, Modifiers as HotkeyModifiers, SettingKey, Settings},
 };
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke,
@@ -38,7 +38,7 @@ use editing::{PendingInputFocus, SearchEdits, SettingsEdits, issue};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
     Calibrate { list_id: String },
-    Changed(Ui),
+    Changed(LiveSettings),
     Close,
 }
 
@@ -135,8 +135,8 @@ impl SettingsSection {
     }
 }
 
-pub struct UiSettings {
-    ui: Ui,
+pub struct SettingsStore {
+    live: LiveSettings,
     base: Settings,
     running_hotkey: Option<Hotkey>,
     restart: fn(SettingsSection) -> io::Result<()>,
@@ -165,8 +165,8 @@ struct DatapackStatus {
 
 #[derive(Default)]
 pub struct SaveState {
-    baseline: Ui,
-    pending: Option<Ui>,
+    baseline: LiveSettings,
+    pending: Option<LiveSettings>,
     running: bool,
     error: Option<String>,
 }
@@ -262,10 +262,10 @@ pub struct SettingsWindow {
     focus_handle: FocusHandle,
     rendered_text_input: Option<Entity<TextInput>>,
     pending_input_focus: Option<PendingInputFocus>,
-    settings: Entity<UiSettings>,
+    settings: Entity<SettingsStore>,
     session: Entity<SessionModel>,
     pub(crate) character: Entity<CharacterSettings>,
-    ui: Ui,
+    live: LiveSettings,
     poe1: bool,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
@@ -359,14 +359,14 @@ impl EventEmitter<SettingsEvent> for SettingsWindow {}
 
 impl SettingsWindow {
     pub fn new(
-        settings: Entity<UiSettings>,
+        settings: Entity<SettingsStore>,
         session: Entity<SessionModel>,
         fonts: Vec<String>,
         section: SettingsSection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let ui = settings.read(cx).ui().clone();
+        let live = settings.read(cx).live().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
         let section = if !poe1 && section == SettingsSection::MapInfo {
@@ -375,9 +375,9 @@ impl SettingsWindow {
             section
         };
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
-        let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
+        let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
         let size_input =
-            cx.new(|cx| TextInput::new(ui.font_size.to_string(), cx).with_stepper_style(true));
+            cx.new(|cx| TextInput::new(live.ui.font_size.to_string(), cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let model = settings.read(cx);
@@ -481,7 +481,7 @@ impl SettingsWindow {
             character,
             settings,
             session,
-            ui,
+            live,
             poe1,
             fonts,
             font_search_keys,
@@ -712,8 +712,8 @@ impl SettingsWindow {
         );
     }
 
-    pub fn ui(&self) -> &Ui {
-        &self.ui
+    pub fn live(&self) -> &LiveSettings {
+        &self.live
     }
 
     pub fn font_names(&self) -> &[SharedString] {

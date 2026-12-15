@@ -281,7 +281,7 @@ impl Coordinator {
                     let auto_restart = self
                         .settings_wiring
                         .settings
-                        .read_with(cx, |s, _| s.ui().datapack_auto_restart);
+                        .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
                     match self.datapack_auto_restart.on_ready(patch, auto_restart) {
                         DatapackRestartAction::None => {}
                         DatapackRestartAction::ShowReadyNotice { patch } => {

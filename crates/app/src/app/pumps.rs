@@ -29,7 +29,7 @@ use crate::{
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
         DebugState, LastLogLineChanged, SessionModel, acquire_popup::Input as AcquireInput,
-        map_info::MAP_RANK_DIGITS, settings_window::UiSettings, toast::PublishedNotice,
+        map_info::MAP_RANK_DIGITS, settings_window::SettingsStore, toast::PublishedNotice,
     },
     watch::WatchResult,
 };
@@ -61,7 +61,7 @@ pub(super) fn stale_notices(
 pub(super) fn datapack_update_pump(
     cx: &mut App,
     update: crate::datapack_update::UpdateProgress,
-    settings: &Entity<UiSettings>,
+    settings: &Entity<SettingsStore>,
     notices: async_channel::Sender<PublishedNotice>,
     menu_tx: async_channel::Sender<MenuInput>,
 ) {
@@ -715,7 +715,7 @@ mod datapack_tests {
     #[gpui::test]
     fn datapack_pump_routes_ready_only_to_coordinator(cx: &mut gpui::TestAppContext) {
         let settings = cx.new(|_| {
-            UiSettings::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
+            SettingsStore::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
                 Ok(())
             })
         });

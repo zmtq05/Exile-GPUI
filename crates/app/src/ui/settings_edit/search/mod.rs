@@ -1159,7 +1159,7 @@ mod tests {
     use super::*;
     use crate::ui::{
         SessionModel,
-        settings_window::{SettingsSection, UiSettings},
+        settings_window::{SettingsSection, SettingsStore},
         theme::Theme,
     };
 
@@ -1187,8 +1187,8 @@ mod tests {
             debug: Default::default(),
             force_redraw: false,
         });
-        let settings =
-            app.new(|_| UiSettings::new(base, dir.path().join("settings.toml"), path, |_| Ok(())));
+        let settings = app
+            .new(|_| SettingsStore::new(base, dir.path().join("settings.toml"), path, |_| Ok(())));
         let handle = app.add_window(move |window, cx| {
             SettingsWindow::new(
                 settings,

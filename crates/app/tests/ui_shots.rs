@@ -33,7 +33,7 @@ use exile_app::{
         menu_widget::{MenuWidget, WidgetModules},
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
-        settings_window::{SettingsSection, SettingsWindow, UiSettings},
+        settings_window::{SettingsSection, SettingsStore, SettingsWindow},
         theme::{self, Theme},
         toast::{NoticeQueue, NoticeView},
     },
@@ -136,7 +136,7 @@ fn capture_ui() -> Result<()> {
         cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
         let model = cx.new(|_| model);
         let condition_settings = cx.new(|_| {
-            UiSettings::new(
+            SettingsStore::new(
                 base.clone(),
                 home.path().join("settings.toml"),
                 condition_list,
@@ -145,7 +145,7 @@ fn capture_ui() -> Result<()> {
         });
         let hotkeys = base.hotkeys.clone();
         let settings = cx.new(|_| {
-            UiSettings::new(base, home.path().join("settings.toml"), search_list, |_| {
+            SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
             })
         });

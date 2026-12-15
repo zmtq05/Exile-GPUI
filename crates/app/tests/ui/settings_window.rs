@@ -4,8 +4,8 @@ use exile_app::{
     overlay::settings_rect,
     ui::{
         settings_window::{
-            ApplyResult, LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsWindow,
-            UiSettings, closes_settings,
+            ApplyResult, LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsStore,
+            SettingsWindow, closes_settings,
         },
         text_input::TextInput,
         theme::Theme,
@@ -14,7 +14,10 @@ use exile_app::{
 use exile_core::{
     game::Game,
     geometry::PhysicalRect,
-    settings::{DEFAULT_SETTINGS_TOML, Hotkey, Hotkeys, SettingKey, Settings, Ui},
+    settings::{
+        AppSettings, DEFAULT_SETTINGS_TOML, DisplaySettings, GuideSettings, Hotkey, Hotkeys,
+        LiveGuideSettings, LiveSettings, SettingKey, Settings,
+    },
 };
 use gpui::{
     AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
@@ -24,11 +27,14 @@ use gpui::{
 
 use tempfile::TempDir;
 
-fn ui(font_family: &str, font_size: u8) -> Ui {
-    Ui {
-        font_family: font_family.into(),
-        font_size,
-        ..Ui::default()
+fn live(font_family: &str, font_size: u8) -> LiveSettings {
+    LiveSettings {
+        ui: DisplaySettings {
+            font_family: font_family.into(),
+            font_size,
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
@@ -38,24 +44,33 @@ struct Opened {
     view: Entity<SettingsWindow>,
     session: Entity<exile_app::ui::SessionModel>,
     input: Entity<TextInput>,
-    settings: Entity<UiSettings>,
+    settings: Entity<SettingsStore>,
     events: Rc<RefCell<Vec<SettingsEvent>>>,
     outcomes: Rc<RefCell<Vec<ApplyResult>>>,
     cx: &'static mut VisualTestContext,
 }
 
-fn open_with(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
-    let mut opened = open_on_guide(ui, path, hotkey);
+fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    let mut opened = open_on_guide(live, path, hotkey);
     opened.click("settings-section-일반");
     opened
 }
 
-fn open_on_guide(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+fn open_on_guide(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
     let search_strings_file = path.with_file_name("search_strings.toml");
     open_configured(
-        UiSettings::new(
+        SettingsStore::new(
             Settings {
-                ui,
+                ui: live.ui,
+                app: live.app,
+                guide: GuideSettings {
+                    guide_fade_seconds: live.guide.guide_fade_seconds,
+                    campaign_timer: live.guide.campaign_timer,
+                    guide_xp_penalty: live.guide.guide_xp_penalty,
+                    zone_layouts: live.guide.zone_layouts,
+                    lab_layout: live.guide.lab_layout,
+                    ..Default::default()
+                },
                 hotkeys: exile_core::settings::Hotkeys {
                     toggle_settings: hotkey,
                     ..Default::default()
@@ -70,17 +85,21 @@ fn open_on_guide(ui: Ui, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
     )
 }
 
-fn open_configured(settings: UiSettings, section: SettingsSection) -> Opened {
+fn open_configured(settings: SettingsStore, section: SettingsSection) -> Opened {
     open_configured_for_game(settings, section, Game::Poe1)
 }
 
-fn open_configured_for_game(settings: UiSettings, section: SettingsSection, game: Game) -> Opened {
+fn open_configured_for_game(
+    settings: SettingsStore,
+    section: SettingsSection,
+    game: Game,
+) -> Opened {
     let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
     open_configured_with_fonts(settings, section, fonts, game, None)
 }
 
 fn open_configured_with_fonts(
-    settings: UiSettings,
+    settings: SettingsStore,
     section: SettingsSection,
     fonts: Vec<String>,
     game: Game,
@@ -152,7 +171,7 @@ fn open_configured_with_fonts(
 
 #[test]
 fn opacity_slider_ignores_drag_started_during_font_composition() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "체", None, window, cx)
@@ -236,10 +255,10 @@ fn sliders_fit_narrow_content_at_max_font_size() {
 
 #[test]
 fn opacity_slider_clicks_and_drags_to_bounds() {
-    let (mut opened, _dir) = open(Ui::default());
+    let (mut opened, _dir) = open(LiveSettings::default());
     let id = "settings-overlay-opacity-slider";
     opened.click(id);
-    assert_eq!(opened.changes().last().unwrap().overlay_opacity, 60);
+    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 60);
     let b = opened.cx.debug_bounds(id).unwrap();
     let m = Modifiers::default();
     let mut p = b.center();
@@ -250,16 +269,19 @@ fn opacity_slider_clicks_and_drags_to_bounds() {
     opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
     opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
     opened.cx.run_until_parked();
-    assert_eq!(opened.changes().last().unwrap().overlay_opacity, 20);
+    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 20);
 }
 
 #[test]
 fn slider_accepts_single_move_from_both_thumb_edges() {
     let mut results = Vec::new();
     for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
-        let (opened, _dir) = open(Ui {
-            overlay_opacity: opacity,
-            ..Ui::default()
+        let (opened, _dir) = open(LiveSettings {
+            ui: DisplaySettings {
+                overlay_opacity: opacity,
+                ..Default::default()
+            },
+            ..LiveSettings::default()
         });
         let track = opened
             .cx
@@ -283,7 +305,7 @@ fn slider_accepts_single_move_from_both_thumb_edges() {
         results.push(
             opened
                 .view
-                .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+                .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         );
     }
     assert_eq!(results, [60, 60, 60]);
@@ -291,9 +313,12 @@ fn slider_accepts_single_move_from_both_thumb_edges() {
 
 #[test]
 fn slider_single_move_and_release_use_latest_position() {
-    let (opened, _dir) = open(Ui {
-        overlay_opacity: 60,
-        ..Ui::default()
+    let (opened, _dir) = open(LiveSettings {
+        ui: DisplaySettings {
+            overlay_opacity: 60,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
     });
     let b = opened
         .cx
@@ -308,14 +333,14 @@ fn slider_single_move_and_release_use_latest_position() {
     assert_eq!(
         opened
             .view
-            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         20
     );
     opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
     assert_eq!(
         opened
             .view
-            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         20
     );
     opened
@@ -328,15 +353,18 @@ fn slider_single_move_and_release_use_latest_position() {
     assert_eq!(
         opened
             .view
-            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         100
     );
 }
 #[test]
 fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
-    let (mut opened, _dir) = open(Ui {
-        auto_close_minutes: 118,
-        ..Ui::default()
+    let (mut opened, _dir) = open(LiveSettings {
+        app: AppSettings {
+            auto_close_minutes: 118,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
     });
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-plus");
@@ -345,12 +373,12 @@ fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
         opened
             .changes()
             .iter()
-            .map(|ui| ui.auto_close_minutes)
+            .map(|live| live.app.auto_close_minutes)
             .collect()
     };
     assert_eq!(minutes(&opened), [120, 115]);
 
-    let (mut opened, _dir) = open(Ui::default());
+    let (mut opened, _dir) = open(LiveSettings::default());
     opened.click("settings-auto-close-minus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-minus");
@@ -359,9 +387,12 @@ fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
 
 #[test]
 fn opacity_slider_shows_its_value_without_stepper_buttons_or_moving_the_track() {
-    let (mut opened, _dir) = open(Ui {
-        overlay_opacity: 22,
-        ..Ui::default()
+    let (mut opened, _dir) = open(LiveSettings {
+        ui: DisplaySettings {
+            overlay_opacity: 22,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
     });
     let slider = "settings-overlay-opacity-slider";
     let track = opened.cx.debug_bounds(slider).unwrap();
@@ -417,7 +448,7 @@ fn open_font_dropdown(opened: &mut Opened) {
     assert!(opened.shows("settings-font-input"));
 }
 
-fn open(initial: Ui) -> (Opened, TempDir) {
+fn open(initial: LiveSettings) -> (Opened, TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let opened = open_with(initial, dir.path().join("settings.toml"), None);
     (opened, dir)
@@ -468,12 +499,12 @@ impl Opened {
         self.cx.simulate_input(name);
     }
 
-    fn changes(&self) -> Vec<Ui> {
+    fn changes(&self) -> Vec<LiveSettings> {
         self.events
             .borrow()
             .iter()
             .filter_map(|event| match event {
-                SettingsEvent::Changed(ui) => Some(ui.clone()),
+                SettingsEvent::Changed(live) => Some(live.clone()),
                 SettingsEvent::Close | SettingsEvent::Calibrate { .. } => None,
             })
             .collect()
@@ -487,7 +518,7 @@ impl Opened {
 
 #[test]
 fn configured_font_input_is_single_line_without_changing_the_setting() {
-    let (mut opened, _dir) = open(ui("A\nB", 14));
+    let (mut opened, _dir) = open(live("A\nB", 14));
     assert_eq!(opened.input_text(), "AB");
     assert!(opened.changes().is_empty());
     opened
@@ -498,10 +529,10 @@ fn configured_font_input_is_single_line_without_changing_the_setting() {
 
 #[test]
 fn size_change_keeps_resolved_font_and_saves_configured_name() {
-    let (opened, _dir) = open(ui("Absent Family", 14));
+    let (opened, _dir) = open(live("Absent Family", 14));
     opened.settings.update(opened.cx, |settings, cx| {
-        settings.apply(ui("Absent Family", 15), cx);
-        assert_eq!(settings.ui().font_family, "Absent Family");
+        settings.apply_live(live("Absent Family", 15), cx);
+        assert_eq!(settings.live().ui.font_family, "Absent Family");
         assert_eq!(cx.global::<Theme>().font_family.as_ref(), "Malgun Gothic");
         assert_eq!(cx.global::<Theme>().font_size, 15);
     });
@@ -510,7 +541,7 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 #[test]
 fn opening_font_dropdown_focuses_font_without_clicking_input() {
     let dir = tempfile::tempdir().unwrap();
-    let mut opened = open_on_guide(ui("Gulim", 14), dir.path().join("settings.toml"), None);
+    let mut opened = open_on_guide(live("Gulim", 14), dir.path().join("settings.toml"), None);
     assert!(!opened.shows("settings-font-apply"));
     opened.click("settings-section-일반");
     open_font_dropdown(&mut opened);
@@ -521,20 +552,20 @@ fn opening_font_dropdown_focuses_font_without_clicking_input() {
 
 #[test]
 fn installed_name_applies_with_enter_and_with_apply() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("batang");
     opened.cx.simulate_keystrokes("enter");
-    assert_eq!(opened.changes(), [ui("Batang", 14)]);
+    assert_eq!(opened.changes(), [live("Batang", 14)]);
     opened.type_name("굴림체");
     opened.click("settings-font-apply");
-    assert_eq!(opened.changes(), [ui("Batang", 14), ui("굴림체", 14)]);
+    assert_eq!(opened.changes(), [live("Batang", 14), live("굴림체", 14)]);
     assert!(!opened.shows("settings-font-error"));
 }
 
 #[test]
 fn enter_during_composition_does_not_apply_a_partial_font() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("굴림");
     assert!(opened.shows("settings-font-row:굴림"));
@@ -560,7 +591,7 @@ fn enter_during_composition_does_not_apply_a_partial_font() {
     assert!(!opened.shows("settings-font-row:굴림"));
     assert!(opened.shows("settings-font-row:굴림체"));
     opened.cx.simulate_keystrokes("enter");
-    assert_eq!(opened.changes(), [ui("굴림체", 14)]);
+    assert_eq!(opened.changes(), [live("굴림체", 14)]);
 }
 
 #[test]
@@ -574,7 +605,7 @@ fn click_started_before_composition_redraw_does_not_apply_the_committed_font() {
 }
 
 fn assert_composing_font_click_is_ignored(before_redraw: bool) {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("굴림");
     let position = opened
@@ -613,12 +644,12 @@ fn assert_composing_font_click_is_ignored(before_redraw: bool) {
     assert!(!opened.shows("settings-font-error"));
 
     opened.click("settings-font-apply");
-    assert_eq!(opened.changes(), [ui("굴림체", 14)]);
+    assert_eq!(opened.changes(), [live("굴림체", 14)]);
 }
 
 #[test]
 fn missing_font_shows_an_error_without_changing_anything() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("No Such Font");
     opened.cx.simulate_keystrokes("enter");
@@ -627,18 +658,18 @@ fn missing_font_shows_an_error_without_changing_anything() {
     assert_eq!(
         opened
             .view
-            .read_with(opened.cx, |view, _| view.ui().clone()),
-        ui("Gulim", 14)
+            .read_with(opened.cx, |view, _| view.live().clone()),
+        live("Gulim", 14)
     );
     opened.type_name("Batang");
     opened.click("settings-font-apply");
-    assert_eq!(opened.changes(), [ui("Batang", 14)]);
+    assert_eq!(opened.changes(), [live("Batang", 14)]);
     assert!(!opened.shows("settings-font-error"));
 }
 
 #[test]
 fn font_rows_are_sorted_and_unique() {
-    let (opened, _dir) = open(ui("Gulim", 14));
+    let (opened, _dir) = open(live("Gulim", 14));
     let rows = opened
         .view
         .read_with(opened.cx, |view, _| view.font_names().to_vec());
@@ -647,20 +678,20 @@ fn font_rows_are_sorted_and_unique() {
 
 #[test]
 fn picking_a_font_applies_it_and_closes_the_dropdown() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     assert!(opened.shows("settings-font-row:Batang"));
     assert!(opened.shows("settings-font-row:Gulim"));
     opened.click("settings-font-row:굴림");
     assert_eq!(opened.input_text(), "굴림");
-    assert_eq!(opened.changes(), [ui("굴림", 14)]);
+    assert_eq!(opened.changes(), [live("굴림", 14)]);
     assert!(!opened.shows("settings-font-list"));
     assert!(!opened.shows("settings-font-input"));
 }
 
 #[test]
 fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("aTa");
     assert!(opened.shows("settings-font-row:Batang"));
@@ -682,9 +713,9 @@ fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() 
 fn opening_font_dropdown_scrolls_the_current_font_into_view() {
     let dir = tempfile::tempdir().unwrap();
     let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
-    let settings = UiSettings::new(
+    let settings = SettingsStore::new(
         Settings {
-            ui: ui("Fixture Font 63", 14),
+            ui: live("Fixture Font 63", 14).ui,
             ..Default::default()
         },
         dir.path().join("settings.toml"),
@@ -752,48 +783,54 @@ fn opening_font_dropdown_scrolls_the_current_font_into_view() {
 
 #[test]
 fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-section-액트 가이드");
     opened.click("settings-zone-layouts");
     assert_eq!(
         opened.changes(),
-        [Ui {
-            zone_layouts: false,
-            ..ui("Gulim", 14)
+        [LiveSettings {
+            guide: LiveGuideSettings {
+                zone_layouts: false,
+                ..Default::default()
+            },
+            ..live("Gulim", 14)
         }]
     );
 }
 
 #[test]
 fn lab_layout_checkbox_starts_off_and_toggles_only_itself() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-section-액트 가이드");
     opened.click("settings-lab-layout");
     opened.click("settings-lab-layout");
     assert_eq!(
         opened.changes(),
         [
-            Ui {
-                lab_layout: true,
-                ..ui("Gulim", 14)
+            LiveSettings {
+                guide: LiveGuideSettings {
+                    lab_layout: true,
+                    ..Default::default()
+                },
+                ..live("Gulim", 14)
             },
-            ui("Gulim", 14),
+            live("Gulim", 14),
         ]
     );
 }
 
 #[test]
 fn font_size_steps_by_one_and_stops_at_8_and_48() {
-    let (mut opened, _dir) = open(ui("Gulim", 47));
+    let (mut opened, _dir) = open(live("Gulim", 47));
     opened.click("settings-size-plus");
     opened.click("settings-size-plus");
-    assert_eq!(opened.changes(), [ui("Gulim", 48)]);
+    assert_eq!(opened.changes(), [live("Gulim", 48)]);
 
-    let (mut opened, _dir) = open(ui("Gulim", 9));
+    let (mut opened, _dir) = open(live("Gulim", 9));
     opened.click("settings-size-minus");
     opened.click("settings-size-minus");
     opened.click("settings-size-plus");
-    assert_eq!(opened.changes(), [ui("Gulim", 8), ui("Gulim", 9)]);
+    assert_eq!(opened.changes(), [live("Gulim", 8), live("Gulim", 9)]);
 }
 
 fn type_font_size(opened: &mut Opened, text: &str) {
@@ -804,11 +841,11 @@ fn type_font_size(opened: &mut Opened, text: &str) {
 
 #[test]
 fn typed_font_size_applies_on_enter_and_rejects_other_values() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     type_font_size(&mut opened, "21");
     assert!(opened.changes().is_empty());
     opened.cx.simulate_keystrokes("enter");
-    assert_eq!(opened.changes(), [ui("Gulim", 21)]);
+    assert_eq!(opened.changes(), [live("Gulim", 21)]);
 
     for bad in ["7", "49", "300", "1.5", "큰"] {
         type_font_size(&mut opened, bad);
@@ -824,14 +861,14 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
         assert_eq!(opened.changes().len(), count);
         assert_eq!(
             opened.changes().last(),
-            Some(&ui("Gulim", edge.parse().unwrap()))
+            Some(&live("Gulim", edge.parse().unwrap()))
         );
     }
 }
 
 #[gpui::test]
 fn font_size_blur_waits_for_the_first_font_button_click() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     #[allow(clippy::disallowed_methods)]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
@@ -852,12 +889,12 @@ fn font_size_blur_waits_for_the_first_font_button_click() {
         .simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-font-input"));
-    assert_eq!(opened.changes(), [ui("Gulim", 20)]);
+    assert_eq!(opened.changes(), [live("Gulim", 20)]);
 }
 
 #[test]
 fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     #[allow(clippy::disallowed_methods)]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
@@ -865,7 +902,7 @@ fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     type_font_size(&mut opened, "20");
     opened.click("settings-font-select");
     opened.cx.run_until_parked();
-    assert_eq!(opened.changes(), [ui("Gulim", 20)]);
+    assert_eq!(opened.changes(), [live("Gulim", 20)]);
 
     type_font_size(&mut opened, "99");
     opened.cx.simulate_keystrokes("enter");
@@ -873,15 +910,15 @@ fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     opened.click("settings-font-select");
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-size-error"));
-    assert_eq!(opened.changes(), [ui("Gulim", 20)]);
+    assert_eq!(opened.changes(), [live("Gulim", 20)]);
     // The field is back at 20, so a step continues from there.
     opened.click("settings-size-plus");
-    assert_eq!(opened.changes().last(), Some(&ui("Gulim", 21)));
+    assert_eq!(opened.changes().last(), Some(&live("Gulim", 21)));
 }
 
 #[test]
 fn font_size_steps_continue_from_a_typed_size() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     #[allow(clippy::disallowed_methods)]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
@@ -898,19 +935,19 @@ fn font_size_steps_continue_from_a_typed_size() {
     type_font_size(&mut opened, "30");
     opened.click("settings-size-plus");
     opened.cx.run_until_parked();
-    assert_eq!(opened.changes(), [ui("Gulim", 31)]);
+    assert_eq!(opened.changes(), [live("Gulim", 31)]);
     type_font_size(&mut opened, "abc");
     opened.click("settings-size-minus");
     opened.cx.run_until_parked();
-    assert_eq!(opened.changes().last(), Some(&ui("Gulim", 30)));
+    assert_eq!(opened.changes().last(), Some(&live("Gulim", 30)));
     for (limit, button, expected) in [
         (48, "settings-size-plus", 21),
         (8, "settings-size-minus", 19),
     ] {
-        let (mut opened, _dir) = open(ui("Gulim", limit));
+        let (mut opened, _dir) = open(live("Gulim", limit));
         type_font_size(&mut opened, "20");
         opened.click(button);
-        assert_eq!(opened.changes(), [ui("Gulim", expected)]);
+        assert_eq!(opened.changes(), [live("Gulim", expected)]);
     }
 }
 
@@ -918,7 +955,7 @@ fn font_size_steps_continue_from_a_typed_size() {
 fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_with(
-        ui("Gulim", 14),
+        live("Gulim", 14),
         dir.path().join("settings.toml"),
         Some(Hotkey::parse("Esc").unwrap()),
     );
@@ -941,7 +978,7 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
 fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_with(
-        ui("Gulim", 14),
+        live("Gulim", 14),
         dir.path().join("settings.toml"),
         Some(Hotkey::parse("Esc").unwrap()),
     );
@@ -973,10 +1010,12 @@ fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends
 
 #[test]
 fn guide_fade_zero_disables_and_plus_reenables() {
-    let initial = Ui {
-        guide_fade: true,
-        guide_fade_seconds: 1,
-        ..ui("Gulim", 14)
+    let initial = LiveSettings {
+        guide: LiveGuideSettings {
+            guide_fade_seconds: 1,
+            ..Default::default()
+        },
+        ..live("Gulim", 14)
     };
     let (mut opened, _dir) = open(initial.clone());
     opened.click("settings-section-액트 가이드");
@@ -988,9 +1027,11 @@ fn guide_fade_zero_disables_and_plus_reenables() {
     assert_eq!(
         opened.changes(),
         [
-            Ui {
-                guide_fade: false,
-                guide_fade_seconds: 0,
+            LiveSettings {
+                guide: LiveGuideSettings {
+                    guide_fade_seconds: 0,
+                    ..Default::default()
+                },
                 ..initial.clone()
             },
             initial
@@ -1000,21 +1041,23 @@ fn guide_fade_zero_disables_and_plus_reenables() {
 
 #[test]
 fn guide_toggles_require_a_matched_left_click_outside_composition() {
-    type ToggleCase = (&'static str, fn(&mut Ui));
+    type ToggleCase = (&'static str, fn(&mut LiveSettings));
     let toggles: [ToggleCase; 4] = [
-        ("settings-campaign-timer", |ui| {
-            ui.campaign_timer = !ui.campaign_timer
+        ("settings-campaign-timer", |live| {
+            live.guide.campaign_timer = !live.guide.campaign_timer
         }),
-        ("settings-guide-xp-penalty", |ui| {
-            ui.guide_xp_penalty = !ui.guide_xp_penalty
+        ("settings-guide-xp-penalty", |live| {
+            live.guide.guide_xp_penalty = !live.guide.guide_xp_penalty
         }),
-        ("settings-zone-layouts", |ui| {
-            ui.zone_layouts = !ui.zone_layouts
+        ("settings-zone-layouts", |live| {
+            live.guide.zone_layouts = !live.guide.zone_layouts
         }),
-        ("settings-lab-layout", |ui| ui.lab_layout = !ui.lab_layout),
+        ("settings-lab-layout", |live| {
+            live.guide.lab_layout = !live.guide.lab_layout
+        }),
     ];
     for (selector, toggle) in toggles {
-        let initial = ui("Gulim", 14);
+        let initial = live("Gulim", 14);
         let (mut opened, _dir) = open(initial.clone());
         opened.click("settings-section-액트 가이드");
         let input = settings_edit_input(&mut opened, SettingKey::LookaheadSteps);
@@ -1033,16 +1076,16 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
-    let initial = Ui::default();
+    let initial = LiveSettings::default();
     let mut opened = open_with(initial.clone(), path.clone(), None);
     opened.click("settings-section-고급");
     // Mirror settings_door's live SettingsEvent subscription in this standalone window.
     let settings = opened.settings.downgrade();
     opened.cx.update(|_, cx| {
         cx.subscribe(&opened.view, move |_, event: &SettingsEvent, cx| {
-            if let SettingsEvent::Changed(ui) = event {
+            if let SettingsEvent::Changed(live) = event {
                 settings
-                    .update(cx, |s, cx| s.apply(ui.clone(), cx))
+                    .update(cx, |s, cx| s.apply_live(live.clone(), cx))
                     .unwrap();
             }
         })
@@ -1052,20 +1095,23 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
     assert!(
         opened
             .settings
-            .read_with(opened.cx, |s, _| s.ui().datapack_auto_restart)
+            .read_with(opened.cx, |s, _| s.live().app.datapack_auto_restart)
     );
     for enabled in [false, true] {
         opened.click("settings-datapack-auto-restart");
         opened.cx.run_until_parked();
-        let expected = Ui {
-            datapack_auto_restart: enabled,
+        let expected = LiveSettings {
+            app: AppSettings {
+                datapack_auto_restart: enabled,
+                ..Default::default()
+            },
             ..initial.clone()
         };
         assert_eq!(opened.changes().last(), Some(&expected));
         assert_eq!(
             Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
                 .unwrap()
-                .ui,
+                .live_settings(),
             expected
         );
         assert!(!opened.shows("settings-apply-band"));
@@ -1074,7 +1120,7 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
 
 #[test]
 fn campaign_records_and_guide_folder_are_in_advanced() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-section-액트 가이드");
     assert!(!opened.shows("settings-open-campaign-runs"));
     assert!(!opened.shows("settings-open-guide-folder"));
@@ -1087,28 +1133,30 @@ fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
-    let opened = open_with(Ui::default(), path.clone(), None);
+    let opened = open_with(LiveSettings::default(), path.clone(), None);
     let Opened { settings, cx, .. } = opened;
     settings.update(cx, |settings, cx| {
         for size in [15, 16, 17] {
-            settings.apply(ui("Batang", size), cx);
+            settings.apply_live(live("Batang", size), cx);
         }
     });
     cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved.ui, ui("Batang", 17));
+    assert_eq!(saved.live_settings(), live("Batang", 17));
     assert_eq!(cx.read(|cx| cx.global::<Theme>().font_size), 17);
     assert!(settings.read_with(cx, |s, _| s.save_error().is_none()));
 
     let broken = "[ui\nfont_size = 14\n";
     std::fs::write(&path, broken).unwrap();
-    settings.update(cx, |settings, cx| settings.apply(ui("Gulim", 20), cx));
+    settings.update(cx, |settings, cx| {
+        settings.apply_live(live("Gulim", 20), cx)
+    });
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     assert!(settings.read_with(cx, |s, _| s.save_error().is_some()));
     assert_eq!(
-        settings.read_with(cx, |s, _| s.ui().clone()),
-        ui("Gulim", 20)
+        settings.read_with(cx, |s, _| s.live().clone()),
+        live("Gulim", 20)
     );
     let theme = cx.read(|cx| {
         let theme = cx.global::<Theme>();
@@ -1118,7 +1166,9 @@ fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
     assert!(cx.debug_bounds("settings-save-error").is_some());
 
     std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
-    settings.update(cx, |settings, cx| settings.apply(ui("Gulim", 21), cx));
+    settings.update(cx, |settings, cx| {
+        settings.apply_live(live("Gulim", 21), cx)
+    });
     cx.run_until_parked();
     assert!(settings.read_with(cx, |s, _| s.save_error().is_none()));
     assert!(cx.debug_bounds("settings-save-error").is_none());
@@ -1206,7 +1256,7 @@ fn capslock(was_on: bool, event: &ModifiersChangedEvent) -> LocalKey<'_> {
 fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_with(
-        ui("Gulim", 14),
+        live("Gulim", 14),
         dir.path().join("settings.toml"),
         Some(Hotkey::parse("F2").unwrap()),
     );
@@ -1221,7 +1271,7 @@ fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
 
 #[test]
 fn clean_platform_close_emits_close_and_leaves_removal_to_the_coordinator() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     assert!(!opened.cx.simulate_close());
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     assert!(!opened.shows("settings-close-warning"));
@@ -1261,30 +1311,30 @@ fn settings_window_preserves_its_anchor_unless_it_would_cross_the_work_area() {
 #[test]
 fn save_runs_one_at_a_time_keeps_the_last_value_and_ignores_stale_results() {
     let mut queue = SaveState::default();
-    assert!(queue.request(ui("Gulim", 15)));
-    assert_eq!(queue.take_next(), Some(ui("Gulim", 15)));
-    assert!(!queue.request(ui("Gulim", 16)));
-    assert!(!queue.request(ui("Gulim", 17)));
+    assert!(queue.request(live("Gulim", 15)));
+    assert_eq!(queue.take_next(), Some(live("Gulim", 15)));
+    assert!(!queue.request(live("Gulim", 16)));
+    assert!(!queue.request(live("Gulim", 17)));
     queue.finished(Err("disk".into()));
     assert_eq!(queue.error(), None);
-    assert_eq!(queue.take_next(), Some(ui("Gulim", 17)));
+    assert_eq!(queue.take_next(), Some(live("Gulim", 17)));
     assert_eq!(queue.take_next(), None);
-    assert!(queue.request(ui("Gulim", 18)));
+    assert!(queue.request(live("Gulim", 18)));
 
     let mut queue = SaveState::default();
-    assert!(queue.request(ui("Gulim", 15)));
+    assert!(queue.request(live("Gulim", 15)));
     queue.take_next();
     queue.finished(Err("disk".into()));
     assert_eq!(queue.error(), Some("저장 실패: disk"));
-    assert!(!queue.request(ui("Gulim", 16)));
-    assert_eq!(queue.take_next(), Some(ui("Gulim", 16)));
+    assert!(!queue.request(live("Gulim", 16)));
+    assert_eq!(queue.take_next(), Some(live("Gulim", 16)));
     queue.finished(Ok(()));
     assert_eq!(queue.error(), None);
 
     let mut queue = SaveState::default();
-    assert!(queue.request(ui("Gulim", 15)));
+    assert!(queue.request(live("Gulim", 15)));
     queue.take_next();
-    assert!(!queue.request(ui("Gulim", 16)));
+    assert!(!queue.request(live("Gulim", 16)));
     queue.finished(Err("disk".into()));
     queue.take_next();
     queue.finished(Ok(()));
@@ -1293,7 +1343,7 @@ fn save_runs_one_at_a_time_keeps_the_last_value_and_ignores_stale_results() {
 
 #[test]
 fn applying_the_current_value_again_emits_nothing() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("gulim");
     opened.cx.simulate_keystrokes("enter");
@@ -1304,7 +1354,7 @@ fn applying_the_current_value_again_emits_nothing() {
 
 #[test]
 fn a_family_the_system_knows_under_another_language_name_is_installed() {
-    let (mut opened, _dir) = open(ui("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("Malgun Gothic");
     opened.cx.simulate_keystrokes("enter");
@@ -1312,7 +1362,7 @@ fn a_family_the_system_knows_under_another_language_name_is_installed() {
     opened.cx.simulate_keystrokes("enter");
     assert_eq!(
         opened.changes(),
-        [ui("Malgun Gothic", 14), ui("맑은 고딕", 14)]
+        [live("Malgun Gothic", 14), live("맑은 고딕", 14)]
     );
     assert!(!opened.shows("settings-font-error"));
 }
@@ -1331,7 +1381,7 @@ fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, 
 fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
     let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
     open_configured(
-        UiSettings::new(
+        SettingsStore::new(
             base,
             path.to_owned(),
             path.with_file_name("search_strings.toml"),
@@ -1445,7 +1495,7 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
     let source = "vendor_alert = 'off' # mode\nvendor_alert_max_level = 99\n";
     std::fs::write(&path, source).unwrap();
     let open = |game| {
-        let settings = UiSettings::new(
+        let settings = SettingsStore::new(
             Settings::parse(&path, source).unwrap(),
             path.clone(),
             path.with_file_name("search_strings.toml"),
@@ -1478,7 +1528,7 @@ fn guide_help_underlines_are_clear_of_their_controls() {
     for (game, font_size) in [(Game::Poe1, 14), (Game::Poe2, 14), (Game::Poe2, 20)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
-        let settings = UiSettings::new(
+        let settings = SettingsStore::new(
             Settings::parse(&path, "").unwrap(),
             path.clone(),
             path.with_file_name("search_strings.toml"),
@@ -2084,7 +2134,7 @@ fn anoints_settings_displays_loaded_recipe_count() {
     )
     .unwrap();
     let mut opened = open_configured_with_fonts(
-        UiSettings::new(
+        SettingsStore::new(
             Settings::default(),
             dir.path().join("settings.toml"),
             dir.path().join("search_strings.toml"),
@@ -2782,7 +2832,7 @@ fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
 fn poe2_fast_travel_marks_and_explains_that_only_guild_appears_in_the_menu() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_configured_for_game(
-        UiSettings::new(
+        SettingsStore::new(
             Settings::default(),
             dir.path().join("settings.toml"),
             dir.path().join("search_strings.toml"),
@@ -2812,7 +2862,7 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
     for (game, visible) in [(Game::Poe1, true), (Game::Poe2, false)] {
         let mut base = Settings::parse(&path, source).unwrap();
         base.game = game;
-        let settings = UiSettings::new(
+        let settings = SettingsStore::new(
             base,
             path.clone(),
             dir.path().join("search_strings.toml"),
@@ -2856,7 +2906,7 @@ fn poe2_applies_unrelated_edits_with_conflicting_map_overrides() {
     std::fs::write(&path, source).unwrap();
     let mut base = Settings::parse(&path, source).unwrap();
     base.game = Game::Poe2;
-    let settings = UiSettings::new(
+    let settings = SettingsStore::new(
         base,
         path.clone(),
         dir.path().join("search_strings.toml"),
@@ -3074,7 +3124,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
     opened.click("settings-section-일반");
     open_font_dropdown(&mut opened);
     opened.click(font_row);
-    assert!(matches!(opened.changes().as_slice(), [ui] if ui.font_family == "굴림"));
+    assert!(matches!(opened.changes().as_slice(), [live] if live.ui.font_family == "굴림"));
 }
 
 #[test]
@@ -3360,7 +3410,7 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     std::fs::write(&path, source).unwrap();
     static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut opened = open_configured(
-        UiSettings::new(
+        SettingsStore::new(
             Settings::default(),
             path.clone(),
             dir.path().join("search_strings.toml"),
@@ -4099,7 +4149,7 @@ struct OnScreen {
 
 impl OnScreen {
     fn new(font_size: u8, work: PhysicalRect) -> Self {
-        let (opened, dir) = open(ui("Gulim", font_size));
+        let (opened, dir) = open(live("Gulim", font_size));
         let scale = opened.cx.update(|window, cx| {
             cx.global_mut::<Theme>().font_size = font_size;
             cx.refresh_windows();
@@ -4146,14 +4196,14 @@ impl OnScreen {
             ),
             Modifiers::default(),
         );
-        let ui = self.opened.changes().last().unwrap().clone();
+        let live = self.opened.changes().last().unwrap().clone();
         self.opened
             .settings
-            .update(self.opened.cx, |settings, cx| settings.apply(ui, cx));
+            .update(self.opened.cx, |settings, cx| settings.apply_live(live, cx));
         let (anchor, size) = self.opened.view.update(self.opened.cx, |view, _| {
             (
                 view.take_size_anchor().expect("the click must hit a step"),
-                SettingsWindow::content_size(view.ui().font_size),
+                SettingsWindow::content_size(view.live().ui.font_size),
             )
         });
         let before = self.window;
@@ -4188,7 +4238,7 @@ fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
                 let width = right - left;
                 screen.click(cursor);
                 size = if end > start { size + 1 } else { size - 1 };
-                assert_eq!(screen.opened.changes().last(), Some(&ui("Gulim", size)));
+                assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", size)));
                 assert_eq!(
                     screen
                         .opened
@@ -4255,5 +4305,5 @@ fn font_size_steps_never_push_the_window_off_the_work_area() {
             "{window:?}"
         );
     }
-    assert_eq!(screen.opened.changes().last(), Some(&ui("Gulim", 48)));
+    assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", 48)));
 }

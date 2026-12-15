@@ -7,7 +7,7 @@ use exile_core::{
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
 use super::{
-    super::{ApplyResult, SettingsWindow, TextInput, TextInputEvent, UiSettings},
+    super::{ApplyResult, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
     NumberField, OTHER_NUMBERS, PATHS, TIMINGS,
 };
 use crate::ui::pending_settings::{PendingSettings, PendingValue};
@@ -366,7 +366,7 @@ impl SettingsEdits {
 
     pub(in crate::ui::settings_window) fn apply_finished(
         &mut self,
-        model: &Entity<UiSettings>,
+        model: &Entity<SettingsStore>,
         result: &ApplyResult,
         cx: &mut Context<SettingsWindow>,
     ) {

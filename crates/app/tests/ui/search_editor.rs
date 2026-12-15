@@ -2,7 +2,7 @@ use std::{cell::RefCell, fmt::Write as _, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_app::ui::{
     SessionModel,
-    settings_window::{SettingsEvent, SettingsSection, SettingsWindow, UiSettings},
+    settings_window::{SettingsEvent, SettingsSection, SettingsStore, SettingsWindow},
     text_input::{TextInput, TextInputClipboard},
     theme::Theme,
 };
@@ -83,8 +83,9 @@ impl Editor {
                 overlay_opacity: 100,
             });
         });
-        let settings = app
-            .new(|_| UiSettings::new(Settings::default(), settings_path, path.clone(), |_| Ok(())));
+        let settings = app.new(|_| {
+            SettingsStore::new(Settings::default(), settings_path, path.clone(), |_| Ok(()))
+        });
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
         let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
         let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();

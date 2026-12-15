@@ -23,7 +23,7 @@ use gpui::{
     VisualTestContext, WindowHandle, point, px, size,
 };
 
-use super::{SettingsSection, SettingsWindow, UiSettings};
+use super::{SettingsSection, SettingsStore, SettingsWindow};
 use crate::{
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
@@ -37,7 +37,7 @@ fn setup(
     app: &mut TestAppContext,
     case: &str,
     restart: fn(SettingsSection) -> io::Result<()>,
-) -> (PathBuf, Entity<UiSettings>, Entity<SessionModel>) {
+) -> (PathBuf, Entity<SettingsStore>, Entity<SessionModel>) {
     let path = std::env::temp_dir().join(format!(
         "exile-apply-lifetime-{}-{case}.toml",
         std::process::id()
@@ -51,7 +51,7 @@ fn setup(
         })
     });
     let settings = app.new(|_| {
-        UiSettings::new(
+        SettingsStore::new(
             Settings::default(),
             path.clone(),
             path.with_file_name("search_strings.toml"),
@@ -81,7 +81,7 @@ fn setup(
 
 fn open_window(
     app: &mut TestAppContext,
-    settings: &Entity<UiSettings>,
+    settings: &Entity<SettingsStore>,
     session: &Entity<SessionModel>,
 ) -> WindowHandle<SettingsWindow> {
     app.add_window(|window, cx| {
@@ -139,9 +139,9 @@ fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
     app.run_until_parked();
     assert_eq!(rendered.get(), 100);
     settings.update(&mut app, |settings, cx| {
-        let mut ui = settings.ui().clone();
-        ui.overlay_opacity = 45;
-        settings.apply(ui, cx);
+        let mut live = settings.live().clone();
+        live.ui.overlay_opacity = 45;
+        settings.apply_live(live, cx);
         assert_eq!(cx.global::<Theme>().overlay_opacity, 45);
     });
     app.run_until_parked();
@@ -655,7 +655,7 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
             let drained = drained.clone();
             app.update(|cx| {
                 cx.spawn(async move |cx| {
-                    UiSettings::drain_saves(&model, cx).await;
+                    SettingsStore::drain_saves(&model, cx).await;
                     drained.set(true);
                 })
                 .detach()
@@ -838,7 +838,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     let model = settings.clone();
     app.update(|cx| {
         cx.spawn(async move |cx| {
-            UiSettings::drain_saves(&model, cx).await;
+            SettingsStore::drain_saves(&model, cx).await;
             finished.set(true);
         })
         .detach();

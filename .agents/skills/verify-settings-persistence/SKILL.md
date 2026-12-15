@@ -21,7 +21,7 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 ## Coverage Record
 
 - **Source baseline:** `ea0afc1` with the V-8 fix.
-- **Persistence and quit:** `crates/app/src/ui/settings_window/persistence.rs` (`SaveState`, `UiSettings::apply`, `begin_quit`, `drain_saves`, `submit_search_save`, `submit_apply`), `crates/app/src/ui/settings_edit/apply.rs` (`can_apply`, `search_blocks_apply`), and `crates/app/src/app/coordinator/lifecycle.rs` (`graceful_quit`, window close before the first await and save drain).
+- **Persistence and quit:** `crates/app/src/ui/settings_window/persistence.rs` (`SaveState`, `SettingsStore::apply_live`, `begin_quit`, `drain_saves`, `submit_search_save`, `submit_apply`), `crates/app/src/ui/settings_edit/apply.rs` (`can_apply`, `search_blocks_apply`), and `crates/app/src/app/coordinator/lifecycle.rs` (`graceful_quit`, window close before the first await and save drain).
 - **Close:** `crates/app/src/ui/settings_window/mod.rs` (`request_close`, `has_unsaved_edits`, `discard_and_close`), `frame.rs` in that directory (warning buttons), `settings_edit/state.rs` (`EditInput`, `SettingsEdits::has_unsaved_changes`), `settings_edit/{rows,chat_macro_rows}.rs` (list Add controls), and `crates/app/src/app/settings_door.rs` (`SettingsClose(id)` and `finish_close`).
 - **Search and CSV:** `crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs` and `render/tree.rs` under that directory (`ReadyState`, `search_action`, panel visibility), and `crates/app/src/save_queue.rs` (`Pending`, `csv_barrier`).
 - **Files:** `spec/SettingsPersistence.tla` with `SettingsPersistence.cfg` for the full audit and `SettingsPersistenceFlow.cfg` for the main-flow chart. Both charts use `spec/view.mjs`.
@@ -30,7 +30,7 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 ### Status at sync
 
 - **Finding V-8:** The close predicate previously missed Add-field text because the list input observer does not update `PendingSettings`. Closing now requires explicit discard when either macro or executable-name draft has non-whitespace text. The close guard reads the draft fields directly, including while a settings apply is in flight. Both configurations pass `NoImplicitListDraftDiscard`.
-- S-03 follows the coordinator call order. `UiSettings::apply` accepts live changes, but its only production caller is the settings window event subscription, which is dropped before the settings task handles are taken. Saves queued while the worker already runs are handled by that worker.
+- S-03 follows the coordinator call order. `SettingsStore::apply_live` accepts live changes, but its only production caller is the settings window event subscription, which is dropped before the settings task handles are taken. Saves queued while the worker already runs are handled by that worker.
 - A-23 follows the window ID from event emission to `finish_close`. Removing that comparison lets a delayed event close a newer window in the model.
 - `SettingsNotHiddenWithoutBlocked` lives in the sibling `verify-coordinator-lifecycle` check and covers calibration window hiding.
 
