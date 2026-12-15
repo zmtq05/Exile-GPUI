@@ -111,7 +111,8 @@ impl Render for PinnedNotepadView {
                     .child(
                         div()
                             .truncate()
-                            .text_color(theme::ACCENT_TEXT)
+                            .text_color(theme::BONE)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .debug_selector(|| format!("pinned-note:{}", tab.title))
                             .child(tab.title.clone()),
                     )

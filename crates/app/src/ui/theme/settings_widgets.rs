@@ -325,7 +325,7 @@ pub(in crate::ui) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) ->
 
 pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
     let (background, text) = if warning {
-        (SETTINGS_SELECTED, WARNING)
+        (WARNING_BG, WARNING)
     } else {
         (SETTINGS_ERROR_BACKGROUND, SETTINGS_ERROR)
     };

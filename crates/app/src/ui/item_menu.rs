@@ -71,7 +71,7 @@ impl Render for ItemMenuWindow {
                 .items_center()
                 .px(theme.px(10., scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::ACCENT_TEXT)
+                .text_color(theme::INFO_TEXT)
                 .child(note.clone())
         });
         let rows = self.labels.iter().enumerate().map(|(index, label)| {

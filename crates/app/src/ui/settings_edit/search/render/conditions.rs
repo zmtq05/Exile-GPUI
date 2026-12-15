@@ -362,7 +362,7 @@ impl SearchSection<'_, '_> {
     ) -> Stateful<Div> {
         let id = format!("search-condition-{group}-{}-{index}", field.token());
         let (border, background, text) = if known {
-            (theme::ACCENT_BORDER, theme::ACCENT_BG, theme::ACCENT_TEXT)
+            (theme::LINE_STRONG, theme::FILL_STRONG, theme::TEXT)
         } else {
             (
                 theme::WARNING_BORDER,
