@@ -443,7 +443,7 @@ impl SearchSection<'_, '_> {
                                 .gap(self.px(4.))
                                 .cursor_pointer()
                                 .child(self.caption(
-                                    if list.enabled { "켜짐" } else { "꺼짐" },
+                                    if list.enabled { "켬" } else { "끔" },
                                     theme::MUTED_TEXT,
                                 ))
                                 .child(theme::settings_toggle(
@@ -523,7 +523,7 @@ impl SearchSection<'_, '_> {
                     single_line(&list.name)
                 )
             } else {
-                "꺼짐: 빠른 검색에서 이 목록을 숨깁니다".into()
+                "끔 · 빠른 검색에서 이 목록을 숨깁니다".into()
             }))
     }
 }

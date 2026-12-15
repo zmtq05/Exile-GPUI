@@ -112,7 +112,7 @@ overlay_opacity = 100
 auto_close_minutes = 0
 font_family = "Malgun Gothic"
 font_size = 14        # 물리 픽셀, 8~48
-guide_fade_seconds = 0   # 가이드 자동 숨김 (0은 비활성화, 1~60초)
+guide_fade_seconds = 0   # 가이드 자동 숨김 (0=끔, 1~60초)
 campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
 zone_layouts = true     # 지역 배치 그림

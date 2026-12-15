@@ -93,7 +93,7 @@ impl SettingsWindow {
         let enabled = ready && mode != VendorAlertMode::Off;
         let choices = div().flex().gap(theme.px(4., scale)).children(
             [
-                (VendorAlertMode::Off, "끄기", "settings-vendor-alert-off"),
+                (VendorAlertMode::Off, "끔", "settings-vendor-alert-off"),
                 (VendorAlertMode::Town, "마을", "settings-vendor-alert-town"),
                 (
                     VendorAlertMode::LevelUp,

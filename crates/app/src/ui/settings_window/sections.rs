@@ -586,7 +586,7 @@ impl SettingsWindow {
             (
                 "게임 종료 후 자동 종료",
                 if minutes == 0 {
-                    "끄기".into()
+                    "끔".into()
                 } else {
                     format!("{minutes}분")
                 },
@@ -879,6 +879,11 @@ impl SettingsWindow {
     fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let seconds = self.ui.guide_fade_seconds;
+        let fade_label = if seconds == 0 {
+            "끔".to_owned()
+        } else {
+            format!("{seconds}초")
+        };
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
             theme::settings_control_hover(theme::settings_toggle(checked, theme, scale), false)
@@ -905,7 +910,7 @@ impl SettingsWindow {
             theme::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "자동 숨김",
-                    Some("0초로 설정하면 가이드가 계속 표시됩니다."),
+                    Some("끔(0초)으로 설정하면 가이드가 계속 표시됩니다."),
                 ))
                 .child(
                     theme::settings_stepper(theme, scale)
@@ -913,13 +918,9 @@ impl SettingsWindow {
                         .child(
                             theme::settings_stepper_value(theme, scale)
                                 .w(theme.px(78., scale))
-                                .when(seconds == 0, |label| {
-                                    label.debug_selector(|| "settings-guide-fade-disabled".into())
-                                })
-                                .child(if seconds == 0 {
-                                    "비활성화".to_owned()
-                                } else {
-                                    format!("{seconds}초")
+                                .child(fade_label.clone())
+                                .debug_selector(move || {
+                                    format!("settings-guide-fade-value:{fade_label}")
                                 }),
                         )
                         .child(step(

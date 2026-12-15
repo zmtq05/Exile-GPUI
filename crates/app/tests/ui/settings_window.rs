@@ -645,8 +645,9 @@ fn guide_fade_zero_disables_and_plus_reenables() {
     opened.click("settings-section-액트 가이드");
     assert!(!opened.shows("settings-guide-fade"));
     opened.click("settings-guide-fade-minus");
-    assert!(opened.shows("settings-guide-fade-disabled"));
+    assert!(opened.shows("settings-guide-fade-value:끔"));
     opened.click("settings-guide-fade-plus");
+    assert!(opened.shows("settings-guide-fade-value:1초"));
     assert_eq!(
         opened.changes(),
         [
