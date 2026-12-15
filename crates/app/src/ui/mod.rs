@@ -69,22 +69,6 @@ impl InputRecordRing {
         self.records.push_back(record);
     }
 
-    pub fn len(&self) -> usize {
-        self.records.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.records.is_empty()
-    }
-
-    pub fn oldest(&self) -> Option<&InputRecord> {
-        self.records.front()
-    }
-
-    pub fn newest(&self) -> Option<&InputRecord> {
-        self.records.back()
-    }
-
     pub fn newest_first(&self) -> impl Iterator<Item = &InputRecord> {
         self.records.iter().rev()
     }
@@ -177,8 +161,7 @@ mod tests {
         for time in 0..503 {
             debug.push_record(record(time));
         }
-        assert_eq!(debug.records.len(), 500);
-        assert_eq!(debug.records.oldest().unwrap().time, 3);
-        assert_eq!(debug.records.newest().unwrap().time, 502);
+        let times = debug.records.newest_first().map(|record| record.time);
+        assert!(times.eq((3..=502).rev()));
     }
 }

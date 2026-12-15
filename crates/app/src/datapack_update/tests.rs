@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::Read as _,
+    io::{ErrorKind, Read as _},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
@@ -71,15 +71,21 @@ impl Server {
         let thread = {
             let (requests, stop) = (Arc::clone(&requests), Arc::clone(&stop));
             thread::spawn(move || {
+                let mut handlers = Vec::new();
                 while !stop.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             let (routes, requests, stop) =
                                 (routes.clone(), Arc::clone(&requests), Arc::clone(&stop));
-                            thread::spawn(move || serve(stream, &routes, &requests, &stop));
+                            handlers.push(thread::spawn(move || {
+                                serve(stream, &routes, &requests, &stop)
+                            }));
                         }
                         Err(_) => thread::sleep(Duration::from_millis(5)),
                     }
+                }
+                for handler in handlers {
+                    let _ = handler.join();
                 }
             })
         };
@@ -121,13 +127,23 @@ fn serve(
     stop: &AtomicBool,
 ) {
     stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
     let mut head = Vec::new();
     let mut byte = [0];
     while !head.ends_with(b"\r\n\r\n") {
-        if stream.read(&mut byte).unwrap_or(0) == 0 {
+        if stop.load(Ordering::Relaxed) {
             return;
         }
-        head.push(byte[0]);
+        match stream.read(&mut byte) {
+            Ok(0) => return,
+            Ok(_) => head.push(byte[0]),
+            Err(err) => match err.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => continue,
+                _ => return,
+            },
+        }
     }
     let head = String::from_utf8_lossy(&head);
     let path = head

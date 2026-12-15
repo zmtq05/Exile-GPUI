@@ -75,14 +75,6 @@ impl MapReport {
         self.unidentified || !self.unknown_mods.is_empty()
     }
 
-    pub fn max_danger(&self) -> ModDanger {
-        self.mods
-            .iter()
-            .map(|modifier| modifier.danger)
-            .max()
-            .unwrap_or(ModDanger::Safe)
-    }
-
     pub fn apply_overrides_and_sort(&mut self, overrides: &MapModOverrides) {
         for modifier in &mut self.mods {
             if let Some(&danger) = overrides.get(modifier.id) {

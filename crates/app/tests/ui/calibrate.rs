@@ -210,19 +210,6 @@ fn mask_follows_reversed_and_clamped_drags() {
         assert_mask_is_exact(state.rect, parts);
     }
 }
-#[test]
-fn saved_pixels_come_from_the_original_not_the_mask() {
-    let mut state = state();
-    select(&mut state, (3, 2), (11, 10));
-    let selected = state.rect.unwrap();
-    let before = state.image.crop(selected).unwrap();
-    let _ = outside_mask(bounds(), state.rect);
-    assert_eq!(state.template().unwrap(), before);
-    assert!(
-        state.template().unwrap().bgra.iter().any(|&byte| byte != 0),
-        "검정 막이 섞이지 않았다"
-    );
-}
 
 mod view {
     use std::{cell::RefCell, rc::Rc};

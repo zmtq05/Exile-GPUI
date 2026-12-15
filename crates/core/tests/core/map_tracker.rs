@@ -108,7 +108,7 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
     let mut tracker = MapTracker::new();
 
     assert!(log(&mut tracker, &names, start, area(MAP, Some(42))));
-    assert!(tracker.has_active());
+    assert!(tracker.snapshot().current.is_some());
     assert!(tracker.is_ticking());
     assert_eq!(tracker.snapshot().current.unwrap().name, "가짜데이터팩맵");
     assert!(log(&mut tracker, &names, start, entered(" 가짜로그맵 \t")));
@@ -139,7 +139,7 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
     ));
 
     assert!(log(&mut tracker, &names, at(5_500), area(TOWN, None)));
-    assert!(tracker.has_active());
+    assert!(tracker.snapshot().current.is_some());
     assert!(!tracker.is_ticking());
     let outside = tracker.snapshot().current.unwrap();
     assert!(!outside.active);
@@ -323,7 +323,7 @@ fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance
     log(&mut tracker, &names, now, area(HIDEOUT, None));
     tracker.reset_session(now, true, INPUT);
     assert!(!log(&mut tracker, &names, now, area(MAP, Some(41))));
-    assert!(!tracker.has_active());
+    assert!(tracker.snapshot().current.is_none());
     assert!(!tracker.is_ticking());
     assert_eq!(tracker.snapshot().stats.completed_runs, 0);
     assert!(tracker.take_finished_csv().is_empty());
@@ -338,7 +338,7 @@ fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance
     assert!(tracker.finish_active_generation(newer, now, true, INPUT));
     for seed in [41, 42] {
         assert!(!log(&mut tracker, &names, now, area(MAP, Some(seed))));
-        assert!(!tracker.has_active());
+        assert!(tracker.snapshot().current.is_none());
     }
 }
 
@@ -415,10 +415,10 @@ fn reset_in_hideout_remembers_the_seed_of_the_run_it_finishes() {
     assert_eq!(tracker.take_finished_csv().len(), 1);
 
     assert!(!log(&mut tracker, &names, now, area(MAP, Some(41))));
-    assert!(!tracker.has_active());
+    assert!(tracker.snapshot().current.is_none());
     assert!(tracker.take_finished_csv().is_empty());
     assert!(log(&mut tracker, &names, now, area(MAP, None)));
-    assert!(tracker.has_active());
+    assert!(tracker.snapshot().current.is_some());
 }
 
 #[test]
@@ -481,7 +481,7 @@ fn changing_the_seed_or_area_finalizes_the_previous_run() {
     assert!(log(&mut tracker, &names, at(7), area(other_map, Some(42))));
     assert!(tracker.finish_active(at(11), true, INPUT));
     assert!(!tracker.finish_active(at(12), true, INPUT));
-    assert!(!tracker.has_active());
+    assert!(tracker.snapshot().current.is_none());
     assert!(!tracker.is_ticking());
     assert!(!tracker.sample(at(13), true, INPUT));
 
@@ -558,7 +558,7 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
 
     tracker.reset_session(at(4), true, INPUT);
     assert_eq!(tracker.snapshot(), MapTrackerSnapshot::default());
-    assert!(!tracker.has_active());
+    assert!(tracker.snapshot().current.is_none());
     assert!(!tracker.is_ticking());
     let csv = tracker.take_finished_csv();
     assert_eq!(csv.len(), 2);

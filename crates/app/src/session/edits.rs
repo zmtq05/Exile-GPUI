@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use exile_core::{
     guide::{Conditions, visible_steps},
     ids::GemId,
@@ -110,51 +108,6 @@ impl Session {
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
-        self.refresh_guide_page_warning();
-        self.confirm_edit();
-        Ok(())
-    }
-
-    /// Replace acquisition inputs atomically, retaining invalid saved selections
-    /// while disabling only PoB planning, as on startup.
-    pub fn update_acquisition(
-        &mut self,
-        skill_set_selection: Vec<bool>,
-        gem_choices: BTreeMap<GemId, GemChoice>,
-        acquired: Vec<GemId>,
-    ) -> Result<(), UiNotice> {
-        if !self.bank.current().writable {
-            return Err(read_only());
-        }
-        let runtime = self.bank.current_mut();
-        let old_selection =
-            std::mem::replace(&mut runtime.state.skill_set_selection, skill_set_selection);
-        let old_choices = std::mem::replace(&mut runtime.state.gem_choices, gem_choices);
-        let old_acquired = std::mem::replace(&mut runtime.state.acquired, acquired);
-        let mut notices = Vec::new();
-        let build = build_plan(
-            &runtime.state,
-            runtime.pob.as_ref(),
-            &self.pack,
-            &self.guide,
-            &mut notices,
-        );
-        let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
-        if view.is_empty() && !self.guide.files.is_empty() {
-            runtime.state.skill_set_selection = old_selection;
-            runtime.state.gem_choices = old_choices;
-            runtime.state.acquired = old_acquired;
-            return Err(UiNotice::empty_acquisition_view());
-        }
-        let change = (!view.is_empty()).then(|| runtime.progress.relocate(&view));
-        runtime.dirty |= runtime.state.skill_set_selection != old_selection
-            || runtime.state.gem_choices != old_choices
-            || runtime.state.acquired != old_acquired;
-        runtime.build = build;
-        self.notices.extend(notices);
-        if let Some(change) = change {
-            self.apply_change(change);
-        }
         self.refresh_guide_page_warning();
         self.confirm_edit();
         Ok(())

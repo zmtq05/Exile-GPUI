@@ -851,3 +851,87 @@ impl Dispatcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_queue_preserves_both_tree_hide_releases_and_each_tree_hold_release() {
+        let (tx, rx) = async_channel::bounded(1);
+        let mut retry = EventRetry::default();
+        let stats = HookStats::default();
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        tx.try_send(filler).unwrap();
+
+        let releases = [
+            ActionKey::TreeHide,
+            ActionKey::TreeAscendancy(1),
+            ActionKey::TreeHide,
+            ActionKey::TreeAscendancy(4),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, key)| HookEvent::Action {
+            action: Action {
+                key,
+                phase: ActionPhase::Release,
+            },
+            at: at as u32,
+        })
+        .collect::<Vec<_>>();
+        for &release in &releases {
+            assert!(!retry.emit(&tx, release, &stats, true));
+        }
+
+        assert_eq!(rx.try_recv(), Ok(filler));
+        for release in releases {
+            assert!(!retry.accepts_input(&tx, &stats, true));
+            assert_eq!(rx.try_recv(), Ok(release));
+        }
+        assert!(retry.accepts_input(&tx, &stats, true));
+    }
+
+    #[test]
+    fn full_queue_delivers_latest_gem_cut_alt_release_before_new_input() {
+        let (tx, rx) = async_channel::bounded(1);
+        let mut retry = EventRetry::default();
+        let stats = HookStats::default();
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        let release = HookEvent::GemCutAlt { id: 2, held: false };
+        tx.try_send(filler).unwrap();
+        assert!(!retry.emit(
+            &tx,
+            HookEvent::GemCutAlt { id: 2, held: true },
+            &stats,
+            true
+        ));
+        assert!(!retry.emit(&tx, release, &stats, true));
+
+        assert_eq!(rx.try_recv(), Ok(filler));
+        assert!(!retry.accepts_input(&tx, &stats, true));
+        assert_eq!(rx.try_recv(), Ok(release));
+        assert!(retry.accepts_input(&tx, &stats, true));
+    }
+
+    #[test]
+    fn gem_cut_alt_release_replaces_pending_press_when_a_slot_opens() {
+        let (tx, rx) = async_channel::bounded(1);
+        let mut retry = EventRetry::default();
+        let stats = HookStats::default();
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        let release = HookEvent::GemCutAlt { id: 2, held: false };
+        tx.try_send(filler).unwrap();
+        assert!(!retry.emit(
+            &tx,
+            HookEvent::GemCutAlt { id: 2, held: true },
+            &stats,
+            true
+        ));
+        assert_eq!(rx.try_recv(), Ok(filler));
+
+        assert!(retry.emit(&tx, release, &stats, true));
+        assert_eq!(rx.try_recv(), Ok(release));
+        assert!(retry.accepts_input(&tx, &stats, true));
+    }
+}

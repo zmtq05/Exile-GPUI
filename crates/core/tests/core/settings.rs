@@ -1756,7 +1756,7 @@ fn startup_settings_file_recovers_backup_before_creating_defaults() {
     let contents = "[timing]\ncopy_wait_ms = 150 # 복구할 설정\n";
     fs::write(&backup, contents).unwrap();
 
-    Settings::ensure_file(&file).unwrap();
+    Settings::ensure_file_with_font_size(&file, Ui::default().font_size).unwrap();
 
     assert_eq!(fs::read_to_string(&file).unwrap(), contents);
     assert!(!backup.exists());

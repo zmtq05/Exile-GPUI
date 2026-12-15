@@ -1994,7 +1994,10 @@ fn rapid_ui_reentry_resets_idle_and_throttle() {
         let (mut state, _rx) = wheel_state();
         let now = tick_ms();
         let mut old = WheelGate::new(300, now.wrapping_sub(age));
-        old.on_wheel(true, now.wrapping_sub(age), 0);
+        assert_eq!(
+            old.try_wheel(true, now.wrapping_sub(age), 0, |_| true),
+            Some(true)
+        );
         state.wheel = Some(old);
         store_mode(&state.controls.mode, Mode::Default);
         let epoch = wheel_epoch(store_mode(&state.controls.mode, Mode::Wheel));
@@ -2004,8 +2007,11 @@ fn rapid_ui_reentry_resets_idle_and_throttle() {
         let gate = state.wheel.as_mut().unwrap();
         assert!(!gate.idle_expired(now.wrapping_add(1)));
         assert_eq!(
-            gate.on_wheel(true, now, epoch),
-            Some(MouseEvent::Wheel { up: true, epoch })
+            gate.try_wheel(true, now, epoch, |event| {
+                assert_eq!(event, MouseEvent::Wheel { up: true, epoch });
+                true
+            }),
+            Some(true)
         );
         assert!(!gate.idle_expired(now.wrapping_add(9_999)));
         assert!(gate.idle_expired(now.wrapping_add(10_000)));

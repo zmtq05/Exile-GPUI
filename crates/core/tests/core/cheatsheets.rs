@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 
-use exile_core::cheatsheets::{
-    Highlight, SheetTab, filter_rows, filter_tab_rows, quick_filters, sheet,
-};
+use exile_core::cheatsheets::{Highlight, SheetTab, filter_tab_rows, quick_filters, sheet};
 
 #[test]
 fn all_tabs_expose_complete_tables_in_tab_order() {
@@ -59,20 +57,29 @@ fn betrayal_recommends_at_least_one_of_four_divisions_per_member() {
 #[test]
 fn filter_matches_names_subtitles_headers_and_cell_text_ignoring_case_and_space() {
     let tab = SheetTab::Betrayal;
-    assert_eq!(filter_rows(tab, " 그라 비시 우스 ")[0].name, "그라비시우스");
-    assert_eq!(filter_rows(tab, " GrAv ICIuS ")[0].name, "그라비시우스");
+    assert_eq!(
+        filter_tab_rows(tab, false, Some(" 그라 비시 우스 "))[0].name,
+        "그라비시우스"
+    );
+    assert_eq!(
+        filter_tab_rows(tab, false, Some(" GrAv ICIuS "))[0].name,
+        "그라비시우스"
+    );
     let rows = &sheet(tab).rows;
     assert_eq!(
-        filter_rows(tab, " 연 구 ").as_slice(),
+        filter_tab_rows(tab, false, Some(" 연 구 ")).as_slice(),
         rows.iter().collect::<Vec<_>>()
     );
-    assert_eq!(filter_rows(tab, " 완성\t세트 ")[0].name, "그라비시우스");
     assert_eq!(
-        filter_rows(tab, "\n\t \u{3000}").as_slice(),
+        filter_tab_rows(tab, false, Some(" 완성\t세트 "))[0].name,
+        "그라비시우스"
+    );
+    assert_eq!(
+        filter_tab_rows(tab, false, Some("\n\t \u{3000}")).as_slice(),
         rows.iter().collect::<Vec<_>>()
     );
-    assert!(filter_rows(tab, "unexpected entry").is_empty());
-    assert!(filter_rows(SheetTab::VendorRecipes, "Gravicius").is_empty());
+    assert!(filter_tab_rows(tab, false, Some("unexpected entry")).is_empty());
+    assert!(filter_tab_rows(SheetTab::VendorRecipes, false, Some("Gravicius")).is_empty());
 }
 
 #[test]
@@ -86,10 +93,10 @@ fn text_filters_keep_fields_and_tabs_separate() {
     assert!(filter_tab_rows(campaign, false, query).is_empty());
 
     // A cell header plus the start of its description is not a single searchable field.
-    assert!(filter_rows(trials, "위험 시련 도중").is_empty());
+    assert!(filter_tab_rows(trials, false, Some("위험 시련 도중")).is_empty());
     assert_eq!(filter_tab_rows(trials, false, query), trial_match);
     assert_eq!(
-        filter_rows(campaign, " 클리어 펠 ")[0].name,
+        filter_tab_rows(campaign, false, Some(" 클리어 펠 "))[0].name,
         "초반 고정 보상"
     );
     assert!(filter_tab_rows(campaign, true, Some("클리어펠")).is_empty());
@@ -153,12 +160,12 @@ fn socket_recommendations_must_match_the_selected_equipment_slot() {
             "{query}"
         );
     }
-    assert_eq!(filter_rows(tab, "무기").len(), 4);
-    assert_eq!(filter_rows(tab, "투구").len(), 2);
-    assert_eq!(filter_rows(tab, "셉터").len(), 3);
-    assert_eq!(filter_rows(tab, "마법봉, 지팡이").len(), 3);
+    assert_eq!(filter_tab_rows(tab, false, Some("무기")).len(), 4);
+    assert_eq!(filter_tab_rows(tab, false, Some("투구")).len(), 2);
+    assert_eq!(filter_tab_rows(tab, false, Some("셉터")).len(), 3);
+    assert_eq!(filter_tab_rows(tab, false, Some("마법봉, 지팡이")).len(), 3);
     assert_eq!(
-        filter_rows(tab, "회생 효과")[0].name,
+        filter_tab_rows(tab, false, Some("회생 효과"))[0].name,
         "에스타준티의 요양의 영혼 핵"
     );
 }
@@ -216,7 +223,7 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
     ] {
         assert_eq!(quick_filters(tab), filters);
         for query in filters {
-            let filtered = filter_rows(tab, query);
+            let filtered = filter_tab_rows(tab, false, Some(query));
             assert!(
                 !filtered.is_empty() && filtered.len() < sheet(tab).rows.len(),
                 "{tab:?} {query}"
@@ -224,19 +231,19 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
         }
     }
     for name in quick_filters(*endgame) {
-        let rows: Vec<_> = filter_rows(*endgame, name)
+        let rows: Vec<_> = filter_tab_rows(*endgame, false, Some(name))
             .iter()
             .map(|row| row.name)
             .collect();
         assert_eq!(rows, [*name]);
     }
-    let act5: Vec<_> = filter_rows(*campaign, "5막")
+    let act5: Vec<_> = filter_tab_rows(*campaign, false, Some("5막"))
         .iter()
         .map(|row| row.name)
         .collect();
     assert_eq!(act5, ["수수께끼의 시약", "젬껍질 해골"]);
-    assert!(!filter_rows(*campaign, "변경 가능").is_empty());
-    assert!(!filter_rows(*campaign, "변경 불가").is_empty());
+    assert!(!filter_tab_rows(*campaign, false, Some("변경 가능")).is_empty());
+    assert!(!filter_tab_rows(*campaign, false, Some("변경 불가")).is_empty());
 }
 
 #[test]
