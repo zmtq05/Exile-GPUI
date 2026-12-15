@@ -192,7 +192,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.simulate_mouse_up(second_row, up, modifiers);
         assert!(events.borrow().is_empty(), "{down:?} down, {up:?} up");
     }
-    cx.simulate_click(second_row, modifiers);
+    let delete = cx.debug_bounds("character-delete-1").unwrap();
+    cx.simulate_click(point(delete.center().x, second_row.y), modifiers);
     assert_eq!(&*events.borrow(), &[2]);
     cx.run_until_parked();
     assert!(cx.debug_bounds("character-slot-rail-1").is_none());

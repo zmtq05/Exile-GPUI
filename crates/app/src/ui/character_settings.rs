@@ -367,7 +367,14 @@ impl CharacterSettings {
             .self_stretch()
             .min_h(theme.px(28., scale))
             .pl(theme.px(8., scale))
-            .pr(theme.px(6., scale))
+            .pr(theme.px(
+                if can_delete {
+                    6.
+                } else {
+                    10. + DELETE_COLUMN_WIDTH
+                },
+                scale,
+            ))
             .gap(theme.px(6., scale))
             .flex_1()
             .min_w_0()
@@ -410,7 +417,7 @@ impl CharacterSettings {
         let row =
             theme::settings_control_hover(theme::settings_choice(false, theme, scale), selected)
                 .pl_0()
-                .pr(theme.px(4., scale))
+                .pr(theme.px(if can_delete { 4. } else { 0. }, scale))
                 .w_full()
                 .min_w_0()
                 .gap_0()
@@ -427,14 +434,11 @@ impl CharacterSettings {
                     true,
                     cx,
                 ));
-        if !can_delete {
-            return row.child(
-                div()
-                    .flex_shrink_0()
-                    .w(theme.px(DELETE_COLUMN_WIDTH, scale)),
-            );
+        if can_delete {
+            row.child(self.hold_button(HoldTarget::Delete(number), true, generation, scale, cx))
+        } else {
+            row
         }
-        row.child(self.hold_button(HoldTarget::Delete(number), true, generation, scale, cx))
     }
 
     fn hold_button(
