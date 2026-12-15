@@ -340,6 +340,45 @@ SOFTWARE.
 ```
 
 
+## Lucide
+
+- 프로젝트: <https://github.com/lucide-icons/lucide> (npm `lucide-static` 1.92.0)
+- 라이선스: ISC (아래 전문)
+- 가져온 파일: 빠른 이동 목적지 아이콘 `crates/app/assets/fast-travel/*.svg`
+
+| 원본 아이콘 | 이 저장소 |
+| --- | --- |
+| `house` | `hideout.svg` |
+| `ship` | `kingsmarch.svg` |
+| `church` | `monastery.svg` |
+| `paw-print` | `menagerie.svg` |
+| `venetian-mask` | `heist.svg` |
+| `door-open` | `sanctum.svg` |
+| `pickaxe` | `delve.svg` |
+| `castle` | `guild.svg` |
+
+- 고친 곳: 선 색 `currentColor`를 앱 글자색 `#E2E4E7`로 바꾸고 `class` 속성을 뺐다.
+
+### ISC License
+
+```text
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## Rust 크레이트 의존성
 
 전체 Rust 크레이트 의존성 고지는 릴리스 패키징 시 다음 명령으로 생성합니다.

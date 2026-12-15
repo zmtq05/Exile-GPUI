@@ -335,6 +335,24 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            let destinations = exile_core::chat_macros::FAST_TRAVEL_DESTINATIONS;
+            gallery
+                .shot(
+                    cx,
+                    "item-menu-fast-travel",
+                    (
+                        ItemMenuWindow::width(FONT_SIZE, 640),
+                        ItemMenuWindow::height(destinations.len(), FONT_SIZE),
+                    ),
+                    move |_, _| {
+                        ItemMenuWindow::new(
+                            destinations.map(|dest| format!("/{dest}").into()).into(),
+                        )
+                        .with_title("빠른 이동")
+                        .with_travel_icons()
+                    },
+                )
+                .await;
             let rows = search_rows();
             let size = (
                 search_menu::menu_width(FONT_SIZE, 640),

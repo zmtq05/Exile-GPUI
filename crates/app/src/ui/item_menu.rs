@@ -3,6 +3,7 @@ use gpui::{
 };
 
 use super::{
+    fast_travel_icons,
     map_info::is_left_click,
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
@@ -17,6 +18,8 @@ pub struct ItemMenuWindow {
     title: &'static str,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
+    /// 줄 글자(`/kingsmarch` 등)가 빠른 이동 목적지면 앞에 아이콘을 붙인다.
+    travel_icons: bool,
     scroll: ScrollHandle,
 }
 
@@ -30,12 +33,18 @@ impl ItemMenuWindow {
             title: Self::LINK_TITLE,
             labels,
             notes: Vec::new(),
+            travel_icons: false,
             scroll: ScrollHandle::new(),
         }
     }
 
-    pub(crate) fn with_title(mut self, title: &'static str) -> Self {
+    pub fn with_title(mut self, title: &'static str) -> Self {
         self.title = title;
+        self
+    }
+
+    pub fn with_travel_icons(mut self) -> Self {
+        self.travel_icons = true;
         self
     }
 
@@ -48,7 +57,7 @@ impl ItemMenuWindow {
         (240 * u32::from(font_size)).div_ceil(14).min(client_width)
     }
 
-    pub(crate) fn height(rows: usize, font_size: u8) -> u32 {
+    pub fn height(rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
         let content =
             theme::OVERLAY_HEADER_HEIGHT + rows as f32 * ROW_HEIGHT + 2. * theme::PANEL_PADDING_Y;
@@ -91,6 +100,15 @@ impl Render for ItemMenuWindow {
             .px(theme.px(10., scale))
             .justify_between()
             .gap(theme.px(6., scale))
+            .children(
+                self.travel_icons
+                    .then(|| fast_travel_icons::icon(label, theme.px(16., scale)))
+                    .flatten()
+                    .map(|icon| {
+                        icon.opacity(0.8)
+                            .debug_selector(move || format!("item-link-icon-{index}"))
+                    }),
+            )
             .child(
                 div()
                     .flex_1()

@@ -248,14 +248,17 @@ impl Coordinator {
             }
             return;
         }
-        let (title, commands) = match (action.key, action.phase) {
+        let (title, commands, travel_icons) = match (action.key, action.phase) {
             (ActionKey::FastTravel, ActionPhase::Long) => (
                 "빠른 이동",
                 chat_macros::fast_travel_menu(settings, self.settings.game),
+                true,
             ),
-            (ActionKey::CustomMacros, ActionPhase::Long) => {
-                ("사용자 명령", chat_macros::custom_menu(settings).to_vec())
-            }
+            (ActionKey::CustomMacros, ActionPhase::Long) => (
+                "사용자 명령",
+                chat_macros::custom_menu(settings).to_vec(),
+                false,
+            ),
             _ => return,
         };
         if commands.is_empty() {
@@ -276,6 +279,7 @@ impl Coordinator {
             cx,
             title,
             commands,
+            travel_icons,
             current,
             generation,
             self.menu_tx.clone(),

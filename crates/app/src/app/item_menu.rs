@@ -141,6 +141,7 @@ impl OpenItemMenu {
             ItemMenuWindow::LINK_TITLE,
             rows,
             notes,
+            false,
             current,
             generation,
             tx,
@@ -151,6 +152,7 @@ impl OpenItemMenu {
         cx: &mut AsyncApp,
         title: &'static str,
         commands: Vec<String>,
+        travel_icons: bool,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
@@ -158,7 +160,16 @@ impl OpenItemMenu {
         let rows = commands
             .into_iter()
             .map(|command| (command.as_str().into(), ItemMenuChoice::Chat(command)));
-        Self::open(cx, title, rows, Vec::new(), current, generation, tx)
+        Self::open(
+            cx,
+            title,
+            rows,
+            Vec::new(),
+            travel_icons,
+            current,
+            generation,
+            tx,
+        )
     }
 
     fn open(
@@ -166,6 +177,7 @@ impl OpenItemMenu {
         title: &'static str,
         rows: impl Iterator<Item = (SharedString, ItemMenuChoice)>,
         notes: Vec<SharedString>,
+        travel_icons: bool,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
@@ -201,9 +213,14 @@ impl OpenItemMenu {
                     };
                     let _ = tx.try_send(input);
                 }));
-                ItemMenuWindow::new(labels)
+                let menu = ItemMenuWindow::new(labels)
                     .with_title(title)
-                    .with_notes(notes)
+                    .with_notes(notes);
+                if travel_icons {
+                    menu.with_travel_icons()
+                } else {
+                    menu
+                }
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
