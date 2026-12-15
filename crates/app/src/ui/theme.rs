@@ -845,7 +845,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .child(label.into())
 }
 
-pub(super) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+pub(in crate::ui) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()

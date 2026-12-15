@@ -1708,8 +1708,11 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
 fn zone_layout_can_share_split_and_clear_without_changing_hint() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     record(&mut opened, "settings-zone_layout", "f3");
-    assert!(opened.shows("settings-apply-disabled"));
-    record(&mut opened, "settings-zone_layout", "f6");
+    assert!(opened.shows("settings-recording"));
+    assert!(opened.shows("settings-recording-conflict:이전 단계"));
+    assert!(opened.shows("settings-zone_layout-value:Tab"));
+    opened.cx.simulate_keystrokes("f6");
+    assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-apply"));
     record(&mut opened, "settings-guide_hint", "f6");
     assert!(opened.shows("settings-apply"));
@@ -1782,23 +1785,41 @@ fn recording_suppresses_settings_close_hotkey() {
     assert!(opened.shows("settings-recording"));
     assert_recording_consumes(&mut opened, "f10", false);
     assert!(opened.events.borrow().is_empty());
-    assert!(opened.shows("settings-guide_next-value:F10"));
-    assert!(opened.shows("settings-guide_next-error:설정 창과 같은 키입니다"));
+    assert!(opened.shows("settings-recording-conflict:설정 창"));
+    assert!(!opened.shows("settings-unsupported-key"));
+    assert!(opened.shows("settings-guide_next-value:F4"));
 }
 
 #[test]
-fn conflict_disables_apply() {
+fn conflicting_key_stays_in_the_recording_modal() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-일반");
     record(&mut opened, "settings-omni", "q");
-    assert!(opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
-    assert!(opened.shows("settings-apply-disabled"));
-    opened.click("settings-apply-disabled");
+    assert!(opened.shows("settings-recording"));
+    assert!(opened.shows("settings-recording-conflict:트리 도식의 Q"));
+    assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
+    assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-record-cancel");
+    assert!(!opened.shows("settings-recording"));
     assert!(opened.events.borrow().is_empty());
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
         DEFAULT_SETTINGS_TOML
     );
+}
+
+#[test]
+fn recording_modal_titles_the_action_and_offers_clear_only_with_a_key() {
+    let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-toggle_guide_select");
+    assert!(opened.shows("settings-recording-title:가이드 선택"));
+    assert!(!opened.shows("settings-toggle_guide_select-clear"));
+    opened.click("settings-record-cancel");
+    opened.click("settings-section-검색 목록");
+    opened.click("settings-universal");
+    assert!(opened.shows("settings-recording-title:범용 목록"));
+    assert!(opened.shows("settings-universal-clear"));
 }
 
 #[test]
@@ -2162,13 +2183,13 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
 fn revert_restores_base() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-일반");
-    record(&mut opened, "settings-omni", "q");
+    record(&mut opened, "settings-omni", "f9");
+    assert!(opened.shows("settings-omni-value:F9"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     opened.click("settings-revert");
     assert!(!opened.shows("settings-close-warning"));
     assert!(opened.shows("settings-omni-value:CapsLock"));
-    assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
     assert!(!opened.shows("settings-apply-band"));
 }
 

@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use exile_core::{
     game::Game,
-    settings::{Hotkey, Hotkeys, SettingKey, SettingKey::*, Settings},
+    settings::{Hotkey, HotkeyConflict, Hotkeys, SettingKey, SettingKey::*, Settings},
 };
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
@@ -97,6 +97,8 @@ pub(super) struct Recording {
     pub(super) current: Option<String>,
     pub(super) key: SettingKey,
     pub(super) unsupported: bool,
+    /// A pressed key that another binding already uses, kept in the modal instead of assigned.
+    pub(super) conflict: Option<(String, HotkeyConflict)>,
 }
 
 /// The last chat macro row the user deleted, kept so the delete can be undone in place.
@@ -387,10 +389,18 @@ impl SettingsEdits {
     pub(in crate::ui::settings_window) fn unsupported_key(&mut self) {
         if let Some(recording) = &mut self.recording {
             recording.unsupported = true;
+            recording.conflict = None;
         }
     }
 
     pub(in crate::ui::settings_window) fn recorded(&mut self, key: SettingKey, hotkey: Hotkey) {
+        if let Some(conflict) = self.pending.hotkey_conflict(key, hotkey)
+            && let Some(recording) = &mut self.recording
+        {
+            recording.unsupported = false;
+            recording.conflict = Some((hotkey.label(), conflict));
+            return;
+        }
         self.cancel_recording();
         self.set(key, PendingValue::Hotkey(Some(hotkey)));
     }

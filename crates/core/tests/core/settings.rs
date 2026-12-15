@@ -2355,3 +2355,30 @@ fn legacy_hint_and_layout_can_be_edited_independently() {
     assert!(tables[0].get(0xb6, 0).is_none());
     assert_eq!(tables[0].get(0xb7, 0).unwrap().action, ActionKey::GuideHint);
 }
+
+#[test]
+fn hotkey_conflict_names_the_other_binding_with_its_particle() {
+    let mut settings = Settings::default();
+    settings.hotkeys.toggle_guide = Some(settings.hotkeys.guide_next);
+    assert_eq!(
+        settings.hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve),
+        Some(HotkeyConflict {
+            label: "다음 단계",
+            particle: "와",
+        })
+    );
+    settings.hotkeys.toggle_guide = None;
+    settings.hotkeys.omni = Hotkey::parse("Q").unwrap();
+    assert_eq!(
+        settings
+            .hotkey_conflict(Game::Poe1, SettingKey::Omni, resolve)
+            .map(|conflict| (conflict.label, conflict.particle)),
+        Some(("트리 도식의 Q", "과(와)"))
+    );
+    let mut shared = Settings::default();
+    shared.hotkeys.zone_layout = shared.hotkeys.guide_hint;
+    assert_eq!(
+        shared.hotkey_conflict(Game::Poe1, SettingKey::ZoneLayout, resolve),
+        None
+    );
+}

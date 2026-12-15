@@ -2,7 +2,7 @@ use exile_core::{
     game::Game,
     input::ResolvedKey,
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{FieldError, Hotkey, Hotkeys, SettingKey, Settings, changed_count},
+    settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, changed_count},
 };
 
 pub enum PendingValue {
@@ -66,76 +66,22 @@ impl PendingSettings {
     }
 
     pub fn set(&mut self, key: SettingKey, value: PendingValue) {
-        use PendingValue::*;
-        use SettingKey::*;
-
-        if let Text(text) = &value
+        if let PendingValue::Text(text) = &value
             && self.path(key).is_some_and(|path| path != text)
         {
             self.errors
                 .retain(|error| error.key != Some(key) || !error.warning);
         }
-        let pending = &mut self.pending;
-        match (key, value) {
-            (GameDir, Text(path)) => pending.paths.game_dir = path,
-            (LogFile, Text(path)) => pending.paths.log_file = path,
-            (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,
-            (GuideDir, Text(path)) => pending.paths.guide_dir = path,
-            (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
-            (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
-            (LayoutScale, Number(value)) => pending.guide.layout_scale = value,
-            (HintScale, Number(value)) => pending.guide.hint_scale = value,
-            (GuideEnabled, Bool(value)) => pending.guide.enabled = value,
-            (MapTrackerEnabled, Bool(value)) => pending.map_tracker.enabled = value,
-            (MapTrackerHideWhenPaused, Bool(value)) => pending.map_tracker.hide_when_paused = value,
-            (MapTrackerTrackSideAreas, Bool(value)) => pending.map_tracker.track_side_areas = value,
-            (MapTrackerTrackLeagueMechanics, Bool(value)) => {
-                pending.map_tracker.track_league_mechanics = value
-            }
-            (MapTrackerPortalReminder, Bool(value)) => pending.map_tracker.portal_reminder = value,
-            (CheatSheetsEnabled, Bool(value)) => pending.cheatsheets.enabled = value,
-            (CheatSheetsEssenceTooltip, Bool(value)) => pending.cheatsheets.essence_tooltip = value,
-            (ChatMacrosEnabled, Bool(value)) => pending.chat_macros.enabled = value,
-            (GuideHint, Hotkey(key)) => pending.hotkeys.guide_hint = key,
-            (ZoneLayout, Hotkey(key)) => pending.hotkeys.zone_layout = key,
-            (Omni, Hotkey(Some(key))) => pending.hotkeys.omni = key,
-            (GamePassiveTree, Hotkey(Some(key))) => pending.hotkeys.game_passive_tree = key,
-            (Universal, Hotkey(key)) => pending.hotkeys.universal = key,
-            (ToggleGuide, Hotkey(key)) => pending.hotkeys.toggle_guide = key,
-            (ToggleGuideSelect, Hotkey(key)) => pending.hotkeys.toggle_guide_select = key,
-            (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
-            (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
-            (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
-            (ToggleAnoints, Hotkey(key)) => pending.hotkeys.toggle_anoints = key,
-            (ToggleNotepad, Hotkey(key)) => pending.hotkeys.toggle_notepad = key,
-            (ToggleAlarm, Hotkey(key)) => pending.hotkeys.toggle_alarm = key,
-            (NotepadEnabled, Bool(value)) => pending.qol.notepad_enabled = value,
-            (AlarmEnabled, Bool(value)) => pending.qol.alarm_enabled = value,
-            (AnointsEnabled, Bool(value)) => pending.anoints.enabled = value,
-            (ToggleMapTracker, Hotkey(key)) => pending.hotkeys.toggle_map_tracker = key,
-            (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
-            (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
-            (GuideHintHoldMs, Number(value)) => pending.timing.guide_hint_hold_ms = value,
-            (LongPressMs, Number(value)) => pending.timing.long_press_ms = value,
-            (OmniLongPressMs, Number(value)) => pending.timing.omni_long_press_ms = value,
-            (CopyWaitMs, Number(value)) => pending.timing.copy_wait_ms = value,
-            (PasteDelayMs, Number(value)) => pending.timing.paste_delay_ms = value,
-            (WheelThrottleMs, Number(value)) => pending.timing.wheel_throttle_ms = value,
-            (LookaheadSteps, Number(value)) => pending.progress.lookahead_steps = value,
-            (VendorAlert, VendorMode(value)) => pending.vendor_alert = value,
-            (VendorAlertMaxLevel, Number(value)) => pending.vendor_alert_max_level = value,
-            (Tolerance, Number(value)) => pending.capture.tolerance = value,
-            (Panel, Bool(value)) => pending.debug.panel = value,
-            (ForceRedraw, Bool(value)) => pending.debug.force_redraw = value,
-            (SaveFailedCaptures, Bool(value)) => pending.debug.save_failed_captures = value,
-            (MapInfoEnabled, Bool(value)) => pending.map_info.enabled = value,
-            (MapInfoMinQuantity, Number(value)) => pending.map_info.min_quantity = value,
-            (MapInfoMinRarity, Number(value)) => pending.map_info.min_rarity = value,
-            (MapInfoMinPackSize, Number(value)) => pending.map_info.min_pack_size = value,
-            _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
-        }
+        apply(&mut self.pending, key, value);
         self.clear_invalid_text(key);
         self.revalidate(Some(key));
+    }
+
+    /// The binding that `hotkey` would clash with if it were set on `key`.
+    pub fn hotkey_conflict(&self, key: SettingKey, hotkey: Hotkey) -> Option<HotkeyConflict> {
+        let mut trial = self.pending.clone();
+        apply(&mut trial, key, PendingValue::Hotkey(Some(hotkey)));
+        trial.hotkey_conflict(self.game, key, &self.resolve)
     }
 
     pub fn cycle_map_mod_danger(&mut self, rule_id: &str) {
@@ -318,6 +264,71 @@ impl PendingSettings {
 
     pub fn has_invalid_text(&self) -> bool {
         !self.invalid_text.is_empty()
+    }
+}
+
+/// Writes one edited value into `pending`.
+fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
+    use PendingValue::*;
+    use SettingKey::*;
+
+    match (key, value) {
+        (GameDir, Text(path)) => pending.paths.game_dir = path,
+        (LogFile, Text(path)) => pending.paths.log_file = path,
+        (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,
+        (GuideDir, Text(path)) => pending.paths.guide_dir = path,
+        (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
+        (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
+        (LayoutScale, Number(value)) => pending.guide.layout_scale = value,
+        (HintScale, Number(value)) => pending.guide.hint_scale = value,
+        (GuideEnabled, Bool(value)) => pending.guide.enabled = value,
+        (MapTrackerEnabled, Bool(value)) => pending.map_tracker.enabled = value,
+        (MapTrackerHideWhenPaused, Bool(value)) => pending.map_tracker.hide_when_paused = value,
+        (MapTrackerTrackSideAreas, Bool(value)) => pending.map_tracker.track_side_areas = value,
+        (MapTrackerTrackLeagueMechanics, Bool(value)) => {
+            pending.map_tracker.track_league_mechanics = value
+        }
+        (MapTrackerPortalReminder, Bool(value)) => pending.map_tracker.portal_reminder = value,
+        (CheatSheetsEnabled, Bool(value)) => pending.cheatsheets.enabled = value,
+        (CheatSheetsEssenceTooltip, Bool(value)) => pending.cheatsheets.essence_tooltip = value,
+        (ChatMacrosEnabled, Bool(value)) => pending.chat_macros.enabled = value,
+        (GuideHint, Hotkey(key)) => pending.hotkeys.guide_hint = key,
+        (ZoneLayout, Hotkey(key)) => pending.hotkeys.zone_layout = key,
+        (Omni, Hotkey(Some(key))) => pending.hotkeys.omni = key,
+        (GamePassiveTree, Hotkey(Some(key))) => pending.hotkeys.game_passive_tree = key,
+        (Universal, Hotkey(key)) => pending.hotkeys.universal = key,
+        (ToggleGuide, Hotkey(key)) => pending.hotkeys.toggle_guide = key,
+        (ToggleGuideSelect, Hotkey(key)) => pending.hotkeys.toggle_guide_select = key,
+        (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
+        (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
+        (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
+        (ToggleAnoints, Hotkey(key)) => pending.hotkeys.toggle_anoints = key,
+        (ToggleNotepad, Hotkey(key)) => pending.hotkeys.toggle_notepad = key,
+        (ToggleAlarm, Hotkey(key)) => pending.hotkeys.toggle_alarm = key,
+        (NotepadEnabled, Bool(value)) => pending.qol.notepad_enabled = value,
+        (AlarmEnabled, Bool(value)) => pending.qol.alarm_enabled = value,
+        (AnointsEnabled, Bool(value)) => pending.anoints.enabled = value,
+        (ToggleMapTracker, Hotkey(key)) => pending.hotkeys.toggle_map_tracker = key,
+        (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
+        (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
+        (GuideHintHoldMs, Number(value)) => pending.timing.guide_hint_hold_ms = value,
+        (LongPressMs, Number(value)) => pending.timing.long_press_ms = value,
+        (OmniLongPressMs, Number(value)) => pending.timing.omni_long_press_ms = value,
+        (CopyWaitMs, Number(value)) => pending.timing.copy_wait_ms = value,
+        (PasteDelayMs, Number(value)) => pending.timing.paste_delay_ms = value,
+        (WheelThrottleMs, Number(value)) => pending.timing.wheel_throttle_ms = value,
+        (LookaheadSteps, Number(value)) => pending.progress.lookahead_steps = value,
+        (VendorAlert, VendorMode(value)) => pending.vendor_alert = value,
+        (VendorAlertMaxLevel, Number(value)) => pending.vendor_alert_max_level = value,
+        (Tolerance, Number(value)) => pending.capture.tolerance = value,
+        (Panel, Bool(value)) => pending.debug.panel = value,
+        (ForceRedraw, Bool(value)) => pending.debug.force_redraw = value,
+        (SaveFailedCaptures, Bool(value)) => pending.debug.save_failed_captures = value,
+        (MapInfoEnabled, Bool(value)) => pending.map_info.enabled = value,
+        (MapInfoMinQuantity, Number(value)) => pending.map_info.min_quantity = value,
+        (MapInfoMinRarity, Number(value)) => pending.map_info.min_rarity = value,
+        (MapInfoMinPackSize, Number(value)) => pending.map_info.min_pack_size = value,
+        _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
     }
 }
 

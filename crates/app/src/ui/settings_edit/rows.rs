@@ -13,7 +13,7 @@ use super::{
     state::Recording,
 };
 use crate::ui::{
-    hotkey_record::cancel_hint,
+    hotkey_record::{allows_esc, cancel_hint},
     map_info::is_left_click,
     pending_settings::PendingValue,
     theme::{self, Theme},
@@ -549,14 +549,7 @@ impl SettingsWindow {
             .when(ready, |control| {
                 control.on_click(cx.listener(move |this, click, window, cx| {
                     if is_left_click(click) && !this.any_composing(cx) {
-                        this.pending_input_focus = None;
-                        this.edits.recording = Some(Recording {
-                            current: label.clone(),
-                            key,
-                            unsupported: false,
-                        });
-                        window.focus(&this.focus_handle, cx);
-                        cx.notify();
+                        this.record_hotkey(key, value, window, cx);
                     }
                 }))
             });
@@ -570,6 +563,25 @@ impl SettingsWindow {
             binding_label(key.name())
         };
         self.field_row(key, Some(label), control, scale, cx)
+    }
+
+    /// Open the key recording modal for `key`, showing `current` as its present key.
+    pub fn record_hotkey(
+        &mut self,
+        key: SettingKey,
+        current: Option<Hotkey>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_input_focus = None;
+        self.edits.recording = Some(Recording {
+            current: current.map(|key| key.label()),
+            key,
+            unsupported: false,
+            conflict: None,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn recording_modal(
@@ -603,15 +615,21 @@ impl SettingsWindow {
         } else {
             binding_label(key.name())
         };
+        let esc_cancels = !allows_esc(key);
+        let cancel = theme::settings_control("취소", button_kind(true, false), theme, scale)
+            .gap(theme.px(6., scale))
+            .when(esc_cancels, |button| {
+                button.child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
+            });
         let actions = div()
             .flex()
             .justify_end()
-            .gap(theme.px(10., scale))
-            .when(optional, |row| {
+            .gap(theme.px(8., scale))
+            .when(optional && recording.current.is_some(), |row| {
                 row.child(edit_button(
                     "단축키 해제",
                     format!("settings-{}-clear", key.name()),
-                    recording.current.is_some(),
+                    true,
                     theme,
                     scale,
                     cx,
@@ -622,52 +640,139 @@ impl SettingsWindow {
                     },
                 ))
             })
-            .child(edit_button(
-                "취소",
+            .child(bind_edit_button(
+                cancel,
                 "settings-record-cancel".into(),
                 true,
-                theme,
-                scale,
                 cx,
                 |this, cx| {
                     this.edits.cancel_recording();
                     cx.notify();
                 },
             ));
+        let current = match recording.current.as_deref() {
+            Some(label) => record_keycap(label, theme, scale),
+            None => record_keycap("없음", theme, scale)
+                .text_color(theme::DIM_TEXT)
+                .font_weight(gpui::FontWeight::NORMAL),
+        };
+        let pressed = recording.conflict.as_ref().map(|(label, _)| label.as_str());
+        let new_key = match pressed {
+            Some(label) => record_keycap(label, theme, scale)
+                .border_color(theme::DANGER_BORDER)
+                .bg(theme::DANGER_BG)
+                .text_color(theme::DANGER_TEXT),
+            None => record_keycap("?", theme, scale)
+                .border_dashed()
+                .border_b(gpui::px(theme::BORDER_WIDTH * scale))
+                .border_color(theme::ACCENT_BORDER)
+                .bg(theme::ACCENT_BG)
+                .text_color(theme::ACCENT_TEXT),
+        };
+        let slot = |caption: &'static str, cap: Div| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(theme.px(6., scale))
+                .child(
+                    div()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .line_height(theme.px(14., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .child(caption),
+                )
+                .child(cap)
+        };
+        let keys = div()
+            .flex()
+            .items_end()
+            .justify_center()
+            .gap(theme.px(14., scale))
+            .child(slot("현재", current).debug_selector(|| "settings-recording-current".into()))
+            .child(
+                div()
+                    .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
+                    .flex()
+                    .items_center()
+                    .text_color(theme::DIM_TEXT)
+                    .child("→"),
+            )
+            .child(slot("새 키", new_key).debug_selector(|| "settings-recording-new".into()));
+        let conflict = recording.conflict.as_ref().map(|(_, conflict)| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap_x(theme.px(2., scale))
+                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_color(theme::SETTINGS_ERROR)
+                .debug_selector({
+                    let label = conflict.label;
+                    move || format!("settings-recording-conflict:{label}")
+                })
+                .child(
+                    div()
+                        .px(theme.px(6., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
+                        .border(gpui::px(theme::BORDER_WIDTH * scale))
+                        .border_color(theme::LINE_STRONG)
+                        .bg(theme::FILL_STRONG)
+                        .text_color(theme::TEXT)
+                        .child(conflict.label),
+                )
+                .child(format!(
+                    "{} 같은 키예요. 다른 키를 누르세요",
+                    conflict.particle
+                ))
+        });
         let card = div()
             .occlude()
             .flex()
             .flex_col()
-            .gap(theme.px(12., scale))
-            .p(theme.px(22., scale))
+            .gap(theme.px(16., scale))
+            .min_w(theme.px(260., scale))
+            .max_w(theme.px(360., scale))
+            .p(theme.px(20., scale))
             .rounded(theme.px(10., scale))
             .bg(theme::SETTINGS_BACKGROUND)
             .border_1()
             .border_color(theme::SETTINGS_CONTROL_BORDER)
             .debug_selector(|| "settings-recording".into())
             .child(
-                div()
-                    .text_color(theme::SETTINGS_TITLE)
-                    .child(format!("{title} 단축키")),
+                div().flex().justify_center().child(
+                    div()
+                        .px(theme.px(12., scale))
+                        .py(theme.px(4., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
+                        .border(gpui::px(theme::BORDER_WIDTH * scale))
+                        .border_color(theme::ACCENT_BORDER)
+                        .bg(theme::ACCENT_BG)
+                        .text_size(theme.px(theme::TEXT_LG, scale))
+                        .line_height(theme.px(24., scale))
+                        .text_color(theme::ACCENT_TEXT)
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .debug_selector(move || format!("settings-recording-title:{title}"))
+                        .child(title),
+                ),
             )
-            .child(theme::settings_secondary(theme, scale).child(format!(
-                "현재 지정 키  {}",
-                recording.current.as_deref().unwrap_or("미지정")
-            )))
-            .child(
-                div()
-                    .text_color(theme::SETTINGS_ACCENT_TEXT)
-                    .child("원하는 키를 누르세요"),
-            )
-            .child(
-                theme::settings_secondary(theme, scale)
-                    .debug_selector(|| "settings-recording-hint".into())
-                    .child(cancel_hint(key)),
-            )
+            .child(keys)
+            .children(conflict)
             .when(recording.unsupported, |card| {
                 card.child(
-                    issue("지원하지 않는 키입니다".into(), false)
+                    issue("지원하지 않는 키예요. 다른 키를 누르세요".into(), false)
+                        .text_center()
+                        .text_size(theme.px(theme::TEXT_MD, scale))
                         .debug_selector(|| "settings-unsupported-key".into()),
+                )
+            })
+            .when(!esc_cancels, |card| {
+                card.child(
+                    theme::settings_secondary(theme, scale)
+                        .text_center()
+                        .debug_selector(|| "settings-recording-hint".into())
+                        .child(cancel_hint(key)),
                 )
             })
             .child(actions);
@@ -891,6 +996,19 @@ pub(super) fn edit_button(
         cx,
         click,
     )
+}
+
+const RECORD_KEYCAP_HEIGHT: f32 = 40.;
+
+/// A large keycap for the key recording modal.
+fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
+    theme::keycap(label.to_owned(), theme, scale)
+        .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
+        .min_w(theme.px(56., scale))
+        .px(theme.px(12., scale))
+        .text_size(theme.px(theme::FONT_SIZE, scale))
+        .line_height(theme.px(18., scale))
+        .whitespace_nowrap()
 }
 
 fn bind_edit_button(
