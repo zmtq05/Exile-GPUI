@@ -41,8 +41,9 @@ pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 pub const BUTTON_BORDER: Rgba = LINE_STRONG;
 
-pub const ACCENT: Rgba = color(0x4CD44C);
-pub const ACCENT_TEXT: Rgba = color(0x74E074);
+// Softened from a neon green (0x4CD44C) so selected states read calmly on dark panels.
+pub const ACCENT: Rgba = color(0x6CC46C);
+pub const ACCENT_TEXT: Rgba = color(0x98D898);
 pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
 pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
 
@@ -80,7 +81,6 @@ pub(super) const SETTINGS_ACCENT: Rgba = ACCENT;
 pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
 pub(super) const SETTINGS_GOLD_RULE: Rgba = LINE;
 pub(super) const SETTINGS_EMBER: Rgba = color(0x9E4A4A);
-const SETTINGS_EMBER_HOVER: Rgba = color(0xB85C5C);
 pub(super) const SETTINGS_CHOICE: Rgba = color(0x1D1F22);
 const SETTINGS_TOGGLE_OFF: Rgba = color(0x202226);
 const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
@@ -89,8 +89,8 @@ const SETTINGS_DISABLED: Rgba = color(0x0D0E10);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
-pub(super) const SETTINGS_CRITICAL: Rgba = DANGER;
-pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
+pub(super) const SETTINGS_CRITICAL: Rgba = DANGER_TEXT;
+pub(super) const SETTINGS_CAUTION: Rgba = WARNING_TEXT;
 pub(super) const SETTINGS_INFO: Rgba = INFO;
 pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL: Rgba = color(0x191A1D);

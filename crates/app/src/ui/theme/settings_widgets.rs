@@ -219,7 +219,7 @@ pub(in crate::ui) fn settings_key(
         button
             .px(theme.px(8., scale))
             .border(px(BORDER_WIDTH, scale))
-            .border_color(SETTINGS_EMBER)
+            .border_color(SETTINGS_ACCENT)
             .bg(SETTINGS_SELECTED)
             .text_color(SETTINGS_ACCENT_TEXT)
             .child("키를 누르세요…")
@@ -310,18 +310,16 @@ pub(in crate::ui) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) ->
             gpui::transparent_black().into()
         })
         .when(enabled, |button| {
-            button.cursor_pointer().hover(|style| {
-                style
-                    .bg(SETTINGS_CONTROL_HOVER)
-                    .text_color(SETTINGS_EMBER_HOVER)
-            })
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(DANGER_TEXT))
         })
         .child("해제")
 }
 
 pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
     let (background, text) = if warning {
-        (SETTINGS_SELECTED, WARNING)
+        (SETTINGS_SELECTED, WARNING_TEXT)
     } else {
         (SETTINGS_ERROR_BACKGROUND, SETTINGS_ERROR)
     };
