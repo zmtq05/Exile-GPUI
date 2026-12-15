@@ -139,6 +139,10 @@ impl UiSettings {
         cx.notify();
     }
 
+    pub(crate) fn saved_guide_hint_hold_ms(&self) -> u32 {
+        self.base.timing.guide_hint_hold_ms
+    }
+
     pub fn ui(&self) -> &Ui {
         &self.ui
     }

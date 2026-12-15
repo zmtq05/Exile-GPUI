@@ -768,34 +768,25 @@ fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends
 }
 
 #[test]
-fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
+fn guide_fade_zero_disables_and_plus_reenables() {
     let initial = Ui {
         guide_fade: true,
-        guide_fade_seconds: 5,
+        guide_fade_seconds: 1,
         ..ui("Gulim", 14)
     };
     let (mut opened, _dir) = open(initial.clone());
     opened.click("settings-section-액트 가이드");
-    opened.click("settings-guide-fade");
+    assert!(!opened.shows("settings-guide-fade"));
     opened.click("settings-guide-fade-minus");
+    assert!(opened.shows("settings-guide-fade-value:끔"));
     opened.click("settings-guide-fade-plus");
+    assert!(opened.shows("settings-guide-fade-value:1초"));
     assert_eq!(
         opened.changes(),
-        [Ui {
-            guide_fade: false,
-            ..initial.clone()
-        }]
-    );
-
-    opened.click("settings-guide-fade");
-    opened.click("settings-guide-fade-minus");
-    opened.click("settings-guide-fade-plus");
-    assert_eq!(
-        opened.changes()[1..],
         [
-            initial.clone(),
             Ui {
-                guide_fade_seconds: 4,
+                guide_fade: false,
+                guide_fade_seconds: 0,
                 ..initial.clone()
             },
             initial
@@ -806,8 +797,7 @@ fn guide_fade_seconds_can_only_change_when_auto_hide_is_enabled() {
 #[test]
 fn guide_toggles_require_a_matched_left_click_outside_composition() {
     type ToggleCase = (&'static str, fn(&mut Ui));
-    let toggles: [ToggleCase; 5] = [
-        ("settings-guide-fade", |ui| ui.guide_fade = !ui.guide_fade),
+    let toggles: [ToggleCase; 4] = [
         ("settings-campaign-timer", |ui| {
             ui.campaign_timer = !ui.campaign_timer
         }),
@@ -1447,7 +1437,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     });
     opened.cx.run_until_parked();
 
-    assert!(opened.shows("settings-guide-fade"));
+    assert!(opened.shows("settings-guide-fade-plus"));
     opened.click("settings-guide-tab-character");
     let buttons = [
         "character-add-guide",
@@ -1494,7 +1484,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(opened.shows(missing));
 
     opened.click("settings-guide-tab-general");
-    assert!(opened.shows("settings-guide-fade"));
+    assert!(opened.shows("settings-guide-fade-plus"));
     opened.click("settings-guide-tab-character");
     assert!(opened.shows("character-conditions-cancel"));
     assert!(!opened.shows("character-delete-hold-1"));
@@ -1502,6 +1492,20 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     opened.click("settings-guide-tab-gems");
     assert!(!opened.shows(acquired));
     assert!(opened.shows(missing));
+}
+
+#[test]
+fn zone_layout_can_share_split_and_clear_without_changing_hint() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    record(&mut opened, "settings-zone_layout", "f3");
+    assert!(opened.shows("settings-apply-disabled"));
+    record(&mut opened, "settings-zone_layout", "f6");
+    assert!(opened.shows("settings-apply"));
+    record(&mut opened, "settings-guide_hint", "f6");
+    assert!(opened.shows("settings-apply"));
+    opened.click("settings-zone_layout-clear");
+    assert!(opened.shows("settings-zone_layout-value:(없음)"));
+    assert!(opened.shows("settings-guide_hint-value:F6"));
 }
 
 #[test]
@@ -1855,11 +1859,13 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
     let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
     opened.click("settings-section-고급");
     opened.click("settings-omni_long_press_ms-plus");
+    opened.click("settings-guide_hint_hold_ms-plus");
+    assert!(opened.shows("settings-guide_hint_hold_ms-value:210"));
     assert!(opened.shows("settings-omni_long_press_ms-value:210"));
     assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
     opened.click("settings-copy_wait_ms-minus-disabled");
     assert!(opened.shows("settings-copy_wait_ms-value:0"));
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert!(opened.shows("settings-change-count:변경 2개"));
 }
 
 #[test]
@@ -1909,6 +1915,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_prev-value:F3"));
     assert!(opened.shows("settings-guide_hint-value:Tab"));
+    assert!(opened.shows("settings-zone_layout-value:Tab"));
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:170"));
     opened.click("settings-section-채팅 매크로");

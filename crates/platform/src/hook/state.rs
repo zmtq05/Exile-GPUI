@@ -35,7 +35,7 @@ pub(super) struct State {
     pub(super) watchdog_timer: usize,
     pub(super) deadline_timer: usize,
     pub(super) pending_key_taps: VecDeque<ReplayTap>,
-    pub(super) pending_hint_release: Option<u32>,
+    pub(super) pending_hint_release: [Option<u32>; 2],
     pub(super) controls: Arc<Controls>,
     pub(super) seen_wheel_epoch: u32,
     pub(super) mouse_hook: Option<HHOOK>,
@@ -48,6 +48,8 @@ pub(super) struct State {
     pub(super) popup: Option<(PhysicalRect, bool)>,
     pub(super) links_wheel_cache: Option<(PhysicalRect, bool)>,
 }
+
+const PICTURES: [ActionKey; 2] = [ActionKey::GuideHint, ActionKey::ZoneLayout];
 
 impl State {
     pub(super) fn keyboard_reinstall_due(&self, now: u32) -> bool {
@@ -71,8 +73,8 @@ impl State {
                 self.game_foreground,
             );
         }
-        let hint = action.key == ActionKey::GuideHint;
-        if hint && action.phase == ActionPhase::Long && !self.flush_hint_release() {
+        let hint = PICTURES.iter().position(|&key| key == action.key);
+        if hint.is_some() && action.phase == ActionPhase::Long && !self.flush_hint_release() {
             self.stats.overflow.fetch_add(1, Ordering::Relaxed);
             return false;
         }
@@ -82,43 +84,49 @@ impl State {
             &self.stats,
             self.game_foreground,
         );
-        if hint && action.phase == ActionPhase::Release {
-            self.pending_hint_release = if sent {
+        if let Some(i) = hint
+            && action.phase == ActionPhase::Release
+        {
+            self.pending_hint_release[i] = if sent {
                 None
             } else {
-                self.pending_hint_release.or(Some(at))
+                self.pending_hint_release[i].or(Some(at))
             };
         }
         sent
     }
 
     pub(super) fn flush_hint_release(&mut self) -> bool {
-        let Some(at) = self.pending_hint_release else {
-            return true;
-        };
-        if !self.event_retry.flush(&self.tx, self.game_foreground)
-            || self
-                .tx
-                .try_send(HookEvent::Action {
-                    action: Action {
-                        key: ActionKey::GuideHint,
-                        phase: ActionPhase::Release,
-                    },
-                    at,
-                })
-                .is_err()
-        {
-            return false;
+        for (key, pending) in PICTURES.into_iter().zip(&mut self.pending_hint_release) {
+            let Some(at) = *pending else {
+                continue;
+            };
+            if !self.event_retry.flush(&self.tx, self.game_foreground)
+                || self
+                    .tx
+                    .try_send(HookEvent::Action {
+                        action: Action {
+                            key,
+                            phase: ActionPhase::Release,
+                        },
+                        at,
+                    })
+                    .is_err()
+            {
+                return false;
+            }
+            *pending = None;
         }
-        self.pending_hint_release = None;
         true
     }
 
     pub(super) fn cancel_tap_holds(&mut self, at: u32) {
         self.dispatcher.cancel_escape();
         self.pending_key_taps.clear();
-        if let Some(action) = self.dispatcher.cancel_guide_hint() {
-            self.emit_action(action, at);
+        for key in PICTURES {
+            if let Some(action) = self.dispatcher.cancel_picture(key) {
+                self.emit_action(action, at);
+            }
         }
     }
 

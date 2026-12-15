@@ -293,16 +293,6 @@ impl SettingsWindow {
         );
     }
 
-    fn toggle_guide_fade(&mut self, cx: &mut Context<Self>) {
-        self.change(
-            Ui {
-                guide_fade: !self.ui.guide_fade,
-                ..self.ui.clone()
-            },
-            cx,
-        );
-    }
-
     fn toggle_campaign_timer(&mut self, cx: &mut Context<Self>) {
         self.change(
             Ui {
@@ -344,9 +334,6 @@ impl SettingsWindow {
     }
 
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
-        if !self.ui.guide_fade {
-            return;
-        }
         let seconds = self
             .ui
             .guide_fade_seconds
@@ -358,6 +345,7 @@ impl SettingsWindow {
         if seconds != self.ui.guide_fade_seconds {
             self.change(
                 Ui {
+                    guide_fade: seconds != 0,
                     guide_fade_seconds: seconds,
                     ..self.ui.clone()
                 },
@@ -647,7 +635,7 @@ impl SettingsWindow {
             (
                 "게임 종료 후 자동 종료",
                 if minutes == 0 {
-                    "끄기".into()
+                    "끔".into()
                 } else {
                     format!("{minutes}분")
                 },
@@ -944,7 +932,12 @@ impl SettingsWindow {
 
     fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let fade_enabled = self.ui.guide_fade;
+        let seconds = self.ui.guide_fade_seconds;
+        let fade_label = if seconds == 0 {
+            "끔".to_owned()
+        } else {
+            format!("{seconds}초")
+        };
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
             theme::settings_control_hover(theme::settings_toggle(checked, theme, scale), false)
@@ -969,40 +962,26 @@ impl SettingsWindow {
         };
         let fade = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("자동 숨김", None))
+                .child(self.setting_label(
+                    "자동 숨김",
+                    Some("끔(0초)으로 설정하면 가이드가 계속 표시됩니다."),
+                ))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.px(10., scale))
+                    theme::settings_stepper(theme, scale)
+                        .child(step(-1, seconds > 0, "settings-guide-fade-minus"))
                         .child(
-                            toggle(fade_enabled, "settings-guide-fade", Self::toggle_guide_fade)
-                                .px_0(),
+                            theme::settings_stepper_value(theme, scale)
+                                .w(theme.px(78., scale))
+                                .child(fade_label.clone())
+                                .debug_selector(move || {
+                                    format!("settings-guide-fade-value:{fade_label}")
+                                }),
                         )
-                        .child(
-                            theme::settings_stepper(theme, scale)
-                                .child(step(
-                                    -1,
-                                    fade_enabled
-                                        && self.ui.guide_fade_seconds
-                                            > *GUIDE_FADE_SECONDS_RANGE.start(),
-                                    "settings-guide-fade-minus",
-                                ))
-                                .child(
-                                    theme::settings_stepper_value(theme, scale)
-                                        .when(!fade_enabled, |label| {
-                                            label.text_color(theme::SETTINGS_DISABLED_TEXT)
-                                        })
-                                        .child(format!("{}초", self.ui.guide_fade_seconds)),
-                                )
-                                .child(step(
-                                    1,
-                                    fade_enabled
-                                        && self.ui.guide_fade_seconds
-                                            < *GUIDE_FADE_SECONDS_RANGE.end(),
-                                    "settings-guide-fade-plus",
-                                )),
-                        ),
+                        .child(step(
+                            1,
+                            seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
+                            "settings-guide-fade-plus",
+                        )),
                 ),
         );
         let display_rows = [

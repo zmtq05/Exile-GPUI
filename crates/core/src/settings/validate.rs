@@ -133,6 +133,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "guide_prev" => "이전 단계",
         "guide_next" => "다음 단계",
         "guide_hint" => "그림 힌트",
+        "zone_layout" => "지역 배치도",
         "omni" => "Omni 키",
         "game_passive_tree" => "패시브 트리",
         "universal" => "범용 목록",
@@ -296,6 +297,11 @@ fn validate_for_game(
         (
             OmniLongPressMs,
             pending.timing.omni_long_press_ms,
+            LONG_PRESS_MS_RANGE,
+        ),
+        (
+            GuideHintHoldMs,
+            pending.timing.guide_hint_hold_ms,
             LONG_PRESS_MS_RANGE,
         ),
         (CopyWaitMs, pending.timing.copy_wait_ms, COPY_WAIT_MS_RANGE),

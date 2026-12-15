@@ -356,10 +356,10 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         stats,
         ..
     } = state;
-    let mut hint = None;
+    let mut hints = [None; 2];
     dispatcher.on_deadline(now, |action| {
-        if action.key == ActionKey::GuideHint {
-            hint = Some(action);
+        if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
+            hints[usize::from(action.key == ActionKey::ZoneLayout)] = Some(action);
         } else {
             event_retry.emit(
                 tx,
@@ -369,7 +369,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
             );
         }
     });
-    if let Some(action) = hint {
+    for action in hints.into_iter().flatten() {
         state.emit_action(action, now);
     }
 }

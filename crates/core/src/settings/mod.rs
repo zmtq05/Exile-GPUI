@@ -105,6 +105,8 @@ pub struct Hotkeys {
     pub guide_next: Hotkey,
     #[serde(deserialize_with = "optional_hotkey")]
     pub guide_hint: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub zone_layout: Option<Hotkey>,
     pub omni: Hotkey,
     pub game_passive_tree: Hotkey,
     #[serde(deserialize_with = "optional_hotkey")]
@@ -151,6 +153,8 @@ pub struct Timing {
     pub long_press_ms: u32,
     #[serde(deserialize_with = "long_press_ms")]
     pub omni_long_press_ms: u32,
+    #[serde(deserialize_with = "long_press_ms")]
+    pub guide_hint_hold_ms: u32,
     #[serde(deserialize_with = "copy_wait_ms")]
     pub copy_wait_ms: u32,
     #[serde(deserialize_with = "paste_delay_ms")]
@@ -164,6 +168,7 @@ impl Default for Timing {
         Timing {
             long_press_ms: 1000,
             omni_long_press_ms: 200,
+            guide_hint_hold_ms: 200,
             copy_wait_ms: 100,
             paste_delay_ms: 100,
             wheel_throttle_ms: 300,
@@ -210,7 +215,7 @@ pub const FONT_SIZE_RANGE: RangeInclusive<u8> = 8..=48;
 pub const OVERLAY_OPACITY_RANGE: RangeInclusive<u8> = 20..=100;
 pub const AUTO_CLOSE_MINUTES_RANGE: RangeInclusive<u16> = 0..=120;
 
-pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 1..=60;
+pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 0..=60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -239,7 +244,7 @@ impl Default for Ui {
             overlay_opacity: 100,
             auto_close_minutes: 0,
             guide_fade: false,
-            guide_fade_seconds: 5,
+            guide_fade_seconds: 0,
             campaign_timer: false,
             guide_xp_penalty: true,
             zone_layouts: true,
@@ -437,18 +442,35 @@ impl Settings {
             }
         };
         let root = DeTable::parse(text).map_err(diagnostic)?;
-        let hint_explicit = root.get_ref().get("hotkeys").is_some_and(|item| {
-            matches!(item.get_ref(), DeValue::Table(table) if table.get("guide_hint").is_some())
-        });
+        let explicit = |section: &str, key: &str| {
+            root.get_ref().get(section).is_some_and(
+                |item| matches!(item.get_ref(), DeValue::Table(table) if table.get(key).is_some()),
+            )
+        };
+        let hint_explicit = explicit("hotkeys", "guide_hint");
+        let layout_explicit = explicit("hotkeys", "zone_layout");
+        let legacy_fade = explicit("ui", "guide_fade");
+        let seconds_explicit = explicit("ui", "guide_fade_seconds");
         let mut settings =
             Settings::deserialize(TomlDeserializer::from(root)).map_err(diagnostic)?;
+        if legacy_fade {
+            if !settings.ui.guide_fade {
+                settings.ui.guide_fade_seconds = 0;
+            } else if !seconds_explicit {
+                settings.ui.guide_fade_seconds = 5;
+            }
+        }
+        settings.ui.guide_fade = settings.ui.guide_fade_seconds != 0;
+        if !layout_explicit {
+            settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
+        }
         let default_hint = settings.hotkeys.guide_hint;
         if !hint_explicit
             && settings.guide.enabled
             && SettingKey::ALL.into_iter().any(|key| {
                 use SettingKey::*;
                 let enabled = match key {
-                    GuideHint => false,
+                    GuideHint | ZoneLayout => false,
                     GuidePrev | GuideNext | ToggleGuide | ToggleGuideSelect => {
                         settings.guide.enabled
                     }
@@ -469,6 +491,9 @@ impl Settings {
             })
         {
             settings.hotkeys.guide_hint = None;
+            if !layout_explicit {
+                settings.hotkeys.zone_layout = None;
+            }
             return Ok((
                 settings,
                 Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다"),
@@ -490,7 +515,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 57] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 59] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -532,6 +557,7 @@ setting_keys! {
         GuidePrev => guide_prev: Hotkey,
         GuideNext => guide_next: Hotkey,
         GuideHint => guide_hint: OptionalHotkey,
+        ZoneLayout => zone_layout: OptionalHotkey,
         Omni => omni: Hotkey,
         GamePassiveTree => game_passive_tree: Hotkey,
         Universal => universal: OptionalHotkey,
@@ -587,6 +613,7 @@ setting_keys! {
     timing {
         LongPressMs => long_press_ms: Number,
         OmniLongPressMs => omni_long_press_ms: Number,
+        GuideHintHoldMs => guide_hint_hold_ms: Number,
         CopyWaitMs => copy_wait_ms: Number,
         PasteDelayMs => paste_delay_ms: Number,
         WheelThrottleMs => wheel_throttle_ms: Number,
