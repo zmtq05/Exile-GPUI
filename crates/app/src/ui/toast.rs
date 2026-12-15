@@ -674,7 +674,7 @@ fn pob_detail_line(
     let detail = detail.trim_end_matches([' ', '|']);
     let mut run = gpui::TextRun {
         len: 0,
-        font: gpui::font(theme.font_family.clone()),
+        font: theme.font(),
         color: theme::DIM_TEXT.into(),
         background_color: None,
         underline: None,

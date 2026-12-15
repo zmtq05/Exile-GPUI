@@ -416,6 +416,7 @@ fn exact_modifier_masks_preserve_guide_machine_kinds() {
         let mut settings = Settings::default();
         settings.hotkeys.guide_next.modifiers.0 = mask;
         settings.hotkeys.guide_hint.as_mut().unwrap().modifiers.0 = mask ^ 15;
+        settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
         let tables = build_tables(&settings, fake).unwrap();
         let table = &tables[Mode::Default as usize];
         for (scan, expected, action, kind) in [

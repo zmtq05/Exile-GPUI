@@ -24,13 +24,12 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
             .child(
                 theme::settings_card_rows(
                     [theme::settings_card_row(theme, scale).child(
-                        div().flex().gap(theme.px(8., scale)).children(
+                        div().flex().flex_wrap().gap(theme.px(8., scale)).children(
                             [
                                 (MapInfoMinQuantity, settings.min_quantity),
                                 (MapInfoMinRarity, settings.min_rarity),
@@ -243,10 +242,12 @@ impl SettingsWindow {
                 let gap = theme.px(8., scale);
                 let list = div()
                     .id("settings-map-mod-list")
+                    .debug_selector(|| "settings-map-mod-list".into())
+                    // Out of the flow, so the page never grows to fit every rule.
+                    .absolute()
+                    .size_full()
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_h_0()
                     .gap(gap)
                     .pl(theme.px(14., scale))
                     .pr(theme.px(4., scale) + theme::px(TRACK_WIDTH, scale))
@@ -274,7 +275,8 @@ impl SettingsWindow {
                     }));
                 theme::settings_card(theme, scale)
                     .flex_1()
-                    .min_h_0()
+                    // Scroll the page when the window is too short for the font.
+                    .min_h(theme.px(260., scale))
                     .child(toolbar)
                     .child(
                         div()
@@ -301,8 +303,6 @@ impl SettingsWindow {
                                 .child("스크롤하여 모드 더 보기"),
                         )
                     })
-                    .flex_1()
-                    .min_h_0()
                     .when(!settings.enabled, |group| group.opacity(0.55))
             })
             .children(

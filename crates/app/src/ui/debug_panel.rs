@@ -1,12 +1,9 @@
 use exile_platform::hook::tick_ms;
 use exile_platform::keys::{input_key_name, local_ms_of_day};
-use gpui::{
-    Context, Div, Entity, EventEmitter, Rgba, SharedString, Subscription, Window, div, prelude::*,
-};
+use gpui::{Context, Div, Entity, EventEmitter, Rgba, Subscription, Window, div, prelude::*};
 
 use super::debug_sections::{
-    DebugClock, DebugInputs, DebugRow, DebugTone, InputTable, debug_sections, mono_family,
-    recent_inputs,
+    DebugClock, DebugInputs, DebugRow, DebugTone, InputTable, debug_sections, recent_inputs,
 };
 use super::theme::{self, Theme};
 use super::{LastLogLineChanged, SessionModel};
@@ -24,7 +21,6 @@ pub enum DebugPanelEvent {
 
 pub struct DebugPanel {
     model: Entity<SessionModel>,
-    mono: Option<SharedString>,
     content_height: u32,
     _subscription: Subscription,
     _last_log_line: Subscription,
@@ -40,7 +36,6 @@ impl DebugPanel {
             _last_log_line: cx.subscribe(&model, |_, _, _: &LastLogLineChanged, cx| cx.notify()),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             model,
-            mono: mono_family(exile_platform::fonts::family_installed).map(SharedString::from),
             content_height: 0,
         }
     }
@@ -54,14 +49,7 @@ fn tone_color(tone: DebugTone) -> Option<Rgba> {
     }
 }
 
-fn mono(cell: Div, family: Option<&SharedString>) -> Div {
-    match family {
-        Some(family) => cell.font_family(family.clone()),
-        None => cell,
-    }
-}
-
-fn rows_block(rows: &[DebugRow], family: Option<&SharedString>, theme: &Theme, scale: f32) -> Div {
+fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
     let mut names = div()
         .flex()
         .flex_col()
@@ -80,7 +68,7 @@ fn rows_block(rows: &[DebugRow], family: Option<&SharedString>, theme: &Theme, s
             Some(color) => value.text_color(color),
             None => value,
         };
-        values = values.child(mono(value, family));
+        values = values.child(value);
     }
     div()
         .flex()
@@ -89,12 +77,7 @@ fn rows_block(rows: &[DebugRow], family: Option<&SharedString>, theme: &Theme, s
         .child(values)
 }
 
-fn table_block(
-    table: &InputTable,
-    family: Option<&SharedString>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
+fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
     let mut columns: Vec<Div> = table
         .columns
         .iter()
@@ -110,7 +93,7 @@ fn table_block(
     for row in &table.rows {
         for (column, cell) in columns.iter_mut().zip(row) {
             *column = std::mem::replace(column, div()).child(
-                mono(div(), family)
+                div()
                     .whitespace_nowrap()
                     .text_color(theme::MUTED_TEXT)
                     .child(cell.clone()),
@@ -179,17 +162,17 @@ impl Render for DebugPanel {
             },
             key_name: input_key_name,
         };
-        let family = self.mono.as_ref();
+
         let mut body = theme::padded(div().flex().flex_col(), theme, scale)
             .w_full()
             .flex_shrink_0()
             .gap(theme.px(3., scale));
         for section in debug_sections(&inputs) {
             body = body
-                .child(rows_block(&section.rows, family, theme, scale))
+                .child(rows_block(&section.rows, theme, scale))
                 .child(separator(theme, scale));
         }
-        body = body.child(table_block(&recent_inputs(&inputs), family, theme, scale));
+        body = body.child(table_block(&recent_inputs(&inputs), theme, scale));
         let view = cx.weak_entity();
         let viewport = div()
             .size_full()

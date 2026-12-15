@@ -48,13 +48,20 @@ struct NumberField {
     value: fn(&Settings) -> u32,
 }
 
-const TIMINGS: [NumberField; 5] = [
+const TIMINGS: [NumberField; 6] = [
     NumberField {
         key: OmniLongPressMs,
         label: "Omni 키 길게 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.omni_long_press_ms,
+    },
+    NumberField {
+        key: GuideHintHoldMs,
+        label: "그림 힌트 길게 누르기 (ms)",
+        range: LONG_PRESS_MS_RANGE,
+        step: 10,
+        value: |s| s.timing.guide_hint_hold_ms,
     },
     NumberField {
         key: LongPressMs,
@@ -107,13 +114,14 @@ const COMMON_HOTKEYS: [HotkeyField; 2] = [
     (Omni, |keys| Some(keys.omni)),
     (ToggleSettings, |keys| keys.toggle_settings),
 ];
-const GUIDE_HOTKEYS: [HotkeyField; 6] = [
+const GUIDE_HOTKEYS: [HotkeyField; 7] = [
     (GuidePrev, |keys| Some(keys.guide_prev)),
     (GuideNext, |keys| Some(keys.guide_next)),
     (ToggleGuide, |keys| keys.toggle_guide),
     (ToggleGuideSelect, |keys| keys.toggle_guide_select),
     (GamePassiveTree, |keys| Some(keys.game_passive_tree)),
     (GuideHint, |keys| keys.guide_hint),
+    (ZoneLayout, |keys| keys.zone_layout),
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
     [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];
@@ -192,6 +200,10 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
 }
 
 impl SettingsWindow {
+    pub(crate) fn guide_hint_hold_ms(&self) -> u32 {
+        self.edits.pending.pending().timing.guide_hint_hold_ms
+    }
+
     pub(super) fn feature_is_off(&self, section: SettingsSection) -> bool {
         let settings = self.edits.pending.pending();
         match section {
@@ -243,7 +255,7 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
     }
 }
 
-fn issue(message: SharedString, warning: bool) -> Div {
+pub(super) fn issue(message: SharedString, warning: bool) -> Div {
     div()
         .min_w_0()
         .text_color(if warning {

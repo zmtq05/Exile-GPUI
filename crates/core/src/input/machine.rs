@@ -3,6 +3,7 @@ pub enum ActionKey {
     GuidePrev,
     GuideNext,
     GuideHint,
+    ZoneLayout,
     Omni,
     Universal,
     ToggleGuide,

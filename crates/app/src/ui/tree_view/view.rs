@@ -11,7 +11,7 @@ use exile_core::{
     },
 };
 use gpui::{
-    App, Context, Entity, Pixels, Render, Rgba, SharedString, TextRun, Window, canvas, div, font,
+    App, Context, Entity, Pixels, Render, Rgba, SharedString, TextRun, Window, canvas, div,
     prelude::*,
 };
 
@@ -292,7 +292,7 @@ impl TreeHeaderView {
         let mut width = theme.px(2. * HEADER_PADDING, scale);
         let mut run = TextRun {
             len: 0,
-            font: font(theme.font_family.clone()),
+            font: theme.font(),
             color: theme::TEXT.into(),
             background_color: None,
             underline: None,
@@ -348,7 +348,7 @@ impl Render for TreeHeaderView {
             .bg(STRIP_BACKGROUND)
             .rounded(theme::px(theme::RADIUS, scale))
             .opacity(f32::from(tree.opacity) / 100.)
-            .font_family(theme.font_family.clone())
+            .font(theme.font())
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
             .text_color(theme::TEXT)

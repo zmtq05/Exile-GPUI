@@ -228,6 +228,8 @@ impl SearchSection<'_, '_> {
             .flex_shrink_0()
             .min_h_0()
             .w(self.px(184.))
+            .max_w(gpui::relative(0.4))
+            .min_w_0()
             .rounded(self.px(2.))
             .border(self.px(1.))
             .border_color(theme::LINE)
@@ -272,7 +274,8 @@ impl SearchSection<'_, '_> {
             )
             .child(
                 self.row()
-                    .h(self.px(30.))
+                    .flex_wrap()
+                    .min_h(self.px(30.))
                     .px(self.px(6.))
                     .gap(self.px(4.))
                     .border_t(self.px(1.))
@@ -387,6 +390,7 @@ impl SearchSection<'_, '_> {
                     )
                 } else {
                     self.row()
+                        .flex_wrap()
                         .child(self.bind_button(
                             copy_button,
                             "search-copy-expression".into(),

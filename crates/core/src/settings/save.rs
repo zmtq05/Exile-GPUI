@@ -35,6 +35,7 @@ game_exe_names = ["PathOfExile_KG.exe", "PathOfExile_x64_KG.exe"]
 guide_prev = "F3"
 guide_next = "F4"
 guide_hint = "Tab"
+zone_layout = "Tab"    # 그림 힌트와 같은 키면 함께 표시, 비우면 해제
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정과 같게 맞춘다
 universal = ""           # 범용 목록 키. 비우면 끈다
@@ -90,6 +91,7 @@ essence_tooltip = true
 [timing]
 long_press_ms = 1000
 omni_long_press_ms = 200
+guide_hint_hold_ms = 200  # 그림 힌트와 지역 배치도 길게 누르기 (1~60000ms)
 copy_wait_ms = 100
 paste_delay_ms = 100
 wheel_throttle_ms = 300
@@ -110,8 +112,7 @@ overlay_opacity = 100
 auto_close_minutes = 0
 font_family = "Malgun Gothic"
 font_size = 14        # 물리 픽셀, 8~48
-guide_fade = false       # 가이드 자동 숨김
-guide_fade_seconds = 5   # 자동 숨김까지의 시간(초), 1~60
+guide_fade_seconds = 0   # 가이드 자동 숨김 (0=끔, 1~60초)
 campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
 zone_layouts = true     # 지역 배치도
@@ -353,12 +354,36 @@ fn edit_string_array<'a>(
     out.push(']');
 }
 
-fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), SettingsSaveError> {
+fn edit_settings_text(
+    text: &mut String,
+    edits: &[SettingEdit],
+    old_layout: Option<Hotkey>,
+) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
+    // 기존 파일에서 생략한 배치도 키는 그림 힌트 키를 바꿔도 원래 키를 유지한다.
+    let layout = if edits
+        .iter()
+        .any(|e| e.section == "hotkeys" && e.key == "guide_hint")
+        && !edits
+            .iter()
+            .any(|e| e.section == "hotkeys" && e.key == "zone_layout")
+        && document
+            .get("hotkeys")
+            .and_then(|t| t.get("zone_layout"))
+            .is_none()
+    {
+        Some(SettingEdit {
+            section: "hotkeys",
+            key: "zone_layout",
+            value: Value::from(old_layout.map(|k| k.label()).unwrap_or_default()),
+        })
+    } else {
+        None
+    };
     let mut patches = Vec::with_capacity(edits.len());
     let mut replacement = String::new();
     let mut missing: Vec<(&str, Vec<&SettingEdit>)> = Vec::new();
-    for edit in edits {
+    for edit in edits.iter().chain(layout.iter()) {
         let value = if edit.section.is_empty() {
             document.get(edit.key)
         } else {
@@ -368,6 +393,10 @@ fn edit_settings_text(text: &mut String, edits: &[SettingEdit]) -> Result<(), Se
                 .transpose()?
                 .and_then(|table| table.get(edit.key))
         };
+        // 이전 버전의 토글은 이미 있는 파일에서만 초 값과 동기화한다.
+        if edit.section == "ui" && edit.key == "guide_fade" && value.is_none() {
+            continue;
+        }
         if let Some(value) = value {
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
             let start = replacement.len();
@@ -464,19 +493,20 @@ fn save_with_retry(
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
-        let original = match fs::read_to_string(path) {
+        let (original, old_layout) = match fs::read_to_string(path) {
             Ok(text) => {
-                Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-                Some(text)
+                let old =
+                    Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+                (Some(text), old.hotkeys.zone_layout)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(error) => return Err(SettingsSaveError::Read(error)),
         };
         let mut text = original
             .as_deref()
             .unwrap_or(DEFAULT_SETTINGS_TOML)
             .to_owned();
-        edit_settings_text(&mut text, edits)?;
+        edit_settings_text(&mut text, edits, old_layout)?;
         let mut parsed =
             Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
         if edits.iter().any(|edit| {
@@ -560,8 +590,8 @@ pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSave
         ),
         (
             "guide_fade",
-            previous.guide_fade != next.guide_fade,
-            Value::from(next.guide_fade),
+            (previous.guide_fade_seconds != 0) != (next.guide_fade_seconds != 0),
+            Value::from(next.guide_fade_seconds != 0),
         ),
         (
             "guide_fade_seconds",

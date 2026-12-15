@@ -102,7 +102,7 @@ pub(crate) fn build_tables_for_game(
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 16;
+    const COMMON_BINDINGS: usize = 17;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -131,6 +131,13 @@ pub(crate) fn build_tables_for_game(
             settings.guide.enabled,
             settings.hotkeys.guide_hint.as_ref(),
             ActionKey::GuideHint,
+            BindingKind::HoldTap,
+        ),
+        (
+            "zone_layout",
+            settings.guide.enabled && !settings.hotkeys.shared_guide_key(),
+            settings.hotkeys.zone_layout.as_ref(),
+            ActionKey::ZoneLayout,
             BindingKind::HoldTap,
         ),
         (

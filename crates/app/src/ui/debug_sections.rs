@@ -286,9 +286,3 @@ fn ms_of_day_label(ms: u32) -> String {
 pub fn log_time_label(time: LogTime) -> String {
     format!("{:02}:{:02}:{:02}", time.hour, time.minute, time.second)
 }
-
-pub fn mono_family(installed: impl Fn(&str) -> bool) -> Option<&'static str> {
-    ["Consolas", "Courier New"]
-        .into_iter()
-        .find(|name| installed(name))
-}
