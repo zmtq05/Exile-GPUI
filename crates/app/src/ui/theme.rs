@@ -1112,7 +1112,7 @@ pub(super) fn rich_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{direction_glyph, icon_word_end};
+    use super::{Theme, direction_glyph, icon_word_end};
 
     #[test]
     fn direction_glyph_preserves_all_eight_headings() {
@@ -1159,24 +1159,24 @@ mod tests {
         );
         assert_eq!(icon_word_end("가나다라마바사아자"), Some("가".len()));
     }
-}
 
-#[test]
-fn serif_fallbacks_follow_selected_family() {
-    let make = |name: &str| {
-        Theme {
-            font_family: name.to_owned().into(),
-            font_size: 14,
-            overlay_opacity: 100,
+    #[test]
+    fn serif_fallbacks_follow_selected_family() {
+        let make = |name: &str| {
+            Theme {
+                font_family: name.to_owned().into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            }
+            .font()
+        };
+        for name in ["Georgia", "Batang", "Noto Serif KR"] {
+            let selected = make(name);
+            assert_eq!(selected.family.as_ref(), name);
+            let fallbacks = selected.fallbacks.unwrap();
+            assert!(fallbacks.fallback_list().iter().any(|f| f == "바탕"));
+            assert!(!fallbacks.fallback_list().iter().any(|f| f == name));
         }
-        .font()
-    };
-    for name in ["Georgia", "Batang", "Noto Serif KR"] {
-        let selected = make(name);
-        assert_eq!(selected.family.as_ref(), name);
-        let fallbacks = selected.fallbacks.unwrap();
-        assert!(fallbacks.fallback_list().iter().any(|f| f == "바탕"));
-        assert!(!fallbacks.fallback_list().iter().any(|f| f == name));
+        assert!(make("Malgun Gothic").fallbacks.is_none());
     }
-    assert!(make("Malgun Gothic").fallbacks.is_none());
 }
