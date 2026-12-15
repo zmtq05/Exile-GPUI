@@ -1029,6 +1029,50 @@ fn guide_toggles_require_a_matched_left_click_outside_composition() {
 }
 
 #[test]
+fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let initial = Ui::default();
+    let mut opened = open_with(initial.clone(), path.clone(), None);
+    opened.click("settings-section-고급");
+    // Mirror settings_door's live SettingsEvent subscription in this standalone window.
+    let settings = opened.settings.downgrade();
+    opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.view, move |_, event: &SettingsEvent, cx| {
+            if let SettingsEvent::Changed(ui) = event {
+                settings
+                    .update(cx, |s, cx| s.apply(ui.clone(), cx))
+                    .unwrap();
+            }
+        })
+        .detach();
+    });
+    assert!(!opened.shows("settings-datapack-update-status"));
+    assert!(
+        opened
+            .settings
+            .read_with(opened.cx, |s, _| s.ui().datapack_auto_restart)
+    );
+    for enabled in [false, true] {
+        opened.click("settings-datapack-auto-restart");
+        opened.cx.run_until_parked();
+        let expected = Ui {
+            datapack_auto_restart: enabled,
+            ..initial.clone()
+        };
+        assert_eq!(opened.changes().last(), Some(&expected));
+        assert_eq!(
+            Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .ui,
+            expected
+        );
+        assert!(!opened.shows("settings-apply-band"));
+    }
+}
+
+#[test]
 fn campaign_records_and_guide_folder_are_in_advanced() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
     opened.click("settings-section-액트 가이드");

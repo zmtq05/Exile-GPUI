@@ -293,6 +293,19 @@ struct State {
     foreground: bool,
     target: Option<u32>,
     active: Option<Active>,
+    pending: usize,
+}
+
+struct PendingGuard<'a>(&'a Mutex<State>);
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.pending = state.pending.saturating_sub(1);
+    }
 }
 
 struct Active {
@@ -378,6 +391,7 @@ impl PasteWorker {
             foreground: true,
             target: None,
             active: None,
+            pending: 0,
         }));
         let (queue, requests) = mpsc::channel();
         let (done, outcomes) = async_channel::unbounded();
@@ -387,6 +401,7 @@ impl PasteWorker {
             let chat_steps = send::chat_steps(paste_delay_ms);
             let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
+                let _pending = PendingGuard(&worker_shared);
                 if let Request::Write { text, label } = &queued.request {
                     let outcome = match perform_write(&mut backend, text) {
                         Ok(true) => {
@@ -643,9 +658,18 @@ impl PasteWorker {
             foreground: state.foreground,
             target: state.target,
         };
+        state.pending += 1;
         self.queue
             .send(Message::Request(queued))
             .expect("paste worker stopped");
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending
+            > 0
     }
 
     pub fn set_foreground(&self, on: bool) {
@@ -1005,5 +1029,115 @@ impl WheelSession {
         let next = entry.wheel(self.cursor, up)?;
         self.cursor = next;
         Some(entry.render(next))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn chat_commands_report_pending_while_queued_and_sending() {
+        struct ChannelChatBackend {
+            gates: VecDeque<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        }
+
+        impl PasteBackend for ChannelChatBackend {
+            type Saved = ();
+
+            fn wait_modifiers_released(&mut self, _: u32) -> bool {
+                true
+            }
+            fn save_with_sequence(
+                &mut self,
+            ) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
+                Ok(((), 1))
+            }
+            fn game_foreground(&mut self, _: u32) -> bool {
+                true
+            }
+            fn set_text(
+                &mut self,
+                _: &Self::Saved,
+                _: &str,
+                _: u32,
+            ) -> Result<Option<u32>, SetTextError> {
+                Ok(Some(2))
+            }
+            fn send(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (bool, SendRun) {
+                unreachable!()
+            }
+            fn send_chat(
+                &mut self,
+                _: &[Step],
+                _: &AtomicBool,
+                _: u32,
+                _: u32,
+            ) -> (ChatRun, SendRun) {
+                if let Some((entered, release)) = self.gates.pop_front() {
+                    entered.send(()).unwrap();
+                    let _ = release.recv();
+                }
+                (ChatRun::Sent, SendRun::Done)
+            }
+            fn sleep_ms(&mut self, _: u32) {}
+            fn restore_if_unchanged(
+                &mut self,
+                _: &Self::Saved,
+                _: &str,
+                _: u32,
+            ) -> Result<bool, clipboard::ClipboardError> {
+                Ok(true)
+            }
+            fn send_copy(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> bool {
+                unreachable!()
+            }
+            fn sequence(&mut self) -> u32 {
+                2
+            }
+            fn read_text_if_public(
+                &mut self,
+                _: impl FnOnce(Option<u32>) -> bool,
+            ) -> Option<(u32, Option<String>)> {
+                unreachable!()
+            }
+            fn restore_if_sequence(
+                &mut self,
+                _: &Self::Saved,
+                _: u32,
+            ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
+                Ok(clipboard::Restore::Restored)
+            }
+        }
+
+        let (entered1_tx, entered1_rx) = mpsc::channel();
+        let (release1_tx, release1_rx) = mpsc::channel();
+        let (entered2_tx, entered2_rx) = mpsc::channel();
+        let (release2_tx, release2_rx) = mpsc::channel();
+        let backend = ChannelChatBackend {
+            gates: [(entered1_tx, release1_rx), (entered2_tx, release2_rx)].into(),
+        };
+        let (worker, _outcomes) = PasteWorker::start(backend, 0);
+        // Drop the gates before joining the worker if an assertion fails.
+        let (release1_tx, release2_tx) = (release1_tx, release2_tx);
+        let shared = Arc::clone(&worker.shared);
+        worker.set_target(Some(1));
+        assert!(!worker.has_pending());
+
+        worker.submit_chat("/hideout".into());
+        entered1_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.submit_chat("/dnd".into());
+        assert!(worker.has_pending());
+        assert_eq!(shared.lock().unwrap().pending, 2);
+
+        release1_tx.send(()).unwrap();
+        entered2_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(worker.has_pending());
+        assert_eq!(shared.lock().unwrap().pending, 1);
+
+        release2_tx.send(()).unwrap();
+        worker.stop();
+        assert_eq!(shared.lock().unwrap().pending, 0);
     }
 }

@@ -115,6 +115,7 @@ font_size = 14        # 물리 픽셀, 8~48
 guide_fade_seconds = 0   # 가이드 자동 숨김 (0=끔, 1~60초)
 campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
+datapack_auto_restart = true  # 새 데이터 팩 자동 재시작
 zone_layouts = true     # 지역 배치도
 lab_layout = false      # 미궁 배치 오버레이(PoE1)
 "#;
@@ -607,6 +608,11 @@ pub fn save_ui(path: &Path, previous: &Ui, next: &Ui) -> Result<(), SettingsSave
             "guide_xp_penalty",
             previous.guide_xp_penalty != next.guide_xp_penalty,
             Value::from(next.guide_xp_penalty),
+        ),
+        (
+            "datapack_auto_restart",
+            previous.datapack_auto_restart != next.datapack_auto_restart,
+            Value::from(next.datapack_auto_restart),
         ),
         (
             "zone_layouts",

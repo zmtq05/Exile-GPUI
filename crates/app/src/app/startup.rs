@@ -27,6 +27,8 @@ use crate::{
     startup_messages::settings_parse_error,
 };
 
+pub(crate) const FORMAT_NOTICE: &str = "datapack-format";
+
 pub(super) fn load_slots(home: &Path) -> Result<BTreeMap<u8, Loaded<SlotState>>> {
     let mut loaded = BTreeMap::new();
     for slot in 1..=9 {
@@ -421,7 +423,7 @@ pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
     let found = pack.meta.format_version;
     (found < DATAPACK_FORMAT).then(|| {
         UiNotice::new(
-            "datapack-format",
+            FORMAT_NOTICE,
             format!(
                 "데이터 팩 형식 {found}은 이 프로그램의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크 메뉴가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
             ),

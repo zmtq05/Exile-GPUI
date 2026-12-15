@@ -56,7 +56,7 @@ impl Coordinator {
         }
     }
 
-    fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
+    pub(super) fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
         self.attached
             .as_ref()
             .is_some_and(|current| current.in_foreground())
@@ -145,11 +145,107 @@ impl Coordinator {
     }
 }
 
+pub(super) fn is_alarm_notice_key(key: &str) -> bool {
+    key.strip_prefix("alarm-")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::lifecycle::is_datapack_notice, *};
     use exile_core::notepad::AlarmClock;
     use std::time::Duration;
+
+    #[test]
+    fn crash_toast_blocks_only_when_displayable_or_already_shown() {
+        let mut windows = crate::ui::toast::NoticeWindows::default();
+        let key = crate::app::CRASH_NOTICE_KEY;
+        let id = windows.queue_mut().push(crate::app::crash_notice(), None);
+        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.is_shown_or_gone(key));
+
+        let shown = Instant::now();
+        windows.queue_mut().first_shown(id, shown);
+        assert!(windows.is_shown_or_gone(key));
+        windows
+            .queue_mut()
+            .expire(shown + Duration::from_millis(3999));
+        assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        windows.queue_mut().expire(shown + Duration::from_secs(4));
+        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.is_shown_or_gone(key));
+    }
+
+    #[test]
+    fn chat_error_toast_blocks_until_four_seconds_after_first_show() {
+        use crate::ui::toast::NoticeWindows;
+
+        let now = Instant::now();
+        let notice = UiNotice::new("chat-macro", "failed", NoticeLevel::Error);
+        let mut windows = NoticeWindows::default();
+        let id = windows.queue_mut().push(notice, None);
+        let shown = now + Duration::from_secs(10);
+        windows.queue_mut().expire(shown);
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        windows.queue_mut().first_shown(id, shown);
+        windows
+            .queue_mut()
+            .expire(shown + Duration::from_millis(3999));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        windows.queue_mut().expire(shown + Duration::from_secs(4));
+        assert!(!windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+    }
+
+    #[test]
+    fn datapack_self_notices_and_sticky_toasts_do_not_block_restart() {
+        let mut windows = crate::ui::toast::NoticeWindows::default();
+        for key in ["datapack-format", "datapack-update"] {
+            windows.push(UiNotice::new(key, "pack", NoticeLevel::Info));
+        }
+        windows.push(UiNotice::missing_gem_pob(true));
+        assert!(!windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+    }
+
+    #[test]
+    fn unshown_alarm_window_error_does_not_block_background_restart() {
+        assert!(!is_alarm_notice_key("alarm-window"));
+        let mut windows = crate::ui::toast::NoticeWindows::default();
+        windows.push(UiNotice::new("alarm-window", "failed", NoticeLevel::Error));
+        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+    }
+
+    #[test]
+    fn delivered_alarm_toast_blocks_until_two_seconds_after_first_show() {
+        use crate::ui::toast::NoticeWindows;
+
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, 1, None).unwrap();
+        let deadline = now + Duration::from_secs(60);
+        let mut pending = Vec::new();
+        assert!(deliver_alarm_notices(&mut pending, clock.expired(deadline), false).is_empty());
+        let notice = deliver_alarm_notices(&mut pending, vec![], true)
+            .pop()
+            .unwrap();
+        assert_eq!(notice.key, "alarm-1");
+        let mut windows = NoticeWindows::default();
+        let id = windows.queue_mut().push(notice, None);
+        let shown = deadline + Duration::from_secs(10);
+        windows.queue_mut().expire(shown);
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        // Alt+Tab after delivery but before the first display.
+        assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        windows.queue_mut().first_shown(id, shown);
+        windows
+            .queue_mut()
+            .expire(shown + Duration::from_millis(1999));
+        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        windows.queue_mut().expire(shown + Duration::from_secs(2));
+        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+    }
 
     #[test]
     fn background_expiration_is_delivered_once_on_foreground_return() {

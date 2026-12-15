@@ -232,6 +232,7 @@ pub struct Ui {
     pub guide_fade_seconds: u8,
     pub campaign_timer: bool,
     pub guide_xp_penalty: bool,
+    pub datapack_auto_restart: bool,
     pub zone_layouts: bool,
     pub lab_layout: bool,
 }
@@ -247,6 +248,7 @@ impl Default for Ui {
             guide_fade_seconds: 0,
             campaign_timer: false,
             guide_xp_penalty: true,
+            datapack_auto_restart: true,
             zone_layouts: true,
             lab_layout: false,
         }
