@@ -1265,6 +1265,16 @@ fn pob_titles_name_the_level_they_start_at() {
         ("12~24 레벨", Some(12)),
         ("30렙 트리", Some(30)),
         ("12-24렙", Some(12)),
+        ("12—24레벨", Some(12)),
+        ("12렙 ~ 24레벨", Some(12)),
+        ("Lv.12 - Level 24", Some(12)),
+        ("12—24", Some(12)),
+        ("12레벨 4링크", Some(12)),
+        ("Act 3 — 12레벨", Some(12)),
+        ("4링크 무기 (12렙)", Some(12)),
+        ("Act 3 — 장비 4소켓", None),
+        ("4—6링크 무기", None),
+        ("Act 3 Leveling", None),
         ("렙 45", Some(45)),
         ("레벨 45~", Some(45)),
         ("초반레벨 20", Some(20)),
@@ -1282,6 +1292,33 @@ fn pob_titles_name_the_level_they_start_at() {
     ] {
         assert_eq!(title_level(title), level, "{title:?}");
     }
+}
+
+#[test]
+fn imported_level_ranges_switch_at_the_start_not_the_end() {
+    let pob = pob::parse(
+        r#"<PathOfBuilding><Build className="Ranger"/>
+<Skills>
+    <SkillSet id="1" title="Lv 1"/>
+    <SkillSet id="2" title="12렙 ~ 24레벨"><Skill label="Lv.12 - Level 24"/></SkillSet>
+</Skills>
+<Tree>
+    <Spec title="Level 1" classId="2" ascendClassId="0"/>
+    <Spec title="12—24레벨" classId="2" ascendClassId="0"/>
+</Tree></PathOfBuilding>"#,
+        &pack(),
+    )
+    .unwrap();
+    let checked = [true, true];
+    assert_eq!(pob.next_milestone_level(1, &checked, &checked), Some(12));
+    assert_eq!(pob.tree_for_level(11, &checked), Some(0));
+    assert_eq!(pob.tree_for_level(12, &checked), Some(1));
+    assert_eq!(pob.skill_set_for_level(18, &checked), Some(1));
+    let switch = pob.level_milestones(12, &checked, &checked);
+    assert_eq!(switch.trees, [(1, "12—24레벨")]);
+    assert_eq!(switch.skill_sets, [(1, "12렙 ~ 24레벨")]);
+    assert_eq!(switch.groups, ["Lv.12 - Level 24"]);
+    assert!(pob.level_milestones(24, &checked, &checked).is_empty());
 }
 
 #[test]
