@@ -183,7 +183,19 @@ impl PendingSettings {
     }
 
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
+        use exile_core::settings::{MAP_ROLL_THRESHOLD_RANGE as LIMITS, SettingKey::*};
         if let Ok(value) = text.trim().parse() {
+            if matches!(
+                key,
+                MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
+            ) && !LIMITS.contains(&value)
+            {
+                self.set_invalid_text(
+                    key,
+                    format!("{}~{} 사이여야 합니다", LIMITS.start(), LIMITS.end()),
+                );
+                return;
+            }
             self.set(key, PendingValue::Number(value));
         } else {
             self.set_invalid_text(key, "숫자 입력".into());

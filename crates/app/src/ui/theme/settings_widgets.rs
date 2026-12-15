@@ -367,7 +367,13 @@ pub(in crate::ui) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
         .line_height(theme.px(16., scale))
 }
 
-struct SliderDrag(&'static str);
+type SetSlider = std::rc::Rc<dyn Fn(Pixels, &mut gpui::Window, &mut gpui::App)>;
+pub(in crate::ui) struct SliderDrag(SetSlider);
+impl SliderDrag {
+    pub(in crate::ui) fn update(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+        (self.0)(window.mouse_position().x, window, cx);
+    }
+}
 
 fn slider_value(fraction: f32, min: u32, step: u32) -> u32 {
     let offset = fraction.clamp(0., 1.) * (100 - min) as f32;
@@ -388,10 +394,11 @@ pub(in crate::ui) fn percent_slider(
     let origin = start.clone();
     let width = theme.px(124., scale);
     let fraction = value.saturating_sub(min) as f32 / (100 - min) as f32;
-    let set = Rc::new(
+    let last = std::cell::Cell::new(value);
+    let set: SetSlider = Rc::new(
         move |x: Pixels, window: &mut gpui::Window, cx: &mut gpui::App| {
             let next = slider_value((x - start.get()) / width, min, step);
-            if next != value {
+            if last.replace(next) != next {
                 change(&next, window, cx);
             }
         },
@@ -428,15 +435,9 @@ pub(in crate::ui) fn percent_slider(
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             press(event.position.x, window, cx)
         })
-        .on_drag(SliderDrag(id), |_, _, _, cx| cx.new(|_| gpui::Empty))
-        .on_drag_move::<SliderDrag>(move |event, window, cx| {
-            if event
-                .dragged_item()
-                .downcast_ref::<SliderDrag>()
-                .is_some_and(|drag| drag.0 == id)
-            {
-                set(event.event.position.x, window, cx);
-            }
+        .on_drag(SliderDrag(set), |drag, _, window, cx| {
+            drag.update(window, cx);
+            cx.new(|_| gpui::Empty)
         })
 }
 

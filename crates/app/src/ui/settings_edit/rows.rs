@@ -491,6 +491,13 @@ impl SettingsWindow {
             .when(ready, |control| {
                 control.on_click(cx.listener(move |this, click, _, cx| {
                     if is_left_click(click) && !this.any_composing(cx) {
+                        if key == MapInfoEnabled && checked {
+                            for field in super::MAP_THRESHOLDS {
+                                let value = (field.value)(this.edits.pending.pending());
+                                this.edits.set(field.key, PendingValue::Number(value));
+                                this.edits.field_mut(field.key).reset(value.to_string(), cx);
+                            }
+                        }
                         this.edits.set(key, PendingValue::Bool(!checked));
                         cx.notify();
                     }

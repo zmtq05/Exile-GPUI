@@ -434,6 +434,12 @@ impl Render for SettingsWindow {
             .text_color(theme::SETTINGS_BODY_TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
+            .on_drag_move::<theme::SliderDrag>(|event, window, cx| {
+                if let Some(drag) = event.dragged_item().downcast_ref::<theme::SliderDrag>() {
+                    drag.update(window, cx);
+                }
+            })
+            .on_drop::<theme::SliderDrag>(theme::SliderDrag::update)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key(
                     LocalKey::Down {

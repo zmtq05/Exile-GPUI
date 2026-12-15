@@ -170,6 +170,49 @@ fn opacity_slider_clicks_and_drags_to_bounds() {
 }
 
 #[test]
+fn slider_single_move_and_release_use_latest_position() {
+    let (opened, _dir) = open(Ui {
+        overlay_opacity: 60,
+        ..Ui::default()
+    });
+    let b = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap();
+    let m = Modifiers::default();
+    let mut p = b.center();
+    opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
+    p.x = b.origin.x;
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        20
+    );
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        20
+    );
+    opened
+        .cx
+        .simulate_mouse_down(b.center(), MouseButton::Left, m);
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    p.x = b.origin.x + b.size.width + gpui::px(5.);
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        100
+    );
+}
+#[test]
 fn general_overlay_steppers_step_by_five_and_clamp_at_bounds() {
     let (mut opened, _dir) = open(Ui {
         overlay_opacity: 22,
@@ -1680,6 +1723,27 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
     assert!(!saved.map_tracker.track_side_areas);
 }
 
+#[test]
+fn disabling_map_info_restores_last_valid_threshold_and_allows_apply() {
+    let (mut opened, _dir, path) =
+        open_pending_on("[map_info]\nmin_quantity = 60\n", SettingsSection::MapInfo);
+    let input = settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity);
+    for value in ["72", "1000", ""] {
+        input.update(opened.cx, |input, cx| input.set_text(value, cx));
+        opened.cx.run_until_parked();
+    }
+    assert!(!opened.shows("settings-apply"));
+    opened.click("settings-map_info-enabled");
+    assert_eq!(
+        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "72"
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.map_info.enabled);
+    assert_eq!(saved.map_info.min_quantity, 72);
+}
 #[test]
 fn map_info_threshold_steppers_share_a_row_and_save() {
     let (mut opened, _dir, path) =
