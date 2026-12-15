@@ -851,7 +851,7 @@ impl CharacterSettings {
                                 .text_size(theme.px(theme::TEXT_SM, scale))
                                 .text_color(theme::DIM_TEXT)
                                 .debug_selector(move || selector)
-                                .child(format!("Lv {level}")),
+                                .child(format!("Lv.{level}")),
                         )
                     })
             };

@@ -1701,7 +1701,7 @@ mod view {
         let context = cx.debug_bounds("search-context").unwrap();
         let count = cx.debug_bounds("search-context-count").unwrap();
         assert!(context.contains(&count.center()));
-        assert!(count.contains(&cx.debug_bounds("3건").unwrap().center()));
+        assert!(count.contains(&cx.debug_bounds("3개").unwrap().center()));
         cx.simulate_click(context.center(), Modifiers::default());
         assert!(events.borrow().is_empty());
         for (index, category) in [

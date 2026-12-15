@@ -85,7 +85,7 @@ impl GemLabel {
                         .debug_selector(move || format!("gem-links-required-{required}"))
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::MUTED_TEXT)
-                        .child(format!("Lv {required}")),
+                        .child(format!("Lv.{required}")),
                 )
             });
         if self.indented {
