@@ -213,36 +213,51 @@ fn slider_single_move_and_release_use_latest_position() {
     );
 }
 #[test]
-fn general_overlay_steppers_step_by_five_and_clamp_at_bounds() {
+fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
     let (mut opened, _dir) = open(Ui {
-        overlay_opacity: 22,
         auto_close_minutes: 118,
         ..Ui::default()
     });
-    opened.click("settings-overlay-opacity-minus");
-    opened.click("settings-overlay-opacity-minus");
-    opened.click("settings-overlay-opacity-plus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-minus");
-
-    let changes = opened.changes();
-    let values: Vec<_> = changes
-        .iter()
-        .map(|ui| (ui.overlay_opacity, ui.auto_close_minutes))
-        .collect();
-    assert_eq!(values, [(20, 118), (25, 118), (25, 120), (25, 115)]);
+    let minutes = |opened: &Opened| -> Vec<_> {
+        opened
+            .changes()
+            .iter()
+            .map(|ui| ui.auto_close_minutes)
+            .collect()
+    };
+    assert_eq!(minutes(&opened), [120, 115]);
 
     let (mut opened, _dir) = open(Ui::default());
     opened.click("settings-auto-close-minus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-minus");
-    let values: Vec<_> = opened
-        .changes()
-        .iter()
-        .map(|ui| ui.auto_close_minutes)
-        .collect();
-    assert_eq!(values, [5, 0]);
+    assert_eq!(minutes(&opened), [5, 0]);
+}
+
+#[test]
+fn opacity_slider_shows_its_value_without_stepper_buttons_or_moving_the_track() {
+    let (mut opened, _dir) = open(Ui {
+        overlay_opacity: 22,
+        ..Ui::default()
+    });
+    let slider = "settings-overlay-opacity-slider";
+    let track = opened.cx.debug_bounds(slider).unwrap();
+    assert!(opened.shows("settings-overlay-opacity-value:22%"));
+    for (fraction, value) in [
+        (0., "settings-overlay-opacity-value:20%"),
+        (0.5, "settings-overlay-opacity-value:60%"),
+        (1., "settings-overlay-opacity-value:100%"),
+    ] {
+        opened.click_slider(slider, fraction);
+        let label = opened.cx.debug_bounds(value).unwrap();
+        assert!(track.right() < label.left());
+        assert_eq!(opened.cx.debug_bounds(slider), Some(track));
+    }
+    assert!(!opened.shows("settings-overlay-opacity-minus"));
+    assert!(!opened.shows("settings-overlay-opacity-plus"));
 }
 
 #[test]
@@ -296,6 +311,15 @@ impl Opened {
             .unwrap_or_else(|| panic!("{selector} is not rendered"));
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn click_slider(&mut self, selector: &'static str, fraction: f32) {
+        let bounds = self.cx.debug_bounds(selector).unwrap();
+        let mut position = bounds.center();
+        // The right edge itself is outside the hit area.
+        position.x =
+            (bounds.left() + bounds.size.width * fraction).min(bounds.right() - gpui::px(0.5));
+        self.cx.simulate_click(position, Modifiers::default());
     }
 
     fn shows(&mut self, selector: &'static str) -> bool {
@@ -3185,25 +3209,37 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 }
 
 #[test]
-fn guide_picture_steppers_change_independently_in_ten_percent_steps() {
+fn guide_picture_sliders_change_independently_in_ten_percent_steps() {
     let (mut opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     assert!(opened.shows("settings-layout_scale-value:70%"));
     assert!(opened.shows("settings-hint_scale-value:70%"));
-    opened.click("settings-layout_scale-minus");
-    assert!(opened.shows("settings-layout_scale-value:60%"));
-    assert!(opened.shows("settings-hint_scale-value:70%"));
-    opened.click("settings-layout_scale-minus");
-    assert!(opened.shows("settings-layout_scale-minus-disabled"));
-    for selector in [
-        "settings-hint_scale-value:80%",
-        "settings-hint_scale-value:90%",
-        "settings-hint_scale-value:100%",
+    for (fraction, value) in [
+        (0.23, "settings-layout_scale-value:60%"),
+        (0., "settings-layout_scale-value:50%"),
     ] {
-        opened.click("settings-hint_scale-plus");
-        assert!(opened.shows(selector));
+        opened.click_slider("settings-layout_scale-slider", fraction);
+        assert!(opened.shows(value));
+        assert!(opened.shows("settings-hint_scale-value:70%"));
     }
-    assert!(opened.shows("settings-hint_scale-plus-disabled"));
-    assert!(opened.shows("settings-layout_scale-value:50%"));
+    for (fraction, value) in [
+        (0.57, "settings-hint_scale-value:80%"),
+        (0.83, "settings-hint_scale-value:90%"),
+        (1., "settings-hint_scale-value:100%"),
+    ] {
+        opened.click_slider("settings-hint_scale-slider", fraction);
+        assert!(opened.shows(value));
+        assert!(opened.shows("settings-layout_scale-value:50%"));
+    }
+    for stepper in [
+        "settings-layout_scale-minus",
+        "settings-layout_scale-minus-disabled",
+        "settings-layout_scale-plus",
+        "settings-hint_scale-minus",
+        "settings-hint_scale-plus",
+        "settings-hint_scale-plus-disabled",
+    ] {
+        assert!(!opened.shows(stepper), "{stepper}");
+    }
     assert!(opened.shows("settings-apply"));
 }
 
@@ -3222,16 +3258,23 @@ fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
 
     let content = cx.debug_bounds("settings-group-가이드 폴더").unwrap();
     let rows = [
-        ["settings-layout_scale-slider", "settings-layout_scale-plus"],
-        ["settings-hint_scale-slider", "settings-hint_scale-plus"],
+        [
+            "settings-layout_scale-slider",
+            "settings-layout_scale-value:70%",
+        ],
+        [
+            "settings-hint_scale-slider",
+            "settings-hint_scale-value:70%",
+        ],
     ]
     .map(|selectors| selectors.map(|selector| cx.debug_bounds(selector).unwrap()));
-    for [slider, plus] in &rows {
+    for [slider, value] in &rows {
         // Leave room for the label to stay on one line.
         assert!(slider.left() - content.left() > gpui::px(100. / scale));
-        assert!(slider.right() < plus.left());
-        assert!(plus.right() <= content.right());
-        assert_eq!(slider.center().y, plus.center().y);
+        assert!(slider.right() < value.left());
+        assert!(value.right() <= content.right());
+        let offset = f32::from(slider.center().y - value.center().y) * scale;
+        assert!(offset.abs() <= 1., "label offset {offset}");
     }
     let pitch = f32::from(rows[1][1].center().y - rows[0][1].center().y) * scale;
     assert!((37. ..=40.).contains(&pitch), "row pitch {pitch}");

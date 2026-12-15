@@ -334,21 +334,6 @@ impl SettingsWindow {
         }
     }
 
-    fn step_overlay_opacity(&mut self, delta: i8, cx: &mut Context<Self>) {
-        let overlay_opacity = self
-            .ui
-            .overlay_opacity
-            .saturating_add_signed(delta)
-            .clamp(*OVERLAY_OPACITY_RANGE.start(), *OVERLAY_OPACITY_RANGE.end());
-        self.change(
-            Ui {
-                overlay_opacity,
-                ..self.ui.clone()
-            },
-            cx,
-        );
-    }
-
     fn step_auto_close(&mut self, delta: i8, cx: &mut Context<Self>) {
         let auto_close_minutes = self
             .ui
@@ -581,94 +566,60 @@ impl SettingsWindow {
                 .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
                 .child(self.font_size_control(scale, cx)),
         );
-        let opacity = self.ui.overlay_opacity;
-        let minutes = self.ui.auto_close_minutes;
-        let rows = [
-            (
-                "오버레이 불투명도",
-                format!("{opacity}%"),
-                Some(opacity),
-                opacity > *OVERLAY_OPACITY_RANGE.start(),
-                opacity < *OVERLAY_OPACITY_RANGE.end(),
-                [
-                    "settings-overlay-opacity-minus",
-                    "settings-overlay-opacity-plus",
-                ],
-                Self::step_overlay_opacity as fn(&mut Self, i8, &mut Context<Self>),
-            ),
-            (
-                "게임 종료 후 자동 종료",
-                if minutes == 0 {
-                    "끄기".into()
-                } else {
-                    format!("{minutes}분")
-                },
-                None,
-                minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
-                minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
-                ["settings-auto-close-minus", "settings-auto-close-plus"],
-                Self::step_auto_close,
-            ),
-        ]
-        .map(
-            |(label, value, slider, can_decrease, can_increase, [minus, plus], step)| {
-                theme::settings_card_row(theme, scale).child(
-                    theme::settings_single_row(theme, scale)
-                        .child(self.setting_label(label, None))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_shrink_0()
-                                .when_some(slider, |row, opacity| {
-                                    row.child(theme::percent_slider(
-                                        "overlay-opacity",
-                                        opacity.into(),
-                                        (*OVERLAY_OPACITY_RANGE.start()).into(),
-                                        5,
-                                        theme,
-                                        scale,
-                                        cx.listener(|this, value: &u32, _, cx| {
-                                            if !this.any_composing(cx) {
-                                                this.change(
-                                                    Ui {
-                                                        overlay_opacity: *value as u8,
-                                                        ..this.ui.clone()
-                                                    },
-                                                    cx,
-                                                );
-                                            }
-                                        }),
-                                    ))
-                                })
-                                .child(
-                                    theme::settings_stepper(theme, scale)
-                                        .child(Self::step_button(
-                                            -5,
-                                            can_decrease,
-                                            minus,
-                                            step,
-                                            scale,
-                                            cx,
-                                        ))
-                                        .child(
-                                            theme::settings_stepper_value(theme, scale)
-                                                .child(value),
-                                        )
-                                        .child(Self::step_button(
-                                            5,
-                                            can_increase,
-                                            plus,
-                                            step,
-                                            scale,
-                                            cx,
-                                        )),
-                                ),
-                        ),
-                )
-            },
+        let opacity = theme::settings_card_row(theme, scale).child(
+            theme::settings_single_row(theme, scale)
+                .child(self.setting_label("오버레이 불투명도", None))
+                .child(theme::percent_slider(
+                    "overlay-opacity",
+                    self.ui.overlay_opacity.into(),
+                    (*OVERLAY_OPACITY_RANGE.start()).into(),
+                    5,
+                    theme,
+                    scale,
+                    cx.listener(|this, value: &u32, _, cx| {
+                        if !this.any_composing(cx) {
+                            this.change(
+                                Ui {
+                                    overlay_opacity: *value as u8,
+                                    ..this.ui.clone()
+                                },
+                                cx,
+                            );
+                        }
+                    }),
+                )),
         );
-        let [opacity, auto_close] = rows;
+        let minutes = self.ui.auto_close_minutes;
+        let auto_close = theme::settings_card_row(theme, scale).child(
+            theme::settings_single_row(theme, scale)
+                .child(self.setting_label("게임 종료 후 자동 종료", None))
+                .child(
+                    theme::settings_stepper(theme, scale)
+                        .child(Self::step_button(
+                            -5,
+                            minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
+                            "settings-auto-close-minus",
+                            Self::step_auto_close,
+                            scale,
+                            cx,
+                        ))
+                        .child(
+                            theme::settings_stepper_value(theme, scale).child(if minutes == 0 {
+                                "끄기".into()
+                            } else {
+                                format!("{minutes}분")
+                            }),
+                        )
+                        .child(Self::step_button(
+                            5,
+                            minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
+                            "settings-auto-close-plus",
+                            Self::step_auto_close,
+                            scale,
+                            cx,
+                        )),
+                ),
+        );
         div()
             .flex()
             .flex_col()

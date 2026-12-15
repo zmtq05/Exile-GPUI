@@ -385,7 +385,7 @@ pub(in crate::ui) fn percent_slider(
     theme: &Theme,
     scale: f32,
     change: impl Fn(&u32, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> gpui::Stateful<Div> {
+) -> Div {
     use std::rc::Rc;
     let start = Rc::new(std::cell::Cell::new(gpui::px(0.)));
     let origin = start.clone();
@@ -401,12 +401,11 @@ pub(in crate::ui) fn percent_slider(
         },
     );
     let press = set.clone();
-    div()
+    let slider = div()
         .flex()
         .items_center()
         .w(width)
         .h(theme.px(28., scale))
-        .mx(theme.px(12., scale))
         .cursor_pointer()
         .child(
             div()
@@ -441,7 +440,23 @@ pub(in crate::ui) fn percent_slider(
         .on_drag(SliderDrag(set), |drag, _, window, cx| {
             drag.update(window, cx);
             cx.new(|_| gpui::Empty)
-        })
+        });
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .gap(theme.px(12., scale))
+        .child(slider)
+        .child(
+            // Fixed width, so the track stays put while the digits change.
+            div()
+                .flex()
+                .justify_end()
+                .w(theme.px(44., scale))
+                .whitespace_nowrap()
+                .debug_selector(move || format!("settings-{id}-value:{value}%"))
+                .child(format!("{value}%")),
+        )
 }
 
 #[test]
