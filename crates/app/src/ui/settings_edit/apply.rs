@@ -26,6 +26,7 @@ impl SettingsWindow {
                 .is_some_and(|recording| recording.unsupported)
             && !self.any_composing(cx)
             && !self.search_blocks_apply(cx)
+            && self.note_drafts.is_empty()
     }
 
     /// Blocking field errors with the page that holds their control. The page is `None` when
@@ -182,6 +183,9 @@ impl SettingsWindow {
                         }
                     })),
                 )
+            })
+            .when(!self.note_drafts.is_empty(), |band| {
+                band.child(issue("편의 도구에서 메모를 먼저 저장하세요".into(), false))
             })
             .when(self.search_blocks_apply(cx), |band| {
                 band.child(

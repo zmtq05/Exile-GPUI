@@ -1,5 +1,5 @@
 use futures::lock::Mutex;
-use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
     game::Game,
@@ -277,6 +277,8 @@ pub struct SettingsWindow {
     map_mod_search: Entity<TextInput>,
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
+    // Active tab only: field 0 is the title; each later field is a line.
+    note_drafts: BTreeMap<usize, String>,
     preset_input: Entity<TextInput>,
     qol_error: Option<String>,
     map_mod_query: String,
@@ -389,6 +391,7 @@ impl SettingsWindow {
         let mut this = Self {
             qol,
             note_inputs: Vec::new(),
+            note_drafts: BTreeMap::new(),
             preset_input,
             qol_error: None,
             focus_handle,
@@ -526,7 +529,9 @@ impl SettingsWindow {
     }
 
     fn has_unsaved_edits(&self, cx: &App) -> bool {
-        self.edits.has_unsaved_changes(cx) || self.search.has_unsaved_changes()
+        self.edits.has_unsaved_changes(cx)
+            || self.search.has_unsaved_changes()
+            || !self.note_drafts.is_empty()
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {

@@ -90,9 +90,17 @@ impl SettingsWindow {
                     )
                 })
                 .when(unsaved, |row| {
+                    let hint = if self.note_drafts.is_empty() {
+                        "바뀐 설정을 저장하면 다시 시작하면서 함께 적용됩니다"
+                    } else {
+                        "편의 도구에서 메모를 저장한 뒤 다시 시작하세요"
+                    };
                     row.child(
                         theme::settings_secondary(theme, scale)
-                            .child("바뀐 설정을 저장하면 다시 시작하면서 함께 적용됩니다"),
+                            .debug_selector(move || {
+                                format!("settings-datapack-update-unsaved:{hint}")
+                            })
+                            .child(hint),
                     )
                 })
                 .when(model.datapack_restart_failed(), |row| {

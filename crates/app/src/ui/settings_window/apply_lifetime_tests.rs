@@ -12,6 +12,7 @@ use std::{
 use exile_core::{
     geometry::PhysicalRect,
     log::LogEvent,
+    notepad,
     search_strings::SearchStrings,
     settings::{SettingKey, Settings},
 };
@@ -559,6 +560,12 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds(track).is_none());
+    assert!(
+        cx.debug_bounds(
+            "settings-datapack-update-unsaved:바뀐 설정을 저장하면 다시 시작하면서 함께 적용됩니다"
+        )
+        .is_some()
+    );
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     let restart = "settings-datapack-update-restart";
     let button = cx.debug_bounds(restart).unwrap().center();
@@ -988,6 +995,171 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
         .center();
     cx.simulate_click(center, Modifiers::default());
     cx.run_until_parked();
+}
+
+fn note_window_with_write_failure(
+    app: &mut TestAppContext,
+    case: &str,
+) -> (tempfile::TempDir, WindowHandle<SettingsWindow>) {
+    let (path, settings, session) = setup(app, case, |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(notepad::FILE);
+    let model = app.new(|_| crate::ui::notepad::QolModel::load(file.clone()));
+    // Load a writable store first. A directory at the file path then blocks atomic replacement.
+    std::fs::create_dir(file).unwrap();
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings,
+            session,
+            Vec::new(),
+            SettingsSection::Qol,
+            window,
+            cx,
+        )
+        .with_qol(model, cx)
+    });
+    std::fs::remove_file(path).unwrap();
+    (dir, handle)
+}
+
+#[test]
+fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-datapack");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(620.)));
+    handle
+        .update(cx, |view, _, cx| {
+            view.settings.update(cx, |model, cx| {
+                model.track_datapack_update(Arc::new(UpdateControl::new().0));
+                model.set_datapack_state(UpdateState::Ready {
+                    patch: "3.29.3.5".into(),
+                });
+                cx.notify();
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click(cx, "qol-line-0");
+    cx.simulate_input("미저장");
+    click(cx, "settings-section-고급");
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
+    let restart = "settings-datapack-update-restart";
+    let restarting = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, cx| view.settings.read(cx).applying)
+            .unwrap()
+    };
+    click(cx, restart);
+    assert!(!restarting(cx));
+    let hint = "settings-datapack-update-unsaved:편의 도구에서 메모를 저장한 뒤 다시 시작하세요";
+    assert!(cx.debug_bounds(hint).is_some());
+
+    click(cx, "settings-section-편의 도구");
+    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+    click(cx, "qol-retry-note");
+    click(cx, "settings-section-고급");
+    assert!(cx.debug_bounds(hint).is_none());
+    assert!(!restarting(cx));
+    click(cx, restart);
+    assert!(restarting(cx));
+}
+
+#[test]
+fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
+    let mut app = TestAppContext::single();
+    let (_dir, handle) = note_window_with_write_failure(&mut app, "note-close");
+    let closed = Rc::new(Cell::new(false));
+    let seen = closed.clone();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&handle.entity(cx).unwrap(), move |_, event, _| {
+            if matches!(event, super::SettingsEvent::Close) {
+                seen.set(true);
+            }
+        })
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-line-0");
+    cx.simulate_input("저장 전");
+    click(cx, "qol-tab-0");
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(view.note_inputs[1].read(cx).text(), "저장 전");
+            assert!(view.qol_error.is_some());
+            assert!(view.qol.read(cx).notes.tabs[0].lines[0].is_empty());
+        })
+        .unwrap();
+
+    click(cx, "settings-close");
+    assert!(cx.debug_bounds("settings-close-warning").is_some());
+    assert!(!closed.get());
+    click(cx, "settings-close-keep");
+    click(cx, "qol-retry-note");
+    click(cx, "settings-close");
+    assert!(!closed.get());
+    click(cx, "settings-close-discard");
+    assert!(closed.get());
+}
+
+#[test]
+fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-retry");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "qol-title");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("준비");
+    click(cx, "qol-line-0");
+    cx.simulate_input("장비");
+    cx.simulate_input(" 확인");
+    click(cx, "qol-add-tab");
+    assert!(cx.debug_bounds("qol-tab-1").is_none());
+    click(cx, "settings-alarm_enabled");
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    handle
+        .update(cx, |view, _, cx| {
+            view.qol.update(cx, |model, _| {
+                let now = std::time::Instant::now();
+                model
+                    .update_alarms(now, |clock| clock.start(now, 5, None))
+                    .unwrap();
+            });
+        })
+        .unwrap();
+    click(cx, "qol-retry-note");
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    assert!(cx.debug_bounds("settings-apply").is_some());
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.tabs[0].title, "준비");
+    assert_eq!(saved.tabs[0].lines, ["장비 확인"]);
+    assert_eq!(saved.alarms.len(), 1);
+    click(cx, "settings-revert");
+    click(cx, "settings-close");
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
+}
+
+#[test]
+fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-tab");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-line-0");
+    cx.simulate_input("취소");
+    cx.simulate_keystrokes("ctrl-a backspace");
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    cx.simulate_input("다음 지도");
+    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+    click(cx, "qol-add-tab");
+    click(cx, "qol-tab-0");
+    assert!(cx.debug_bounds("qol-line-value:다음 지도").is_some());
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
 }
 
 #[test]
