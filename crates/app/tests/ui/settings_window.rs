@@ -702,11 +702,12 @@ fn guide_toggles_require_a_matched_left_click_outside_composition() {
 }
 
 #[test]
-fn campaign_records_shortcut_shows_only_while_the_timer_is_on() {
+fn campaign_records_and_guide_folder_are_in_advanced() {
     let (mut opened, _dir) = open(ui("Gulim", 14));
     opened.click("settings-section-액트 가이드");
     assert!(!opened.shows("settings-open-campaign-runs"));
-    opened.click("settings-campaign-timer");
+    assert!(!opened.shows("settings-open-guide-folder"));
+    opened.click("settings-section-고급");
     assert!(opened.shows("settings-open-campaign-runs"));
 }
 
@@ -1097,7 +1098,7 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
 
 #[test]
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
-    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     assert!(!dir.path().join("guide").exists());
     opened.click("settings-open-guide-folder");
     assert!(opened.shows("settings-shortcut-error"));
@@ -1609,7 +1610,6 @@ fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
 fn map_tracker_display_and_tracking_toggles_save() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
-    assert!(opened.shows("settings-group-표시와 추적"));
     opened.click("settings-hide_when_paused");
     opened.click("settings-track_side_areas");
     opened.click("settings-track_league_mechanics");
@@ -1665,7 +1665,6 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
         "settings-min_rarity-plus",
         "settings-min_pack_size-plus",
     ];
-    assert!(opened.shows("settings-group-수치 기준치 (%, 0=끔)"));
     assert!(opened.shows("settings-min_rarity-value:끔"));
     let [quantity, rarity, pack] =
         plus.map(|selector| opened.cx.debug_bounds(selector).unwrap().center());
@@ -1769,10 +1768,13 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
 
+    assert!(!opened.shows(HOTKEY_RESET));
+    opened.click("settings-section-고급");
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
-    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_prev-value:F3"));
     assert!(opened.shows("settings-guide_hint-value:Tab"));
@@ -1791,9 +1793,9 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
     opened.click("settings-section-일반");
-    assert!(opened.shows(HOTKEY_RESET));
     assert!(opened.shows("settings-toggle_settings-value:F10"));
     assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-section-고급");
     opened.click(HOTKEY_RESET);
     opened.click("settings-apply");
     opened.cx.run_until_parked();
@@ -1806,7 +1808,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     assert!(saved.ends_with(CUSTOM_TIMING_AND_MACROS));
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::General)]
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
     );
 }
 
@@ -1912,7 +1914,6 @@ fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
     let source = format!("[hotkeys]\nguide_prev = 'F4'\n{CUSTOM_TIMING_AND_MACROS}");
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
-    opened.click("settings-section-일반");
     let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
     assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
         assert!(opened.shows(HOTKEY_RESET));

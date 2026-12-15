@@ -28,30 +28,25 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
             .child(
-                theme::settings_group(
-                    "수치 기준치 (%, 0=끔)",
-                    theme::settings_card_rows(
-                        [theme::settings_card_row(theme, scale).child(
-                            div().flex().gap(theme.px(8., scale)).children(
-                                [
-                                    (MapInfoMinQuantity, settings.min_quantity),
-                                    (MapInfoMinRarity, settings.min_rarity),
-                                    (MapInfoMinPackSize, settings.min_pack_size),
-                                ]
-                                .map(|(key, value)| {
-                                    self.map_roll_stepper(
-                                        key,
-                                        value,
-                                        ready && settings.enabled,
-                                        scale,
-                                        cx,
-                                    )
-                                }),
-                            ),
-                        )],
-                        theme,
-                        scale,
-                    ),
+                theme::settings_card_rows(
+                    [theme::settings_card_row(theme, scale).child(
+                        div().flex().gap(theme.px(8., scale)).children(
+                            [
+                                (MapInfoMinQuantity, settings.min_quantity),
+                                (MapInfoMinRarity, settings.min_rarity),
+                                (MapInfoMinPackSize, settings.min_pack_size),
+                            ]
+                            .map(|(key, value)| {
+                                self.map_roll_stepper(
+                                    key,
+                                    value,
+                                    ready && settings.enabled,
+                                    scale,
+                                    cx,
+                                )
+                            }),
+                        ),
+                    )],
                     theme,
                     scale,
                 )
@@ -277,43 +272,38 @@ impl SettingsWindow {
                             ),
                         )
                     }));
-                theme::settings_group(
-                    "모드 위험도",
-                    theme::settings_card(theme, scale)
-                        .flex_1()
-                        .min_h_0()
-                        .child(toolbar)
-                        .child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_h_0()
-                                .child(list)
-                                .child(vertical_scrollbar(
-                                    &self.map_mod_scroll,
-                                    "settings-map-mods",
-                                    scale,
-                                )),
+                theme::settings_card(theme, scale)
+                    .flex_1()
+                    .min_h_0()
+                    .child(toolbar)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(list)
+                            .child(vertical_scrollbar(
+                                &self.map_mod_scroll,
+                                "settings-map-mods",
+                                scale,
+                            )),
+                    )
+                    .when(!empty, |card| {
+                        card.child(
+                            theme::settings_secondary(theme, scale)
+                                .flex_shrink_0()
+                                .px(theme.px(14., scale))
+                                .py(theme.px(4., scale))
+                                .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_color(theme::SETTINGS_DIVIDER)
+                                .child("스크롤하여 모드 더 보기"),
                         )
-                        .when(!empty, |card| {
-                            card.child(
-                                theme::settings_secondary(theme, scale)
-                                    .flex_shrink_0()
-                                    .px(theme.px(14., scale))
-                                    .py(theme.px(4., scale))
-                                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                                    .border_color(theme::SETTINGS_DIVIDER)
-                                    .child("스크롤하여 모드 더 보기"),
-                            )
-                        }),
-                    theme,
-                    scale,
-                )
-                .flex_1()
-                .min_h_0()
-                .when(!settings.enabled, |group| group.opacity(0.55))
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .when(!settings.enabled, |group| group.opacity(0.55))
             })
             .children(
                 self.edits

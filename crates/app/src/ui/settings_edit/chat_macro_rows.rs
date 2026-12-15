@@ -47,32 +47,22 @@ impl SettingsWindow {
                     .flex_col()
                     .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
                     .when(!enabled, |group| group.opacity(0.55))
-                    .child(theme::settings_group(
-                        "빠른 이동",
-                        theme::settings_card_rows(
+                    .child(theme::settings_card_rows(
                             [
                                 self.key_row(FastTravel, keys.fast_travel, scale, cx),
                                 self.fast_travel_row(scale, cx),
                             ],
                             theme,
                             scale,
-                        ),
-                        theme,
-                        scale,
-                    ))
-                    .child(theme::settings_group(
-                        "사용자 매크로",
-                        theme::settings_card_rows(
+                        ))
+                    .child(theme::settings_card_rows(
                             [
                                 self.key_row(CustomMacros, keys.custom_macros, scale, cx),
                                 self.custom_macro_row(scale, cx),
                             ],
                             theme,
                             scale,
-                        ),
-                        theme,
-                        scale,
-                    )),
+                        )),
             )
     }
 

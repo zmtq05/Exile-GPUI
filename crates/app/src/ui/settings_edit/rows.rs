@@ -21,7 +21,7 @@ use crate::ui::{
 };
 
 impl SettingsWindow {
-    pub(in crate::ui::settings_window) fn common_hotkeys(
+    pub(in crate::ui::settings_window) fn reset_hotkeys_row(
         &self,
         scale: f32,
         cx: &Context<Self>,
@@ -46,23 +46,19 @@ impl SettingsWindow {
                 }
             },
         ));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(theme::settings_group(
-                "공통 단축키",
-                theme::settings_card_rows(
-                    self.hotkey_rows(&COMMON_HOTKEYS, scale, cx)
-                        .chain([theme::settings_card_row(theme, scale).child(reset)]),
-                    theme,
-                    scale,
-                ),
-                theme,
-                scale,
-            ))
+        theme::settings_card_row(theme, scale).child(reset)
     }
-
+    pub(in crate::ui::settings_window) fn common_hotkeys(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        theme::settings_card_rows(
+            self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
+            cx.global::<Theme>(),
+            scale,
+        )
+    }
     fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
         let settings = self.edits.pending.pending();
         if settings.vendor_alert == VendorAlertMode::Off || self.edits.is_saving() {
@@ -124,12 +120,12 @@ impl SettingsWindow {
         [
             theme::settings_card_row(theme, scale).child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("상점 갱신 배지", None))
+                    .child(self.setting_label("상인 알림 시점", Some("상인 검색어를 확인하도록 알림 배지를 마을 진입 시 또는 레벨 업 직후 표시합니다.")))
                     .child(choices),
             ),
             theme::settings_card_row(theme, scale).child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("배지 최대 레벨", None))
+                    .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다.")))
                     .child(
                         theme::settings_stepper(theme, scale)
                             .child(step(
@@ -162,16 +158,22 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
+        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx)
+    }
+    pub(in crate::ui::settings_window) fn picture_rows(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> [Div; 2] {
         let guide = &self.edits.pending.pending().guide;
-        let sizes = [
+        [
             (LayoutScale, guide.layout_scale),
             (HintScale, guide.hint_scale),
         ]
         .map(|(key, value)| {
             let control = self.percent_stepper(key, value, !self.edits.is_saving(), scale, cx);
             self.field_row(key, Some(key.label()), control, scale, cx)
-        });
-        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx).chain(sizes)
+        })
     }
 
     fn hotkey_rows(
@@ -298,27 +300,17 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         [
-            theme::settings_group(
-                "경로",
-                theme::settings_card_rows(
-                    CLIENT_PATHS
-                        .iter()
-                        .map(|&(key, label, placeholder)| {
-                            self.path_row(key, label, placeholder, scale, cx)
-                        })
-                        .chain(self.datapack_update_row(scale, cx)),
-                    theme,
-                    scale,
-                ),
+            theme::settings_card_rows(
+                CLIENT_PATHS
+                    .iter()
+                    .map(|&(key, label, placeholder)| {
+                        self.path_row(key, label, placeholder, scale, cx)
+                    })
+                    .chain(self.datapack_update_row(scale, cx)),
                 theme,
                 scale,
             ),
-            theme::settings_group(
-                GAME_EXE_NAMES_LABEL,
-                theme::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
-                theme,
-                scale,
-            ),
+            theme::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
         ]
     }
 
@@ -382,7 +374,7 @@ impl SettingsWindow {
                         |this, cx| this.add_list_draft(GameExeNames, cx),
                     )),
             );
-        self.field_row(GameExeNames, None, column, scale, cx)
+        self.field_row(GameExeNames, Some(GAME_EXE_NAMES_LABEL), column, scale, cx)
     }
 
     pub(in crate::ui::settings_window) fn screen_fields(
@@ -872,7 +864,12 @@ fn bind_edit_button(
 
 fn value_help(key: SettingKey) -> Option<&'static str> {
     Some(match key {
-        LookaheadSteps => "현재 가이드 단계부터 완료 조건을 확인할 다음 단계 수입니다.",
+        LookaheadSteps => {
+            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다."
+        }
+        GuideDir => {
+            "비워 두면 기본 내장 가이드를 사용합니다. 폴더에 액트 TOML 파일(예: act-1.toml)을 넣으면 해당 파일로 덮어씁니다."
+        }
         Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
         CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",

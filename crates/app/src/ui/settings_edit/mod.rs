@@ -24,7 +24,7 @@ mod state;
 pub(super) use self::{focus::PendingInputFocus, search::SearchEdits, state::SettingsEdits};
 
 type PathField = (SettingKey, &'static str, Option<&'static str>);
-const GUIDE_PATH: PathField = (GuideDir, "가이드 폴더", Some("자동"));
+const GUIDE_PATH: PathField = (GuideDir, "사용자 가이드 폴더", Some("자동"));
 const CLIENT_PATHS: [PathField; 3] = [
     (LogFile, "로그 파일", Some("자동")),
     (GameDir, "게임 폴더", Some("자동")),
@@ -51,35 +51,35 @@ struct NumberField {
 const TIMINGS: [NumberField; 5] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "Omni 키 길게",
+        label: "Omni 키 길게 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.omni_long_press_ms,
     },
     NumberField {
         key: LongPressMs,
-        label: "단계 키 길게",
+        label: "단계 키 길게 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
         value: |s| s.timing.long_press_ms,
     },
     NumberField {
         key: CopyWaitMs,
-        label: "복사 대기",
+        label: "복사 대기 (ms)",
         range: COPY_WAIT_MS_RANGE,
         step: 10,
         value: |s| s.timing.copy_wait_ms,
     },
     NumberField {
         key: PasteDelayMs,
-        label: "붙여넣기 간격",
+        label: "붙여넣기 간격 (ms)",
         range: PASTE_DELAY_MS_RANGE,
         step: 10,
         value: |s| s.timing.paste_delay_ms,
     },
     NumberField {
         key: WheelThrottleMs,
-        label: "휠 간격",
+        label: "휠 간격 (ms)",
         range: WHEEL_THROTTLE_MS_RANGE,
         step: 10,
         value: |s| s.timing.wheel_throttle_ms,
@@ -88,7 +88,7 @@ const TIMINGS: [NumberField; 5] = [
 
 const LOOKAHEAD: NumberField = NumberField {
     key: LookaheadSteps,
-    label: "앞보기",
+    label: "자동 진행 확인 범위",
     range: LOOKAHEAD_STEPS_RANGE,
     step: 1,
     value: |s| s.progress.lookahead_steps,
@@ -153,7 +153,20 @@ impl SettingsWindow {
             row.child(
                 div()
                     .id(label)
+                    .flex()
+                    .items_center()
+                    .gap_1()
                     .child(label)
+                    .child(
+                        div()
+                            .flex_none()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme::SETTINGS_CONTROL_BORDER)
+                            .px_1()
+                            .text_xs()
+                            .child("?"),
+                    )
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
             )
         } else {

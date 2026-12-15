@@ -255,12 +255,12 @@ impl SettingsWindow {
 fn key_section(key: SettingKey) -> SettingsSection {
     match key {
         Omni | ToggleSettings => SettingsSection::General,
-        GameDir | LogFile | DatapackDir | GameExeNames | LongPressMs | OmniLongPressMs
-        | CopyWaitMs | PasteDelayMs | WheelThrottleMs | Tolerance | Panel | ForceRedraw
-        | SaveFailedCaptures | ToggleDebug => SettingsSection::Advanced,
-        GuideDir | GuidePrev | GuideNext | GuideHint | GamePassiveTree | ToggleGuide
-        | ToggleGuideSelect | GuideEnabled | LayoutScale | HintScale | LookaheadSteps
-        | VendorAlert | VendorAlertMaxLevel => SettingsSection::Guide,
+        GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | LongPressMs
+        | OmniLongPressMs | CopyWaitMs | PasteDelayMs | WheelThrottleMs | Tolerance | Panel
+        | ForceRedraw | SaveFailedCaptures | ToggleDebug => SettingsSection::Advanced,
+        GuidePrev | GuideNext | GuideHint | GamePassiveTree | ToggleGuide | ToggleGuideSelect
+        | GuideEnabled | LayoutScale | HintScale | LookaheadSteps | VendorAlert
+        | VendorAlertMaxLevel => SettingsSection::Guide,
         MapInfoEnabled | MapInfoCritical | MapInfoWarn | MapInfoIgnored | MapInfoMinQuantity
         | MapInfoMinRarity | MapInfoMinPackSize => SettingsSection::MapInfo,
         MapTrackerEnabled
