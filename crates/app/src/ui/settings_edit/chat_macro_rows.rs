@@ -13,7 +13,7 @@ use super::{
     rows::{bind_edit_button, edit_button},
 };
 use crate::ui::{
-    fast_travel_icons,
+    icon_set::IconSet,
     theme::{self, Theme},
 };
 
@@ -75,6 +75,7 @@ impl SettingsWindow {
 
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        let icons = cx.try_global::<IconSet>();
         let list = &self.edits.pending.pending().chat_macros.fast_travel;
         let ready = !self.edits.is_saving();
         let column = div()
@@ -92,7 +93,7 @@ impl SettingsWindow {
                             .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
                             .child("짧게 누름"),
                     )
-                    .children(travel_icon(fast_travel_short(), true, theme, scale))
+                    .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
                     .child("/hideout (고정)"),
             )
             .children(list.iter().enumerate().map(|(i, dest)| {
@@ -121,7 +122,7 @@ impl SettingsWindow {
                                 .child("메뉴"),
                         )
                     })
-                    .children(travel_icon(dest, in_menu, theme, scale))
+                    .children(travel_icon(icons, dest, in_menu, theme, scale))
                     .child(
                         div()
                             .flex_1()
@@ -147,7 +148,7 @@ impl SettingsWindow {
                                     scale,
                                 )
                                 .gap(theme.px(4., scale))
-                                .children(travel_icon(dest, ready, theme, scale))
+                                .children(travel_icon(icons, dest, ready, theme, scale))
                                 .child(format!("/{dest}")),
                                 format!("settings-fast_travel-add-{dest}"),
                                 ready,
@@ -351,8 +352,16 @@ impl SettingsWindow {
     }
 }
 
-/// 목적지 이름 앞의 아이콘. 메뉴에 나오지 않는 목적지는 글자처럼 흐리게 둔다.
-fn travel_icon(destination: &str, active: bool, theme: &Theme, scale: f32) -> Option<gpui::Img> {
-    fast_travel_icons::icon(destination, theme.px(14., scale))
-        .map(|icon| icon.opacity(if active { 0.8 } else { 0.45 }))
+/// 목적지 이름 앞의 지도 핀 그림. 데이터 팩에 없으면 글자만 둔다. 메뉴에 나오지 않는 목적지는
+/// 글자처럼 흐리게 둔다.
+fn travel_icon(
+    icons: Option<&IconSet>,
+    destination: &str,
+    active: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Option<gpui::Img> {
+    icons?
+        .travel(destination, theme.px(18., scale))
+        .map(|icon| icon.when(!active, |icon| icon.opacity(0.45)))
 }

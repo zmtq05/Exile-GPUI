@@ -10,7 +10,6 @@ pub mod character_settings;
 pub mod cheatsheets;
 pub mod debug_panel;
 pub mod debug_sections;
-pub mod fast_travel_icons;
 pub(crate) mod gem_cut;
 pub mod gem_links;
 pub(crate) mod guide_hint;

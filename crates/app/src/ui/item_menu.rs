@@ -3,7 +3,7 @@ use gpui::{
 };
 
 use super::{
-    fast_travel_icons,
+    icon_set::IconSet,
     map_info::is_left_click,
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
@@ -75,6 +75,10 @@ impl EventEmitter<ItemMenuEvent> for ItemMenuWindow {}
 impl Render for ItemMenuWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
+        let icons = self
+            .travel_icons
+            .then(|| cx.try_global::<IconSet>())
+            .flatten();
         let scale = window.scale_factor();
         let notes = self.notes.iter().enumerate().map(|(index, note)| {
             div()
@@ -106,13 +110,9 @@ impl Render for ItemMenuWindow {
             .justify_between()
             .gap(theme.px(6., scale))
             .children(
-                self.travel_icons
-                    .then(|| fast_travel_icons::icon(label, theme.px(16., scale)))
-                    .flatten()
-                    .map(|icon| {
-                        icon.opacity(0.8)
-                            .debug_selector(move || format!("item-link-icon-{index}"))
-                    }),
+                icons
+                    .and_then(|icons| icons.travel(label, theme.px(20., scale)))
+                    .map(|icon| icon.debug_selector(move || format!("item-link-icon-{index}"))),
             )
             .child(
                 div()

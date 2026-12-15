@@ -23,7 +23,7 @@ const TREE_FILES: [&str; 4] = [
 const TREE_DATA: &str = r#"{ "nodes": {"10": {}}, "groups": {}, "constants": {"orbitRadii":[0], "skillsPerOrbit":[1]} }"#;
 const TREE_CHANGES: &str = r#"{"target":"3_29","versions":{"3_27":{"tag":"3.27.0g","changed":[10]},"3_9":{"tag":"3.9.0","changed":[]}}}"#;
 const EXILE_UI_NOTICE: &str = "fixture MIT notice";
-const ICON_NAMES: [&str; 18] = [
+const ICON_NAMES: [&str; 26] = [
     "quest",
     "quest_item",
     "waypoint",
@@ -34,6 +34,14 @@ const ICON_NAMES: [&str; 18] = [
     "trial",
     "buy",
     "crafting",
+    "travel_hideout",
+    "travel_kingsmarch",
+    "travel_monastery",
+    "travel_menagerie",
+    "travel_heist",
+    "travel_sanctum",
+    "travel_delve",
+    "travel_guild",
     "dir_0",
     "dir_1",
     "dir_2",

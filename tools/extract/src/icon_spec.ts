@@ -1,5 +1,6 @@
 import { parseSpriteIndex, type SpriteImage } from "pathofexile-dat/sprites.js";
 import { MissingGamePath, requireGameFile, type ReadGameFile } from "./bundles.ts";
+import type { Game } from "./config.ts";
 
 const MINIMAP_PATH = "art/2dart/minimap/player.dds";
 const MINIMAP_TILE_SIZE = 64;
@@ -7,14 +8,15 @@ const SPRITE_INDEX_PATH = "Art/UIImages1.txt";
 const SPRITE_NAME_PREFIX = "Art/2DArt/UIImages/";
 
 type IconSource = { minimap: [row: number, column: number] } | { sprite: string };
-type IconSpec = { kind: string; source: IconSource; points?: number };
+type IconSpec = { kind: string; source: IconSource; points?: number; game?: Game };
+type SpecEntry = { source?: IconSource; points?: number; game?: Game };
 type IconRect = { x: number; y: number; width: number; height: number };
 type ManifestIcon = IconRect & { kind: string; sheet: string; points?: number };
 
-// 이 설정에 쓰는 TOML 부분만 읽는다: 종류별 표, 배열/문자열 원본, 방향 각도.
+// 이 설정에 쓰는 TOML 부분만 읽는다: 종류별 표, 배열/문자열 원본, 방향 각도, 한 게임 전용 표시.
 export function parseIconSpec(text: string): IconSpec[] {
-  const entries = new Map<string, { source?: IconSource; points?: number }>();
-  let entry: { source?: IconSource; points?: number } | undefined;
+  const entries = new Map<string, SpecEntry>();
+  let entry: SpecEntry | undefined;
   for (const [index, raw] of text.split("\n").entries()) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
@@ -27,6 +29,7 @@ export function parseIconSpec(text: string): IconSpec[] {
     const minimap = /^minimap\s*=\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]\s*(?:#.*)?$/.exec(line);
     const sprite = /^sprite\s*=\s*"([^"\\]+)"\s*(?:#.*)?$/.exec(line);
     const points = /^points\s*=\s*(\d+)\s*(?:#.*)?$/.exec(line);
+    const game = /^game\s*=\s*"(poe1|poe2)"\s*(?:#.*)?$/.exec(line);
     if (entry && !entry.source && minimap) {
       const row = Number(minimap[1]);
       const column = Number(minimap[2]);
@@ -40,17 +43,25 @@ export function parseIconSpec(text: string): IconSpec[] {
     } else if (entry && entry.points === undefined && points && Number(points[1]) < 360) {
       entry.points = Number(points[1]);
       continue;
+    } else if (entry && entry.game === undefined && game) {
+      entry.game = game[1] as Game;
+      continue;
     }
     throw new Error(`icons.toml:${index + 1}: 올바르지 않은 아이콘 설정이다.`);
   }
   if (!entries.size) throw new Error("icons.toml: 아이콘 설정이 없다.");
-  return Array.from(entries, ([kind, { source, points }]) => {
+  return Array.from(entries, ([kind, { source, points, game }]) => {
     if (!source) throw new Error(`icons.toml: [${kind}]의 원본이 없다.`);
     if ((kind === "direction") !== (points !== undefined)) {
       throw new Error(`icons.toml: [${kind}]의 points는 방향 아이콘에만 필요하다.`);
     }
-    return { kind, source, points };
+    return { kind, source, points, ...(game === undefined ? {} : { game }) };
   });
+}
+
+/** `game`에서 뽑을 아이콘: 게임 표시가 없는 것과 그 게임 전용인 것. */
+export function iconsForGame(spec: IconSpec[], game: Game): IconSpec[] {
+  return spec.filter((icon) => icon.game === undefined || icon.game === game);
 }
 
 export async function collectIconAssets(patch: string, spec: IconSpec[], readGameFile: ReadGameFile): Promise<{

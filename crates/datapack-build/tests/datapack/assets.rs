@@ -164,6 +164,20 @@ fn manifest() -> Value {
         json!({"kind":kind,"sheet":"sheets/test.dds","x":((i-1)%3)*4,"y":12+((i-1)/3)*4,"width":4,"height":4})
     })
     .collect();
+    for destination in [
+        "hideout",
+        "kingsmarch",
+        "monastery",
+        "menagerie",
+        "heist",
+        "sanctum",
+        "delve",
+        "guild",
+    ] {
+        icons.push(json!({
+            "kind":format!("travel_{destination}"),"sheet":"sheets/test.dds","x":0,"y":12,"width":4,"height":4
+        }));
+    }
     icons.push(json!({
         "kind":"direction","sheet":"sheets/test.dds","x":12,"y":0,"width":28,"height":28,"points":90
     }));
@@ -386,6 +400,20 @@ fn manifest_must_include_required_icons() {
     missing_icon["icons"].as_array_mut().unwrap().remove(0);
     build.write_manifest(&missing_icon);
     build.assert_rejected("quest");
+}
+
+#[test]
+fn poe1_packs_need_every_fast_travel_icon() {
+    let build = Build::new();
+    build.stage();
+    assert_eq!(build.png("travel_delve").dimensions(), (4, 4));
+    let mut missing_icon = manifest();
+    missing_icon["icons"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|icon| icon["kind"] != "travel_delve");
+    build.write_manifest(&missing_icon);
+    build.assert_rejected("travel_delve");
 }
 
 #[test]
