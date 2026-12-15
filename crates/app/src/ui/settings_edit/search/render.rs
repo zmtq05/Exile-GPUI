@@ -602,7 +602,7 @@ impl SearchSection<'_, '_> {
                             .child(
                                 self.button(
                                     format!("search-string-{index}-delete"),
-                                    "✕",
+                                    theme::glyph::CLOSE,
                                     ButtonKind::Quiet,
                                     strings.len() > 1,
                                     Action::String(RowAction::Delete(index)),
@@ -753,7 +753,11 @@ impl SearchSection<'_, '_> {
                 );
                 self.button(
                     format!("search-issue-{index}"),
-                    format!("● {position}: {}  이동 →", issue.message),
+                    format!(
+                        "{} {position}: {}  이동 →",
+                        theme::glyph::DOT,
+                        issue.message
+                    ),
                     ButtonKind::Quiet,
                     true,
                     Action::Select(issue.list, issue.entry),

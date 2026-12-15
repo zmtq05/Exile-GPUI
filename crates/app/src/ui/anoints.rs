@@ -9,7 +9,7 @@ use exile_core::{
 use exile_platform::window::{self, WindowMode};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
-    ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*, px,
+    ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
@@ -198,15 +198,6 @@ impl AnointsView {
     }
 }
 
-/// 구역 제목·결과 개수 같은 작은 흐린 글자.
-fn caption(text: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
-    div()
-        .text_size(theme.px(theme::TEXT_SM, scale))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::MUTED_TEXT)
-        .child(text.into())
-}
-
 fn wrap(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -255,7 +246,7 @@ impl Render for AnointsView {
                     .bg(theme::FILL)
                     .px(theme.px(5., scale))
                     .child(div().flex_1().min_w_0().child(name.clone()))
-                    .child(step("-", "−", false))
+                    .child(step("-", theme::glyph::MINUS, false))
                     .child(
                         div()
                             .w(theme.px(33., scale))
@@ -264,7 +255,7 @@ impl Render for AnointsView {
                             .child(self.stock[index].to_string())
                             .debug_selector(move || format!("anoints-stock-{index}")),
                     )
-                    .child(step("+", "+", true))
+                    .child(step("+", theme::glyph::PLUS, true))
             }));
         let control = |id: &'static str, label, active, action: fn(&mut Self)| {
             theme::ledger_tab(label, active, theme, scale)
@@ -347,7 +338,7 @@ impl Render for AnointsView {
                 };
                 let label = KEYWORDS[index].label;
                 let label = if excluded {
-                    format!("− {label}")
+                    format!("{} {label}", theme::glyph::MINUS)
                 } else {
                     label.to_owned()
                 };
@@ -485,7 +476,7 @@ impl Render for AnointsView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .child(
                         wrap(theme, scale)
-                            .child(caption("보유 재고", theme, scale))
+                            .child(theme::section_title("보유 재고", theme, scale))
                             .child(
                                 theme::button("클립보드 반영", ButtonKind::Normal, theme, scale)
                                     .id("anoints-clipboard")
@@ -508,9 +499,9 @@ impl Render for AnointsView {
                     .child(chips)
                     .child(theme::divider(scale))
                     .child(
-                        caption(result_header.clone(), theme, scale).debug_selector(move || {
-                            format!("anoints-result-status:{result_header}")
-                        }),
+                        theme::section_title(result_header.clone(), theme, scale).debug_selector(
+                            move || format!("anoints-result-status:{result_header}"),
+                        ),
                     )
                     .child(results),
             )
