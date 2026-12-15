@@ -216,6 +216,16 @@ pub(super) fn ledger_header_sub(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    header_bar(title.into(), BONE, sub, theme, scale)
+}
+
+fn header_bar(
+    title: SharedString,
+    title_color: Rgba,
+    sub: Option<SharedString>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -232,8 +242,8 @@ pub(super) fn ledger_header_sub(
                 .truncate()
                 .font_family(TITLE_FONT)
                 .text_size(theme.px(FONT_SIZE, scale))
-                .text_color(BONE)
-                .child(title.into()),
+                .text_color(title_color)
+                .child(title),
         )
         .when_some(sub, |header, subtitle| {
             header.child(
@@ -254,6 +264,17 @@ pub(super) fn overlay_header(
     scale: f32,
 ) -> Div {
     ledger_header_sub(title, sub, theme, scale).h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
+}
+
+/// `overlay_header` whose title keeps its own color, e.g. a gem name in its attribute color.
+pub(super) fn overlay_header_tinted(
+    title: impl Into<SharedString>,
+    title_color: Rgba,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    header_bar(title.into(), title_color, None, theme, scale)
+        .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
 }
 
 pub(super) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div {
