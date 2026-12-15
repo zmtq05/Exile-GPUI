@@ -40,25 +40,6 @@ pub struct SourceDirs<'a> {
     pub pack_dir: &'a Path,
 }
 
-/// 설정 폴더를 지정했으면 사용자 사본이나 데이터 팩으로 대체하지 않는다.
-pub fn resolve_file(name: &str, dirs: &SourceDirs<'_>) -> Option<ResolvedFile> {
-    let (path, origin) = if let Some(dir) = dirs.guide_dir {
-        (dir.join(name), Origin::GuideDir)
-    } else {
-        let user = dirs.user_dir.join(name);
-        if user.is_file() {
-            (user, Origin::UserCopy)
-        } else {
-            (dirs.pack_dir.join("guide").join(name), Origin::Pack)
-        }
-    };
-    path.is_file().then(|| ResolvedFile {
-        name: name.to_owned(),
-        path,
-        origin,
-    })
-}
-
 /// 설정 폴더 또는 팩과 사용자 사본의 막 파일을 번호 순으로 찾는다.
 pub fn resolve_all(dirs: &SourceDirs<'_>) -> Vec<ResolvedFile> {
     let files = |dir: &Path, origin| {

@@ -2,7 +2,7 @@ use exile_core::datapack::DataPack;
 use exile_core::game::Game;
 use exile_core::guide::sources::{
     CopyOutcome, Origin, SourceDirs, copy_act, keep_copy, load_guide, reset_act, resolve_all,
-    resolve_file, stale_copies, watch_dirs,
+    stale_copies, watch_dirs,
 };
 use exile_core::state::guide_copies::{GuideCopies, GuideCopy};
 use exile_core::state::store::load_or_default;
@@ -91,7 +91,7 @@ fn guide_dir_missing_file_not_filled_from_pack() {
     let temp = Temp::new("exclusive-missing");
     temp.put("user/act-2.toml", "");
     temp.put("pack/guide/act-2.toml", "");
-    assert_eq!(resolve_file("act-2.toml", &temp.dirs(true)), None);
+    assert!(resolve_all(&temp.dirs(true)).is_empty());
 }
 
 #[test]
@@ -99,7 +99,10 @@ fn user_copy_before_pack() {
     let temp = Temp::new("user-priority");
     temp.put("user/act-1.toml", "");
     temp.put("pack/guide/act-1.toml", "");
-    let file = resolve_file("act-1.toml", &temp.dirs(false)).unwrap();
+    let file = resolve_all(&temp.dirs(false))
+        .into_iter()
+        .find(|file| file.name == "act-1.toml")
+        .unwrap();
     assert_eq!(file.origin, Origin::UserCopy);
     assert_eq!(file.path, temp.0.path().join("user/act-1.toml"));
 }
@@ -152,15 +155,21 @@ fn resolve_follows_creation() {
     let temp = Temp::new("creation");
     temp.put("pack/guide/act-1.toml", "");
     assert_eq!(
-        resolve_file("act-1.toml", &temp.dirs(false))
+        resolve_all(&temp.dirs(false))
+            .into_iter()
+            .find(|file| file.name == "act-1.toml")
             .unwrap()
             .origin,
         Origin::Pack
     );
-    assert!(resolve_file("act-1.toml", &temp.dirs(true)).is_none());
+    assert!(resolve_all(&temp.dirs(true)).is_empty());
     temp.put("custom/act-1.toml", "");
     assert_eq!(
-        resolve_file("act-1.toml", &temp.dirs(true)).unwrap().origin,
+        resolve_all(&temp.dirs(true))
+            .into_iter()
+            .find(|file| file.name == "act-1.toml")
+            .unwrap()
+            .origin,
         Origin::GuideDir
     );
 }
@@ -170,7 +179,9 @@ fn copy_then_resolve_switches_to_user_copy() {
     let temp = Temp::new("copy-resolve");
     temp.put("pack/guide/act-3.toml", "abc");
     assert_eq!(
-        resolve_file("act-3.toml", &temp.dirs(false))
+        resolve_all(&temp.dirs(false))
+            .into_iter()
+            .find(|file| file.name == "act-3.toml")
             .unwrap()
             .origin,
         Origin::Pack
@@ -181,7 +192,9 @@ fn copy_then_resolve_switches_to_user_copy() {
         b"abc"
     );
     assert_eq!(
-        resolve_file("act-3.toml", &temp.dirs(false))
+        resolve_all(&temp.dirs(false))
+            .into_iter()
+            .find(|file| file.name == "act-3.toml")
             .unwrap()
             .origin,
         Origin::UserCopy
@@ -201,7 +214,9 @@ fn reset_then_resolve_switches_back_to_pack() {
     temp.copy(3).unwrap();
     assert!(temp.reset(3).unwrap());
     assert_eq!(
-        resolve_file("act-3.toml", &temp.dirs(false))
+        resolve_all(&temp.dirs(false))
+            .into_iter()
+            .find(|file| file.name == "act-3.toml")
             .unwrap()
             .origin,
         Origin::Pack

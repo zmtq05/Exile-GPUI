@@ -88,7 +88,10 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
             report.mods[0].raw_line,
             "플레이어의 생명력 및 에너지 보호막 회복 속도 60% 감폭"
         );
-        assert_eq!(report.max_danger(), ModDanger::Critical);
+        assert_eq!(
+            report.mods.iter().map(|m| m.danger).max(),
+            Some(ModDanger::Critical)
+        );
         assert_eq!(report.critical_count(), 1);
         assert_eq!(report.warn_count(), 1);
     }
@@ -117,7 +120,7 @@ fn stash_notes_do_not_change_map_reports() {
     let settings = MapInfoSettings::default();
     let clip = "Map Tier: 16\n--------\nItem Level: 83";
     let baseline = parse_map(&item, clip, &settings).unwrap();
-    assert_eq!(baseline.max_danger(), ModDanger::Safe);
+    assert!(baseline.mods.is_empty());
     assert_eq!(baseline.unknown_mods.len(), 0);
     for note in [
         "메모: 몬스터가 원소 피해의 18%를 반사",
@@ -317,7 +320,6 @@ fn unidentified_maps_and_invalid_properties_are_reported_without_guessing() {
         assert!(report.is_uncertain());
         assert!(report.corrupted);
         assert!(report.mods.is_empty());
-        assert_eq!(report.max_danger(), ModDanger::Safe);
         assert_eq!(report.unknown_mods.len(), 0);
     }
     let item = ItemText {

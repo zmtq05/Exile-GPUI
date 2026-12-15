@@ -152,10 +152,6 @@ pub fn sheet(tab: SheetTab) -> &'static CheatSheet {
     }
 }
 
-pub fn filter_rows(tab: SheetTab, query: &str) -> Vec<&'static SheetRow> {
-    filter_tab_rows(tab, false, Some(query))
-}
-
 fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
     text.chars()
         .filter(|ch| !ch.is_whitespace())

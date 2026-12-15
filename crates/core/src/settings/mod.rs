@@ -404,11 +404,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// 처음 설정 파일을 만들기 전에 중단된 저장의 백업을 복구한다.
-    pub fn ensure_file(path: &Path) -> Result<(), SettingsSaveError> {
-        Self::ensure_file_with_font_size(path, Ui::default().font_size)
-    }
-
     /// 설정 파일이 없을 때만 지정한 기본 글자 크기로 새 파일을 만든다.
     pub fn ensure_file_with_font_size(path: &Path, font_size: u8) -> Result<(), SettingsSaveError> {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
