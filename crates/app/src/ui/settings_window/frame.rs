@@ -434,6 +434,12 @@ impl Render for SettingsWindow {
             .text_color(theme::SETTINGS_BODY_TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
+            .on_drag_move::<theme::SliderDrag>(|event, window, cx| {
+                if let Some(drag) = event.dragged_item().downcast_ref::<theme::SliderDrag>() {
+                    drag.update(window, cx);
+                }
+            })
+            .on_drop::<theme::SliderDrag>(theme::SliderDrag::update)
             .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
                 if event.button == gpui::MouseButton::Left {
                     this.size_blur = super::SizeBlur::Pressed;
@@ -638,12 +644,14 @@ impl Render for SettingsWindow {
                 })
             },
         );
-        frame.when(self.edits.show_band(), |frame| {
-            let band = self.apply_band(scale, cx);
-            frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                this.disarm_close(cx);
-            })))
-        })
+        frame
+            .when(self.edits.show_band(), |frame| {
+                let band = self.apply_band(scale, cx);
+                frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                    this.disarm_close(cx);
+                })))
+            })
+            .children(self.recording_modal(scale, cx))
     }
 }
 

@@ -102,12 +102,10 @@ pub(super) const SETTINGS_ACCENT: Rgba = ACCENT;
 pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
 pub(super) const SETTINGS_GOLD_RULE: Rgba = LINE;
 pub(super) const SETTINGS_EMBER: Rgba = color(0x9E4A4A);
-const SETTINGS_EMBER_HOVER: Rgba = color(0xB85C5C);
 pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
 const SETTINGS_TOGGLE_OFF: Rgba = color(0x1C1C1C);
 const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
 const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
-const SETTINGS_GHOST_DISABLED: Rgba = color(0x404040);
 const SETTINGS_DISABLED: Rgba = color(0x0A0A0A);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
@@ -119,7 +117,6 @@ pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL: Rgba = color(0x141414);
 const SETTINGS_BUTTON: Rgba = color(0x1C1C1C);
 pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
-const SETTINGS_SELECTED: Rgba = color(0x1F1F1F);
 const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 const SETTINGS_ERROR_BACKGROUND: Rgba = color(0x281617);
 pub(super) const SETTINGS_GAP: f32 = 6.;
@@ -848,7 +845,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .child(label.into())
 }
 
-pub(super) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+pub(in crate::ui) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()

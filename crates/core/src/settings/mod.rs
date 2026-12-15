@@ -28,7 +28,7 @@ pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
     save_settings, save_ui,
 };
-pub use validate::{binding_label, validate};
+pub use validate::{HotkeyConflict, binding_label, validate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modifiers(pub u8);

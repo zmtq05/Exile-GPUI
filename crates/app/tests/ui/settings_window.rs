@@ -151,36 +151,233 @@ fn open_configured_with_fonts(
 }
 
 #[test]
-fn general_overlay_steppers_step_by_five_and_clamp_at_bounds() {
+fn opacity_slider_ignores_drag_started_during_font_composition() {
+    let (mut opened, _dir) = open(ui("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "체", None, window, cx)
+    });
+    opened.cx.run_until_parked();
+    let thumb = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-thumb")
+        .unwrap()
+        .center();
+    let target = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap()
+        .center();
+    let m = Modifiers::default();
+    opened.cx.simulate_mouse_down(thumb, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    opened.cx.update(|window, cx| {
+        let input = opened.input.read(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        assert!(input.is_composing());
+    });
+    opened
+        .input
+        .update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    opened.cx.simulate_mouse_move(target, MouseButton::Left, m);
+    opened.cx.simulate_mouse_up(target, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty(), "{:?}", opened.changes());
+}
+
+#[test]
+fn sliders_fit_narrow_content_at_max_font_size() {
+    for (section, group, sliders) in [
+        (
+            SettingsSection::General,
+            "settings-group-화면과 오버레이",
+            &[
+                "settings-overlay-opacity-slider",
+                "settings-overlay-opacity-thumb",
+                "settings-overlay-opacity-value:100%",
+            ][..],
+        ),
+        (
+            SettingsSection::Guide,
+            "settings-group-그림 크기",
+            &[
+                "settings-layout_scale-slider",
+                "settings-layout_scale-thumb",
+                "settings-layout_scale-value:70%",
+                "settings-hint_scale-slider",
+                "settings-hint_scale-thumb",
+                "settings-hint_scale-value:70%",
+            ][..],
+        ),
+    ] {
+        let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let cx = opened.cx;
+        let scale = cx.update(|window, cx| {
+            cx.global_mut::<Theme>().font_size = 48;
+            cx.refresh_windows();
+            window.scale_factor()
+        });
+        let width = gpui::px(1280. / scale);
+        cx.simulate_resize(gpui::size(width, gpui::px(984. / scale)));
+        cx.run_until_parked();
+        let content = cx.debug_bounds(group).unwrap();
+        for &selector in sliders {
+            let b = cx.debug_bounds(selector).unwrap();
+            assert!(
+                b.size.width > gpui::px(0.)
+                    && b.left() >= content.left()
+                    && b.right() <= content.right().min(width),
+                "{selector} {b:?} {content:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn opacity_slider_clicks_and_drags_to_bounds() {
+    let (mut opened, _dir) = open(Ui::default());
+    let id = "settings-overlay-opacity-slider";
+    opened.click(id);
+    assert_eq!(opened.changes().last().unwrap().overlay_opacity, 60);
+    let b = opened.cx.debug_bounds(id).unwrap();
+    let m = Modifiers::default();
+    let mut p = b.center();
+    opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
+    p.x = b.origin.x;
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    p.x -= gpui::px(12.);
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes().last().unwrap().overlay_opacity, 20);
+}
+
+#[test]
+fn slider_accepts_single_move_from_both_thumb_edges() {
+    let mut results = Vec::new();
+    for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
+        let (opened, _dir) = open(Ui {
+            overlay_opacity: opacity,
+            ..Ui::default()
+        });
+        let track = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-slider")
+            .unwrap();
+        let thumb = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-thumb")
+            .unwrap();
+        let mut start = thumb.center();
+        start.x += thumb.size.width * offset;
+        let m = Modifiers::default();
+        opened.cx.simulate_mouse_down(start, MouseButton::Left, m);
+        opened
+            .cx
+            .simulate_mouse_move(track.center(), MouseButton::Left, m);
+        opened
+            .cx
+            .simulate_mouse_up(track.center(), MouseButton::Left, m);
+        opened.cx.run_until_parked();
+        results.push(
+            opened
+                .view
+                .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        );
+    }
+    assert_eq!(results, [60, 60, 60]);
+}
+
+#[test]
+fn slider_single_move_and_release_use_latest_position() {
+    let (opened, _dir) = open(Ui {
+        overlay_opacity: 60,
+        ..Ui::default()
+    });
+    let b = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap();
+    let m = Modifiers::default();
+    let mut p = b.center();
+    opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
+    p.x = b.origin.x;
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        20
+    );
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        20
+    );
+    opened
+        .cx
+        .simulate_mouse_down(b.center(), MouseButton::Left, m);
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    p.x = b.origin.x + b.size.width + gpui::px(5.);
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        100
+    );
+}
+#[test]
+fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
     let (mut opened, _dir) = open(Ui {
-        overlay_opacity: 22,
         auto_close_minutes: 118,
         ..Ui::default()
     });
-    opened.click("settings-overlay-opacity-minus");
-    opened.click("settings-overlay-opacity-minus");
-    opened.click("settings-overlay-opacity-plus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-minus");
-
-    let changes = opened.changes();
-    let values: Vec<_> = changes
-        .iter()
-        .map(|ui| (ui.overlay_opacity, ui.auto_close_minutes))
-        .collect();
-    assert_eq!(values, [(20, 118), (25, 118), (25, 120), (25, 115)]);
+    let minutes = |opened: &Opened| -> Vec<_> {
+        opened
+            .changes()
+            .iter()
+            .map(|ui| ui.auto_close_minutes)
+            .collect()
+    };
+    assert_eq!(minutes(&opened), [120, 115]);
 
     let (mut opened, _dir) = open(Ui::default());
     opened.click("settings-auto-close-minus");
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-minus");
-    let values: Vec<_> = opened
-        .changes()
-        .iter()
-        .map(|ui| ui.auto_close_minutes)
-        .collect();
-    assert_eq!(values, [5, 0]);
+    assert_eq!(minutes(&opened), [5, 0]);
+}
+
+#[test]
+fn opacity_slider_shows_its_value_without_stepper_buttons_or_moving_the_track() {
+    let (mut opened, _dir) = open(Ui {
+        overlay_opacity: 22,
+        ..Ui::default()
+    });
+    let slider = "settings-overlay-opacity-slider";
+    let track = opened.cx.debug_bounds(slider).unwrap();
+    assert!(opened.shows("settings-overlay-opacity-value:22%"));
+    for (fraction, value) in [
+        (0., "settings-overlay-opacity-value:20%"),
+        (0.5, "settings-overlay-opacity-value:60%"),
+        (1., "settings-overlay-opacity-value:100%"),
+    ] {
+        opened.click_slider(slider, fraction);
+        let label = opened.cx.debug_bounds(value).unwrap();
+        assert!(track.right() < label.left());
+        assert_eq!(opened.cx.debug_bounds(slider), Some(track));
+    }
+    assert!(!opened.shows("settings-overlay-opacity-minus"));
+    assert!(!opened.shows("settings-overlay-opacity-plus"));
 }
 
 #[test]
@@ -234,6 +431,13 @@ impl Opened {
             .unwrap_or_else(|| panic!("{selector} is not rendered"));
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn click_slider(&mut self, selector: &'static str, fraction: f32) {
+        let bounds = self.cx.debug_bounds(selector).unwrap();
+        let mut position = bounds.center();
+        position.x = bounds.left() + bounds.size.width * fraction;
+        self.cx.simulate_click(position, Modifiers::default());
     }
 
     fn shows(&mut self, selector: &'static str) -> bool {
@@ -1093,25 +1297,31 @@ fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
 }
 
 #[test]
-fn hotkey_hover_fits_the_keycaps_without_moving_them() {
-    let (opened, _dir, _) =
-        open_pending("[hotkeys]\nomni = '`'\ntoggle_settings = 'Ctrl+Shift+Q'\n");
+fn hotkey_controls_share_a_minimum_width_and_right_edge() {
+    let (opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nguide_next = '`'\ntoggle_guide = 'Ctrl+Shift+Q'\nguide_hint = ''\n",
+        SettingsSection::Guide,
+    );
     let cx = opened.cx;
+    let min_width = cx.update(|window, cx| cx.global::<Theme>().px(120., window.scale_factor()));
+    let unset = cx.debug_bounds("settings-guide_hint-value:(없음)").unwrap();
+    assert_eq!(unset.size.width, min_width);
     for (button, caps) in [
-        ("settings-omni-value:`", "settings-keycaps:`"),
+        ("settings-guide_next-value:`", "settings-keycaps:`"),
         (
-            "settings-toggle_settings-value:Ctrl+Shift+Q",
+            "settings-toggle_guide-value:Ctrl+Shift+Q",
             "settings-keycaps:Ctrl+Shift+Q",
         ),
     ] {
+        let control = cx.debug_bounds(button).unwrap();
         let keys = cx.debug_bounds(caps).unwrap();
+        assert!(control.size.width >= min_width);
+        assert_eq!(control.right(), unset.right());
+        assert_eq!(control.size.height, unset.size.height);
+        assert_eq!(control.center(), keys.center());
+        assert!(control.left() < keys.left() && keys.right() < control.right());
         cx.simulate_mouse_move(keys.center(), None, Modifiers::default());
         assert_eq!(cx.debug_bounds(caps), Some(keys));
-        let hover = cx.debug_bounds(button).unwrap();
-        assert_eq!(hover.center(), keys.center());
-        let padding = cx.update(|window, cx| cx.global::<Theme>().px(4., window.scale_factor()));
-        assert_eq!(hover.size.width - keys.size.width, padding * 2.);
-        assert!(hover.size.height > keys.size.height);
     }
 }
 
@@ -1498,12 +1708,19 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
 fn zone_layout_can_share_split_and_clear_without_changing_hint() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     record(&mut opened, "settings-zone_layout", "f3");
-    assert!(opened.shows("settings-apply-disabled"));
-    record(&mut opened, "settings-zone_layout", "f6");
+    assert!(opened.shows("settings-recording"));
+    assert!(opened.shows("settings-recording-conflict:이전 단계"));
+    assert!(opened.shows("settings-zone_layout-value:Tab"));
+    opened.cx.simulate_keystrokes("f6");
+    assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-apply"));
     record(&mut opened, "settings-guide_hint", "f6");
     assert!(opened.shows("settings-apply"));
+    assert!(!opened.shows("settings-zone_layout-clear"));
+    opened.click("settings-zone_layout");
+    assert!(opened.shows("settings-recording"));
     opened.click("settings-zone_layout-clear");
+    assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-zone_layout-value:(없음)"));
     assert!(opened.shows("settings-guide_hint-value:F6"));
 }
@@ -1568,18 +1785,22 @@ fn recording_suppresses_settings_close_hotkey() {
     assert!(opened.shows("settings-recording"));
     assert_recording_consumes(&mut opened, "f10", false);
     assert!(opened.events.borrow().is_empty());
-    assert!(opened.shows("settings-guide_next-value:F10"));
-    assert!(opened.shows("settings-guide_next-error:설정 창과 같은 키입니다"));
+    assert!(opened.shows("settings-recording-conflict:설정 창"));
+    assert!(!opened.shows("settings-unsupported-key"));
+    assert!(opened.shows("settings-guide_next-value:F4"));
 }
 
 #[test]
-fn conflict_disables_apply() {
+fn conflicting_key_stays_in_the_recording_modal() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-일반");
     record(&mut opened, "settings-omni", "q");
-    assert!(opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
-    assert!(opened.shows("settings-apply-disabled"));
-    opened.click("settings-apply-disabled");
+    assert!(opened.shows("settings-recording"));
+    assert!(opened.shows("settings-recording-conflict:트리 도식의 Q"));
+    assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
+    assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-record-cancel");
+    assert!(!opened.shows("settings-recording"));
     assert!(opened.events.borrow().is_empty());
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
@@ -1588,10 +1809,29 @@ fn conflict_disables_apply() {
 }
 
 #[test]
+fn recording_modal_titles_the_action_and_offers_clear_only_with_a_key() {
+    let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-toggle_guide_select");
+    assert!(opened.shows("settings-recording-title:가이드 선택"));
+    assert!(!opened.shows("settings-toggle_guide_select-clear"));
+    opened.click("settings-record-cancel");
+    opened.click("settings-section-검색 목록");
+    opened.click("settings-universal");
+    assert!(opened.shows("settings-recording-title:범용 목록"));
+    assert!(opened.shows("settings-universal-clear"));
+}
+
+#[test]
 fn clear_sets_optional_hotkey_to_none() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-검색 목록");
     assert!(opened.shows("settings-universal-value:F8"));
+    assert!(!opened.shows("settings-universal-clear"));
+    opened.click("settings-universal");
+    opened.click("settings-record-cancel");
+    assert!(opened.shows("settings-universal-value:F8"));
+    opened.click("settings-universal");
     opened.click("settings-universal-clear");
     assert!(opened.shows("settings-universal-value:(없음)"));
     assert!(opened.shows("settings-change-count:변경 1개"));
@@ -1660,7 +1900,7 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     opened.click("settings-notepad_enabled");
     assert!(!opened.shows("settings-section-qol-off"));
     opened.click("settings-toggle_notepad-value:(없음)");
-    assert!(!opened.shows("settings-toggle_notepad-value:키 입력…"));
+    assert!(!opened.shows("settings-recording"));
     opened.click("qol-add-tab");
     assert!(!opened.shows("qol-tab-2"));
     opened.click("qol-pin");
@@ -1672,7 +1912,7 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     opened.click("settings-alarm_enabled");
     assert!(opened.shows("settings-section-qol-off"));
     opened.click("settings-toggle_alarm-value:(없음)");
-    assert!(!opened.shows("settings-toggle_alarm-value:키 입력…"));
+    assert!(!opened.shows("settings-recording"));
     opened.click("qol-delete-preset-1");
     assert!(opened.shows("qol-delete-preset-1"));
     opened.click("settings-notepad_enabled");
@@ -1718,10 +1958,10 @@ fn anoints_settings_switch_off_badge_hotkey_and_missing_vendor_status() {
     opened.click("settings-anoints-enabled");
     assert!(opened.shows("settings-section-anoints-off"));
     opened.click("settings-toggle_anoints-value:(없음)");
-    assert!(!opened.shows("settings-toggle_anoints-value:키 입력…"));
+    assert!(!opened.shows("settings-recording"));
     opened.click("settings-anoints-enabled");
     opened.click("settings-toggle_anoints-value:(없음)");
-    assert!(opened.shows("settings-toggle_anoints-value:키 입력…"));
+    assert!(opened.shows("settings-recording"));
 }
 
 #[test]
@@ -1794,6 +2034,65 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
 }
 
 #[test]
+fn disabling_map_info_restores_last_valid_threshold_and_allows_apply() {
+    let (mut opened, _dir, path) =
+        open_pending_on("[map_info]\nmin_quantity = 60\n", SettingsSection::MapInfo);
+    let input = settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity);
+    for value in ["72", "1000", ""] {
+        input.update(opened.cx, |input, cx| input.set_text(value, cx));
+        opened.cx.run_until_parked();
+    }
+    assert!(!opened.shows("settings-apply"));
+    opened.click("settings-map_info-enabled");
+    assert_eq!(
+        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "72"
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.map_info.enabled);
+    assert_eq!(saved.map_info.min_quantity, 72);
+}
+
+#[test]
+fn map_info_threshold_error_sits_under_its_own_input() {
+    for (key, column, error) in [
+        (
+            SettingKey::MapInfoMinQuantity,
+            "settings-min_quantity",
+            "settings-min_quantity-error:0~999 사이여야 합니다",
+        ),
+        (
+            SettingKey::MapInfoMinRarity,
+            "settings-min_rarity",
+            "settings-min_rarity-error:0~999 사이여야 합니다",
+        ),
+        (
+            SettingKey::MapInfoMinPackSize,
+            "settings-min_pack_size",
+            "settings-min_pack_size-error:0~999 사이여야 합니다",
+        ),
+    ] {
+        let (mut opened, _dir, _) =
+            open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+        settings_edit_input(&mut opened, key)
+            .update(opened.cx, |input, cx| input.set_text("1000", cx));
+        opened.cx.run_until_parked();
+
+        let input = opened.cx.debug_bounds(column).unwrap();
+        let error = opened.cx.debug_bounds(error).unwrap();
+        let mods = opened
+            .cx
+            .debug_bounds("settings-group-모드 위험도")
+            .unwrap();
+        assert!(error.top() >= input.bottom(), "{column}");
+        assert!(error.bottom() <= mods.top(), "{column}");
+        assert!(error.left() <= input.center().x && input.center().x <= error.right());
+    }
+}
+
+#[test]
 fn map_info_threshold_steppers_share_a_row_and_save() {
     let (mut opened, _dir, path) =
         open_pending_on("[map_info]\nmin_quantity = 998\n", SettingsSection::MapInfo);
@@ -1803,7 +2102,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
         "settings-min_pack_size-plus",
     ];
     assert!(opened.shows("settings-group-수치 기준치 (%, 0=끔)"));
-    assert!(opened.shows("settings-min_rarity-value:끔"));
+    assert!(opened.shows("settings-min_rarity"));
     let [quantity, rarity, pack] =
         plus.map(|selector| opened.cx.debug_bounds(selector).unwrap().center());
     assert_eq!(quantity.y, rarity.y);
@@ -1824,11 +2123,22 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
     for selector in plus {
         opened.click(selector);
     }
-    assert!(opened.shows("settings-min_quantity-value:999%"));
+    assert_eq!(
+        settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity)
+            .read_with(opened.cx, |input, _| input.text().to_owned()),
+        "999"
+    );
     assert!(opened.shows("settings-min_quantity-plus-disabled"));
+    settings_edit_input(&mut opened, SettingKey::MapInfoMinPackSize)
+        .update(opened.cx, |input, cx| input.set_text("37", cx));
+    opened.cx.run_until_parked();
     opened.click("settings-min_pack_size-plus");
     opened.click("settings-min_rarity-minus");
-    assert!(opened.shows("settings-min_rarity-value:끔"));
+    assert_eq!(
+        settings_edit_input(&mut opened, SettingKey::MapInfoMinRarity)
+            .read_with(opened.cx, |input, _| input.text().to_owned()),
+        "0"
+    );
     opened.click("settings-min_rarity-plus");
     assert!(opened.shows("settings-change-count:변경 3개"));
     opened.click("settings-apply");
@@ -1837,7 +2147,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.map_info.min_quantity, 999);
     assert_eq!(saved.map_info.min_rarity, 5);
-    assert_eq!(saved.map_info.min_pack_size, 10);
+    assert_eq!(saved.map_info.min_pack_size, 42);
 }
 
 #[test]
@@ -1849,6 +2159,7 @@ fn map_tracker_section_records_and_clears_its_hotkey() {
     assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
     assert!(opened.shows("settings-change-count:변경 1개"));
 
+    opened.click("settings-toggle_map_tracker");
     opened.click("settings-toggle_map_tracker-clear");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
     assert!(!opened.shows("settings-apply-band"));
@@ -1872,13 +2183,13 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
 fn revert_restores_base() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-일반");
-    record(&mut opened, "settings-omni", "q");
+    record(&mut opened, "settings-omni", "f9");
+    assert!(opened.shows("settings-omni-value:F9"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     opened.click("settings-revert");
     assert!(!opened.shows("settings-close-warning"));
     assert!(opened.shows("settings-omni-value:CapsLock"));
-    assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
     assert!(!opened.shows("settings-apply-band"));
 }
 
@@ -1908,6 +2219,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
 
+    opened.click("settings-record-cancel");
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
@@ -3276,26 +3588,75 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 }
 
 #[test]
-fn guide_picture_steppers_change_independently_in_ten_percent_steps() {
+fn guide_picture_sliders_change_independently_in_ten_percent_steps() {
     let (mut opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     assert!(opened.shows("settings-layout_scale-value:70%"));
     assert!(opened.shows("settings-hint_scale-value:70%"));
-    opened.click("settings-layout_scale-minus");
-    assert!(opened.shows("settings-layout_scale-value:60%"));
-    assert!(opened.shows("settings-hint_scale-value:70%"));
-    opened.click("settings-layout_scale-minus");
-    assert!(opened.shows("settings-layout_scale-minus-disabled"));
-    for selector in [
-        "settings-hint_scale-value:80%",
-        "settings-hint_scale-value:90%",
-        "settings-hint_scale-value:100%",
+    for (fraction, value) in [
+        (0.23, "settings-layout_scale-value:60%"),
+        (0., "settings-layout_scale-value:50%"),
     ] {
-        opened.click("settings-hint_scale-plus");
-        assert!(opened.shows(selector));
+        opened.click_slider("settings-layout_scale-slider", fraction);
+        assert!(opened.shows(value));
+        assert!(opened.shows("settings-hint_scale-value:70%"));
     }
-    assert!(opened.shows("settings-hint_scale-plus-disabled"));
-    assert!(opened.shows("settings-layout_scale-value:50%"));
+    for (fraction, value) in [
+        (0.57, "settings-hint_scale-value:80%"),
+        (0.83, "settings-hint_scale-value:90%"),
+        (1., "settings-hint_scale-value:100%"),
+    ] {
+        opened.click_slider("settings-hint_scale-slider", fraction);
+        assert!(opened.shows(value));
+        assert!(opened.shows("settings-layout_scale-value:50%"));
+    }
+    for stepper in [
+        "settings-layout_scale-minus",
+        "settings-layout_scale-minus-disabled",
+        "settings-layout_scale-plus",
+        "settings-hint_scale-minus",
+        "settings-hint_scale-plus",
+        "settings-hint_scale-plus-disabled",
+    ] {
+        assert!(!opened.shows(stepper), "{stepper}");
+    }
     assert!(opened.shows("settings-apply"));
+}
+
+#[test]
+fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
+    let (opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let cx = opened.cx;
+    let scale = cx.update(|window, _| window.scale_factor());
+    let (width, height) = SettingsWindow::content_size(14);
+    assert_eq!((width, height), (780, 620));
+    cx.simulate_resize(gpui::size(
+        gpui::px(width as f32 / scale),
+        gpui::px(height as f32 / scale),
+    ));
+    cx.run_until_parked();
+
+    let content = cx.debug_bounds("settings-group-가이드 폴더").unwrap();
+    let rows = [
+        [
+            "settings-layout_scale-slider",
+            "settings-layout_scale-value:70%",
+        ],
+        [
+            "settings-hint_scale-slider",
+            "settings-hint_scale-value:70%",
+        ],
+    ]
+    .map(|selectors| selectors.map(|selector| cx.debug_bounds(selector).unwrap()));
+    for [slider, value] in &rows {
+        // Leave room for the label to stay on one line.
+        assert!(slider.left() - content.left() > gpui::px(100. / scale));
+        assert!(slider.right() < value.left());
+        assert!(value.right() <= content.right());
+        let offset = f32::from(slider.center().y - value.center().y) * scale;
+        assert!(offset.abs() <= 1., "label offset {offset}");
+    }
+    let pitch = f32::from(rows[1][1].center().y - rows[0][1].center().y) * scale;
+    assert!((37. ..=40.).contains(&pitch), "row pitch {pitch}");
 }
 
 #[test]
@@ -3550,7 +3911,7 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
         ),
         (
             "settings-section-검색 목록",
-            "settings-universal-clear",
+            "settings-universal",
             Some("settings-universal-value:F8"),
         ),
         (

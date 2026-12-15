@@ -107,7 +107,34 @@ const CAPTURE_TOLERANCE: NumberField = NumberField {
     step: 1,
     value: |s| s.capture.tolerance,
 };
-const OTHER_NUMBERS: [NumberField; 2] = [LOOKAHEAD, CAPTURE_TOLERANCE];
+
+const MAP_THRESHOLDS: [NumberField; 3] = [
+    NumberField {
+        key: MapInfoMinQuantity,
+        label: "수량",
+        range: exile_core::settings::MAP_ROLL_THRESHOLD_RANGE,
+        step: 5,
+        value: |s| s.map_info.min_quantity,
+    },
+    NumberField {
+        key: MapInfoMinRarity,
+        label: "희귀도",
+        range: exile_core::settings::MAP_ROLL_THRESHOLD_RANGE,
+        step: 5,
+        value: |s| s.map_info.min_rarity,
+    },
+    NumberField {
+        key: MapInfoMinPackSize,
+        label: "무리 규모",
+        range: exile_core::settings::MAP_ROLL_THRESHOLD_RANGE,
+        step: 5,
+        value: |s| s.map_info.min_pack_size,
+    },
+];
+const OTHER_NUMBERS: [NumberField; 5] = {
+    let [q, r, p] = MAP_THRESHOLDS;
+    [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p]
+};
 
 type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);
 const COMMON_HOTKEYS: [HotkeyField; 2] = [
