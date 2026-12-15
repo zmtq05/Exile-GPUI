@@ -2,6 +2,7 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 use exile_core::{
     cheatsheets::SheetTab,
+    ids::AreaId,
     input::{ActionKey, ActionPhase},
     item_menu::ItemMenu,
 };
@@ -9,7 +10,7 @@ use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
 use crate::{
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     tray::OverlayMenuState,
 };
 
@@ -269,8 +270,34 @@ struct PictureHold {
 
 struct HintHold {
     generation: u64,
-    session: Option<(u64, u64)>,
+    source: Option<PictureSource>,
     stage: HintStage,
+}
+
+enum PictureSource {
+    Layout(AreaId),
+    Hint { page: u64, area: u64 },
+}
+
+impl PictureSource {
+    fn capture(session: &Session, layout: bool) -> Option<Self> {
+        if layout {
+            return session.last_area_for_omni().cloned().map(Self::Layout);
+        }
+        Some(Self::Hint {
+            page: session.guide_page_generation(),
+            area: session.area_generation(),
+        })
+    }
+
+    fn matches(&self, session: &Session) -> bool {
+        match self {
+            Self::Layout(area) => session.last_area_for_omni() == Some(area),
+            Self::Hint { page, area } => {
+                *page == session.guide_page_generation() && *area == session.area_generation()
+            }
+        }
+    }
 }
 
 enum HintStage {
@@ -341,7 +368,7 @@ impl PictureHold {
                 self.request = self.request.wrapping_add(1);
                 self.hold = Some(HintHold {
                     generation,
-                    session: None,
+                    source: None,
                     stage: HintStage::Requested,
                 });
             }
@@ -414,13 +441,11 @@ impl Coordinator {
             && self.model.read_with(cx, |model, _| {
                 in_lab(model.session.last_area_for_omni().map(|area| area.as_str()))
             });
-        let session = self.model.read_with(cx, |model, _| {
-            (
-                model.session.guide_page_generation(),
-                model.session.area_generation(),
-            )
-        });
-        if hold.session.is_some_and(|previous| previous != session) {
+        if let Some(source) = &hold.source
+            && !self
+                .model
+                .read_with(cx, |model, _| source.matches(&model.session))
+        {
             hold.close(cx);
             return false;
         }
@@ -484,6 +509,7 @@ impl Coordinator {
                     .read_with(cx, |settings, _| settings.ui().zone_layouts);
                 let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
+                    hold.source = PictureSource::capture(session, layout);
                     let zone = (include_layout && layouts_on && !session.in_town())
                         .then(|| session.last_area_for_omni())
                         .flatten()
@@ -499,7 +525,6 @@ impl Coordinator {
                 if zone.is_none() && hint.is_none() {
                     return false;
                 }
-                hold.session = Some(session);
                 let request = slot.request;
                 let tx = self.menu_tx.clone();
                 HintStage::Loading {
@@ -668,6 +693,41 @@ mod tests {
         slot.cancel_queued();
         slot.cancel_queued();
         assert!(matches!(slot, OverlaySlot::Closed));
+    }
+
+    #[test]
+    fn held_zone_layout_survives_f4_in_the_same_act_until_area_change() {
+        use exile_core::{input::Action, log::LogEvent};
+        let mut session = crate::app::tests::reconnect_session(Default::default());
+        let enter = |area: &str| LogEvent::AreaGenerated {
+            area: area.into(),
+            level: 1,
+            seed: None,
+        };
+        session.apply_log(&enter("1_1_1"), 0);
+        let app = gpui::TestAppContext::single();
+        let mut cx = app.to_async();
+        let mut pictures = GuideHint::default();
+        pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
+        let hold = pictures.layout.hold.as_mut().unwrap();
+        hold.source = PictureSource::capture(&session, true);
+        let layout = hold.source.as_ref().unwrap();
+        let hint = PictureSource::capture(&session, false).unwrap();
+        let page = session.guide_page_generation();
+        let act = session.displayed().act;
+        session.apply_action(
+            Action {
+                key: ActionKey::GuideNext,
+                phase: ActionPhase::Short,
+            },
+            100,
+        );
+        assert_eq!(session.displayed().act, act);
+        assert_ne!(session.guide_page_generation(), page);
+        assert!(layout.matches(&session));
+        assert!(!hint.matches(&session));
+        session.apply_log(&enter("1_1_9a"), 200);
+        assert!(!layout.matches(&session));
     }
 
     #[test]
