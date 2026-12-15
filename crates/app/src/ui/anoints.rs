@@ -9,7 +9,7 @@ use exile_core::{
 use exile_platform::window::{self, WindowMode};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
-    ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
@@ -198,6 +198,15 @@ impl AnointsView {
     }
 }
 
+/// 구역 제목·결과 개수 같은 작은 흐린 글자.
+fn caption(text: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    div()
+        .text_size(theme.px(theme::TEXT_SM, scale))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::MUTED_TEXT)
+        .child(text.into())
+}
+
 fn wrap(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -213,12 +222,13 @@ impl Render for AnointsView {
         let tiers = &self.names;
         let inventory =
             wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
-                let step = |label, add| {
+                // `key`는 테스트 선택자용 ASCII, `label`은 화면에 보이는 기호(설정 숫자 칸과 같은 −).
+                let step = |key: &'static str, label: &'static str, add| {
                     theme::button(label, ButtonKind::Normal, theme, scale)
                         .w(theme.px(21., scale))
                         .px_0()
-                        .id((label, index))
-                        .debug_selector(move || format!("anoints-{index}-{label}"))
+                        .id((key, index))
+                        .debug_selector(move || format!("anoints-{index}-{key}"))
                         .on_click(cx.listener(move |view, click, _, cx| {
                             if is_left_click(click) {
                                 let stock = view.stock[index];
@@ -245,7 +255,7 @@ impl Render for AnointsView {
                     .bg(theme::FILL)
                     .px(theme.px(5., scale))
                     .child(div().flex_1().min_w_0().child(name.clone()))
-                    .child(step("-", false))
+                    .child(step("-", "−", false))
                     .child(
                         div()
                             .w(theme.px(33., scale))
@@ -254,7 +264,7 @@ impl Render for AnointsView {
                             .child(self.stock[index].to_string())
                             .debug_selector(move || format!("anoints-stock-{index}")),
                     )
-                    .child(step("+", true))
+                    .child(step("+", "+", true))
             }));
         let control = |id: &'static str, label, active, action: fn(&mut Self)| {
             theme::ledger_tab(label, active, theme, scale)
@@ -282,6 +292,13 @@ impl Render for AnointsView {
                         v.reset_keywords();
                     }
                 }))
+                // 둘 중 하나만 고르는 장신구 탭과 켜고 끄는 거르기를 나눈다.
+                .child(
+                    div()
+                        .w(theme::px(theme::BORDER_WIDTH, scale))
+                        .h(theme.px(16., scale))
+                        .bg(theme::LINE_STRONG),
+                )
             })
             .child(control(
                 "anoints-upgrade",
@@ -295,16 +312,28 @@ impl Render for AnointsView {
                 self.stock_only,
                 |v| v.stock_only = !v.stock_only,
             ))
-            .child(control(
-                "anoints-cost",
-                if self.descending {
-                    "비용 높은순"
-                } else {
-                    "비용 낮은순"
-                },
-                false,
-                |v| v.descending = !v.descending,
-            ));
+            // 정렬은 켜짐/꺼짐이 아니라 누를 때마다 바뀌는 동작이라 탭이 아닌 버튼으로 둔다.
+            .child(
+                theme::button(
+                    if self.descending {
+                        "비용 높은순"
+                    } else {
+                        "비용 낮은순"
+                    },
+                    ButtonKind::Normal,
+                    theme,
+                    scale,
+                )
+                .id("anoints-cost")
+                .debug_selector(|| "anoints-cost".into())
+                .on_click(cx.listener(|view, click, _, cx| {
+                    if is_left_click(click) {
+                        view.descending = !view.descending;
+                        view.reset_scroll();
+                        cx.notify();
+                    }
+                })),
+            );
         let chips = wrap(theme, scale)
             .children(self.keywords[usize::from(self.rings)].iter().map(|&index| {
                 let included = self.include.contains(&index);
@@ -456,6 +485,7 @@ impl Render for AnointsView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .child(
                         wrap(theme, scale)
+                            .child(caption("보유 재고", theme, scale))
                             .child(
                                 theme::button("클립보드 반영", ButtonKind::Normal, theme, scale)
                                     .id("anoints-clipboard")
@@ -473,16 +503,14 @@ impl Render for AnointsView {
                             ),
                     )
                     .child(inventory)
+                    .child(theme::divider(scale))
                     .child(options)
                     .child(chips)
+                    .child(theme::divider(scale))
                     .child(
-                        div()
-                            .text_color(theme::MUTED_TEXT)
-                            .debug_selector({
-                                let result_header = result_header.clone();
-                                move || format!("anoints-result-status:{result_header}")
-                            })
-                            .child(result_header),
+                        caption(result_header.clone(), theme, scale).debug_selector(move || {
+                            format!("anoints-result-status:{result_header}")
+                        }),
                     )
                     .child(results),
             )
