@@ -402,36 +402,43 @@ impl Render for GemLinksView {
             .overflow_y_scroll()
             .child(content);
         let tabs = (self.sets.len() >= 2).then(|| self.tabs(theme, scale, cx));
-        let panel = theme::panel(theme, scale)
+        // 게임 툴팁처럼 커서 옆에 뜨는 창이라 닫기 버튼이 없다. 세트가 하나면 클릭을 통과시키고,
+        // 다음 옴니 키나 게임 창 전환으로 닫힌다(젬 컷 창과 같다).
+        let panel = theme::panel_frame(theme, scale)
+            .gap_0()
             .flex_shrink_0()
             .w(theme::px(self.width as f32, scale))
             .when_some(self.max_height, |panel, height| {
                 panel.max_h(theme::px(height as f32, scale))
             })
+            .child(theme::overlay_header_tinted(
+                self.title.name.clone(),
+                self.title.color,
+                theme,
+                scale,
+            ))
             .child(
-                div()
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(self.title.color)
-                    .child(self.title.name.clone()),
-            )
-            .children(tabs)
-            .child(
-                div()
-                    .relative()
+                theme::padded(div(), theme, scale)
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .child(body)
-                    .when(scrollable, |body| {
-                        body.child(vertical_scrollbar_in_gutter(
-                            &self.scroll,
-                            "gem-links",
-                            scale,
-                        ))
-                    }),
+                    .gap(theme.px(6., scale))
+                    .children(tabs)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .min_h_0()
+                            .child(body)
+                            .when(scrollable, |body| {
+                                body.child(vertical_scrollbar_in_gutter(
+                                    &self.scroll,
+                                    "gem-links",
+                                    scale,
+                                ))
+                            }),
+                    ),
             );
         let measured = Rc::clone(&self.measured);
         let scroll = self.scroll.clone();

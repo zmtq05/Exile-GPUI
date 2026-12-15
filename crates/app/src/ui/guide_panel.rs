@@ -186,7 +186,7 @@ impl Render for GuidePanel {
                 let behind = timer.total > target;
                 footer = footer.child(
                     small(if behind {
-                        theme::WARNING_TEXT
+                        theme::TEXT
                     } else {
                         theme::MUTED_TEXT
                     })
@@ -228,7 +228,7 @@ impl Render for GuidePanel {
         if let Some(badge) = badge {
             let height = theme.px(14., scale);
             footer = footer.child(
-                small(theme::WARNING_TEXT)
+                small(theme::INFO_TEXT)
                     .debug_selector(|| "guide-vendor-badge".into())
                     .flex()
                     .items_center()

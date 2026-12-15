@@ -122,12 +122,10 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
                         size: size(thumb_w, px(metrics.thumb_height)),
                     };
                     window.paint_quad(
-                        fill(track_bounds, gpui::rgba(0x0000_0048))
-                            .corner_radii(Corners::all(radius)),
+                        fill(track_bounds, theme::SCROLL_TRACK).corner_radii(Corners::all(radius)),
                     );
                     window.paint_quad(
-                        fill(thumb_bounds, gpui::rgba(0x6e75_80bb))
-                            .corner_radii(Corners::all(radius)),
+                        fill(thumb_bounds, theme::SCROLL_THUMB).corner_radii(Corners::all(radius)),
                     );
 
                     let down_handle = handle.clone();

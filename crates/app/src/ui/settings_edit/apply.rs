@@ -210,7 +210,7 @@ impl SettingsWindow {
                             .child("앱 설정 변경\u{a0}")
                             .child(
                                 div()
-                                    .text_color(theme::SETTINGS_ACCENT)
+                                    .text_color(theme::BONE)
                                     .font_weight(FontWeight::BOLD)
                                     .child(changed.to_string()),
                             )

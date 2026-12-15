@@ -280,11 +280,9 @@ impl Render for AcquireView {
         }
         let measured = Rc::clone(&self.measured);
         let scroll = self.scroll.clone();
-        let top_padding = theme.px(3., scale);
+        let top_padding = theme.px(6., scale);
         let bottom_padding = theme.px(8., scale);
-        let gap = theme.px(6., scale);
-        let chrome =
-            top_padding + bottom_padding + gap + theme::px(2. * theme::BORDER_WIDTH, scale);
+        let chrome = top_padding + bottom_padding + theme::px(2. * theme::BORDER_WIDTH, scale);
         let list = div()
             .id("purchase-scroll")
             .debug_selector(|| "purchase-scroll".into())
@@ -297,8 +295,6 @@ impl Render for AcquireView {
             .child(body);
         let close = Rc::clone(&self.input);
         let header = theme::overlay_header("획득 표시", None, theme, scale)
-            .px_0()
-            .gap(theme.px(6., scale))
             .child(div().flex_1())
             .child(
                 div()
@@ -323,12 +319,10 @@ impl Render for AcquireView {
                         }
                     }),
             );
-        theme::panel(theme, scale)
+        theme::panel_frame(theme, scale)
+            .gap_0()
             .w(theme::px(width as f32, scale))
             .h_full()
-            .pt(top_padding)
-            .pb(bottom_padding)
-            .gap(gap)
             .on_children_prepainted(move |bounds, _, _| {
                 // Placement needs the full body height even when the viewport clips it.
                 if let Some(body) = scroll.bounds_for_item(0) {
@@ -358,6 +352,8 @@ impl Render for AcquireView {
                             div()
                                 .min_w_0()
                                 .truncate()
+                                .px(theme.px(theme::PADDING, scale))
+                                .pt(top_padding)
                                 .text_color(theme::MUTED_TEXT)
                                 .text_size(theme.px(theme::TEXT_SM, scale))
                                 .debug_selector(|| format!("gem-attributes-{summary}"))
@@ -367,13 +363,23 @@ impl Render for AcquireView {
             )
             .child(
                 div()
-                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(list)
-                    .child(vertical_scrollbar_in_gutter(&self.scroll, "acquire", scale)),
+                    .px(theme.px(theme::PADDING, scale))
+                    .pt(top_padding)
+                    .pb(bottom_padding)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(list)
+                            .child(vertical_scrollbar_in_gutter(&self.scroll, "acquire", scale)),
+                    ),
             )
     }
 }
