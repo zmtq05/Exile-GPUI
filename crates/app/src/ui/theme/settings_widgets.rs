@@ -193,63 +193,51 @@ pub(in crate::ui) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .h(theme.px(26., scale))
 }
 
-const SETTINGS_KEY_WIDTH: f32 = 120.;
+const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
 
 pub(in crate::ui) fn settings_key(
     label: Option<&str>,
-    recording: bool,
     enabled: bool,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let radius = theme.px(RADIUS, scale);
     let button = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .when(recording || label.is_none(), |button| {
-            button.w(theme.px(SETTINGS_KEY_WIDTH, scale))
-        })
+        .min_w(theme.px(SETTINGS_KEY_MIN_WIDTH, scale))
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .rounded(radius)
+        .px(theme.px(8., scale))
+        .rounded(theme.px(RADIUS, scale))
+        .border(px(BORDER_WIDTH, scale))
+        .border_color(LINE)
+        .bg(if enabled {
+            SETTINGS_INSET
+        } else {
+            SETTINGS_DISABLED
+        })
         .whitespace_nowrap()
-        .when(enabled, |button| button.cursor_pointer());
-    if recording {
-        button
-            .px(theme.px(8., scale))
-            .border(px(BORDER_WIDTH, scale))
-            .border_color(SETTINGS_EMBER)
-            .bg(SETTINGS_SELECTED)
-            .text_color(SETTINGS_ACCENT_TEXT)
-            .child("키를 누르세요…")
-    } else if let Some(label) = label {
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
+        });
+    if let Some(label) = label {
         let caps = if label.contains('+') && label != "+" {
             key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
         } else {
             settings_keycap(label, enabled, theme, scale)
         };
-        button
-            .px(theme.px(4., scale))
-            .when(enabled, |button| {
-                button.hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
-            })
-            .child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
+        button.child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
     } else {
         button
-            .px(theme.px(8., scale))
-            .border(px(BORDER_WIDTH, scale))
-            .border_color(LINE)
-            .bg(if enabled {
-                SETTINGS_INSET
+            .text_color(if enabled {
+                SETTINGS_LABEL
             } else {
-                SETTINGS_DISABLED
+                SETTINGS_DISABLED_TEXT
             })
-            .text_color(DIM_TEXT)
-            .when(enabled, |button| {
-                button.hover(|style| style.bg(SETTINGS_KEY_BACKGROUND))
-            })
-            .child("지정 안 함")
+            .child("미지정")
     }
 }
 
@@ -295,30 +283,6 @@ pub(in crate::ui) fn settings_gem_choice(
             }
         })
         .child(label)
-}
-
-pub(in crate::ui) fn settings_clear(enabled: bool, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(28., scale))
-        .px(theme.px(10., scale))
-        .rounded(theme.px(RADIUS, scale))
-        .text_color(if enabled {
-            SETTINGS_LABEL
-        } else {
-            SETTINGS_GHOST_DISABLED
-        })
-        .when(enabled, |button| {
-            button.cursor_pointer().hover(|style| {
-                style
-                    .bg(SETTINGS_CONTROL_HOVER)
-                    .text_color(SETTINGS_EMBER_HOVER)
-            })
-        })
-        .child("해제")
 }
 
 pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
@@ -381,4 +345,121 @@ pub(in crate::ui) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
         .text_color(SETTINGS_LABEL)
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(16., scale))
+}
+
+type SetSlider = std::rc::Rc<dyn Fn(Pixels, &mut gpui::Window, &mut gpui::App)>;
+pub(in crate::ui) struct SliderDrag(SetSlider);
+impl SliderDrag {
+    pub(in crate::ui) fn update(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+        (self.0)(window.mouse_position().x, window, cx);
+    }
+}
+
+fn slider_value(fraction: f32, min: u32, step: u32) -> u32 {
+    let offset = fraction.clamp(0., 1.) * (100 - min) as f32;
+    (min + (offset / step as f32).round() as u32 * step).min(100)
+}
+
+pub(in crate::ui) fn percent_slider(
+    id: &'static str,
+    value: u32,
+    min: u32,
+    step: u32,
+    theme: &Theme,
+    scale: f32,
+    change: impl Fn(&u32, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    use std::rc::Rc;
+    let track = Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
+    let measured = track.clone();
+    let preferred_track_width = theme.px(124., scale);
+    let value_width = theme.px(44., scale);
+    let fraction = value.saturating_sub(min) as f32 / (100 - min) as f32;
+    let last = std::cell::Cell::new(value);
+    let set: SetSlider = Rc::new(
+        move |x: Pixels, window: &mut gpui::Window, cx: &mut gpui::App| {
+            let bounds = track.get();
+            if bounds.size.width <= gpui::px(0.) {
+                return;
+            }
+            let next = slider_value((x - bounds.left()) / bounds.size.width, min, step);
+            if last.replace(next) != next {
+                change(&next, window, cx);
+            }
+        },
+    );
+    let press = set.clone();
+    // Keep the track as the value range while accepting presses on the overhanging thumb.
+    let radius = theme.px(6., scale);
+    let slider = div()
+        .flex()
+        .items_center()
+        .flex_1()
+        .min_w_0()
+        .px(radius)
+        .h(theme.px(28., scale))
+        .cursor_pointer()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(theme.px(4., scale))
+                .debug_selector(move || format!("settings-{id}-slider"))
+                .rounded_full()
+                .bg(SETTINGS_CONTROL_BORDER)
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(fraction))
+                        .rounded_full()
+                        .bg(SETTINGS_ACCENT),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui::relative(fraction))
+                        .ml(-radius)
+                        .top(theme.px(-4., scale))
+                        .size(radius * 2.)
+                        .debug_selector(move || format!("settings-{id}-thumb"))
+                        .rounded_full()
+                        .bg(SETTINGS_ACCENT_TEXT),
+                ),
+        )
+        .on_children_prepainted(move |bounds, _, _| measured.set(bounds[0]))
+        .id(SharedString::from(format!("slider-{id}")))
+        .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            press(event.position.x, window, cx)
+        })
+        .on_drag(SliderDrag(set), |drag, _, window, cx| {
+            drag.update(window, cx);
+            cx.new(|_| gpui::Empty)
+        });
+    div()
+        .flex()
+        .items_center()
+        .w(preferred_track_width + radius * 3. + value_width)
+        .max_w_full()
+        .min_w_0()
+        .gap(radius)
+        .child(slider)
+        .child(
+            // Fixed width, so the track stays put while the digits change.
+            div()
+                .flex()
+                .justify_end()
+                .w(value_width)
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .debug_selector(move || format!("settings-{id}-value:{value}%"))
+                .child(format!("{value}%")),
+        )
+}
+
+#[test]
+fn slider_snaps_and_clamps() {
+    assert_eq!(slider_value(-0.3, 20, 5), 20);
+    assert_eq!(slider_value(0.54, 20, 5), 65);
+    assert_eq!(slider_value(0.5, 50, 10), 80);
+    assert_eq!(slider_value(1.2, 50, 10), 100);
 }

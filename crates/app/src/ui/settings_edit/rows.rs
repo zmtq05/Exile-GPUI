@@ -1,7 +1,6 @@
 use exile_core::settings::{
-    FieldError, Hotkey, MAP_ROLL_THRESHOLD_RANGE, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP,
-    SettingKey, SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode,
-    binding_label,
+    FieldError, Hotkey, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey, SettingKey::*,
+    VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
 };
 use gpui::{ClickEvent, Context, Div, Focusable as _, SharedString, div, prelude::*};
 
@@ -14,7 +13,7 @@ use super::{
     state::Recording,
 };
 use crate::ui::{
-    hotkey_record::cancel_hint,
+    hotkey_record::{allows_esc, cancel_hint},
     map_info::is_left_click,
     pending_settings::PendingValue,
     theme::{self, Theme},
@@ -160,18 +159,34 @@ impl SettingsWindow {
     ) -> impl Iterator<Item = Div> {
         self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx)
     }
-    pub(in crate::ui::settings_window) fn picture_rows(
+
+    pub(in crate::ui::settings_window) fn picture_size_rows(
         &self,
         scale: f32,
         cx: &Context<Self>,
     ) -> [Div; 2] {
+        let theme = cx.global::<Theme>();
         let guide = &self.edits.pending.pending().guide;
         [
             (LayoutScale, guide.layout_scale),
             (HintScale, guide.hint_scale),
         ]
         .map(|(key, value)| {
-            let control = self.percent_stepper(key, value, !self.edits.is_saving(), scale, cx);
+            let control = theme::percent_slider(
+                key.name(),
+                value,
+                *PICTURE_SCALE_RANGE.start(),
+                PICTURE_SCALE_STEP,
+                theme,
+                scale,
+                cx.listener(move |this, value: &u32, _, cx| {
+                    if !this.edits.is_saving() && !this.any_composing(cx) {
+                        this.edits.set(key, PendingValue::Number(*value));
+                        cx.notify();
+                    }
+                }),
+            )
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press));
             self.field_row(key, Some(key.label()), control, scale, cx)
         })
     }
@@ -484,6 +499,13 @@ impl SettingsWindow {
             .when(ready, |control| {
                 control.on_click(cx.listener(move |this, click, _, cx| {
                     if is_left_click(click) && !this.any_composing(cx) {
+                        if key == MapInfoEnabled && checked {
+                            for field in super::MAP_THRESHOLDS {
+                                let value = (field.value)(this.edits.pending.pending());
+                                this.edits.set(field.key, PendingValue::Number(value));
+                                this.edits.field_mut(field.key).reset(value.to_string(), cx);
+                            }
+                        }
                         this.edits.set(key, PendingValue::Bool(!checked));
                         cx.notify();
                     }
@@ -500,48 +522,62 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let editing = self.edits.recording_key() == Some(key);
-        let unsupported = self
-            .edits
-            .recording
-            .as_ref()
-            .is_some_and(|recording| recording.key == key && recording.unsupported);
         let label = value.map(|key| key.label());
-        let debug_label = if editing {
-            "키 입력…".to_owned()
-        } else {
-            label.clone().unwrap_or_else(|| "(없음)".to_owned())
-        };
+        let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
         let ready = !self.edits.is_saving()
             && (key != ToggleAnoints || self.edits.pending.pending().anoints.enabled)
             && (key != ToggleNotepad || self.edits.pending.pending().qol.notepad_enabled)
             && (key != ToggleAlarm || self.edits.pending.pending().qol.alarm_enabled);
-        let control = theme::settings_key(label.as_deref(), editing, ready, theme, scale)
+        let control = theme::settings_key(label.as_deref(), ready, theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
             .when(ready, |control| {
                 control.on_click(cx.listener(move |this, click, window, cx| {
                     if is_left_click(click) && !this.any_composing(cx) {
-                        this.pending_input_focus = None;
-                        this.edits.recording = Some(Recording {
-                            key,
-                            unsupported: false,
-                        });
-                        window.focus(&this.focus_handle, cx);
-                        cx.notify();
-                    }
-                }))
-            })
-            .when(editing, |control| {
-                control.on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                    if this.edits.recording_key() == Some(key) {
-                        this.edits.cancel_recording();
-                        cx.notify();
+                        this.record_hotkey(key, value, window, cx);
                     }
                 }))
             });
-        // Required bindings keep a dimmed 해제 so every hotkey row lines up the same way.
+        let control = div()
+            .min_w_0()
+            .debug_selector(move || format!("settings-{}", key.name()))
+            .child(control);
+        let label = if key == FastTravel {
+            "빠른 이동"
+        } else {
+            binding_label(key.name())
+        };
+        self.field_row(key, Some(label), control, scale, cx)
+    }
+
+    /// Open the key recording modal for `key`, showing `current` as its present key.
+    pub fn record_hotkey(
+        &mut self,
+        key: SettingKey,
+        current: Option<Hotkey>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_input_focus = None;
+        self.edits.recording = Some(Recording {
+            current: current.map(|key| key.label()),
+            key,
+            unsupported: false,
+            conflict: None,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    pub(in crate::ui::settings_window) fn recording_modal(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let recording = self.edits.recording.as_ref()?;
+        let key = recording.key;
+        let theme = cx.global::<Theme>();
         let optional = matches!(
             key,
             GuideHint
@@ -559,110 +595,220 @@ impl SettingsWindow {
                 | FastTravel
                 | CustomMacros
         );
-        let clearable = optional && ready && value.is_some();
-        let control = div()
-            .flex()
-            .items_center()
-            .gap(theme.px(5., scale))
-            // Beside the key box, so ending a recording never moves the rows below.
-            .when(editing, |row| {
-                row.child(
-                    if unsupported {
-                        issue("지원하지 않는 키입니다".into(), false)
-                            .debug_selector(|| "settings-unsupported-key".into())
-                    } else {
-                        theme::settings_secondary(theme, scale)
-                            .debug_selector(|| "settings-recording-hint".into())
-                            .child(cancel_hint(key))
-                    }
-                    .whitespace_nowrap(),
-                )
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .debug_selector(move || format!("settings-{}", key.name()))
-                    .child(control),
-            )
-            .child(
-                theme::settings_clear(clearable, theme, scale)
-                    .id((key.name(), 1_u32))
-                    .when(optional, |button| {
-                        button.debug_selector(move || format!("settings-{}-clear", key.name()))
-                    })
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                    .when(clearable, |button| {
-                        button.on_click(cx.listener(move |this, click, _, cx| {
-                            if is_left_click(click) && !this.any_composing(cx) {
-                                this.edits.set(key, PendingValue::Hotkey(None));
-                                cx.notify();
-                            }
-                        }))
-                    }),
-            );
-        let label = if key == FastTravel {
+
+        let title = if key == FastTravel {
             "빠른 이동"
         } else {
             binding_label(key.name())
         };
-        self.field_row(key, Some(label), control, scale, cx)
+        let esc_cancels = !allows_esc(key);
+        let cancel = record_button("취소", theme, scale)
+            .gap(theme.px(5., scale))
+            .when(esc_cancels, |button| {
+                button.child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
+            });
+        let actions = div()
+            .flex()
+            .justify_end()
+            .gap(theme.px(6., scale))
+            .when(optional && recording.current.is_some(), |row| {
+                row.child(bind_edit_button(
+                    record_button("단축키 해제", theme, scale),
+                    format!("settings-{}-clear", key.name()),
+                    true,
+                    cx,
+                    move |this, cx| {
+                        this.edits.cancel_recording();
+                        this.edits.set(key, PendingValue::Hotkey(None));
+                        cx.notify();
+                    },
+                ))
+            })
+            .child(bind_edit_button(
+                cancel,
+                "settings-record-cancel".into(),
+                true,
+                cx,
+                |this, cx| {
+                    this.edits.cancel_recording();
+                    cx.notify();
+                },
+            ));
+        let current = match recording.current.as_deref() {
+            Some(label) => record_keycap(label, theme, scale),
+            None => record_keycap("없음", theme, scale)
+                .text_color(theme::DIM_TEXT)
+                .font_weight(gpui::FontWeight::NORMAL),
+        };
+        let pressed = recording.conflict.as_ref().map(|(label, _)| label.as_str());
+        let new_key = match pressed {
+            Some(label) => record_keycap(label, theme, scale)
+                .border_color(theme::DANGER_BORDER)
+                .bg(theme::DANGER_BG)
+                .text_color(theme::DANGER_TEXT),
+            None => record_keycap("?", theme, scale)
+                .border_dashed()
+                .border_b(gpui::px(theme::BORDER_WIDTH * scale))
+                .border_color(theme::ACCENT_BORDER)
+                .bg(theme::ACCENT_BG)
+                .text_color(theme::ACCENT_TEXT),
+        };
+        let slot = |caption: &'static str, cap: Div| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(theme.px(4., scale))
+                .child(
+                    div()
+                        .text_size(theme.px(theme::TEXT_XS, scale))
+                        .line_height(theme.px(12., scale))
+                        .text_color(theme::DIM_TEXT)
+                        .child(caption),
+                )
+                .child(cap)
+        };
+        let keys = div()
+            .flex()
+            .items_end()
+            .justify_center()
+            .gap(theme.px(10., scale))
+            .child(slot("현재", current).debug_selector(|| "settings-recording-current".into()))
+            .child(
+                div()
+                    .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
+                    .flex()
+                    .items_center()
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme::DIM_TEXT)
+                    .child("→"),
+            )
+            .child(slot("새 키", new_key).debug_selector(|| "settings-recording-new".into()));
+        let conflict = recording.conflict.as_ref().map(|(_, conflict)| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap_x(theme.px(2., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_color(theme::SETTINGS_ERROR)
+                .debug_selector({
+                    let label = conflict.label;
+                    move || format!("settings-recording-conflict:{label}")
+                })
+                .child(
+                    div()
+                        .px(theme.px(5., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
+                        .border(gpui::px(theme::BORDER_WIDTH * scale))
+                        .border_color(theme::LINE_STRONG)
+                        .bg(theme::FILL_STRONG)
+                        .text_color(theme::TEXT)
+                        .child(conflict.label),
+                )
+                .child(format!(
+                    "{} 같은 키예요. 다른 키를 누르세요",
+                    conflict.particle
+                ))
+        });
+        let card = div()
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(theme.px(16., scale))
+            .min_w(theme.px(240., scale))
+            .max_w(theme.px(340., scale))
+            .px(theme.px(24., scale))
+            .py(theme.px(22., scale))
+            .rounded(theme.px(theme::PANEL_RADIUS, scale))
+            .bg(theme::SETTINGS_BACKGROUND)
+            .border_1()
+            .border_color(theme::SETTINGS_CONTROL_BORDER)
+            .debug_selector(|| "settings-recording".into())
+            .child(
+                div().flex().justify_center().child(
+                    div()
+                        .px(theme.px(10., scale))
+                        .py(theme.px(3., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
+                        .border(gpui::px(theme::BORDER_WIDTH * scale))
+                        .border_color(theme::ACCENT_BORDER)
+                        .bg(theme::ACCENT_BG)
+                        .text_size(theme.px(theme::FONT_SIZE, scale))
+                        .line_height(theme.px(20., scale))
+                        .text_color(theme::ACCENT_TEXT)
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .debug_selector(move || format!("settings-recording-title:{title}"))
+                        .child(title),
+                ),
+            )
+            .child(keys)
+            .children(conflict)
+            .when(recording.unsupported, |card| {
+                card.child(
+                    issue("지원하지 않는 키예요. 다른 키를 누르세요".into(), false)
+                        .text_center()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .debug_selector(|| "settings-unsupported-key".into()),
+                )
+            })
+            .when(!esc_cancels, |card| {
+                card.child(
+                    theme::settings_secondary(theme, scale)
+                        .text_center()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .line_height(theme.px(14., scale))
+                        .debug_selector(|| "settings-recording-hint".into())
+                        .child(cancel_hint(key)),
+                )
+            })
+            .child(actions);
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(gpui::rgba(0x000000aa))
+                        .id("record-backdrop")
+                        .on_click(cx.listener(|this, event, _, cx| {
+                            if is_left_click(event) {
+                                this.edits.cancel_recording();
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(card),
+        )
     }
-
-    pub(super) fn percent_stepper(
+    fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
+        self.field_row(
+            field.key,
+            Some(field.label),
+            self.number_control(field, true, scale, cx),
+            scale,
+            cx,
+        )
+    }
+    pub(super) fn number_control(
         &self,
-        key: SettingKey,
-        value: u32,
-        ready: bool,
+        field: &'static NumberField,
+        enabled: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.global::<Theme>();
-        let (range, step) = match key {
-            LayoutScale | HintScale => (PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP as i32),
-            _ => (MAP_ROLL_THRESHOLD_RANGE, 5),
-        };
-        let button = |suffix, delta| {
-            let next = value
-                .saturating_add_signed(delta)
-                .clamp(*range.start(), *range.end());
-            let enabled = ready && next != value;
-            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
-                .id((key.name(), u32::from(delta > 0)))
-                .debug_selector(move || {
-                    let state = if enabled { "" } else { "-disabled" };
-                    format!("settings-{}-{suffix}{state}", key.name())
-                })
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, click, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
-                            this.edits.set(key, PendingValue::Number(next));
-                            cx.notify();
-                        }
-                    }))
-                })
-        };
-        let label = if value == 0 {
-            "끔".to_owned()
-        } else {
-            format!("{value}%")
-        };
-        theme::settings_stepper(theme, scale)
-            .child(button("minus", -step))
-            .child(
-                theme::settings_stepper_value(theme, scale)
-                    .child(label.clone())
-                    .debug_selector(move || format!("settings-{}-value:{label}", key.name())),
-            )
-            .child(button("plus", step))
-    }
-
-    fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
         let key = field.key;
         let theme = cx.global::<Theme>();
         let value = (field.value)(self.edits.pending.pending());
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
-        let ready = !self.edits.is_saving() && !input.is_composing();
+        let ready = enabled && !self.edits.is_saving() && !input.is_composing();
         let button = |suffix, enabled, delta| {
             theme::settings_stepper_button(delta > 0, enabled, theme, scale)
                 .id((key.name(), u32::from(delta > 0)))
@@ -685,22 +831,24 @@ impl SettingsWindow {
                     }))
                 })
         };
-        let control = theme::settings_stepper(theme, scale)
+        theme::settings_stepper(theme, scale)
             .child(button(
                 "minus",
                 ready && value > *field.range.start(),
                 -field.step,
             ))
             .child(
-                theme::settings_stepper_value(theme, scale)
-                    .child(self.text_field(key, None, scale, cx)),
+                theme::settings_stepper_value(theme, scale).child(if enabled {
+                    self.text_field(key, None, scale, cx)
+                } else {
+                    div().child(value.to_string())
+                }),
             )
             .child(button(
                 "plus",
                 ready && value < *field.range.end(),
                 field.step,
-            ));
-        self.field_row(key, Some(field.label), control, scale, cx)
+            ))
     }
 
     pub(super) fn text_field(
@@ -808,6 +956,9 @@ impl SettingsWindow {
                 .child(control)
         } else {
             theme::settings_single_row(theme, scale)
+                .when(matches!(key, LayoutScale | HintScale), |row| {
+                    row.flex_wrap()
+                })
                 .children(
                     label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
                 )
@@ -815,9 +966,6 @@ impl SettingsWindow {
         };
         theme::settings_card_row(theme, scale)
             .justify_center()
-            .when(self.edits.recording_key() == Some(key), |row| {
-                row.debug_selector(|| "settings-recording".into())
-            })
             .gap(theme.px(3., scale))
             .child(control)
             .children(issues.map(field_issue))
@@ -840,6 +988,27 @@ pub(super) fn edit_button(
         cx,
         click,
     )
+}
+
+const RECORD_KEYCAP_HEIGHT: f32 = 28.;
+
+/// A large keycap for the key recording modal.
+fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
+    theme::keycap(label.to_owned(), theme, scale)
+        .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
+        .min_w(theme.px(36., scale))
+        .px(theme.px(7., scale))
+        .text_size(theme.px(theme::TEXT_MD, scale))
+        .line_height(theme.px(16., scale))
+        .whitespace_nowrap()
+}
+
+/// A compact button for the key recording modal.
+fn record_button(label: &'static str, theme: &Theme, scale: f32) -> Div {
+    theme::settings_control(label, button_kind(true, false), theme, scale)
+        .h(theme.px(22., scale))
+        .px(theme.px(8., scale))
+        .text_size(theme.px(theme::TEXT_MD, scale))
 }
 
 fn bind_edit_button(

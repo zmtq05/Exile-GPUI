@@ -41,7 +41,7 @@ use exile_app::{
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
-    settings::{Hotkey, Settings},
+    settings::{Hotkey, SettingKey, Settings},
 };
 #[cfg(windows)]
 use exile_platform::{Hwnd, window as native_window};
@@ -143,6 +143,7 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
+        let hotkeys = base.hotkeys.clone();
         let settings = cx.new(|_| {
             UiSettings::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -236,6 +237,57 @@ fn capture_ui() -> Result<()> {
                         )
                         .with_guide_tab(tab, cx)
                     })
+                    .await;
+            }
+            // The key recording modal: an action that can be unset, and a key another action uses.
+            for (name, key, current, press) in [
+                (
+                    "settings-hotkey-record",
+                    SettingKey::GuideHint,
+                    hotkeys.guide_hint,
+                    None,
+                ),
+                (
+                    "settings-hotkey-record-conflict",
+                    SettingKey::GuideNext,
+                    Some(hotkeys.guide_next),
+                    Some("f3"),
+                ),
+            ] {
+                gallery
+                    .prepared_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::Guide,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |view, window, cx| {
+                            view.update(cx, |view, cx| view.record_hotkey(key, current, window, cx));
+                            if let Some(press) = press {
+                                window.draw(cx).clear(cx);
+                                window.dispatch_event(
+                                    PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                        keystroke: gpui::Keystroke {
+                                            modifiers: gpui::Modifiers::default(),
+                                            key: press.to_owned(),
+                                            key_char: None,
+                                        },
+                                        is_held: false,
+                                        prefer_character_input: false,
+                                    }),
+                                    cx,
+                                );
+                            }
+                        },
+                    )
                     .await;
             }
             gallery

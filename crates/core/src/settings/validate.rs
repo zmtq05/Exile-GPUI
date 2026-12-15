@@ -5,7 +5,9 @@ use serde::de::{self, Deserializer};
 
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
-use crate::input::bindings::{BindingError, ResolvedKey, build_tables_for_game};
+use crate::input::bindings::{
+    BindingError, ResolvedKey, build_tables_focused, build_tables_for_game,
+};
 use crate::map_info::{MapInfoSettings, all_rules};
 
 use super::{
@@ -247,6 +249,38 @@ impl Settings {
     ) -> Vec<FieldError> {
         validate_for_game(self, game, last_edited, resolve)
     }
+
+    /// The other binding that shares `key`'s hotkey, as its label and the 과/와 after it.
+    pub fn hotkey_conflict(
+        &self,
+        game: Game,
+        key: SettingKey,
+        resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+    ) -> Option<HotkeyConflict> {
+        let Err(BindingError::Conflict { first, second }) =
+            build_tables_focused(self, game, Some(key.name()), resolve)
+        else {
+            return None;
+        };
+        let other = if binding_key(first) == Some(key) {
+            second
+        } else if binding_key(second) == Some(key) {
+            first
+        } else {
+            return None;
+        };
+        let label = binding_label(other);
+        Some(HotkeyConflict {
+            label,
+            particle: choose(label, Particle::Gwa),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotkeyConflict {
+    pub label: &'static str,
+    pub particle: &'static str,
 }
 
 fn validate_for_game(

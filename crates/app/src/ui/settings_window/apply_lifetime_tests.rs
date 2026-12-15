@@ -990,6 +990,28 @@ fn open_section(
     (path, handle)
 }
 
+/// The recording modal refuses a key another action uses, so the clash comes from the saved file.
+fn open_guide_with_key_conflict(
+    app: &mut TestAppContext,
+    case: &str,
+) -> (PathBuf, WindowHandle<SettingsWindow>) {
+    let (path, settings, session) = setup(app, case, |_| Ok(()));
+    settings.update(app, |settings, _| {
+        settings.base.hotkeys.guide_next = settings.base.hotkeys.guide_prev;
+    });
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings,
+            session,
+            Vec::new(),
+            SettingsSection::Guide,
+            window,
+            cx,
+        )
+    });
+    (path, handle)
+}
+
 fn click(cx: &mut VisualTestContext, id: &'static str) {
     let center = cx
         .debug_bounds(id)
@@ -1200,11 +1222,8 @@ fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
 #[test]
 fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
     let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "error-jump", SettingsSection::Guide);
+    let (path, handle) = open_guide_with_key_conflict(&mut app, "error-jump");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.run_until_parked();
-    click(cx, "settings-guide_next");
-    cx.simulate_keystrokes("f3");
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
 
@@ -1222,11 +1241,8 @@ fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
 #[test]
 fn apply_band_jumps_from_guide_character_to_general() {
     let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "guide-tab-error", SettingsSection::Guide);
+    let (path, handle) = open_guide_with_key_conflict(&mut app, "guide-tab-error");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.run_until_parked();
-    click(cx, "settings-guide_next");
-    cx.simulate_keystrokes("f3");
     cx.run_until_parked();
     click(cx, "settings-guide-tab-character");
     click(cx, "settings-error-jump-guide");

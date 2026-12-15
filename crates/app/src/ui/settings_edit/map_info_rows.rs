@@ -1,6 +1,6 @@
 use exile_core::{
     map_info::{ModDanger, all_rules, effective_danger},
-    settings::{SettingKey, SettingKey::*},
+    settings::SettingKey::*,
 };
 use gpui::{Context, Div, Focusable as _, SharedString, TextRun, container_query, div, prelude::*};
 
@@ -17,6 +17,8 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        const THRESHOLD_HELP: &str =
+            "기준치 단위는 %입니다. 0(끔)을 입력하면 이 조건을 검사하지 않습니다.";
         let theme = cx.global::<Theme>();
         let settings = &self.edits.pending.pending().map_info;
         let ready = !self.edits.is_saving();
@@ -30,19 +32,29 @@ impl SettingsWindow {
                 theme::settings_card_rows(
                     [theme::settings_card_row(theme, scale).child(
                         div().flex().flex_wrap().gap(theme.px(8., scale)).children(
-                            [
-                                (MapInfoMinQuantity, settings.min_quantity),
-                                (MapInfoMinRarity, settings.min_rarity),
-                                (MapInfoMinPackSize, settings.min_pack_size),
-                            ]
-                            .map(|(key, value)| {
-                                self.map_roll_stepper(
-                                    key,
-                                    value,
-                                    ready && settings.enabled,
-                                    scale,
-                                    cx,
-                                )
+                            super::MAP_THRESHOLDS.iter().map(|field| {
+                                let issues = self
+                                    .edits
+                                    .pending
+                                    .errors()
+                                    .iter()
+                                    .filter(|error| error.key == Some(field.key));
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .items_center()
+                                    .gap(theme.px(4., scale))
+                                    .child(theme::settings_secondary(theme, scale).child(
+                                        self.setting_label(
+                                            field.label,
+                                            Some(THRESHOLD_HELP),
+                                            theme,
+                                            scale,
+                                        ),
+                                    ))
+                                    .child(self.number_control(field, settings.enabled, scale, cx))
+                                    .children(issues.map(field_issue))
                             }),
                         ),
                     )],
@@ -274,6 +286,7 @@ impl SettingsWindow {
                         )
                     }));
                 theme::settings_card(theme, scale)
+                    .debug_selector(|| "settings-map-mod-card".into())
                     .flex_1()
                     // Scroll the page when the window is too short for the font.
                     .min_h(theme.px(260., scale))
@@ -353,24 +366,5 @@ impl SettingsWindow {
                         .child("모드 검색"),
                 )
             })
-    }
-
-    fn map_roll_stepper(
-        &self,
-        key: SettingKey,
-        value: u32,
-        ready: bool,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .items_center()
-            .gap(theme.px(4., scale))
-            .child(theme::settings_secondary(theme, scale).child(key.label()))
-            .child(self.percent_stepper(key, value, ready, scale, cx))
     }
 }
