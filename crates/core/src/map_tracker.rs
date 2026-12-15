@@ -565,6 +565,10 @@ impl MapTracker {
         }
     }
 
+    pub fn has_active(&self) -> bool {
+        self.active.is_some()
+    }
+
     pub fn is_ticking(&self) -> bool {
         self.active
             .as_ref()
