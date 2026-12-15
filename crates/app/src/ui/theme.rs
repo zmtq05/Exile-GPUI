@@ -296,8 +296,8 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
         .flex()
         .items_center()
         .gap(theme.px(8., scale))
-        .mt(theme.px(16., scale))
-        .mb(theme.px(4., scale))
+        .mt(theme.px(6., scale))
+        .mb(theme.px(2., scale))
         .child(
             div()
                 .flex_shrink_0()

@@ -343,8 +343,8 @@ pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .min_h(theme.px(38., scale))
-        .py(theme.px(4., scale))
+        .min_h(theme.px(32., scale))
+        .py(theme.px(2., scale))
         .justify_center()
 }
 
