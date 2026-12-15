@@ -16,14 +16,36 @@ use exile_core::{
     pob::milestones::title_level,
     state::GemChoice,
 };
-use exile_platform::hook::tick_ms;
 use gpui::{
     Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, MouseButton,
     MouseMoveEvent, Pixels, Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-mod gems;
+pub(crate) mod gems;
+
+pub(crate) fn gem_plan_counts(session: &Session) -> Option<(usize, usize)> {
+    let gems = &session.active_plan()?.gems;
+    if gems.is_empty() {
+        return None;
+    }
+    let choices = &session.active_state().gem_choices;
+    let mut acquired = 0;
+    let mut total = 0;
+    for gem in gems.values() {
+        if choices.get(&gem.gem) != Some(&GemChoice::Skip) {
+            total += 1;
+            acquired += usize::from(gem.acquired);
+        }
+    }
+    Some((acquired, total))
+}
+
+const HOLD_DURATION: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
 pub enum CharacterEvent {
@@ -45,24 +67,36 @@ pub enum CharacterEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeleteRelease {
-    Confirmed(u8),
+pub enum HoldTarget {
+    Delete(u8),
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldRelease {
+    Confirmed(HoldTarget),
     TooShort,
     Canceled,
 }
 
 #[derive(Default)]
-pub struct DeleteHold(Option<Press>);
+pub struct ConfirmHold(Option<Press>);
 struct Press {
-    slot: u8,
+    target: HoldTarget,
     generation: u64,
-    start: u32,
+    start: Instant,
     bounds: Bounds<Pixels>,
 }
-impl DeleteHold {
-    pub fn begin(&mut self, slot: u8, generation: u64, start: u32, bounds: Bounds<Pixels>) {
+impl ConfirmHold {
+    pub fn begin(
+        &mut self,
+        target: HoldTarget,
+        generation: u64,
+        start: Instant,
+        bounds: Bounds<Pixels>,
+    ) {
         self.0 = Some(Press {
-            slot,
+            target,
             generation,
             start,
             bounds,
@@ -82,15 +116,47 @@ impl DeleteHold {
         position: Point<Pixels>,
         active: bool,
         generation: u64,
-        now: u32,
-    ) -> DeleteRelease {
+        now: Instant,
+    ) -> HoldRelease {
         self.track(position, active, generation);
         match self.0.take() {
-            Some(press) if now.wrapping_sub(press.start) >= 500 => {
-                DeleteRelease::Confirmed(press.slot)
+            Some(press) if now.saturating_duration_since(press.start) >= HOLD_DURATION => {
+                HoldRelease::Confirmed(press.target)
             }
-            Some(_) => DeleteRelease::TooShort,
-            None => DeleteRelease::Canceled,
+            Some(_) => HoldRelease::TooShort,
+            None => HoldRelease::Canceled,
+        }
+    }
+    fn target(&self) -> Option<HoldTarget> {
+        self.0.as_ref().map(|p| p.target)
+    }
+    fn clear(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+    fn fill(&self, target: HoldTarget, now: Instant) -> Option<f32> {
+        self.0.as_ref().filter(|p| p.target == target).map(|p| {
+            now.saturating_duration_since(p.start)
+                .div_duration_f32(HOLD_DURATION)
+                .min(1.)
+        })
+    }
+    fn is_animating(&self, now: Instant) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|p| now.saturating_duration_since(p.start) < HOLD_DURATION)
+    }
+}
+
+#[derive(Default)]
+struct HoldBounds {
+    slots: [Cell<Option<Bounds<Pixels>>>; 9],
+    reset: Cell<Option<Bounds<Pixels>>>,
+}
+impl HoldBounds {
+    fn cell(&self, target: HoldTarget) -> &Cell<Option<Bounds<Pixels>>> {
+        match target {
+            HoldTarget::Delete(number) => &self.slots[usize::from(number - 1)],
+            HoldTarget::Reset => &self.reset,
         }
     }
 }
@@ -100,15 +166,12 @@ pub enum CharacterViewMode {
     #[default]
     All,
     Character,
-    Gems,
 }
 
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
-    hold: DeleteHold,
-    bounds: Rc<[Cell<Option<Bounds<Pixels>>>; 9]>,
-    delete_hint: bool,
-    confirm_reset: bool,
+    hold: ConfirmHold,
+    bounds: Rc<HoldBounds>,
     rename: Option<Entity<TextInput>>,
     unacquired_only: bool,
     draft: Option<Conditions>,
@@ -118,21 +181,61 @@ pub struct CharacterSettings {
     _subscriptions: [Subscription; 2],
     _rename_submit: Option<Subscription>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterModal {
+    PermanentBonuses,
+    Gems,
+}
+
+impl EventEmitter<CharacterModal> for CharacterSettings {}
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
+
+impl CharacterSettings {
+    pub(crate) fn emit_action(
+        &mut self,
+        event: CharacterEvent,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.read(cx).session.view_generation() == generation {
+            cx.emit(event);
+        }
+    }
+    pub(crate) fn unacquired_only(&self) -> bool {
+        self.unacquired_only
+    }
+    pub(crate) fn set_unacquired_only(&mut self, value: bool, cx: &mut Context<Self>) {
+        if self.unacquired_only() != value {
+            self.unacquired_only = value;
+            cx.notify();
+        }
+    }
+}
 impl CharacterSettings {
     pub fn new(model: Entity<SessionModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut generation = model.read(cx).session.view_generation();
+        let session = &model.read(cx).session;
+        let mut generation = session.view_generation();
+        let mut slot = session.active_slot();
+        let mut conditions = session.active_state().conditions;
         let subscriptions = [
             cx.observe(&model, move |this, model, cx| {
-                let current = model.read(cx).session.view_generation();
+                let session = &model.read(cx).session;
+                let current = session.view_generation();
                 if generation != current {
-                    this.reset();
+                    this.cancel_hold();
+                    let current_slot = session.active_slot();
+                    let current_conditions = session.active_state().conditions;
+                    if slot != current_slot || conditions != current_conditions {
+                        this.reset();
+                        slot = current_slot;
+                        conditions = current_conditions;
+                    }
                     generation = current;
                 }
                 cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() && this.hold.0.take().is_some() {
+                if !window.is_window_active() && this.hold.clear() {
                     cx.notify();
                 }
             }),
@@ -141,8 +244,6 @@ impl CharacterSettings {
             model,
             hold: Default::default(),
             bounds: Rc::new(Default::default()),
-            delete_hint: false,
-            confirm_reset: false,
             rename: None,
             unacquired_only: false,
             draft: None,
@@ -158,14 +259,12 @@ impl CharacterSettings {
         cx.notify();
     }
 
-    pub(crate) fn cancel_delete_hold(&mut self) {
-        self.hold.0 = None;
+    pub(crate) fn cancel_hold(&mut self) {
+        self.hold.clear();
     }
 
     pub(crate) fn reset(&mut self) {
-        self.cancel_delete_hold();
-        self.delete_hint = false;
-        self.confirm_reset = false;
+        self.cancel_hold();
         self.draft = None;
         self.rename = None;
         self._rename_submit = None;
@@ -187,8 +286,8 @@ impl CharacterSettings {
         self._rename_submit = Some(cx.subscribe(&input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.commit_rename(cx),
         }));
+        self.cancel_hold();
         self.rename = Some(input);
-        self.confirm_reset = false;
         cx.notify();
     }
 
@@ -207,11 +306,6 @@ impl CharacterSettings {
         }
     }
 
-    fn dismiss_delete_hint(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.delete_hint) {
-            cx.notify();
-        }
-    }
     pub(crate) fn set_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         self.error = error;
         cx.notify();
@@ -229,7 +323,7 @@ impl CharacterSettings {
             CharacterEvent::Add => "add-guide".into(),
             CharacterEvent::Rename(_) => "rename-guide".into(),
             CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
-            CharacterEvent::ResetProgress => "confirm-reset-progress".into(),
+            CharacterEvent::ResetProgress => unreachable!("초기화 버튼은 길게 누르기로 별도 구성"),
             CharacterEvent::Import(_) => "import-pob".into(),
             CharacterEvent::CopyPob { .. } => "copy-pob".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
@@ -247,10 +341,8 @@ impl CharacterSettings {
         };
         item.id(id).when(enabled, |item| {
             item.on_click(cx.listener(move |view, click, _, cx| {
-                if is_action_click(click)
-                    && view.model.read(cx).session.view_generation() == generation
-                {
-                    cx.emit(event.clone());
+                if is_action_click(click) {
+                    view.emit_action(event.clone(), generation, cx);
                 }
             }))
         })
@@ -267,125 +359,163 @@ impl CharacterSettings {
         let number = row.number;
         let can_delete = row.can_delete();
         let selected = number == active;
-        let mut status = Vec::new();
-        if selected {
-            status.push("사용 중".into());
-        }
-        if !row.writable {
-            status.push("읽기 전용".into());
-        }
-        if let Some(act) = row.guide_max_act {
-            status.push(format!("{act}막"));
-        }
+        let status = slot_status(&row);
         let label = guide_row_label(number, &row.label);
-        let pick = theme::settings_control_hover(
-            div()
-                .flex()
-                .items_center()
-                .self_stretch()
-                .pl(theme.px(8., scale)),
-            selected,
-        )
-        .gap(theme.px(6., scale))
-        .flex_1()
-        .min_w_0()
-        .debug_selector(|| format!("character-slot-{number}"))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .debug_selector({
-                    let label = label.clone();
-                    move || format!("character-slot-name-{number}:{label}")
-                })
-                .child(label),
-        )
-        .when(!status.is_empty(), |pick| {
-            let status = status.join(" | ");
-            pick.child(
-                div()
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_right()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(if selected {
-                        theme::BODY_TEXT
-                    } else {
-                        theme::MUTED_TEXT
-                    })
-                    .debug_selector(|| format!("character-slot-status-{number}"))
-                    .child(
-                        div()
-                            .debug_selector(|| format!("character-slot-status-{number}:{status}"))
-                            .child(status),
-                    ),
-            )
-        });
-        let row = theme::settings_choice(selected, theme, scale)
-            .pl_0()
-            .w_full()
+        let pick = div()
+            .flex()
+            .items_center()
+            .self_stretch()
+            .min_h(theme.px(28., scale))
+            .pl(theme.px(8., scale))
+            .pr(theme.px(6., scale))
+            .gap(theme.px(6., scale))
+            .flex_1()
             .min_w_0()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .child(Self::action(
-                pick,
-                CharacterEvent::Select(number),
-                generation,
-                true,
-                cx,
-            ));
-        if !can_delete {
-            return row;
-        }
-        let index = usize::from(number - 1);
-        let fill = self
-            .hold
-            .0
-            .as_ref()
-            .filter(|p| p.slot == number)
-            .map(|p| tick_ms().wrapping_sub(p.start).min(500) as f32 / 500.);
-        let bounds = self.bounds.clone();
-        // Only the slot name takes the selected row's weight.
-        let delete =
-            theme::settings_control_hover(theme::settings_choice(false, theme, scale), false)
-                .font_weight(FontWeight::NORMAL);
-        row.child(
-            div()
-                .flex_shrink_0()
-                .on_children_prepainted(move |children, _, _| {
-                    bounds[index].set(children.first().copied())
-                })
-                .child(
-                    delete
-                        .relative()
+            .debug_selector(|| format!("character-slot-{number}"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector({
+                        let label = label.clone();
+                        move || format!("character-slot-name-{number}:{label}")
+                    })
+                    .child(label),
+            )
+            .when(!status.is_empty(), |pick| {
+                let status = status.join(" | ");
+                pick.child(
+                    div()
+                        .flex_shrink_0()
                         .whitespace_nowrap()
-                        .children(fill.map(|fill| {
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .h_full()
-                                .w(gpui::relative(fill))
-                                .bg(theme::DANGER_BG)
-                                .debug_selector(move || format!("character-delete-hold-{number}"))
-                        }))
+                        .text_right()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(if selected {
+                            theme::BODY_TEXT
+                        } else {
+                            theme::MUTED_TEXT
+                        })
+                        .debug_selector(|| format!("character-slot-status-{number}"))
                         .child(
                             div()
-                                .relative()
-                                .text_color(theme::DANGER_TEXT)
-                                .child("삭제"),
-                        )
-                        .id(("delete", index))
-                        .debug_selector(move || format!("character-delete-{number}"))
+                                .debug_selector(|| {
+                                    format!("character-slot-status-{number}:{status}")
+                                })
+                                .child(status),
+                        ),
+                )
+            });
+        let row =
+            theme::settings_control_hover(theme::settings_choice(false, theme, scale), selected)
+                .pl_0()
+                .pr(theme.px(4., scale))
+                .w_full()
+                .min_w_0()
+                .gap_0()
+                .when(selected, |row| {
+                    theme::selected_label(row.bg(theme::SETTINGS_CHOICE)).child(
+                        theme::selection_rail(scale)
+                            .debug_selector(move || format!("character-slot-rail-{number}")),
+                    )
+                })
+                .child(Self::action(
+                    pick,
+                    CharacterEvent::Select(number),
+                    generation,
+                    true,
+                    cx,
+                ));
+        if !can_delete {
+            return row.child(
+                div()
+                    .flex_shrink_0()
+                    .w(theme.px(DELETE_COLUMN_WIDTH, scale)),
+            );
+        }
+        row.child(self.hold_button(HoldTarget::Delete(number), true, generation, scale, cx))
+    }
+
+    fn hold_button(
+        &self,
+        target: HoldTarget,
+        enabled: bool,
+        generation: u64,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let (label, id): (_, gpui::ElementId) = match target {
+            HoldTarget::Delete(number) => ("삭제", ("delete", usize::from(number - 1)).into()),
+            HoldTarget::Reset => ("초기화", "reset-progress".into()),
+        };
+        let bounds = self.bounds.clone();
+        let button =
+            theme::settings_choice(false, theme, scale)
+                .when(matches!(target, HoldTarget::Delete(_)), |button| {
+                    button
+                        .px_0()
+                        .w(theme.px(DELETE_COLUMN_WIDTH, scale))
+                        .min_w(theme.px(DELETE_COLUMN_WIDTH, scale))
+                        .justify_center()
+                })
+                .overflow_hidden()
+                .font_weight(FontWeight::NORMAL)
+                .whitespace_nowrap()
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::FILL_STRONG))
+                        .children(self.hold.fill(target, cx.background_executor().now()).map(
+                            |fill| {
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .h_full()
+                                    .w(gpui::relative(fill))
+                                    .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
+                                    .bg(theme::DANGER_BG)
+                                    .debug_selector(move || match target {
+                                        HoldTarget::Delete(number) => {
+                                            format!("character-delete-hold-{number}")
+                                        }
+                                        HoldTarget::Reset => "character-reset-hold".into(),
+                                    })
+                            },
+                        ))
+                })
+                .child(
+                    div()
+                        .relative()
+                        .text_color(if enabled {
+                            theme::DANGER_TEXT
+                        } else {
+                            theme::DIM_TEXT
+                        })
+                        .child(label),
+                )
+                .id(id)
+                .debug_selector(move || match target {
+                    HoldTarget::Delete(number) => format!("character-delete-{number}"),
+                    HoldTarget::Reset => "character-reset-progress".into(),
+                })
+                .when(enabled, |button| {
+                    button
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, window, cx| {
                                 if window.is_window_active()
                                     && this.model.read(cx).session.view_generation() == generation
-                                    && let Some(bounds) = this.bounds[index].get()
+                                    && let Some(bounds) = this.bounds.cell(target).get()
                                 {
-                                    this.hold.begin(number, generation, tick_ms(), bounds);
+                                    this.hold.begin(
+                                        target,
+                                        generation,
+                                        cx.background_executor().now(),
+                                        bounds,
+                                    );
                                     cx.notify();
                                 }
                             }),
@@ -393,21 +523,23 @@ impl CharacterSettings {
                         .on_mouse_up(
                             MouseButton::Left,
                             cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
-                                if this.hold.0.as_ref().is_none_or(|p| p.slot != number) {
+                                if this.hold.target() != Some(target) {
                                     return;
                                 }
                                 match this.hold.release(
                                     event.position,
                                     window.is_window_active(),
                                     this.model.read(cx).session.view_generation(),
-                                    tick_ms(),
+                                    cx.background_executor().now(),
                                 ) {
-                                    DeleteRelease::Confirmed(slot) => {
-                                        this.delete_hint = false;
-                                        cx.emit(CharacterEvent::Delete(slot));
-                                    }
-                                    DeleteRelease::TooShort => this.delete_hint = true,
-                                    DeleteRelease::Canceled => {}
+                                    HoldRelease::Confirmed(held) => cx.emit(match held {
+                                        HoldTarget::Delete(slot) => CharacterEvent::Delete(slot),
+                                        HoldTarget::Reset => {
+                                            this.draft = None;
+                                            CharacterEvent::ResetProgress
+                                        }
+                                    }),
+                                    HoldRelease::TooShort | HoldRelease::Canceled => {}
                                 }
                                 cx.notify();
                             }),
@@ -415,17 +547,22 @@ impl CharacterSettings {
                         .on_mouse_up_out(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                if this.hold.0.as_ref().is_some_and(|p| p.slot == number) {
-                                    this.hold.0 = None;
+                                if this.hold.target() == Some(target) {
+                                    this.cancel_hold();
                                     cx.notify();
                                 }
                             }),
-                        ),
-                ),
-        )
+                        )
+                });
+        div()
+            .flex_shrink_0()
+            .on_children_prepainted(move |children, _, _| {
+                bounds.cell(target).set(children.first().copied())
+            })
+            .child(button)
     }
 }
-fn is_action_click(click: &ClickEvent) -> bool {
+pub(crate) fn is_action_click(click: &ClickEvent) -> bool {
     matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
 }
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
@@ -441,9 +578,18 @@ fn button_kind(enabled: bool) -> ButtonKind {
     }
 }
 
-const PERMANENT_BONUS_HELP: &str =
-    "퀘스트, 보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크되고 가이드 진행에 반영됩니다.";
-const BONUS_SOURCE_WIDTH: f32 = 112.;
+const DELETE_COLUMN_WIDTH: f32 = 44.;
+
+fn slot_status(row: &SlotSummary) -> Vec<String> {
+    let mut status = Vec::new();
+    if !row.writable {
+        status.push("읽기 전용".into());
+    }
+    if let Some(act) = row.guide_max_act {
+        status.push(format!("{act}막"));
+    }
+    status
+}
 
 /// `1. 이름` — the number reads as a list index, with the name after it.
 fn guide_row_label(number: u8, label: &str) -> String {
@@ -504,7 +650,6 @@ impl CharacterSettings {
                         if is_action_click(click)
                             && view.model.read(cx).session.view_generation() == generation
                         {
-                            view.confirm_reset = false;
                             view.draft = Some(conditions);
                             cx.notify();
                         }
@@ -522,22 +667,24 @@ impl CharacterSettings {
         };
         let summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
-        let mut character = column()
+        let active_summary = &summaries[usize::from(active - 1)];
+        let active_label = guide_row_label(active_summary.number, &active_summary.label);
+        let status = slot_status(active_summary).join(" | ");
+        let actions_writable = writable && self.rename.is_none();
+        let mut card = div()
+            .flex()
+            .flex_col()
             .flex_shrink_0()
-            .child(theme::section_rule("저장된 가이드", theme, scale))
-            .children(
-                summaries
-                    .into_iter()
-                    .filter(|summary| summary.occupied)
-                    .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
-            )
-            .when(self.delete_hint, |left| {
-                left.child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .child("0.5초 길게 누르기"),
-                )
-            })
+            .w_full()
+            .min_w_0()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .px(theme.px(10., scale))
+            .py(theme.px(8., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::LINE)
+            .bg(theme::SETTINGS_CONTROL)
+            .debug_selector(|| "character-active-guide".into())
             .child(match &self.rename {
                 Some(input) => row(theme, scale)
                     .flex_nowrap()
@@ -564,18 +711,37 @@ impl CharacterSettings {
                             })),
                     ),
                 None => row(theme, scale)
-                    .debug_selector(|| "character-guide-actions".into())
                     .child(
-                        button("가이드 추가", CharacterEvent::Add, can_add)
-                            .debug_selector(|| "character-add-guide".into()),
-                    )
-                    .child(
-                        button(
-                            "PoB 가져오기",
-                            CharacterEvent::Import(ImportTarget::Current),
-                            writable,
-                        )
-                        .debug_selector(|| "character-import-pob".into()),
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_1()
+                            .min_w(theme.px(120., scale))
+                            .gap(theme.px(6., scale))
+                            .child(theme::selected_label(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .debug_selector({
+                                        let label = active_label.clone();
+                                        move || format!("character-active-guide-name:{label}")
+                                    })
+                                    .child(active_label),
+                            ))
+                            .when(!status.is_empty(), |group| {
+                                group.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_size(theme.px(theme::TEXT_SM, scale))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(theme::BODY_TEXT)
+                                        .debug_selector(|| {
+                                            format!("character-active-guide-status:{status}")
+                                        })
+                                        .child(status),
+                                )
+                            }),
                     )
                     .child(
                         theme::settings_control("이름 변경", button_kind(writable), theme, scale)
@@ -591,31 +757,6 @@ impl CharacterSettings {
                                     }
                                 }))
                             }),
-                    )
-                    .child(
-                        button(
-                            "PoB 코드 복사",
-                            CharacterEvent::CopyPob { generation },
-                            can_copy_pob,
-                        )
-                        .debug_selector(|| "character-copy-pob".into()),
-                    )
-                    .child(
-                        theme::settings_control("초기화", button_kind(writable), theme, scale)
-                            .id("reset-progress")
-                            .debug_selector(|| "character-reset-progress".into())
-                            .when(writable, |item| {
-                                item.on_click(cx.listener(move |view, click, _, cx| {
-                                    if is_action_click(click)
-                                        && view.model.read(cx).session.view_generation()
-                                            == generation
-                                    {
-                                        view.draft = None;
-                                        view.confirm_reset = !view.confirm_reset;
-                                        cx.notify();
-                                    }
-                                }))
-                            }),
                     ),
             })
             .child(if state.character_name.is_empty() {
@@ -628,7 +769,7 @@ impl CharacterSettings {
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(theme.px(120., scale))
                             .truncate()
                             .child(format!("추적 중: {tracked}")),
                     )
@@ -658,42 +799,114 @@ impl CharacterSettings {
                         }),
                     )
             })
-            .when(self.confirm_reset && writable, |left| {
-                left.child(if poe1 {
-                    "진행, 젬, 트리, 캐릭터 이름 초기화?"
-                } else {
-                    "진행, 캐릭터 이름 초기화?"
-                })
-                .child(
+            .when(poe1, |card| {
+                let line = row(theme, scale).justify_between();
+                let muted = div().text_color(theme::MUTED_TEXT);
+                if session.active_pob().is_none() {
+                    return card.child(
+                        line.child("젬 계획").child(
+                            muted
+                                .debug_selector(|| "character-gems-empty-pob".into())
+                                .child("PoB를 가져오면 표시됩니다"),
+                        ),
+                    );
+                }
+                let Some((acquired, total)) = gem_plan_counts(session) else {
+                    return card.child(
+                        line.child("젬 계획").child(
+                            muted
+                                .debug_selector(|| "character-gems-empty".into())
+                                .child("획득할 젬 없음"),
+                        ),
+                    );
+                };
+                card.child(
+                    line.child(
+                        row(theme, scale).child("젬 계획").child(
+                            muted
+                                .debug_selector(move || {
+                                    format!("character-gems-summary:{acquired}/{total}")
+                                })
+                                .child(format!("{acquired}/{total}")),
+                        ),
+                    )
+                    .child(
+                        theme::settings_control("열기", ButtonKind::Normal, theme, scale)
+                            .id("open-gems")
+                            .debug_selector(|| "character-open-gems".into())
+                            .on_click(cx.listener(|this, click, _, cx| {
+                                if is_action_click(click) {
+                                    this.cancel_hold();
+                                    cx.emit(CharacterModal::Gems);
+                                }
+                            })),
+                    ),
+                )
+            })
+            .when(!poe1, |card| {
+                use exile_core::permanent_bonuses::{BONUSES, max_selectable_count};
+                let checked = BONUSES
+                    .iter()
+                    .filter(|b| state.permanent_bonuses.contains(b.id))
+                    .count();
+                let total = max_selectable_count();
+                card.child(
                     row(theme, scale)
+                        .justify_between()
                         .child(
-                            Self::action(
-                                theme::settings_control(
-                                    "초기화",
-                                    ButtonKind::DangerConfirm,
-                                    theme,
-                                    scale,
-                                ),
-                                CharacterEvent::ResetProgress,
-                                generation,
-                                writable,
-                                cx,
-                            )
-                            .debug_selector(|| "character-reset-confirm".into()),
+                            row(theme, scale).child("캠페인 영구 보너스").child(
+                                div()
+                                    .text_color(theme::MUTED_TEXT)
+                                    .debug_selector(move || {
+                                        format!("character-bonuses-summary:{checked}/{total}")
+                                    })
+                                    .child(format!("{checked}/{total}")),
+                            ),
                         )
                         .child(
-                            theme::settings_control("취소", ButtonKind::Quiet, theme, scale)
-                                .id("cancel-reset-progress")
-                                .debug_selector(|| "character-reset-cancel".into())
+                            theme::settings_control("열기", ButtonKind::Normal, theme, scale)
+                                .id("open-permanent-bonuses")
+                                .debug_selector(|| "character-open-bonuses".into())
                                 .on_click(cx.listener(|this, click, _, cx| {
                                     if is_action_click(click) {
-                                        this.confirm_reset = false;
-                                        cx.notify();
+                                        this.cancel_hold();
+                                        cx.emit(CharacterModal::PermanentBonuses);
                                     }
                                 })),
                         ),
                 )
             })
+            .child(theme::divider(scale))
+            .child(
+                row(theme, scale)
+                    .debug_selector(|| "character-guide-actions".into())
+                    .child(
+                        button(
+                            "PoB 가져오기",
+                            CharacterEvent::Import(ImportTarget::Current),
+                            actions_writable,
+                        )
+                        .debug_selector(|| "character-import-pob".into()),
+                    )
+                    .child(
+                        button(
+                            "PoB 코드 복사",
+                            CharacterEvent::CopyPob { generation },
+                            can_copy_pob,
+                        )
+                        .debug_selector(|| "character-copy-pob".into()),
+                    )
+                    .child(
+                        self.hold_button(
+                            HoldTarget::Reset,
+                            actions_writable,
+                            generation,
+                            scale,
+                            cx,
+                        )
+                        .ml_auto(),
+                    ),
+            )
             .children(
                 self.error
                     .as_ref()
@@ -701,12 +914,22 @@ impl CharacterSettings {
             )
             .children(session.pob_copy_notice().map(|notice| {
                 div()
-                    .when(notice.level == NoticeLevel::Error, |line| {
-                        line.text_color(theme::SETTINGS_ERROR)
+                    .text_color(if notice.level == NoticeLevel::Error {
+                        theme::SETTINGS_ERROR
+                    } else {
+                        theme::POSITIVE_TEXT
                     })
                     .child(notice.text.clone())
             }))
-            .child(theme::section_rule("가이드 조건", theme, scale))
+            .child(theme::divider(scale))
+            .child(
+                div()
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::BODY_TEXT)
+                    .debug_selector(|| "character-conditions-section".into())
+                    .child("가이드 조건"),
+            )
             .when(poe1, |left| {
                 left.child(
                     ruled_row(theme, scale)
@@ -773,9 +996,9 @@ impl CharacterSettings {
                 )))
             });
         if self.draft.is_some() && draft != state.conditions {
-            character = character
+            card = card
                 .when(draft.requires_progress_reset(state.conditions), |left| {
-                    left.child("진행 초기화됨")
+                    left.child("적용하면 진행이 초기화됩니다")
                 })
                 .child(
                     ruled_row(theme, scale)
@@ -799,10 +1022,27 @@ impl CharacterSettings {
                         ),
                 );
         }
-        if session.active_pob().is_some() || !poe1 {
-            character = character.child(theme::section_rule("빌드 선택", theme, scale));
-        }
+        let mut character = column()
+            .flex_shrink_0()
+            .child(
+                theme::section_rule("저장된 가이드", theme, scale).child(
+                    button("가이드 추가", CharacterEvent::Add, can_add)
+                        .debug_selector(|| "character-add-guide".into()),
+                ),
+            )
+            .children(
+                summaries
+                    .into_iter()
+                    .filter(|summary| summary.occupied)
+                    .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
+            )
+            .child(theme::section_rule("활성 가이드", theme, scale))
+            .child(card);
         if let Some(pob) = session.active_pob() {
+            character = character.child(
+                theme::section_rule("빌드 선택", theme, scale)
+                    .debug_selector(|| "character-build-section".into()),
+            );
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)
                     .whitespace_nowrap()
@@ -940,58 +1180,6 @@ impl CharacterSettings {
                     }),
             );
         }
-        if !poe1 {
-            character = character
-                .child(theme::section_rule("캠페인 영구 보너스", theme, scale))
-                .child(
-                    div()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme::MUTED_TEXT)
-                        .child(super::keep_all::keep_all(PERMANENT_BONUS_HELP)),
-                );
-            for bonuses in exile_core::permanent_bonuses::BONUSES.chunk_by(|a, b| a.act == b.act) {
-                let act = bonuses[0].act;
-                character = character.child(
-                    div()
-                        .pt(theme.px(6., scale))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::BODY_TEXT)
-                        .debug_selector(move || format!("character-bonus-act-{act}"))
-                        .child(format!("{act}막")),
-                );
-                for bonus in bonuses {
-                    let checked = state.permanent_bonuses.contains(bonus.id);
-                    let label = div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(theme.px(theme::SETTINGS_GAP, scale))
-                        .child(
-                            div()
-                                .w(theme.px(BONUS_SOURCE_WIDTH, scale))
-                                .flex_shrink_0()
-                                .truncate()
-                                .text_color(theme::MUTED_TEXT)
-                                .child(bonus.source),
-                        )
-                        .child(div().flex_1().min_w_0().truncate().child(bonus.effect));
-                    character = character.child(
-                        ruled_row(theme, scale).child(
-                            Self::action(
-                                checkbox(label, checked, theme, scale).flex_1().min_w_0(),
-                                CharacterEvent::PermanentBonus(bonus.id, !checked),
-                                generation,
-                                writable,
-                                cx,
-                            )
-                            .flex_1()
-                            .debug_selector(move || format!("character-bonus-{}", bonus.id)),
-                        ),
-                    );
-                }
-            }
-        }
         character
     }
 }
@@ -1009,29 +1197,16 @@ impl Render for CharacterSettings {
         // Win32 captures the mouse on button down. Listen in the capture phase,
         // including moves outside our element/window, rather than using hover.
         let view = cx.weak_entity();
-        if self
-            .hold
-            .0
-            .as_ref()
-            .is_some_and(|p| tick_ms().wrapping_sub(p.start) < 500)
-        {
+        if self.hold.is_animating(cx.background_executor().now()) {
             window.request_animation_frame();
         }
         let content = column()
             .flex_shrink_0()
-            .when(self.mode != CharacterViewMode::Gems, |content| {
-                content.child(self.character_section(session, writable, generation, scale, cx))
-            })
+            .child(self.character_section(session, writable, generation, scale, cx))
             .when(
                 poe1 && self.mode != CharacterViewMode::Character,
                 |content| content.child(self.gem_section(session, writable, generation, scale, cx)),
             )
-            .when(self.delete_hint, |root| {
-                root.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                    this.dismiss_delete_hint(cx);
-                }))
-                .on_scroll(cx.listener(|this, _, _, cx| this.dismiss_delete_hint(cx)))
-            })
             .pb(theme.px(10., scale));
         let root = div().relative();
         let root = if self.mode == CharacterViewMode::All {
@@ -1057,10 +1232,20 @@ impl Render for CharacterSettings {
             canvas(
                 |_, _, _| (),
                 move |_, _, window, _| {
+                    let up_view = view.clone();
+                    window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Capture && e.button != MouseButton::Left {
+                            let _ = up_view.update(cx, |this, cx| {
+                                if this.hold.clear() {
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    });
                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                         if phase == gpui::DispatchPhase::Capture {
                             let _ = view.update(cx, |this, cx| {
-                                if this.hold.0.is_some() {
+                                if this.hold.target().is_some() {
                                     if e.pressed_button == Some(MouseButton::Left) {
                                         this.hold.track(
                                             e.position,
@@ -1068,9 +1253,9 @@ impl Render for CharacterSettings {
                                             this.model.read(cx).session.view_generation(),
                                         );
                                     } else {
-                                        this.hold.0 = None;
+                                        this.cancel_hold();
                                     }
-                                    if this.hold.0.is_none() {
+                                    if this.hold.target().is_none() {
                                         cx.notify();
                                     }
                                 }

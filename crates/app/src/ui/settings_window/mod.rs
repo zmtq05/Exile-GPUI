@@ -19,11 +19,12 @@ use crate::{
 
 use super::{
     SessionModel,
-    character_settings::CharacterSettings,
+    character_settings::{CharacterModal, CharacterSettings},
     hotkey_record::gpui_key_name,
     text_input::{TextInput, TextInputClipboard, TextInputEvent},
 };
 
+mod character_modal;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
 mod feature_sections;
@@ -233,7 +234,6 @@ pub enum GuideTab {
     #[default]
     General,
     Character,
-    Gems,
 }
 
 struct SettingsNavigation {
@@ -266,6 +266,9 @@ pub struct SettingsWindow {
     session: Entity<SessionModel>,
     pub(crate) character: Entity<CharacterSettings>,
     live: LiveSettings,
+    character_modal: Option<CharacterModal>,
+    modal_scroll: ScrollHandle,
+    modal_active_slot: u8,
     poe1: bool,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
@@ -437,6 +440,18 @@ impl SettingsWindow {
             }),
             cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
+                this.open_character_modal(modal, cx)
+            }),
+            cx.observe(&session, |this, model, cx| {
+                if this.character_modal.is_some() {
+                    if model.read(cx).session.active_slot() != this.modal_active_slot {
+                        this.close_character_modal(cx);
+                    } else {
+                        cx.notify();
+                    }
+                }
+            }),
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
                 this.disarm_close(cx);
                 this.edits.apply_finished(&model, result, cx);
@@ -479,6 +494,9 @@ impl SettingsWindow {
             rendered_text_input: None,
             pending_input_focus: None,
             character,
+            character_modal: None,
+            modal_scroll: ScrollHandle::new(),
+            modal_active_slot: session.read(cx).session.active_slot(),
             settings,
             session,
             live,
@@ -698,7 +716,6 @@ impl SettingsWindow {
             GuideTab::Character => {
                 view.set_mode(super::character_settings::CharacterViewMode::Character, cx)
             }
-            GuideTab::Gems => view.set_mode(super::character_settings::CharacterViewMode::Gems, cx),
         });
         self
     }

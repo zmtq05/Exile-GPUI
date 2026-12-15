@@ -75,7 +75,7 @@ impl Session {
         self.other_characters.clear();
     }
 
-    /// Reset the current slot's progress, acquired gems, tree stage, and character name,
+    /// Reset the current slot's progress, permanent bonuses, acquired gems, tree stage, and character name,
     /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
     pub fn reset_progress(&mut self) -> Result<(), UiNotice> {
         if !self.bank.current().writable {
@@ -103,6 +103,7 @@ impl Session {
         runtime.state.character_name.clear();
         runtime.state.last_level = None;
         runtime.state.tree_stage = 0;
+        runtime.state.permanent_bonuses.clear();
         runtime.state.progress = None;
         runtime.progress = Progress::start(&view);
         runtime.build = build;

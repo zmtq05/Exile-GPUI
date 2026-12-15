@@ -38,6 +38,20 @@ pub struct Bonus {
 
 use RewardKind::*;
 
+/// Maximum number of bonuses that can be checked simultaneously in `bonuses`,
+/// counting each mutually exclusive group once.
+pub fn selectable_count(bonuses: &[Bonus]) -> usize {
+    let mut groups = std::collections::BTreeSet::new();
+    bonuses
+        .iter()
+        .filter(|b| b.exclusive_group.is_none_or(|group| groups.insert(group)))
+        .count()
+}
+
+pub fn max_selectable_count() -> usize {
+    selectable_count(BONUSES)
+}
+
 pub const BONUSES: &[Bonus] = &[
     Bonus {
         id: "beira",
@@ -385,6 +399,18 @@ pub fn match_reward(area: &str, kind: RewardKind, delta: u32) -> Option<&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selectable_totals_count_each_choice_once() {
+        assert_eq!(max_selectable_count(), 29);
+        assert_eq!(
+            BONUSES
+                .chunk_by(|a, b| a.act == b.act)
+                .map(selectable_count)
+                .sum::<usize>(),
+            29
+        );
+    }
 
     #[test]
     fn rewards_require_the_correct_zone_and_amount() {

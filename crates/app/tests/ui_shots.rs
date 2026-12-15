@@ -215,19 +215,10 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
-            for (name, tab) in [
-                (
-                    "settings-guide-character",
-                    exile_app::ui::settings_window::GuideTab::Character,
-                ),
-                (
-                    "settings-guide-gems",
-                    exile_app::ui::settings_window::GuideTab::Gems,
-                ),
-            ] {
+            for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .shot(cx, name, settings_size, |window, cx| {
-                        SettingsWindow::new(
+                        let view = SettingsWindow::new(
                             settings.clone(),
                             model.clone(),
                             fonts.clone(),
@@ -235,7 +226,10 @@ fn capture_ui() -> Result<()> {
                             window,
                             cx,
                         )
-                        .with_guide_tab(tab, cx)
+                        .with_guide_tab(exile_app::ui::settings_window::GuideTab::Character, cx);
+                        if gems {
+                            view.with_character_modal(exile_app::ui::character_settings::CharacterModal::Gems, cx)
+                        } else { view }
                     })
                     .await;
             }
