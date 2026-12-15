@@ -1098,9 +1098,35 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
 #[test]
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
     let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+    opened.cx.run_until_parked();
     assert!(!dir.path().join("guide").exists());
+    // The folder button sits at the bottom of the page: scroll down to reach it, as a user would.
+    let row = opened
+        .cx
+        .debug_bounds("settings-guide-xp-penalty")
+        .unwrap()
+        .center();
+    opened.cx.simulate_event(gpui::ScrollEvent {
+        position: row,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
+        ..Default::default()
+    });
+    opened.cx.run_until_parked();
+    let button = opened
+        .cx
+        .debug_bounds("settings-open-guide-folder")
+        .unwrap();
+    assert!(button.bottom() <= gpui::px(620.), "{button:?}");
     opened.click("settings-open-guide-folder");
-    assert!(opened.shows("settings-shortcut-error"));
+    opened.cx.run_until_parked();
+    let error = opened.cx.debug_bounds("settings-shortcut-error").unwrap();
+    assert!(
+        error.top() >= gpui::px(0.) && error.bottom() <= gpui::px(620.),
+        "the failure notice must be on screen: {error:?}"
+    );
     opened.click("settings-section-일반");
     assert!(!opened.shows("settings-shortcut-error"));
 }
