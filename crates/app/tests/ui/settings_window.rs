@@ -1097,6 +1097,48 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
 }
 
 #[test]
+fn guide_help_badges_are_round_and_clear_of_their_controls() {
+    for (game, font_size) in [(Game::Poe1, 14), (Game::Poe2, 14), (Game::Poe2, 20)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let settings = UiSettings::new(
+            Settings::parse(&path, "").unwrap(),
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let opened = open_configured_for_game(settings, SettingsSection::Guide, game);
+        opened.cx.update(|_, cx| {
+            cx.global_mut::<Theme>().font_size = font_size;
+            cx.refresh_windows();
+        });
+        opened.cx.run_until_parked();
+        let mut rows = vec![(
+            "settings-help-자동 진행 확인 범위",
+            "settings-lookahead_steps-minus",
+        )];
+        if game == Game::Poe2 {
+            rows.extend([
+                ("settings-help-상인 알림 시점", "settings-vendor-alert-off"),
+                (
+                    "settings-help-상인 알림 레벨 상한",
+                    "settings-vendor-alert-level-minus",
+                ),
+            ]);
+        }
+        let hotkeys = opened.cx.debug_bounds("settings-guide_hint").unwrap();
+        for (badge, control) in rows {
+            let badge_bounds = opened.cx.debug_bounds(badge).unwrap();
+            let control = opened.cx.debug_bounds(control).unwrap();
+            assert_eq!(badge_bounds.size.width, badge_bounds.size.height, "{badge}");
+            assert!(badge_bounds.right() < control.left(), "{badge}");
+            // The half-width right column cannot hold these labels beside their controls.
+            assert!(badge_bounds.left() < hotkeys.right(), "{badge}");
+        }
+    }
+}
+
+#[test]
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
     let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     assert!(!dir.path().join("guide").exists());

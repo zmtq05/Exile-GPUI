@@ -120,12 +120,12 @@ impl SettingsWindow {
         [
             theme::settings_card_row(theme, scale).child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다.")))
+                    .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(choices),
             ),
             theme::settings_card_row(theme, scale).child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다.")))
+                    .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(
                         theme::settings_stepper(theme, scale)
                             .child(step(
@@ -801,11 +801,15 @@ impl SettingsWindow {
                 .flex()
                 .flex_col()
                 .gap(theme.px(4., scale))
-                .children(label.map(|label| self.setting_label(label, value_help(key))))
+                .children(
+                    label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
+                )
                 .child(control)
         } else {
             theme::settings_single_row(theme, scale)
-                .children(label.map(|label| self.setting_label(label, value_help(key))))
+                .children(
+                    label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
+                )
                 .child(control.min_w_0())
         };
         theme::settings_card_row(theme, scale)

@@ -12,6 +12,7 @@ use gpui::{
 use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow};
 use crate::ui::{
     character_settings::CharacterViewMode,
+    keep_all::keep_all,
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, uniform_list_scrollbar},
     text_input::{COPY_ERROR, TextInput},
@@ -539,7 +540,7 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
                 theme::settings_single_row(theme, scale)
-                    .child(self.setting_label("글꼴", None))
+                    .child(self.setting_label("글꼴", None, theme, scale))
                     .child(
                         theme::select_box(
                             self.ui.font_family.clone(),
@@ -578,7 +579,7 @@ impl SettingsWindow {
             });
         let size = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
+                .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용"), theme, scale))
                 .child(self.font_size_control(scale, cx)),
         );
         let opacity = self.ui.overlay_opacity;
@@ -612,7 +613,7 @@ impl SettingsWindow {
             |(label, value, can_decrease, can_increase, [minus, plus], step)| {
                 theme::settings_card_row(theme, scale).child(
                     theme::settings_single_row(theme, scale)
-                        .child(self.setting_label(label, None))
+                        .child(self.setting_label(label, None, theme, scale))
                         .child(
                             theme::settings_stepper(theme, scale)
                                 .child(Self::step_button(-5, can_decrease, minus, step, scale, cx))
@@ -715,6 +716,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         const CAMPAIGN_HELP: &str = "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.";
         let campaign = theme::settings_card_row(theme, scale)
+            .gap(theme.px(4., scale))
             .child(self.shortcut(
                 "캠페인 기록 폴더 열기",
                 "settings-open-campaign-runs",
@@ -731,7 +733,7 @@ impl SettingsWindow {
                 scale,
                 cx,
             ))
-            .child(theme::settings_secondary(theme, scale).child(CAMPAIGN_HELP));
+            .child(theme::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
         let diagnostics = theme::settings_card_row(theme, scale)
             .child(
                 theme::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
@@ -943,7 +945,7 @@ impl SettingsWindow {
         };
         let fade = theme::settings_card_row(theme, scale).child(
             theme::settings_single_row(theme, scale)
-                .child(self.setting_label("자동 숨김", None))
+                .child(self.setting_label("자동 숨김", None, theme, scale))
                 .child(
                     div()
                         .flex()
@@ -1011,9 +1013,9 @@ impl SettingsWindow {
                 Self::toggle_lab_layout,
             )
         }))
-        .chain(self.picture_rows(scale, cx))
-        .chain([self.guide_progress_row(scale, cx)])
-        .chain(
+        .chain(self.picture_rows(scale, cx));
+        // Too wide for a half-width column beside their controls.
+        let progress_rows = [self.guide_progress_row(scale, cx)].into_iter().chain(
             (!self.poe1)
                 .then(|| self.vendor_alert_rows(scale, cx))
                 .into_iter()
@@ -1039,5 +1041,6 @@ impl SettingsWindow {
                             .when(wide, |group| group.flex_1()),
                     ),
             )
+            .child(theme::settings_card_rows(progress_rows, theme, scale))
     }
 }

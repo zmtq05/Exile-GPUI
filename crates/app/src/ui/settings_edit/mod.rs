@@ -147,7 +147,13 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn setting_label(&self, label: &'static str, help: Option<&'static str>) -> Div {
+    pub(super) fn setting_label(
+        &self,
+        label: &'static str,
+        help: Option<&'static str>,
+        theme: &Theme,
+        scale: f32,
+    ) -> Div {
         let row = div().min_w_0();
         if let Some(help) = help {
             row.child(
@@ -155,16 +161,21 @@ impl SettingsWindow {
                     .id(label)
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .gap(theme.px(4., scale))
                     .child(label)
                     .child(
                         div()
+                            .debug_selector(move || format!("settings-help-{label}"))
+                            .flex()
                             .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(theme.px(16., scale))
                             .rounded_full()
-                            .border_1()
+                            .border(theme::px(theme::BORDER_WIDTH, scale))
                             .border_color(theme::SETTINGS_CONTROL_BORDER)
-                            .px_1()
-                            .text_xs()
+                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .line_height(theme.px(14., scale))
                             .child("?"),
                     )
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
