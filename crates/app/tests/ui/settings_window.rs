@@ -1510,6 +1510,37 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
 }
 
 #[test]
+fn refused_alarm_preset_explains_why_next_to_the_input() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+    opened.cx.run_until_parked();
+    let row = opened
+        .cx
+        .debug_bounds("settings-notepad_enabled")
+        .unwrap()
+        .center();
+    opened.cx.simulate_event(gpui::ScrollEvent {
+        position: row,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-2000.))),
+        ..Default::default()
+    });
+    opened.cx.run_until_parked();
+    opened.click("qol-preset-input");
+    opened.cx.simulate_input("721");
+    opened.click("qol-add-preset");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("qol-delete-preset-721"));
+    let input = opened.cx.debug_bounds("qol-preset-input").unwrap();
+    let error = opened.cx.debug_bounds("qol-preset-error").unwrap();
+    assert!(
+        error.top() >= input.bottom() && error.bottom() <= gpui::px(620.),
+        "the refusal must show on screen under the input: {input:?} {error:?}"
+    );
+}
+
+#[test]
 fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened

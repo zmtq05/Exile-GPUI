@@ -71,6 +71,11 @@ impl SettingsWindow {
                 view.shortcut_task = None;
                 if view.section.get() == section {
                     view.shortcut_error = error.map(|error| format!("{label} 실패: {error}"));
+                    if view.shortcut_error.is_some() {
+                        // The notice sits above the page content; scroll it into view.
+                        view.content_scroll
+                            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+                    }
                 }
                 cx.notify();
             });

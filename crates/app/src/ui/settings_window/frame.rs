@@ -49,6 +49,7 @@ impl SettingsWindow {
         }
         self.copy_diagnostics_task = None;
         self.copy_diagnostics_result = None;
+        self.preset_error = None;
         self.shortcut_error = None;
         self.font_open = false;
         self.pending_input_focus = None;

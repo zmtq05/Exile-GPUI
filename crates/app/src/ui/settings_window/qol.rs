@@ -72,10 +72,11 @@ impl SettingsWindow {
         }
         let mins = self.preset_input.read(cx).text().trim().parse::<u16>();
         let Ok(mins @ 1..=720) = mins else {
-            self.qol_error = Some("1~720 사이의 분을 입력하세요.".into());
+            self.preset_error = Some("1~720 사이의 분을 입력하세요.");
             cx.notify();
             return;
         };
+        self.preset_error = None;
         if self.edit_qol(cx, |notes| {
             notes.add_preset(mins);
         }) {
@@ -95,6 +96,11 @@ impl SettingsWindow {
             result
         });
         self.qol_error = result.as_ref().err().map(ToString::to_string);
+        if self.qol_error.is_some() {
+            // The notice sits at the top of the page; bring it into view.
+            self.content_scroll
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        }
         cx.notify();
         result.is_ok()
     }
@@ -323,6 +329,16 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .when_some(
+                self.qol_error.as_ref().or(model.load_warning.as_ref()),
+                |section, error| {
+                    section.child(
+                        theme::settings_notice(false, theme, scale)
+                            .debug_selector(|| "qol-error".into())
+                            .child(error.clone()),
+                    )
+                },
+            )
             .child(theme::settings_card_rows(
                 [
                     self.toggle_row(
@@ -409,13 +425,16 @@ impl SettingsWindow {
                                     });
                                 },
                             )),
-                    ),
+                    )
+                    .when_some(self.preset_error, |card, error| {
+                        card.child(
+                            theme::settings_notice(false, theme, scale)
+                                .debug_selector(|| "qol-preset-error".into())
+                                .child(error),
+                        )
+                    }),
                 theme,
                 scale,
             ))
-            .when_some(
-                self.qol_error.as_ref().or(model.load_warning.as_ref()),
-                |section, error| section.child(error.clone()),
-            )
     }
 }

@@ -794,7 +794,7 @@ impl CharacterSettings {
                         ),
                 );
         }
-        if session.active_pob().is_some() || !poe1 {
+        if session.active_pob().is_some() {
             sections.push((title, std::mem::replace(&mut character, column())));
             title = "빌드 선택";
         }
