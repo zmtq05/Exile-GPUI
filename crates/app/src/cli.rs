@@ -267,7 +267,7 @@ fn find_id(query: &str, names: &Names, out: &mut dyn Write) -> io::Result<i32> {
         count += 1;
     }
     if count > 20 {
-        writeln!(out, "외 {}건", count - 20)?;
+        writeln!(out, "외 {}개", count - 20)?;
     }
     if count != 0 {
         return Ok(0);
