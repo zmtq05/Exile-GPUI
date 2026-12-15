@@ -222,7 +222,7 @@ impl Render for GuidePanel {
             footer = footer.child(
                 small(theme::BODY_TEXT)
                     .debug_selector(|| "guide-next-pob".into())
-                    .child(format!("PoB Lv {level}")),
+                    .child(format!("PoB Lv.{level}")),
             );
         }
         if let Some(badge) = badge {

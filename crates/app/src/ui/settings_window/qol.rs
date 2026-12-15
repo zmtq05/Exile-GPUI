@@ -193,7 +193,7 @@ impl SettingsWindow {
                     &tab.title
                 };
                 let label = if index == notes.active_tab {
-                    format!("● {title}")
+                    format!("{} {title}", theme::glyph::DOT)
                 } else {
                     title.to_owned()
                 };
@@ -239,9 +239,9 @@ impl SettingsWindow {
                         .child(self.qol_button(
                             "qol-pin",
                             if tab.pinned {
-                                "화면에 고정 ✓"
+                                format!("화면에 고정 {}", theme::glyph::DONE)
                             } else {
-                                "화면에 고정"
+                                "화면에 고정".to_owned()
                             },
                             notepad,
                             scale,
@@ -310,7 +310,11 @@ impl SettingsWindow {
             .children(notes.alarm_presets_mins.iter().map(|&mins| {
                 self.qol_button(
                     format!("qol-delete-preset-{mins}"),
-                    format!("{} ×", notepad::alarm_length_label(mins)),
+                    format!(
+                        "{} {}",
+                        notepad::alarm_length_label(mins),
+                        theme::glyph::CLOSE
+                    ),
                     alarm,
                     scale,
                     cx,

@@ -308,19 +308,15 @@ impl Render for AlarmView {
                             |section| {
                                 section
                                     .child(
-                                        div()
-                                            .text_size(theme.px(theme::TEXT_SM, scale))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                        theme::section_title(count.clone(), theme, scale)
                                             .text_color(if full || read_only {
                                                 theme::WARNING_TEXT
                                             } else {
                                                 theme::MUTED_TEXT
                                             })
-                                            .debug_selector({
-                                                let count = count.clone();
-                                                move || format!("alarm-running-count:{count}")
-                                            })
-                                            .child(count),
+                                            .debug_selector(move || {
+                                                format!("alarm-running-count:{count}")
+                                            }),
                                     )
                                     .children(running)
                             },

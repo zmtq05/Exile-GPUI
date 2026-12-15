@@ -38,6 +38,23 @@ enum Submenu {
     Timer,
 }
 
+/// 모서리 초록 삼각형(하위 메뉴 있음)의 뜻을 알려 주는 툴팁.
+const SUBMENU_HINT: &str = "길게 누르거나 우클릭: 하위 메뉴";
+
+struct SubmenuHint;
+
+impl Render for SubmenuHint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        theme::panel(theme, scale)
+            .text_size(theme.px(theme::TEXT_MD, scale))
+            .text_color(theme::BODY_TEXT)
+            .whitespace_nowrap()
+            .child(SUBMENU_HINT)
+    }
+}
+
 fn with_corner_mark(
     button: gpui::Stateful<gpui::Div>,
     label: &'static str,
@@ -263,6 +280,7 @@ impl Render for MenuWidget {
                             button
                                 .when_some(parent_submenu, |button, submenu| {
                                     with_corner_mark(button, label, theme, scale)
+                                        .tooltip(|_, cx| cx.new(|_| SubmenuHint).into())
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |this, _, _, cx| {

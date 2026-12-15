@@ -186,7 +186,7 @@ pub(in crate::ui) fn settings_stepper_button(
             SETTINGS_DISABLED_TEXT
         })
         .when(enabled, |button| settings_control_hover(button, false))
-        .child(if increase { "+" } else { "−" })
+        .child(if increase { glyph::PLUS } else { glyph::MINUS })
 }
 
 pub(in crate::ui) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {

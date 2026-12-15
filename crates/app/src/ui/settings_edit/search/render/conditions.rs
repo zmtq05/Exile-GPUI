@@ -345,7 +345,7 @@ impl SearchSection<'_, '_> {
                             } else {
                                 theme::DIM_TEXT
                             })
-                            .child(format!("Lv{level}")),
+                            .child(format!("Lv.{level}")),
                     )
                 });
         self.bind_button(chip, id.into(), enabled, action)
@@ -378,7 +378,7 @@ impl SearchSection<'_, '_> {
             .w(self.px(20.))
             .h_full()
             .text_color(text)
-            .child("×");
+            .child(theme::glyph::CLOSE);
         let enabled = self.button_enabled(true, &action);
         div()
             .flex()

@@ -376,10 +376,9 @@ impl Render for SearchMenu {
             .border_b(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::LINE)
             .child(
-                div()
+                theme::symbol(theme::glyph::SEARCH)
                     .text_size(theme.px(theme::FONT_SIZE, scale))
-                    .text_color(theme::DIM_TEXT)
-                    .child("⌕"),
+                    .text_color(theme::DIM_TEXT),
             )
             .child(
                 div()
@@ -394,7 +393,7 @@ impl Render for SearchMenu {
                 div()
                     .debug_selector(|| "search-context-count".into())
                     .child(theme::ledger_tag(
-                        format!("{}건", self.context.count),
+                        format!("{}개", self.context.count),
                         theme::MUTED_TEXT,
                         theme,
                         scale,

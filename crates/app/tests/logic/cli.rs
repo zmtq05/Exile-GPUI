@@ -334,7 +334,7 @@ fn id_caps_at_20_lines() {
     assert_eq!(lines.len(), 21);
     assert_eq!(lines[0], "area:1_1_1\t황혼의 해안\tThe Twilight Strand");
     assert_eq!(lines[19], "area:1_2_13\t공포의 잡목림\tThe Dread Thicket");
-    assert_eq!(lines[20], "외 39건");
+    assert_eq!(lines[20], "외 39개");
 }
 
 #[test]

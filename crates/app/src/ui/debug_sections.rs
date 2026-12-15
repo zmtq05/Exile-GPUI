@@ -3,7 +3,7 @@ use exile_core::input::OmniProfile;
 use exile_core::log::LogTime;
 use exile_platform::hook::StatsSnapshot;
 
-use super::InputRecordRing;
+use super::{InputRecordRing, theme::glyph};
 use crate::omni::{DetectOutcome, LastDetect};
 
 pub const RECENT_INPUTS: usize = 20;
@@ -103,7 +103,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     let watch = match hook {
         None if let Some(error) = inputs.key_start_error => row(
             "키 입력 감시",
-            format!("● 연결 실패 ({error})"),
+            format!("{} 연결 실패 ({error})", glyph::DOT),
             DebugTone::Error,
         ),
         None => plain("키 입력 감시", NONE),
@@ -112,10 +112,14 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             ..
         }) => row(
             "키 입력 감시",
-            format!("● 연결 실패 (오류 {error})"),
+            format!("{} 연결 실패 (오류 {error})", glyph::DOT),
             DebugTone::Error,
         ),
-        Some(_) => row("키 입력 감시", "● 연결됨", DebugTone::Good),
+        Some(_) => row(
+            "키 입력 감시",
+            format!("{} 연결됨", glyph::DOT),
+            DebugTone::Good,
+        ),
     };
     let missed = match hook {
         None => plain("놓친 입력", NONE),
@@ -232,7 +236,7 @@ fn progress_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             match (inputs.level, inputs.next_pob_level) {
                 (None, _) => NONE.to_owned(),
                 (Some(level), None) => level.to_string(),
-                (Some(level), Some(next)) => format!("{level} | 다음 PoB Lv {next}"),
+                (Some(level), Some(next)) => format!("{level} | 다음 PoB Lv.{next}"),
             },
         ),
         plain(
