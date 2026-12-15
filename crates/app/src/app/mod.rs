@@ -439,6 +439,9 @@ struct Startup {
 }
 
 enum MenuInput {
+    DatapackReady {
+        patch: String,
+    },
     CoastEntered,
     Log {
         event: LogEvent,
@@ -645,8 +648,10 @@ pub fn run() -> Result<()> {
         )?,
     );
     let managed = startup::manages_pack(&startup::executable_directory()?, override_dir, game);
+    let mut staged_apply_failed = false;
     let applied = managed
         && datapack_update::apply_staged(&dirs.home, game).unwrap_or_else(|notice| {
+            staged_apply_failed = true;
             startup_notices.push(PublishedNotice::capture(notice));
             false
         });
@@ -735,19 +740,24 @@ pub fn run() -> Result<()> {
     let startup_error = Rc::new(Cell::new(None));
     let callback_error = Rc::clone(&startup_error);
     // Stop and join the worker before releasing the single-instance guard.
-    let _update_worker =
-        (has_user_pack && !update_attempted && restart_section.is_none()).then(|| {
-            let (worker, progress) = datapack_update::BackgroundUpdate {
-                home: dirs.home.clone(),
-                game,
-                client: Arc::clone(&http_client),
-                user_agent,
-                release_url: datapack_update::RELEASE_URL.to_owned(),
-            }
-            .spawn();
-            startup.datapack_update = Some(progress);
-            worker
-        });
+    let _update_worker = should_spawn_background_update(
+        has_user_pack,
+        staged_apply_failed,
+        update_attempted,
+        restart_section.is_some(),
+    )
+    .then(|| {
+        let (worker, progress) = datapack_update::BackgroundUpdate {
+            home: dirs.home.clone(),
+            game,
+            client: Arc::clone(&http_client),
+            user_agent,
+            release_url: datapack_update::RELEASE_URL.to_owned(),
+        }
+        .spawn();
+        startup.datapack_update = Some(progress);
+        worker
+    });
     gpui_platform::application().run(move |cx| {
         cx.set_http_client(http_client);
         fonts::install(&settings.ui, cx);
@@ -849,6 +859,24 @@ fn load_startup_files(
         },
         guide,
     ))
+}
+
+fn should_spawn_background_update(
+    has_user_pack: bool,
+    staged_apply_failed: bool,
+    update_attempted: bool,
+    reopen_settings: bool,
+) -> bool {
+    has_user_pack && !staged_apply_failed && !update_attempted && !reopen_settings
+}
+
+#[test]
+fn datapack_background_update_only_on_clean_cold_start() {
+    assert!(should_spawn_background_update(true, false, false, false));
+    assert!(!should_spawn_background_update(true, true, false, false));
+    assert!(!should_spawn_background_update(true, false, true, false));
+    assert!(!should_spawn_background_update(true, false, false, true));
+    assert!(!should_spawn_background_update(false, false, false, false));
 }
 
 #[cfg(test)]

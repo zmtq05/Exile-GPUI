@@ -100,6 +100,13 @@ impl UiSettings {
         self.applying || self.apply_draft.is_some()
     }
 
+    pub(crate) fn set_datapack_restart_failed(&mut self, cx: &mut Context<Self>) {
+        if let Some(status) = &mut self.datapack {
+            status.restart_failed = true;
+            cx.notify();
+        }
+    }
+
     pub(super) fn datapack_restart_failed(&self) -> bool {
         self.datapack
             .as_ref()
@@ -131,9 +138,8 @@ impl UiSettings {
                     "데이터 팩 적용을 위해 다시 시작하지 못했습니다 ({:?})",
                     error.kind()
                 );
-                if let Some(status) = &mut self.datapack {
-                    status.restart_failed = true;
-                }
+                self.set_datapack_restart_failed(cx);
+                return;
             }
         }
         cx.notify();

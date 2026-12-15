@@ -314,6 +314,16 @@ impl SettingsWindow {
         );
     }
 
+    pub(super) fn toggle_datapack_auto_restart(&mut self, cx: &mut Context<Self>) {
+        self.change(
+            Ui {
+                datapack_auto_restart: !self.ui.datapack_auto_restart,
+                ..self.ui.clone()
+            },
+            cx,
+        );
+    }
+
     fn toggle_zone_layouts(&mut self, cx: &mut Context<Self>) {
         self.change(
             Ui {

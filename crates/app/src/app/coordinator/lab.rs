@@ -46,6 +46,10 @@ fn utc_day() -> u64 {
 }
 
 impl LabState {
+    pub(super) fn is_importing(&self) -> bool {
+        self.import.is_some()
+    }
+
     pub(super) fn new(home: &Path) -> Self {
         Self {
             enabled: false,

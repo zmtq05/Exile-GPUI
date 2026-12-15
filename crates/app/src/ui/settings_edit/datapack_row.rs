@@ -3,15 +3,49 @@ use gpui::{Context, Div, div, prelude::*};
 use super::{super::SettingsWindow, issue, rows::edit_button};
 use crate::{
     datapack_update::UpdateState,
-    ui::theme::{self, Theme},
+    ui::{
+        map_info::is_left_click,
+        theme::{self, Theme},
+    },
 };
 
 const LABEL: &str = "데이터 팩 갱신";
-const HELP: &str = "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다.";
+const AUTO_RESTART_HELP: &str = "새 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 다시 시작합니다. 끄면 알림이나 이 화면에서 직접 다시 시작할 수 있습니다.";
 
 impl SettingsWindow {
+    pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let toggle = theme::settings_control_hover(
+            theme::settings_toggle(self.ui.datapack_auto_restart, theme, scale),
+            false,
+        )
+        .id("settings-datapack-auto-restart")
+        .debug_selector(|| "settings-datapack-auto-restart".into())
+        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+        .on_click(cx.listener(|this, click, _, cx| {
+            if is_left_click(click) && !this.any_composing(cx) {
+                this.toggle_datapack_auto_restart(cx);
+            }
+        }));
+        theme::settings_card_row(theme, scale).child(
+            theme::settings_single_row(theme, scale)
+                .child(self.setting_label(
+                    "새 데이터 팩 자동 재시작",
+                    Some(AUTO_RESTART_HELP),
+                    theme,
+                    scale,
+                ))
+                .child(toggle),
+        )
+    }
+
     /// The background update's progress, or `None` when this run checks no managed pack.
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
+        let help = if self.ui.datapack_auto_restart {
+            "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 다시 시작해 적용합니다."
+        } else {
+            "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+        };
         let model = self.settings.read(cx);
         let state = model.datapack_state()?;
         let theme = cx.global::<Theme>();
@@ -61,7 +95,7 @@ impl SettingsWindow {
                 .gap(theme.px(3., scale))
                 .child(
                     theme::settings_single_row(theme, scale)
-                        .child(self.setting_label(LABEL, Some(HELP), theme, scale))
+                        .child(self.setting_label(LABEL, Some(help), theme, scale))
                         .child(
                             div()
                                 .flex()

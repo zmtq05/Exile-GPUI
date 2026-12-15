@@ -57,13 +57,13 @@ pub(super) fn stale_notices(
         .collect()
 }
 
-/// Runs the background pack update and mirrors each state into the settings model, publishing
-/// the finished state's notice.
+/// Mirror progress in settings and let the coordinator decide how to handle a ready pack.
 pub(super) fn datapack_update_pump(
     cx: &mut App,
     update: crate::datapack_update::UpdateProgress,
     settings: &Entity<UiSettings>,
     notices: async_channel::Sender<PublishedNotice>,
+    menu_tx: async_channel::Sender<MenuInput>,
 ) {
     settings.update(cx, |settings, cx| {
         settings.track_datapack_update(update.control);
@@ -72,15 +72,23 @@ pub(super) fn datapack_update_pump(
     let settings = settings.downgrade();
     cx.spawn(async move |cx| {
         while let Ok(state) = update.states.recv().await {
-            if let Some(notice) = state.notice() {
-                let _ = notices.try_send(PublishedNotice::capture(notice));
-            }
+            let ready = if let crate::datapack_update::UpdateState::Ready { patch } = &state {
+                Some(patch.clone())
+            } else {
+                if let Some(notice) = state.notice() {
+                    let _ = notices.try_send(PublishedNotice::capture(notice));
+                }
+                None
+            };
             let updated = settings.update(cx, |settings, cx| {
                 settings.set_datapack_state(state);
                 cx.notify();
             });
             if updated.is_err() {
                 break;
+            }
+            if let Some(patch) = ready {
+                let _ = menu_tx.try_send(MenuInput::DatapackReady { patch });
             }
         }
     })
@@ -696,5 +704,58 @@ mod hook_tests {
         ));
         feedback.report_overflow((0, 2));
         assert!(rx.try_recv().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod datapack_tests {
+    use super::*;
+    use crate::datapack_update::{UpdateControl, UpdateProgress, UpdateState};
+
+    #[gpui::test]
+    fn datapack_pump_routes_ready_only_to_coordinator(cx: &mut gpui::TestAppContext) {
+        let settings = cx.new(|_| {
+            UiSettings::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
+                Ok(())
+            })
+        });
+        let (tx, states) = async_channel::unbounded();
+        let (notice_tx, notices) = async_channel::unbounded();
+        let (menu_tx, menu) = async_channel::unbounded();
+        let (control, _registration) = UpdateControl::new();
+        cx.update(|cx| {
+            datapack_update_pump(
+                cx,
+                UpdateProgress {
+                    control: Arc::new(control),
+                    states,
+                },
+                &settings,
+                notice_tx,
+                menu_tx,
+            )
+        });
+        for state in [
+            UpdateState::Failed("test".into()),
+            UpdateState::NeedsNewerApp,
+            UpdateState::Ready {
+                patch: "test".into(),
+            },
+        ] {
+            tx.try_send(state.clone()).unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                settings.read_with(cx, |s, _| s.datapack_state().cloned()),
+                Some(state.clone())
+            );
+            if matches!(state, UpdateState::Ready { .. }) {
+                assert!(
+                    matches!(menu.try_recv(), Ok(MenuInput::DatapackReady { patch }) if patch == "test")
+                );
+            } else {
+                assert!(notices.try_recv().is_ok());
+            }
+            assert!(notices.is_empty() && menu.is_empty());
+        }
     }
 }

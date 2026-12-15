@@ -118,6 +118,7 @@ struct Coordinator {
     anoints_stock: Vec<u32>,
     anoints_stock_status: exile_core::anoints::StockLoadStatus,
     lab: LabState,
+    datapack_auto_restart: lifecycle::DatapackAutoRestart,
     detection_ticket: Option<u64>,
     ready_menu: Option<MenuInput>,
     placement_save: Option<u64>,
@@ -438,7 +439,13 @@ pub(super) fn start(
         tx: menu_tx.clone(),
     };
     if let Some(update) = datapack_update {
-        datapack_update_pump(cx, update, &settings_wiring.settings, notice_tx.clone());
+        datapack_update_pump(
+            cx,
+            update,
+            &settings_wiring.settings,
+            notice_tx.clone(),
+            menu_tx.clone(),
+        );
     }
     let campaign_model = model.clone();
     let guide_enabled = settings.guide.enabled;
@@ -588,6 +595,7 @@ pub(super) fn start(
         template_revision: TemplateRevision::default(),
         shown: PanelVisibility::default(),
         settings_door: SettingsDoor::default(),
+        datapack_auto_restart: Default::default(),
         paused: false,
         game_elevated: false,
         game_restart_failed: false,

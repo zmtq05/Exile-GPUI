@@ -18,6 +18,8 @@ use crate::{
         settings_door::NativeSettings,
         windows::reset_wheel,
     },
+    datapack_update::UpdateState,
+    restart,
     save_queue::SaveQueue,
     session::{NoticeLevel, Session, UiNotice},
     ui::{
@@ -119,7 +121,178 @@ impl AutoCloseTimer {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum DatapackAutoRestart {
+    #[default]
+    Idle,
+    Ready {
+        patch: String,
+        notice_shown: bool,
+    },
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DatapackRestartAction {
+    None,
+    ShowReadyNotice { patch: String },
+    RestartNow { patch: String },
+}
+
+#[derive(Clone, Copy, Default)]
+struct DatapackRestartBlockers {
+    settings_open: bool,
+    settings_busy: bool,
+    slots_busy: bool,
+    calibration_busy: bool,
+    lab_importing: bool,
+    menu_open: bool,
+    transient_popup_open: bool,
+    map_run_active: bool,
+    pending_alarm_notices: bool,
+    log_paused: bool,
+}
+
+impl DatapackRestartBlockers {
+    fn is_blocked(self) -> bool {
+        let Self {
+            settings_open,
+            settings_busy,
+            slots_busy,
+            calibration_busy,
+            lab_importing,
+            menu_open,
+            transient_popup_open,
+            map_run_active,
+            pending_alarm_notices,
+            log_paused,
+        } = self;
+        settings_open
+            || settings_busy
+            || slots_busy
+            || calibration_busy
+            || lab_importing
+            || menu_open
+            || transient_popup_open
+            || map_run_active
+            || pending_alarm_notices
+            || log_paused
+    }
+}
+
+impl DatapackAutoRestart {
+    pub(super) fn on_ready(&mut self, patch: String, auto_restart: bool) -> DatapackRestartAction {
+        if auto_restart {
+            *self = Self::Ready {
+                patch,
+                notice_shown: false,
+            };
+            DatapackRestartAction::None
+        } else {
+            *self = Self::Ready {
+                patch: patch.clone(),
+                notice_shown: true,
+            };
+            DatapackRestartAction::ShowReadyNotice { patch }
+        }
+    }
+
+    fn poll(&mut self, auto_restart: bool, blocked: bool) -> DatapackRestartAction {
+        if blocked {
+            return DatapackRestartAction::None;
+        }
+        match self {
+            Self::Idle | Self::Failed => DatapackRestartAction::None,
+            Self::Ready {
+                patch,
+                notice_shown,
+            } => {
+                if auto_restart {
+                    let patch = std::mem::take(patch);
+                    *self = Self::Idle;
+                    DatapackRestartAction::RestartNow { patch }
+                } else if !*notice_shown {
+                    *notice_shown = true;
+                    DatapackRestartAction::ShowReadyNotice {
+                        patch: patch.clone(),
+                    }
+                } else {
+                    DatapackRestartAction::None
+                }
+            }
+        }
+    }
+
+    fn mark_failed(&mut self) {
+        *self = Self::Failed;
+    }
+}
+
 impl Coordinator {
+    pub(super) fn show_datapack_ready(&mut self, patch: String) {
+        if let Some(notice) = (UpdateState::Ready { patch }).notice() {
+            self.windows.notices.push(notice);
+        }
+    }
+
+    fn datapack_restart_blockers(&self, cx: &AsyncApp) -> DatapackRestartBlockers {
+        let slots = self.slots.borrow();
+        DatapackRestartBlockers {
+            settings_open: self.settings_door.open.is_some(),
+            settings_busy: self
+                .settings_wiring
+                .settings
+                .read_with(cx, |s, _| s.has_pending_apply() || s.is_search_saving()),
+            slots_busy: slots.is_open() || slots.has_pending_import(),
+            calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
+            lab_importing: self.lab.is_importing(),
+            menu_open: self.menu_state.open.is_some(),
+            transient_popup_open: self.overlays.acquire.is_some()
+                || self.overlays.item_menu.is_some()
+                || self.overlays.menu_widget.is_some()
+                || self.overlays.gem_cut.is_some(),
+            map_run_active: self.settings.map_tracker.enabled && self.map_tracker.has_active(),
+            pending_alarm_notices: !self.pending_alarm_notices.is_empty(),
+            log_paused: self.paused,
+        }
+    }
+
+    fn poll_datapack_auto_restart(&mut self, cx: &mut AsyncApp) -> bool {
+        match self.datapack_auto_restart {
+            DatapackAutoRestart::Idle | DatapackAutoRestart::Failed => return false,
+            DatapackAutoRestart::Ready { .. } => {}
+        }
+        let auto_restart = self
+            .settings_wiring
+            .settings
+            .read_with(cx, |s, _| s.ui().datapack_auto_restart);
+        let blocked = self.datapack_restart_blockers(cx).is_blocked();
+        match self.datapack_auto_restart.poll(auto_restart, blocked) {
+            DatapackRestartAction::None => false,
+            DatapackRestartAction::ShowReadyNotice { patch } => {
+                self.show_datapack_ready(patch);
+                false
+            }
+            DatapackRestartAction::RestartNow { patch } => {
+                match restart::spawn_without_settings() {
+                    Ok(()) => {
+                        log::info!(target: LOG_TARGET, "새 데이터 팩(패치 {patch}) 적용을 위해 자동으로 다시 시작합니다");
+                        true
+                    }
+                    Err(error) => {
+                        log::warn!(target: LOG_TARGET, "새 데이터 팩 자동 재시작 실패 ({:?})", error.kind());
+                        self.datapack_auto_restart.mark_failed();
+                        self.settings_wiring
+                            .settings
+                            .update(cx, |s, cx| s.set_datapack_restart_failed(cx));
+                        self.windows.notices.push(UiNotice::new("datapack-update", "새 데이터 팩을 적용하려다 다시 시작하지 못했습니다. 직접 다시 시작하세요", NoticeLevel::Error));
+                        false
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) async fn run(
         mut self,
         cx: &mut AsyncApp,
@@ -184,6 +357,9 @@ impl Coordinator {
                 self.tray.sync(self.app_state.debug_open, self.paused);
             }
             if restarting {
+                break;
+            }
+            if self.poll_datapack_auto_restart(cx) {
                 break;
             }
             let minutes = self
@@ -793,6 +969,132 @@ mod tests {
         assert_eq!(
             shutdown_save_failure_message(&shutdown_error),
             "종료 중 파일 삭제 실패"
+        );
+    }
+}
+
+#[cfg(test)]
+mod datapack_tests {
+    use super::{DatapackAutoRestart as State, DatapackRestartAction as Action};
+
+    #[test]
+    fn datapack_each_blocker_defers_restart() {
+        use super::DatapackRestartBlockers as Blockers;
+        assert!(!Blockers::default().is_blocked());
+        assert!(
+            Blockers {
+                settings_open: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                settings_busy: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                slots_busy: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                calibration_busy: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                lab_importing: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                menu_open: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                transient_popup_open: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                map_run_active: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                pending_alarm_notices: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+        assert!(
+            Blockers {
+                log_paused: true,
+                ..Default::default()
+            }
+            .is_blocked()
+        );
+    }
+
+    #[test]
+    fn datapack_ready_survives_preference_changes() {
+        for initially_enabled in [false, true] {
+            let mut state = State::default();
+            let patch = String::from("new");
+            let notice = Action::ShowReadyNotice {
+                patch: patch.clone(),
+            };
+            let action = state.on_ready(patch.clone(), initially_enabled);
+            if initially_enabled {
+                assert_eq!(action, Action::None);
+                assert_eq!(state.poll(true, true), Action::None);
+                assert_eq!(state.poll(false, true), Action::None);
+                assert_eq!(state.poll(false, false), notice);
+            } else {
+                assert_eq!(action, notice);
+            }
+            assert_eq!(state.poll(false, false), Action::None);
+            assert_eq!(state.poll(true, true), Action::None);
+            assert_eq!(state.poll(true, false), Action::RestartNow { patch });
+            assert_eq!(state, State::Idle);
+            assert_eq!(state.poll(true, false), Action::None);
+        }
+    }
+
+    #[test]
+    fn datapack_failed_never_retries_until_new_ready() {
+        let mut state = State::default();
+        state.mark_failed();
+        for enabled in [true, false] {
+            for blocked in [true, false] {
+                assert_eq!(state.poll(enabled, blocked), Action::None);
+                assert_eq!(state, State::Failed);
+            }
+        }
+        assert_eq!(state.on_ready("old".into(), true), Action::None);
+        assert_eq!(state.on_ready("new".into(), true), Action::None);
+        assert_eq!(
+            state.poll(true, false),
+            Action::RestartNow {
+                patch: "new".into()
+            }
         );
     }
 }

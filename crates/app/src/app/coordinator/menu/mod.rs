@@ -20,7 +20,7 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
-use super::Coordinator;
+use super::{Coordinator, lifecycle::DatapackRestartAction};
 use crate::{
     app::{
         MenuInput,
@@ -275,6 +275,22 @@ impl Coordinator {
                     input_age,
                 } => {
                     self.toggle_tracker_log_pause(cx, observed_at, foreground, input_age);
+                    continue;
+                }
+                MenuInput::DatapackReady { patch } => {
+                    let auto_restart = self
+                        .settings_wiring
+                        .settings
+                        .read_with(cx, |s, _| s.ui().datapack_auto_restart);
+                    match self.datapack_auto_restart.on_ready(patch, auto_restart) {
+                        DatapackRestartAction::None => {}
+                        DatapackRestartAction::ShowReadyNotice { patch } => {
+                            self.show_datapack_ready(patch)
+                        }
+                        DatapackRestartAction::RestartNow { .. } => {
+                            unreachable!("only polling can restart")
+                        }
+                    }
                     continue;
                 }
                 MenuInput::StartPatch(patch) => {

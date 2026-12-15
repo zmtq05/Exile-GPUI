@@ -321,6 +321,7 @@ impl SettingsWindow {
                     .map(|&(key, label, placeholder)| {
                         self.path_row(key, label, placeholder, scale, cx)
                     })
+                    .chain([self.datapack_auto_restart_row(scale, cx)])
                     .chain(self.datapack_update_row(scale, cx)),
                 theme,
                 scale,
