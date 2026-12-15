@@ -257,27 +257,38 @@ impl Render for AnointsView {
                     )
                     .child(step("+", theme::glyph::PLUS, true))
             }));
-        let control = |id: &'static str, label, active, action: fn(&mut Self)| {
-            theme::ledger_tab(label, active, theme, scale)
-                .id(id)
-                .debug_selector(move || id.into())
-                .on_click(cx.listener(move |view, click, _, cx| {
-                    if is_left_click(click) {
-                        action(view);
-                        view.reset_scroll();
-                        cx.notify();
-                    }
-                }))
+        // 둘 중 하나만 고르는 장신구는 탭, 켜고 끄는 거르기는 칩이다.
+        let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
+            if chip {
+                theme::filter_chip(label, active, theme, scale)
+            } else {
+                theme::ledger_tab(label, active, theme, scale)
+            }
+            .id(id)
+            .debug_selector(move || id.into())
+            .on_click(cx.listener(move |view, click, _, cx| {
+                if is_left_click(click) {
+                    action(view);
+                    view.reset_scroll();
+                    cx.notify();
+                }
+            }))
         };
         let options = wrap(theme, scale)
             .when(self.game == Game::Poe1, |bar| {
-                bar.child(control("anoints-amulets", "목걸이", !self.rings, |v| {
-                    if v.rings {
-                        v.rings = false;
-                        v.reset_keywords();
-                    }
-                }))
-                .child(control("anoints-rings", "반지", self.rings, |v| {
+                bar.child(control(
+                    "anoints-amulets",
+                    "목걸이",
+                    !self.rings,
+                    false,
+                    |v| {
+                        if v.rings {
+                            v.rings = false;
+                            v.reset_keywords();
+                        }
+                    },
+                ))
+                .child(control("anoints-rings", "반지", self.rings, false, |v| {
                     if !v.rings {
                         v.rings = true;
                         v.reset_keywords();
@@ -295,12 +306,14 @@ impl Render for AnointsView {
                 "anoints-upgrade",
                 "3:1 업그레이드",
                 self.upgrade,
+                true,
                 |v| v.upgrade = !v.upgrade,
             ))
             .child(control(
                 "anoints-stock-only",
                 "보유 재고만 보기",
                 self.stock_only,
+                true,
                 |v| v.stock_only = !v.stock_only,
             ))
             // 정렬은 켜짐/꺼짐이 아니라 누를 때마다 바뀌는 동작이라 탭이 아닌 버튼으로 둔다.
@@ -342,11 +355,13 @@ impl Render for AnointsView {
                 } else {
                     label.to_owned()
                 };
-                theme::ledger_tab(label, included, theme, scale)
+                theme::filter_chip(label, included, theme, scale)
                     .id(("anoints-keyword", index))
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .when(excluded, |chip| {
-                        chip.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
+                        chip.bg(theme::DANGER_BG)
+                            .border_color(theme::DANGER_BORDER)
+                            .text_color(theme::DANGER_TEXT)
                     })
                     .on_click(cx.listener(move |view, click, _, cx| {
                         if is_left_click(click) {

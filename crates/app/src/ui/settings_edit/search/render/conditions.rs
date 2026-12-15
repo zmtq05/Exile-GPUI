@@ -341,7 +341,7 @@ impl SearchSection<'_, '_> {
                         div()
                             .text_size(self.px(theme::TEXT_XS))
                             .text_color(if selected {
-                                theme::ACCENT
+                                theme::BODY_TEXT
                             } else {
                                 theme::DIM_TEXT
                             })
@@ -432,12 +432,8 @@ impl SearchSection<'_, '_> {
                     gpui::transparent_black().into()
                 })
                 .text_size(self.px(theme::TEXT_MD))
-                .text_color(if selected {
-                    theme::ACCENT_TEXT
-                } else {
-                    theme::MUTED_TEXT
-                })
-                .when(selected, |tab| tab.font_weight(FontWeight::BOLD))
+                .text_color(theme::MUTED_TEXT)
+                .when(selected, theme::selected_label)
                 .when(enabled && !selected, |tab| {
                     tab.cursor_pointer()
                         .hover(|style| style.text_color(theme::BONE))

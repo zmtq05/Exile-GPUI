@@ -395,11 +395,10 @@ impl Render for GemCutView {
                     .gap_x(theme.px(3., scale))
                     .flex_shrink_0()
                     .children(self.sets.iter().enumerate().map(|(index, set)| {
-                        theme::selectable(index == self.selected, theme, scale)
+                        theme::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
                             .id(("skill-set", index))
                             .debug_selector(move || format!("gem-cut-set-{index}"))
                             .max_w_full()
-                            .child(set.title.clone())
                             .on_click(cx.listener(move |view, event, _, cx| {
                                 if is_left_click(event) && view.selected != index {
                                     view.selected = index;
@@ -486,16 +485,19 @@ impl Render for GemCutView {
             })
             .when(self.model.is_some(), |panel| {
                 panel.child(
-                    theme::selectable(self.only_eligible, theme, scale)
-                        .id("eligible-gems")
-                        .debug_selector(|| "gem-cut-eligible-gems".into())
-                        .child("미획득, 세공 가능만 보기")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|view, event, _, cx| {
-                            if is_left_click(event) {
-                                view.update_gems(None, cx);
-                            }
-                        })),
+                    theme::filter_chip(
+                        "미획득, 세공 가능만 보기",
+                        self.only_eligible,
+                        theme,
+                        scale,
+                    )
+                    .id("eligible-gems")
+                    .debug_selector(|| "gem-cut-eligible-gems".into())
+                    .on_click(cx.listener(|view, event, _, cx| {
+                        if is_left_click(event) {
+                            view.update_gems(None, cx);
+                        }
+                    })),
                 )
             })
             .child(

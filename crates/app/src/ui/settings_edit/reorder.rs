@@ -101,7 +101,8 @@ impl Render for DraggedRow {
                 .child(text)
         };
         let base = theme::settings_choice(true, theme, scale)
-            .px(theme.px(4., scale))
+            .pl(theme.px(6., scale))
+            .pr(theme.px(4., scale))
             .gap(theme.px(6., scale));
         let size = self.bounds.get().size;
         base.when(size.width > Pixels::ZERO, |row| {

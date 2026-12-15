@@ -58,7 +58,7 @@ impl GemLabel {
             .min_w_0()
             .border_l(theme::px(2., scale))
             .border_color(if self.target {
-                theme::BONE.into()
+                theme::ACCENT.into()
             } else {
                 transparent_black()
             })
@@ -66,7 +66,8 @@ impl GemLabel {
             .py(theme.px(1., scale))
             .debug_selector(move || format!("gem-links-gem-{name}"))
             .when(self.target, |line| {
-                line.bg(theme::FILL_STRONG).font_weight(FontWeight::BOLD)
+                line.bg(theme::FILL_STRONG)
+                    .font_weight(FontWeight::SEMIBOLD)
             })
             .child(
                 div()
@@ -337,14 +338,13 @@ impl GemLinksView {
                 cx.stop_propagation();
             }))
             .children(self.sets.iter().enumerate().map(|(index, set)| {
-                theme::selectable(index == self.selected, theme, scale)
+                theme::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
                     .id(("gem-links-set", index))
                     .debug_selector(move || format!("gem-links-set-{index}"))
                     .min_w_0()
                     .max_w_full()
                     .whitespace_nowrap()
                     .truncate()
-                    .child(set.title.clone())
                     .on_click(cx.listener(move |view, event, _, cx| {
                         if is_left_click(event) {
                             view.select(index, cx);
