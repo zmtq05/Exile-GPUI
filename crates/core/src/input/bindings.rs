@@ -102,6 +102,17 @@ pub(crate) fn build_tables_for_game(
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
+    build_tables_focused(settings, game, None, resolve)
+}
+
+/// With `focus`, conflicts between two other bindings are skipped, so the first conflict
+/// returned is one that involves `focus`.
+pub(crate) fn build_tables_focused(
+    settings: &Settings,
+    game: Game,
+    focus: Option<&str>,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Result<[Bindings; 3], BindingError> {
     const COMMON_BINDINGS: usize = 17;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
@@ -258,6 +269,9 @@ pub(crate) fn build_tables_for_game(
                         && (*owner == Mode::Default || *owner == mode)
                 })
                 .map_or(setting, |p| p.2);
+            if focus.is_some_and(|focus| focus != first && focus != setting) {
+                return Ok(());
+            }
             return Err(BindingError::Conflict {
                 first,
                 second: setting,

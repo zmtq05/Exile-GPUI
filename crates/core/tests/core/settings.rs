@@ -2382,3 +2382,21 @@ fn hotkey_conflict_names_the_other_binding_with_its_particle() {
         None
     );
 }
+
+#[test]
+fn hotkey_conflict_finds_the_recorded_key_past_an_earlier_conflict() {
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = settings.hotkeys.guide_prev;
+    settings.hotkeys.toggle_guide = Some(settings.hotkeys.guide_next);
+    assert_eq!(
+        settings
+            .hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve)
+            .map(|conflict| conflict.label),
+        Some("다음 단계")
+    );
+    settings.hotkeys.toggle_guide = None;
+    assert_eq!(
+        settings.hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve),
+        None
+    );
+}

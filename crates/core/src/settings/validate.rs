@@ -5,7 +5,9 @@ use serde::de::{self, Deserializer};
 
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
-use crate::input::bindings::{BindingError, ResolvedKey, build_tables_for_game};
+use crate::input::bindings::{
+    BindingError, ResolvedKey, build_tables_focused, build_tables_for_game,
+};
 use crate::map_info::{MapInfoSettings, all_rules};
 
 use super::{
@@ -256,7 +258,7 @@ impl Settings {
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Option<HotkeyConflict> {
         let Err(BindingError::Conflict { first, second }) =
-            build_tables_for_game(self, game, resolve)
+            build_tables_focused(self, game, Some(key.name()), resolve)
         else {
             return None;
         };
