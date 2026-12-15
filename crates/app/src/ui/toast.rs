@@ -353,11 +353,12 @@ impl NoticeWindows {
         &self,
         can_show_now: bool,
         mut ignored: impl FnMut(&str) -> bool,
+        mut must_preserve: impl FnMut(&str) -> bool,
     ) -> bool {
         self.queue.items.iter().any(|entry| {
             entry.notice.actions.is_empty()
                 && !ignored(&entry.notice.key)
-                && (can_show_now || entry.expires.is_some())
+                && (can_show_now || entry.expires.is_some() || must_preserve(&entry.notice.key))
         })
     }
 

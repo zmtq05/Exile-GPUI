@@ -268,10 +268,11 @@ impl Coordinator {
                 .model
                 .read_with(cx, |model, _| model.session.campaign_timer_running()),
             active_notices: !self.pending_alarm_notices.is_empty()
-                || self
-                    .windows
-                    .notices
-                    .has_passive_notice_except(can_show_notice, is_datapack_notice),
+                || self.windows.notices.has_passive_notice_except(
+                    can_show_notice,
+                    is_datapack_notice,
+                    super::qol::is_alarm_notice_key,
+                ),
             log_paused: self.paused,
         }
     }
