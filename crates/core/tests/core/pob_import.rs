@@ -1345,6 +1345,29 @@ fn imported_level_titles_do_not_use_act_version_or_link_counts() {
 }
 
 #[test]
+fn separate_gem_and_character_levels_keep_the_character_milestone() {
+    let pob = parsed(
+        r#"<Skills><SkillSet id="1"><Skill label="CWDT Gem Lv.1 (Character Level 38)"/></SkillSet></Skills>"#,
+    );
+    assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
+    assert!(pob.level_milestones(1, &[], &[]).is_empty());
+    assert_eq!(
+        pob.level_milestones(38, &[], &[]).groups,
+        ["CWDT Gem Lv.1 (Character Level 38)"]
+    );
+}
+
+#[test]
+fn settings_badge_and_milestone_agree_for_indented_ranges() {
+    use exile_core::pob::milestones::title_level;
+
+    let pob = parsed(r#"<Skills><SkillSet id="1" title=" [12—24레벨]"/></Skills>"#);
+    let badge = title_level(&pob.skill_sets[0].title);
+    let next = pob.next_milestone_level(1, &[], &[]);
+    assert_eq!((badge, next), (Some(12), Some(12)));
+}
+
+#[test]
 fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     use exile_core::pob::milestones::LevelMilestones;
 
