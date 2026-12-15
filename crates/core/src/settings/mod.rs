@@ -26,7 +26,7 @@ use validate::{
 pub use fields::{changed_count, changed_edits};
 pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
-    save_settings, save_ui,
+    save_live_settings, save_settings,
 };
 pub use validate::{HotkeyConflict, binding_label, validate};
 
@@ -219,40 +219,67 @@ pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 0..=60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Ui {
+pub struct DisplaySettings {
     pub font_family: String,
     #[serde(deserialize_with = "font_size")]
     pub font_size: u8,
     #[serde(deserialize_with = "overlay_opacity")]
     pub overlay_opacity: u8,
-    #[serde(deserialize_with = "auto_close_minutes")]
-    pub auto_close_minutes: u16,
-    pub guide_fade: bool,
-    #[serde(deserialize_with = "guide_fade_seconds")]
-    pub guide_fade_seconds: u8,
-    pub campaign_timer: bool,
-    pub guide_xp_penalty: bool,
-    pub datapack_auto_restart: bool,
-    pub zone_layouts: bool,
-    pub lab_layout: bool,
 }
 
-impl Default for Ui {
+impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppSettings {
+    #[serde(deserialize_with = "auto_close_minutes")]
+    pub auto_close_minutes: u16,
+    pub datapack_auto_restart: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
             auto_close_minutes: 0,
-            guide_fade: false,
+            datapack_auto_restart: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveGuideSettings {
+    pub guide_fade_seconds: u8,
+    pub campaign_timer: bool,
+    pub guide_xp_penalty: bool,
+    pub zone_layouts: bool,
+    pub lab_layout: bool,
+}
+
+impl Default for LiveGuideSettings {
+    fn default() -> Self {
+        Self {
             guide_fade_seconds: 0,
             campaign_timer: false,
             guide_xp_penalty: true,
-            datapack_auto_restart: true,
             zone_layouts: true,
             lab_layout: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveSettings {
+    pub ui: DisplaySettings,
+    pub app: AppSettings,
+    pub guide: LiveGuideSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -278,14 +305,38 @@ pub struct GuideSettings {
     pub layout_scale: u32,
     #[serde(deserialize_with = "validate::picture_scale")]
     pub hint_scale: u32,
+    #[serde(deserialize_with = "guide_fade_seconds")]
+    pub guide_fade_seconds: u8,
+    pub campaign_timer: bool,
+    pub guide_xp_penalty: bool,
+    pub zone_layouts: bool,
+    pub lab_layout: bool,
 }
 
 impl Default for GuideSettings {
     fn default() -> Self {
+        let live = LiveGuideSettings::default();
         Self {
             enabled: true,
             layout_scale: 70,
             hint_scale: 70,
+            guide_fade_seconds: live.guide_fade_seconds,
+            campaign_timer: live.campaign_timer,
+            guide_xp_penalty: live.guide_xp_penalty,
+            zone_layouts: live.zone_layouts,
+            lab_layout: live.lab_layout,
+        }
+    }
+}
+
+impl GuideSettings {
+    pub fn live(&self) -> LiveGuideSettings {
+        LiveGuideSettings {
+            guide_fade_seconds: self.guide_fade_seconds,
+            campaign_timer: self.campaign_timer,
+            guide_xp_penalty: self.guide_xp_penalty,
+            zone_layouts: self.zone_layouts,
+            lab_layout: self.lab_layout,
         }
     }
 }
@@ -375,7 +426,8 @@ pub struct Settings {
     pub progress: Progress,
     pub capture: Capture,
     pub debug: Debug,
-    pub ui: Ui,
+    pub ui: DisplaySettings,
+    pub app: AppSettings,
     pub vendor_alert: VendorAlert,
     #[serde(deserialize_with = "validate::vendor_alert_max_level")]
     pub vendor_alert_max_level: u32,
@@ -398,7 +450,8 @@ impl Default for Settings {
             progress: Progress::default(),
             capture: Capture::default(),
             debug: Debug::default(),
-            ui: Ui::default(),
+            ui: DisplaySettings::default(),
+            app: AppSettings::default(),
             vendor_alert: VendorAlert::default(),
             vendor_alert_max_level: vendor_alert_max_level(),
         }
@@ -406,6 +459,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn live_settings(&self) -> LiveSettings {
+        LiveSettings {
+            ui: self.ui.clone(),
+            app: self.app.clone(),
+            guide: self.guide.live(),
+        }
+    }
+
     /// 설정 파일이 없을 때만 지정한 기본 글자 크기로 새 파일을 만든다.
     pub fn ensure_file_with_font_size(path: &Path, font_size: u8) -> Result<(), SettingsSaveError> {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
@@ -446,18 +507,10 @@ impl Settings {
         };
         let hint_explicit = explicit("hotkeys", "guide_hint");
         let layout_explicit = explicit("hotkeys", "zone_layout");
-        let legacy_fade = explicit("ui", "guide_fade");
-        let seconds_explicit = explicit("ui", "guide_fade_seconds");
+
         let mut settings =
             Settings::deserialize(TomlDeserializer::from(root)).map_err(diagnostic)?;
-        if legacy_fade {
-            if !settings.ui.guide_fade {
-                settings.ui.guide_fade_seconds = 0;
-            } else if !seconds_explicit {
-                settings.ui.guide_fade_seconds = 5;
-            }
-        }
-        settings.ui.guide_fade = settings.ui.guide_fade_seconds != 0;
+
         if !layout_explicit {
             settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
         }

@@ -583,7 +583,7 @@ fn disabled_guide_preserves_omni_area_and_ignores_progress_and_timer() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut settings = Settings::default();
     settings.guide.enabled = false;
-    settings.ui.campaign_timer = true;
+    settings.guide.campaign_timer = true;
     let mut session = Session::new(pack, guide, bank, &settings).unwrap();
     let start = session.max_and_display();
     let generation = session.area_generation();

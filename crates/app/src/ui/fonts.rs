@@ -1,9 +1,9 @@
-use exile_core::settings::Ui;
+use exile_core::settings::DisplaySettings;
 use gpui::App;
 
 use super::theme::{FONT_FAMILY, Theme};
 
-pub fn resolve_theme(ui: &Ui, installed: &[String]) -> Theme {
+pub fn resolve_theme(ui: &DisplaySettings, installed: &[String]) -> Theme {
     let font_family = if installed
         .iter()
         .any(|font| font.eq_ignore_ascii_case(&ui.font_family))
@@ -19,7 +19,7 @@ pub fn resolve_theme(ui: &Ui, installed: &[String]) -> Theme {
     }
 }
 
-pub(crate) fn install(ui: &Ui, cx: &mut App) {
+pub(crate) fn install(ui: &DisplaySettings, cx: &mut App) {
     let mut installed = cx.text_system().all_font_names();
     // `all_font_names`는 현재 로캘 이름만 준다(`Malgun Gothic` 대 `맑은 고딕`). 사용자가 다른 지역화
     // 이름으로 적은 설치된 글꼴도 설치된 것으로 본다. 이름은 적은 그대로 쓴다.

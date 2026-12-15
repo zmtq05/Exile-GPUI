@@ -36,51 +36,53 @@ fn guide_picture_scales_default_validate_and_save_independently() {
 }
 
 #[test]
-fn guide_xp_penalty_defaults_on_and_save_ui_round_trips() {
+fn guide_xp_penalty_defaults_on_and_save_live_settings_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     let legacy = "[ui]\nfont_size = 14 # keep\n";
     fs::write(&path, legacy).unwrap();
-    let base = Settings::parse(&path, legacy).unwrap().ui;
-    assert!(base.guide_xp_penalty);
-    let off = Ui {
-        guide_xp_penalty: false,
-        ..base.clone()
-    };
-    save_ui(&path, &base, &off).unwrap();
+    let base = Settings::parse(&path, legacy).unwrap().live_settings();
+    assert!(base.guide.guide_xp_penalty);
+    let mut off = base.clone();
+    off.guide.guide_xp_penalty = false;
+    save_live_settings(&path, &base, &off).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains("font_size = 14 # keep"));
-    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, off);
-    save_ui(&path, &off, &base).unwrap();
+    assert_eq!(Settings::parse(&path, &saved).unwrap().live_settings(), off);
+    save_live_settings(&path, &off, &base).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
-    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, base);
+    assert_eq!(
+        Settings::parse(&path, &saved).unwrap().live_settings(),
+        base
+    );
 }
 
 #[test]
-fn datapack_auto_restart_defaults_on_and_save_ui_round_trips() {
+fn datapack_auto_restart_defaults_on_and_save_live_settings_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     let legacy = "[ui]\nfont_size = 14 # keep\n";
     fs::write(&path, legacy).unwrap();
-    let base = Settings::parse(&path, legacy).unwrap().ui;
+    let base = Settings::parse(&path, legacy).unwrap().live_settings();
     assert!(
         Settings::parse(&path, DEFAULT_SETTINGS_TOML)
             .unwrap()
-            .ui
+            .app
             .datapack_auto_restart
     );
-    assert!(base.datapack_auto_restart);
-    let off = Ui {
-        datapack_auto_restart: false,
-        ..base.clone()
-    };
-    save_ui(&path, &base, &off).unwrap();
+    assert!(base.app.datapack_auto_restart);
+    let mut off = base.clone();
+    off.app.datapack_auto_restart = false;
+    save_live_settings(&path, &base, &off).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains("font_size = 14 # keep"));
-    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, off);
-    save_ui(&path, &off, &base).unwrap();
+    assert_eq!(Settings::parse(&path, &saved).unwrap().live_settings(), off);
+    save_live_settings(&path, &off, &base).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
-    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, base);
+    assert_eq!(
+        Settings::parse(&path, &saved).unwrap().live_settings(),
+        base
+    );
 }
 
 #[test]
@@ -571,29 +573,34 @@ fn missing_ui_fields_use_physical_font_defaults() {
     let legacy_text = "[debug]\npanel = true\n";
     let settings = Settings::parse(path, legacy_text).unwrap();
     assert_eq!(
-        settings.ui,
-        Ui {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            auto_close_minutes: 0,
-            guide_fade: false,
-            guide_fade_seconds: 0,
-            campaign_timer: false,
-            guide_xp_penalty: true,
-            datapack_auto_restart: true,
-            zone_layouts: true,
-            lab_layout: false,
+        settings.live_settings(),
+        LiveSettings {
+            ui: DisplaySettings {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            },
+            app: AppSettings {
+                auto_close_minutes: 0,
+                datapack_auto_restart: true
+            },
+            guide: LiveGuideSettings {
+                guide_fade_seconds: 0,
+                campaign_timer: false,
+                guide_xp_penalty: true,
+                zone_layouts: true,
+                lab_layout: false,
+            }
         }
     );
     let settings = Settings::parse(path, "[ui]\nfont_family = 'Malgun Gothic'\n").unwrap();
     assert_eq!(settings.ui.font_family, "Malgun Gothic");
     assert_eq!(settings.ui.font_size, 14);
-    assert!(settings.ui.zone_layouts);
-    assert!(!settings.ui.lab_layout);
-    assert!(!settings.ui.guide_fade);
-    assert_eq!(settings.ui.guide_fade_seconds, 0);
-    assert!(!settings.ui.campaign_timer);
+    assert!(settings.guide.zone_layouts);
+    assert!(!settings.guide.lab_layout);
+
+    assert_eq!(settings.guide.guide_fade_seconds, 0);
+    assert!(!settings.guide.campaign_timer);
 }
 
 #[test]
@@ -614,13 +621,17 @@ fn font_size_bounds_are_inclusive() {
 fn guide_fade_seconds_bounds_are_inclusive() {
     let path = Path::new("settings.toml");
     for seconds in [0, 1, 60] {
-        let text = format!("[ui]\nguide_fade = true\nguide_fade_seconds = {seconds}\n");
-        let ui = Settings::parse(path, &text).unwrap().ui;
-        assert_eq!(ui.guide_fade, seconds != 0);
-        assert_eq!(ui.guide_fade_seconds, seconds);
+        let text = format!("[guide]\nguide_fade_seconds = {seconds}\n");
+        assert_eq!(
+            Settings::parse(path, &text)
+                .unwrap()
+                .guide
+                .guide_fade_seconds,
+            seconds
+        );
     }
     for seconds in [-1, 61] {
-        let text = format!("[ui]\nguide_fade_seconds = {seconds}\n");
+        let text = format!("[guide]\nguide_fade_seconds = {seconds}\n");
         let err = Settings::parse(path, &text).unwrap_err();
         assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
     }
@@ -645,21 +656,24 @@ fn overlay_settings_round_trip_with_legacy_ui_sections() {
     for section in ["", "[ui] # empty\n", "[ui]\nfont_size = 19 # keep\n"] {
         let before = format!("[debug]\npanel = true # keep\n{section}");
         fs::write(&file, &before).unwrap();
-        let previous = Settings::parse(&file, &before).unwrap().ui;
+        let previous = Settings::parse(&file, &before).unwrap().live_settings();
         for (opacity, minutes) in [(20, 120), (100, 0)] {
-            let next = Ui {
-                overlay_opacity: opacity,
-                auto_close_minutes: minutes,
-                ..previous.clone()
-            };
+            let mut next = previous.clone();
+            next.ui.overlay_opacity = opacity;
+            next.app.auto_close_minutes = minutes;
             let current = fs::read_to_string(&file).unwrap();
-            save_ui(&file, &Settings::parse(&file, &current).unwrap().ui, &next).unwrap();
+            save_live_settings(
+                &file,
+                &Settings::parse(&file, &current).unwrap().live_settings(),
+                &next,
+            )
+            .unwrap();
             let saved = fs::read_to_string(&file).unwrap();
             assert!(saved.starts_with(&before));
             assert!(saved.contains(&format!("overlay_opacity = {opacity}")));
             assert!(saved.contains(&format!("auto_close_minutes = {minutes}")));
             let parsed = Settings::parse(&file, &saved).unwrap();
-            assert_eq!(parsed.ui, next);
+            assert_eq!(parsed.live_settings(), next);
             assert!(parsed.debug.panel);
         }
     }
@@ -669,25 +683,21 @@ fn overlay_settings_round_trip_with_legacy_ui_sections() {
 fn overlay_settings_reject_out_of_range_values_on_load_and_save() {
     let dir = TestDir::new();
     let file = dir.file();
-    let previous = Ui::default();
+    let previous = LiveSettings::default();
     for opacity in [19, 101] {
-        let next = Ui {
-            overlay_opacity: opacity,
-            ..previous.clone()
-        };
+        let mut next = previous.clone();
+        next.ui.overlay_opacity = opacity;
         assert!(Settings::parse(&file, &format!("[ui]\noverlay_opacity = {opacity}")).is_err());
-        assert!(matches!(save_ui(&file, &previous, &next),
+        assert!(matches!(save_live_settings(&file, &previous, &next),
             Err(SettingsSaveError::InvalidOverlayOpacity(value)) if value == opacity));
     }
-    let next = Ui {
-        auto_close_minutes: 121,
-        ..previous.clone()
-    };
+    let mut next = previous.clone();
+    next.app.auto_close_minutes = 121;
     for minutes in [-1, 121] {
-        assert!(Settings::parse(&file, &format!("[ui]\nauto_close_minutes = {minutes}")).is_err());
+        assert!(Settings::parse(&file, &format!("[app]\nauto_close_minutes = {minutes}")).is_err());
     }
     assert!(matches!(
-        save_ui(&file, &previous, &next),
+        save_live_settings(&file, &previous, &next),
         Err(SettingsSaveError::InvalidAutoCloseMinutes(121))
     ));
     assert!(!file.exists());
@@ -726,24 +736,26 @@ fn cheatsheet_tab_tokens_round_trip_and_restore_only_tabs_for_the_game() {
     assert_eq!(SheetTab::from_token("unknown"), None);
 }
 
-fn custom_ui() -> Ui {
-    Ui {
-        font_family: "Malgun Gothic".into(),
-        font_size: 21,
-        overlay_opacity: 100,
-        auto_close_minutes: 0,
-        guide_fade: true,
-        guide_fade_seconds: 12,
-        campaign_timer: true,
-        guide_xp_penalty: true,
-        datapack_auto_restart: true,
-        zone_layouts: false,
-        lab_layout: true,
+fn custom_live() -> LiveSettings {
+    LiveSettings {
+        ui: DisplaySettings {
+            font_family: "Malgun Gothic".into(),
+            font_size: 21,
+            overlay_opacity: 100,
+        },
+        app: AppSettings::default(),
+        guide: LiveGuideSettings {
+            guide_fade_seconds: 12,
+            campaign_timer: true,
+            guide_xp_penalty: true,
+            zone_layouts: false,
+            lab_layout: true,
+        },
     }
 }
 
 #[test]
-fn save_ui_preserves_comments_order_and_other_settings() {
+fn save_live_settings_preserves_comments_order_and_other_settings() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = r#"# 사용자 설정
@@ -754,7 +766,7 @@ panel = true
   font_size  =  17 # 물리 px
 # 글꼴 주석
 font_family = "Original" # 글꼴 이름
-guide_fade = false # 자동 숨김
+[guide]
 guide_fade_seconds = 5 # 표시 시간
 campaign_timer = false # 캠페인 타이머
 zone_layouts = true
@@ -765,50 +777,55 @@ omni = "`" # 변경하지 않음
 # 마지막 주석
 "#;
     fs::write(&file, before).unwrap();
-    let ui = custom_ui();
-    let previous = Settings::parse(&file, before).unwrap().ui;
-    save_ui(&file, &previous, &ui).unwrap();
+    let live = custom_live();
+    let previous = Settings::parse(&file, before).unwrap().live_settings();
+    save_live_settings(&file, &previous, &live).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
         before
             .replace("=  17", "=  21")
             .replace("\"Original\"", "\"Malgun Gothic\"")
-            .replace("guide_fade = false", "guide_fade = true")
             .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
             .replace("lab_layout = false", "lab_layout = true")
     );
     let parsed = Settings::parse(&file, &saved).unwrap();
-    assert_eq!(parsed.ui, ui);
+    assert_eq!(parsed.live_settings(), live);
     assert!(parsed.debug.panel);
 }
 
 #[test]
-fn save_ui_adds_missing_section_without_replacing_legacy_settings() {
+fn save_live_settings_adds_missing_section_without_replacing_legacy_settings() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = "# 사용자 설정\n[debug]\npanel = true # 표시\n";
     fs::write(&file, before).unwrap();
-    let ui = custom_ui();
-    save_ui(&file, &Ui::default(), &ui).unwrap();
+    let mut live = custom_live();
+    live.app.auto_close_minutes = 15;
+    live.app.datapack_auto_restart = false;
+    live.ui.overlay_opacity = 80;
+    live.ui.font_family = "Segoe UI".into();
+    live.guide.guide_xp_penalty = false;
+    save_live_settings(&file, &LiveSettings::default(), &live).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert!(saved.starts_with(before));
+    for section in ["[ui]", "[app]", "[guide]"] {
+        assert_eq!(saved.matches(section).count(), 1);
+    }
     let parsed = Settings::parse(&file, &saved).unwrap();
-    assert_eq!(parsed.ui, ui);
+    assert_eq!(parsed.live_settings(), live);
     assert!(parsed.debug.panel);
 }
 
 #[test]
-fn save_ui_creates_full_default_file_with_selected_font() {
+fn save_live_settings_creates_full_default_file_with_selected_font() {
     let dir = TestDir::new();
     let file = dir.file();
-    let ui = Ui {
-        font_family: "Spoqa Han Sans Neo".into(),
-        ..custom_ui()
-    };
-    save_ui(&file, &Ui::default(), &ui).unwrap();
+    let mut live = custom_live();
+    live.ui.font_family = "Spoqa Han Sans Neo".into();
+    save_live_settings(&file, &LiveSettings::default(), &live).unwrap();
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(
         saved,
@@ -824,16 +841,13 @@ fn save_ui_creates_full_default_file_with_selected_font() {
             .replace("lab_layout = false", "lab_layout = true")
     );
     assert_eq!(
-        Settings::parse(&file, &saved).unwrap(),
-        Settings {
-            ui,
-            ..Settings::default()
-        }
+        Settings::parse(&file, &saved).unwrap().live_settings(),
+        live
     );
 }
 
 #[test]
-fn save_ui_leaves_unreadable_or_unparseable_file_untouched() {
+fn save_live_settings_leaves_unreadable_or_unparseable_file_untouched() {
     let dir = TestDir::new();
     let file = dir.file();
     for before in [
@@ -842,13 +856,13 @@ fn save_ui_leaves_unreadable_or_unparseable_file_untouched() {
         b"ui = 17\n",
     ] {
         fs::write(&file, before).unwrap();
-        assert!(save_ui(&file, &Ui::default(), &custom_ui()).is_err());
+        assert!(save_live_settings(&file, &LiveSettings::default(), &custom_live()).is_err());
         assert_eq!(fs::read(&file).unwrap(), before);
     }
 }
 
 #[test]
-fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
+fn save_live_settings_preserves_crlf_and_every_byte_outside_the_live_values() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = concat!(
@@ -857,7 +871,7 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
         "font_family  = \"Original\" # 글꼴\r\n",
         "# 물리 px\r\n",
         "font_size = 17 # 크기\r\n",
-        "guide_fade = false # 자동 숨김\r\n",
+        "[guide]\r\n",
         "guide_fade_seconds = 5 # 표시 시간\r\n",
         "campaign_timer = false # 캠페인 타이머\r\n",
         "zone_layouts = true\r\n",
@@ -868,12 +882,11 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
     );
     for before in [before, before.trim_end_matches("\r\n")] {
         fs::write(&file, before).unwrap();
-        let previous = Settings::parse(&file, before).unwrap().ui;
-        save_ui(&file, &previous, &custom_ui()).unwrap();
+        let previous = Settings::parse(&file, before).unwrap().live_settings();
+        save_live_settings(&file, &previous, &custom_live()).unwrap();
         let expected = before
             .replace("\"Original\"", "\"Malgun Gothic\"")
             .replace("= 17", "= 21")
-            .replace("guide_fade = false", "guide_fade = true")
             .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
@@ -883,7 +896,7 @@ fn save_ui_preserves_crlf_and_every_byte_outside_the_ui_values() {
 }
 
 #[test]
-fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
+fn save_live_settings_replaces_only_the_live_values_with_mixed_line_endings() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = concat!(
@@ -891,7 +904,7 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
         "font_size  = 8 # 크기\r\n",
         "# 글꼴\r\n",
         "font_family = 'Original'\r\n",
-        "guide_fade = false\r\n",
+        "[guide]\r\n",
         "guide_fade_seconds = 5\r\n",
         "campaign_timer = false\r\n",
         "zone_layouts = true\r\n",
@@ -902,12 +915,11 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
         "# 파일 끝",
     );
     fs::write(&file, before).unwrap();
-    let previous = Settings::parse(&file, before).unwrap().ui;
-    save_ui(&file, &previous, &custom_ui()).unwrap();
+    let previous = Settings::parse(&file, before).unwrap().live_settings();
+    save_live_settings(&file, &previous, &custom_live()).unwrap();
     let expected = before
         .replace("= 8", "= 21")
         .replace("'Original'", "\"Malgun Gothic\"")
-        .replace("guide_fade = false", "guide_fade = true")
         .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
         .replace("campaign_timer = false", "campaign_timer = true")
         .replace("zone_layouts = true", "zone_layouts = false")
@@ -916,63 +928,49 @@ fn save_ui_replaces_only_the_ui_values_with_mixed_line_endings() {
 }
 
 #[test]
-fn save_ui_preserves_external_font_edit_between_toggle_saves() {
+fn save_live_settings_preserves_external_font_edit_between_toggle_saves() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = concat!(
         "[ui]\r\n",
         "font_family = \"Original\"\r\n",
+        "[guide]\r\n",
         "campaign_timer = false\r\n",
-        "guide_fade = false\r\n",
     );
     fs::write(&file, before).unwrap();
-    let initial = Settings::parse(&file, before).unwrap().ui;
-    let baseline = Ui {
-        campaign_timer: true,
-        ..initial.clone()
-    };
-    save_ui(&file, &initial, &baseline).unwrap();
+    let initial = Settings::parse(&file, before).unwrap().live_settings();
+    let mut baseline = initial.clone();
+    baseline.guide.campaign_timer = true;
+    save_live_settings(&file, &initial, &baseline).unwrap();
     let external = fs::read_to_string(&file).unwrap().replace(
         "font_family = \"Original\"",
         "  font_family  =  'External Font'   # 사용자 글꼴",
     );
     fs::write(&file, &external).unwrap();
-    let next = Ui {
-        guide_fade: true,
-        guide_fade_seconds: 5,
-        ..baseline.clone()
-    };
-    save_ui(&file, &baseline, &next).unwrap();
+    let mut next = baseline.clone();
+    next.guide.guide_fade_seconds = 5;
+    save_live_settings(&file, &baseline, &next).unwrap();
 
     let saved = fs::read_to_string(&file).unwrap();
-    assert_eq!(
-        saved,
-        external.replace(
-            "guide_fade = false",
-            "guide_fade = true\r\nguide_fade_seconds = 5"
-        )
-    );
+    assert_eq!(saved, format!("{external}guide_fade_seconds = 5\r\n"));
     let parsed = Settings::parse(&file, &saved).unwrap();
     assert_eq!(parsed.ui.font_family, "External Font");
-    assert!(parsed.ui.campaign_timer);
-    assert!(parsed.ui.guide_fade);
+    assert!(parsed.guide.campaign_timer);
+    assert_eq!(parsed.guide.guide_fade_seconds, 5);
 }
 
 #[test]
-fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
+fn save_live_settings_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
     let dir = TestDir::new();
     let file = dir.file();
-    let ui = Ui {
-        font_family: "Segoe UI".into(),
-        ..custom_ui()
-    };
+    let mut live = LiveSettings::default();
+    live.ui.font_family = "Segoe UI".into();
+    live.ui.font_size = 21;
     for (before, expected) in [
         (
             "[ui] # 화면\r\n[debug]\npanel = true\n",
             concat!(
                 "[ui] # 화면\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
-                "guide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
-                "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
@@ -980,83 +978,74 @@ fn save_ui_inserts_only_missing_entries_and_uses_the_adjacent_line_ending() {
             "[ui]\nfont_family = 'Original' # 글꼴\r\n[debug]\npanel = true\n",
             concat!(
                 "[ui]\nfont_family = \"Segoe UI\" # 글꼴\r\nfont_size = 21\r\n",
-                "guide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
-                "lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
         (
             "[debug]\npanel = true\r\n",
-            concat!(
-                "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
-                "guide_fade_seconds = 12\r\ncampaign_timer = true\r\nzone_layouts = false\r\n",
-                "lab_layout = true\r\n",
-            ),
+            "[debug]\npanel = true\r\n[ui]\r\nfont_family = \"Segoe UI\"\r\nfont_size = 21\r\n",
         ),
         (
             "ui.font_size = 17 # 크기\r\n[debug]\npanel = true\n",
             concat!(
                 "ui.font_size = 21 # 크기\r\nui.font_family = \"Segoe UI\"\r\n",
-                "ui.guide_fade_seconds = 12\r\nui.campaign_timer = true\r\nui.zone_layouts = false\r\n",
-                "ui.lab_layout = true\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
         (
             "ui = { font_size = 17 } # 화면\r\n[debug]\npanel = true\n",
             concat!(
-                "ui = { font_size = 21, font_family = \"Segoe UI\", ",
-                "guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true } # 화면\r\n",
+                "ui = { font_size = 21, font_family = \"Segoe UI\" } # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
         (
             "ui = {} # 화면\r\n[debug]\npanel = true\n",
             concat!(
-                "ui = {font_family = \"Segoe UI\", font_size = 21, ",
-                "guide_fade_seconds = 12, campaign_timer = true, zone_layouts = false, lab_layout = true} # 화면\r\n",
+                "ui = {font_family = \"Segoe UI\", font_size = 21} # 화면\r\n",
                 "[debug]\npanel = true\n",
             ),
         ),
     ] {
         fs::write(&file, before).unwrap();
-        let previous = Settings::parse(&file, before).unwrap().ui;
-        save_ui(&file, &previous, &ui).unwrap();
+        let previous = Settings::parse(&file, before).unwrap().live_settings();
+        save_live_settings(&file, &previous, &live).unwrap();
         let saved = fs::read_to_string(&file).unwrap();
         assert_eq!(saved, expected);
-        assert_eq!(Settings::parse(&file, &saved).unwrap().ui, ui);
+        assert_eq!(
+            Settings::parse(&file, &saved).unwrap().live_settings(),
+            live
+        );
     }
 }
 
 #[test]
-fn save_ui_leaves_settings_with_invalid_hotkey_untouched() {
+fn save_live_settings_leaves_settings_with_invalid_hotkey_untouched() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = b"[hotkeys]\nomni = 'F99'\n";
     fs::write(&file, before).unwrap();
-    assert!(save_ui(&file, &Ui::default(), &custom_ui()).is_err());
+    assert!(save_live_settings(&file, &LiveSettings::default(), &custom_live()).is_err());
     assert_eq!(fs::read(&file).unwrap(), before);
 }
 
 #[test]
-fn save_ui_rejects_invalid_font_size_without_creating_or_replacing_settings() {
+fn save_live_settings_rejects_invalid_font_size_without_creating_or_replacing_settings() {
     let dir = TestDir::new();
     let existing = dir.file();
     let missing = dir.0.path().join("missing.toml");
     let before = b"[ui]\nfont_size = 14\n";
     fs::write(&existing, before).unwrap();
     for font_size in [7, 49] {
-        let ui = Ui {
-            font_size,
-            ..custom_ui()
-        };
+        let mut live = custom_live();
+        live.ui.font_size = font_size;
         assert!(
-            save_ui(&existing, &Ui::default(), &ui).is_err(),
+            save_live_settings(&existing, &LiveSettings::default(), &live).is_err(),
             "font size {font_size}"
         );
         assert_eq!(fs::read(&existing).unwrap(), before);
         assert!(
-            save_ui(&missing, &Ui::default(), &ui).is_err(),
+            save_live_settings(&missing, &LiveSettings::default(), &live).is_err(),
             "font size {font_size}"
         );
         assert!(!missing.try_exists().unwrap());
@@ -1064,18 +1053,16 @@ fn save_ui_rejects_invalid_font_size_without_creating_or_replacing_settings() {
 }
 
 #[test]
-fn save_ui_rejects_invalid_guide_fade_seconds_without_replacing_settings() {
+fn save_live_settings_rejects_invalid_guide_fade_seconds_without_replacing_settings() {
     let dir = TestDir::new();
     let file = dir.file();
-    let before = b"[ui]\nguide_fade = false\n";
+    let before = b"[guide]\nguide_fade_seconds = 0\n";
     fs::write(&file, before).unwrap();
     for guide_fade_seconds in [61, 255] {
-        let ui = Ui {
-            guide_fade_seconds,
-            ..custom_ui()
-        };
+        let mut live = custom_live();
+        live.guide.guide_fade_seconds = guide_fade_seconds;
         assert!(matches!(
-            save_ui(&file, &Ui::default(), &ui),
+            save_live_settings(&file, &LiveSettings::default(), &live),
             Err(SettingsSaveError::InvalidGuideFadeSeconds(seconds)) if seconds == guide_fade_seconds
         ));
         assert_eq!(fs::read(&file).unwrap(), before);
@@ -1785,7 +1772,7 @@ fn startup_settings_file_recovers_backup_before_creating_defaults() {
     let contents = "[timing]\ncopy_wait_ms = 150 # 복구할 설정\n";
     fs::write(&backup, contents).unwrap();
 
-    Settings::ensure_file_with_font_size(&file, Ui::default().font_size).unwrap();
+    Settings::ensure_file_with_font_size(&file, DisplaySettings::default().font_size).unwrap();
 
     assert_eq!(fs::read_to_string(&file).unwrap(), contents);
     assert!(!backup.exists());
@@ -2318,15 +2305,9 @@ fn range_messages_pick_the_particle_for_the_number() {
 }
 
 #[test]
-fn guide_options_legacy_and_bounds() {
+fn guide_options_and_bounds() {
     let parse = |text: &str| Settings::parse(Path::new("settings.toml"), text);
-    assert_eq!(
-        parse("[ui]\nguide_fade=false\nguide_fade_seconds=14")
-            .unwrap()
-            .ui
-            .guide_fade_seconds,
-        0
-    );
+
     for ms in [0, 1, 60000, 60001] {
         assert_eq!(
             parse(&format!("[timing]\nguide_hint_hold_ms={ms}")).is_ok(),
@@ -2342,20 +2323,6 @@ fn guide_options_legacy_and_bounds() {
             .unwrap()
             .action,
         ActionKey::GuideHint
-    );
-    assert_eq!(
-        parse("[ui]\nguide_fade=true")
-            .unwrap()
-            .ui
-            .guide_fade_seconds,
-        5
-    );
-    assert_eq!(
-        parse("[ui]\nguide_fade_seconds=12")
-            .unwrap()
-            .ui
-            .guide_fade_seconds,
-        12
     );
 }
 
@@ -2438,4 +2405,58 @@ fn hotkey_conflict_finds_the_recorded_key_past_an_earlier_conflict() {
         settings.hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve),
         None
     );
+}
+
+#[test]
+fn rejects_removed_and_misplaced_live_keys() {
+    for (section, entry) in [
+        ("guide", "guide_fade = true"),
+        ("ui", "guide_fade = false"),
+        ("ui", "auto_close_minutes = 10"),
+        ("ui", "datapack_auto_restart = true"),
+        ("ui", "lab_layout = true"),
+        ("ui", "guide_fade_seconds = 5"),
+        ("ui", "campaign_timer = true"),
+        ("ui", "guide_xp_penalty = true"),
+        ("ui", "zone_layouts = true"),
+    ] {
+        let text = format!("[{section}]\n{entry}");
+        let error = Settings::parse(Path::new("settings.toml"), &text).unwrap_err();
+        assert!(error.message.contains("unknown field"), "{text}: {error:?}");
+    }
+}
+
+#[test]
+fn guide_live_and_restart_edits_preserve_each_other_in_both_orders() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[guide] # keep\nenabled = true # module\nlayout_scale = 70 # scale\nhint_scale = 90\ncampaign_timer = false # timer\n";
+    let base = Settings::parse(&file, before).unwrap();
+    let mut restart = base.clone();
+    restart.guide.enabled = false;
+    restart.guide.layout_scale = 80;
+    let mut live = base.live_settings();
+    live.guide.campaign_timer = true;
+    live.guide.guide_fade_seconds = 12;
+    let save_live = || save_live_settings(&file, &base.live_settings(), &live).unwrap();
+    let save_restart = || save_settings(&file, &base, &restart, resolve).unwrap();
+    for live_first in [true, false] {
+        fs::write(&file, before).unwrap();
+        if live_first {
+            save_live();
+            save_restart();
+        } else {
+            save_restart();
+            save_live();
+        }
+        let saved = fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            saved,
+            "[guide] # keep\nenabled = false # module\nlayout_scale = 80 # scale\nhint_scale = 90\ncampaign_timer = true # timer\nguide_fade_seconds = 12\n"
+        );
+        assert_eq!(
+            Settings::parse(&file, &saved).unwrap().live_settings(),
+            live
+        );
+    }
 }

@@ -138,9 +138,9 @@ impl Coordinator {
             && self.app_state.guide_open
         {
             self.settings_wiring.settings.read_with(cx, |settings, _| {
-                let ui = settings.ui();
-                (ui.guide_fade_seconds != 0)
-                    .then(|| Duration::from_secs(u64::from(ui.guide_fade_seconds)))
+                let guide = &settings.live().guide;
+                (guide.guide_fade_seconds != 0)
+                    .then(|| Duration::from_secs(u64::from(guide.guide_fade_seconds)))
             })
         } else {
             None
@@ -531,7 +531,7 @@ impl Coordinator {
             let font_size = self
                 .settings_wiring
                 .settings
-                .read_with(cx, |s, _| s.ui().font_size);
+                .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(shown) = self
                 .attached
                 .as_ref()

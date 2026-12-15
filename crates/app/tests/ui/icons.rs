@@ -1,5 +1,5 @@
 use exile_app::ui::{fonts::resolve_theme, icon_set::IconSet};
-use exile_core::{guide::Icon, settings::Ui};
+use exile_core::{guide::Icon, settings::DisplaySettings};
 
 #[test]
 fn missing_asset_does_not_remove_other_icons() {
@@ -20,15 +20,15 @@ fn missing_asset_does_not_remove_other_icons() {
 
 #[test]
 fn theme_uses_the_configured_system_font_or_malgun_gothic() {
-    let ui = Ui {
+    let ui = DisplaySettings {
         font_family: "Spoqa Han Sans Neo".into(),
-        ..Ui::default()
+        ..DisplaySettings::default()
     };
     let theme = resolve_theme(&ui, &["spoqa han sans neo".into()]);
     assert_eq!(theme.font_family.as_ref(), "Spoqa Han Sans Neo");
     let theme = resolve_theme(&ui, &[]);
     assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
-    let custom = Ui {
+    let custom = DisplaySettings {
         font_family: "Custom".into(),
         font_size: 28,
         ..ui

@@ -21,7 +21,7 @@ impl Coordinator {
         let font_size = self
             .settings_wiring
             .settings
-            .read_with(cx, |s, _| s.ui().font_size);
+            .read_with(cx, |s, _| s.live().ui.font_size);
         if let Some(target) = self.attached.as_ref().and_then(|a| {
             a.tree_target(
                 &self.app_state.saved.value,
@@ -57,7 +57,7 @@ impl Coordinator {
             let font_size = self
                 .settings_wiring
                 .settings
-                .read_with(cx, |s, _| s.ui().font_size);
+                .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(target) = self
                 .attached
                 .as_ref()
@@ -92,7 +92,7 @@ impl Coordinator {
             let font_size = self
                 .settings_wiring
                 .settings
-                .read_with(cx, |s, _| s.ui().font_size);
+                .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(target) = self
                 .attached
                 .as_ref()
@@ -134,7 +134,7 @@ impl Coordinator {
                     let font_size = self
                         .settings_wiring
                         .settings
-                        .read_with(cx, |s, _| s.ui().font_size);
+                        .read_with(cx, |s, _| s.live().ui.font_size);
                     if let Some(target) = self.attached.as_ref().and_then(|a| {
                         a.tree_target(&self.app_state.saved.value, font_size, generation)
                     }) && let Some((scale, rect)) = self.overlays.tree.zoom(cx, &target, up)

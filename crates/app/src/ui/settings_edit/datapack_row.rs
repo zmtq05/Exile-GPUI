@@ -16,7 +16,7 @@ impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let toggle = theme::settings_control_hover(
-            theme::settings_toggle(self.ui.datapack_auto_restart, theme, scale),
+            theme::settings_toggle(self.live.app.datapack_auto_restart, theme, scale),
             false,
         )
         .id("settings-datapack-auto-restart")
@@ -41,7 +41,7 @@ impl SettingsWindow {
 
     /// The background update's progress, or `None` when this run checks no managed pack.
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
-        let help = if self.ui.datapack_auto_restart {
+        let help = if self.live.app.datapack_auto_restart {
             "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 다시 시작해 적용합니다."
         } else {
             "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."

@@ -24,7 +24,7 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     ui::{
         guide_select,
-        settings_window::{SettingsSection, UiSettings},
+        settings_window::{SettingsSection, SettingsStore},
         theme,
         toast::PublishedNotice,
     },
@@ -285,7 +285,7 @@ impl Coordinator {
         let auto_restart = self
             .settings_wiring
             .settings
-            .read_with(cx, |s, _| s.ui().datapack_auto_restart);
+            .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
         let blocked = self.datapack_restart_blockers(cx).is_blocked();
         match self.datapack_auto_restart.poll(auto_restart, blocked) {
             DatapackRestartAction::None => false,
@@ -382,7 +382,7 @@ impl Coordinator {
             let minutes = self
                 .settings_wiring
                 .settings
-                .read_with(cx, |settings, _| settings.ui().auto_close_minutes);
+                .read_with(cx, |settings, _| settings.live().app.auto_close_minutes);
             let blocked = self.settings_door.open.is_some() || {
                 let slots = self.slots.borrow();
                 slots.is_open() || slots.has_pending_import()
@@ -750,7 +750,7 @@ impl Coordinator {
         if let Some(task) = copy_task {
             task.await;
         }
-        UiSettings::drain_saves(&settings_wiring.settings, cx).await;
+        SettingsStore::drain_saves(&settings_wiring.settings, cx).await;
         let queue = queue.borrow_mut().take();
         let app_generation = model.update(cx, |model, _| {
             queue.as_ref().and_then(|queue| {

@@ -164,7 +164,7 @@ impl Coordinator {
             && self
                 .settings_wiring
                 .settings
-                .read_with(cx, |settings, _| settings.ui().lab_layout);
+                .read_with(cx, |settings, _| settings.live().guide.lab_layout);
         self.lab.set_enabled(enabled);
         if !enabled {
             return;

@@ -7,7 +7,7 @@ use crate::{
         DebugState, SessionModel,
         character_settings::CharacterEvent,
         pending_settings::{PendingSettings, PendingValue},
-        settings_window::{SettingsWindow, UiSettings},
+        settings_window::{SettingsStore, SettingsWindow},
     },
     watch::diagnostics_text,
 };
@@ -1724,7 +1724,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         });
         let dir = tempfile::tempdir().unwrap();
         let settings = app.new(|_| {
-            UiSettings::new(
+            SettingsStore::new(
                 Settings::default(),
                 dir.path().join("settings.toml"),
                 dir.path().join("search_strings.toml"),
@@ -1899,7 +1899,7 @@ fn active_settings_closes_on_its_own_hotkey() {
     let mut base = Settings::default();
     base.hotkeys.toggle_settings = Some(exile_core::settings::Hotkey::parse("F2").unwrap());
     let ui_settings = app.new(|_| {
-        UiSettings::new(
+        SettingsStore::new(
             base,
             settings_file.clone(),
             dir.join("search_strings.toml"),

@@ -506,7 +506,7 @@ impl Coordinator {
                 let layouts_on = self
                     .settings_wiring
                     .settings
-                    .read_with(cx, |settings, _| settings.ui().zone_layouts);
+                    .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
                 let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
                     hold.source = PictureSource::capture(session, layout);
