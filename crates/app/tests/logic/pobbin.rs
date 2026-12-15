@@ -426,6 +426,53 @@ fn dropping_import_cancels_pending_network() {
 }
 
 #[test]
+fn guide_picker_starts_only_one_import_while_a_link_is_pending() {
+    use exile_app::app::{ImportOrigin, SlotImportError, SlotOverlay};
+
+    let clock = Clock::new();
+    let (pack, guide) = fixtures();
+    let mut session = session(pack.clone(), guide, BTreeMap::new());
+    let mut slots = SlotOverlay::default();
+    slots.open(&mut Default::default(), &mut Default::default());
+    let (reply, delayed_body) = delayed();
+    let fake = FakeClient::new(vec![delayed_body, immediate(200, CODE)]);
+    let (tx, rx) = async_channel::unbounded();
+    let spawn = |token| {
+        let task = clock.import("https://pobb.in/synthetic", pack.clone(), fake.clone());
+        let tx = tx.clone();
+        clock.executor.spawn(async move {
+            let _ = tx.try_send((token, task.await.map_err(SlotImportError::Pob)));
+        })
+    };
+
+    for _ in 0..2 {
+        slots
+            .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, spawn)
+            .unwrap();
+        clock.drain();
+    }
+    reply.send(response(200, CODE).unwrap()).ok().unwrap();
+    clock.drain();
+    assert!(slots.pending_guide_import(&session).is_some());
+    while let Ok((token, result)) = rx.try_recv() {
+        slots
+            .finish_import(&mut session, token, result, "synthetic")
+            .unwrap()
+            .unwrap();
+    }
+    assert_eq!(
+        session.slot_state(2).unwrap().pob.as_ref().unwrap().raw,
+        CODE
+    );
+    assert!(
+        session.slot_state(3).is_none(),
+        "one link occupied two slots"
+    );
+    assert_eq!(fake.count(), 1);
+    assert!(slots.pending_guide_import(&session).is_none());
+}
+
+#[test]
 fn newer_import_wins_on_same_slot() {
     let clock = Clock::new();
     let (pack, guide) = fixtures();

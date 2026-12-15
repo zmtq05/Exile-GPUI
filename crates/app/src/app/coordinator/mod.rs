@@ -220,10 +220,17 @@ pub(super) fn start(
             generation: calibrate_epoch.current(),
         });
     });
+    let slots = Rc::new(RefCell::new(SlotOverlay::default()));
+    let picker_slots = Rc::clone(&slots);
     let mut slot_entity = None;
     let slot_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         slot_entity = Some(cx.entity());
-        GuideSelect::new(model.clone(), cx)
+        GuideSelect::new(model.clone(), cx).with_import_pending(move |session| {
+            picker_slots
+                .borrow()
+                .pending_guide_import(session)
+                .is_some()
+        })
     })?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
@@ -345,7 +352,6 @@ pub(super) fn start(
             }
         });
     });
-    let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     let ui_slots = Rc::clone(&slots);
     let slot_model = model.clone();
     let slot_tx = menu_tx.clone();
