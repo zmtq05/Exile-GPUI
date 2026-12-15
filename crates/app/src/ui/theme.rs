@@ -133,6 +133,38 @@ pub const TREE_REMOVE: Rgba = DANGER;
 pub const FONT_FAMILY: &str = "Malgun Gothic";
 /// Serif face for panel and page titles; Hangul falls back to the system font.
 pub const TITLE_FONT: &str = "Georgia";
+/// Face for the shared glyphs below, so a mark looks the same in every window.
+pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
+
+/// 앱 전체가 함께 쓰는 기호. 창마다 문자를 따로 적지 말고 여기 이름을 쓴다.
+/// 새 뜻이 필요하면 기호를 하나 늘리기 전에 여기 있는 것으로 되는지 먼저 본다.
+pub mod glyph {
+    /// 지금 자리·우선 항목 같은 눈에 띄게 할 표시. 빈 자리는 `MARK_OFF`.
+    pub const MARK: &str = "◆";
+    pub const MARK_OFF: &str = "◇";
+    /// 피할 항목.
+    pub const AVOID: &str = "■";
+    /// 끝남·성공·켜짐.
+    pub const DONE: &str = "✓";
+    /// 오류·주의.
+    pub const ALERT: &str = "!";
+    /// 상태 점(연결됨, 지금 탭, 문제 줄).
+    pub const DOT: &str = "●";
+    /// 브라우저 같은 앱 밖으로 열림.
+    pub const EXTERNAL: &str = "↗";
+    /// 검색 칸.
+    pub const SEARCH: &str = "⌕";
+    /// 닫기·지우기.
+    pub const CLOSE: &str = "✕";
+    pub const MINUS: &str = "−";
+    pub const PLUS: &str = "+";
+    /// 펼침 목록이 닫힘·열림.
+    pub const DROPDOWN: &str = "▼";
+    pub const DROPUP: &str = "▲";
+    /// 접힌·펼친 트리 줄.
+    pub const COLLAPSED: &str = "▸";
+    pub const EXPANDED: &str = "▾";
+}
 // ── Type scale: sizes at the default font size, scaled by `Theme::px` ──
 /// Captions, badges and narrow column labels.
 pub const TEXT_XS: f32 = 10.;
@@ -314,6 +346,18 @@ pub(super) fn mono_numeric(el: Div) -> Div {
     el
 }
 
+/// 창 안의 작은 구역 제목("화면과 오버레이", "보유 재고", "최근 기록 2/2").
+/// 모든 창이 이 모양 하나만 쓴다. 상태를 알릴 때만 글자색을 바꾼다.
+pub(super) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex_shrink_0()
+        .text_size(theme.px(TEXT_MD, scale))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(MUTED_TEXT)
+        .child(label.into())
+}
+
+/// 위아래 여백을 둔 구역 제목 줄.
 pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -321,15 +365,13 @@ pub(super) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
         .gap(theme.px(8., scale))
         .mt(theme.px(10., scale))
         .mb(theme.px(6., scale))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(theme.px(TEXT_MD, scale))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(MUTED_TEXT)
-                .child(label.into()),
-        )
+        .child(section_title(label, theme, scale))
         .child(div().flex_1())
+}
+
+/// 공용 기호(`glyph`) 하나를 기호 글꼴로 그린다. 크기·색은 부르는 쪽이 정한다.
+pub(super) fn symbol(mark: &'static str) -> Div {
+    div().flex_shrink_0().font_family(SYMBOL_FONT).child(mark)
 }
 
 pub(super) fn segmented_frame(theme: &Theme, scale: f32) -> Div {
@@ -412,7 +454,7 @@ pub(super) fn select_box(
                 .flex_shrink_0()
                 .text_size(theme.px(TEXT_XS, scale))
                 .text_color(DIM_TEXT)
-                .child(if open { "▲" } else { "▼" }),
+                .child(if open { glyph::DROPUP } else { glyph::DROPDOWN }),
         )
 }
 
@@ -423,11 +465,11 @@ pub(super) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
         .items_center()
         .justify_center()
         .w(theme.px(12., scale))
-        .font_family("Segoe UI Symbol")
+        .font_family(SYMBOL_FONT)
         .text_size(theme.px(TEXT_XS, scale))
         .line_height(theme.px(10., scale))
         .text_color(if active { ACCENT } else { DIM_TEXT })
-        .child(if active { "◆" } else { "◇" })
+        .child(if active { glyph::MARK } else { glyph::MARK_OFF })
 }
 
 pub(super) enum StatTone {
@@ -746,7 +788,7 @@ pub fn close_button(theme: &Theme, scale: f32) -> Div {
         .text_color(DIM_TEXT)
         .cursor_pointer()
         .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
-        .child("✕")
+        .child(glyph::CLOSE)
 }
 
 /// 오버레이 헤더 우측에 공통으로 쓰는 무테 닫기 버튼 (Opus 원장 .x).
@@ -766,7 +808,7 @@ pub fn header_close(theme: &Theme, scale: f32) -> Div {
         .text_color(DIM_TEXT)
         .cursor_pointer()
         .hover(|style| style.border_color(LINE_STRONG).bg(FILL).text_color(BONE))
-        .child("✕")
+        .child(glyph::CLOSE)
 }
 
 pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
@@ -956,7 +998,7 @@ pub(super) fn rich_line(
                 row = row.child(
                     div()
                         .flex_shrink_0()
-                        .font_family("Segoe UI Symbol")
+                        .font_family(SYMBOL_FONT)
                         .font_weight(FontWeight::BOLD)
                         .text_color(span_color(SpanKind::Direction))
                         .child(direction_glyph(&arrow.text)),

@@ -742,15 +742,14 @@ impl Render for MapTrackerView {
                     .flex_shrink_0()
                     .items_center()
                     .gap(theme.px(4., scale))
-                    .child(
-                        label(format!(
-                            "최근 기록 {run_count}/{}",
-                            self.snapshot.recent_runs.len()
-                        ))
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::DIM_TEXT),
-                    )
+                    .child({
+                        let title: SharedString =
+                            format!("최근 기록 {run_count}/{}", self.snapshot.recent_runs.len())
+                                .into();
+                        theme::section_title(title.clone(), theme, scale)
+                            .whitespace_nowrap()
+                            .debug_selector(move || title.to_string())
+                    })
                     .child(div().flex_1())
                     .child(chip(
                         "전체",
