@@ -616,22 +616,20 @@ impl SettingsWindow {
             binding_label(key.name())
         };
         let esc_cancels = !allows_esc(key);
-        let cancel = theme::settings_control("취소", button_kind(true, false), theme, scale)
-            .gap(theme.px(6., scale))
+        let cancel = record_button("취소", theme, scale)
+            .gap(theme.px(5., scale))
             .when(esc_cancels, |button| {
                 button.child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
             });
         let actions = div()
             .flex()
             .justify_end()
-            .gap(theme.px(8., scale))
+            .gap(theme.px(6., scale))
             .when(optional && recording.current.is_some(), |row| {
-                row.child(edit_button(
-                    "단축키 해제",
+                row.child(bind_edit_button(
+                    record_button("단축키 해제", theme, scale),
                     format!("settings-{}-clear", key.name()),
                     true,
-                    theme,
-                    scale,
                     cx,
                     move |this, cx| {
                         this.edits.cancel_recording();
@@ -674,11 +672,11 @@ impl SettingsWindow {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(theme.px(6., scale))
+                .gap(theme.px(4., scale))
                 .child(
                     div()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .line_height(theme.px(14., scale))
+                        .text_size(theme.px(theme::TEXT_XS, scale))
+                        .line_height(theme.px(12., scale))
                         .text_color(theme::DIM_TEXT)
                         .child(caption),
                 )
@@ -688,13 +686,14 @@ impl SettingsWindow {
             .flex()
             .items_end()
             .justify_center()
-            .gap(theme.px(14., scale))
+            .gap(theme.px(10., scale))
             .child(slot("현재", current).debug_selector(|| "settings-recording-current".into()))
             .child(
                 div()
                     .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
                     .flex()
                     .items_center()
+                    .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(theme::DIM_TEXT)
                     .child("→"),
             )
@@ -706,7 +705,7 @@ impl SettingsWindow {
                 .items_center()
                 .justify_center()
                 .gap_x(theme.px(2., scale))
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
                 .text_color(theme::SETTINGS_ERROR)
                 .debug_selector({
                     let label = conflict.label;
@@ -714,7 +713,7 @@ impl SettingsWindow {
                 })
                 .child(
                     div()
-                        .px(theme.px(6., scale))
+                        .px(theme.px(5., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
                         .border(gpui::px(theme::BORDER_WIDTH * scale))
                         .border_color(theme::LINE_STRONG)
@@ -731,11 +730,11 @@ impl SettingsWindow {
             .occlude()
             .flex()
             .flex_col()
-            .gap(theme.px(16., scale))
-            .min_w(theme.px(260., scale))
-            .max_w(theme.px(360., scale))
-            .p(theme.px(20., scale))
-            .rounded(theme.px(10., scale))
+            .gap(theme.px(12., scale))
+            .min_w(theme.px(220., scale))
+            .max_w(theme.px(320., scale))
+            .p(theme.px(16., scale))
+            .rounded(theme.px(8., scale))
             .bg(theme::SETTINGS_BACKGROUND)
             .border_1()
             .border_color(theme::SETTINGS_CONTROL_BORDER)
@@ -743,14 +742,14 @@ impl SettingsWindow {
             .child(
                 div().flex().justify_center().child(
                     div()
-                        .px(theme.px(12., scale))
-                        .py(theme.px(4., scale))
+                        .px(theme.px(10., scale))
+                        .py(theme.px(3., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
                         .border(gpui::px(theme::BORDER_WIDTH * scale))
                         .border_color(theme::ACCENT_BORDER)
                         .bg(theme::ACCENT_BG)
-                        .text_size(theme.px(theme::TEXT_LG, scale))
-                        .line_height(theme.px(24., scale))
+                        .text_size(theme.px(theme::FONT_SIZE, scale))
+                        .line_height(theme.px(20., scale))
                         .text_color(theme::ACCENT_TEXT)
                         .font_weight(gpui::FontWeight::BOLD)
                         .debug_selector(move || format!("settings-recording-title:{title}"))
@@ -763,7 +762,7 @@ impl SettingsWindow {
                 card.child(
                     issue("지원하지 않는 키예요. 다른 키를 누르세요".into(), false)
                         .text_center()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
                         .debug_selector(|| "settings-unsupported-key".into()),
                 )
             })
@@ -771,6 +770,8 @@ impl SettingsWindow {
                 card.child(
                     theme::settings_secondary(theme, scale)
                         .text_center()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .line_height(theme.px(14., scale))
                         .debug_selector(|| "settings-recording-hint".into())
                         .child(cancel_hint(key)),
                 )
@@ -998,17 +999,25 @@ pub(super) fn edit_button(
     )
 }
 
-const RECORD_KEYCAP_HEIGHT: f32 = 40.;
+const RECORD_KEYCAP_HEIGHT: f32 = 32.;
 
 /// A large keycap for the key recording modal.
 fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
     theme::keycap(label.to_owned(), theme, scale)
         .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
-        .min_w(theme.px(56., scale))
-        .px(theme.px(12., scale))
-        .text_size(theme.px(theme::FONT_SIZE, scale))
-        .line_height(theme.px(18., scale))
+        .min_w(theme.px(46., scale))
+        .px(theme.px(10., scale))
+        .text_size(theme.px(theme::TEXT_MD, scale))
+        .line_height(theme.px(16., scale))
         .whitespace_nowrap()
+}
+
+/// A compact button for the key recording modal.
+fn record_button(label: &'static str, theme: &Theme, scale: f32) -> Div {
+    theme::settings_control(label, button_kind(true, false), theme, scale)
+        .h(theme.px(22., scale))
+        .px(theme.px(8., scale))
+        .text_size(theme.px(theme::TEXT_MD, scale))
 }
 
 fn bind_edit_button(
