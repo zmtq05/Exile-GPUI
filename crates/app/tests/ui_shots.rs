@@ -349,6 +349,13 @@ fn capture_ui() -> Result<()> {
                     AlarmView::new(model, cx)
                 })
                 .await;
+            gallery
+                .shot(cx, "alarm-empty", (380, 260), |_, cx| {
+                    use exile_app::ui::notepad::{AlarmView, QolModel};
+                    let model = cx.new(|_| QolModel::default());
+                    AlarmView::new(model, cx)
+                })
+                .await;
             // 여러 세트(탭 줄, `Early Game` 선택)와 한 세트(탭 줄 생략) 결과.
             for (name, height, many) in
                 [("gem-links", 420, true), ("gem-links-compact", 300, false)]

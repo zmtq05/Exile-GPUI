@@ -181,9 +181,28 @@ impl Render for AlarmView {
             div()
                 .flex()
                 .items_center()
-                .gap(theme.px(8., scale))
-                .child(div().flex_1().truncate().child(alarm.label.clone()))
-                .child(format_remaining(secs))
+                .gap(theme.px(10., scale))
+                .px(theme.px(10., scale))
+                .py(theme.px(6., scale))
+                .rounded(theme.px(theme::RADIUS, scale))
+                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::LINE)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::BODY_TEXT)
+                        .child(alarm.label.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(theme.px(theme::TEXT_LG, scale))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::TEXT)
+                        .child(format_remaining(secs)),
+                )
                 .child(
                     theme::button("취소", ButtonKind::Normal, theme, scale)
                         .id(("alarm-cancel", id as usize))
@@ -204,6 +223,15 @@ impl Render for AlarmView {
                         })),
                 )
         });
+        let active = data.clock.active().len();
+        let count = if full {
+            format!(
+                "진행 중 {active}/{MAX_ACTIVE_ALARMS} | 하나를 취소해야 새로 시작할 수 있습니다"
+            )
+        } else {
+            format!("진행 중 {active}/{MAX_ACTIVE_ALARMS}")
+        };
+        let has_presets = !data.notes.alarm_presets_mins.is_empty();
         let header = theme::overlay_header("알람", None, theme, scale)
             .child(div().flex_1())
             .child(
@@ -232,11 +260,57 @@ impl Render for AlarmView {
                     .gap(theme.px(6., scale))
                     .children(presets),
             )
-            .when(data.notes.alarm_presets_mins.is_empty(), |body| {
-                body.child("편의 도구에서 알람 프리셋을 추가할 수 있습니다.")
+            .when(!has_presets, |body| {
+                body.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .child("편의 도구에서 알람 프리셋을 추가할 수 있습니다."),
+                )
             })
-            .when(full, |body| body.child("진행 중인 알람은 최대 4개입니다."))
-            .children(running);
+            .when(active > 0 || has_presets, |body| {
+                body.child(
+                    div()
+                        .mt(theme.px(2., scale))
+                        .pt(theme.px(8., scale))
+                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                        .border_color(theme::LINE)
+                        .flex()
+                        .flex_col()
+                        .gap(theme.px(6., scale))
+                        .when_else(
+                            active == 0,
+                            |section| {
+                                section.when(has_presets, |section| {
+                                    section.child(theme::empty_state_with_hint(
+                                        "진행 중인 알람 없음",
+                                        "위 버튼을 누르면 바로 시작합니다",
+                                        theme,
+                                        scale,
+                                    ))
+                                })
+                            },
+                            |section| {
+                                section
+                                    .child(
+                                        div()
+                                            .text_size(theme.px(theme::TEXT_SM, scale))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if full {
+                                                theme::WARNING_TEXT
+                                            } else {
+                                                theme::MUTED_TEXT
+                                            })
+                                            .debug_selector({
+                                                let count = count.clone();
+                                                move || format!("alarm-running-count:{count}")
+                                            })
+                                            .child(count),
+                                    )
+                                    .children(running)
+                            },
+                        ),
+                )
+            });
         theme::panel_frame(theme, scale)
             .size_full()
             .gap_0()
