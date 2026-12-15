@@ -434,6 +434,22 @@ impl Render for SettingsWindow {
             .text_color(theme::SETTINGS_BODY_TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                if event.button == gpui::MouseButton::Left {
+                    this.size_blur = super::SizeBlur::Pressed;
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                if event.button == gpui::MouseButton::Left {
+                    this.finish_size_press(window, cx);
+                }
+            }))
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.finish_size_press(window, cx);
+                }),
+            )
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_key(
                     LocalKey::Down {
@@ -527,20 +543,19 @@ impl Render for SettingsWindow {
                             .flex_auto()
                             .min_w_0()
                             .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.content_scroll)
                             .when_else(
                                 selected_section == SettingsSection::SearchStrings,
                                 |content| {
                                     content
                                         .flex_1()
-                                        .overflow_hidden()
                                         .px(theme.px(16., scale))
                                         .pt(theme.px(12., scale))
                                         .pb_0()
                                 },
                                 |content| {
                                     content
-                                        .overflow_y_scroll()
-                                        .track_scroll(&self.content_scroll)
                                         .px(theme.px(20., scale))
                                         .pt(theme.px(14., scale))
                                         .pb(theme.px(10., scale))
@@ -561,7 +576,6 @@ impl Render for SettingsWindow {
                                             .min_w_0()
                                             .child(
                                                 div()
-                                                    .font_family(theme::TITLE_FONT)
                                                     .text_size(theme.px(theme::TEXT_LG, scale))
                                                     .line_height(theme.px(26., scale))
                                                     .text_color(theme::SETTINGS_TITLE)
@@ -607,13 +621,11 @@ impl Render for SettingsWindow {
                             .min_w_0()
                             .min_h_0()
                             .child(content)
-                            .when(selected_section != SettingsSection::SearchStrings, |body| {
-                                body.child(vertical_scrollbar(
-                                    &self.content_scroll,
-                                    "settings-content",
-                                    scale,
-                                ))
-                            })
+                            .child(vertical_scrollbar(
+                                &self.content_scroll,
+                                "settings-content",
+                                scale,
+                            ))
                     }),
             );
         let frame = frame.when(

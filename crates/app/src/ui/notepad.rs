@@ -101,7 +101,7 @@ impl Render for PinnedNotepadView {
             .size_full()
             .overflow_hidden()
             .bg(theme.background())
-            .font_family(theme.font_family.clone())
+            .font(theme.font())
             .text_color(theme::TEXT)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))

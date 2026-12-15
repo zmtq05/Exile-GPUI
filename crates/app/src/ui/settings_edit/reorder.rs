@@ -110,7 +110,7 @@ impl Render for DraggedRow {
         })
         .ml(self.shift.x)
         .mt(self.shift.y)
-        .font_family(theme.font_family.clone())
+        .font(theme.font())
         .text_size(theme.px(theme::FONT_SIZE, scale))
         .text_color(theme::BONE)
         .opacity(0.9)

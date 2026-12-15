@@ -14,7 +14,7 @@ use exile_core::{
 };
 use gpui::{
     App, Bounds, FillOptions, FillRule, Path, PathBuilder, PathStyle, Pixels, Point, ShapedLine,
-    SharedString, TextAlign, TextRun, Window, font, point, px,
+    SharedString, TextAlign, TextRun, Window, point, px,
 };
 
 use crate::{
@@ -204,7 +204,7 @@ impl Diagram {
         {
             let mut run = TextRun {
                 len: 0,
-                font: font(family.clone()).bold(),
+                font: cx.global::<theme::Theme>().font().bold(),
                 color: gpui::black(),
                 background_color: None,
                 underline: None,

@@ -172,7 +172,7 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
     }
 }
 
-fn issue(message: SharedString, warning: bool) -> Div {
+pub(super) fn issue(message: SharedString, warning: bool) -> Div {
     div()
         .min_w_0()
         .text_color(if warning {

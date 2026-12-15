@@ -3,12 +3,13 @@ use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Ar
 
 use exile_core::{
     game::Game,
+    geometry::PhysicalRect,
     settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings, Ui},
 };
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseDownEvent, ScrollHandle, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window,
+    App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
+    Subscription, Task, UniformListScrollHandle, Window, point,
 };
 
 use crate::{
@@ -32,7 +33,7 @@ mod persistence;
 mod qol;
 mod sections;
 
-use editing::{PendingInputFocus, SearchEdits, SettingsEdits};
+use editing::{PendingInputFocus, SearchEdits, SettingsEdits, issue};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
@@ -251,6 +252,12 @@ impl SettingsNavigation {
     }
 }
 
+enum SizeBlur {
+    Idle,
+    Pressed,
+    ApplyOnRelease,
+}
+
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -268,6 +275,9 @@ pub struct SettingsWindow {
     font_composing: bool,
     font_open: bool,
     font_error: bool,
+    size_input: Entity<TextInput>,
+    size_blur: SizeBlur,
+    size_error: bool,
     /// `Some(true)` after a copy lands, `Some(false)` after it fails.
     copy_diagnostics_result: Option<bool>,
     shortcut_error: Option<String>,
@@ -287,6 +297,9 @@ pub struct SettingsWindow {
     consume_recorded_repeats: bool,
     section: SettingsNavigation,
     content_scroll: ScrollHandle,
+    /// Painted bounds of the font size `−` and `+` buttons.
+    size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
+    size_anchor: Option<SizeAnchor>,
     nav_scroll: ScrollHandle,
     map_mod_scroll: ScrollHandle,
     font_list: UniformListScrollHandle,
@@ -296,6 +309,50 @@ pub struct SettingsWindow {
     restart_blocked: bool,
     help_open: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Where a font size step button was clicked. The step rescales the window and everything in it,
+/// so the window must move for the button to stay under the cursor.
+pub struct SizeAnchor {
+    button: Rc<Cell<Bounds<Pixels>>>,
+    clicked: Point<Pixels>,
+    /// The clicked spot as a fraction of the button, which changes size with the font.
+    spot: Point<f32>,
+}
+
+impl SizeAnchor {
+    fn new(button: Rc<Cell<Bounds<Pixels>>>, clicked: Point<Pixels>) -> Self {
+        let bounds = button.get();
+        let offset = clicked - bounds.origin;
+        Self {
+            button,
+            clicked,
+            spot: point(offset.x / bounds.size.width, offset.y / bounds.size.height),
+        }
+    }
+
+    /// Preserve the clicked point in screen coordinates after laying out the resized window.
+    pub fn moved_origin(&self, before: PhysicalRect, scale: f32) -> PhysicalRect {
+        let bounds = self.button.get();
+        let shift = |clicked: Pixels, origin: Pixels, size: Pixels, spot: f32| {
+            (f32::from(clicked - origin - size * spot) * scale).round() as i32
+        };
+        PhysicalRect {
+            x: before.x.saturating_add(shift(
+                self.clicked.x,
+                bounds.origin.x,
+                bounds.size.width,
+                self.spot.x,
+            )),
+            y: before.y.saturating_add(shift(
+                self.clicked.y,
+                bounds.origin.y,
+                bounds.size.height,
+                self.spot.y,
+            )),
+            ..before
+        }
+    }
 }
 
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
@@ -319,6 +376,9 @@ impl SettingsWindow {
         };
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
         let input = cx.new(|cx| TextInput::new(ui.font_family.clone(), cx));
+        let size_input =
+            cx.new(|cx| TextInput::new(ui.font_size.to_string(), cx).with_stepper_style(true));
+        let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let model = settings.read(cx);
         let hotkey = model.running_hotkey;
@@ -347,6 +407,26 @@ impl SettingsWindow {
                     cx.notify();
                 }
             }),
+            cx.subscribe(
+                &size_input,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Submit => this.submit_font_size(cx),
+                },
+            ),
+            cx.observe(&size_input, |this, _, cx| {
+                this.disarm_close(cx);
+                this.size_error = false;
+                cx.notify();
+            }),
+            cx.on_blur(&size_focus, window, |this, window, cx| {
+                // Resizing between press and release can move the click target away.
+                match this.size_blur {
+                    SizeBlur::Idle => cx.defer_in(window, |this, _, cx| this.leave_font_size(cx)),
+                    SizeBlur::Pressed | SizeBlur::ApplyOnRelease => {
+                        this.size_blur = SizeBlur::ApplyOnRelease;
+                    }
+                }
+            }),
             cx.observe(&map_mod_search, |this, input, cx| {
                 let input = input.read(cx);
                 // Keep the previous filter while the input displays marked text.
@@ -368,6 +448,7 @@ impl SettingsWindow {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
                         cx.notify();
@@ -410,6 +491,9 @@ impl SettingsWindow {
             font_composing: false,
             font_open: false,
             font_error: false,
+            size_input,
+            size_blur: SizeBlur::Idle,
+            size_error: false,
             copy_diagnostics_result: None,
             shortcut_error: None,
             shortcut_task: None,
@@ -425,6 +509,8 @@ impl SettingsWindow {
                 guide_tab: GuideTab::General,
             },
             content_scroll: ScrollHandle::new(),
+            size_steps: Default::default(),
+            size_anchor: None,
             nav_scroll: ScrollHandle::new(),
             map_mod_scroll: ScrollHandle::new(),
             font_list: UniformListScrollHandle::new(),
@@ -570,6 +656,21 @@ impl SettingsWindow {
     pub fn content_size(font_size: u8) -> (u32, u32) {
         let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
         (scaled(780), scaled(620))
+    }
+
+    fn finish_size_press(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if matches!(
+            std::mem::replace(&mut self.size_blur, SizeBlur::Idle),
+            SizeBlur::ApplyOnRelease
+        ) {
+            // Run after the button's click handler, even when release was captured first.
+            cx.defer_in(window, |this, _, cx| this.leave_font_size(cx));
+        }
+    }
+
+    /// The step click that caused the current font size change, if one did.
+    pub fn take_size_anchor(&mut self) -> Option<SizeAnchor> {
+        self.size_anchor.take()
     }
 
     pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {

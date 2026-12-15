@@ -1,15 +1,16 @@
 use std::path::{Path, PathBuf};
 
 use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, GUIDE_FADE_SECONDS_RANGE, OVERLAY_OPACITY_RANGE, SettingKey, Ui,
+    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, OVERLAY_OPACITY_RANGE,
+    SettingKey, Ui,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
-    ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, div,
+    ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, canvas, div,
     prelude::*, uniform_list,
 };
 
-use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow};
+use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::ui::{
     character_settings::CharacterViewMode,
     map_info::is_left_click,
@@ -19,8 +20,6 @@ use crate::ui::{
 };
 
 const SAMPLE: &str = "가나다 Abc";
-const FONT_SIZE_MIN: u8 = 8;
-const FONT_SIZE_MAX: u8 = 48;
 
 fn font_family_installed(name: &str) -> bool {
     exile_platform::fonts::family_installed(name)
@@ -242,16 +241,49 @@ impl SettingsWindow {
         self.apply_font(&name, cx);
     }
 
-    fn step_size(&mut self, delta: i8, cx: &mut Context<Self>) {
+    /// The typed font size, if it is one the app accepts.
+    fn typed_font_size(&self, cx: &Context<Self>) -> Option<u8> {
+        let text = self.size_input.read(cx).text();
+        text.trim()
+            .parse()
+            .ok()
+            .filter(|size| FONT_SIZE_RANGE.contains(size))
+    }
+
+    pub(super) fn submit_font_size(&mut self, cx: &mut Context<Self>) {
+        if self.any_composing(cx) {
+            return;
+        }
+        match self.typed_font_size(cx) {
+            Some(size) => self.set_font_size(size, cx),
+            None => {
+                self.size_error = true;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Leaving the field keeps a usable size and drops anything else.
+    pub(super) fn leave_font_size(&mut self, cx: &mut Context<Self>) {
+        let size = self.typed_font_size(cx).unwrap_or(self.ui.font_size);
+        self.set_font_size(size, cx);
+    }
+
+    fn step_font_size(&mut self, delta: i8, cx: &mut Context<Self>) {
         let size = self
-            .ui
-            .font_size
+            .typed_font_size(cx)
+            .unwrap_or(self.ui.font_size)
             .saturating_add_signed(delta)
-            .clamp(FONT_SIZE_MIN, FONT_SIZE_MAX);
+            .clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
         self.set_font_size(size, cx);
     }
 
     fn set_font_size(&mut self, size: u8, cx: &mut Context<Self>) {
+        let text = size.to_string();
+        if self.size_input.read(cx).text() != text {
+            self.size_input
+                .update(cx, |input, cx| input.set_text(text, cx));
+        }
         self.change(
             Ui {
                 font_size: size,
@@ -522,6 +554,8 @@ impl SettingsWindow {
                     .h(row_height * 5.)
                     .relative()
                     .pr(theme::px(TRACK_WIDTH, scale))
+                    .id("settings-font-viewport")
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .child(fonts)
                     .when(!self.filtered_fonts.is_empty(), |list| {
                         list.child(uniform_list_scrollbar(
@@ -576,11 +610,26 @@ impl SettingsWindow {
             .when(self.font_open, |row| {
                 row.child(self.font_dropdown(scale, cx))
             });
-        let size = theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
-                .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
-                .child(self.font_size_control(scale, cx)),
-        );
+        let size = theme::settings_card_row(theme, scale)
+            .child(
+                theme::settings_single_row(theme, scale)
+                    .child(self.setting_label("글자 크기", Some("오버레이 전체에 적용")))
+                    .child(self.font_size_control(scale, cx)),
+            )
+            .when(self.size_error, |row| {
+                row.child(
+                    issue(
+                        format!(
+                            "{}~{} 사이여야 합니다",
+                            FONT_SIZE_RANGE.start(),
+                            FONT_SIZE_RANGE.end()
+                        )
+                        .into(),
+                        false,
+                    )
+                    .debug_selector(|| "settings-size-error".into()),
+                )
+            });
         let opacity = self.ui.overlay_opacity;
         let minutes = self.ui.auto_close_minutes;
         let rows = [
@@ -664,57 +713,62 @@ impl SettingsWindow {
 
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let current = self.ui.font_size;
-        let mut sizes: Vec<_> = (12..=16).collect();
-        if let Err(index) = sizes.binary_search(&current) {
-            sizes.insert(index, current);
-        }
-        let items = std::iter::once(("‹".into(), false))
-            .chain(
-                sizes
-                    .iter()
-                    .map(|&size| (size.to_string().into(), size == current)),
-            )
-            .chain([("›".into(), false)]);
-        let cells = theme::segmented(items, theme, scale);
-        let last = cells.len() - 1;
-        theme::segmented_frame(theme, scale)
-            .flex_shrink_0()
-            .children(cells.into_iter().enumerate().map(|(index, cell)| {
-                let (selector, preset, delta, enabled) = match index {
-                    0 => (
-                        "settings-size-minus".to_owned(),
-                        None,
-                        -1,
-                        current > FONT_SIZE_MIN,
-                    ),
-                    index if index == last => (
-                        "settings-size-plus".to_owned(),
-                        None,
-                        1,
-                        current < FONT_SIZE_MAX,
-                    ),
-                    index => {
-                        let size = sizes[index - 1];
-                        (format!("settings-size-{size}"), Some(size), 0, true)
+        let button = |selector: &'static str, index: usize, delta: i8, limit: u8| {
+            let enabled = self.ui.font_size != limit
+                || self.typed_font_size(cx).is_some_and(|size| size != limit);
+            let painted = self.size_steps[index].clone();
+            let anchor = painted.clone();
+            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
+                .relative()
+                .child(
+                    canvas(move |bounds, _, _| painted.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .id(selector)
+                .debug_selector(move || selector.into())
+                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                    // Keep the field focused: applying typed text on mouse down would resize the
+                    // window and move this button away before the click lands.
+                    window.prevent_default();
+                    if this.any_composing(cx) {
+                        cx.stop_propagation();
                     }
-                };
-                cell.when(!enabled, |cell| cell.cursor_default().opacity(0.55))
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector)
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                    .when(enabled, |cell| {
-                        cell.on_click(cx.listener(move |this, click, _, cx| {
-                            if is_left_click(click) && !this.any_composing(cx) {
-                                if let Some(size) = preset {
-                                    this.set_font_size(size, cx);
-                                } else {
-                                    this.step_size(delta, cx);
-                                }
+                }))
+                .when(enabled, |button| {
+                    button.on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            let before = this.ui.font_size;
+                            this.step_font_size(delta, cx);
+                            this.size_anchor = (this.ui.font_size != before)
+                                .then(|| SizeAnchor::new(anchor.clone(), click.position()));
+                        }
+                    }))
+                })
+        };
+        let target = self.size_input.read(cx).focus_handle(cx);
+        theme::settings_stepper(theme, scale)
+            .child(button(
+                "settings-size-minus",
+                0,
+                -1,
+                *FONT_SIZE_RANGE.start(),
+            ))
+            .child(
+                theme::settings_stepper_value(theme, scale)
+                    .debug_selector(|| "settings-size-input".into())
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            if event.button == gpui::MouseButton::Left
+                                && this.defer_input_focus(&target, window, cx)
+                            {
+                                cx.stop_propagation();
                             }
-                        }))
-                    })
-            }))
+                        },
+                    ))
+                    .child(self.size_input.clone()),
+            )
+            .child(button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()))
     }
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
