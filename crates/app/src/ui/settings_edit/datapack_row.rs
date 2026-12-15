@@ -81,7 +81,12 @@ impl SettingsWindow {
                             .rounded_full()
                             .bg(theme::SETTINGS_CONTROL)
                             .debug_selector(|| "settings-datapack-update-progress".into())
-                            .child(div().h_full().w(gpui::relative(progress)).bg(theme::ACCENT)),
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(gpui::relative(progress))
+                                    .bg(theme::POSITIVE),
+                            ),
                     )
                 })
                 .when(unsaved, |row| {

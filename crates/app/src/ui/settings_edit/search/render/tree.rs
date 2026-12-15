@@ -368,7 +368,7 @@ impl SearchSection<'_, '_> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(theme::ACCENT_TEXT)
+                        .text_color(theme::POSITIVE_TEXT)
                         .debug_selector(|| "search-copy-expression-copied".into())
                         .child("복사됨"),
                 )

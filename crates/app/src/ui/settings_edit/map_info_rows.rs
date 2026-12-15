@@ -172,7 +172,7 @@ impl SettingsWindow {
                         .border_color(if danger == rule.default_danger {
                             theme::SETTINGS_CARD_BORDER
                         } else {
-                            theme::SETTINGS_ACCENT
+                            theme::MUTED_TEXT
                         })
                         .when(ready, |chip| theme::settings_control_hover(chip, false))
                         .id(id)

@@ -212,9 +212,7 @@ impl MapTrackerView {
                                     .children(best.map(|best| {
                                         let behind = current.elapsed_secs > best;
                                         label(format!("| 최고 {}", clock_time(best)))
-                                            .when(behind, |best| {
-                                                best.text_color(theme::WARNING_TEXT)
-                                            })
+                                            .when(behind, |best| best.text_color(theme::TEXT))
                                             .debug_selector(move || {
                                                 format!("map-tracker-current-best:{best}:{behind}")
                                             })
@@ -600,7 +598,7 @@ impl Render for MapTrackerView {
             .is_some_and(|current| current.active);
         let live_badge = {
             let (status, fg, dot) = if active {
-                ("진행 중", theme::ACCENT, theme::ACCENT)
+                ("진행 중", theme::POSITIVE_TEXT, theme::POSITIVE)
             } else {
                 ("대기", theme::MUTED_TEXT, theme::DIM_TEXT)
             };
