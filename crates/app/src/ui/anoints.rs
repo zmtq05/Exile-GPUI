@@ -379,7 +379,7 @@ impl Render for AnointsView {
             }))
             .when(!self.keywords[usize::from(self.rings)].is_empty(), |bar| {
                 bar.child(
-                    theme::button("초기화", ButtonKind::Normal, theme, scale)
+                    theme::button("필터 해제", ButtonKind::Normal, theme, scale)
                         .id("anoints-reset")
                         .debug_selector(|| "anoints-reset".into())
                         .on_click(cx.listener(|view, click, _, cx| {

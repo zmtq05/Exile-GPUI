@@ -621,7 +621,7 @@ impl Render for MapInfoView {
                         footer.child(
                             theme::button(
                                 format!("아이템 링크 열기 {}", theme::glyph::EXTERNAL),
-                                ButtonKind::Primary,
+                                ButtonKind::Normal,
                                 theme,
                                 scale,
                             )

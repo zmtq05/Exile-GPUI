@@ -641,15 +641,25 @@ pub(super) fn divider(scale: f32) -> Div {
         .bg(LINE)
 }
 
+/// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
+///
+/// - 주 동작(`Primary`): 창이 하던 일을 끝내는 확정 한 가지(가져오기, 저장, 완료 확인).
+///   창마다 많아야 하나이고, 정보만 보여 주는 창에는 두지 않는다.
+/// - 보조(`Normal`): 그 밖의 평범한 동작(복사, 반영, 필터 해제, 링크 열기).
+/// - 조용한 보조(`Quiet`): 아무것도 지우지 않는 취소·닫기·옮기기.
+/// - 위험(`Danger` → `DangerConfirm`): 기록을 지우는 "초기화"는 빨간 글자로 두고, 한 번 더
+///   눌러 확정하는 단계에서 빨간 테두리로 바꾼다. 기록을 지우지 않는 되돌리기에는 "초기화"라는
+///   이름을 쓰지 않는다.
+/// - 오버레이 닫기: 머리줄 오른쪽 끝의 [`header_close`] 하나만 쓴다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
     /// Everyday action: gray outline.
     Normal,
-    /// The one main action of a screen or form: white fill.
+    /// The one confirming action of a window: white fill.
     Primary,
-    /// Secondary action (copy, duplicate, cancel, revert): text only.
+    /// Cancel, close or move, nothing erased: text only.
     Quiet,
-    /// Deleting or discarding: red text only.
+    /// Erasing records ("초기화"): red text only.
     Danger,
     /// Final confirmation of an irreversible action: red border and tint.
     DangerConfirm,
@@ -754,28 +764,6 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .bg(ACCENT_BG)
                 .child(div().size_full().rounded(theme.px(2., scale)).bg(ACCENT))
         })
-}
-
-pub fn close_button(theme: &Theme, scale: f32) -> Div {
-    let border = px(BORDER_WIDTH, scale);
-    div()
-        .absolute()
-        .top(-border)
-        .right(-border)
-        .size(theme.px(20., scale))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme.px(RADIUS, scale))
-        .border(border)
-        .border_color(LINE_STRONG)
-        .bg(SLAB)
-        .text_size(theme.px(TEXT_SM, scale))
-        .line_height(theme.px(14., scale))
-        .text_color(DIM_TEXT)
-        .cursor_pointer()
-        .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
-        .child(glyph::CLOSE)
 }
 
 /// 오버레이 헤더 우측에 공통으로 쓰는 무테 닫기 버튼 (Opus 원장 .x).

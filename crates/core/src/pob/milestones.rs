@@ -7,33 +7,41 @@ pub fn title_level(title: &str) -> Option<u32> {
     if title.chars().count() > MAX_TITLE_CHARS {
         return None;
     }
-    let lower = title.to_lowercase();
-    for keyword in LEVEL_WORDS {
-        let mut from = 0;
-        while let Some(found) = lower[from..].find(keyword) {
-            let start = from + found;
-            let end = start + keyword.len();
-            from = end;
-            let before = lower[..start].chars().next_back();
-            if before.is_some_and(|ch| ch.is_ascii_alphabetic()) {
+    let lower = title.trim().to_lowercase();
+    // Separate markers keep their established priority (e.g. a gem Lv.1
+    // and a character Level 38). Only a range joins the two numbers.
+    for word in LEVEL_WORDS {
+        for (start, _) in lower.match_indices(word) {
+            let before = &lower[..start];
+            let rest = &lower[start + word.len()..];
+            if before.ends_with(|ch: char| ch.is_ascii_alphabetic())
+                || (word.is_ascii() && rest.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+            {
                 continue;
             }
-            let rest = lower[end..].trim_start_matches([' ', '.', ':']);
-            if let Some(level) = leading_number(rest) {
+            // In "12레벨 4링크" the adjacent number is the level, not the socket count.
+            if matches!(word, "레벨" | "렙")
+                && let Some(level) = trailing_number(before)
+            {
                 return Some(level);
             }
-            let ahead = lower[..start].trim_end();
-            if let Some(level) = trailing_number(ahead) {
+            if let Some(level) = leading_number(rest.trim_start_matches([' ', '.', ':'])) {
+                return Some(marked_range_start(before).unwrap_or(level));
+            }
+            if let Some(level) = trailing_number(before.trim_end()) {
                 return Some(level);
             }
         }
     }
-    let trimmed = lower.trim_start();
-    let level = leading_number(trimmed)?;
-    let after = trimmed
+    let level = leading_number(&lower)?;
+    let after = lower
         .trim_start_matches(|ch: char| ch.is_ascii_digit())
         .trim_start();
-    (after.is_empty() || after.starts_with(['-', '~', '+', '–'])).then_some(level)
+    // Without a level marker, require the entire range: not "4 — 6 Links".
+    let em_dash_range = after
+        .strip_prefix('—')
+        .is_some_and(|end| end.trim().parse::<u32>().is_ok());
+    (after.is_empty() || after.starts_with(['-', '~', '+', '–']) || em_dash_range).then_some(level)
 }
 
 fn leading_number(text: &str) -> Option<u32> {
@@ -41,18 +49,53 @@ fn leading_number(text: &str) -> Option<u32> {
     text[..end].parse().ok()
 }
 
+fn split_trailing_number(text: &str) -> Option<(&str, u32)> {
+    let prefix = text.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    Some((prefix.trim_end(), text[prefix.len()..].parse().ok()?))
+}
+
+/// Left endpoint of "Lv.12 - Level 24" or "12렙 ~ 24레벨", given
+/// the text immediately before the second endpoint.
+fn marked_range_start(before: &str) -> Option<u32> {
+    let left = before
+        .trim_end()
+        .strip_suffix(['~', '-', '–', '—'])?
+        .trim_end();
+    LEVEL_WORDS.into_iter().find_map(|word| {
+        let (prefix, suffix) = left.rsplit_once(word)?;
+        if prefix.ends_with(|ch: char| ch.is_ascii_alphabetic()) {
+            return None;
+        }
+        if suffix.is_empty() {
+            return split_trailing_number(prefix.trim_end()).map(|(_, level)| level);
+        }
+        suffix.trim_start_matches([' ', '.', ':']).parse().ok()
+    })
+}
+
 /// The number that ends `text`, or the start of a range that ends it (`12~24` → 12).
 fn trailing_number(text: &str) -> Option<u32> {
-    let start = text.len() - text.bytes().rev().take_while(u8::is_ascii_digit).count();
-    let last = text[start..].parse().ok()?;
-    let first = text[..start]
-        .trim_end()
-        .strip_suffix(['~', '-', '–'])
-        .and_then(|range| {
-            let range = range.trim_end();
-            let from = range.len() - range.bytes().rev().take_while(u8::is_ascii_digit).count();
-            range[from..].parse().ok()
-        });
+    let (before, last) = split_trailing_number(text)?;
+    if let Some(first) = marked_range_start(before) {
+        return Some(first);
+    }
+    // An em dash can also separate a label or game version from a level.
+    // Only a leading number, as in "[12—24레벨]", starts a range here.
+    if let Some(left) = before.strip_suffix('—') {
+        let left = left.trim_start_matches(['[', '(']).trim();
+        return Some(left.parse().unwrap_or(last));
+    }
+    let first = before.strip_suffix(['~', '-', '–']).and_then(|range| {
+        let (prefix, first) = split_trailing_number(range.trim_end())?;
+        // "Act 3 - 12레벨" is not a level range starting at 3.
+        if matches!(
+            prefix.split_whitespace().next_back(),
+            Some("act" | "acts" | "액트")
+        ) {
+            return None;
+        }
+        Some(first)
+    });
     Some(first.unwrap_or(last))
 }
 
