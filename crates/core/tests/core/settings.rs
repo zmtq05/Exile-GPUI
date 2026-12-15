@@ -57,6 +57,33 @@ fn guide_xp_penalty_defaults_on_and_save_ui_round_trips() {
 }
 
 #[test]
+fn datapack_auto_restart_defaults_on_and_save_ui_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let legacy = "[ui]\nfont_size = 14 # keep\n";
+    fs::write(&path, legacy).unwrap();
+    let base = Settings::parse(&path, legacy).unwrap().ui;
+    assert!(
+        Settings::parse(&path, DEFAULT_SETTINGS_TOML)
+            .unwrap()
+            .ui
+            .datapack_auto_restart
+    );
+    assert!(base.datapack_auto_restart);
+    let off = Ui {
+        datapack_auto_restart: false,
+        ..base.clone()
+    };
+    save_ui(&path, &base, &off).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("font_size = 14 # keep"));
+    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, off);
+    save_ui(&path, &off, &base).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(Settings::parse(&path, &saved).unwrap().ui, base);
+}
+
+#[test]
 fn essence_setting_round_trips_from_settings_without_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
@@ -554,6 +581,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
             guide_fade_seconds: 0,
             campaign_timer: false,
             guide_xp_penalty: true,
+            datapack_auto_restart: true,
             zone_layouts: true,
             lab_layout: false,
         }
@@ -708,6 +736,7 @@ fn custom_ui() -> Ui {
         guide_fade_seconds: 12,
         campaign_timer: true,
         guide_xp_penalty: true,
+        datapack_auto_restart: true,
         zone_layouts: false,
         lab_layout: true,
     }
