@@ -1,5 +1,6 @@
 //! 키보드 훅 판정기. Win32 호출이 없는 순수 로직이며 `on_key`·`on_deadline`·`next_deadline`은 할당하지 않는다.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
@@ -12,7 +13,6 @@ use super::wheel::{MouseButton, MouseEvent};
 
 pub(super) const ESC_SCAN: u16 = 0x01;
 const ESC_HOLD_MS: u32 = 250;
-const GUIDE_HINT_HOLD_MS: u32 = 200;
 
 pub(super) enum EscapeEffect {
     None,
@@ -377,6 +377,7 @@ struct EscapeHold {
 }
 
 pub struct Dispatcher {
+    pub(super) guide_hint_hold_ms: Arc<AtomicU32>,
     tables: [Bindings; 3],
     acquire_digits: (u8, u64),
     escape_hold: Option<EscapeHold>,
@@ -390,7 +391,12 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    pub fn new(tables: [Bindings; 3], long_press_ms: u32, omni_long_press_ms: u32) -> Self {
+    pub fn new(
+        tables: [Bindings; 3],
+        long_press_ms: u32,
+        omni_long_press_ms: u32,
+        guide_hint_hold_ms: u32,
+    ) -> Self {
         let mut machines: Vec<(ActionKey, KeyMachine)> = Vec::new();
         for table in &tables {
             for index in 0..KEYS as u16 {
@@ -405,7 +411,7 @@ impl Dispatcher {
                         continue;
                     }
                     let timeout = match (b.kind, b.action) {
-                        (BindingKind::HoldTap, _) => GUIDE_HINT_HOLD_MS,
+                        (BindingKind::HoldTap, _) => guide_hint_hold_ms,
                         (_, ActionKey::FastTravel | ActionKey::CustomMacros) => omni_long_press_ms,
                         _ => long_press_ms,
                     };
@@ -414,6 +420,7 @@ impl Dispatcher {
             }
         }
         Dispatcher {
+            guide_hint_hold_ms: Arc::new(AtomicU32::new(guide_hint_hold_ms)),
             tables,
             acquire_digits: (0, 0),
             escape_hold: None,
@@ -585,8 +592,8 @@ impl Dispatcher {
         self.escape_hold = None;
     }
 
-    pub(super) fn cancel_guide_hint(&mut self) -> Option<Action> {
-        self.machine(ActionKey::GuideHint)?.cancel_hold()
+    pub(super) fn cancel_picture(&mut self, key: ActionKey) -> Option<Action> {
+        self.machine(key)?.cancel_hold()
     }
 
     pub(super) fn expire_escape(&mut self, now: u32) -> bool {
@@ -727,7 +734,7 @@ impl Dispatcher {
             && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
             && !matches!(
                 binding.map(|b| b.action),
-                Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint)
+                Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint | ActionKey::ZoneLayout)
             )
         {
             if !accepts_input() {
@@ -761,6 +768,11 @@ impl Dispatcher {
             && profile == OmniProfile::ShortLong
         {
             binding.kind = BindingKind::ShortLong;
+        }
+        // Snapshot on the first down so live edits cannot change a pending release.
+        if binding.kind == BindingKind::HoldTap {
+            let ms = self.guide_hint_hold_ms.load(Ordering::Relaxed);
+            *self.machine(binding.action)? = KeyMachine::new(binding.action, ms);
         }
         self.latched[slot] = Some((binding, modifiers));
         let action = self.feed(binding, true, ev.time);

@@ -228,6 +228,8 @@ impl SearchSection<'_, '_> {
             .flex_shrink_0()
             .min_h_0()
             .w(self.px(184.))
+            .max_w(gpui::relative(0.4))
+            .min_w_0()
             .rounded(self.px(2.))
             .border(self.px(1.))
             .border_color(theme::LINE)
@@ -272,7 +274,8 @@ impl SearchSection<'_, '_> {
             )
             .child(
                 self.row()
-                    .h(self.px(30.))
+                    .flex_wrap()
+                    .min_h(self.px(30.))
                     .px(self.px(6.))
                     .gap(self.px(4.))
                     .border_t(self.px(1.))
@@ -387,6 +390,7 @@ impl SearchSection<'_, '_> {
                     )
                 } else {
                     self.row()
+                        .flex_wrap()
                         .child(self.bind_button(
                             copy_button,
                             "search-copy-expression".into(),
@@ -443,7 +447,7 @@ impl SearchSection<'_, '_> {
                                 .gap(self.px(4.))
                                 .cursor_pointer()
                                 .child(self.caption(
-                                    if list.enabled { "켜짐" } else { "꺼짐" },
+                                    if list.enabled { "켬" } else { "끔" },
                                     theme::MUTED_TEXT,
                                 ))
                                 .child(theme::settings_toggle(
@@ -523,7 +527,7 @@ impl SearchSection<'_, '_> {
                     single_line(&list.name)
                 )
             } else {
-                "꺼짐: 빠른 검색에서 이 목록을 숨깁니다".into()
+                "끔: 빠른 검색에서 이 목록을 숨깁니다".into()
             }))
     }
 }

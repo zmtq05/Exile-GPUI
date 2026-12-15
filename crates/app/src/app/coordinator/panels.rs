@@ -139,7 +139,7 @@ impl Coordinator {
         {
             self.settings_wiring.settings.read_with(cx, |settings, _| {
                 let ui = settings.ui();
-                ui.guide_fade
+                (ui.guide_fade_seconds != 0)
                     .then(|| Duration::from_secs(u64::from(ui.guide_fade_seconds)))
             })
         } else {
@@ -445,6 +445,22 @@ impl Coordinator {
             }
         }
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            let hold_ms = self
+                .settings_door
+                .open
+                .as_ref()
+                .and_then(|(_, open)| {
+                    open.handle()
+                        .read_with(cx, |view, _| view.guide_hint_hold_ms())
+                        .ok()
+                })
+                .filter(|ms| exile_core::settings::LONG_PRESS_MS_RANGE.contains(ms))
+                .unwrap_or_else(|| {
+                    self.settings_wiring
+                        .settings
+                        .read_with(cx, |settings, _| settings.saved_guide_hint_hold_ms())
+                });
+            hook.set_guide_hint_hold_ms(hold_ms);
             hook.set_links_wheel(
                 self.overlays
                     .gem_links

@@ -38,8 +38,8 @@ impl SettingsWindow {
         let content = ui
             .column()
             .flex_1()
-            .min_h_0()
-            .overflow_hidden()
+            // When the window is too short for the font, the page scrolls instead.
+            .min_h(ui.px(260.))
             .debug_selector(|| "search-editor".into());
         match &self.search.state {
             LoadState::Loading if ui.saving => content.child(
@@ -329,11 +329,7 @@ impl SearchSection<'_, '_> {
             .flex_1()
             .min_w_0()
             .debug_selector(move || id.clone())
-            .when(title, |field| {
-                field
-                    .font_family(theme::TITLE_FONT)
-                    .text_size(self.px(theme::TEXT_LG))
-            })
+            .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
             .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
                 if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
                     window.prevent_default();
@@ -622,7 +618,7 @@ impl SearchSection<'_, '_> {
             .map(|index| format!("#{}", index + 1))
             .collect::<Vec<_>>();
         let preview = match order.as_slice() {
-            [] => "꺼짐: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
+            [] => "끔: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
             [only] => format!("붙여넣기 {only}"),
             _ => format!(
                 "붙여넣기 순서 {} | 휠로 이동, 양끝에서 멈춤",
@@ -750,15 +746,19 @@ impl SearchSection<'_, '_> {
                 );
                 self.button(
                     format!("search-issue-{index}"),
-                    format!(
-                        "{} {position}: {}  이동 →",
-                        theme::glyph::DOT,
-                        issue.message
-                    ),
+                    "",
                     ButtonKind::Quiet,
                     true,
                     Action::Select(issue.list, issue.entry),
                 )
+                .justify_start()
+                .gap(self.px(8.))
+                .child(div().min_w_0().truncate().child(format!(
+                    "{} {position}: {}",
+                    theme::glyph::DOT,
+                    issue.message
+                )))
+                .child(div().flex_shrink_0().child("이동 →"))
                 .text_color(if issue.warning {
                     theme::SETTINGS_CAUTION
                 } else {

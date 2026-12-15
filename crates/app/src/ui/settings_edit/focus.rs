@@ -59,7 +59,7 @@ impl SettingsWindow {
     }
 
     fn text_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        [&self.input, &self.map_mod_search]
+        [&self.input, &self.size_input, &self.map_mod_search]
             .into_iter()
             .chain(self.edits.fields().map(|field| &field.entity))
             .chain(self.search.inputs())

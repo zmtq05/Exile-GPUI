@@ -1,11 +1,16 @@
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
-use exile_core::{cheatsheets::SheetTab, input::ActionPhase, item_menu::ItemMenu};
+use exile_core::{
+    cheatsheets::SheetTab,
+    ids::AreaId,
+    input::{ActionKey, ActionPhase},
+    item_menu::ItemMenu,
+};
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
 use crate::{
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     tray::OverlayMenuState,
 };
 
@@ -253,14 +258,46 @@ impl TransientOverlays {
 
 #[derive(Default)]
 pub(super) struct GuideHint {
+    hint: PictureHold,
+    layout: PictureHold,
+}
+
+#[derive(Default)]
+struct PictureHold {
     request: u64,
     hold: Option<HintHold>,
 }
 
 struct HintHold {
     generation: u64,
-    session: Option<(u64, u64)>,
+    source: Option<PictureSource>,
     stage: HintStage,
+}
+
+enum PictureSource {
+    Layout(AreaId),
+    Hint { page: u64, area: u64 },
+}
+
+impl PictureSource {
+    fn capture(session: &Session, layout: bool) -> Option<Self> {
+        if layout {
+            return session.last_area_for_omni().cloned().map(Self::Layout);
+        }
+        Some(Self::Hint {
+            page: session.guide_page_generation(),
+            area: session.area_generation(),
+        })
+    }
+
+    fn matches(&self, session: &Session) -> bool {
+        match self {
+            Self::Layout(area) => session.last_area_for_omni() == Some(area),
+            Self::Hint { page, area } => {
+                *page == session.guide_page_generation() && *area == session.area_generation()
+            }
+        }
+    }
 }
 
 enum HintStage {
@@ -286,27 +323,61 @@ impl HintHold {
 }
 
 impl GuideHint {
-    pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
-        guide_shown && self.hold.is_some()
+    fn slot(&mut self, layout: bool) -> &mut PictureHold {
+        if layout {
+            &mut self.layout
+        } else {
+            &mut self.hint
+        }
     }
 
-    pub(super) fn key(&mut self, cx: &mut AsyncApp, phase: ActionPhase, generation: u64) {
+    pub(super) fn key(
+        &mut self,
+        cx: &mut AsyncApp,
+        key: ActionKey,
+        phase: ActionPhase,
+        generation: u64,
+    ) {
+        self.slot(key == ActionKey::ZoneLayout)
+            .key(cx, phase, generation);
+    }
+
+    pub(super) fn loaded(&mut self, layout: bool, request: u64, result: Option<LoadedHints>) {
+        self.slot(layout).loaded(request, result);
+    }
+
+    pub(super) fn close(&mut self, cx: &mut AsyncApp) {
+        self.hint.close(cx);
+        self.layout.close(cx);
+    }
+
+    pub(super) fn lab_window(&self) -> Option<WindowId> {
+        self.layout.lab_window().or_else(|| self.hint.lab_window())
+    }
+
+    pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
+        guide_shown && self.hint.hold.is_some()
+    }
+}
+
+impl PictureHold {
+    fn key(&mut self, cx: &mut AsyncApp, phase: ActionPhase, generation: u64) {
         match phase {
             ActionPhase::Long => {
                 self.close(cx);
                 self.request = self.request.wrapping_add(1);
                 self.hold = Some(HintHold {
                     generation,
-                    session: None,
+                    source: None,
                     stage: HintStage::Requested,
                 });
             }
             ActionPhase::Release => self.close(cx),
-            _ => {}
+            ActionPhase::Press | ActionPhase::Pending | ActionPhase::Short => {}
         }
     }
 
-    pub(super) fn loaded(&mut self, request: u64, result: Option<LoadedHints>) {
+    fn loaded(&mut self, request: u64, result: Option<LoadedHints>) {
         if request == self.request
             && let Some(hold) = self.hold.as_mut()
             && matches!(hold.stage, HintStage::Loading { .. })
@@ -318,16 +389,19 @@ impl GuideHint {
         }
     }
 
-    pub(super) fn close(&mut self, cx: &mut AsyncApp) {
+    fn close(&mut self, cx: &mut AsyncApp) {
         if let Some(hold) = self.hold.take() {
             hold.close(cx);
         }
     }
 
-    pub(super) fn lab_window(&self) -> Option<WindowId> {
+    fn lab_window(&self) -> Option<WindowId> {
         match &self.hold.as_ref()?.stage {
             HintStage::Lab(window) => Some(window.id()),
-            _ => None,
+            HintStage::Requested
+            | HintStage::Loading { .. }
+            | HintStage::Ready(_)
+            | HintStage::Shown(_) => None,
         }
     }
 }
@@ -345,7 +419,14 @@ impl Coordinator {
             self.overlays.guide_hint.close(cx);
             return false;
         }
-        let Some(mut hold) = self.overlays.guide_hint.hold.take() else {
+        let hint = self.sync_picture(cx, guide_was_shown, false);
+        let layout = self.sync_picture(cx, guide_was_shown, true);
+        hint || layout
+    }
+
+    fn sync_picture(&mut self, cx: &mut AsyncApp, guide_was_shown: bool, layout: bool) -> bool {
+        let slot = self.overlays.guide_hint.slot(layout);
+        let Some(mut hold) = slot.hold.take() else {
             return false;
         };
         let Some(current) = self.attached.as_ref().filter(|current| {
@@ -354,17 +435,17 @@ impl Coordinator {
             hold.close(cx);
             return false;
         };
-        let lab_area = self.lab.enabled
+        let include_layout = layout || self.settings.hotkeys.shared_guide_key();
+        let lab_area = include_layout
+            && self.lab.enabled
             && self.model.read_with(cx, |model, _| {
                 in_lab(model.session.last_area_for_omni().map(|area| area.as_str()))
             });
-        let session = self.model.read_with(cx, |model, _| {
-            (
-                model.session.guide_page_generation(),
-                model.session.area_generation(),
-            )
-        });
-        if hold.session.is_some_and(|previous| previous != session) {
+        if let Some(source) = &hold.source
+            && !self
+                .model
+                .read_with(cx, |model, _| source.matches(&model.session))
+        {
             hold.close(cx);
             return false;
         }
@@ -428,21 +509,23 @@ impl Coordinator {
                     .read_with(cx, |settings, _| settings.ui().zone_layouts);
                 let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
                     let session = &model.session;
-                    let zone = (layouts_on && !session.in_town())
+                    hold.source = PictureSource::capture(session, layout);
+                    let zone = (include_layout && layouts_on && !session.in_town())
                         .then(|| session.last_area_for_omni())
                         .flatten()
                         .map(|area| area.as_str().to_owned());
                     (
                         zone,
                         session.pack().dir.join(exile_core::layouts::DIR),
-                        guide_visible.then(|| session.displayed_hint()).flatten(),
+                        (!layout && guide_visible)
+                            .then(|| session.displayed_hint())
+                            .flatten(),
                     )
                 });
                 if zone.is_none() && hint.is_none() {
                     return false;
                 }
-                hold.session = Some(session);
-                let request = self.overlays.guide_hint.request;
+                let request = slot.request;
                 let tx = self.menu_tx.clone();
                 HintStage::Loading {
                     _task: cx.background_executor().spawn(async move {
@@ -450,7 +533,11 @@ impl Coordinator {
                             .map(|zone| exile_core::layouts::zone_pictures(&layouts_dir, &zone))
                             .unwrap_or_default();
                         let result = LoadedHints::load(&pictures, hint.as_deref());
-                        let _ = tx.try_send(MenuInput::GuideHintLoaded { request, result });
+                        let _ = tx.try_send(MenuInput::GuideHintLoaded {
+                            layout,
+                            request,
+                            result,
+                        });
                     }),
                 }
             }
@@ -492,7 +579,7 @@ impl Coordinator {
                 HintStage::Shown(kept)
             }
         };
-        self.overlays.guide_hint.hold = Some(hold);
+        slot.hold = Some(hold);
         raised
     }
 }
@@ -609,6 +696,56 @@ mod tests {
     }
 
     #[test]
+    fn held_zone_layout_survives_f4_in_the_same_act_until_area_change() {
+        use exile_core::{input::Action, log::LogEvent};
+        let mut session = crate::app::tests::reconnect_session(Default::default());
+        let enter = |area: &str| LogEvent::AreaGenerated {
+            area: area.into(),
+            level: 1,
+            seed: None,
+        };
+        session.apply_log(&enter("1_1_1"), 0);
+        let app = gpui::TestAppContext::single();
+        let mut cx = app.to_async();
+        let mut pictures = GuideHint::default();
+        pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
+        let hold = pictures.layout.hold.as_mut().unwrap();
+        hold.source = PictureSource::capture(&session, true);
+        let layout = hold.source.as_ref().unwrap();
+        let hint = PictureSource::capture(&session, false).unwrap();
+        let page = session.guide_page_generation();
+        let act = session.displayed().act;
+        session.apply_action(
+            Action {
+                key: ActionKey::GuideNext,
+                phase: ActionPhase::Short,
+            },
+            100,
+        );
+        assert_eq!(session.displayed().act, act);
+        assert_ne!(session.guide_page_generation(), page);
+        assert!(layout.matches(&session));
+        assert!(!hint.matches(&session));
+        session.apply_log(&enter("1_1_9a"), 200);
+        assert!(!layout.matches(&session));
+    }
+
+    #[test]
+    fn picture_releases_only_close_their_own_hold() {
+        let app = gpui::TestAppContext::single();
+        let mut cx = app.to_async();
+        let mut pictures = GuideHint::default();
+        for key in [ActionKey::GuideHint, ActionKey::ZoneLayout] {
+            pictures.key(&mut cx, key, ActionPhase::Long, 1);
+        }
+        pictures.key(&mut cx, ActionKey::GuideHint, ActionPhase::Release, 1);
+        assert!(pictures.hint.hold.is_none());
+        assert!(pictures.layout.hold.is_some());
+        pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Release, 1);
+        assert!(pictures.layout.hold.is_none());
+    }
+
+    #[test]
     fn held_hint_keeps_the_visible_guide_until_a_full_idle_period_after_release() {
         let app = gpui::TestAppContext::single();
         let mut cx = app.to_async();
@@ -619,14 +756,14 @@ mod tests {
         let expired = start + timeout;
         assert!(fade.update(start, Some(timeout), false, false).0);
 
-        hint.key(&mut cx, ActionPhase::Long, 0);
+        hint.key(&mut cx, ActionKey::GuideHint, ActionPhase::Long, 0);
         assert!(!hint.holds_guide(false));
         assert_eq!(
             fade.update(expired, Some(timeout), hint.holds_guide(true), false),
             (true, None)
         );
 
-        hint.key(&mut cx, ActionPhase::Release, 0);
+        hint.key(&mut cx, ActionKey::GuideHint, ActionPhase::Release, 0);
         assert_eq!(
             fade.update(expired, Some(timeout), hint.holds_guide(true), false),
             (true, Some(expired + timeout))

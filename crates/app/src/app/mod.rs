@@ -463,6 +463,7 @@ enum MenuInput {
     GuideSize(PhysicalSize),
     NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
+        layout: bool,
         request: u64,
         result: Option<crate::ui::guide_hint::LoadedHints>,
     },

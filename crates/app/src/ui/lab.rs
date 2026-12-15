@@ -130,7 +130,7 @@ impl Render for LabView {
             .size_full()
             .overflow_hidden()
             .bg(theme::BACKGROUND)
-            .font_family(theme.font_family.clone())
+            .font(theme.font())
             .text_size(theme.px(theme::FONT_SIZE, dpi))
             .text_color(theme::TEXT)
             .children(self.snapshot.image.iter().map(|image| {

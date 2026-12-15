@@ -62,7 +62,7 @@ fn slot_with_saved_area(area: &str) -> SlotState {
     }
 }
 
-fn reconnect_session(first_slot: SlotState) -> Session {
+pub(super) fn reconnect_session(first_slot: SlotState) -> Session {
     let (pack, guide) = app_fixtures();
     let other_slot = slot_with_saved_area("1_1_9a");
     let load = |value| Loaded {
