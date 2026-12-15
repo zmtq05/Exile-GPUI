@@ -91,7 +91,11 @@ impl SearchSection<'_, '_> {
                 .child(
                     self.button(
                         format!("search-list-{index}-collapse"),
-                        if collapsed { "▸" } else { "▾" },
+                        if collapsed {
+                            theme::glyph::COLLAPSED
+                        } else {
+                            theme::glyph::EXPANDED
+                        },
                         ButtonKind::Quiet,
                         true,
                         Action::ToggleCollapsed(index),
