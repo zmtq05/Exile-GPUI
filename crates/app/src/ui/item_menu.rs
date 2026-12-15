@@ -100,11 +100,9 @@ impl Render for ItemMenuWindow {
                     .child(SharedString::from(label.replace(['\r', '\n'], " "))),
             )
             .child(
-                div()
-                    .flex_shrink_0()
+                theme::symbol(theme::glyph::EXTERNAL)
                     .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT)
-                    .child("↗"),
+                    .text_color(theme::DIM_TEXT),
             )
             .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
                 if is_left_click(click) {

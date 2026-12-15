@@ -828,7 +828,11 @@ impl Render for NoticeView {
                                 .text_size(theme.px(theme::FONT_SIZE, scale))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(glyph_color)
-                                .child(if is_error { "!" } else { "✓" }),
+                                .child(if is_error {
+                                    theme::glyph::ALERT
+                                } else {
+                                    theme::glyph::DONE
+                                }),
                         )
                         .child(
                             div()
