@@ -35,6 +35,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_character_modal(cx);
         self.character.update(cx, |view, _| view.reset());
         self.edits.cancel_recording();
         self.cancel_search_button_action();
@@ -68,6 +69,14 @@ impl SettingsWindow {
         }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
+        if self.character_modal.is_some()
+            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
+            && !self.any_composing(cx)
+        {
+            cx.stop_propagation();
+            self.close_character_modal(cx);
+            return;
+        }
         if let Some(field) = self.edits.recording_key() {
             self.disarm_close(cx);
             // KeyDown 전파를 멈춰야 WM_SYSKEYDOWN이 시스템 메뉴나 창 닫기로 가지 않는다.
@@ -261,6 +270,9 @@ fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl I
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
+        if self.edits.recording_key().is_some() {
+            self.close_character_modal(cx);
+        }
         self.update_search_focus(window, cx);
         let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
@@ -651,6 +663,7 @@ impl Render for SettingsWindow {
                     this.disarm_close(cx);
                 })))
             })
+            .children(self.character_modal(window, scale, cx))
             .children(self.recording_modal(scale, cx))
     }
 }

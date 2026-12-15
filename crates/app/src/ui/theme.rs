@@ -687,7 +687,7 @@ pub(super) fn divider(scale: f32) -> Div {
 /// - 조용한 보조(`Quiet`): 아무것도 지우지 않는 취소·닫기·옮기기.
 /// - 위험(`Danger` → `DangerConfirm`): 기록을 지우는 "초기화"는 빨간 글자로 두고, 한 번 더
 ///   눌러 확정하는 단계에서 빨간 테두리로 바꾼다. 기록을 지우지 않는 되돌리기에는 "초기화"라는
-///   이름을 쓰지 않는다.
+///   이름을 쓰지 않는다. 가이드 삭제와 진행 초기화는 두 번째 클릭 대신 0.5초 길게 눌러 확정한다.
 /// - 오버레이 닫기: 머리줄 오른쪽 끝의 [`header_close`] 하나만 쓴다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {

@@ -851,10 +851,7 @@ impl SettingsWindow {
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let enabled = self.guide_enabled();
-        let selected = match self.section.guide_tab {
-            GuideTab::Gems if !self.poe1 => GuideTab::General,
-            tab => tab,
-        };
+        let selected = self.section.guide_tab;
         let tabs = [
             (
                 GuideTab::General,
@@ -866,7 +863,6 @@ impl SettingsWindow {
                 "캐릭터 / PoB",
                 "settings-guide-tab-character",
             ),
-            (GuideTab::Gems, "젬", "settings-guide-tab-gems"),
         ];
         div()
             .flex()
@@ -880,44 +876,36 @@ impl SettingsWindow {
                     .gap(theme.px(theme::SETTINGS_GAP, scale))
                     .border_b(theme::px(1., scale))
                     .border_color(theme::LINE)
-                    .children(
-                        tabs.into_iter()
-                            .filter(|(tab, _, _)| self.poe1 || *tab != GuideTab::Gems)
-                            .map(|(tab, label, id)| {
-                                theme::ledger_tab(label, selected == tab, theme, scale)
-                                    .id(id)
-                                    .debug_selector(move || id.into())
-                                    .capture_any_mouse_down(
-                                        cx.listener(Self::block_composing_press),
-                                    )
-                                    .on_click(cx.listener(move |this, click, _, cx| {
-                                        if !(matches!(click, ClickEvent::Keyboard(_))
-                                            || is_left_click(click))
-                                            || this.section.guide_tab == tab
-                                            || this.any_composing(cx)
-                                        {
-                                            return;
+                    .children(tabs.into_iter().map(|(tab, label, id)| {
+                        theme::ledger_tab(label, selected == tab, theme, scale)
+                            .id(id)
+                            .debug_selector(move || id.into())
+                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                            .on_click(cx.listener(move |this, click, _, cx| {
+                                if !(matches!(click, ClickEvent::Keyboard(_))
+                                    || is_left_click(click))
+                                    || this.section.guide_tab == tab
+                                    || this.any_composing(cx)
+                                {
+                                    return;
+                                }
+                                this.close_character_modal(cx);
+                                this.section.guide_tab = tab;
+                                this.edits.cancel_recording();
+                                this.content_scroll
+                                    .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+                                this.character.update(cx, |view, cx| {
+                                    view.cancel_hold();
+                                    match tab {
+                                        GuideTab::General => {}
+                                        GuideTab::Character => {
+                                            view.set_mode(CharacterViewMode::Character, cx)
                                         }
-                                        this.section.guide_tab = tab;
-                                        this.edits.cancel_recording();
-                                        this.content_scroll
-                                            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                                        this.character.update(cx, |view, cx| {
-                                            view.cancel_delete_hold();
-                                            match tab {
-                                                GuideTab::General => {}
-                                                GuideTab::Character => {
-                                                    view.set_mode(CharacterViewMode::Character, cx)
-                                                }
-                                                GuideTab::Gems => {
-                                                    view.set_mode(CharacterViewMode::Gems, cx)
-                                                }
-                                            }
-                                        });
-                                        cx.notify();
-                                    }))
-                            }),
-                    ),
+                                    }
+                                });
+                                cx.notify();
+                            }))
+                    })),
             )
             .when(selected == GuideTab::General, |content| {
                 content.child(

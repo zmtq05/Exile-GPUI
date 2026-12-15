@@ -41,6 +41,7 @@ fn live(font_family: &str, font_size: u8) -> LiveSettings {
 const FONTS: [&str; 5] = ["Gulim", "Batang", "굴림체", "Gulim", "굴림"];
 
 struct Opened {
+    character: Entity<exile_app::ui::character_settings::CharacterSettings>,
     view: Entity<SettingsWindow>,
     session: Entity<exile_app::ui::SessionModel>,
     input: Entity<TextInput>,
@@ -105,6 +106,17 @@ fn open_configured_with_fonts(
     game: Game,
     vendor_pack_dir: Option<PathBuf>,
 ) -> Opened {
+    open_with_slots(settings, section, fonts, game, vendor_pack_dir, true)
+}
+
+fn open_with_slots(
+    settings: SettingsStore,
+    section: SettingsSection,
+    fonts: Vec<String>,
+    game: Game,
+    vendor_pack_dir: Option<PathBuf>,
+    writable: bool,
+) -> Opened {
     let mut app = TestAppContext::single();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     app.update(|cx| {
@@ -130,13 +142,40 @@ fn open_configured_with_fonts(
         &root.join("guide/valid"),
     ))
     .unwrap();
-    let bank = exile_app::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut value = exile_core::state::SlotState::default();
+    if game == Game::Poe1 && !writable {
+        let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+        let pob = exile_core::pob::parse(raw, &pack).unwrap();
+        value.skill_set_selection = exile_core::state::initial_skill_selection(&pob);
+        value.tree_selection = exile_core::state::initial_tree_selection(&pob);
+        value.pob = Some(exile_core::state::PobRaw {
+            raw: raw.into(),
+            imported_at: "synthetic".into(),
+        });
+    }
+    let slots = [(
+        1,
+        exile_core::state::Loaded {
+            value,
+            writable,
+            notices: vec![],
+        },
+    )]
+    .into();
+    let bank = exile_app::slots::SlotBank::new(slots, 1, &pack, &guide).unwrap();
     let session = app.new(|_| exile_app::ui::SessionModel {
         session: exile_app::session::Session::new(pack, guide, bank, &Settings::default()).unwrap(),
         debug: Default::default(),
         force_redraw: false,
     });
     let window_session = session.clone();
+    let character = Rc::new(RefCell::new(None));
+    let sink = character.clone();
+    let _observe = app.update(|cx| {
+        cx.observe_new::<exile_app::ui::character_settings::CharacterSettings>(move |_, _, cx| {
+            *sink.borrow_mut() = Some(cx.entity());
+        })
+    });
     let handle = app.add_window(move |window, cx| {
         SettingsWindow::new(model, window_session, fonts, section, window, cx)
     });
@@ -159,6 +198,7 @@ fn open_configured_with_fonts(
     cx.run_until_parked();
     let input = view.read_with(cx, |view, _| view.input().clone());
     Opened {
+        character: character.take().unwrap(),
         view,
         session,
         input,
@@ -167,6 +207,156 @@ fn open_configured_with_fonts(
         outcomes,
         cx,
     }
+}
+
+fn bonuses_window(writable: bool) -> Opened {
+    let settings = SettingsStore::new(
+        Settings::default(),
+        "settings.toml".into(),
+        "search_strings.toml".into(),
+        |_| Ok(()),
+    );
+    let mut o = open_with_slots(
+        settings,
+        SettingsSection::Guide,
+        vec![],
+        Game::Poe2,
+        None,
+        writable,
+    );
+    o.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(720.)));
+    o.cx.run_until_parked();
+    o.click("settings-guide-tab-character");
+    assert!(o.shows("character-bonuses-summary:0/29"));
+    assert!(!o.shows("character-build-section"));
+    assert!(!o.shows("character-bonus-beira"));
+    o.click("character-open-bonuses");
+    assert!(o.shows("character-bonuses-modal"));
+    o
+}
+
+#[test]
+fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
+    use exile_app::ui::character_settings::CharacterEvent;
+    use exile_core::{ids::AreaId, log::LogEvent, permanent_bonuses::RewardKind};
+    let mut o = bonuses_window(true);
+    assert!(o.shows("character-bonuses-count:0/29"));
+    assert!(o.shows("character-bonus-group-ancient-vows"));
+    assert!(o.shows("character-bonus-group-venom-draught"));
+    let session = o.session.downgrade();
+    // The standalone window has no coordinator. Feed the matching reward through
+    // the public log entry point, which calls the same session setter.
+    let _sub = o.cx.update(|_, cx| {
+        cx.subscribe(&o.character, move |_, event: &CharacterEvent, cx| {
+            assert!(matches!(
+                event,
+                CharacterEvent::PermanentBonus("beira", true)
+            ));
+            session
+                .update(cx, |model, cx| {
+                    model.session.apply_log(
+                        &LogEvent::AreaGenerated {
+                            level: 2,
+                            area: AreaId("G1_2".into()),
+                            seed: None,
+                        },
+                        1,
+                    );
+                    model.session.apply_log(
+                        &LogEvent::PermanentReward {
+                            character: None,
+                            kind: RewardKind::ColdResistance,
+                            delta: 10,
+                            gained: true,
+                        },
+                        2,
+                    );
+                    cx.notify();
+                })
+                .unwrap();
+        })
+    });
+    o.click("character-bonus-beira");
+    assert!(o.session.read_with(o.cx, |m, _| {
+        m.session.active_state().permanent_bonuses.contains("beira")
+    }));
+    assert!(o.shows("character-bonuses-count:1/29"));
+    o.session.update(o.cx, |m, cx| {
+        let generation = m.session.view_generation();
+        m.session.reset_progress().unwrap();
+        assert_ne!(generation, m.session.view_generation());
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    assert!(o.shows("character-bonuses-count:0/29"));
+    o.session.update(o.cx, |m, cx| {
+        m.session.add_slot().unwrap();
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    assert!(!o.shows("character-bonuses-modal"));
+}
+
+#[test]
+fn bonuses_modal_survives_blur_and_closes_independently() {
+    let mut o = bonuses_window(true);
+    #[allow(clippy::disallowed_methods)]
+    o.cx.update(|window, _| window.activate_window());
+    o.cx.run_until_parked();
+    o.cx.deactivate_window();
+    assert!(o.shows("character-bonuses-modal"));
+    #[allow(clippy::disallowed_methods)]
+    o.cx.update(|window, _| window.activate_window());
+    o.cx.run_until_parked();
+    o.cx.simulate_keystrokes("escape");
+    assert!(!o.shows("character-bonuses-modal"));
+    assert!(o.events.borrow().is_empty());
+    o.click("character-open-bonuses");
+    let first = o.cx.debug_bounds("character-bonus-beira").unwrap();
+    let footer = o.cx.debug_bounds("character-modal-close").unwrap();
+    let track =
+        o.cx.debug_bounds("character-bonuses-scroll-scrollbar")
+            .unwrap();
+    let mut bottom = track.center();
+    bottom.y = track.bottom() - gpui::px(4.);
+    o.cx.simulate_click(bottom, Modifiers::default());
+    assert!(
+        o.cx.debug_bounds("character-bonus-doryani")
+            .unwrap()
+            .bottom()
+            <= footer.top()
+    );
+    assert!(o.cx.debug_bounds("character-bonus-beira").unwrap().top() < first.top());
+    assert_eq!(o.cx.debug_bounds("character-modal-close").unwrap(), footer);
+    o.click("character-modal-close");
+    assert!(!o.shows("character-bonuses-modal"));
+    o.click("character-open-bonuses");
+    assert_eq!(o.cx.debug_bounds("character-bonus-beira").unwrap(), first);
+    let origin =
+        o.cx.debug_bounds("character-modal-backdrop")
+            .unwrap()
+            .origin;
+    o.cx.simulate_click(
+        origin + gpui::point(gpui::px(5.), gpui::px(5.)),
+        Modifiers::default(),
+    );
+    assert!(!o.shows("character-bonuses-modal"));
+}
+
+#[test]
+fn bonuses_modal_read_only_rows_emit_nothing() {
+    let mut o = bonuses_window(false);
+    assert!(o.shows("character-bonuses-readonly"));
+    let _sub = o.cx.update(|_, cx| {
+        cx.subscribe(
+            &o.character,
+            |_, event: &exile_app::ui::character_settings::CharacterEvent, _| {
+                panic!("unexpected edit {event:?}");
+            },
+        )
+    });
+    o.click("character-bonus-beira");
+    assert!(o.shows("character-bonuses-count:0/29"));
 }
 
 #[test]
@@ -1813,6 +2003,38 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
 }
 
 #[test]
+fn gems_modal_read_only_rows_emit_nothing() {
+    let settings = SettingsStore::new(
+        Settings::default(),
+        "settings.toml".into(),
+        "search_strings.toml".into(),
+        |_| Ok(()),
+    );
+    let mut o = open_with_slots(
+        settings,
+        SettingsSection::Guide,
+        vec![],
+        Game::Poe1,
+        None,
+        false,
+    );
+    o.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(820.)));
+    o.cx.run_until_parked();
+    o.click("settings-guide-tab-character");
+    o.click("character-open-gems");
+    assert!(o.shows("character-gems-readonly"));
+    let _sub = o.cx.update(|_, cx| {
+        cx.subscribe(
+            &o.character,
+            |_, event: &exile_app::ui::character_settings::CharacterEvent, _| panic!("{event:?}"),
+        )
+    });
+    o.click("character-gem-acquired-Metadata/Items/Gems/SkillGemFlameWall");
+    o.click("character-gem-choice-Metadata/Items/Gems/SkillGemFlameWall-제외");
+    assert!(o.shows("character-gems-modal"));
+}
+
+#[test]
 fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     use exile_app::slots::{ImportTarget, ImportedPob};
 
@@ -1849,10 +2071,24 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
 
     assert!(opened.shows("settings-guide-fade-plus"));
     opened.click("settings-guide-tab-character");
+    assert!(!opened.shows("settings-guide-tab-gems"));
+    let card = opened.cx.debug_bounds("character-active-guide").unwrap();
+    let add = opened.cx.debug_bounds("character-add-guide").unwrap();
+    let rename = opened.cx.debug_bounds("character-rename-start").unwrap();
+    assert!(
+        opened.cx.debug_bounds("character-slot-1").unwrap().bottom() <= card.top()
+            && card.contains(
+                &opened
+                    .cx
+                    .debug_bounds("character-conditions-section")
+                    .unwrap()
+                    .center()
+            )
+            && add.bottom() <= opened.cx.debug_bounds("character-slot-1").unwrap().top()
+    );
+    assert!(add.right() <= gpui::px(780.));
     let buttons = [
-        "character-add-guide",
         "character-import-pob",
-        "character-rename-start",
         "character-copy-pob",
         "character-reset-progress",
     ]
@@ -1862,7 +2098,15 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
             .windows(2)
             .all(|pair| { pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left() })
     );
-    assert!(buttons[4].right() <= gpui::px(780.));
+    for button in buttons.into_iter().chain([rename]) {
+        assert!(
+            button.left() >= card.left()
+                && button.right() <= card.right()
+                && button.top() >= card.top()
+                && button.bottom() <= card.bottom()
+        );
+        assert!(button.right() <= gpui::px(780.));
+    }
     assert!(!opened.shows("character-controls-scrollbar"));
 
     opened
@@ -1883,25 +2127,103 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
         .cx
         .simulate_mouse_down(delete, MouseButton::Left, Modifiers::default());
     assert!(opened.shows("character-delete-hold-1"));
-    opened.click("settings-guide-tab-gems");
+    opened.click("character-open-gems");
+    assert!(opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-gems-count:1/40"));
     let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
     let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
     assert!(opened.shows(acquired));
-    assert!(opened.shows("settings-content-scrollbar"));
-    assert!(!opened.shows("character-gems-list-scrollbar"));
+
     opened.click("character-gem-filter-true");
     assert!(!opened.shows(acquired));
     assert!(opened.shows(missing));
-
+    opened.cx.deactivate_window();
+    assert!(opened.shows("character-gems-modal"));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.events.borrow().is_empty());
     opened.click("settings-guide-tab-general");
     assert!(opened.shows("settings-guide-fade-plus"));
     opened.click("settings-guide-tab-character");
     assert!(opened.shows("character-conditions-cancel"));
     assert!(!opened.shows("character-delete-hold-1"));
     assert!(opened.shows("character-delete-1"));
-    opened.click("settings-guide-tab-gems");
+    let reset = opened
+        .cx
+        .debug_bounds("character-reset-progress")
+        .unwrap()
+        .center();
+    for button in [delete, reset] {
+        opened.cx.simulate_click(button, Modifiers::default());
+        assert!(opened.shows("character-conditions-cancel"));
+        opened
+            .cx
+            .simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+        advance(&mut opened, 499);
+        opened
+            .cx
+            .simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+        assert!(opened.shows("character-conditions-cancel"));
+    }
+    opened
+        .cx
+        .simulate_mouse_down(reset, MouseButton::Left, Modifiers::default());
+    assert!(opened.shows("character-reset-hold"));
+    opened.click("character-open-gems");
+    opened.click("character-modal-close");
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(!opened.shows("character-reset-hold"));
+    assert!(opened.shows("character-conditions-cancel"));
+    opened.click("character-open-gems");
     assert!(!opened.shows(acquired));
     assert!(opened.shows(missing));
+    opened.click("character-gem-filter-false");
+    assert!(opened.shows(acquired));
+    use exile_app::ui::character_settings::CharacterEvent;
+    let session = opened.session.downgrade();
+    let _sub = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
+            session
+                .update(cx, |m, cx| {
+                    if let CharacterEvent::Acquired(id, value) = event {
+                        m.session.set_acquired(id, *value).unwrap();
+                    } else if let CharacterEvent::Choice(id, choice) = event {
+                        m.session.set_gem_choice(id, *choice).unwrap();
+                    } else {
+                        panic!("{event:?}");
+                    }
+                    cx.notify();
+                })
+                .unwrap();
+        })
+    });
+    opened.click("character-gem-acquired-Metadata/Items/Gems/SkillGemFlameWall");
+    assert!(opened.shows("character-gems-count:2/40"));
+    opened.click("character-modal-close");
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-conditions-cancel"));
+    opened.click("character-open-gems");
+    opened.click("character-gem-choice-Metadata/Items/Gems/SkillGemFlameWall-제외");
+    assert!(opened.shows("character-gems-count:1/39"));
+    assert!(opened.shows("character-gems-modal"));
+    opened.cx.simulate_click(
+        gpui::point(gpui::px(5.), gpui::px(5.)),
+        Modifiers::default(),
+    );
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-gems-summary:1/39"));
+    opened.click("character-open-gems");
+    opened.session.update(opened.cx, |m, cx| {
+        m.session.add_slot().unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-gems-empty-pob"));
+    assert!(!opened.shows("character-open-gems"));
 }
 
 #[test]

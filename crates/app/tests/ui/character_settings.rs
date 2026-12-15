@@ -1,25 +1,37 @@
-use exile_app::ui::character_settings::{DeleteHold, DeleteRelease};
+use exile_app::ui::character_settings::{ConfirmHold, HoldRelease, HoldTarget};
 use gpui::{Bounds, point, px, size};
+use std::time::{Duration, Instant};
 
 #[test]
-fn delete_release_distinguishes_short_presses_from_cancellations() {
+fn hold_release_distinguishes_short_presses_from_cancellations() {
     let bounds = Bounds::new(point(px(20.), px(10.)), size(px(40.), px(25.)));
+    let start = Instant::now();
     let inside = bounds.center();
     let outside = point(px(19.), inside.y);
-    for (position, active, generation, duration, expected) in [
-        (outside, true, 1, 499, DeleteRelease::Canceled),
-        (inside, false, 1, 499, DeleteRelease::Canceled),
-        (inside, true, 2, 499, DeleteRelease::Canceled),
-        (inside, true, 1, 499, DeleteRelease::TooShort),
-        (inside, true, 1, 500, DeleteRelease::Confirmed(3)),
-    ] {
-        let mut held = DeleteHold::default();
-        held.begin(3, 1, 10, bounds);
-        assert_eq!(
-            held.release(position, active, generation, 10 + duration),
-            expected
-        );
-        assert_eq!(held.release(inside, true, 1, 1000), DeleteRelease::Canceled);
+    for target in [HoldTarget::Delete(3), HoldTarget::Reset] {
+        for (position, active, generation, duration, expected) in [
+            (outside, true, 1, 499, HoldRelease::Canceled),
+            (inside, false, 1, 499, HoldRelease::Canceled),
+            (inside, true, 2, 499, HoldRelease::Canceled),
+            (inside, true, 1, 499, HoldRelease::TooShort),
+            (inside, true, 1, 500, HoldRelease::Confirmed(target)),
+        ] {
+            let mut held = ConfirmHold::default();
+            held.begin(target, 1, start, bounds);
+            assert_eq!(
+                held.release(
+                    position,
+                    active,
+                    generation,
+                    start + Duration::from_millis(duration)
+                ),
+                expected
+            );
+            assert_eq!(
+                held.release(inside, true, 1, start + Duration::from_secs(1)),
+                HoldRelease::Canceled
+            );
+        }
     }
 }
 
@@ -113,6 +125,10 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     let selection_model = model.clone();
     let _subscription = cx.update(|_, cx| {
         cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
+            assert!(!matches!(
+                event,
+                CharacterEvent::ResetProgress | CharacterEvent::Delete(_)
+            ));
             if let CharacterEvent::Select(slot) = *event {
                 sink.borrow_mut().push(slot);
                 selection_model.update(cx, |model, cx| {
@@ -124,19 +140,49 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     });
     cx.run_until_parked();
 
-    let active = "character-slot-status-1:사용 중 | 2막";
+    let first_status = "character-slot-status-1:2막";
     let read_only = "character-slot-status-2:읽기 전용 | 1막";
-    assert!(cx.debug_bounds(active).is_some());
+    assert!(cx.debug_bounds("character-slot-rail-1").is_some());
+    assert!(cx.debug_bounds("character-slot-rail-2").is_none());
+    assert!(cx.debug_bounds(first_status).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
     assert!(cx.debug_bounds("character-slot-3").is_none());
     assert!(
         cx.debug_bounds("character-slot-name-1:1. 새 가이드")
             .is_some()
     );
-    assert!(cx.debug_bounds("character-add-guide").is_some());
+    let card = cx.debug_bounds("character-active-guide").unwrap();
+    for selector in [
+        "character-active-guide-name:1. 새 가이드",
+        "character-active-guide-status:2막",
+        "character-rename-start",
+    ] {
+        assert!(card.contains(&cx.debug_bounds(selector).unwrap().center()));
+    }
+    let add = cx.debug_bounds("character-add-guide").unwrap();
+    assert!(
+        cx.debug_bounds("character-slot-2").unwrap().bottom() <= card.top()
+            && card.contains(
+                &cx.debug_bounds("character-conditions-section")
+                    .unwrap()
+                    .center()
+            )
+            && add.bottom() <= cx.debug_bounds("character-slot-1").unwrap().top()
+    );
+    assert_eq!(
+        cx.debug_bounds(first_status).unwrap().right(),
+        cx.debug_bounds(read_only).unwrap().right()
+    );
+
+    let modifiers = Modifiers::default();
+    let slot = cx.debug_bounds("character-slot-1").unwrap();
+    cx.simulate_mouse_move(slot.center(), None, modifiers);
+    cx.run_until_parked();
+    let rail = cx.debug_bounds("character-slot-rail-1").unwrap();
+    assert_eq!(rail.left(), slot.left());
+    assert!(rail.size.height > px(0.));
 
     let second_row = cx.debug_bounds("character-slot-2").unwrap().center();
-    let modifiers = Modifiers::default();
     for (down, up) in [
         (MouseButton::Right, MouseButton::Right),
         (MouseButton::Middle, MouseButton::Middle),
@@ -146,16 +192,32 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.simulate_mouse_up(second_row, up, modifiers);
         assert!(events.borrow().is_empty(), "{down:?} down, {up:?} up");
     }
-    cx.simulate_click(second_row, modifiers);
+    let delete = cx.debug_bounds("character-delete-1").unwrap();
+    cx.simulate_click(point(delete.center().x, second_row.y), modifiers);
     assert_eq!(&*events.borrow(), &[2]);
     cx.run_until_parked();
-    assert!(cx.debug_bounds(active).is_none());
-    assert!(cx.debug_bounds(read_only).is_none());
-    assert!(cx.debug_bounds("character-slot-status-1:2막").is_some());
+    assert!(cx.debug_bounds("character-slot-rail-1").is_none());
     assert!(
-        cx.debug_bounds("character-slot-status-2:사용 중 | 읽기 전용 | 1막")
+        cx.debug_bounds("character-active-guide-name:2. 새 가이드")
             .is_some()
     );
+    assert!(
+        cx.debug_bounds("character-active-guide-status:읽기 전용 | 1막")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("character-slot-rail-2").is_some());
+    assert!(cx.debug_bounds(first_status).is_some());
+    assert!(cx.debug_bounds(read_only).is_some());
+    #[allow(clippy::disallowed_methods)]
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let reset = cx
+        .debug_bounds("character-reset-progress")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(reset, MouseButton::Left, modifiers);
+    assert!(cx.debug_bounds("character-reset-hold").is_none());
+    cx.simulate_mouse_up(reset, MouseButton::Left, modifiers);
 
     model.update(cx, |model, cx| {
         model.session.reload_guide(Guide::new(Vec::new())).unwrap();
@@ -164,9 +226,10 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("character-slot-status-1").is_none());
     assert!(
-        cx.debug_bounds("character-slot-status-2:사용 중 | 읽기 전용")
+        cx.debug_bounds("character-slot-status-2:읽기 전용")
             .is_some()
     );
+    assert!(cx.debug_bounds("character-slot-rail-2").is_some());
 }
 
 #[test]
@@ -248,6 +311,10 @@ fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
     });
     cx.run_until_parked();
 
+    assert!(
+        cx.debug_bounds("character-reset-progress").unwrap().right()
+            <= cx.debug_bounds("character-guide-actions").unwrap().right()
+    );
     let copy = "character-copy-pob";
     let modifiers = Modifiers::default();
     let position = cx.debug_bounds(copy).unwrap().center();
@@ -262,11 +329,20 @@ fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
         model.session.view_generation()
     });
     cx.run_until_parked();
-    let button = cx.debug_bounds(copy).unwrap();
-    let row = cx.debug_bounds("character-guide-actions").unwrap();
-    assert!(button.origin.y > row.origin.y);
-    assert!(button.right() <= row.right());
-    let position = button.center();
+    for width in [200., 280.] {
+        cx.simulate_resize(size(px(width), px(820.)));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("character-guide-actions").unwrap();
+        let reset = cx.debug_bounds("character-reset-progress").unwrap();
+        let button = cx.debug_bounds(copy).unwrap();
+        let import = cx.debug_bounds("character-import-pob").unwrap();
+        if width == 200. {
+            assert!(reset.top() >= import.bottom());
+        }
+        assert!(reset.right() <= row.right());
+        assert!(button.right() <= row.right());
+    }
+    let position = cx.debug_bounds(copy).unwrap().center();
     for (down, up) in [
         (MouseButton::Right, MouseButton::Right),
         (MouseButton::Left, MouseButton::Right),
@@ -305,7 +381,7 @@ fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
 }
 
 #[test]
-fn reset_controls_require_a_matched_left_click() {
+fn delete_and_reset_require_a_matched_left_hold() {
     use exile_app::{
         session::Session,
         slots::SlotBank,
@@ -349,7 +425,7 @@ fn reset_controls_require_a_matched_left_click() {
         writable: true,
         notices: Vec::new(),
     };
-    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let bank = SlotBank::new([(1, loaded.clone()), (2, loaded)].into(), 1, &pack, &guide).unwrap();
     let mut app = gpui::TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -367,58 +443,105 @@ fn reset_controls_require_a_matched_left_click() {
     let (view, cx) =
         app.add_window_view(|window, cx| CharacterSettings::new(model.clone(), window, cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
-    let resets = Rc::new(RefCell::new(Vec::new()));
-    let sink = resets.clone();
-    let session = model.clone();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let edits = model.clone();
+    let sink = events.clone();
     let _subscription = cx.update(|_, cx| {
         cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
             if matches!(event, CharacterEvent::ResetProgress) {
-                sink.borrow_mut().push(event.clone());
-                session.update(cx, |model, cx| {
+                edits.update(cx, |model, cx| {
                     model.session.reset_progress().unwrap();
                     cx.notify();
                 });
             }
+            sink.borrow_mut().push(event.clone());
         })
     });
     cx.run_until_parked();
 
-    let opener = "character-reset-progress";
-    let confirm = "character-reset-confirm";
-    let cancel = "character-reset-cancel";
+    #[allow(clippy::disallowed_methods)]
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let position = cx
+        .debug_bounds("character-reset-progress")
+        .unwrap()
+        .center();
+    let fill = "character-reset-hold";
     let modifiers = Modifiers::default();
-    for selector in [opener, cancel, confirm] {
-        let position = cx.debug_bounds(selector).unwrap().center();
-        for (down, up) in [
-            (MouseButton::Left, MouseButton::Right),
-            (MouseButton::Right, MouseButton::Left),
-            (MouseButton::Right, MouseButton::Right),
-        ] {
-            cx.simulate_mouse_down(position, down, modifiers);
-            cx.simulate_mouse_up(position, up, modifiers);
-            assert_eq!(cx.debug_bounds(confirm).is_some(), selector != opener);
-            assert!(resets.borrow().is_empty());
-            model.read_with(cx, |model, _| {
-                assert_eq!(
-                    model.session.active_state().progress.as_ref(),
-                    Some(&progress)
-                );
-            });
+    for (down, up) in [
+        (MouseButton::Right, MouseButton::Left),
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Left, MouseButton::Right),
+    ] {
+        cx.simulate_mouse_down(position, down, modifiers);
+        if down != MouseButton::Left {
+            assert!(cx.debug_bounds(fill).is_none());
         }
-        if selector == opener {
-            cx.simulate_click(position, modifiers);
-            assert!(cx.debug_bounds(confirm).is_some());
+        cx.simulate_mouse_up(position, up, modifiers);
+        assert!(cx.debug_bounds(fill).is_none());
+    }
+    let delete = cx.debug_bounds("character-delete-2").unwrap().center();
+    for (from, to, bar) in [
+        (position, delete, fill),
+        (delete, position, "character-delete-hold-2"),
+    ] {
+        for move_first in [true, false] {
+            cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
+            assert!(cx.debug_bounds(bar).is_some());
+            if move_first {
+                cx.simulate_mouse_move(to, Some(MouseButton::Left), modifiers);
+                assert!(cx.debug_bounds(bar).is_none());
+            }
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+            assert!(cx.debug_bounds(bar).is_none());
+            assert!(events.borrow().is_empty());
         }
     }
-    let position = cx.debug_bounds(confirm).unwrap().center();
-    cx.simulate_click(position, modifiers);
+    let hold = |cx: &mut gpui::VisualTestContext, button, ms| {
+        cx.simulate_mouse_down(button, MouseButton::Left, modifiers);
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.simulate_mouse_up(button, MouseButton::Left, modifiers);
+    };
+    for button in [position, delete] {
+        cx.simulate_click(button, modifiers);
+        assert!(events.borrow().is_empty());
+        hold(cx, button, 499);
+        assert!(events.borrow().is_empty());
+    }
+    model.read_with(cx, |model, _| {
+        assert_eq!(
+            model.session.active_state().progress.as_ref(),
+            Some(&progress)
+        )
+    });
+    hold(cx, position, 500);
     assert!(matches!(
-        resets.borrow().as_slice(),
+        events.borrow().as_slice(),
         [CharacterEvent::ResetProgress]
     ));
     model.read_with(cx, |model, _| {
-        assert!(model.session.active_state().progress.is_none());
+        assert!(model.session.active_state().progress.is_none())
     });
+    let delete = cx.debug_bounds("character-delete-2").unwrap().center();
+    hold(cx, delete, 500);
+    assert!(matches!(
+        events.borrow().as_slice(),
+        [CharacterEvent::ResetProgress, CharacterEvent::Delete(2)]
+    ));
+    events.borrow_mut().clear();
+    let rename = cx.debug_bounds("character-rename-start").unwrap().center();
+    cx.simulate_click(rename, modifiers);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("character-rename").is_some());
+    let import = cx.debug_bounds("character-import-pob").unwrap().center();
+    cx.simulate_click(import, modifiers);
+    let reset = cx
+        .debug_bounds("character-reset-progress")
+        .unwrap()
+        .center();
+    hold(cx, reset, 500);
+    assert!(events.borrow().is_empty());
 }
 
 #[test]
@@ -548,6 +671,7 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
     cx.run_until_parked();
     let set = cx.debug_bounds("character-set-8").unwrap();
     let tree = cx.debug_bounds("character-tree-8").unwrap();
+    assert!(cx.debug_bounds("character-gems-summary:1/40").is_some());
     let gems = cx.debug_bounds("character-gems").unwrap();
     assert!(set.right() < tree.left());
     assert!(set.bottom() <= gems.top() && tree.bottom() <= gems.top());
@@ -638,29 +762,15 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         "the filter is local to the view"
     );
 
-    assert!(cx.debug_bounds("character-reset-confirm").is_none());
+    #[allow(clippy::disallowed_methods)]
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let reset_pos = cx
         .debug_bounds("character-reset-progress")
         .unwrap()
         .center();
     cx.simulate_click(reset_pos, Modifiers::default());
-    assert!(cx.debug_bounds("character-reset-confirm").is_some());
     assert!(events.borrow().is_empty());
-    let cancel_pos = cx.debug_bounds("character-reset-cancel").unwrap().center();
-    cx.simulate_click(cancel_pos, Modifiers::default());
-    assert!(cx.debug_bounds("character-reset-confirm").is_none());
-    assert!(events.borrow().is_empty());
-    cx.simulate_click(reset_pos, Modifiers::default());
-    let confirm_pos = cx.debug_bounds("character-reset-confirm").unwrap().center();
-    cx.simulate_click(confirm_pos, Modifiers::default());
-    assert!(matches!(
-        &events.borrow()[..],
-        [CharacterEvent::ResetProgress]
-    ));
-    events.borrow_mut().clear();
-    let cancel_pos = cx.debug_bounds("character-reset-cancel").unwrap().center();
-    cx.simulate_click(cancel_pos, Modifiers::default());
-
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
         window.refresh();
@@ -765,7 +875,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
     );
 
     click(cx, "character-rename-start");
-    assert!(cx.debug_bounds("character-guide-actions").is_none());
+    assert!(cx.debug_bounds("character-guide-actions").is_some());
     cx.simulate_input("리그 시작");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();

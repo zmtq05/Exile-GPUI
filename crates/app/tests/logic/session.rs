@@ -1384,6 +1384,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
     };
 
     let (pack, guide, mut slot) = acquisition_fixture();
+    slot.permanent_bonuses.insert("doryani".into());
     slot.character_name = "TestHero".into();
     slot.conditions = Conditions {
         bandit: Bandit::Alira,
@@ -1412,6 +1413,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
     s.reset_progress().unwrap();
 
     let state = s.slot_state(1).unwrap();
+    assert!(state.permanent_bonuses.is_empty());
     assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
     assert_eq!(s.last_area(), None);
     assert!(state.acquired.is_empty());
@@ -1452,6 +1454,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
 #[test]
 fn reset_progress_rejects_read_only_slot() {
     let (pack, guide, mut slot) = acquisition_fixture();
+    slot.permanent_bonuses.insert("doryani".into());
     slot.character_name = "Locked".into();
     slot.acquired = vec![FIREBALL.into()];
     slot.tree_stage = 2;
@@ -1462,6 +1465,7 @@ fn reset_progress_rejects_read_only_slot() {
     assert!(s.reset_progress().is_err());
 
     let state = s.slot_state(1).unwrap();
+    assert!(state.permanent_bonuses.contains("doryani"));
     assert_eq!(state.character_name, "Locked");
     assert_eq!(state.acquired, vec![FIREBALL.into()]);
     assert_eq!(state.tree_stage, 2);

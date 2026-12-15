@@ -1,4 +1,4 @@
-//! The gems tab: the acquisition plan, one row per PoB gem.
+//! Gem plan: the acquisition plan, one row per PoB gem.
 
 use super::super::{
     icon_set::IconSet,
@@ -25,72 +25,81 @@ impl CharacterSettings {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let plan = session.active_plan();
-        let mut visible_gems = plan
-            .into_iter()
-            .flat_map(|plan| plan.gems.values())
-            .filter(|gem| !self.unacquired_only || !gem.acquired)
-            .peekable();
-        let no_unacquired = self.unacquired_only
-            && plan.is_some_and(|plan| !plan.gems.is_empty())
-            && visible_gems.peek().is_none();
-        let label = if self.mode == CharacterViewMode::Gems {
-            "획득 계획"
-        } else {
-            "젬 계획"
-        };
         column()
             .debug_selector(|| "character-gems".into())
-            .child(theme::section_rule(label, theme, scale))
-            .child(
-                row(theme, scale)
-                    .justify_end()
-                    .debug_selector(|| "character-gem-filter-toolbar".into())
-                    .children([("전체", false), ("미획득", true)].map(
-                        |(text, unacquired_only)| {
-                            theme::filter_chip(
-                                text,
-                                self.unacquired_only == unacquired_only,
-                                theme,
-                                scale,
-                            )
-                            .id(("gem-filter", unacquired_only as usize))
-                            .debug_selector(move || {
-                                format!("character-gem-filter-{unacquired_only}")
-                            })
-                            .on_click(cx.listener(
-                                move |this, click, _, cx| {
-                                    if is_action_click(click)
-                                        && this.unacquired_only != unacquired_only
-                                    {
-                                        this.unacquired_only = unacquired_only;
-                                        cx.notify();
-                                    }
-                                },
-                            ))
-                        },
-                    )),
-            )
-            .when(no_unacquired, |list| {
-                list.child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "character-gems-unacquired-empty".into())
-                        .child("없음"),
-                )
-            })
-            .children(
-                visible_gems.map(|gem| gem_row(session, gem, writable, generation, scale, cx)),
-            )
+            .child(theme::section_rule("젬 계획", theme, scale))
+            .child(filters(
+                self.unacquired_only,
+                scale,
+                cx,
+                Self::set_unacquired_only,
+            ))
+            .child(list(
+                session,
+                writable,
+                self.unacquired_only,
+                scale,
+                cx,
+                |item, event, _| Self::action(item, event, generation, writable, cx),
+            ))
     }
 }
+
+pub(crate) fn filters<V: 'static>(
+    selected: bool,
+    scale: f32,
+    cx: &Context<V>,
+    set: fn(&mut V, bool, &mut Context<V>),
+) -> Div {
+    let theme = cx.global::<Theme>();
+    row(theme, scale)
+        .justify_end()
+        .debug_selector(|| "character-gem-filter-toolbar".into())
+        .children([("전체", false), ("미획득", true)].map(|(text, value)| {
+            theme::filter_chip(text, selected == value, theme, scale)
+                .id(("gem-filter", value as usize))
+                .debug_selector(move || format!("character-gem-filter-{value}"))
+                .on_click(cx.listener(move |this, click, _, cx| {
+                    if is_action_click(click) {
+                        set(this, value, cx);
+                    }
+                }))
+        }))
+}
+
+pub(crate) fn list(
+    session: &Session,
+    writable: bool,
+    unacquired_only: bool,
+    scale: f32,
+    cx: &gpui::App,
+    bind: impl Fn(Div, CharacterEvent, gpui::ElementId) -> gpui::Stateful<Div>,
+) -> Div {
+    let list = div().flex().flex_col().text_color(theme::BODY_TEXT);
+    let Some(plan) = session.active_plan().filter(|plan| !plan.gems.is_empty()) else {
+        return list.child("획득할 젬 없음");
+    };
+    let mut visible = plan
+        .gems
+        .values()
+        .filter(|gem| !unacquired_only || !gem.acquired)
+        .peekable();
+    if visible.peek().is_none() {
+        return list
+            .text_color(theme::MUTED_TEXT)
+            .debug_selector(|| "character-gems-unacquired-empty".into())
+            .child("없음");
+    }
+    list.children(visible.map(|gem| gem_row(session, gem, writable, scale, cx, &bind)))
+}
+
 fn gem_row(
     session: &Session,
     gem: &GemPlan,
     writable: bool,
-    generation: u64,
     scale: f32,
-    cx: &Context<CharacterSettings>,
+    cx: &gpui::App,
+    bind: &impl Fn(Div, CharacterEvent, gpui::ElementId) -> gpui::Stateful<Div>,
 ) -> gpui::Stateful<Div> {
     let theme = cx.global::<Theme>();
     let pack = session.pack();
@@ -160,32 +169,29 @@ fn gem_row(
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
-        let item = theme::settings_gem_choice(label, selected, writable, theme, scale);
-        CharacterSettings::action(
-            item,
+        let item = theme::settings_gem_choice(label.clone(), selected, writable, theme, scale);
+        bind(
+            item.debug_selector(|| format!("character-gem-choice-{}-{label}", gem.gem.as_str())),
             CharacterEvent::Choice(gem.gem.clone(), value),
-            generation,
-            writable,
-            cx,
+            label.into(),
         )
     };
     let candidate_acts = session
         .guide_acts()
         .filter(|&act| gem.candidates.iter().any(|candidate| candidate.act == act));
-    let acquired = CharacterSettings::action(
+    let acquired = bind(
         div()
             .flex()
             .items_center()
             .flex_shrink_0()
             .gap(theme.px(8., scale))
             .pr(theme.px(8., scale))
+            .debug_selector(|| format!("character-gem-acquired-{}", gem.gem.as_str()))
             .child("획득")
             .child(theme::settings_toggle(gem.acquired, theme, scale))
             .when(writable, |item| theme::settings_control_hover(item, false)),
         CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
-        generation,
-        writable,
-        cx,
+        "acquired".into(),
     );
     let choices = row(theme, scale)
         .justify_end()
