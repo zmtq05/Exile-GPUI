@@ -170,6 +170,42 @@ fn opacity_slider_clicks_and_drags_to_bounds() {
 }
 
 #[test]
+fn slider_accepts_single_move_from_both_thumb_edges() {
+    let mut results = Vec::new();
+    for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
+        let (opened, _dir) = open(Ui {
+            overlay_opacity: opacity,
+            ..Ui::default()
+        });
+        let track = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-slider")
+            .unwrap();
+        let thumb = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-thumb")
+            .unwrap();
+        let mut start = thumb.center();
+        start.x += thumb.size.width * offset;
+        let m = Modifiers::default();
+        opened.cx.simulate_mouse_down(start, MouseButton::Left, m);
+        opened
+            .cx
+            .simulate_mouse_move(track.center(), MouseButton::Left, m);
+        opened
+            .cx
+            .simulate_mouse_up(track.center(), MouseButton::Left, m);
+        opened.cx.run_until_parked();
+        results.push(
+            opened
+                .view
+                .read_with(opened.cx, |v, _| v.ui().overlay_opacity),
+        );
+    }
+    assert_eq!(results, [60, 60, 60]);
+}
+
+#[test]
 fn slider_single_move_and_release_use_latest_position() {
     let (opened, _dir) = open(Ui {
         overlay_opacity: 60,
@@ -316,9 +352,7 @@ impl Opened {
     fn click_slider(&mut self, selector: &'static str, fraction: f32) {
         let bounds = self.cx.debug_bounds(selector).unwrap();
         let mut position = bounds.center();
-        // The right edge itself is outside the hit area.
-        position.x =
-            (bounds.left() + bounds.size.width * fraction).min(bounds.right() - gpui::px(0.5));
+        position.x = bounds.left() + bounds.size.width * fraction;
         self.cx.simulate_click(position, Modifiers::default());
     }
 

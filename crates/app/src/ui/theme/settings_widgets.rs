@@ -401,10 +401,13 @@ pub(in crate::ui) fn percent_slider(
         },
     );
     let press = set.clone();
+    // Keep the track as the value range while accepting presses on the overhanging thumb.
+    let radius = theme.px(6., scale);
     let slider = div()
         .flex()
         .items_center()
-        .w(width)
+        .w(width + radius * 2.)
+        .px(radius)
         .h(theme.px(28., scale))
         .cursor_pointer()
         .child(
@@ -412,6 +415,7 @@ pub(in crate::ui) fn percent_slider(
                 .relative()
                 .w_full()
                 .h(theme.px(4., scale))
+                .debug_selector(move || format!("settings-{id}-slider"))
                 .rounded_full()
                 .bg(SETTINGS_CONTROL_BORDER)
                 .child(
@@ -424,15 +428,15 @@ pub(in crate::ui) fn percent_slider(
                 .child(
                     div()
                         .absolute()
-                        .left(width * fraction - theme.px(6., scale))
+                        .left(width * fraction - radius)
                         .top(theme.px(-4., scale))
-                        .size(theme.px(12., scale))
+                        .size(radius * 2.)
+                        .debug_selector(move || format!("settings-{id}-thumb"))
                         .rounded_full()
                         .bg(SETTINGS_ACCENT_TEXT),
                 ),
         )
         .on_children_prepainted(move |bounds, _, _| origin.set(bounds[0].origin.x))
-        .debug_selector(move || format!("settings-{id}-slider"))
         .id(SharedString::from(format!("slider-{id}")))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             press(event.position.x, window, cx)
@@ -445,7 +449,7 @@ pub(in crate::ui) fn percent_slider(
         .flex()
         .items_center()
         .flex_shrink_0()
-        .gap(theme.px(12., scale))
+        .gap(radius)
         .child(slider)
         .child(
             // Fixed width, so the track stays put while the digits change.
