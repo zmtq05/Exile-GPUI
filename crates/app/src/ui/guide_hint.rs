@@ -459,14 +459,12 @@ impl Render for GuideHintPictures {
             .collect();
         let next_key = self.next.key;
         let interactive = self.on_action.is_some();
-        let next = self
+        let rows = self
             .next
             .items
             .chunks(THUMBS_PER_ROW)
-            .enumerate()
-            .map(|(row, items)| {
+            .map(|items| {
                 div()
-                    .relative()
                     .flex()
                     .flex_none()
                     .gap(gap)
@@ -478,24 +476,33 @@ impl Render for GuideHintPictures {
                             .w(px(item.size.0 * to_logical))
                             .h(px(item.size.1 * to_logical))
                     }))
-                    .when(interactive && row == 0, |row| {
-                        row.when_some(next_key, |row, key| {
-                            row.cursor_pointer()
-                                .debug_selector(|| "layout-next".into())
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |view, _, _, _| {
-                                        view.act(LayoutAction::Key(key))
-                                    }),
-                                )
-                                .child(div().absolute().top(px(4.)).left(px(4.)).child(pill(
-                                    format!("{key} 다음"),
-                                    theme::INK,
-                                    theme::ACCENT,
-                                )))
-                        })
+            })
+            .collect::<Vec<_>>();
+        // 미리 보기 전체가 한 번의 클릭 대상이다. 배지는 첫 줄에만 둔다.
+        let next = (!rows.is_empty()).then(|| {
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(gap)
+                .children(rows)
+                .when(interactive, |next| {
+                    next.when_some(next_key, |next, key| {
+                        next.cursor_pointer()
+                            .debug_selector(|| "layout-next".into())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
+                            )
+                            .child(div().absolute().top(px(4.)).left(px(4.)).child(pill(
+                                format!("{key} 다음"),
+                                theme::INK,
+                                theme::ACCENT,
+                            )))
                     })
-            });
+                })
+        });
         div()
             .size_full()
             .flex()
@@ -810,5 +817,61 @@ mod tests {
         assert_eq!(load(turn), ((2., 4.), 1, 0));
         assert_eq!(load(Orientation::default().mirrored()), ((4., 2.), 3, 0));
         assert_eq!(load(turn.mirrored()), ((2., 4.), 0, 0));
+    }
+
+    #[test]
+    fn every_row_of_next_clues_pages_and_turn_buttons_do_not_pick() {
+        use std::sync::Mutex;
+
+        use gpui::{Modifiers, TestAppContext, point};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("z 1.png");
+        image::RgbImage::new(100, 100).save(&path).unwrap();
+        let view = LayoutView {
+            shown: vec![shown(false, Some(1), Orientation::default())],
+            // 여섯 장이면 네 장, 두 장 두 줄이다.
+            next: vec![0; 6],
+            next_key: Some(3),
+            changed: false,
+        };
+        let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&actions);
+        let pictures =
+            pictures.preview(1., 4., move |action| received.lock().unwrap().push(action));
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            })
+        });
+        let (_, cx) = app.add_window_view(|_, _| pictures);
+        let modifiers = Modifiers::default();
+        // 테스트 창은 배율 2라 그림 50, 간격 2, 미리 보기 한 줄 11.5다. 둘째 줄은 y 65.5~77이다.
+        let second_row = point(gpui::px(3.), gpui::px(72.));
+        cx.simulate_click(second_row, modifiers);
+        assert_eq!(*actions.lock().unwrap(), [LayoutAction::Key(3)]);
+
+        actions.lock().unwrap().clear();
+        let rotate = cx.debug_bounds("layout-rotate-0").unwrap().center();
+        cx.simulate_mouse_down(rotate, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(rotate, MouseButton::Right, modifiers);
+        let mirror = cx.debug_bounds("layout-mirror-0").unwrap().center();
+        cx.simulate_click(mirror, modifiers);
+        assert_eq!(
+            *actions.lock().unwrap(),
+            [
+                LayoutAction::Rotate {
+                    variant: "1".into(),
+                    clockwise: false
+                },
+                LayoutAction::Mirror {
+                    variant: "1".into()
+                },
+            ]
+        );
     }
 }
