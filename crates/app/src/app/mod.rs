@@ -547,6 +547,7 @@ enum MenuInput {
         generation: u64,
     },
     BetrayalRankDigit {
+        cell: crate::ui::cheatsheets::RankCell,
         index: usize,
         generation: u64,
     },

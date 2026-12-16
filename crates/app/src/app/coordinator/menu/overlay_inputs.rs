@@ -261,17 +261,20 @@ impl Coordinator {
     pub(super) fn handle_betrayal_rank_digit(
         &mut self,
         cx: &mut AsyncApp,
+        cell: RankCell,
         index: usize,
         generation: u64,
     ) {
+        // `cell` is the reward armed when the key went down, so a later pointer move cannot
+        // redirect it; it still has to be on screen.
         if self.foreground_epoch.accepts(generation)
             && let Some(&rank) = RewardRank::ALL.get(index)
-            && let Some(key) = self
+            && self
                 .overlays
                 .cheatsheet
                 .as_ref()
-                .and_then(|popup| popup.rank_target(cx))
-                .and_then(RankCell::key)
+                .is_some_and(|popup| popup.shows(cx, cell))
+            && let Some(key) = cell.key()
         {
             self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, Some(rank)));
         }

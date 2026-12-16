@@ -81,8 +81,10 @@ fn user_sheet_limits() -> image::Limits {
     limits
 }
 
-/// The hook's digit id while a Betrayal reward is hovered, distinct from map info's.
-pub const BETRAYAL_RANK_DIGITS: u64 = u64::MAX >> 5;
+/// First hook digit id for Betrayal rewards, below map info's. Each reward gets its own id so a
+/// digit carries the reward that was armed when the key went down, however late it is handled.
+const BETRAYAL_RANK_DIGITS: u64 = u64::MAX >> 5;
+const RANK_CELL_COLUMNS: usize = 8;
 
 /// A Betrayal reward cell: member row and division column in the built-in sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,19 @@ pub struct RankCell {
 }
 
 impl RankCell {
+    pub fn digit_id(self) -> u64 {
+        BETRAYAL_RANK_DIGITS + (self.row * RANK_CELL_COLUMNS + self.col) as u64
+    }
+
+    pub fn from_digit_id(id: u64) -> Option<Self> {
+        let offset = usize::try_from(id.checked_sub(BETRAYAL_RANK_DIGITS)?).ok()?;
+        let cell = Self {
+            row: offset / RANK_CELL_COLUMNS,
+            col: offset % RANK_CELL_COLUMNS,
+        };
+        cell.key().is_some().then_some(cell)
+    }
+
     pub fn key(self) -> Option<String> {
         let row = sheet(SheetTab::Betrayal).rows.get(self.row)?;
         Some(reward_key(row, row.cells.get(self.col)?))
@@ -166,13 +181,13 @@ impl CheatSheetView {
         }
     }
 
-    /// The reward under the cursor that the 1~3 keys would rank, checked against what the
-    /// sheet shows now so a digit queued before a filter change cannot revive a hidden reward.
+    /// The reward under the cursor that the 1~3 keys would rank, if the sheet still shows it.
     pub fn rank_target(&self) -> Option<RankCell> {
         self.cell_hover.filter(|&cell| self.shows_rank_cell(cell))
     }
 
-    fn shows_rank_cell(&self, cell: RankCell) -> bool {
+    /// A digit queued before a filter change must not revive a reward that is now hidden.
+    pub fn shows_rank_cell(&self, cell: RankCell) -> bool {
         let tab = SheetTab::Betrayal;
         let Some(row) = sheet(tab).rows.get(cell.row) else {
             return false;
@@ -907,24 +922,19 @@ impl CheatSheetWindow {
         self.window.handle().window_id()
     }
 
-    /// The armed reward when a digit arrives. The view must still show it and point at the
-    /// same reward: a digit queued over one reward never ranks the next one the pointer reached.
-    pub(crate) fn rank_target(&self, cx: &mut AsyncApp) -> Option<RankCell> {
-        let armed = self.rank_hover?;
+    pub(crate) fn shows(&self, cx: &mut AsyncApp, cell: RankCell) -> bool {
         self.window
             .handle()
-            .read_with(&*cx, |view, _| view.rank_target())
-            .ok()
-            .flatten()
-            .filter(|&current| current == armed)
+            .read_with(&*cx, |view, _| view.shows_rank_cell(cell))
+            .unwrap_or(false)
     }
 
     /// Only a hovered reward takes the 1~3 keys from the game.
     pub(crate) fn hover_rank(&mut self, cell: Option<RankCell>) {
         let was = std::mem::replace(&mut self.rank_hover, cell);
         if let Some(hook) = &self.hook {
-            if cell.is_some() {
-                hook.set_acquire_digits(RewardRank::ALL.len() as u8, BETRAYAL_RANK_DIGITS);
+            if let Some(cell) = cell {
+                hook.set_acquire_digits(RewardRank::ALL.len() as u8, cell.digit_id());
             } else if was.is_some() {
                 hook.set_acquire_digits(0, 0);
             }

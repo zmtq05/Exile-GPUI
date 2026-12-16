@@ -645,3 +645,20 @@ fn a_reward_hidden_by_its_rank_being_cleared_stops_taking_the_rank_keys() {
     assert!(cx.debug_bounds("cheat-sheet-row-토라").is_none());
     assert_eq!(view.read_with(cx, |view, _| view.rank_target()), None);
 }
+
+#[test]
+fn each_betrayal_reward_arms_its_own_digit_id() {
+    let tora_research = RankCell { row: 2, col: 2 };
+    let gravicius_transport = RankCell { row: 0, col: 0 };
+    assert_ne!(tora_research.digit_id(), gravicius_transport.digit_id());
+    for cell in [tora_research, gravicius_transport] {
+        assert_eq!(RankCell::from_digit_id(cell.digit_id()), Some(cell));
+    }
+    // Ids outside the Betrayal sheet (map info's, acquire popups') are not rewards.
+    assert_eq!(RankCell::from_digit_id(u64::MAX >> 4), None);
+    assert_eq!(RankCell::from_digit_id(7), None);
+    assert_eq!(
+        RankCell::from_digit_id(RankCell { row: 999, col: 0 }.digit_id()),
+        None
+    );
+}

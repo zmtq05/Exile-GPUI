@@ -610,8 +610,12 @@ impl Coordinator {
                     self.handle_map_rank_digit(cx, index, generation);
                     continue;
                 }
-                MenuInput::BetrayalRankDigit { index, generation } => {
-                    self.handle_betrayal_rank_digit(cx, index, generation);
+                MenuInput::BetrayalRankDigit {
+                    cell,
+                    index,
+                    generation,
+                } => {
+                    self.handle_betrayal_rank_digit(cx, cell, index, generation);
                     continue;
                 }
                 event => {
