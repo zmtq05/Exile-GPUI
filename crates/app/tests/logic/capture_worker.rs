@@ -165,6 +165,61 @@ fn identical_regions_reuse_one_capture_within_a_detect_job() {
     assert_eq!(regions.lock().unwrap().len(), 1);
 }
 #[test]
+fn disjoint_regions_share_one_capture_and_match_only_their_own_pixels() {
+    let mut second_only = image(8, 30, 22);
+    // 두 번째 탐색 영역의 오른쪽 아래 모서리. 첫 영역에서는 찾을 수 없다.
+    let end = second_only.bgra.len();
+    second_only.bgra[end - 4..].copy_from_slice(&[7, 7, 7, 255]);
+    let source = fake(vec![
+        Ok(second_only),
+        Ok(image(7, 30, 22)),
+        Ok(image(8, 30, 22)),
+    ]);
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
+    let rx = receive_channel(rx);
+    let job = || {
+        let mut second = target("second", 7);
+        second.rect.x = 29;
+        second.rect.y = 22;
+        detect(vec![target("first", 7), second], None)
+    };
+
+    worker.submit(1, job());
+    assert!(
+        matches!(receive(&rx), (1, CaptureResult::Detected { list_id }) if list_id == "second")
+    );
+    worker.submit(2, job());
+    assert!(matches!(receive(&rx), (2, CaptureResult::Detected { list_id }) if list_id == "first"));
+    worker.submit(3, job());
+    assert!(matches!(receive(&rx), (3, CaptureResult::NoMatch)));
+    worker.stop();
+    let bounds = PhysicalRect {
+        x: 2,
+        y: 2,
+        width: 30,
+        height: 22,
+    };
+    assert_eq!(*regions.lock().unwrap(), vec![bounds; 3]);
+}
+
+#[test]
+fn empty_and_offscreen_targets_do_not_capture() {
+    let source = fake(vec![]);
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
+    let rx = receive_channel(rx);
+    let mut outside = target("outside", 7);
+    outside.rect.x = 100;
+    worker.submit(1, detect(vec![], None));
+    worker.submit(2, detect(vec![outside], None));
+    assert!(matches!(receive(&rx), (1, CaptureResult::NoMatch)));
+    assert!(matches!(receive(&rx), (2, CaptureResult::NoMatch)));
+    worker.stop();
+    assert!(regions.lock().unwrap().is_empty());
+}
+
+#[test]
 fn no_match_returns_no_match() {
     let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17))]));
     let rx = receive_channel(rx);
@@ -322,12 +377,13 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("failed_captures");
     assert!(!dir.exists());
-    let (worker, rx) = start(fake(vec![
-        Ok(image(8, 17, 17)),
-        Ok(image(9, 17, 17)),
-        Ok(image(8, 17, 17)),
-        Ok(image(7, 17, 17)),
-    ]));
+    let mut miss = image(8, 18, 17);
+    miss.bgra[4..8].copy_from_slice(&[9, 9, 9, 255]);
+    let mut hit = image(8, 18, 17);
+    hit.bgra[17 * 4..18 * 4].copy_from_slice(&[7, 7, 7, 255]);
+    let source = fake(vec![Ok(miss), Ok(hit)]);
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
     let rx = receive_channel(rx);
     let second = || {
         let mut t = target("second", 7);
@@ -350,10 +406,9 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
             .iter()
             .find(|p| p.file_name().unwrap().to_str().unwrap().ends_with(&suffix))
             .unwrap();
-        assert_eq!(
-            image::open(path).unwrap().to_rgba8().get_pixel(0, 0).0,
-            [value, value, value, 255]
-        );
+        let saved = image::open(path).unwrap().to_rgba8();
+        assert_eq!(saved.dimensions(), (17, 17));
+        assert_eq!(saved.get_pixel(0, 0).0, [value, value, value, 255]);
     }
     std::fs::remove_dir_all(&dir).unwrap();
     worker.submit(
@@ -365,6 +420,7 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
     );
     assert!(!dir.exists());
     worker.stop();
+    assert_eq!(regions.lock().unwrap().len(), 2);
 }
 #[test]
 fn failed_capture_write_error_preserves_no_match() {
