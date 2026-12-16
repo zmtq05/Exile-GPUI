@@ -19,6 +19,8 @@ pub(super) struct Controls {
     pub(super) links_wheel_active: AtomicBool,
     /// `Some((창 영역, 본문 스크롤 가능))`.
     pub(super) links_wheel: RwLock<Option<(PhysicalRect, bool)>>,
+    /// 숫자 키를 빌린 창 영역. 있으면 커서가 이 안에 있을 때만 숫자 키를 가로챈다.
+    pub(super) digits_rect: RwLock<Option<PhysicalRect>>,
 }
 
 impl Controls {
@@ -28,6 +30,22 @@ impl Controls {
             (generation << 4) | u64::from(count.min(9)),
             Ordering::Release,
         );
+    }
+
+    pub(super) fn set_digits_rect(&self, rect: Option<PhysicalRect>) {
+        *self.digits_rect.write().expect("digits rect") = rect;
+    }
+
+    /// 숫자 키 영역이 없거나 커서가 그 안에 있으면 true. 잠금을 얻지 못하거나
+    /// 커서를 읽지 못하면 키를 게임에 넘기도록 false다.
+    pub(super) fn digits_cursor_allowed(
+        &self,
+        cursor: impl FnOnce() -> Option<PhysicalPoint>,
+    ) -> bool {
+        match self.digits_rect.try_read() {
+            Ok(rect) => rect.is_none_or(|rect| cursor().is_some_and(|point| rect.contains(point))),
+            Err(_) => false,
+        }
     }
 
     /// `publish_digits`가 묶은 (개수, 세대)를 푼다.

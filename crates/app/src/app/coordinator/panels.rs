@@ -102,10 +102,13 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
-        let sheets = scan_user_sheets(&self.dirs.game_home.join("cheatsheets"));
+        let sheet_dir = self.dirs.game_home.join("cheatsheets");
+        let sheets = scan_user_sheets(&sheet_dir);
         match CheatSheetWindow::open(
             cx,
-            CheatSheetView::new(game, self.last_cheatsheet_tab).with_user_sheets(sheets),
+            CheatSheetView::new(game, self.last_cheatsheet_tab)
+                .with_user_sheets(sheets)
+                .with_user_dir(sheet_dir),
             current.rect,
             current.scale,
             generation,
@@ -405,9 +408,16 @@ impl Coordinator {
                 });
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                let before = popup.placed();
                 cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
+                if popup.digits != 0
+                    && popup.placed() != before
+                    && let Some(hook) = &current.hook
+                {
+                    hook.set_acquire_digits_rect(popup.placed());
+                }
             }
         } else {
             self.overlays.close_map_info(cx);

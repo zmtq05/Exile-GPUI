@@ -213,6 +213,47 @@ impl Coordinator {
         }
     }
 
+    /// 커서가 치트시트 위에 있는 동안만 숫자 키를 빌린다. 떠나면 성유 창 등에 돌려준다.
+    pub(super) fn handle_cheatsheet_digits(
+        &mut self,
+        window_id: WindowId,
+        generation: u64,
+        count: u8,
+    ) {
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        let Some(popup) = self
+            .overlays
+            .cheatsheet
+            .as_mut()
+            .filter(|popup| popup.id() == window_id)
+        else {
+            return;
+        };
+        // 아직 화면에 놓이지 않은 창은 영역이 없어 숫자 키를 빌리지 않는다.
+        let count = if popup.placed().is_some() { count } else { 0 };
+        popup.digits = count;
+        self.publish_cheatsheet_digits(count);
+    }
+
+    pub(super) fn handle_cheatsheet_digit(
+        &mut self,
+        cx: &mut AsyncApp,
+        index: usize,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && let Some(popup) = self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .filter(|popup| popup.digits != 0)
+        {
+            popup.select_user_digit(cx, index);
+        }
+    }
+
     pub(super) fn handle_map_info_input(
         &mut self,
         cx: &mut AsyncApp,

@@ -563,6 +563,18 @@ impl Coordinator {
                     self.handle_cheatsheet_close(cx, window_id, generation);
                     continue;
                 }
+                MenuInput::CheatSheet {
+                    window_id,
+                    generation,
+                    event: CheatSheetEvent::DigitKeys(count),
+                } => {
+                    self.handle_cheatsheet_digits(window_id, generation, count);
+                    continue;
+                }
+                MenuInput::CheatSheetDigit { index, generation } => {
+                    self.handle_cheatsheet_digit(cx, index, generation);
+                    continue;
+                }
                 MenuInput::ToggleMapTracker => {
                     self.toggle_map_tracker(cx);
                     continue;

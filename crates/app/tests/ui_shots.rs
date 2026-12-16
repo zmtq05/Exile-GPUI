@@ -90,6 +90,11 @@ fn capture_ui() -> Result<()> {
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
     let condition_list = home.path().join("search_conditions.toml");
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
+    let user_sheets = home.path().join("cheatsheets");
+    std::fs::create_dir_all(&user_sheets)?;
+    sample_sheet_picture().save(user_sheets.join("붙여넣기 01.png"))?;
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 40, 40, 255]))
+        .save(user_sheets.join("유물 시세.png"))?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
@@ -361,6 +366,18 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "cheatsheets", (760, 540), |_, _| {
                     CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                })
+                .await;
+            gallery
+                .shot(cx, "cheatsheets-image", (760, 540), |_, cx| {
+                    let mut view =
+                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                            .with_user_sheets(exile_app::ui::cheatsheets::scan_user_sheets(
+                                &user_sheets,
+                            ))
+                            .with_user_dir(user_sheets.clone());
+                    view.select_user_digit(0, cx);
+                    view
                 })
                 .await;
             gallery
@@ -787,4 +804,23 @@ fn search_rows() -> Vec<MenuRow> {
         .collect();
     rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
     rows
+}
+
+/// A table-like stand-in for a pasted community cheat sheet.
+fn sample_sheet_picture() -> image::RgbaImage {
+    let (width, height) = (640u32, 300u32);
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let header = y < 40;
+        let grid = x % 160 == 0 || y % 40 == 0 || x == width - 1 || y == height - 1;
+        let pixel = if grid {
+            [90, 84, 70, 255]
+        } else if header {
+            [58, 48, 32, 255]
+        } else if (y / 40) % 2 == 0 {
+            [26, 26, 30, 255]
+        } else {
+            [34, 34, 38, 255]
+        };
+        image::Rgba(pixel)
+    })
 }
