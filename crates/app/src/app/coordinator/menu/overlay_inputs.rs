@@ -13,7 +13,7 @@ use crate::{
     ui::{
         acquire_popup::Input as AcquireInput,
         map_info::{MapInfoEvent, RANK_KEYS},
-        menu_widget::{WidgetCommand, WidgetModules},
+        menu_widget::{WidgetActive, WidgetCommand, WidgetModules},
     },
 };
 
@@ -31,9 +31,21 @@ impl Coordinator {
                         .is_some_and(|hook| hook.mode() == Mode::Default)
             })
         {
-            let campaign_timer = self
-                .model
-                .read_with(cx, |m, _| m.session.campaign_timer_enabled());
+            let (campaign_timer, timer_running) = self.model.read_with(cx, |m, _| {
+                (
+                    m.session.campaign_timer_enabled(),
+                    m.session.campaign_timer_running(),
+                )
+            });
+            let active = WidgetActive {
+                guide: self.app_state.guide_open,
+                campaign_timer: timer_running,
+                cheatsheets: self.overlays.cheatsheet.is_open(),
+                anoints: self.overlays.anoints.is_open(),
+                notepad: self.notepad_visible,
+                alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
+                map_tracker: self.overlays.map_tracker.is_open(),
+            };
             match OpenMenuWidget::open(
                 cx,
                 current,
@@ -47,6 +59,7 @@ impl Coordinator {
                     alarm: self.settings.qol.alarm_enabled,
                     map_tracker: self.settings.map_tracker.enabled,
                 },
+                active,
                 self.menu_tx.clone(),
             ) {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),

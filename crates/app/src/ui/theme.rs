@@ -695,6 +695,8 @@ pub enum ButtonKind {
     Normal,
     /// The one confirming action of a window: white fill.
     Primary,
+    /// A toggle that is on right now: green border and tint.
+    On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
     /// Erasing records ("초기화"): red text only.
@@ -726,7 +728,16 @@ impl ButtonKind {
     }
 
     fn hover_text(self) -> Rgba {
-        if self == Self::Primary { INK } else { BONE }
+        match self {
+            Self::Primary => INK,
+            Self::On => ACCENT_TEXT,
+            Self::Normal
+            | Self::Quiet
+            | Self::Danger
+            | Self::DangerConfirm
+            | Self::Disabled
+            | Self::Inert => BONE,
+        }
     }
 
     /// Background, border, text and hover background.
@@ -735,6 +746,12 @@ impl ButtonKind {
         match self {
             Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG),
             Self::Primary => (BONE, BONE, INK, color(0xFFFFFF)),
+            Self::On => (
+                ACCENT_BG,
+                ACCENT_BORDER,
+                ACCENT_TEXT,
+                Rgba { a: 0.22, ..ACCENT },
+            ),
             Self::Quiet => (clear, clear, MUTED_TEXT, FILL_STRONG),
             Self::Danger => (clear, clear, DANGER_TEXT, DANGER_BG),
             Self::DangerConfirm => (

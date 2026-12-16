@@ -31,7 +31,7 @@ use exile_app::{
         item_menu::ItemMenuWindow,
         map_info::MapInfoView,
         map_tracker::MapTrackerView,
-        menu_widget::{MenuWidget, WidgetModules},
+        menu_widget::{MenuWidget, WidgetActive, WidgetModules},
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
         settings_window::{SettingsSection, SettingsStore, SettingsWindow},
@@ -183,6 +183,10 @@ fn capture_ui() -> Result<()> {
                     campaign_timer: true,
                     cheatsheets: true,
                     anoints: true,
+                    map_tracker: true,
+                    ..Default::default()
+                }, WidgetActive {
+                    guide: true,
                     map_tracker: true,
                     ..Default::default()
                 })
