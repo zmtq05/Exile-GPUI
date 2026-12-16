@@ -3269,6 +3269,42 @@ fn poe2_applies_unrelated_edits_and_preserves_poe1_map_overrides() {
 }
 
 #[test]
+fn poe2_applies_unrelated_edits_with_conflicting_map_overrides() {
+    let source = concat!(
+        "[timing]\r\ncopy_wait_ms = 100 # 대기\r\n\r\n",
+        "[map_info]\r\nenabled = true # 맵 설정\r\n",
+        "critical = [\r\n  'crit', # 치명\r\n]\r\nwarn = [\"crit\"] # 주의\r\n",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    let mut base = Settings::parse(&path, source).unwrap();
+    base.game = Game::Poe2;
+    let settings = SettingsStore::new(
+        base,
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(settings, SettingsSection::Advanced, Game::Poe2);
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.shows("settings-apply"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        source.replace("copy_wait_ms = 100", "copy_wait_ms = 110")
+    );
+}
+
+#[test]
 fn map_mod_chips_cycle_and_save_overrides() {
     const REFLECT: &str = "map-mod-chip-reflect_phys";
     const REFLECT_CRITICAL: &str = "map-mod-chip-reflect_phys-badge:치명";

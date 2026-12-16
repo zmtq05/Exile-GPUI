@@ -492,13 +492,14 @@ fn save_with_retry(
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
-        let (original, old_layout) = match fs::read_to_string(path) {
+        let (original, old_layout, old_map_errors) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-                (Some(text), old.hotkeys.zone_layout)
+                let old_map_errors = map_info_errors(&old.map_info, None);
+                (Some(text), old.hotkeys.zone_layout, old_map_errors)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None, Vec::new()),
             Err(error) => return Err(SettingsSaveError::Read(error)),
         };
         let mut text = original
@@ -510,7 +511,9 @@ fn save_with_retry(
             Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
         if edits.iter().any(|edit| {
             edit.section == "map_info" && matches!(edit.key, "critical" | "warn" | "ignored")
-        }) && let Some(error) = map_info_errors(&parsed.map_info).into_iter().next()
+        }) && let Some(error) = map_info_errors(&parsed.map_info, None)
+            .into_iter()
+            .find(|error| !old_map_errors.contains(error))
         {
             return Err(SettingsSaveError::InvalidMapInfoOverride(error.message));
         }
