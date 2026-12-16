@@ -32,7 +32,7 @@ fn synthetic_detection() {
     const WARMUP: usize = 64;
     const SAMPLES: usize = 512;
     let mut bgra = vec![255; 1920 * 1080 * 4];
-    for (i, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         pixel[0] = (i % 127) as u8;
         pixel[1] = (i % 251) as u8;
     }
