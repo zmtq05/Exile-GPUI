@@ -28,8 +28,12 @@ use crate::{
     paste::PasteWorker,
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
-        DebugState, LastLogLineChanged, SessionModel, acquire_popup::Input as AcquireInput,
-        map_info::MAP_RANK_DIGITS, settings_window::SettingsStore, toast::PublishedNotice,
+        DebugState, LastLogLineChanged, SessionModel,
+        acquire_popup::Input as AcquireInput,
+        guide_hint::{LAYOUT_DIGITS, LayoutAction},
+        map_info::MAP_RANK_DIGITS,
+        settings_window::SettingsStore,
+        toast::PublishedNotice,
     },
     watch::WatchResult,
 };
@@ -458,6 +462,8 @@ pub(super) fn hook_pump(
                             let generation = foreground_epoch.current();
                             let _ = menu_tx.try_send(if id == MAP_RANK_DIGITS {
                                 MenuInput::MapRankDigit { index, generation }
+                            } else if id == LAYOUT_DIGITS {
+                                MenuInput::LayoutAction(LayoutAction::Key(row))
                             } else {
                                 MenuInput::Acquire {
                                     id,

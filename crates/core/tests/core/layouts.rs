@@ -1,4 +1,6 @@
-use exile_core::layouts::{LayoutFile, LayoutPicture, parse_file_name, zone_pictures};
+use exile_core::layouts::{
+    LayoutFile, LayoutPick, Orientation, ZoneFile, parse_file_name, zone_files,
+};
 
 #[test]
 fn file_names_follow_zone_space_variant_jpg() {
@@ -9,12 +11,13 @@ fn file_names_follow_zone_space_variant_jpg() {
             variant: "1_3"
         })
     );
-    assert_eq!(
-        parse_file_name("g2_4_3 x_x.jpg").map(|file| file.is_top_level()),
-        Some(false)
-    );
-    for top in ["g1_11 1.jpg", "g1_11 9.jpg", "g1_11 x.jpg"] {
-        assert!(parse_file_name(top).unwrap().is_top_level(), "{top}");
+    for good in [
+        "g1_11 1.jpg",
+        "g1_11 x.jpg",
+        "g2_4_3 x_x.jpg",
+        "g1_15 1_1_1_1.jpg",
+    ] {
+        assert!(parse_file_name(good).is_some(), "{good}");
     }
     for bad in [
         "explanation.jpg",
@@ -30,42 +33,172 @@ fn file_names_follow_zone_space_variant_jpg() {
     }
 }
 
+fn files(variants: &[&str]) -> Vec<ZoneFile> {
+    variants
+        .iter()
+        .map(|variant| ZoneFile {
+            variant: (*variant).to_owned(),
+            path: format!("z {variant}.jpg").into(),
+        })
+        .collect()
+}
+
+fn shown(files: &[ZoneFile], pick: &LayoutPick) -> (Vec<(String, Option<u8>)>, Vec<String>) {
+    let view = pick.view(files);
+    (
+        view.shown
+            .iter()
+            .map(|shown| (files[shown.file].variant.clone(), shown.key))
+            .collect(),
+        view.next
+            .iter()
+            .map(|&index| files[index].variant.clone())
+            .collect(),
+    )
+}
+
+fn names(list: &[(&str, Option<u8>)]) -> Vec<(String, Option<u8>)> {
+    list.iter()
+        .map(|(name, key)| ((*name).to_owned(), *key))
+        .collect()
+}
+
 #[test]
-fn zone_pictures_are_top_level_files_of_that_zone_in_number_order_with_x_last() {
+fn zone_files_include_sub_pictures_in_number_order() {
     let dir = tempfile::tempdir().unwrap();
     for name in [
-        "1_1_2 10.jpg",
-        "1_1_2 2.jpg",
-        "1_1_2 1.jpg",
-        "1_1_2 x.jpg",
-        "1_1_2 1_1.jpg",
-        "1_1_2 x_x.jpg",
-        "1_1_2a 1.jpg",
-        "1_1_20 1.jpg",
+        "g1_5 1_10.jpg",
+        "g1_5 1_2.jpg",
+        "g1_5 x_x.jpg",
+        "g1_5 1.jpg",
+        "g1_5 1_1_1.jpg",
+        "g1_5 1_1.jpg",
+        "g1_50 1.jpg",
+        "g1_5 2.png",
         "explanation.jpg",
-        "1_1_2 3.png",
     ] {
         std::fs::write(dir.path().join(name), b"").unwrap();
     }
-    let found: Vec<_> = zone_pictures(dir.path(), "1_1_2")
+    let found: Vec<_> = zone_files(dir.path(), "G1_5")
         .into_iter()
-        .map(|LayoutPicture { path, extra }| {
-            (
-                path.file_name().unwrap().to_str().unwrap().to_owned(),
-                extra,
-            )
-        })
+        .map(|file| file.variant)
         .collect();
+    assert_eq!(found, ["1", "1_1", "1_1_1", "1_2", "1_10", "x_x"]);
     assert_eq!(
-        found,
-        [
-            ("1_1_2 1.jpg".to_owned(), false),
-            ("1_1_2 2.jpg".to_owned(), false),
-            ("1_1_2 x.jpg".to_owned(), true),
-        ]
+        zone_files(dir.path(), "g1_5")[0].path,
+        dir.path().join("g1_5 1.jpg")
     );
-    assert!(zone_pictures(dir.path(), "g9_9").is_empty());
-    std::fs::write(dir.path().join("g1_2 1.jpg"), b"").unwrap();
-    assert_eq!(zone_pictures(dir.path(), "G1_2").len(), 1);
-    assert!(zone_pictures(&dir.path().join("none"), "1_1_2").is_empty());
+    assert!(zone_files(dir.path(), "g9_9").is_empty());
+    assert!(zone_files(&dir.path().join("none"), "g1_5").is_empty());
+}
+
+#[test]
+fn clues_show_two_at_a_time_and_three_pages_to_the_next_two() {
+    let files = files(&[
+        "1", "1_1", "2", "2_1", "3", "3_1", "4", "4_1", "4_2", "5", "5_1", "x",
+    ]);
+    let mut pick = LayoutPick::default();
+    assert_eq!(
+        shown(&files, &pick),
+        (
+            names(&[("1", Some(1)), ("2", Some(2)), ("x", None)]),
+            vec!["3".to_owned(), "4".to_owned(), "5".to_owned()]
+        )
+    );
+    assert_eq!(pick.view(&files).key_count(), 3);
+    assert!(!pick.view(&files).changed);
+
+    assert!(pick.press(&files, 3));
+    assert_eq!(
+        shown(&files, &pick),
+        (
+            names(&[("3", Some(1)), ("4", Some(2)), ("x", None)]),
+            vec!["5".to_owned()]
+        )
+    );
+    assert!(pick.press(&files, 3));
+    assert_eq!(
+        shown(&files, &pick),
+        (names(&[("5", Some(1)), ("x", None)]), vec![])
+    );
+    assert_eq!(pick.view(&files).key_count(), 1);
+    assert!(!pick.press(&files, 3));
+
+    // 단서 4를 고르면 그 단서의 전체 배치도 둘 중 하나를 고른다.
+    let mut pick = LayoutPick::default();
+    pick.press(&files, 3);
+    assert!(pick.press(&files, 2));
+    assert_eq!(
+        shown(&files, &pick),
+        (names(&[("4_1", Some(1)), ("4_2", Some(2))]), vec![])
+    );
+    assert!(pick.press(&files, 2));
+    assert_eq!(shown(&files, &pick), (names(&[("4_2", None)]), vec![]));
+    assert_eq!(pick.view(&files).key_count(), 0);
+    assert!(pick.view(&files).changed);
+    assert!(!pick.press(&files, 1));
+}
+
+#[test]
+fn a_clue_with_one_full_layout_shows_it_and_deeper_floors_are_picked_again() {
+    let files = files(&["1", "1_1", "1_1_1", "1_1_1_1", "2", "2_1", "x_x"]);
+    let mut pick = LayoutPick::default();
+    assert!(pick.press(&files, 1));
+    assert_eq!(
+        shown(&files, &pick),
+        (names(&[("1_1", Some(1)), ("x_x", None)]), vec![])
+    );
+    assert!(pick.press(&files, 1));
+    assert_eq!(shown(&files, &pick), (names(&[("1_1_1", Some(1))]), vec![]));
+    assert!(pick.press(&files, 1));
+    assert_eq!(shown(&files, &pick), (names(&[("1_1_1_1", None)]), vec![]));
+}
+
+#[test]
+fn zones_without_sub_pictures_pick_one_layout_by_number() {
+    let files = files(&["1", "2", "3", "x"]);
+    let mut pick = LayoutPick::default();
+    assert_eq!(
+        shown(&files, &pick).0,
+        names(&[("1", Some(1)), ("2", Some(2)), ("3", Some(3)), ("x", None)])
+    );
+    assert!(!pick.press(&files, 4));
+    assert!(pick.press(&files, 3));
+    assert_eq!(shown(&files, &pick).0, names(&[("3", None), ("x", None)]));
+
+    let single = self::files(&["1"]);
+    assert_eq!(LayoutPick::default().view(&single).key_count(), 0);
+}
+
+#[test]
+fn orientation_composes_and_children_inherit_the_clue_turn() {
+    let turn = Orientation::default().rotated(true);
+    assert_eq!(turn.quarter_turns, 1);
+    assert_eq!(turn.rotated(false), Orientation::default());
+    assert_eq!(
+        turn.mirrored(),
+        Orientation {
+            quarter_turns: 3,
+            mirrored: true
+        }
+    );
+    assert_eq!(turn.mirrored().mirrored(), turn);
+    assert!((0..4).fold(turn, |o, _| o.rotated(true)) == turn);
+
+    let files = files(&["1", "1_1", "1_2", "2", "2_1"]);
+    let mut pick = LayoutPick::default();
+    pick.turn("1", Orientation::mirrored);
+    pick.press(&files, 1);
+    let view = pick.view(&files);
+    assert!(view.shown.iter().all(|shown| shown.orientation.mirrored));
+    pick.turn("1_2", |o| o.rotated(true));
+    assert_eq!(pick.orientation("1_1").quarter_turns, 0);
+    assert_eq!(
+        pick.orientation("1_2"),
+        Orientation {
+            quarter_turns: 1,
+            mirrored: true
+        }
+    );
+    assert_eq!(pick.orientation("2_1"), Orientation::default());
 }

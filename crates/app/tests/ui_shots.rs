@@ -25,6 +25,7 @@ use exile_app::{
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
         gem_links::GemLinksView,
+        guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
         item_menu::ItemMenuWindow,
@@ -41,6 +42,7 @@ use exile_app::{
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
+    layouts::{LayoutPick, ZoneFile, zone_files},
     settings::{Hotkey, SettingKey, Settings},
 };
 #[cfg(windows)]
@@ -89,6 +91,7 @@ fn capture_ui() -> Result<()> {
     let search_list = home.path().join("search_strings.toml");
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
     let condition_list = home.path().join("search_conditions.toml");
+    let layouts = layout_fixture(home.path())?;
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
@@ -283,6 +286,27 @@ fn capture_ui() -> Result<()> {
                         },
                     )
                     .await;
+            }
+            let mut pick = LayoutPick::default();
+            for (name, pick) in [("guide-layouts", pick.clone()), ("guide-layouts-picked", {
+                pick.press(&layouts, 1);
+                pick.turn("1_1", |turn| turn.rotated(true));
+                pick
+            })] {
+                let request = LayoutRequest {
+                    view: pick.view(&layouts),
+                    files: layouts.clone(),
+                };
+                match GuideHintPictures::layouts(&request) {
+                    Ok(pictures) => {
+                        gallery
+                            .shot(cx, name, (300, 882), |_, _| {
+                                pictures.preview(0.5, 5., |_| {})
+                            })
+                            .await;
+                    }
+                    Err(error) => gallery.report(name, Err(error)),
+                }
             }
             gallery
                 .shot(cx, "guide-panel", (440, 232), |_, cx| {
@@ -540,6 +564,74 @@ fn capture_ui() -> Result<()> {
         .context("GPUI exited before capture completed")?;
     ensure!(failed == 0, "{failed} UI screenshot(s) failed");
     Ok(())
+}
+
+/// Line drawings in place of the Exile-UI layout pictures, which stay out of the repository.
+/// Clue `n` and its full layout `n_1` share an outline; the full layout adds the rest of the map.
+fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
+    let dir = home.join("layouts");
+    std::fs::create_dir_all(&dir)?;
+    let line = |picture: &mut image::RgbImage, from: (f32, f32), to: (f32, f32), color| {
+        let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1.) as u32;
+        for step in 0..=steps {
+            let t = step as f32 / steps as f32;
+            let (x, y) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (x, y) = (x as u32 + dx, y as u32 + dy);
+                if x < 600 && y < 600 {
+                    picture.put_pixel(x, y, color);
+                }
+            }
+        }
+    };
+    let white = image::Rgb([230, 230, 230]);
+    let green = image::Rgb([80, 220, 80]);
+    let draw = |name: &str, clue: u32, full: bool, extra: bool| -> Result<()> {
+        let mut picture = image::RgbImage::new(600, 600);
+        let turn = clue as f32 * 0.9;
+        let at = |radius: f32, angle: f32| {
+            (
+                300. + radius * (angle + turn).cos(),
+                300. + radius * (angle + turn).sin(),
+            )
+        };
+        if extra {
+            for (from, to) in [((150., 300.), (450., 300.)), ((300., 150.), (300., 450.))] {
+                line(&mut picture, from, to, green);
+            }
+        } else {
+            let points: Vec<_> = (0..=8)
+                .map(|i| at(if i % 2 == 0 { 220. } else { 120. }, i as f32 * 0.55))
+                .collect();
+            for pair in points.windows(2) {
+                line(&mut picture, pair[0], pair[1], white);
+            }
+            if full {
+                let rest: Vec<_> = (8..=13)
+                    .map(|i| at(if i % 2 == 0 { 230. } else { 150. }, i as f32 * 0.55))
+                    .collect();
+                for pair in rest.windows(2) {
+                    line(&mut picture, pair[0], pair[1], white);
+                }
+                line(&mut picture, points[2], rest[3], green);
+            }
+            let (x, y) = points[0];
+            for dx in 0..24 {
+                for dy in 0..24 {
+                    let (px, py) = ((x as u32 + dx).min(599), (y as u32 + dy).min(599));
+                    picture.put_pixel(px, py, image::Rgb([90, 40, 110]));
+                }
+            }
+        }
+        picture.save(dir.join(format!("g9_1 {name}.jpg")))?;
+        Ok(())
+    };
+    for clue in 1..=4 {
+        draw(&clue.to_string(), clue, false, false)?;
+        draw(&format!("{clue}_1"), clue, true, false)?;
+    }
+    draw("x", 0, false, true)?;
+    Ok(zone_files(&dir, "g9_1"))
 }
 
 /// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.

@@ -5,6 +5,7 @@ use exile_core::{
     ids::AreaId,
     input::{ActionKey, ActionPhase},
     item_menu::ItemMenu,
+    layouts::{LayoutPick, Orientation},
 };
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -29,7 +30,9 @@ use crate::ui::{
     cheatsheets::CheatSheetWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
-    guide_hint::{GuideHintWindow, HintTarget, LoadedHints},
+    guide_hint::{
+        GuideHintWindow, HintTarget, LAYOUT_DIGITS, LayoutAction, LayoutRequest, LoadedHints,
+    },
     lab::LabWindow,
     map_info::MapInfoWindow,
     map_tracker::MapTrackerWindow,
@@ -260,6 +263,44 @@ impl TransientOverlays {
 pub(super) struct GuideHint {
     hint: PictureHold,
     layout: PictureHold,
+    picks: LayoutPicks,
+    /// 훅에 알린 배치도 숫자 키 수.
+    digits: u8,
+}
+
+/// 지역 인스턴스(지역, 시드)마다 고른 단서. 마을에 다녀와도 같은 인스턴스면 남는다.
+#[derive(Default)]
+struct LayoutPicks {
+    entries: std::collections::VecDeque<(LayoutKey, LayoutPick)>,
+}
+
+type LayoutKey = (String, Option<u64>);
+
+const KEPT_PICKS: usize = 8;
+
+impl LayoutPicks {
+    fn get(&self, key: &LayoutKey) -> LayoutPick {
+        self.entries
+            .iter()
+            .find(|(entry, _)| entry == key)
+            .map(|(_, pick)| pick.clone())
+            .unwrap_or_default()
+    }
+
+    fn update(&mut self, key: LayoutKey, change: impl FnOnce(&mut LayoutPick) -> bool) -> bool {
+        let mut pick = self.get(&key);
+        if !change(&mut pick) {
+            return false;
+        }
+        self.entries.retain(|(entry, _)| *entry != key);
+        if pick != LayoutPick::default() {
+            if self.entries.len() >= KEPT_PICKS {
+                self.entries.pop_front();
+            }
+            self.entries.push_back((key, pick));
+        }
+        true
+    }
 }
 
 #[derive(Default)]
@@ -272,6 +313,8 @@ struct HintHold {
     generation: u64,
     source: Option<PictureSource>,
     stage: HintStage,
+    /// 단서를 고른 뒤 새 창이 뜰 때까지 남겨 두는 이전 창.
+    replacing: Vec<GuideHintWindow>,
 }
 
 enum PictureSource {
@@ -309,7 +352,35 @@ enum HintStage {
 }
 
 impl HintHold {
-    fn close(self, cx: &mut AsyncApp) {
+    fn close_replaced(&mut self, cx: &mut AsyncApp) {
+        for window in self.replacing.drain(..) {
+            window.close(cx);
+        }
+    }
+
+    fn layout_window(&self) -> Option<&GuideHintWindow> {
+        match &self.stage {
+            HintStage::Shown(windows) => {
+                windows.iter().find(|window| window.layout_keys().is_some())
+            }
+            HintStage::Requested
+            | HintStage::Loading { .. }
+            | HintStage::Ready(_)
+            | HintStage::Lab(_) => None,
+        }
+    }
+
+    /// 보이는 창은 새 그림이 뜰 때까지 두고 그림을 다시 읽는다.
+    fn reload(&mut self) {
+        if let HintStage::Shown(windows) = std::mem::replace(&mut self.stage, HintStage::Requested)
+        {
+            self.replacing.extend(windows);
+        }
+        self.source = None;
+    }
+
+    fn close(mut self, cx: &mut AsyncApp) {
+        self.close_replaced(cx);
         match self.stage {
             HintStage::Shown(windows) => {
                 for window in windows {
@@ -342,8 +413,14 @@ impl GuideHint {
             .key(cx, phase, generation);
     }
 
-    pub(super) fn loaded(&mut self, layout: bool, request: u64, result: Option<LoadedHints>) {
-        self.slot(layout).loaded(request, result);
+    pub(super) fn loaded(
+        &mut self,
+        cx: &mut AsyncApp,
+        layout: bool,
+        request: u64,
+        result: Option<LoadedHints>,
+    ) {
+        self.slot(layout).loaded(cx, request, result);
     }
 
     pub(super) fn close(&mut self, cx: &mut AsyncApp) {
@@ -353,6 +430,20 @@ impl GuideHint {
 
     pub(super) fn lab_window(&self) -> Option<WindowId> {
         self.layout.lab_window().or_else(|| self.hint.lab_window())
+    }
+
+    fn holds(&mut self) -> impl Iterator<Item = &mut HintHold> {
+        [&mut self.hint, &mut self.layout]
+            .into_iter()
+            .filter_map(|slot| slot.hold.as_mut())
+    }
+
+    /// 보이는 배치도 창이 받는 숫자 키 수.
+    fn layout_keys(&mut self) -> u8 {
+        self.holds()
+            .filter_map(|hold| hold.layout_window()?.layout_keys())
+            .max()
+            .unwrap_or(0)
     }
 
     pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
@@ -370,6 +461,7 @@ impl PictureHold {
                     generation,
                     source: None,
                     stage: HintStage::Requested,
+                    replacing: Vec::new(),
                 });
             }
             ActionPhase::Release => self.close(cx),
@@ -377,14 +469,18 @@ impl PictureHold {
         }
     }
 
-    fn loaded(&mut self, request: u64, result: Option<LoadedHints>) {
+    fn loaded(&mut self, cx: &mut AsyncApp, request: u64, result: Option<LoadedHints>) {
         if request == self.request
             && let Some(hold) = self.hold.as_mut()
             && matches!(hold.stage, HintStage::Loading { .. })
         {
             match result {
                 Some(loaded) => hold.stage = HintStage::Ready(loaded),
-                None => self.hold = None,
+                None => {
+                    if let Some(hold) = self.hold.take() {
+                        hold.close(cx);
+                    }
+                }
             }
         }
     }
@@ -415,18 +511,78 @@ impl Coordinator {
     }
 
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
-        if !self.settings.guide.enabled {
+        let raised = if self.settings.guide.enabled {
+            let hint = self.sync_picture(cx, guide_was_shown, false);
+            let layout = self.sync_picture(cx, guide_was_shown, true);
+            hint || layout
+        } else {
             self.overlays.guide_hint.close(cx);
-            return false;
+            false
+        };
+        self.publish_layout_digits();
+        raised
+    }
+
+    /// 배치도가 보이는 동안 숫자 키를 받는다. 닫히면 아이템 획득 창의 키를 되돌린다.
+    fn publish_layout_digits(&mut self) {
+        let keys = self.overlays.guide_hint.layout_keys();
+        if keys == self.overlays.guide_hint.digits {
+            return;
         }
-        let hint = self.sync_picture(cx, guide_was_shown, false);
-        let layout = self.sync_picture(cx, guide_was_shown, true);
-        hint || layout
+        self.overlays.guide_hint.digits = keys;
+        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
+            return;
+        };
+        if keys > 0 {
+            hook.set_acquire_digits(keys, LAYOUT_DIGITS);
+        } else {
+            hook.set_acquire_digits(0, 0);
+            if let Some(acquire) = &self.overlays.acquire {
+                acquire.restore_digits();
+            }
+        }
+    }
+
+    pub(super) fn handle_layout_action(&mut self, cx: &mut AsyncApp, action: LayoutAction) {
+        let Some(zone) = self.model.read_with(cx, |model, _| {
+            model
+                .session
+                .last_area_for_omni()
+                .map(|area| area.as_str().to_owned())
+        }) else {
+            return;
+        };
+        let key = (zone.to_ascii_lowercase(), self.lab.area_seed(&zone));
+        let guide_hint = &mut self.overlays.guide_hint;
+        let Some(files) = guide_hint
+            .holds()
+            .find_map(|hold| hold.layout_window()?.layout_files().map(<[_]>::to_vec))
+        else {
+            return;
+        };
+        let changed = guide_hint.picks.update(key, |pick| match action {
+            LayoutAction::Key(key) => pick.press(&files, key),
+            LayoutAction::Rotate { variant, clockwise } => {
+                pick.turn(&variant, |turn| turn.rotated(clockwise));
+                true
+            }
+            LayoutAction::Mirror { variant } => {
+                pick.turn(&variant, Orientation::mirrored);
+                true
+            }
+            LayoutAction::Reset => std::mem::take(pick) != LayoutPick::default(),
+        });
+        if changed {
+            for hold in guide_hint.holds() {
+                if hold.layout_window().is_some() {
+                    hold.reload();
+                }
+            }
+        }
     }
 
     fn sync_picture(&mut self, cx: &mut AsyncApp, guide_was_shown: bool, layout: bool) -> bool {
-        let slot = self.overlays.guide_hint.slot(layout);
-        let Some(mut hold) = slot.hold.take() else {
+        let Some(mut hold) = self.overlays.guide_hint.slot(layout).hold.take() else {
             return false;
         };
         let Some(current) = self.attached.as_ref().filter(|current| {
@@ -466,126 +622,184 @@ impl Coordinator {
             }
         };
         let mut raised = false;
-        hold.stage = match hold.stage {
-            HintStage::Requested if lab_area => {
-                let tx = self.menu_tx.clone();
-                match LabWindow::open(
-                    cx,
-                    current.rect,
-                    current.scale,
-                    self.lab.stamp(),
-                    self.lab.snapshot(),
-                    || current.in_foreground(),
-                    move |window, action| {
-                        let _ = tx.try_send(MenuInput::LabAction { window, action });
-                    },
-                ) {
-                    Ok(Some(window)) => {
-                        raised = true;
-                        HintStage::Lab(window)
-                    }
-                    Ok(None) => return false,
-                    Err(_) => {
-                        log::warn!("미궁 배치 오버레이를 열지 못했습니다");
-                        self.windows.notices.push(overlay_open_failed("미궁 배치"));
-                        return false;
-                    }
-                }
-            }
-            HintStage::Lab(mut window) => {
-                if lab_area
-                    && window.sync(cx, current.rect, self.lab.stamp(), || self.lab.snapshot())
-                {
-                    HintStage::Lab(window)
-                } else {
-                    window.close(cx);
-                    return false;
-                }
-            }
-            HintStage::Requested => {
-                let layouts_on = self
-                    .settings_wiring
-                    .settings
-                    .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
-                let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
-                    let session = &model.session;
-                    hold.source = PictureSource::capture(session, layout);
-                    let zone = (include_layout && layouts_on && !session.in_town())
-                        .then(|| session.last_area_for_omni())
-                        .flatten()
-                        .map(|area| area.as_str().to_owned());
-                    (
-                        zone,
-                        session.pack().dir.join(exile_core::layouts::DIR),
-                        (!layout && guide_visible)
-                            .then(|| session.displayed_hint())
-                            .flatten(),
-                    )
-                });
-                if zone.is_none() && hint.is_none() {
-                    return false;
-                }
-                let request = slot.request;
-                let tx = self.menu_tx.clone();
-                HintStage::Loading {
-                    _task: cx.background_executor().spawn(async move {
-                        let pictures = zone
-                            .map(|zone| exile_core::layouts::zone_pictures(&layouts_dir, &zone))
-                            .unwrap_or_default();
-                        let result = LoadedHints::load(&pictures, hint.as_deref());
-                        let _ = tx.try_send(MenuInput::GuideHintLoaded {
-                            layout,
-                            request,
-                            result,
-                        });
-                    }),
-                }
-            }
-            stage @ HintStage::Loading { .. } => stage,
-            HintStage::Ready(loaded) => {
-                let target = target();
-                let mut windows = Vec::new();
-                for pictures in [loaded.layouts, loaded.hint].into_iter().flatten() {
-                    match GuideHintWindow::open(cx, pictures, target, current.scale, || {
-                        current.in_foreground()
-                    }) {
-                        Ok(Some(window)) => windows.push(window),
-                        Ok(None) => {}
+        let mut replacing = std::mem::take(&mut hold.replacing);
+        let next = 'stage: {
+            Some(match hold.stage {
+                HintStage::Requested if lab_area => {
+                    let tx = self.menu_tx.clone();
+                    match LabWindow::open(
+                        cx,
+                        current.rect,
+                        current.scale,
+                        self.lab.stamp(),
+                        self.lab.snapshot(),
+                        || current.in_foreground(),
+                        move |window, action| {
+                            let _ = tx.try_send(MenuInput::LabAction { window, action });
+                        },
+                    ) {
+                        Ok(Some(window)) => {
+                            raised = true;
+                            HintStage::Lab(window)
+                        }
+                        Ok(None) => break 'stage None,
                         Err(_) => {
-                            log::warn!("그림 창을 열지 못했습니다");
-                            self.windows.notices.push(overlay_open_failed("그림"));
+                            log::warn!("미궁 배치 오버레이를 열지 못했습니다");
+                            self.windows.notices.push(overlay_open_failed("미궁 배치"));
+                            break 'stage None;
                         }
                     }
                 }
-                if windows.is_empty() {
-                    return false;
-                }
-                raised = true;
-                HintStage::Shown(windows)
-            }
-            HintStage::Shown(windows) => {
-                let target = target();
-                let mut kept = Vec::new();
-                for mut window in windows {
-                    if window.place(cx, target) {
-                        kept.push(window);
+                HintStage::Lab(mut window) => {
+                    if lab_area
+                        && window.sync(cx, current.rect, self.lab.stamp(), || self.lab.snapshot())
+                    {
+                        HintStage::Lab(window)
                     } else {
                         window.close(cx);
+                        break 'stage None;
                     }
                 }
-                if kept.is_empty() {
-                    return false;
+                HintStage::Requested => {
+                    let layouts_on = self
+                        .settings_wiring
+                        .settings
+                        .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
+                    let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
+                        let session = &model.session;
+                        hold.source = PictureSource::capture(session, layout);
+                        let zone = (include_layout && layouts_on && !session.in_town())
+                            .then(|| session.last_area_for_omni())
+                            .flatten()
+                            .map(|area| area.as_str().to_owned());
+                        (
+                            zone,
+                            session.pack().dir.join(exile_core::layouts::DIR),
+                            (!layout && guide_visible)
+                                .then(|| session.displayed_hint())
+                                .flatten(),
+                        )
+                    });
+                    if zone.is_none() && hint.is_none() {
+                        break 'stage None;
+                    }
+                    let pick = zone.as_ref().map(|zone| {
+                        let key = (zone.to_ascii_lowercase(), self.lab.area_seed(zone));
+                        self.overlays.guide_hint.picks.get(&key)
+                    });
+                    let slot = self.overlays.guide_hint.slot(layout);
+                    let request = slot.request;
+                    let tx = self.menu_tx.clone();
+                    HintStage::Loading {
+                        _task: cx.background_executor().spawn(async move {
+                            let layouts = zone.zip(pick).map(|(zone, pick)| {
+                                let files = exile_core::layouts::zone_files(&layouts_dir, &zone);
+                                LayoutRequest {
+                                    view: pick.view(&files),
+                                    files,
+                                }
+                            });
+                            let result = LoadedHints::load(layouts.as_ref(), hint.as_deref());
+                            let _ = tx.try_send(MenuInput::GuideHintLoaded {
+                                layout,
+                                request,
+                                result,
+                            });
+                        }),
+                    }
                 }
-                HintStage::Shown(kept)
-            }
+                stage @ HintStage::Loading { .. } => stage,
+                HintStage::Ready(loaded) => {
+                    let target = target();
+                    let mut windows = Vec::new();
+                    for pictures in [loaded.layouts, loaded.hint].into_iter().flatten() {
+                        let tx = self.menu_tx.clone();
+                        match GuideHintWindow::open(
+                            cx,
+                            pictures,
+                            target,
+                            current.scale,
+                            || current.in_foreground(),
+                            move |action| {
+                                let _ = tx.try_send(MenuInput::LayoutAction(action));
+                            },
+                        ) {
+                            Ok(Some(window)) => windows.push(window),
+                            Ok(None) => {}
+                            Err(_) => {
+                                log::warn!("그림 창을 열지 못했습니다");
+                                self.windows.notices.push(overlay_open_failed("그림"));
+                            }
+                        }
+                    }
+                    for window in replacing.drain(..) {
+                        window.close(cx);
+                    }
+                    if windows.is_empty() {
+                        break 'stage None;
+                    }
+                    raised = true;
+                    HintStage::Shown(windows)
+                }
+                HintStage::Shown(windows) => {
+                    let target = target();
+                    let mut kept = Vec::new();
+                    for mut window in windows {
+                        if window.place(cx, target) {
+                            kept.push(window);
+                        } else {
+                            window.close(cx);
+                        }
+                    }
+                    if kept.is_empty() {
+                        break 'stage None;
+                    }
+                    HintStage::Shown(kept)
+                }
+            })
         };
-        slot.hold = Some(hold);
+        let Some(stage) = next else {
+            for window in replacing {
+                window.close(cx);
+            }
+            return false;
+        };
+        hold.stage = stage;
+        hold.replacing = replacing;
+        self.overlays.guide_hint.slot(layout).hold = Some(hold);
         raised
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn layout_picks_are_kept_per_area_instance_and_the_oldest_is_dropped() {
+        use exile_core::layouts::{LayoutPick, ZoneFile};
+        let files: Vec<_> = ["1", "2"]
+            .into_iter()
+            .map(|variant| ZoneFile {
+                variant: variant.to_owned(),
+                path: variant.into(),
+            })
+            .collect();
+        let mut picks = super::LayoutPicks::default();
+        let key = |seed| ("g1_5".to_owned(), Some(seed));
+        assert!(picks.update(key(1), |pick| pick.press(&files, 2)));
+        assert_ne!(picks.get(&key(1)), LayoutPick::default());
+        // 같은 지역이라도 새 인스턴스(다른 시드)는 처음부터 고른다.
+        assert_eq!(picks.get(&key(2)), LayoutPick::default());
+        assert!(!picks.update(key(2), |pick| pick.press(&files, 9)));
+        assert_eq!(picks.entries.len(), 1);
+        for seed in 2..=super::KEPT_PICKS as u64 + 1 {
+            picks.update(key(seed), |pick| pick.press(&files, 1));
+        }
+        assert_eq!(picks.entries.len(), super::KEPT_PICKS);
+        assert_eq!(picks.get(&key(1)), LayoutPick::default());
+        assert!(picks.update(key(2), |pick| std::mem::take(pick) != LayoutPick::default()));
+        assert_eq!(picks.entries.len(), super::KEPT_PICKS - 1);
+    }
+
     #[test]
     fn overlay_open_failure_prompts_the_user_to_retry() {
         let notice = super::overlay_open_failed("치트시트");

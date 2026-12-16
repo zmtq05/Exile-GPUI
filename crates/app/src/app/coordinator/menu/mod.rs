@@ -331,7 +331,7 @@ impl Coordinator {
                     request,
                     result,
                 } => {
-                    self.overlays.guide_hint.loaded(layout, request, result);
+                    self.overlays.guide_hint.loaded(cx, layout, request, result);
                     continue;
                 }
                 MenuInput::LabLoaded { token, assets } => {
@@ -344,6 +344,10 @@ impl Coordinator {
                 }
                 MenuInput::LabAction { window, action } => {
                     self.handle_lab_action(cx, window, action);
+                    continue;
+                }
+                MenuInput::LayoutAction(action) => {
+                    self.handle_layout_action(cx, action);
                     continue;
                 }
                 MenuInput::DebugHeight(height) => {
