@@ -1,5 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, ScrollHandle, SharedString, Window, div, prelude::*,
+    ClickEvent, Context, Div, EventEmitter, FontWeight, ScrollHandle, SharedString, Window, div,
+    prelude::*,
 };
 
 use super::{
@@ -13,8 +14,17 @@ pub enum ItemMenuEvent {
     Close,
 }
 
+/// 아이템 정보 칸의 한 줄. 이름은 왼쪽, 값은 오른쪽에 놓는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatRow {
+    pub label: SharedString,
+    pub value: SharedString,
+    pub emphasis: bool,
+}
+
 pub struct ItemMenuWindow {
     title: &'static str,
+    stats: Vec<StatRow>,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
     icon_row: bool,
@@ -22,6 +32,9 @@ pub struct ItemMenuWindow {
 }
 
 const ROW_HEIGHT: f32 = 34.;
+const STAT_ROW_HEIGHT: f32 = 24.;
+/// 정보 칸과 링크 줄 사이 구분선의 위아래 여백.
+const STAT_GAP: f32 = 6.;
 const ICON_CELL: f32 = 34.;
 const ICON_GAP: f32 = 2.;
 const ICON_PADDING: f32 = 4.;
@@ -29,10 +42,12 @@ const ICON_SIZE: f32 = 28.;
 
 impl ItemMenuWindow {
     pub(crate) const LINK_TITLE: &str = "아이템 링크";
+    pub(crate) const INFO_TITLE: &str = "아이템 정보";
 
     pub fn new(labels: Vec<SharedString>) -> Self {
         Self {
             title: Self::LINK_TITLE,
+            stats: Vec::new(),
             labels,
             notes: Vec::new(),
             icon_row: false,
@@ -51,6 +66,15 @@ impl ItemMenuWindow {
         self
     }
 
+    /// 링크 위에 아이템 정보 칸을 놓고, 칸이 있으면 제목을 "아이템 정보"로 바꾼다.
+    pub fn with_stats(mut self, stats: Vec<StatRow>) -> Self {
+        if !stats.is_empty() {
+            self.title = Self::INFO_TITLE;
+        }
+        self.stats = stats;
+        self
+    }
+
     pub fn with_notes(mut self, notes: Vec<SharedString>) -> Self {
         self.notes = notes;
         self
@@ -60,7 +84,10 @@ impl ItemMenuWindow {
         if self.icon_row {
             MenuLayout::Icons(self.labels.len())
         } else {
-            MenuLayout::Rows(self.notes.len() + self.labels.len())
+            MenuLayout::Rows {
+                stats: self.stats.len(),
+                rows: self.notes.len() + self.labels.len(),
+            }
         }
     }
 
@@ -73,26 +100,33 @@ impl ItemMenuWindow {
         (240 * u32::from(font_size)).div_ceil(14).min(client_width)
     }
 
-    pub fn height(rows: usize, font_size: u8) -> u32 {
+    pub fn height(stats: usize, rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let content =
-            theme::OVERLAY_HEADER_HEIGHT + rows as f32 * ROW_HEIGHT + 2. * theme::PANEL_PADDING_Y;
+        let stats_height = if stats == 0 {
+            0.
+        } else {
+            stats as f32 * STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH
+        };
+        let content = theme::OVERLAY_HEADER_HEIGHT
+            + stats_height
+            + rows as f32 * ROW_HEIGHT
+            + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuLayout {
-    Rows(usize),
+    Rows { stats: usize, rows: usize },
     Icons(usize),
 }
 
 impl MenuLayout {
     pub fn physical_size(self, font_size: u8, client_width: u32) -> (u32, u32) {
         match self {
-            Self::Rows(rows) => (
+            Self::Rows { stats, rows } => (
                 ItemMenuWindow::width(font_size, client_width),
-                ItemMenuWindow::height(rows, font_size),
+                ItemMenuWindow::height(stats, rows, font_size),
             ),
             Self::Icons(count) => icon_row_size(count, font_size),
         }
@@ -125,6 +159,43 @@ impl Render for ItemMenuWindow {
             return self.render_icon_row(scale, cx).into_any_element();
         }
         let theme = cx.global::<Theme>();
+        let stats = (!self.stats.is_empty()).then(|| {
+            div()
+                .debug_selector(|| "item-stats".into())
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .pb(theme.px(STAT_GAP, scale))
+                .mb(theme.px(STAT_GAP, scale))
+                .border_b(theme.px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::LINE)
+                .children(self.stats.iter().enumerate().map(|(index, stat)| {
+                    let value = div()
+                        .debug_selector(move || format!("item-stat-value-{index}"))
+                        .child(stat.value.clone());
+                    let value = if stat.emphasis {
+                        value
+                            .text_color(theme::ACCENT_TEXT)
+                            .font_weight(FontWeight::BOLD)
+                    } else {
+                        value.text_color(theme::TEXT)
+                    };
+                    div()
+                        .debug_selector(move || format!("item-stat-{index}"))
+                        .h(theme.px(STAT_ROW_HEIGHT, scale))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(theme.px(10., scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .child(
+                            div()
+                                .text_color(theme::MUTED_TEXT)
+                                .child(stat.label.clone()),
+                        )
+                        .child(value)
+                }))
+        });
         let notes = self.notes.iter().enumerate().map(|(index, note)| {
             div()
                 .debug_selector(move || format!("item-note-{index}"))
@@ -190,6 +261,7 @@ impl Render for ItemMenuWindow {
                     .flex_1()
                     .flex()
                     .flex_col()
+                    .children(stats)
                     .children(notes)
                     .children(rows),
                 &self.scroll,
@@ -257,5 +329,20 @@ mod tests {
         assert!(icon_row_fits(7, 48, 1920));
         let (width, _) = MenuLayout::Icons(7).physical_size(14, 640);
         assert!(icon_row_fits(7, 14, width) && !icon_row_fits(7, 14, width - 1));
+    }
+
+    #[test]
+    fn stats_add_their_rows_and_divider_to_the_height() {
+        let links = ItemMenuWindow::new(vec!["a".into(), "b".into()]);
+        assert_eq!(links.title, ItemMenuWindow::LINK_TITLE);
+        let plain = links.physical_size(14, 1920).1;
+        let info = ItemMenuWindow::new(vec!["a".into(), "b".into()]).with_stats(vec![StatRow {
+            label: "DPS".into(),
+            value: "1.0".into(),
+            emphasis: true,
+        }]);
+        assert_eq!(info.title, ItemMenuWindow::INFO_TITLE);
+        let extra = STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH;
+        assert_eq!(info.physical_size(14, 1920).1, plain + extra.ceil() as u32);
     }
 }

@@ -14,6 +14,7 @@ pub mod guide_fade;
 pub mod http_identity;
 pub mod ids;
 pub mod input;
+pub mod item_info;
 pub mod item_menu;
 pub mod item_text;
 pub mod lab;

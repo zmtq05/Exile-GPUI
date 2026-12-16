@@ -23,7 +23,7 @@ use exile_app::{
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
-        item_menu::ItemMenuWindow,
+        item_menu::{ItemMenuWindow, StatRow},
         map_info::MapInfoView,
         map_tracker::MapTrackerView,
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
@@ -427,6 +427,14 @@ fn capture_ui() -> Result<()> {
                         ])
                         .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()])
                     },
+                )
+                .await;
+            gallery
+                .shot(
+                    cx,
+                    "item-info",
+                    item_info_menu().physical_size(FONT_SIZE, 640),
+                    move |_, _| item_info_menu(),
                 )
                 .await;
             gallery
@@ -946,6 +954,25 @@ impl Gallery {
         }
         Ok(())
     }
+}
+
+fn item_info_menu() -> ItemMenuWindow {
+    let stat = |label: &'static str, value: &'static str, emphasis| StatRow {
+        label: label.into(),
+        value: value.into(),
+        emphasis,
+    };
+    ItemMenuWindow::new(vec![
+        "wiki: one hand axes".into(),
+        "poe.db: 속성 부여".into(),
+        "craft of exile".into(),
+    ])
+    .with_stats(vec![
+        stat("DPS", "247.5", true),
+        stat("물리 DPS", "180.0", false),
+        stat("원소 DPS", "67.5", false),
+        stat("아이템 레벨", "84", false),
+    ])
 }
 
 fn fast_travel_menu() -> ItemMenuWindow {

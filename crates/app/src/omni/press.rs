@@ -144,7 +144,8 @@ pub(super) fn decide_by<'p, C>(
                     };
                 }
                 let menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
-                return if menu.entries.is_empty() && menu.notes.is_empty() {
+                return if menu.entries.is_empty() && menu.notes.is_empty() && menu.stats.is_empty()
+                {
                     Decision::None
                 } else {
                     Decision::ItemMenu(menu)

@@ -15,6 +15,7 @@ mod http_identity;
 mod ids;
 mod input_bindings;
 mod input_machine;
+mod item_info;
 mod item_menu;
 mod item_text;
 mod lab;
