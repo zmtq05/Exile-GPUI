@@ -613,8 +613,10 @@ fn map_stat_row(
     scale: f32,
 ) -> Div {
     let rate = stat.death_rate_percent();
+    let name_selector = name.to_string();
     map_stat_cells(
         div()
+            .debug_selector(move || name_selector)
             .text_color(if total {
                 theme::MUTED_TEXT
             } else {
