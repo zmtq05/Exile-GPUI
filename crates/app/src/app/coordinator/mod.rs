@@ -40,6 +40,7 @@ use self::{
 };
 use super::{
     MenuInput, RuntimeAppState, Startup, enqueue_slots,
+    guide_mover::GuideMover,
     pumps::{
         CopyNoticeInput, copy_notice_pump, datapack_update_pump, sample_campaign_timer, watch_pump,
     },
@@ -122,6 +123,7 @@ struct Coordinator {
     detection_ticket: Option<u64>,
     ready_menu: Option<MenuInput>,
     placement_save: Option<u64>,
+    guide_mover: GuideMover,
     menu_state: MenuState,
     paste_state: PasteState,
     attached: Option<Attached>,
@@ -168,17 +170,24 @@ pub(super) fn start(
     let (menu_tx, menu_rx) = async_channel::unbounded();
     let guide_tx = menu_tx.clone();
     let mut guide_subscription = None;
+    let mut guide_handle = None;
     let guide = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         // Subscribe before open_window's first layout.
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &GuidePanelEvent, _| {
-                let GuidePanelEvent::ContentSize(size) = *event;
-                let _ = guide_tx.try_send(MenuInput::GuideSize(size));
+                let _ = guide_tx.try_send(match *event {
+                    GuidePanelEvent::ContentSize(size) => MenuInput::GuideSize(size),
+                    GuidePanelEvent::DragStart(point) => MenuInput::GuideDragStart(point),
+                    GuidePanelEvent::ResetPosition => MenuInput::GuideResetPosition,
+                });
             },
         ));
-        GuidePanel::new(model.clone(), cx)
+        let panel = GuidePanel::new(model.clone(), cx);
+        guide_handle = Some(panel.drag_handle());
+        panel
     })?;
+    let guide_mover = GuideMover::new(guide_handle.expect("가이드 이동 손잡이"));
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
     let debug = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
@@ -555,6 +564,7 @@ pub(super) fn start(
                 height: initial.height,
             },
             guide_placement: None,
+            guide_preview: None,
             debug_height: initial.height,
             menu_rect: initial,
             font_size: 14,
@@ -586,6 +596,7 @@ pub(super) fn start(
         detection_ticket: None,
         ready_menu: None,
         placement_save: None,
+        guide_mover,
         menu_state,
         paste_state: PasteState::default(),
         attached: None,

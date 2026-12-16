@@ -322,6 +322,34 @@ impl Coordinator {
                     self.windows.guide_size = size;
                     continue;
                 }
+                MenuInput::GuideDragStart(point) => {
+                    let placed = self.shown.guide.then_some(self.windows.guide_placement);
+                    self.guide_mover.start(point, placed.flatten());
+                    continue;
+                }
+                MenuInput::GuideResetPosition => {
+                    self.guide_mover.cancel();
+                    if self.windows.guide_preview.take().is_some() {
+                        *guide_client_changed = true;
+                    }
+                    let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+                    if self
+                        .app_state
+                        .saved
+                        .value
+                        .window_rects
+                        .contains_key("guide")
+                    {
+                        self.placement_save = self.app_state.save_guide_rect(
+                            None,
+                            active_slot,
+                            &self.app_file,
+                            self.queue.borrow().as_ref(),
+                        );
+                        *guide_client_changed = true;
+                    }
+                    continue;
+                }
                 MenuInput::NotesSize(size) => {
                     self.windows.notes_size = size;
                     continue;

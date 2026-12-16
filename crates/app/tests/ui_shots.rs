@@ -41,6 +41,7 @@ use exile_app::{
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
+    log::LogEvent,
     settings::{Hotkey, SettingKey, Settings},
 };
 #[cfg(windows)]
@@ -101,6 +102,22 @@ fn capture_ui() -> Result<()> {
     base.chat_macros.fast_travel.truncate(2);
     base.chat_macros.custom.truncate(1);
     let model = fixtures::session(&fixtures, &base)?;
+    // The fixture character is level 8: a level 8 area is inside the XP safe zone, 15 is not.
+    let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
+        .into_iter()
+        .map(|(name, level)| {
+            let mut model = fixtures::session(&fixtures, &base)?;
+            model.session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: "SyntheticCombatArea".into(),
+                    level,
+                    seed: None,
+                },
+                0,
+            );
+            Ok((name, model))
+        })
+        .collect::<Result<Vec<_>>>()?;
     #[cfg(windows)]
     let work = {
         exile_platform::dpi::enable_per_monitor_v2()?;
@@ -294,6 +311,12 @@ fn capture_ui() -> Result<()> {
                     GuidePanel::new(model.clone(), cx)
                 })
                 .await;
+            for (name, xp_model) in xp_models {
+                let xp_model = cx.new(|_| xp_model);
+                gallery
+                    .shot(cx, name, (440, 232), |_, cx| GuidePanel::new(xp_model, cx))
+                    .await;
+            }
             gallery
                 .shot(cx, "pob-notes", (440, 300), |_, cx| {
                     let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
