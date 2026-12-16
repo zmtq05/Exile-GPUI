@@ -23,7 +23,10 @@ use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
-    map_tracker::{LeagueMechanic, MapRunRecord, MapTracker, parse_map_runs_csv},
+    map_tracker::{
+        LeagueMechanic, MAX_RECENT_RUNS, MapHistoryStats, MapRunRecord, MapTracker,
+        parse_all_map_runs_csv,
+    },
     search_strings::SearchStrings,
     settings::Settings,
     timer::best_run,
@@ -84,7 +87,7 @@ struct Coordinator {
     campaign_runs_file: PathBuf,
     map_runs_file: PathBuf,
     map_tracker: MapTracker,
-    map_history_rx: Option<async_channel::Receiver<Vec<MapRunRecord>>>,
+    map_history_rx: Option<async_channel::Receiver<(Vec<MapRunRecord>, MapHistoryStats)>>,
     map_history_task: Option<Task<()>>,
     settings: Settings,
     tray: Tray,
@@ -321,7 +324,7 @@ pub(super) fn start(
     let map_tracker_enabled = settings.map_tracker.enabled;
     let map_history_task = map_tracker_enabled.then(|| {
         cx.background_executor().spawn(async move {
-            match read_map_runs_tail(&map_history_path, 64 * 1024) {
+            match read_map_runs_tail(&map_history_path, MAP_HISTORY_CAP) {
                 Ok(runs) => {
                     let _ = map_history_tx.try_send(runs);
                 }
@@ -676,10 +679,13 @@ pub(super) fn start(
     Ok(())
 }
 
-fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<Vec<MapRunRecord>> {
+/// Statistics cover the newest 32 MiB of the file, about 200,000 runs.
+const MAP_HISTORY_CAP: usize = 32 * 1024 * 1024;
+
+fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<(Vec<MapRunRecord>, MapHistoryStats)> {
     let mut file = match File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(error) => return Err(error),
     };
     let truncated = file.metadata()?.len() > cap as u64;
@@ -691,13 +697,16 @@ fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<Vec<MapRunRecord>> 
     file.take(cap as u64).read_to_end(&mut bytes)?;
     let tail = if truncated {
         let Some(first_newline) = bytes.iter().position(|&byte| byte == b'\n') else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         &bytes[first_newline + 1..]
     } else {
         &bytes
     };
-    Ok(parse_map_runs_csv(&String::from_utf8_lossy(tail)))
+    let mut runs = parse_all_map_runs_csv(&String::from_utf8_lossy(tail));
+    let stats = MapHistoryStats::from_oldest_first(runs.iter().rev());
+    runs.truncate(MAX_RECENT_RUNS);
+    Ok((runs, stats))
 }
 
 #[cfg(test)]
@@ -710,15 +719,17 @@ mod tests {
         const CAP: usize = 64 * 1024;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
-        assert!(read_map_runs_tail(&path, CAP).unwrap().is_empty());
+        let (runs, stats) = read_map_runs_tail(&path, CAP).unwrap();
+        assert!(runs.is_empty() && stats.is_empty());
 
         let newest = "new,MapSyntheticNew,MapSyntheticNew,81,20,1,2\n";
         let old_row_end = ",MapSyntheticOld,MapSyntheticOld,80,10,0,1\n";
         let padding = "x".repeat(CAP - 2 - old_row_end.len() - newest.len());
         fs::write(&path, format!("가{padding}{old_row_end}{newest}")).unwrap();
 
-        let runs = read_map_runs_tail(&path, CAP).unwrap();
+        let (runs, stats) = read_map_runs_tail(&path, CAP).unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].area_id, "MapSyntheticNew");
+        assert_eq!(stats.total().runs, 1);
     }
 }

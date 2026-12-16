@@ -9,7 +9,9 @@ use exile_app::ui::{
 };
 use exile_core::{
     geometry::PhysicalRect,
-    map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
+    map_tracker::{
+        ActiveMapSnapshot, MapHistoryStats, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
+    },
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
@@ -24,6 +26,7 @@ fn empty_snapshot() -> MapTrackerSnapshot {
             total_portals: 0,
         },
         recent_runs: Vec::new(),
+        history: MapHistoryStats::default(),
     }
 }
 
@@ -72,6 +75,7 @@ fn active_snapshot() -> MapTrackerSnapshot {
                 note: String::new(),
             },
         ],
+        history: MapHistoryStats::default(),
     }
 }
 

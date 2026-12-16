@@ -289,6 +289,7 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
             ..Default::default()
         },
         recent_runs: history_runs(),
+        ..Default::default()
     };
     let (view, cx) = open(&mut app, snapshot.clone());
     let notes = "map-tracker-notes-only";
@@ -564,4 +565,75 @@ fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
             MapTrackerEvent::Close,
         ]
     );
+}
+
+#[test]
+fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
+    use exile_core::map_tracker::MapHistoryStats;
+    let run = |area_id: &str, elapsed_secs, deaths| MapRunRecord {
+        area_id: area_id.into(),
+        name: format!("{area_id}이름"),
+        elapsed_secs,
+        deaths,
+        ..completed_run()
+    };
+    let runs = [
+        run("MapSyntheticMany", 300, 0),
+        run("MapSyntheticMany", 200, 0),
+        run("MapSyntheticMany", 250, 1),
+        run("MapSyntheticFast", 90, 0),
+        run("MapSyntheticDeadly", 400, 2),
+        run("MapSyntheticDeadly", 500, 1),
+    ];
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            history: MapHistoryStats::from_oldest_first(&runs),
+            ..Default::default()
+        },
+    );
+    assert!(cx.debug_bounds("map-tracker-maps-total").is_none());
+    click(cx, "map-tracker-tab-maps");
+    assert!(cx.debug_bounds("map-tracker-all").is_none());
+    assert!(cx.debug_bounds("map-tracker-maps-header").is_some());
+    assert!(cx.debug_bounds("map-tracker-summary").is_none());
+    assert!(cx.debug_bounds("전체 3종").is_some());
+    assert!(cx.debug_bounds("6판").is_some());
+    let order = |cx: &mut VisualTestContext, ids: [&str; 3]| {
+        for (idx, id) in ids.into_iter().enumerate() {
+            let selector: &'static str = format!("map-tracker-map-{idx}:{id}").leak();
+            assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        }
+    };
+    order(
+        cx,
+        ["MapSyntheticMany", "MapSyntheticDeadly", "MapSyntheticFast"],
+    );
+    assert!(cx.debug_bounds("04:10").is_some());
+    assert!(cx.debug_bounds("03:20").is_some());
+    assert!(cx.debug_bounds("33%").is_some());
+    assert!(cx.debug_bounds("100%").is_some());
+
+    click(cx, "map-tracker-sort-fastest");
+    order(
+        cx,
+        ["MapSyntheticFast", "MapSyntheticMany", "MapSyntheticDeadly"],
+    );
+    click(cx, "map-tracker-sort-deaths");
+    order(
+        cx,
+        ["MapSyntheticDeadly", "MapSyntheticMany", "MapSyntheticFast"],
+    );
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_snapshot(MapTrackerSnapshot::default(), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("map-tracker-maps-header").is_none());
+    assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_some());
+    click(cx, "map-tracker-tab-recent");
+    assert!(cx.debug_bounds("map-tracker-all").is_some());
 }

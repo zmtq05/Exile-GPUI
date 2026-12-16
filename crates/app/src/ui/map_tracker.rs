@@ -8,8 +8,8 @@ use exile_core::{
     game::Game,
     geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{
-        LeagueMechanic, MapRunRecord, MapSessionStats, MapTrackerSnapshot, estimated_waystone_tier,
-        mechanic_stats,
+        LeagueMechanic, MapAreaStat, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
+        estimated_waystone_tier, mechanic_stats,
     },
     timer::format_time,
 };
@@ -71,8 +71,46 @@ impl HistoryFilters {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum HistoryTab {
+    #[default]
+    Recent,
+    Maps,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum MapSort {
+    #[default]
+    Runs,
+    Fastest,
+    DeathRate,
+}
+
+impl MapSort {
+    fn sorted(self, areas: &[MapAreaStat]) -> Vec<&MapAreaStat> {
+        let mut sorted: Vec<_> = areas.iter().collect();
+        match self {
+            Self::Runs => sorted.sort_by_key(|area| std::cmp::Reverse(area.runs)),
+            Self::Fastest => sorted.sort_by_key(|area| area.avg_secs()),
+            Self::DeathRate => sorted.sort_by_key(|area| {
+                (
+                    std::cmp::Reverse(area.death_rate_percent()),
+                    std::cmp::Reverse(area.runs),
+                )
+            }),
+        }
+        sorted
+    }
+}
+
+const MAP_COUNT_WIDTH: f32 = 40.;
+const MAP_TIME_WIDTH: f32 = 48.;
+const MAP_RATE_WIDTH: f32 = 48.;
+
 pub struct MapTrackerView {
     game: Game,
+    tab: HistoryTab,
+    sort: MapSort,
     snapshot: MapTrackerSnapshot,
     status: Option<&'static str>,
     scroll: ScrollHandle,
@@ -90,6 +128,8 @@ impl MapTrackerView {
     fn with_status(game: Game, snapshot: MapTrackerSnapshot, status: Option<&'static str>) -> Self {
         Self {
             game,
+            tab: HistoryTab::default(),
+            sort: MapSort::default(),
             snapshot,
             status,
             scroll: ScrollHandle::new(),
@@ -97,6 +137,14 @@ impl MapTrackerView {
             filters: HistoryFilters::default(),
             limits: None,
             measured: Rc::default(),
+        }
+    }
+
+    pub fn show_map_stats(&mut self, cx: &mut Context<Self>) {
+        if self.tab != HistoryTab::Maps {
+            self.tab = HistoryTab::Maps;
+            self.scroll.set_offset(gpui::Point::default());
+            cx.notify();
         }
     }
 
@@ -515,6 +563,95 @@ fn run_row(
         )
 }
 
+fn map_stat_cells(
+    name: Div,
+    runs: Div,
+    avg: Div,
+    best: Div,
+    rate: Div,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.px(8., scale))
+        .flex_shrink_0()
+        .child(name.flex_1().min_w_0().truncate())
+        .child(runs.w(theme.px(MAP_COUNT_WIDTH, scale)).text_right())
+        .child(avg.w(theme.px(MAP_TIME_WIDTH, scale)).text_right())
+        .child(best.w(theme.px(MAP_TIME_WIDTH, scale)).text_right())
+        .child(rate.w(theme.px(MAP_RATE_WIDTH, scale)).text_right())
+}
+
+fn map_stat_header(theme: &Theme, scale: f32) -> Div {
+    let caption = |text: &'static str| label(text);
+    map_stat_cells(
+        caption("지도"),
+        caption("횟수"),
+        caption("평균"),
+        caption("최고"),
+        caption("사망률"),
+        theme,
+        scale,
+    )
+    .debug_selector(|| "map-tracker-maps-header".into())
+    .pb(theme.px(3., scale))
+    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+    .border_color(theme::LINE)
+    .text_size(theme.px(theme::TEXT_XS, scale))
+    .text_color(theme::DIM_TEXT)
+}
+
+fn map_stat_row(
+    selector: String,
+    name: SharedString,
+    stat: &MapAreaStat,
+    total: bool,
+    last: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let rate = stat.death_rate_percent();
+    let name_selector = name.to_string();
+    map_stat_cells(
+        div()
+            .debug_selector(move || name_selector)
+            .text_color(if total {
+                theme::MUTED_TEXT
+            } else {
+                theme::BODY_TEXT
+            })
+            .child(single_line(&name)),
+        label(format!("{}판", stat.runs))
+            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_color(theme::DIM_TEXT),
+        label(clock_time(stat.avg_secs()))
+            .font_weight(FontWeight::BOLD)
+            .text_color(theme::BONE),
+        label(stat.best_secs.map_or_else(|| "—".into(), clock_time))
+            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_color(theme::DIM_TEXT),
+        label(format!("{rate}%"))
+            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_color(if rate > 0 {
+                theme::DANGER
+            } else {
+                theme::DIM_TEXT
+            }),
+        theme,
+        scale,
+    )
+    .debug_selector(move || selector)
+    .min_h(theme.px(30., scale))
+    .py(theme.px(4., scale))
+    .when(total, |row| row.font_weight(FontWeight::BOLD))
+    .when(!last, |row| {
+        row.border_b(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(theme::LINE)
+    })
+}
+
 impl Render for MapTrackerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
@@ -589,6 +726,50 @@ impl Render for MapTrackerView {
                     }
                 }))
         };
+        let tab = |text: SharedString, id: &'static str, choice: HistoryTab| {
+            let selector = text.to_string();
+            div()
+                .flex_shrink_0()
+                .debug_selector(move || selector)
+                .child(
+                    widgets::ledger_tab(text, self.tab == choice, theme, scale)
+                        .id(id)
+                        .debug_selector(move || id.into())
+                        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                            if is_left_click(click) && view.tab != choice {
+                                view.tab = choice;
+                                view.scroll.set_offset(gpui::Point::default());
+                                cx.notify();
+                            }
+                        })),
+                )
+        };
+        let sort_chip = |text: &'static str, id: &'static str, choice: MapSort| {
+            widgets::filter_chip(text, self.sort == choice, theme, scale)
+                .px(theme.px(6., scale))
+                .id(id)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                    if is_left_click(click) && view.sort != choice {
+                        view.sort = choice;
+                        view.scroll.set_offset(gpui::Point::default());
+                        cx.notify();
+                    }
+                }))
+        };
+        let history = &self.snapshot.history;
+        let no_runs_yet = || {
+            widgets::empty_state_with_hint(
+                "완료된 맵 기록이 없습니다",
+                if self.snapshot.current.is_some() {
+                    "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
+                } else {
+                    "첫 맵을 완료하면 기록이 표시됩니다"
+                },
+                theme,
+                scale,
+            )
+        };
         let active = self
             .snapshot
             .current
@@ -636,96 +817,102 @@ impl Render for MapTrackerView {
                 )
             })
             .child(self.current_card(theme, scale, cx))
-            .child(
-                div()
-                    .debug_selector(|| "map-tracker-summary".into())
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .gap(theme.px(5., scale))
-                    .child(
-                        div()
-                            .flex()
-                            .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                            .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                            .border_color(theme::LINE)
-                            .child(trio_cell(
-                                "이번 세션 완료",
-                                div()
-                                    .debug_selector(|| format!("완료 {}", stats.completed_runs))
-                                    .flex_shrink_0()
-                                    .whitespace_nowrap()
-                                    .child(format!("{}", stats.completed_runs)),
-                                true,
-                                theme,
-                                scale,
-                            ))
-                            .child(trio_cell(
-                                "평균 소요",
-                                div()
-                                    .debug_selector(|| {
-                                        format!("평균 {}", clock_time(stats.avg_secs))
-                                    })
-                                    .flex_shrink_0()
-                                    .whitespace_nowrap()
-                                    .child(clock_time(stats.avg_secs)),
-                                false,
-                                theme,
-                                scale,
-                            ))
-                            .child(trio_cell(
-                                "시간당 맵",
-                                {
-                                    let mph = maps_per_hour(stats.completed_runs, stats.total_secs)
-                                        .unwrap_or_else(|| "—".into());
+            .when(self.tab == HistoryTab::Recent, |body| {
+                body.child(
+                    div()
+                        .debug_selector(|| "map-tracker-summary".into())
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .gap(theme.px(5., scale))
+                        .child(
+                            div()
+                                .flex()
+                                .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_color(theme::LINE)
+                                .child(trio_cell(
+                                    "이번 세션 완료",
                                     div()
-                                        .debug_selector({
-                                            let mph = mph.clone();
-                                            move || format!("map-tracker-mph-value:{mph}")
+                                        .debug_selector(|| format!("완료 {}", stats.completed_runs))
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .child(format!("{}", stats.completed_runs)),
+                                    true,
+                                    theme,
+                                    scale,
+                                ))
+                                .child(trio_cell(
+                                    "평균 소요",
+                                    div()
+                                        .debug_selector(|| {
+                                            format!("평균 {}", clock_time(stats.avg_secs))
                                         })
                                         .flex_shrink_0()
                                         .whitespace_nowrap()
-                                        .child(mph)
-                                },
-                                false,
-                                theme,
-                                scale,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(theme.px(6., scale))
-                            .child(
+                                        .child(clock_time(stats.avg_secs)),
+                                    false,
+                                    theme,
+                                    scale,
+                                ))
+                                .child(trio_cell(
+                                    "시간당 맵",
+                                    {
+                                        let mph =
+                                            maps_per_hour(stats.completed_runs, stats.total_secs)
+                                                .unwrap_or_else(|| "—".into());
+                                        div()
+                                            .debug_selector({
+                                                let mph = mph.clone();
+                                                move || format!("map-tracker-mph-value:{mph}")
+                                            })
+                                            .flex_shrink_0()
+                                            .whitespace_nowrap()
+                                            .child(mph)
+                                    },
+                                    false,
+                                    theme,
+                                    scale,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(theme.px(6., scale))
+                                .child(
+                                    metrics_row(theme, scale)
+                                        .text_size(theme.px(theme::TEXT_MD, scale))
+                                        .text_color(theme::DIM_TEXT)
+                                        .child(label("이번 세션").text_color(theme::MUTED_TEXT))
+                                        .child(label(format!(
+                                            "총 {}",
+                                            format_time(stats.total_secs)
+                                        )))
+                                        .child(label(format!("사망 {}", stats.total_deaths)))
+                                        .child(label(format!("포털 {}", stats.total_portals))),
+                                ),
+                        )
+                        .when(!mechanics.is_empty(), |summary| {
+                            summary.child(
                                 metrics_row(theme, scale)
+                                    .debug_selector(|| "map-tracker-mechanics".into())
                                     .text_size(theme.px(theme::TEXT_MD, scale))
                                     .text_color(theme::DIM_TEXT)
-                                    .child(label("이번 세션").text_color(theme::MUTED_TEXT))
-                                    .child(label(format!("총 {}", format_time(stats.total_secs))))
-                                    .child(label(format!("사망 {}", stats.total_deaths)))
-                                    .child(label(format!("포털 {}", stats.total_portals))),
-                            ),
-                    )
-                    .when(!mechanics.is_empty(), |summary| {
-                        summary.child(
-                            metrics_row(theme, scale)
-                                .debug_selector(|| "map-tracker-mechanics".into())
-                                .text_size(theme.px(theme::TEXT_MD, scale))
-                                .text_color(theme::DIM_TEXT)
-                                .child(label("최근 기록 메카닉").text_color(theme::MUTED_TEXT))
-                                .children(mechanics.iter().map(|stat| {
-                                    label(format!(
-                                        "{} {}회 | 평균 {}",
-                                        stat.mechanic.label(),
-                                        stat.runs,
-                                        clock_time(stat.avg_secs)
-                                    ))
-                                })),
-                        )
-                    }),
-            )
+                                    .child(label("최근 기록 메카닉").text_color(theme::MUTED_TEXT))
+                                    .children(mechanics.iter().map(|stat| {
+                                        label(format!(
+                                            "{} {}회 | 평균 {}",
+                                            stat.mechanic.label(),
+                                            stat.runs,
+                                            clock_time(stat.avg_secs)
+                                        ))
+                                    })),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -733,65 +920,107 @@ impl Render for MapTrackerView {
                     .flex_shrink_0()
                     .items_center()
                     .gap(theme.px(4., scale))
-                    .child({
-                        let title: SharedString =
-                            format!("최근 기록 {run_count}/{}", self.snapshot.recent_runs.len())
-                                .into();
-                        widgets::section_title(title.clone(), theme, scale)
-                            .whitespace_nowrap()
-                            .debug_selector(move || title.to_string())
-                    })
+                    .child(tab(
+                        format!("최근 기록 {run_count}/{}", self.snapshot.recent_runs.len()).into(),
+                        "map-tracker-tab-recent",
+                        HistoryTab::Recent,
+                    ))
+                    .child(tab(
+                        "지도별 통계".into(),
+                        "map-tracker-tab-maps",
+                        HistoryTab::Maps,
+                    ))
                     .child(div().flex_1())
-                    .child(chip(
-                        "전체",
-                        "map-tracker-all",
-                        self.filters == HistoryFilters::default(),
-                        |f| *f = HistoryFilters::default(),
-                    ))
-                    .child(chip(
-                        "사망만",
-                        "map-tracker-deaths-only",
-                        self.filters.deaths_only,
-                        |f| f.deaths_only = !f.deaths_only,
-                    ))
-                    .child(chip(
-                        "메모 있음",
-                        "map-tracker-notes-only",
-                        self.filters.notes_only,
-                        |f| f.notes_only = !f.notes_only,
-                    ))
-                    .when(self.snapshot.current.is_some(), |row| {
+                    .when(self.tab == HistoryTab::Recent, |row| {
                         row.child(chip(
-                            "같은 맵",
-                            "map-tracker-same-map",
-                            self.filters.same_map,
-                            |f| f.same_map = !f.same_map,
+                            "전체",
+                            "map-tracker-all",
+                            self.filters == HistoryFilters::default(),
+                            |f| *f = HistoryFilters::default(),
                         ))
+                        .child(chip(
+                            "사망만",
+                            "map-tracker-deaths-only",
+                            self.filters.deaths_only,
+                            |f| f.deaths_only = !f.deaths_only,
+                        ))
+                        .child(chip(
+                            "메모 있음",
+                            "map-tracker-notes-only",
+                            self.filters.notes_only,
+                            |f| f.notes_only = !f.notes_only,
+                        ))
+                        .when(self.snapshot.current.is_some(), |row| {
+                            row.child(chip(
+                                "같은 맵",
+                                "map-tracker-same-map",
+                                self.filters.same_map,
+                                |f| f.same_map = !f.same_map,
+                            ))
+                        })
+                    })
+                    .when(self.tab == HistoryTab::Maps, |row| {
+                        row.child(sort_chip("횟수순", "map-tracker-sort-runs", MapSort::Runs))
+                            .child(sort_chip(
+                                "빠른순",
+                                "map-tracker-sort-fastest",
+                                MapSort::Fastest,
+                            ))
+                            .child(sort_chip(
+                                "사망률순",
+                                "map-tracker-sort-deaths",
+                                MapSort::DeathRate,
+                            ))
                     }),
+            )
+            .when(
+                self.tab == HistoryTab::Maps && !history.is_empty(),
+                |body| body.child(map_stat_header(theme, scale)),
             )
             .child(widgets::scroll_area_with(
                 div()
                     .id("map-tracker-runs")
                     .debug_selector(|| "map-tracker-runs".into())
-                    .when(run_count == 0, |list| {
-                        list.child(if self.snapshot.recent_runs.is_empty() {
-                            widgets::empty_state_with_hint(
-                                "완료된 맵 기록이 없습니다",
-                                if self.snapshot.current.is_some() {
-                                    "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
-                                } else {
-                                    "첫 맵을 완료하면 기록이 표시됩니다"
-                                },
+                    .when(self.tab == HistoryTab::Recent, |list| {
+                        list.when(run_count == 0, |list| {
+                            list.child(if self.snapshot.recent_runs.is_empty() {
+                                no_runs_yet()
+                            } else {
+                                widgets::empty_state(self.filters.empty_message(), theme, scale)
+                            })
+                        })
+                        .children(visible_runs.enumerate().map(|(idx, run)| {
+                            run_row(idx, run, stats, idx + 1 == run_count, theme, scale)
+                        }))
+                    })
+                    .when(self.tab == HistoryTab::Maps, |list| {
+                        if history.is_empty() {
+                            return list.child(no_runs_yet());
+                        }
+                        let areas = self.sort.sorted(&history.areas);
+                        let total = history.total();
+                        let count = areas.len();
+                        list.child(map_stat_row(
+                            "map-tracker-maps-total".into(),
+                            format!("전체 {count}종").into(),
+                            &total,
+                            true,
+                            false,
+                            theme,
+                            scale,
+                        ))
+                        .children(areas.into_iter().enumerate().map(|(idx, area)| {
+                            map_stat_row(
+                                format!("map-tracker-map-{idx}:{}", area.area_id),
+                                area.name.clone().into(),
+                                area,
+                                false,
+                                idx + 1 == count,
                                 theme,
                                 scale,
                             )
-                        } else {
-                            widgets::empty_state(self.filters.empty_message(), theme, scale)
-                        })
-                    })
-                    .children(visible_runs.enumerate().map(|(idx, run)| {
-                        run_row(idx, run, stats, idx + 1 == run_count, theme, scale)
-                    })),
+                        }))
+                    }),
                 &self.scroll,
                 vertical_scrollbar_in_gutter(&self.scroll, "map-tracker", scale)
                     .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.disarm(cx))),

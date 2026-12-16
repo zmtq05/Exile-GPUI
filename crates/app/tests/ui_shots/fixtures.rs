@@ -311,6 +311,33 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             },
         )
         .collect(),
+        history: exile_core::map_tracker::MapHistoryStats::from_oldest_first(
+            &[
+                ("sample-temple", "견본 사원", 312, 0),
+                ("sample-forest", "견본 숲", 254, 1),
+                ("sample-temple", "견본 사원", 281, 0),
+                ("sample-strand", "견본 해안", 198, 0),
+                ("sample-temple", "견본 사원", 365, 2),
+                ("sample-forest", "견본 숲", 240, 0),
+                ("sample-strand", "견본 해안", 176, 0),
+                ("sample-cells", "견본 감옥", 420, 1),
+                ("sample-temple", "견본 사원", 297, 0),
+                ("sample-strand", "견본 해안", 205, 0),
+                ("sample-forest", "견본 숲", 268, 0),
+                ("sample-strand", "견본 해안", 189, 1),
+            ]
+            .map(|(area_id, name, elapsed_secs, deaths)| MapRunRecord {
+                started_at: "2000-01-01T00:00:00Z".into(),
+                area_id: area_id.into(),
+                name: name.into(),
+                level: 82,
+                elapsed_secs,
+                deaths,
+                portals: 1,
+                mechanics: Vec::new(),
+                note: String::new(),
+            }),
+        ),
     }
 }
 

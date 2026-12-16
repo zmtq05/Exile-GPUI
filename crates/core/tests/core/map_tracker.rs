@@ -5,8 +5,9 @@ use exile_core::{
     log::LogEvent,
     map_tracker::{
         ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS,
-        MapRunRecord, MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, classify_area,
-        mechanic_stats, parse_map_runs_csv, sanitize_map_note,
+        MapAreaStat, MapHistoryStats, MapRunRecord, MapSessionStats, MapTracker,
+        MapTrackerSnapshot, MechanicStat, classify_area, mechanic_stats, parse_all_map_runs_csv,
+        parse_map_runs_csv, sanitize_map_note,
     },
 };
 
@@ -556,8 +557,17 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
     assert!(log(&mut tracker, &names, at(2), LogEvent::PlayerDeath));
     assert!(log(&mut tracker, &names, at(3), area(HIDEOUT, None)));
 
+    let history = tracker.snapshot().history;
     tracker.reset_session(at(4), true, INPUT);
-    assert_eq!(tracker.snapshot(), MapTrackerSnapshot::default());
+    let reset = tracker.snapshot();
+    assert_eq!(reset.history.total().runs, history.total().runs + 1);
+    assert_eq!(
+        reset,
+        MapTrackerSnapshot {
+            history: reset.history.clone(),
+            ..Default::default()
+        }
+    );
     assert!(tracker.snapshot().current.is_none());
     assert!(!tracker.is_ticking());
     let csv = tracker.take_finished_csv();
@@ -593,12 +603,15 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
     assert_eq!(tracker.snapshot().recent_runs.len(), 1);
     assert!(tracker.sample(at(2), true, INPUT));
 
-    let current = tracker.snapshot().current;
+    let MapTrackerSnapshot {
+        current, history, ..
+    } = tracker.snapshot();
     tracker.reset_session(at(3), true, INPUT);
     assert_eq!(
         tracker.snapshot(),
         MapTrackerSnapshot {
             current,
+            history,
             ..Default::default()
         }
     );
@@ -1110,4 +1123,99 @@ fn mechanic_stats_count_runs_and_average_time_most_frequent_first() {
     );
     assert!(mechanic_stats(&[run_with(10, &[])]).is_empty());
     assert!(mechanic_stats(&[]).is_empty());
+}
+
+#[test]
+fn history_stats_group_every_saved_run_by_map() {
+    let mut csv = String::new();
+    for number in 0..MAX_RECENT_RUNS + 10 {
+        csv.push_str(&format!(
+            "stamp,MapSyntheticA,옛 이름,80,{},0,1\n",
+            100 + number
+        ));
+    }
+    csv.push_str("stamp,MapSyntheticB,견본 B,81,0,2,1\n");
+    csv.push_str("stamp,MapSyntheticB,견본 B,81,90,0,1\n");
+    csv.push_str("stamp,MapSyntheticB,견본 B,81,60,1,1\n");
+    csv.push_str("stamp,MapSyntheticA,새 이름,80,50,3,1\n");
+
+    let runs = parse_all_map_runs_csv(&csv);
+    assert_eq!(runs.len(), MAX_RECENT_RUNS + 14);
+    let stats = MapHistoryStats::from_oldest_first(runs.iter().rev());
+    let [a, b] = stats.areas.as_slice() else {
+        panic!("two maps expected: {stats:?}");
+    };
+    let a_total: u64 = (0..MAX_RECENT_RUNS as u64 + 10)
+        .map(|n| 100 + n)
+        .sum::<u64>()
+        + 50;
+    assert_eq!(
+        *a,
+        MapAreaStat {
+            area_id: "MapSyntheticA".into(),
+            name: "새 이름".into(),
+            runs: MAX_RECENT_RUNS as u32 + 11,
+            total_secs: a_total,
+            best_secs: Some(50),
+            deaths: 3,
+            runs_with_deaths: 1,
+        }
+    );
+    assert_eq!(b.runs, 3);
+    assert_eq!(b.avg_secs(), 50);
+    assert_eq!(b.best_secs, Some(60));
+    assert_eq!(b.deaths, 3);
+    assert_eq!(b.death_rate_percent(), 67);
+
+    let total = stats.total();
+    assert_eq!(total.runs, a.runs + 3);
+    assert_eq!(total.deaths, 6);
+    assert_eq!(total.runs_with_deaths, 3);
+    assert_eq!(total.best_secs, Some(50));
+    assert_eq!(MapHistoryStats::default().total().death_rate_percent(), 0);
+    assert_eq!(MapHistoryStats::default().total().avg_secs(), 0);
+}
+
+#[test]
+fn saved_history_stats_merge_with_runs_finished_before_loading() {
+    let names = Names::default();
+    let now = Instant::now();
+    let mut tracker = MapTracker::new();
+    assert!(log(
+        &mut tracker,
+        &names,
+        now,
+        area("MapSyntheticLive", None)
+    ));
+    assert!(tracker.finish_active(now, true, INPUT));
+    assert_eq!(tracker.snapshot().history.areas.len(), 1);
+
+    let saved = MapHistoryStats::from_oldest_first(
+        parse_all_map_runs_csv(
+            "stamp,MapSyntheticLive,옛 이름,80,30,1,1\nstamp,MapSyntheticSaved,저장,80,40,0,1\n",
+        )
+        .iter()
+        .rev(),
+    );
+    assert!(tracker.seed_history_stats(saved.clone()));
+    assert!(!tracker.seed_history_stats(saved));
+    let history = tracker.snapshot().history;
+    let live = &history.areas[0];
+    assert_eq!(live.area_id, "MapSyntheticLive");
+    assert_eq!(live.name, "MapSyntheticLive");
+    assert_eq!(live.runs, 2);
+    assert_eq!(live.runs_with_deaths, 1);
+    assert_eq!(live.best_secs, Some(30));
+    assert_eq!(history.areas[1].area_id, "MapSyntheticSaved");
+
+    tracker.reset_session(now, true, INPUT);
+    assert_eq!(tracker.snapshot().history, history);
+    assert!(log(
+        &mut tracker,
+        &names,
+        now,
+        area("MapSyntheticSaved", None)
+    ));
+    assert!(tracker.finish_active(now, true, INPUT));
+    assert_eq!(tracker.snapshot().history.areas[1].runs, 2);
 }

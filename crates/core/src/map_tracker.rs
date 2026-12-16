@@ -314,12 +314,18 @@ pub struct MapRunRecord {
 }
 
 pub fn parse_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
+    let mut runs = parse_all_map_runs_csv(text);
+    runs.truncate(MAX_RECENT_RUNS);
+    runs
+}
+
+/// Every valid row, newest first.
+pub fn parse_all_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
     text.strip_prefix('\u{feff}')
         .unwrap_or(text)
         .lines()
         .rev()
         .filter_map(parse_map_run_row)
-        .take(MAX_RECENT_RUNS)
         .collect()
 }
 
@@ -440,10 +446,131 @@ pub fn mechanic_stats(runs: &[MapRunRecord]) -> Vec<MechanicStat> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MapAreaStat {
+    pub area_id: String,
+    pub name: String,
+    pub runs: u32,
+    pub total_secs: u64,
+    /// Fastest run longer than zero seconds.
+    pub best_secs: Option<u64>,
+    pub deaths: u32,
+    pub runs_with_deaths: u32,
+}
+
+impl MapAreaStat {
+    fn new(area_id: &str) -> Self {
+        Self {
+            area_id: area_id.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn avg_secs(&self) -> u64 {
+        self.total_secs
+            .checked_div(u64::from(self.runs))
+            .unwrap_or(0)
+    }
+
+    /// Share of runs with at least one death, in whole percent.
+    pub fn death_rate_percent(&self) -> u32 {
+        if self.runs == 0 {
+            return 0;
+        }
+        let rate = (u64::from(self.runs_with_deaths) * 100 + u64::from(self.runs) / 2)
+            / u64::from(self.runs);
+        u32::try_from(rate).unwrap_or(u32::MAX)
+    }
+
+    fn add(&mut self, run: &MapRunRecord) {
+        if !run.name.is_empty() {
+            self.name.clone_from(&run.name);
+        }
+        self.runs = self.runs.saturating_add(1);
+        self.total_secs = self.total_secs.saturating_add(run.elapsed_secs);
+        if run.elapsed_secs > 0 {
+            self.best_secs = Some(
+                self.best_secs
+                    .map_or(run.elapsed_secs, |best| best.min(run.elapsed_secs)),
+            );
+        }
+        self.deaths = self.deaths.saturating_add(run.deaths);
+        if run.deaths > 0 {
+            self.runs_with_deaths = self.runs_with_deaths.saturating_add(1);
+        }
+    }
+
+    fn merge(&mut self, newer: &Self) {
+        if !newer.name.is_empty() {
+            self.name.clone_from(&newer.name);
+        }
+        self.runs = self.runs.saturating_add(newer.runs);
+        self.total_secs = self.total_secs.saturating_add(newer.total_secs);
+        self.best_secs = match (self.best_secs, newer.best_secs) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.deaths = self.deaths.saturating_add(newer.deaths);
+        self.runs_with_deaths = self.runs_with_deaths.saturating_add(newer.runs_with_deaths);
+    }
+}
+
+/// Per-map totals over every saved run, kept in first-seen order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MapHistoryStats {
+    pub areas: Vec<MapAreaStat>,
+}
+
+impl MapHistoryStats {
+    pub fn from_oldest_first<'a>(runs: impl IntoIterator<Item = &'a MapRunRecord>) -> Self {
+        let mut stats = Self::default();
+        for run in runs {
+            stats.add(run);
+        }
+        stats
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.areas.is_empty()
+    }
+
+    pub fn add(&mut self, run: &MapRunRecord) {
+        self.entry(&run.area_id).add(run);
+    }
+
+    /// Folds in totals recorded after `self`, so newer names win.
+    pub fn merge(&mut self, newer: &Self) {
+        for area in &newer.areas {
+            self.entry(&area.area_id).merge(area);
+        }
+    }
+
+    pub fn total(&self) -> MapAreaStat {
+        let mut total = MapAreaStat::default();
+        for area in &self.areas {
+            total.merge(area);
+        }
+        total.name.clear();
+        total
+    }
+
+    fn entry(&mut self, area_id: &str) -> &mut MapAreaStat {
+        let index = match self.areas.iter().position(|area| area.area_id == area_id) {
+            Some(index) => index,
+            None => {
+                self.areas.push(MapAreaStat::new(area_id));
+                self.areas.len() - 1
+            }
+        };
+        &mut self.areas[index]
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapTrackerSnapshot {
     pub current: Option<ActiveMapSnapshot>,
     pub stats: MapSessionStats,
     pub recent_runs: Vec<MapRunRecord>,
+    pub history: MapHistoryStats,
 }
 
 #[derive(PartialEq, Eq)]
@@ -483,6 +610,8 @@ pub struct MapTracker {
     stats: MapSessionStats,
     recent_runs: Vec<MapRunRecord>,
     history_seeded_or_reset: bool,
+    history: MapHistoryStats,
+    history_stats_seeded: bool,
     finished_csv: Vec<CampaignCsv>,
 }
 
@@ -503,6 +632,8 @@ impl Default for MapTracker {
             stats: MapSessionStats::default(),
             recent_runs: Vec::new(),
             history_seeded_or_reset: false,
+            history: MapHistoryStats::default(),
+            history_stats_seeded: false,
             finished_csv: Vec::new(),
         }
     }
@@ -869,6 +1000,7 @@ impl MapTracker {
                 escape_csv_note(&run.note),
             ),
         });
+        self.history.add(&run);
         self.recent_runs.insert(0, run);
         self.recent_runs.truncate(MAX_RECENT_RUNS);
         true
@@ -896,6 +1028,20 @@ impl MapTracker {
         true
     }
 
+    /// Adds the saved per-map totals once. Runs finished before the file was read count as newer.
+    pub fn seed_history_stats(&mut self, mut saved: MapHistoryStats) -> bool {
+        if self.history_stats_seeded {
+            return false;
+        }
+        self.history_stats_seeded = true;
+        if saved.is_empty() {
+            return false;
+        }
+        saved.merge(&self.history);
+        self.history = saved;
+        true
+    }
+
     pub fn take_finished_csv(&mut self) -> Vec<CampaignCsv> {
         std::mem::take(&mut self.finished_csv)
     }
@@ -916,6 +1062,7 @@ impl MapTracker {
             }),
             stats: self.stats.clone(),
             recent_runs: self.recent_runs.clone(),
+            history: self.history.clone(),
         }
     }
 }
