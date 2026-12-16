@@ -1188,7 +1188,7 @@ fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
     assert_eq!(base.map_tracker, Default::default());
     assert!(!base.map_tracker.hide_when_paused);
     assert!(base.map_tracker.track_side_areas);
-    assert!(base.map_tracker.track_league_mechanics);
+    assert!(base.map_tracker.untracked_mechanics.is_empty());
     assert!(!base.map_tracker.portal_reminder);
 
     let mut pending = base.clone();
@@ -1197,7 +1197,7 @@ fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
     pending.map_info.min_pack_size = 55;
     pending.map_tracker.hide_when_paused = true;
     pending.map_tracker.track_side_areas = false;
-    pending.map_tracker.track_league_mechanics = false;
+    pending.map_tracker.untracked_mechanics = vec!["harvest".into(), "blight".into()];
     pending.map_tracker.portal_reminder = true;
     assert_eq!(changed_count(&base, &pending), 7);
     assert_eq!(
@@ -1212,6 +1212,23 @@ fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
         save_settings(&path, &pending, &base, resolve).unwrap(),
         base
     );
+}
+
+#[test]
+fn untracked_mechanics_reject_unknown_names() {
+    let ok = Settings::parse(
+        Path::new("settings.toml"),
+        "[map_tracker]\nuntracked_mechanics = [\"harvest\", \"maven\"]\n",
+    )
+    .unwrap();
+    assert_eq!(ok.map_tracker.untracked_mechanics, ["harvest", "maven"]);
+    let d = Settings::parse(
+        Path::new("settings.toml"),
+        "[map_tracker]\nuntracked_mechanics = [\"수확\"]\n",
+    )
+    .unwrap_err();
+    assert!(d.message.contains("`수확`"), "{}", d.message);
+    assert!(d.message.contains("harvest"), "{}", d.message);
 }
 
 #[test]

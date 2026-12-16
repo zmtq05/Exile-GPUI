@@ -48,6 +48,7 @@ toggle_anoints = ""
 toggle_notepad = ""
 toggle_alarm = ""
 toggle_map_tracker = ""
+map_info_recall = ""
 fast_travel = ""
 custom_macros = ""
 
@@ -74,12 +75,13 @@ ignored = []
 min_quantity = 0
 min_rarity = 0
 min_pack_size = 0
+recall_hold = true
 
 [map_tracker]
 enabled = true
 hide_when_paused = false
 track_side_areas = true
-track_league_mechanics = true
+untracked_mechanics = []
 portal_reminder = false
 
 [qol]

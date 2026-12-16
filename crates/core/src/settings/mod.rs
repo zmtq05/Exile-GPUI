@@ -130,6 +130,8 @@ pub struct Hotkeys {
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_map_tracker: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
+    pub map_info_recall: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
     pub fast_travel: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub custom_macros: Option<Hotkey>,
@@ -347,7 +349,9 @@ pub struct MapTrackerSettings {
     pub enabled: bool,
     pub hide_when_paused: bool,
     pub track_side_areas: bool,
-    pub track_league_mechanics: bool,
+    /// 감지하지 않을 리그 콘텐츠의 [`LeagueMechanic::id`].
+    #[serde(deserialize_with = "validate::league_mechanics")]
+    pub untracked_mechanics: Vec<String>,
     pub portal_reminder: bool,
 }
 
@@ -357,7 +361,7 @@ impl Default for MapTrackerSettings {
             enabled: true,
             hide_when_paused: false,
             track_side_areas: true,
-            track_league_mechanics: true,
+            untracked_mechanics: Vec::new(),
             portal_reminder: false,
         }
     }
@@ -525,6 +529,7 @@ impl Settings {
                         settings.guide.enabled
                     }
                     ToggleMapTracker => settings.map_tracker.enabled,
+                    MapInfoRecall => settings.map_info.enabled,
                     ToggleCheatSheet => settings.cheatsheets.enabled,
                     ToggleAnoints => settings.anoints.enabled,
                     ToggleNotepad => settings.qol.notepad_enabled,
@@ -565,7 +570,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 59] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 61] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -620,6 +625,7 @@ setting_keys! {
         ToggleNotepad => toggle_notepad: OptionalHotkey,
         ToggleAlarm => toggle_alarm: OptionalHotkey,
         ToggleMapTracker => toggle_map_tracker: OptionalHotkey,
+        MapInfoRecall => map_info_recall: OptionalHotkey,
         FastTravel => fast_travel: OptionalHotkey,
         CustomMacros => custom_macros: OptionalHotkey,
     },
@@ -641,12 +647,13 @@ setting_keys! {
         MapInfoMinQuantity => min_quantity: Number,
         MapInfoMinRarity => min_rarity: Number,
         MapInfoMinPackSize => min_pack_size: Number,
+        MapInfoRecallHold => recall_hold: Flag,
     },
     map_tracker {
         MapTrackerEnabled => enabled: Flag,
         MapTrackerHideWhenPaused => hide_when_paused: Flag,
         MapTrackerTrackSideAreas => track_side_areas: Flag,
-        MapTrackerTrackLeagueMechanics => track_league_mechanics: Flag,
+        MapTrackerUntrackedMechanics => untracked_mechanics: Strings,
         MapTrackerPortalReminder => portal_reminder: Flag,
     },
     qol {
@@ -688,9 +695,10 @@ impl SettingKey {
             Self::MapInfoMinQuantity => "수량",
             Self::MapInfoMinRarity => "희귀도",
             Self::MapInfoMinPackSize => "무리 규모",
+            Self::MapInfoRecallHold => "누르는 동안만 표시",
             Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
-            Self::MapTrackerTrackLeagueMechanics => "리그 콘텐츠 감지",
+            Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
             Self::MapTrackerPortalReminder => "복귀 시 콘텐츠 리마인더",
             Self::CheatSheetsEnabled => "치트시트",
             Self::NotepadEnabled => "메모장",

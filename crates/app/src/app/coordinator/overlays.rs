@@ -5,6 +5,7 @@ use exile_core::{
     ids::AreaId,
     input::{ActionKey, ActionPhase},
     item_menu::ItemMenu,
+    map_info::MapReport,
 };
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -189,6 +190,10 @@ pub(super) struct TransientOverlays {
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
+    /// 마지막으로 Omni 키로 확인한 지도. 다시 보기 키가 이것을 다시 연다.
+    pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
+    /// 지금 열린 지도 정보 창을 다시 보기 키가 열었는지.
+    pub(super) map_info_recalled: bool,
     pub(super) cheatsheet: OverlaySlot<CheatSheetWindow>,
     pub(super) alarm: OverlaySlot<crate::ui::notepad::AlarmWindow>,
     pub(super) anoints: OverlaySlot<crate::ui::anoints::AnointsWindow>,
@@ -207,6 +212,7 @@ impl TransientOverlays {
     }
 
     pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
+        self.map_info_recalled = false;
         let (popup, links) = self.map_info.take()?;
         popup.close(cx);
         if let Some(acquire) = &self.acquire {

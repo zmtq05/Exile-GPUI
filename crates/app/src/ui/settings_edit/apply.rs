@@ -264,11 +264,13 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | ToggleGuideSelect | GuideEnabled | LayoutScale | HintScale | LookaheadSteps
         | VendorAlert | VendorAlertMaxLevel => SettingsSection::Guide,
         MapInfoEnabled | MapInfoCritical | MapInfoWarn | MapInfoIgnored | MapInfoMinQuantity
-        | MapInfoMinRarity | MapInfoMinPackSize => SettingsSection::MapInfo,
+        | MapInfoMinRarity | MapInfoMinPackSize | MapInfoRecall | MapInfoRecallHold => {
+            SettingsSection::MapInfo
+        }
         MapTrackerEnabled
         | MapTrackerHideWhenPaused
         | MapTrackerTrackSideAreas
-        | MapTrackerTrackLeagueMechanics
+        | MapTrackerUntrackedMechanics
         | MapTrackerPortalReminder
         | ToggleMapTracker => SettingsSection::MapTracker,
         CheatSheetsEnabled | CheatSheetsEssenceTooltip | ToggleCheatSheet => {

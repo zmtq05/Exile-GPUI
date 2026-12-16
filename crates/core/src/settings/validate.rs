@@ -9,6 +9,7 @@ use crate::input::bindings::{
     BindingError, ResolvedKey, build_tables_focused, build_tables_for_game,
 };
 use crate::map_info::{MapInfoSettings, all_rules};
+use crate::map_tracker::LeagueMechanic;
 
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError,
@@ -130,6 +131,17 @@ pub(super) fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, 
     }
 }
 
+pub(super) fn league_mechanics<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let ids = Vec::<String>::deserialize(d)?;
+    if let Some(unknown) = ids.iter().find(|id| LeagueMechanic::from_id(id).is_none()) {
+        let known = LeagueMechanic::ALL.map(LeagueMechanic::id).join(", ");
+        return Err(de::Error::custom(format!(
+            "알 수 없는 콘텐츠 `{unknown}`입니다. 쓸 수 있는 이름: {known}"
+        )));
+    }
+    Ok(ids)
+}
+
 pub fn binding_label(name: &'static str) -> &'static str {
     match name {
         "guide_prev" => "이전 단계",
@@ -148,6 +160,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_alarm" => "알람 열기",
         "toggle_anoints" => "성유 / 감정 열기",
         "toggle_map_tracker" => "맵핑 트래커 열기",
+        "map_info_recall" => "지도 정보 다시 보기",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",

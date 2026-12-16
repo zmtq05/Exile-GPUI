@@ -1,4 +1,4 @@
-use exile_core::{cheatsheets::SheetTab, settings::SettingKey};
+use exile_core::{cheatsheets::SheetTab, map_tracker::LeagueMechanic, settings::SettingKey};
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
 
@@ -33,7 +33,6 @@ impl SettingsWindow {
                                 SettingKey::MapTrackerTrackSideAreas,
                                 settings.map_tracker.track_side_areas,
                             ),
-                            (SettingKey::MapTrackerTrackLeagueMechanics, settings.map_tracker.track_league_mechanics),
                             (SettingKey::MapTrackerPortalReminder, settings.map_tracker.portal_reminder),
                         ]
                         .map(|(key, checked)| {
@@ -46,6 +45,7 @@ impl SettingsWindow {
                                 cx,
                             )
                         }).into_iter().chain([
+                            self.mechanic_chips_row(scale, cx),
                             theme::settings_card_row(theme, scale)
                                 .text_size(theme.px(theme::TEXT_MD, scale))
                                 .text_color(theme::DIM_TEXT)
@@ -81,6 +81,51 @@ impl SettingsWindow {
                 )
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
+    }
+
+    fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let ready = settings.map_tracker.enabled && !self.edits.is_saving();
+        let chips = LeagueMechanic::ALL.map(|mechanic| {
+            let id = mechanic.id();
+            let tracked = !settings
+                .map_tracker
+                .untracked_mechanics
+                .iter()
+                .any(|untracked| untracked == id);
+            theme::filter_chip(mechanic.label(), tracked, theme, scale)
+                .id(id)
+                .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
+                .when(ready, |chip| {
+                    chip.on_click(cx.listener(move |this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.edits.edit_string_list(
+                                SettingKey::MapTrackerUntrackedMechanics,
+                                |list| {
+                                    if tracked {
+                                        list.push(id.to_owned());
+                                    } else {
+                                        list.retain(|untracked| untracked != id);
+                                    }
+                                },
+                            );
+                            cx.notify();
+                        }
+                    }))
+                })
+        });
+        self.field_row(
+            SettingKey::MapTrackerUntrackedMechanics,
+            Some(SettingKey::MapTrackerUntrackedMechanics.label()),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(theme.px(6., scale))
+                .children(chips),
+            scale,
+            cx,
+        )
     }
 
     pub(super) fn refresh_user_sheets(&mut self, cx: &Context<Self>) {
