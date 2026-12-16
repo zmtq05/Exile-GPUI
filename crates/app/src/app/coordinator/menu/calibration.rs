@@ -149,12 +149,17 @@ impl Coordinator {
         let Some(test) = self.calibration.test.take_if(|test| test.id == id) else {
             return;
         };
-        if self
+        let current_token = self
             .menu_state
             .capture
             .finish(id, self.foreground_epoch.current())
-            .is_none()
-        {
+            .is_some();
+        // The foreground-loss event can still be queued behind this result, so ask Windows too.
+        let game_foreground = self
+            .attached
+            .as_ref()
+            .is_some_and(|current| game::foreground_pid() == Some(current.game.pid));
+        if !current_token || !game_foreground {
             // The user left the game mid-test: drop the stale result and keep their focus.
             if let Some(handoff) = self.calibration.settings_handoff.take()
                 && let Some((_, settings)) = self
