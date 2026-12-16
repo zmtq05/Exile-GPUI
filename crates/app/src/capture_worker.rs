@@ -9,7 +9,7 @@ use exile_platform::{
     game,
 };
 use std::{
-    collections::HashMap,
+    borrow::Cow,
     path::PathBuf,
     sync::{
         Arc,
@@ -210,47 +210,47 @@ fn perform(
             })
         }
         CaptureJob::Detect {
-            targets,
+            mut targets,
             client_size,
             tolerance,
             save_failed,
         } => {
-            let regions: Vec<PhysicalRect> = targets
-                .iter()
-                .map(|target| search_region(target.rect, client_size))
-                .collect();
-            let mut remaining: HashMap<(i32, i32, u32, u32), usize> = HashMap::new();
-            for &region in &regions {
-                if region.width > 0 && region.height > 0 {
-                    *remaining
-                        .entry((region.x, region.y, region.width, region.height))
-                        .or_insert(0) += 1;
-                }
+            targets.retain_mut(|target| {
+                target.rect = search_region(target.rect, client_size);
+                target.rect.width != 0 && target.rect.height != 0
+            });
+            let Some(bounds) = targets.iter().map(|t| t.rect).reduce(covering_rect) else {
+                return Some(CaptureResult::NoMatch);
+            };
+            if stop.load(Ordering::Acquire) {
+                return None;
             }
-            let mut captured: HashMap<(i32, i32, u32, u32), Image> = HashMap::new();
+            let result = source.capture(bounds);
+            if stop.load(Ordering::Acquire) {
+                return None;
+            }
+            let frame = match result {
+                Ok(image) => image,
+                Err(error) => return Some(CaptureResult::Error(error)),
+            };
+
+            // 한 프레임을 공유하되, 다른 보정 영역의 픽셀을 비교하거나 저장하지 않는다.
             let mut failed = Vec::new();
-            for (target, region) in targets.into_iter().zip(regions) {
+            for target in targets {
                 if stop.load(Ordering::Acquire) {
                     return None;
                 }
-                if region.width == 0 || region.height == 0 {
-                    continue;
-                }
-                let key = (region.x, region.y, region.width, region.height);
-                let uses_left = remaining.get_mut(&key).map(|n| {
-                    *n -= 1;
-                    *n
-                });
-                let image = if let Some(cached) = captured.remove(&key) {
-                    cached
+                let image = if target.rect == bounds {
+                    Cow::Borrowed(&frame)
                 } else {
-                    let result = source.capture(region);
-                    if stop.load(Ordering::Acquire) {
-                        return None;
-                    }
-                    match result {
-                        Ok(image) => image,
-                        Err(error) => return Some(CaptureResult::Error(error)),
+                    let local = PhysicalRect {
+                        x: target.rect.x - bounds.x,
+                        y: target.rect.y - bounds.y,
+                        ..target.rect
+                    };
+                    match frame.crop(local) {
+                        Ok(crop) => Cow::Owned(crop),
+                        Err(error) => return Some(CaptureResult::Error(error.to_string())),
                     }
                 };
                 if find(&target.template, &image, tolerance).is_some() {
@@ -258,16 +258,8 @@ fn perform(
                         list_id: target.list_id,
                     });
                 }
-                let keep_cached = uses_left.unwrap_or(0) > 0;
                 if save_failed.is_some() && image.width > 0 && image.height > 0 {
-                    if keep_cached {
-                        failed.push((target.list_id, image.clone()));
-                        captured.insert(key, image);
-                    } else {
-                        failed.push((target.list_id, image));
-                    }
-                } else if keep_cached {
-                    captured.insert(key, image);
+                    failed.push((target.list_id, image));
                 }
             }
             if let Some(dir) = save_failed {
@@ -293,3 +285,20 @@ fn perform(
         }
     }
 }
+
+/// 클라이언트 안의 두 탐색 영역을 모두 포함하는 최소 사각형.
+fn covering_rect(a: PhysicalRect, b: PhysicalRect) -> PhysicalRect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    let right = (a.x as u32 + a.width).max(b.x as u32 + b.width);
+    let bottom = (a.y as u32 + a.height).max(b.y as u32 + b.height);
+    PhysicalRect {
+        x,
+        y,
+        width: right - x as u32,
+        height: bottom - y as u32,
+    }
+}
+
+#[cfg(test)]
+mod bench;

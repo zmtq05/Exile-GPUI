@@ -1,0 +1,114 @@
+//! cargo test -p exile-app --lib --release capture_worker::bench:: -- --ignored --nocapture
+//! 실제 창을 열지 않고 고정 BGRA 이미지에서 요청 영역을 복사한다. WGC·GPU 대기는 제외한다.
+
+use super::{CaptureJob, CaptureResult, CaptureSource, DetectTarget, Image, PhysicalRect, perform};
+use std::{
+    hint::black_box,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
+
+struct Frame {
+    image: Image,
+    calls: u32,
+    pixels: u32,
+}
+
+impl CaptureSource for Frame {
+    fn capture(&mut self, rect: PhysicalRect) -> Result<Image, String> {
+        self.calls += 1;
+        self.pixels += rect.width * rect.height;
+        Ok(self.image.crop(rect).unwrap())
+    }
+
+    fn client_size(&mut self) -> Result<(u32, u32), String> {
+        Ok((self.image.width, self.image.height))
+    }
+}
+
+#[test]
+#[ignore = "수동 감지 성능 비교"]
+fn synthetic_detection() {
+    const WARMUP: usize = 64;
+    const SAMPLES: usize = 512;
+    let mut bgra = vec![255; 1920 * 1080 * 4];
+    for (i, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+        pixel[0] = (i % 127) as u8;
+        pixel[1] = (i % 251) as u8;
+    }
+    let mut source = Frame {
+        image: Image::new(1920, 1080, bgra).unwrap(),
+        calls: 0,
+        pixels: 0,
+    };
+    let stop = AtomicBool::new(false);
+    let first = (160, 120);
+    let near = (240, 120);
+    let far = (1520, 800);
+    for (name, second, expected) in [
+        ("single", None, Some("A")),
+        ("same", Some(first), Some("B")),
+        ("near", Some(near), Some("B")),
+        ("far-first", Some(far), Some("A")),
+        ("far-second", Some(far), Some("B")),
+        ("far-miss", Some(far), None),
+    ] {
+        let make = |id: &str, (x, y)| {
+            let rect = PhysicalRect {
+                x,
+                y,
+                width: 64,
+                height: 24,
+            };
+            let mut image = source.image.crop(rect).unwrap();
+            if expected != Some(id) {
+                image.bgra[0] = 255; // 화면의 B 값은 0~126이므로 항상 불일치한다.
+            }
+            (rect, Arc::new(image))
+        };
+        let a = make("A", first);
+        let b = second.map(|pos| make("B", pos));
+        let mut samples = Vec::with_capacity(SAMPLES);
+        for i in 0..WARMUP + SAMPLES {
+            let mut targets = vec![DetectTarget {
+                list_id: "A".into(),
+                rect: a.0,
+                template: a.1.clone(),
+            }];
+            if let Some((rect, template)) = &b {
+                targets.push(DetectTarget {
+                    list_id: "B".into(),
+                    rect: *rect,
+                    template: template.clone(),
+                });
+            }
+            let job = CaptureJob::Detect {
+                targets,
+                client_size: source.client_size().unwrap(),
+                tolerance: 0,
+                save_failed: None,
+            };
+            source.calls = 0;
+            source.pixels = 0;
+            let start = Instant::now();
+            let result = black_box(perform(&mut source, job, &stop)).unwrap();
+            let elapsed = start.elapsed().as_nanos();
+            match result {
+                CaptureResult::Detected { list_id } => assert_eq!(Some(list_id.as_str()), expected),
+                CaptureResult::NoMatch => assert!(expected.is_none()),
+                other => panic!("{other:?}"),
+            }
+            if i >= WARMUP {
+                samples.push(elapsed);
+            }
+        }
+        samples.sort_unstable();
+        println!(
+            "{name} calls={} pixels={} p50_ns={} p95_ns={}",
+            source.calls,
+            source.pixels,
+            samples[SAMPLES / 2 - 1],
+            samples[(SAMPLES * 95).div_ceil(100) - 1],
+        );
+    }
+}
