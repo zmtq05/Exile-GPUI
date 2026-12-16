@@ -265,15 +265,16 @@ impl Coordinator {
         index: usize,
         generation: u64,
     ) {
-        // `cell` is the reward armed when the key went down, so a later pointer move cannot
-        // redirect it; it still has to be on screen.
+        // `cell` is the reward armed when the key went down. It must still be the shown reward
+        // under the pointer: a digit racing a pointer move in either order is dropped, not
+        // applied to the other reward.
         if self.foreground_epoch.accepts(generation)
             && let Some(&rank) = RewardRank::ALL.get(index)
             && self
                 .overlays
                 .cheatsheet
                 .as_ref()
-                .is_some_and(|popup| popup.shows(cx, cell))
+                .is_some_and(|popup| popup.still_targets(cx, cell))
             && let Some(key) = cell.key()
         {
             self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, Some(rank)));

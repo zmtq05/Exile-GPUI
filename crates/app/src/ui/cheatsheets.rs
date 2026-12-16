@@ -186,8 +186,7 @@ impl CheatSheetView {
         self.cell_hover.filter(|&cell| self.shows_rank_cell(cell))
     }
 
-    /// A digit queued before a filter change must not revive a reward that is now hidden.
-    pub fn shows_rank_cell(&self, cell: RankCell) -> bool {
+    fn shows_rank_cell(&self, cell: RankCell) -> bool {
         let tab = SheetTab::Betrayal;
         let Some(row) = sheet(tab).rows.get(cell.row) else {
             return false;
@@ -922,10 +921,12 @@ impl CheatSheetWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn shows(&self, cx: &mut AsyncApp, cell: RankCell) -> bool {
+    /// True only while `cell` is both shown and still under the pointer, so a digit armed for
+    /// one reward never lands on another or on a reward the pointer has already left.
+    pub(crate) fn still_targets(&self, cx: &mut AsyncApp, cell: RankCell) -> bool {
         self.window
             .handle()
-            .read_with(&*cx, |view, _| view.shows_rank_cell(cell))
+            .read_with(&*cx, |view, _| view.rank_target() == Some(cell))
             .unwrap_or(false)
     }
 
