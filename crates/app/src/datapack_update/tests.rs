@@ -398,7 +398,7 @@ fn background_states_read_as_settings_labels_and_notices() {
             UpdateState::Ready {
                 patch: NEW_PATCH.into(),
             },
-            "패치 3.29.3.5 준비됨 | 다시 시작하면 적용됩니다",
+            "패치 3.29.3.5 준비됨 | 재시작하면 적용됩니다",
         ),
         (
             UpdateState::Failed("데이터 팩 서버가 오류로 응답했습니다".into()),
@@ -423,7 +423,7 @@ fn background_states_read_as_settings_labels_and_notices() {
             patch: NEW_PATCH.into()
         }),
         Some((
-            format!("데이터 팩 패치 {NEW_PATCH}를 받았습니다. 다시 시작하면 적용됩니다"),
+            format!("데이터 팩 패치 {NEW_PATCH}를 받았습니다. 재시작하면 적용됩니다"),
             NoticeLevel::Info
         ))
     );

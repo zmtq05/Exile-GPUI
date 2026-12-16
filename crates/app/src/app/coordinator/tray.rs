@@ -20,6 +20,7 @@ use crate::{
         settings_door::{NativeSettings, settings_open_failed},
         windows::calibration_notice,
     },
+    copy::notice,
     session::{NoticeLevel, UiNotice},
     tray::{TrayCommand, tray_status},
     ui::settings_window::SettingsSection,
@@ -155,7 +156,7 @@ impl Coordinator {
             TrayCommand::Calibrate => {
                 if self.attached.is_none() {
                     self.windows.notices.push(calibration_notice(
-                        "게임에 연결된 뒤 보정할 수 있습니다",
+                        notice::CALIBRATION_NEEDS_GAME,
                         NoticeLevel::Error,
                     ));
                 } else if !self.slots.borrow().is_open() {

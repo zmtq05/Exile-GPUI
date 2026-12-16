@@ -11,14 +11,12 @@ use gpui::{
     SharedString, Window, WindowId, div, img, prelude::*, px, rgb, rgba,
 };
 
-use super::{
-    map_info::is_left_click,
-    theme::{self, Theme},
-};
+use super::theme::{self, Theme};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
     place_overlay_and_measure,
 };
+use crate::ui::widgets::is_left_click;
 
 const ICON_SIZE: u32 = 32;
 const PLACE_HOLD_MS: u128 = 250;

@@ -135,7 +135,7 @@ impl SettingsStore {
             }
             Err(error) => {
                 log::warn!(
-                    "데이터 팩 적용을 위해 다시 시작하지 못했습니다 ({:?})",
+                    "데이터 팩 적용을 위해 재시작하지 못했습니다 ({:?})",
                     error.kind()
                 );
                 self.set_datapack_restart_failed(cx);
@@ -288,7 +288,7 @@ impl SettingsStore {
                                 Ok(()) => ApplyResult::RestartStarted(section),
                                 Err(error) => {
                                     log::warn!(
-                                        "저장 후 앱을 다시 시작하지 못했습니다 ({:?})",
+                                        "저장 후 앱을 재시작하지 못했습니다 ({:?})",
                                         error.kind()
                                     );
                                     ApplyResult::RestartFailed

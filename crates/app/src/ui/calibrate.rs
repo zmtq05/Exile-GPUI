@@ -9,7 +9,9 @@ use gpui::{
     ObjectFit, RenderImage, Rgba, StyledImage, Window, canvas, div, img, prelude::*,
 };
 
-use super::theme::{self, ButtonKind, Theme};
+use super::theme::{self, Theme};
+use super::widgets::{self, ButtonKind, is_left_click};
+use crate::copy::action;
 use crate::omni::CalibrationTarget;
 
 const MASK_ALPHA: f32 = 0.55;
@@ -417,14 +419,12 @@ impl Render for CalibrateView {
             )
         };
         let save = cx.listener(|view, event: &ClickEvent, _, cx| {
-            if super::map_info::is_left_click(event)
-                && view.state.as_ref().is_some_and(CalibrateState::can_save)
-            {
+            if is_left_click(event) && view.state.as_ref().is_some_and(CalibrateState::can_save) {
                 cx.emit(CalibrateEvent::Save);
             }
         });
         root.child(
-            theme::panel(theme, scale)
+            widgets::panel(theme, scale)
                 .bg(theme::BACKGROUND)
                 .id("calibrate-controls")
                 .absolute()
@@ -437,12 +437,12 @@ impl Render for CalibrateView {
                 .cursor_default()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    theme::overlay_header(self.target_name.clone(), None, theme, scale)
+                    widgets::overlay_header(self.target_name.clone(), None, theme, scale)
                         .px_0()
                         .gap(theme.px(2., scale))
                         .child(div().flex_1())
                         .child(
-                            theme::button(
+                            widgets::button(
                                 if panel_left {
                                     "오른쪽으로"
                                 } else {
@@ -458,23 +458,19 @@ impl Render for CalibrateView {
                             .debug_selector(|| "calibrate-move".into())
                             .on_click(cx.listener(
                                 move |view, event: &ClickEvent, _, cx| {
-                                    if super::map_info::is_left_click(event) {
+                                    if is_left_click(event) {
                                         view.panel_left = !panel_left;
                                         cx.notify();
                                     }
                                 },
                             )),
                         )
-                        .child(
-                            theme::header_close(theme, scale)
-                                .id("calibrate-close")
-                                .debug_selector(|| "calibrate-close".into())
-                                .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                                    if super::map_info::is_left_click(event) {
-                                        cx.emit(CalibrateEvent::Cancel);
-                                    }
-                                })),
-                        ),
+                        .child(widgets::close_button(
+                            "calibrate-close",
+                            cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel)),
+                            theme,
+                            scale,
+                        )),
                 )
                 .when_some(selection, |panel, rect| {
                     let too_small = !selection_large_enough(rect);
@@ -496,8 +492,8 @@ impl Render for CalibrateView {
                     )
                 })
                 .child(
-                    theme::button(
-                        "저장",
+                    widgets::button(
+                        action::SAVE,
                         if can_save {
                             ButtonKind::Primary
                         } else {

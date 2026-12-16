@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::{
+    copy::{feature, status},
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
 };
@@ -21,9 +22,11 @@ use super::{
     SessionModel,
     character_settings::{CharacterModal, CharacterSettings},
     hotkey_record::gpui_key_name,
-    text_input::{TextInput, TextInputClipboard, TextInputEvent},
+    text_input::{TextInput, TextInputEvent},
 };
 
+#[cfg(test)]
+use super::text_input::TextInputClipboard;
 mod character_modal;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
@@ -34,7 +37,14 @@ mod persistence;
 mod qol;
 mod sections;
 
-use editing::{PendingInputFocus, SearchEdits, SettingsEdits, issue};
+use editing::{InputPress, PendingInputFocus, SearchEdits, SettingsEdits, issue};
+
+#[derive(Clone, Copy)]
+enum ButtonPress {
+    Left,
+    Action,
+    Edit,
+}
 
 /// 설정의 보정 [테스트]가 지금 게임 화면에서 감지한 결과.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,13 +147,13 @@ impl SettingsSection {
             Self::General => "일반",
             Self::Advanced => "고급",
             Self::Guide => "액트 가이드",
-            Self::MapInfo => "지도 정보",
-            Self::MapTracker => "맵핑 트래커",
-            Self::CheatSheets => "치트시트",
-            Self::Anoints => "성유 / 감정",
+            Self::MapInfo => feature::MAP_INFO,
+            Self::MapTracker => feature::MAP_TRACKER,
+            Self::CheatSheets => feature::CHEAT_SHEETS,
+            Self::Anoints => feature::ANOINTS,
             Self::Qol => "편의 도구",
             Self::ChatMacros => "채팅 매크로",
-            Self::SearchStrings => "검색 목록",
+            Self::SearchStrings => feature::SEARCH_LISTS,
         }
     }
 }
@@ -293,12 +303,10 @@ pub struct SettingsWindow {
     size_input: Entity<TextInput>,
     size_blur: SizeBlur,
     size_error: bool,
-    /// `Some(true)` after a copy lands, `Some(false)` after it fails.
-    copy_diagnostics_result: Option<bool>,
+    diagnostics_feedback: super::widgets::CopyFeedback,
     shortcut_error: Option<String>,
     shortcut_task: Option<Task<()>>,
     user_sheets: Vec<super::cheatsheets::UserSheetEntry>,
-    copy_diagnostics_task: Option<Task<()>>,
     map_mod_search: Entity<TextInput>,
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
@@ -524,11 +532,10 @@ impl SettingsWindow {
             size_input,
             size_blur: SizeBlur::Idle,
             size_error: false,
-            copy_diagnostics_result: None,
+            diagnostics_feedback: Default::default(),
             shortcut_error: None,
             shortcut_task: None,
             user_sheets: Vec::new(),
-            copy_diagnostics_task: None,
             map_mod_search,
             map_mod_query: String::new(),
             hotkey,
@@ -568,6 +575,41 @@ impl SettingsWindow {
         this
     }
 
+    fn bind_button(
+        button: gpui::Stateful<gpui::Div>,
+        enabled: bool,
+        mode: ButtonPress,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        use super::widgets::{is_action_click, is_left_click};
+        use gpui::prelude::*;
+        let blocked = move |view: &Self, cx: &gpui::App| {
+            matches!(mode, ButtonPress::Edit) && view.edits.is_saving() || view.any_composing(cx)
+        };
+        button
+            .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                if blocked(this, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .when(enabled, |button| {
+                button.on_click(cx.listener(move |this, event, _, cx| {
+                    let activate = match mode {
+                        ButtonPress::Left => is_left_click(event),
+                        ButtonPress::Action => is_action_click(event),
+                        ButtonPress::Edit => {
+                            !matches!(event, gpui::ClickEvent::Mouse(_)) || is_left_click(event)
+                        }
+                    };
+                    if activate && !blocked(this, cx) {
+                        action(this, cx);
+                    }
+                }))
+            })
+    }
+
     fn block_composing_press(
         &mut self,
         _: &MouseDownEvent,
@@ -585,9 +627,9 @@ impl SettingsWindow {
         let debug = &model.debug;
         let game = model.session.game().token();
         let log_reader = match model.session.log_status_label() {
-            "파일 없음" => "missing",
-            "읽기 오류" => "error",
-            "정상" if debug.last_log_line.is_some() => "reading",
+            status::FILE_MISSING => "missing",
+            status::READ_ERROR => "error",
+            status::OK if debug.last_log_line.is_some() => "reading",
             _ => "waiting",
         };
         let input_hook = if debug
@@ -619,16 +661,9 @@ impl SettingsWindow {
             pack.meta.format_version,
             debug.log_paused,
         );
-        let written = TextInputClipboard::copy_text(summary, cx);
-        self.copy_diagnostics_result = None;
-        self.copy_diagnostics_task = Some(cx.spawn(async move |view, cx| {
-            let copied = written.await;
-            let _ = view.update(cx, |view, cx| {
-                view.copy_diagnostics_task = None;
-                view.copy_diagnostics_result = Some(copied);
-                cx.notify();
-            });
-        }));
+        self.diagnostics_feedback.clear();
+        self.diagnostics_feedback
+            .copy(summary, cx, |view| Some(&mut view.diagnostics_feedback));
     }
 
     /// A dirty window only arms the warning band. Its `변경 버리고 닫기` button is the only way to

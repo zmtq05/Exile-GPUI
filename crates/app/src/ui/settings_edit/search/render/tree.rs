@@ -1,13 +1,15 @@
 //! The strings tree of the search-strings settings and its row editor.
 
+use crate::copy::{action, status};
 use crate::omni::CalibrationNeed;
 use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
 use gpui::{Div, FontWeight, div, prelude::*};
 
 use super::super::super::reorder::{self, DraggedRow};
-use super::super::{Action, CopyFeedback, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
-use super::{SearchSection, single_line};
-use crate::ui::theme::{self, ButtonKind};
+use super::super::{Action, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
+use super::SearchSection;
+use crate::ui::theme::{self};
+use crate::ui::widgets::{self, ButtonKind, single_line};
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -63,7 +65,7 @@ impl SearchSection<'_, '_> {
                         )
                         .children(dot(index, None))
                         .when(!list.enabled, |row| {
-                            row.child(self.caption("끔", theme::DIM_TEXT))
+                            row.child(self.caption(status::OFF, theme::DIM_TEXT))
                         })
                         .child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT)),
                     selected,
@@ -148,7 +150,7 @@ impl SearchSection<'_, '_> {
             for (entry_index, entry) in list.entries.iter().enumerate() {
                 let selected = selected_list && ready.selected_entry == Some(entry_index);
                 let badge = match &entry.body {
-                    _ if !entry.enabled() => "끔".into(),
+                    _ if !entry.enabled() => status::OFF.into(),
                     EntryBody::Strings(strings) => strings.len().to_string(),
                     EntryBody::Template { .. } => "숫자".into(),
                 };
@@ -244,7 +246,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.button(
                             "search-add-list",
-                            "+ 목록",
+                            format!("{} 목록", theme::glyph::PLUS),
                             ButtonKind::Quiet,
                             true,
                             Action::AddForm(true),
@@ -256,7 +258,7 @@ impl SearchSection<'_, '_> {
                 self.row().px(self.px(6.)).child(
                     self.button(
                         "search-add-universal-string",
-                        "+ 범용 문자열",
+                        format!("{} 범용 문자열", theme::glyph::PLUS),
                         ButtonKind::Primary,
                         !ready.adding_list,
                         Action::AddUniversalString,
@@ -282,14 +284,14 @@ impl SearchSection<'_, '_> {
                     .border_color(theme::LINE)
                     .child(self.button(
                         "search-add-strings",
-                        "+ 문자열",
+                        format!("{} 문자열", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         ready.list().is_some(),
                         Action::AddEntry(false),
                     ))
                     .child(self.button(
                         "search-add-template",
-                        "+ 숫자",
+                        format!("{} 숫자", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         ready.list().is_some(),
                         Action::AddEntry(true),
@@ -323,14 +325,14 @@ impl SearchSection<'_, '_> {
                         .justify_end()
                         .child(self.button(
                             "search-add-list-cancel",
-                            "취소",
+                            action::CANCEL,
                             ButtonKind::Quiet,
                             true,
                             Action::AddForm(false),
                         ))
                         .child(self.button(
                             "search-add-list-submit",
-                            "추가",
+                            action::ADD,
                             ButtonKind::Primary,
                             error.is_none() || self.composing,
                             Action::AddList,
@@ -353,8 +355,8 @@ impl SearchSection<'_, '_> {
                 ready.copy_expression().is_some() || self.composing,
                 &Action::CopyExpression,
             );
-            let copied = !self.composing && ready.copy_feedback == Some(CopyFeedback::Copied);
-            let copy_button = theme::settings_control(
+            let copied = !self.composing && ready.copy_feedback.copied();
+            let copy_button = widgets::settings_control(
                 "",
                 ButtonKind::Normal.enabled(copy_enabled),
                 self.theme,
@@ -373,7 +375,7 @@ impl SearchSection<'_, '_> {
                         .justify_center()
                         .text_color(theme::POSITIVE_TEXT)
                         .debug_selector(|| "search-copy-expression-copied".into())
-                        .child("복사됨"),
+                        .child(status::COPIED),
                 )
             });
             return panel
@@ -447,10 +449,14 @@ impl SearchSection<'_, '_> {
                                 .gap(self.px(4.))
                                 .cursor_pointer()
                                 .child(self.caption(
-                                    if list.enabled { "켬" } else { "끔" },
+                                    if list.enabled {
+                                        status::ON
+                                    } else {
+                                        status::OFF
+                                    },
                                     theme::MUTED_TEXT,
                                 ))
-                                .child(theme::settings_toggle(
+                                .child(widgets::settings_toggle(
                                     list.enabled,
                                     self.theme,
                                     self.scale,
@@ -473,14 +479,14 @@ impl SearchSection<'_, '_> {
                     .flex_wrap()
                     .child(self.button(
                         "search-add-entry-string",
-                        "+ 문자열 항목",
+                        format!("{} 문자열 항목", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         true,
                         Action::AddEntry(false),
                     ))
                     .child(self.button(
                         "search-add-entry-template",
-                        "+ 숫자 항목",
+                        format!("{} 숫자 항목", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         true,
                         Action::AddEntry(true),

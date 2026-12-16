@@ -128,7 +128,7 @@ fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
         ) -> impl IntoElement {
             let theme = cx.global::<Theme>();
             self.0.set(theme.overlay_opacity);
-            crate::ui::theme::panel(theme, 1.).size_full()
+            crate::ui::widgets::panel(theme, 1.).size_full()
         }
     }
 
@@ -564,7 +564,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     assert!(cx.debug_bounds(track).is_none());
     assert!(
         cx.debug_bounds(
-            "settings-datapack-update-unsaved:바뀐 설정을 저장하면 다시 시작하면서 함께 적용됩니다"
+            "settings-datapack-update-unsaved:바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
         )
         .is_some()
     );
@@ -1076,7 +1076,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     };
     click(cx, restart);
     assert!(!restarting(cx));
-    let hint = "settings-datapack-update-unsaved:편의 도구에서 메모를 저장한 뒤 다시 시작하세요";
+    let hint = "settings-datapack-update-unsaved:편의 도구에서 메모를 저장한 뒤 재시작하세요";
     assert!(cx.debug_bounds(hint).is_some());
 
     click(cx, "settings-section-편의 도구");

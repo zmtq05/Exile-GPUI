@@ -4,9 +4,8 @@ use gpui::{
 
 use super::{
     icon_set::IconSet,
-    map_info::is_left_click,
-    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
+    widgets::{self, is_left_click, single_line},
 };
 
 pub enum ItemMenuEvent {
@@ -145,7 +144,7 @@ impl Render for ItemMenuWindow {
         });
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
-            theme::rail_row(
+            widgets::rail_row(
                 false,
                 Some(format!("item-link-{index}").into()),
                 theme,
@@ -166,10 +165,10 @@ impl Render for ItemMenuWindow {
                     .min_w_0()
                     .truncate()
                     .debug_selector(move || format!("item-link-label-{index}"))
-                    .child(SharedString::from(label.replace(['\r', '\n'], " "))),
+                    .child(SharedString::from(single_line(label))),
             )
             .child(
-                theme::symbol(theme::glyph::EXTERNAL)
+                widgets::symbol(theme::glyph::EXTERNAL)
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(theme::DIM_TEXT),
             )
@@ -179,52 +178,33 @@ impl Render for ItemMenuWindow {
                 }
             }))
         });
-        let header = theme::overlay_header(self.title, None, theme, scale)
+        let header = widgets::overlay_header(self.title, None, theme, scale)
             .debug_selector(|| "item-menu-header".into())
             .child(div().flex_1())
-            .child(
-                theme::header_close(theme, scale)
-                    .id("item-menu-close")
-                    .debug_selector(|| "item-menu-close".into())
-                    .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
-                        if is_left_click(click) {
-                            cx.emit(ItemMenuEvent::Close);
-                        }
-                    })),
-            );
-        theme::panel_frame(theme, scale)
-            .size_full()
-            .gap_0()
-            .overflow_hidden()
-            .child(header)
-            .child(
-                theme::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            div()
-                                .id("item-links")
-                                .debug_selector(|| "item-links".into())
-                                .min_h_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .children(notes)
-                                .children(rows),
-                        )
-                        .child(vertical_scrollbar_in_gutter(
-                            &self.scroll,
-                            "item-menu",
-                            scale,
-                        )),
-                ),
+            .child(widgets::close_button(
+                "item-menu-close",
+                cx.listener(|_, _, _, cx| cx.emit(ItemMenuEvent::Close)),
+                theme,
+                scale,
+            ));
+        let body = widgets::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
+            widgets::scroll_area_in_gutter(
+                div()
+                    .id("item-links")
+                    .debug_selector(|| "item-links".into())
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .children(notes)
+                    .children(rows),
+                &self.scroll,
+                "item-menu",
+                scale,
             )
+            .flex_1(),
+        );
+        widgets::overlay_panel(header, body, None, theme, scale)
+            .size_full()
             .into_any_element()
     }
 }
@@ -243,7 +223,7 @@ impl ItemMenuWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(theme.px(4., scale))
+                .rounded(theme.px(theme::RADIUS, scale))
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::FILL_STRONG))
                 .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
@@ -261,7 +241,7 @@ impl ItemMenuWindow {
                     )),
             }
         });
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .debug_selector(|| "item-menu-icon-row".into())
             .flex_row()

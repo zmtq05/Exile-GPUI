@@ -6,9 +6,10 @@ use gpui::{
 };
 
 use super::{
-    map_info::is_left_click,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, is_left_click},
 };
+use crate::copy::{action, feature};
 
 const HOLD_TIME: Duration = Duration::from_millis(250);
 const CELL_WIDTH: u32 = 88;
@@ -47,7 +48,7 @@ impl Render for SubmenuHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        theme::panel(theme, scale)
+        widgets::panel(theme, scale)
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::BODY_TEXT)
             .whitespace_nowrap()
@@ -231,37 +232,39 @@ impl Render for MenuWidget {
                 None,
                 self.modules
                     .guide
-                    .then_some(("가이드", Some(Command::Guide))),
-                Some(("설정", Some(Command::Settings))),
-                Some(("화면 보정", Some(Command::Calibrate))),
+                    .then_some((feature::GUIDE, Some(Command::Guide))),
+                Some((feature::SETTINGS, Some(Command::Settings))),
+                Some((feature::CALIBRATION, Some(Command::Calibrate))),
                 self.modules
                     .anoints
-                    .then_some(("성유 / 감정", Some(Command::Anoints))),
+                    .then_some((feature::ANOINTS, Some(Command::Anoints))),
                 self.modules
                     .cheatsheets
-                    .then_some(("치트시트", Some(Command::CheatSheet))),
+                    .then_some((feature::CHEAT_SHEETS, Some(Command::CheatSheet))),
                 self.modules
                     .map_tracker
-                    .then_some(("맵 기록", Some(Command::MapTracker))),
+                    .then_some((feature::MAP_TRACKER, Some(Command::MapTracker))),
             ],
             Some(Submenu::Settings) => [
                 None,
-                Some(("재시작", Some(Command::Restart))),
+                Some((action::RESTART, Some(Command::Restart))),
                 self.modules
                     .notepad
-                    .then_some(("고정 메모", Some(Command::Notepad))),
-                self.modules.alarm.then_some(("알람", Some(Command::Alarm))),
-                Some(("설정", None)),
+                    .then_some((feature::NOTEPAD, Some(Command::Notepad))),
+                self.modules
+                    .alarm
+                    .then_some((feature::ALARM, Some(Command::Alarm))),
+                Some((feature::SETTINGS, None)),
                 None,
                 None,
-                Some(("종료", Some(Command::Quit))),
+                Some((action::QUIT, Some(Command::Quit))),
                 None,
             ],
             Some(Submenu::Guide) => [
-                Some(("가이드 선택", Some(Command::GuideSelect))),
+                Some((feature::GUIDE_SELECT, Some(Command::GuideSelect))),
                 None,
                 None,
-                Some(("가이드", None)),
+                Some((feature::GUIDE, None)),
                 None,
                 None,
                 None,
@@ -273,7 +276,7 @@ impl Render for MenuWidget {
                 Some(("타이머", None)),
                 None,
                 None,
-                Some(("초기화", Some(Command::ResetTimer))),
+                Some((action::RESET, Some(Command::ResetTimer))),
                 None,
                 None,
                 None,
@@ -298,9 +301,9 @@ impl Render for MenuWidget {
                         slot.debug_selector(move || format!("menu-on-{label}"))
                     });
                     let button = if on {
-                        theme::button(label, ButtonKind::On, theme, scale)
+                        widgets::button(label, ButtonKind::On, theme, scale)
                     } else {
-                        theme::button(label, ButtonKind::Normal, theme, scale)
+                        widgets::button(label, ButtonKind::Normal, theme, scale)
                             .bg(theme.background())
                             .border_color(theme::LINE_STRONG)
                     }
@@ -369,7 +372,7 @@ impl Render for MenuWidget {
                     })
                 }))
         });
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .gap(gap)
             .p(gap)
@@ -436,7 +439,7 @@ mod tests {
         let (view, cx) = app.add_window_view(|_, _| {
             MenuWidget::new(WidgetModules::default(), WidgetActive::default())
         });
-        for label in ["가이드", "타이머", "치트시트", "맵 기록"] {
+        for label in ["가이드", "타이머", "치트시트", "맵핑 트래커"] {
             assert!(cx.debug_bounds(label).is_none(), "{label}");
         }
         assert!(cx.debug_bounds("화면 보정").is_some());
@@ -467,7 +470,7 @@ mod tests {
             ..WidgetActive::default()
         };
         let (_view, cx) = app.add_window_view(|_, _| MenuWidget::new(modules, active));
-        for selector in ["menu-on-가이드", "menu-on-맵 기록"] {
+        for selector in ["menu-on-가이드", "menu-on-맵핑 트래커"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
         for selector in [

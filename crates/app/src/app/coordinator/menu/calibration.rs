@@ -21,6 +21,7 @@ use crate::{
         },
     },
     capture_worker::{CaptureJob, CaptureResult, DetectTarget, current_context},
+    copy::notice,
     omni,
     overlay::request_place,
     session::NoticeLevel,
@@ -30,8 +31,8 @@ use crate::{
     },
 };
 
-const NO_GAME: &str = "게임에 연결된 뒤 보정할 수 있습니다";
-const NO_KEYBOARD_HOOK: &str = "키 입력 감시를 쓸 수 없음";
+const NO_GAME: &str = notice::CALIBRATION_NEEDS_GAME;
+const NO_KEYBOARD_HOOK: &str = notice::INPUT_HOOK_UNAVAILABLE;
 
 fn keyboard_hook_ready(current: &Attached) -> bool {
     current

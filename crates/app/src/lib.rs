@@ -9,6 +9,7 @@ pub mod calibration_store;
 pub mod capture_worker;
 #[cfg(windows)]
 pub mod cli;
+mod copy;
 mod datapack_update;
 #[cfg(windows)]
 mod dev_reload;

@@ -15,6 +15,7 @@ use crate::{
         item_menu::OpenItemMenu,
         windows::{attached_context, menu_rect, reset_wheel, submit_search},
     },
+    copy::feature,
     omni::{self, MenuEffect},
     overlay::request_place,
     paste::PasteOutcome,
@@ -310,7 +311,9 @@ impl Coordinator {
                         Ok(popup) => self.overlays.gem_cut = Some(popup),
                         Err(_) => {
                             log::warn!("젬 세공 패널 열기 실패");
-                            self.windows.notices.push(overlay_open_failed("젬 세공"));
+                            self.windows
+                                .notices
+                                .push(overlay_open_failed(feature::GEM_CUT));
                         }
                     },
                     Err(notice) => self.windows.notices.push(notice),
@@ -406,8 +409,10 @@ impl Coordinator {
                 ) {
                     Ok(popup) => self.overlays.map_info = Some((popup, links)),
                     Err(_) => {
-                        log::warn!("맵 모드 위험도 창 열기 실패");
-                        self.windows.notices.push(overlay_open_failed("지도 정보"));
+                        log::warn!("지도 정보 창 열기 실패");
+                        self.windows
+                            .notices
+                            .push(overlay_open_failed(feature::MAP_INFO));
                     }
                 }
             }

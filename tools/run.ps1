@@ -72,7 +72,7 @@ $dstPdb = Join-Path $installRoot 'exile_gpui.pdb'
 
 $external = @(Get-ExileProcesses | Where-Object { -not (Test-TargetProcess $_) })
 if ($external.Count -gt 0) {
-    Write-Host "target/ 밖에서 실행 중이거나 경로를 확인할 수 없는 exile-gpui.exe가 있습니다. 기존 앱의 트레이 또는 메뉴에서 '다시 시작'을 선택해 새 빌드로 교체하세요."
+    Write-Host "target/ 밖에서 실행 중이거나 경로를 확인할 수 없는 exile-gpui.exe가 있습니다. 기존 앱의 트레이 또는 메뉴에서 '재시작'을 선택해 새 빌드로 교체하세요."
 } elseif (Test-Path -LiteralPath $srcExe -PathType Leaf) {
     $null = New-Item -ItemType Directory -Force -Path $installRoot
     Copy-Item -LiteralPath $srcExe -Destination $dstExe -Force

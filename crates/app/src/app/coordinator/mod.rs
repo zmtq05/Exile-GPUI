@@ -50,6 +50,7 @@ use super::{
 };
 use crate::{
     capture_worker::CaptureResult,
+    copy::feature,
     dirs::AppDirs,
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
     overlay::{adopt_overlay, open_hidden_overlay},
@@ -266,13 +267,21 @@ pub(super) fn start(
     })?;
     let pob_notes = notes_entity.expect("PoB 노트 엔티티");
     let fixed_panels = [
-        (guide.hwnd(), WindowMode::Passive, "가이드"),
-        (debug.hwnd(), WindowMode::Passive, "디버그"),
+        (guide.hwnd(), WindowMode::Passive, feature::GUIDE),
+        (debug.hwnd(), WindowMode::Passive, feature::DEBUG),
         (menu_hwnd, WindowMode::Interactive, "검색"),
         (calibrate_hwnd, WindowMode::Interactive, "보정"),
-        (slot_panel.hwnd(), WindowMode::Interactive, "가이드 선택"),
-        (notepad_panel.hwnd(), WindowMode::Passive, "고정 메모"),
-        (notes_panel.hwnd(), WindowMode::Interactive, "PoB 노트"),
+        (
+            slot_panel.hwnd(),
+            WindowMode::Interactive,
+            feature::GUIDE_SELECT,
+        ),
+        (notepad_panel.hwnd(), WindowMode::Passive, feature::NOTEPAD),
+        (
+            notes_panel.hwnd(),
+            WindowMode::Interactive,
+            feature::POB_NOTES,
+        ),
     ];
     let slot_view = slot_entity.expect("가이드 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();

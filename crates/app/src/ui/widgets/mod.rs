@@ -1,0 +1,41 @@
+//! 창과 오버레이가 함께 쓰는 부품 목차. 새로 그리기 전에 여기 있는 것을 먼저 쓴다.
+//!
+//! - [`panel`]: 오버레이 껍데기(`overlay_panel`), 머리줄과 닫기(`overlay_header`, `close_button`),
+//!   푸터(`panel_footer`), 크기 측정(`measured_viewport`), 빈 상태, 구역 제목, 구분선
+//! - [`scroll`]: 스크롤바가 붙은 스크롤 영역(`scroll_area`, `scroll_area_in_gutter`)
+//! - [`modal`]: 배경 막과 가운데 카드(`modal_frame`, `modal_card`), Esc 표시(`with_esc_keycap`)
+//! - [`controls`]: 버튼(`button`, `ButtonKind`), 탭, 칩, 목록 줄, 체크 칸, 키 모양
+//! - [`settings`]: 설정 창의 28px 버튼, 토글, 스테퍼(`number_stepper`), 카드 줄, 슬라이더
+//! - [`input`]: 글자 칸의 안내 글(`input_with_placeholder`)과 읽기 전용 모양(`read_only_field`)
+//! - [`notice`]: 경고·오류 띠(`warning_banner`, `settings_notice`), 레벨 표시(`level_label`)
+//! - [`hold_confirm`]: 길게 눌러 확정하는 위험 버튼(`HoldConfirm`)
+//! - [`clipboard`]: 복사하고 결과를 보이는 상태(`CopyFeedback`)
+//! - [`rich_text`]: 가이드 한 줄(`rich_line`), 줄바꿈 지우기(`single_line`)
+//! - [`interaction`]: 클릭 구분(`is_left_click`, `is_action_click`)
+//!
+//! 색, 글자 크기, 여백, 기호는 [`super::theme`]에, 공용 문구는 `crate::copy`에 있다.
+
+mod clipboard;
+mod controls;
+mod hold_confirm;
+mod input;
+mod interaction;
+mod modal;
+mod notice;
+mod panel;
+mod rich_text;
+mod scroll;
+mod settings;
+
+pub use controls::*;
+pub use hold_confirm::*;
+pub use panel::*;
+
+pub(crate) use clipboard::*;
+pub(crate) use input::*;
+pub(crate) use interaction::*;
+pub(crate) use modal::*;
+pub(crate) use notice::*;
+pub(crate) use rich_text::*;
+pub(crate) use scroll::*;
+pub(crate) use settings::*;

@@ -1,8 +1,9 @@
 use super::{CharacterModal, SettingsWindow};
+use crate::copy::{action, feature};
 use crate::ui::{
-    character_settings::{CharacterEvent, gem_plan_counts, gems, is_action_click},
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
-    theme::{self, ButtonKind, Theme},
+    character_settings::{CharacterEvent, gem_plan_counts, gems},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
 };
 use exile_core::permanent_bonuses::{BONUSES, Bonus, max_selectable_count, selectable_count};
 use gpui::{Context, Div, FontWeight, Window, div, point, prelude::*, px};
@@ -50,14 +51,7 @@ impl SettingsWindow {
                 }
             })
         };
-        let backdrop = div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::rgba(0x000000aa))
-            .id("character-modal-backdrop")
-            .debug_selector(|| "character-modal-backdrop".into())
-            .on_click(close());
+
         let footer = div()
             .flex()
             .flex_shrink_0()
@@ -65,41 +59,31 @@ impl SettingsWindow {
             .px(padding)
             .py(theme.px(10., scale))
             .child(
-                theme::settings_control("닫기", ButtonKind::Normal, theme, scale)
-                    .gap(theme.px(5., scale))
-                    .child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
-                    .id("character-modal-close")
-                    .debug_selector(|| "character-modal-close".into())
-                    .on_click(close()),
+                widgets::with_esc_keycap(
+                    widgets::settings_control(action::CLOSE, ButtonKind::Normal, theme, scale),
+                    theme,
+                    scale,
+                )
+                .id("character-modal-close")
+                .debug_selector(|| "character-modal-close".into())
+                .on_click(close()),
             );
         let height = viewport.height - theme.px(48., scale);
-        let panel = div()
-            .occlude()
-            .flex()
-            .flex_col()
+        let panel = widgets::modal_card(theme, scale)
             .w(theme
                 .px(width, scale)
                 .min(viewport.width - theme.px(32., scale)))
             .h(theme.px(680., scale).min(height))
             .max_h(height)
-            .bg(theme::SETTINGS_BACKGROUND)
-            .border_1()
-            .border_color(theme::SETTINGS_CONTROL_BORDER)
-            .rounded(theme.px(theme::PANEL_RADIUS, scale))
             .debug_selector(move || selector.into())
             .children(content)
-            .child(theme::divider(scale))
+            .child(widgets::divider(scale))
             .child(footer);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(backdrop)
-                .child(panel),
-        )
+        Some(widgets::modal_frame(
+            panel,
+            "character-modal-backdrop",
+            close(),
+        ))
     }
 
     fn gems_content(&self, scale: f32, cx: &Context<Self>) -> [Div; 3] {
@@ -132,7 +116,7 @@ impl SettingsWindow {
                                     .text_size(theme.px(theme::TEXT_LG, scale))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::BONE)
-                                    .child("젬 계획"),
+                                    .child(feature::GEM_PLAN),
                             )
                             .child(
                                 div()
@@ -155,11 +139,7 @@ impl SettingsWindow {
                     .truncate()
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(theme::BODY_TEXT)
-                    .child(format!(
-                        "{}. {}",
-                        slot.number,
-                        slot.label.replace(['\r', '\n'], " ")
-                    )),
+                    .child(format!("{}. {}", slot.number, single_line(&slot.label))),
             )
             .when(!writable, |header| {
                 header.child(
@@ -183,7 +163,7 @@ impl SettingsWindow {
         .pb(padding);
         [
             header,
-            theme::divider(scale),
+            widgets::divider(scale),
             self.modal_body("character-gems-scroll", list, scale),
         ]
     }
@@ -217,7 +197,7 @@ impl SettingsWindow {
                     .text_size(theme.px(theme::TEXT_LG, scale))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::BONE)
-                    .child("캠페인 영구 보너스")
+                    .child(feature::CAMPAIGN_BONUSES)
                     .child(
                         div()
                             .debug_selector(move || {
@@ -226,11 +206,11 @@ impl SettingsWindow {
                             .child(format!("{checked}/{total}")),
                     ),
             )
-            .child(div().truncate().child(format!(
-                "{}. {}",
-                slot.number,
-                slot.label.replace(['\r', '\n'], " ")
-            )))
+            .child(
+                div()
+                    .truncate()
+                    .child(format!("{}. {}", slot.number, single_line(&slot.label))),
+            )
             .child(
                 div()
                     .text_color(theme::MUTED_TEXT)
@@ -284,7 +264,7 @@ impl SettingsWindow {
                 }
                 for bonus in items {
                     let checked = selected.contains(bonus.id);
-                    let row = theme::settings_toggle(checked, theme, scale)
+                    let row = widgets::settings_toggle(checked, theme, scale)
                         .w_full()
                         .justify_start()
                         .flex_shrink_0()
@@ -302,7 +282,7 @@ impl SettingsWindow {
                         })
                         .child(div().flex_1().min_w_0().child(bonus.effect))
                         .debug_selector(move || format!("character-bonus-{}", bonus.id))
-                        .when(writable, |row| theme::settings_control_hover(row, false))
+                        .when(writable, |row| widgets::settings_control_hover(row, false))
                         .id(bonus.id)
                         .when(writable, |row| {
                             row.on_click(cx.listener(move |this, click, _, cx| {
@@ -323,25 +303,22 @@ impl SettingsWindow {
         }
         [
             header,
-            theme::divider(scale),
+            widgets::divider(scale),
             self.modal_body("character-bonuses-scroll", list, scale),
         ]
     }
 
     fn modal_body(&self, id: &'static str, list: Div, scale: f32) -> Div {
-        div()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .child(
-                div()
-                    .id(id)
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.modal_scroll)
-                    .pr(theme::px(TRACK_WIDTH, scale))
-                    .child(list),
-            )
-            .child(vertical_scrollbar(&self.modal_scroll, id, scale))
+        widgets::scroll_area(
+            div()
+                .id(id)
+                .size_full()
+                .pr(theme::px(TRACK_WIDTH, scale))
+                .child(list),
+            &self.modal_scroll,
+            id,
+            scale,
+        )
+        .flex_1()
     }
 }

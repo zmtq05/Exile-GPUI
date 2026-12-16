@@ -296,7 +296,7 @@ impl Coordinator {
             DatapackRestartAction::RestartNow { patch } => {
                 match restart::spawn_without_settings() {
                     Ok(()) => {
-                        log::info!(target: LOG_TARGET, "새 데이터 팩(패치 {patch}) 적용을 위해 자동으로 다시 시작합니다");
+                        log::info!(target: LOG_TARGET, "새 데이터 팩(패치 {patch}) 적용을 위해 자동으로 재시작합니다");
                         true
                     }
                     Err(error) => {
@@ -305,7 +305,11 @@ impl Coordinator {
                         self.settings_wiring
                             .settings
                             .update(cx, |s, cx| s.set_datapack_restart_failed(cx));
-                        self.windows.notices.push(UiNotice::new(UPDATE_NOTICE, "새 데이터 팩을 적용하려다 다시 시작하지 못했습니다. 직접 다시 시작하세요", NoticeLevel::Error));
+                        self.windows.notices.push(UiNotice::new(
+                            UPDATE_NOTICE,
+                            "새 데이터 팩을 적용하려다 재시작하지 못했습니다. 직접 재시작하세요",
+                            NoticeLevel::Error,
+                        ));
                         false
                     }
                 }
@@ -358,7 +362,7 @@ impl Coordinator {
                 if ready {
                     self.windows.notices.push(UiNotice::new(
                         "dev-reload",
-                        "새 빌드 준비됨 — 트레이 또는 메뉴의 '다시 시작'으로 교체",
+                        "새 빌드 준비됨 — 트레이 또는 메뉴의 '재시작'으로 교체",
                         NoticeLevel::Info,
                     ));
                 }

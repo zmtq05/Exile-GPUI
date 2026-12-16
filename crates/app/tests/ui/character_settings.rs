@@ -1,4 +1,7 @@
-use exile_app::ui::character_settings::{ConfirmHold, HoldRelease, HoldTarget};
+use exile_app::ui::{
+    character_settings::HoldTarget,
+    widgets::{HoldConfirm, HoldRelease},
+};
 use gpui::{Bounds, point, px, size};
 use std::time::{Duration, Instant};
 
@@ -16,7 +19,7 @@ fn hold_release_distinguishes_short_presses_from_cancellations() {
             (inside, true, 1, 499, HoldRelease::TooShort),
             (inside, true, 1, 500, HoldRelease::Confirmed(target)),
         ] {
-            let mut held = ConfirmHold::default();
+            let mut held = HoldConfirm::default();
             held.begin(target, 1, start, bounds);
             assert_eq!(
                 held.release(

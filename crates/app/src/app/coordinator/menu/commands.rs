@@ -22,6 +22,7 @@ use crate::{
         saved_at,
         slots::{ImportErrorRoute, ImportOrigin, SlotImportError, SlotOverlay, import_error_route},
     },
+    copy::{feature, notice},
     restart,
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
@@ -58,7 +59,7 @@ fn finish_slot_import(
 fn manual_restart_failed(_: std::io::Error) -> UiNotice {
     UiNotice::new(
         "restart",
-        "앱을 다시 시작하지 못했습니다. 종료한 뒤 직접 실행하세요",
+        "앱을 재시작하지 못했습니다. 종료한 뒤 직접 실행하세요",
         NoticeLevel::Error,
     )
 }
@@ -267,7 +268,7 @@ impl Coordinator {
         }
         let (title, commands, travel) = match (action.key, action.phase) {
             (ActionKey::FastTravel, ActionPhase::Long) => (
-                "빠른 이동",
+                feature::FAST_TRAVEL,
                 chat_macros::fast_travel_menu(settings, self.settings.game),
                 true,
             ),
@@ -358,7 +359,7 @@ impl Coordinator {
                 log::warn!("아이템 링크 열기 실패");
                 self.windows.notices.push(UiNotice::new(
                     "item-url",
-                    "주소를 열지 못했습니다",
+                    notice::OPEN_URL_FAILED,
                     NoticeLevel::Error,
                 ));
             }
@@ -390,7 +391,7 @@ mod tests {
         assert_eq!(notice.level, NoticeLevel::Error);
         assert_eq!(
             notice.text,
-            "앱을 다시 시작하지 못했습니다. 종료한 뒤 직접 실행하세요"
+            "앱을 재시작하지 못했습니다. 종료한 뒤 직접 실행하세요"
         );
         assert!(!notice.text.contains(sentinel));
     }

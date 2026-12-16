@@ -5,6 +5,7 @@ use exile_core::{
     state::{GemChoice, SlotState, validate_skill_selection, validate_tree_selection},
 };
 
+use crate::copy::notice;
 use crate::slots::{RuntimeSlot, build_plan, read_only};
 
 use super::{NoticeLevel, Session, UiNotice};
@@ -40,7 +41,7 @@ impl Session {
             runtime.state.conditions = old;
             return Err(UiNotice::new(
                 "conditions",
-                "현재 조건에 보이는 가이드 단계가 없습니다",
+                notice::NO_VISIBLE_STEP,
                 NoticeLevel::Error,
             ));
         }
@@ -96,7 +97,7 @@ impl Session {
             runtime.state.acquired = old_acquired;
             return Err(UiNotice::new(
                 "reset-progress",
-                "현재 조건에 보이는 가이드 단계가 없습니다",
+                notice::NO_VISIBLE_STEP,
                 NoticeLevel::Error,
             ));
         }

@@ -4,11 +4,11 @@ use gpui::{
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
+use crate::copy::status;
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
+    widgets::{self, TRACK_WIDTH, is_left_click},
 };
 
 impl SettingsSection {
@@ -48,8 +48,7 @@ impl SettingsWindow {
         if section == SettingsSection::CheatSheets {
             self.refresh_user_sheets(cx);
         }
-        self.copy_diagnostics_task = None;
-        self.copy_diagnostics_result = None;
+        self.diagnostics_feedback.clear();
         self.shortcut_error = None;
         self.font_open = false;
         self.pending_input_focus = None;
@@ -199,7 +198,7 @@ impl SettingsWindow {
     fn close_warning(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let button = |id: &'static str, label: &'static str, kind, discard: bool| {
-            theme::settings_control(label, kind, theme, scale)
+            widgets::settings_control(label, kind, theme, scale)
                 .id(id)
                 .debug_selector(move || id.into())
                 .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -216,7 +215,7 @@ impl SettingsWindow {
                     }
                 }))
         };
-        theme::settings_notice(true, theme, scale)
+        widgets::settings_notice(true, theme, scale)
             .flex()
             .items_center()
             .flex_wrap()
@@ -231,13 +230,13 @@ impl SettingsWindow {
             .child(button(
                 "settings-close-keep",
                 "계속 편집",
-                theme::ButtonKind::Normal,
+                widgets::ButtonKind::Normal,
                 false,
             ))
             .child(button(
                 "settings-close-discard",
                 "변경 버리고 닫기",
-                theme::ButtonKind::Danger,
+                widgets::ButtonKind::Danger,
                 true,
             ))
     }
@@ -316,22 +315,20 @@ impl Render for SettingsWindow {
             .flex_col()
             .flex_shrink_0()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.nav_scroll)
             .gap(theme.px(2., scale));
         for (index, (label, sections)) in SettingsSection::GROUPS.into_iter().enumerate() {
             if index > 0 {
                 nav = nav.child(
-                    div()
-                        .flex_shrink_0()
+                    widgets::divider(scale)
+                        .w_auto()
                         .mx(theme.px(10., scale))
                         .my(theme.px(8., scale))
-                        .h(border)
                         .bg(theme::SETTINGS_DIVIDER),
                 );
             }
             nav = nav.child(
-                div()
+                widgets::section_title(label, theme, scale)
+                    .font_weight(gpui::FontWeight::NORMAL)
                     .flex()
                     .items_center()
                     .flex_shrink_0()
@@ -340,8 +337,7 @@ impl Render for SettingsWindow {
                     .text_size(theme.px(theme::TEXT_XS, scale))
                     .line_height(theme.px(16., scale))
                     .text_color(theme::DIM_TEXT)
-                    .debug_selector(move || format!("settings-group-{label}"))
-                    .child(label),
+                    .debug_selector(move || format!("settings-group-{label}")),
             );
             for &section in sections {
                 if section == SettingsSection::MapInfo && !self.poe1 {
@@ -368,8 +364,8 @@ impl Render for SettingsWindow {
                         .cursor_pointer()
                         .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
                         .when(selected, |row| {
-                            theme::selected_label(row.bg(theme::SETTINGS_CHOICE))
-                                .child(theme::selection_rail(scale))
+                            widgets::selected_label(row.bg(theme::SETTINGS_CHOICE))
+                                .child(widgets::selection_rail(scale))
                         })
                         .when(!selected, |row| {
                             row.hover(|style| {
@@ -420,7 +416,7 @@ impl Render for SettingsWindow {
                                         let state = if no_hotkey { "no-hotkey" } else { "off" };
                                         format!("settings-section-{}-{state}", section.token())
                                     })
-                                    .child(if no_hotkey { "키 없음" } else { "끔" }),
+                                    .child(if no_hotkey { "키 없음" } else { status::OFF }),
                             )
                         }),
                 );
@@ -438,7 +434,7 @@ impl Render for SettingsWindow {
                 .child(pack_version),
         );
         let save_error = self.settings.read(cx).save_error().map(SharedString::from);
-        let frame = theme::panel_frame(theme, scale)
+        let frame = widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
             .bg(theme::SETTINGS_BACKGROUND)
@@ -446,12 +442,12 @@ impl Render for SettingsWindow {
             .text_color(theme::SETTINGS_BODY_TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
-            .on_drag_move::<theme::SliderDrag>(|event, window, cx| {
-                if let Some(drag) = event.dragged_item().downcast_ref::<theme::SliderDrag>() {
+            .on_drag_move::<widgets::SliderDrag>(|event, window, cx| {
+                if let Some(drag) = event.dragged_item().downcast_ref::<widgets::SliderDrag>() {
                     drag.update(window, cx);
                 }
             })
-            .on_drop::<theme::SliderDrag>(theme::SliderDrag::update)
+            .on_drop::<widgets::SliderDrag>(widgets::SliderDrag::update)
             .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
                 if event.button == gpui::MouseButton::Left {
                     this.size_blur = super::SizeBlur::Pressed;
@@ -485,7 +481,7 @@ impl Render for SettingsWindow {
                 }),
             )
             .child(
-                theme::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
+                widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
                     .relative()
                     .bg(theme::SETTINGS_CHROME)
                     .border_color(theme::SETTINGS_GOLD_RULE)
@@ -526,15 +522,15 @@ impl Render for SettingsWindow {
                             })),
                     ),
             )
-            .child(div().flex_shrink_0().h(border).bg(theme::SETTINGS_INK_EDGE))
+            .child(widgets::divider(scale).bg(theme::SETTINGS_INK_EDGE))
             .when(self.close_armed && has_unsaved_edits, |frame| {
                 frame.child(self.close_warning(scale, cx))
             })
             .when(self.restart_blocked, |frame| {
                 frame.child(
-                    theme::settings_notice(true, theme, scale)
+                    widgets::settings_notice(true, theme, scale)
                         .debug_selector(|| "settings-restart-blocked".into())
-                        .child("설정 편집을 마친 뒤 다시 시작하세요."),
+                        .child("설정 편집을 마친 뒤 재시작하세요."),
                 )
             })
             .child(
@@ -545,13 +541,9 @@ impl Render for SettingsWindow {
                     // Let the click finish before removing the warning and shifting the form.
                     .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.disarm_close(cx)))
                     .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_shrink_0()
-                            .min_h_0()
-                            .child(nav)
-                            .child(vertical_scrollbar(&self.nav_scroll, "settings-nav", scale)),
+                        widgets::scroll_area(nav, &self.nav_scroll, "settings-nav", scale)
+                            .flex_row()
+                            .flex_shrink_0(),
                     )
                     .child({
                         let content = div()
@@ -561,8 +553,6 @@ impl Render for SettingsWindow {
                             .flex_auto()
                             .min_w_0()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.content_scroll)
                             .when_else(
                                 selected_section == SettingsSection::SearchStrings,
                                 |content| {
@@ -600,7 +590,7 @@ impl Render for SettingsWindow {
                                                     .child(selected_section.label()),
                                             )
                                             .child(
-                                                theme::settings_secondary(theme, scale)
+                                                widgets::settings_secondary(theme, scale)
                                                     .line_height(theme.px(16., scale))
                                                     .child(selected_section.description()),
                                             ),
@@ -618,7 +608,7 @@ impl Render for SettingsWindow {
                             )
                             .when_some(self.shortcut_error.as_ref(), |content, error| {
                                 content.child(
-                                    theme::settings_notice(false, theme, scale)
+                                    widgets::settings_notice(false, theme, scale)
                                         .flex_shrink_0()
                                         .debug_selector(|| "settings-shortcut-error".into())
                                         .child(error.clone()),
@@ -627,23 +617,20 @@ impl Render for SettingsWindow {
                             .child(content)
                             .when_some(save_error, |content, error| {
                                 content.child(
-                                    theme::settings_notice(false, theme, scale)
+                                    widgets::settings_notice(false, theme, scale)
                                         .debug_selector(|| "settings-save-error".into())
                                         .child(error),
                                 )
                             });
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_auto()
-                            .min_w_0()
-                            .min_h_0()
-                            .child(content)
-                            .child(vertical_scrollbar(
-                                &self.content_scroll,
-                                "settings-content",
-                                scale,
-                            ))
+                        widgets::scroll_area(
+                            content,
+                            &self.content_scroll,
+                            "settings-content",
+                            scale,
+                        )
+                        .flex_row()
+                        .flex_auto()
+                        .min_w_0()
                     }),
             );
         let frame = frame.when(

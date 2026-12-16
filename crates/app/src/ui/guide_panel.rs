@@ -15,6 +15,7 @@ use super::{
     SessionModel,
     icon_set::IconSet,
     theme::{self, Theme},
+    widgets,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,15 +296,7 @@ impl Render for GuidePanel {
             .py(theme.px(8., scale))
             .gap(theme.px(6., scale));
         if let Some(warning) = model.session.guide_warning() {
-            let banner = div()
-                .max_w_full()
-                .px(theme.px(8., scale))
-                .py(theme.px(2., scale))
-                .rounded(theme.px(theme::RADIUS, scale))
-                .bg(theme::WARNING_BG)
-                .border(theme::px(theme::BORDER_WIDTH, scale))
-                .border_color(theme::WARNING_BORDER)
-                .text_color(theme::WARNING_TEXT);
+            let banner = widgets::warning_banner(theme, scale).max_w_full();
             body = body.child(match warning {
                 Cow::Borrowed(text) => banner.child(text),
                 Cow::Owned(text) => banner.child(text),
@@ -330,9 +323,9 @@ impl Render for GuidePanel {
                     })
                     .child("+")
             } else {
-                theme::diamond(current, theme, scale)
+                widgets::diamond(current, theme, scale)
             };
-            let rich_line = |spans, sub| theme::rich_line(spans, false, sub, icons, theme, scale);
+            let rich_line = |spans, sub| widgets::rich_line(spans, false, sub, icons, theme, scale);
             lines = lines.child(
                 div()
                     .debug_selector(move || format!("guide-line-{index}"))
@@ -494,14 +487,7 @@ impl Render for GuidePanel {
                     .grip
                     .set(bounds.last().map(|&b| inner_physical(b, scale)));
             });
-        body = body
-            .child(
-                div()
-                    .w_full()
-                    .h(theme::px(theme::BORDER_WIDTH, scale))
-                    .bg(theme::LINE),
-            )
-            .child(footer);
+        body = body.child(widgets::divider(scale)).child(footer);
         let measured = content_width.clone();
         body = body.on_children_prepainted(move |bounds, _, _| {
             let Some(left) = bounds.iter().map(|b| b.left()).reduce(Pixels::min) else {
@@ -517,13 +503,9 @@ impl Render for GuidePanel {
             measured.set(right - left + pad_x * 2.);
         });
         let view = cx.weak_entity();
-        let viewport = div()
-            .size_full()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .child(div().flex().flex_col().w_full().flex_shrink_0().child(body))
-            .on_children_prepainted(move |bounds, window, cx| {
+        let viewport = widgets::measured_viewport(
+            div().flex().flex_col().w_full().flex_shrink_0().child(body),
+            move |bounds, window, cx| {
                 let scale = window.scale_factor();
                 if f32::from(window.viewport_size().width) * scale <= 1. {
                     return;
@@ -531,7 +513,7 @@ impl Render for GuidePanel {
                 let border = 2. * theme::BORDER_WIDTH;
                 let size = PhysicalSize {
                     width: (f32::from(content_width.get()) * scale + border).ceil() as u32,
-                    height: (f32::from(bounds[0].size.height) * scale + border).ceil() as u32,
+                    height: (f32::from(bounds.size.height) * scale + border).ceil() as u32,
                 };
                 let _ = view.update(cx, |panel, cx| {
                     if size != panel.content_size {
@@ -539,7 +521,10 @@ impl Render for GuidePanel {
                         cx.emit(GuidePanelEvent::ContentSize(size));
                     }
                 });
-            });
-        theme::panel_frame(theme, scale).size_full().child(viewport)
+            },
+        );
+        widgets::panel_frame(theme, scale)
+            .size_full()
+            .child(viewport)
     }
 }

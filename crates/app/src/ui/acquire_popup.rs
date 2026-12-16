@@ -1,8 +1,7 @@
 use super::{
     SessionModel,
-    map_info::is_left_click,
-    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
+    widgets::{self, is_left_click},
 };
 use crate::{
     omni::{Purchase, ShownPurchase},
@@ -218,11 +217,11 @@ impl Render for AcquireView {
             .w_full()
             .flex_shrink_0()
             .when(total == 0, |body| {
-                body.child(theme::empty_state("획득 목록이 없습니다", theme, scale))
+                body.child(widgets::empty_state("획득 목록이 없습니다", theme, scale))
             });
         for (i, label) in self.labels.iter().enumerate() {
             if i > 0 {
-                let divider = theme::divider(scale);
+                let divider = widgets::divider(scale);
                 body = body.child(
                     if label.carry_start.is_some() && self.labels[i - 1].carry_start.is_none() {
                         divider.my(theme.px(3., scale))
@@ -262,13 +261,13 @@ impl Render for AcquireView {
                     .cursor_pointer()
                     .hover(|style| style.bg(theme::FILL_STRONG))
                     .when(i < 9, |row| {
-                        row.child(theme::keycap_sm(
+                        row.child(widgets::keycap_sm(
                             ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i],
                             theme,
                             scale,
                         ))
                     })
-                    .child(theme::checkbox(label.checked, theme, scale))
+                    .child(widgets::checkbox(label.checked, theme, scale))
                     .child(name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |event, _, _| {
@@ -286,15 +285,12 @@ impl Render for AcquireView {
         let list = div()
             .id("purchase-scroll")
             .debug_selector(|| "purchase-scroll".into())
-            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .min_h_0()
             .flex_1()
-            .overflow_y_scroll()
             .child(body);
         let close = Rc::clone(&self.input);
-        let header = theme::overlay_header("획득 표시", None, theme, scale)
+        let header = widgets::overlay_header("획득 표시", None, theme, scale)
             .child(div().flex_1())
             .child(
                 div()
@@ -309,18 +305,42 @@ impl Render for AcquireView {
                     .child(format!("{checked}/{total}")),
             )
             .child(
-                theme::header_close(theme, scale)
-                    .id("purchase-close")
-                    .debug_selector(|| "purchase-close".into())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |event, _, _| {
-                        if is_left_click(event) {
-                            close(id, Input::Close);
-                        }
-                    }),
+                widgets::close_button(
+                    "purchase-close",
+                    move |_, _, _| close(id, Input::Close),
+                    theme,
+                    scale,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
             );
-        theme::panel_frame(theme, scale)
-            .gap_0()
+        let header = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(header)
+            .when_some(self.attribute_summary.clone(), |header, summary| {
+                header.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .px(theme.px(theme::PADDING, scale))
+                        .pt(top_padding)
+                        .text_color(theme::MUTED_TEXT)
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .debug_selector(|| format!("gem-attributes-{summary}"))
+                        .child(summary),
+                )
+            });
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px(theme.px(theme::PADDING, scale))
+            .pt(top_padding)
+            .pb(bottom_padding)
+            .child(widgets::scroll_area_in_gutter(list, &self.scroll, "acquire", scale).flex_1());
+        widgets::overlay_panel(header, body, None, theme, scale)
             .w(theme::px(width as f32, scale))
             .h_full()
             .on_children_prepainted(move |bounds, _, _| {
@@ -341,46 +361,6 @@ impl Render for AcquireView {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .child(header)
-                    .when_some(self.attribute_summary.clone(), |header, summary| {
-                        header.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .px(theme.px(theme::PADDING, scale))
-                                .pt(top_padding)
-                                .text_color(theme::MUTED_TEXT)
-                                .text_size(theme.px(theme::TEXT_SM, scale))
-                                .debug_selector(|| format!("gem-attributes-{summary}"))
-                                .child(summary),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .px(theme.px(theme::PADDING, scale))
-                    .pt(top_padding)
-                    .pb(bottom_padding)
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(list)
-                            .child(vertical_scrollbar_in_gutter(&self.scroll, "acquire", scale)),
-                    ),
-            )
     }
 }
 

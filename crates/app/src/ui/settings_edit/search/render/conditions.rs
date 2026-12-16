@@ -1,9 +1,10 @@
 //! The condition groups of a screen-list entry: towns, previous areas and level range.
 
+use crate::ui::settings_window::InputPress;
 use std::collections::HashSet;
 
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
-use gpui::{Div, Focusable as _, FontWeight, Stateful, div, prelude::*};
+use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
 use super::super::super::SettingHint;
 use super::super::{
@@ -11,7 +12,9 @@ use super::super::{
     ordered_areas,
 };
 use super::SearchSection;
-use crate::ui::theme::{self, ButtonKind};
+use crate::copy::action;
+use crate::ui::theme::{self};
+use crate::ui::widgets::{self, ButtonKind};
 
 const LABEL_WIDTH: f32 = 56.;
 const CHIP_HEIGHT: f32 = 24.;
@@ -58,7 +61,7 @@ impl SearchSection<'_, '_> {
                             }),
                     )
                     .child(
-                        theme::settings_secondary(self.theme, self.scale)
+                        widgets::settings_secondary(self.theme, self.scale)
                             .whitespace_normal()
                             .child(summary),
                     ),
@@ -70,7 +73,7 @@ impl SearchSection<'_, '_> {
             )
             .child(self.row().child(self.button(
                 "search-add-condition",
-                "+ 조건 묶음 추가",
+                format!("{} 조건 묶음 추가", theme::glyph::PLUS),
                 ButtonKind::Normal,
                 true,
                 Action::AddCondition,
@@ -218,11 +221,11 @@ impl SearchSection<'_, '_> {
                     .text_color(theme::DIM_TEXT)
                     .child("그리고"),
             )
-            .child(div().flex_1().h(self.px(1.)).bg(theme::LINE).opacity(0.5))
+            .child(widgets::divider(self.scale).flex_1().opacity(0.5))
     }
 
     fn or_divider(&self) -> Div {
-        let rule = || div().flex_1().h(self.px(1.)).bg(theme::LINE);
+        let rule = || widgets::divider(self.scale).flex_1();
         self.row()
             .h(self.px(26.))
             .gap(self.px(8.))
@@ -300,7 +303,7 @@ impl SearchSection<'_, '_> {
                         .text_color(theme::MUTED_TEXT)
                 },
             )
-            .child("+ 추가");
+            .child(format!("{} 추가", theme::glyph::PLUS));
         let action = Action::Picker(Some(group));
         let enabled = self.button_enabled(true, &action);
         self.chips()
@@ -310,7 +313,7 @@ impl SearchSection<'_, '_> {
             }))
             .child(self.bind_button(
                 add.when(enabled, |chip| {
-                    theme::settings_control_hover(chip, open).text_color(if open {
+                    widgets::settings_control_hover(chip, open).text_color(if open {
                         theme::ACCENT_TEXT
                     } else {
                         theme::BODY_TEXT
@@ -331,23 +334,27 @@ impl SearchSection<'_, '_> {
         action: Action,
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(true, &action);
-        let chip =
-            theme::settings_gem_choice(area.ko.clone(), selected, enabled, self.theme, self.scale)
-                .h(self.px(CHIP_HEIGHT))
-                .gap(self.px(5.))
-                .text_size(self.px(theme::TEXT_MD))
-                .when_some(level, |chip, level| {
-                    chip.child(
-                        div()
-                            .text_size(self.px(theme::TEXT_XS))
-                            .text_color(if selected {
-                                theme::BODY_TEXT
-                            } else {
-                                theme::DIM_TEXT
-                            })
-                            .child(format!("Lv.{level}")),
-                    )
-                });
+        let chip = widgets::settings_gem_choice(
+            area.ko.clone(),
+            selected,
+            enabled,
+            self.theme,
+            self.scale,
+        )
+        .h(self.px(CHIP_HEIGHT))
+        .gap(self.px(5.))
+        .text_size(self.px(theme::TEXT_MD))
+        .when_some(level, |chip, level| {
+            chip.child(
+                widgets::level_label(level, self.theme, self.scale)
+                    .text_size(self.px(theme::TEXT_XS))
+                    .text_color(if selected {
+                        theme::BODY_TEXT
+                    } else {
+                        theme::DIM_TEXT
+                    }),
+            )
+        });
         self.bind_button(chip, id.into(), enabled, action)
     }
 
@@ -433,7 +440,7 @@ impl SearchSection<'_, '_> {
                 })
                 .text_size(self.px(theme::TEXT_MD))
                 .text_color(theme::MUTED_TEXT)
-                .when(selected, theme::selected_label)
+                .when(selected, widgets::selected_label)
                 .when(enabled && !selected, |tab| {
                     tab.cursor_pointer()
                         .hover(|style| style.text_color(theme::BONE))
@@ -480,7 +487,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.button(
                             "search-area-picker-close",
-                            "닫기",
+                            action::CLOSE,
                             ButtonKind::Quiet,
                             true,
                             Action::Picker(None),
@@ -523,7 +530,7 @@ impl SearchSection<'_, '_> {
                 let action = Action::StepLevel(group, bound, delta);
                 let enabled = self.button_enabled(valid, &action);
                 self.bind_button(
-                    theme::settings_stepper_button(delta > 0, enabled, self.theme, self.scale),
+                    widgets::settings_stepper_button(delta > 0, enabled, self.theme, self.scale),
                     format!(
                         "search-level-{group}-{name}-{}",
                         if delta > 0 { "plus" } else { "minus" }
@@ -533,18 +540,19 @@ impl SearchSection<'_, '_> {
                     action,
                 )
             };
-            theme::settings_stepper(self.theme, self.scale)
-                .child(step(-1, value.is_some_and(|value| value > 1)))
-                .child(
-                    theme::settings_stepper_value(self.theme, self.scale)
-                        .w(self.px(48.))
-                        .child(self.level_input(
-                            &fields[bound],
-                            format!("search-level-{group}-{name}"),
-                            ["최소", "최대"][bound],
-                        )),
-                )
-                .child(step(1, value.is_none_or(|value| value < MAX_LEVEL)))
+            widgets::number_stepper(
+                step(-1, value.is_some_and(|value| value > 1)),
+                widgets::settings_stepper_value(self.theme, self.scale)
+                    .w(self.px(48.))
+                    .child(self.level_input(
+                        &fields[bound],
+                        format!("search-level-{group}-{name}"),
+                        ["최소", "최대"][bound],
+                    )),
+                step(1, value.is_none_or(|value| value < MAX_LEVEL)),
+                self.theme,
+                self.scale,
+            )
         };
         let inverted =
             range.is_some_and(|range| range.min.zip(range.max).is_some_and(|(min, max)| min > max));
@@ -574,33 +582,20 @@ impl SearchSection<'_, '_> {
     fn level_input(&self, field: &SearchInput, id: String, placeholder: &'static str) -> Div {
         let input = &field.entity;
         let empty = input.read(self.cx).text().is_empty();
-        let target = input.read(self.cx).focus_handle(self.cx);
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(move || id.clone())
-            .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(div().flex().flex_1().min_w_0().child(input.clone()))
-            .when(empty, |field| {
-                field.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(self.px(theme::TEXT_MD))
-                        .text_color(theme::SETTINGS_PLACEHOLDER)
-                        .child(placeholder),
-                )
-            })
+        widgets::input_with_placeholder(
+            input.clone(),
+            empty.then_some(placeholder),
+            self.theme,
+            self.scale,
+        )
+        .debug_selector(move || id.clone())
+        .when(empty, |field| {
+            field.text_size(self.px(theme::TEXT_MD)).text_center()
+        })
+        .capture_any_mouse_down(SettingsWindow::input_press(
+            input,
+            InputPress::Search,
+            self.cx,
+        ))
     }
 }

@@ -99,6 +99,9 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' && i + 1 < len {
+                    if bytes[i + 1] == b'\n' {
+                        out.push('\n');
+                    }
                     i += 2;
                     continue;
                 }
@@ -123,13 +126,18 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                     j += 1;
                 }
                 if j < len && bytes[j] == b'\'' {
+                    literal(out.len(), i, &prod[i..=j]);
                     out.push_str("''");
                     i = j + 1;
                     continue;
                 }
-            } else if i + 2 < len && bytes[i + 2] == b'\'' {
+            } else if let Some(ch) = prod[i + 1..].chars().next()
+                && bytes.get(i + 1 + ch.len_utf8()) == Some(&b'\'')
+            {
+                let end = i + 2 + ch.len_utf8();
+                literal(out.len(), i, &prod[i..end]);
                 out.push_str("''");
-                i += 3;
+                i = end;
                 continue;
             }
         }
@@ -357,12 +365,12 @@ fn overlay_window_kinds_and_win32_style_invariants() {
         }
         if rel.starts_with("crates/app/src/ui/")
             && rel != "crates/app/src/ui/theme.rs"
-            && !rel.starts_with("crates/app/src/ui/theme/")
+            && rel != "crates/app/src/ui/widgets/settings.rs"
             && !rel.starts_with("crates/app/src/ui/settings_window/")
         {
             assert!(
                 !code.contains("SETTINGS_CONTROL_HOVER"),
-                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use theme::selectable or theme::settings_choice for selection state"
+                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use widgets::selectable or widgets::settings_choice for selection state"
             );
         }
     }
@@ -519,32 +527,22 @@ fn reentrancy_scanner_catches_sync_calls_and_allows_deferred_place() {
     assert!(find_sync_win32_reentrancy_violations(safe_place).is_empty());
 }
 
-fn has_middle_dot(literal: &str) -> bool {
-    const DOTS: [char; 4] = ['·', '‧', '・', '∙'];
-    if literal.contains(DOTS) {
-        return true;
+fn literal_value(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.starts_with(['"', '\'']) {
+        return text[text.find('"').unwrap() + 1..text.rfind('"').unwrap()].into();
     }
-    if !literal.starts_with('"') || !literal.contains(r"\u{") {
-        return false;
+    let body = &text[1..text.len() - 1];
+    if !body.contains(r"\u{") {
+        return body.into();
     }
-    let mut chars = literal.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.next() == Some('u') && chars.next() == Some('{') {
-            let hex: String = chars
-                .by_ref()
-                .take_while(|&c| c != '}')
-                .filter(|&c| c != '_')
-                .collect();
-            if u32::from_str_radix(&hex, 16)
-                .ok()
-                .and_then(char::from_u32)
-                .is_some_and(|c| DOTS.contains(&c))
-            {
-                return true;
-            }
-        }
-    }
-    false
+    static ESCAPE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\\\\|\\u\{([0-9a-fA-F_]+)\}").unwrap());
+    ESCAPE.replace_all(body, |m: &regex::Captures| {
+        m.get(1)
+            .and_then(|hex| u32::from_str_radix(&hex.as_str().replace('_', ""), 16).ok())
+            .and_then(char::from_u32)
+            .map_or_else(|| m[0].to_owned(), |c| c.to_string())
+    })
 }
 
 fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
@@ -582,18 +580,88 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             }
         }
     }
-    strings
-        .into_iter()
-        .filter(|(pos, _, text)| has_middle_dot(text) && !tests.iter().any(|r| r.contains(pos)))
-        .map(|(_, start, text)| {
-            let line = source[..start].bytes().filter(|&b| b == b'\n').count() + 1;
-            format!("{line}: {text}")
-        })
-        .collect()
+    let app = path.starts_with("crates/app/src");
+    let core = path.starts_with("crates/core/src");
+    let check_glyph = app
+        && path != Path::new("crates/app/src/ui/theme.rs")
+        && path != Path::new("crates/app/src/copy.rs");
+    let is_test = |pos| tests.iter().any(|r| r.contains(&pos));
+    let mut hits = Vec::new();
+    for (pos, start, text) in strings {
+        if is_test(pos) {
+            continue;
+        }
+        let value = literal_value(text);
+        let line = || source[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+        if !text.starts_with('\'') && value.contains(['·', '‧', '・', '∙']) {
+            hits.push(format!("{}: {text}", line()));
+        }
+        if app || core {
+            let replacement = match value.as_ref() {
+                "맵 기록" => Some("crate::copy::feature::MAP_TRACKER"),
+                "알람 열기" if app => Some("crate::copy::feature::ALARM"),
+                "알람 닫기" => Some("crate::copy::overlay_toggle::close"),
+                s if s.contains("다시 시작") => Some("재시작 (crate::copy::action::RESTART)"),
+                s if s.contains("맵 모드") => {
+                    Some("지도 모드 (crate::copy::status::RISK_* 참고)")
+                }
+                _ => None,
+            };
+            if let Some(hint) = replacement {
+                hits.push(format!("{}: {text} → {hint}", line()));
+            }
+        }
+        if check_glyph {
+            for c in value.chars() {
+                let name = match c {
+                    '✕' => "CLOSE",
+                    '▼' => "DROPDOWN",
+                    '▲' => "DROPUP",
+                    '▸' => "COLLAPSED",
+                    '▾' => "EXPANDED",
+                    '◆' => "MARK",
+                    '◇' => "MARK_OFF",
+                    '✓' => "DONE",
+                    '⌕' => "SEARCH",
+                    '↗' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs")
+                        && value == "↗"
+                        && code[pos + 2..].trim_start().starts_with("=>") =>
+                    {
+                        continue;
+                    }
+                    '↗' => "EXTERNAL",
+                    '−' => "MINUS",
+                    '☑' | '☐' => {
+                        hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
+                        continue;
+                    }
+                    _ => continue,
+                };
+                hits.push(format!("{}: {text} → theme::glyph::{name} 사용", line()));
+            }
+        }
+    }
+    if app {
+        static BORDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r"\bBORDER_WIDTH\s*\*\s*(?:\w+\s*\.\s*)*scale(?:_factor)?\b|\bscale(?:_factor\s*\(\s*\))?\s*\*\s*(?:\w+\s*::\s*)*BORDER_WIDTH\b",
+            )
+            .unwrap()
+        });
+        for m in BORDER.find_iter(&code) {
+            if !is_test(m.start()) {
+                let line = code[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
+                hits.push(format!(
+                    "{line}: theme::px(theme::BORDER_WIDTH, scale) 사용"
+                ));
+            }
+        }
+    }
+    hits
 }
 
 #[test]
-fn ui_strings_have_no_middle_dots() {
+fn ui_strings_have_no_middle_dots_and_follow_shared_ui_rules() {
     let root = repo_root();
     let mut files = Vec::new();
     for package in ["app", "core", "platform"] {
@@ -610,18 +678,22 @@ fn ui_strings_have_no_middle_dots() {
         {
             continue;
         }
-        for hit in check_ui_literals(path, &fs::read_to_string(path).unwrap(), &mut excluded) {
-            hits.push((path, hit));
+        for hit in check_ui_literals(
+            path.strip_prefix(&root).unwrap(),
+            &fs::read_to_string(path).unwrap(),
+            &mut excluded,
+        ) {
+            hits.push((path.strip_prefix(&root).unwrap(), hit));
         }
     }
     let errors: Vec<_> = hits
         .into_iter()
         .filter(|(path, _)| !excluded.iter().any(|dir| path.starts_with(dir)))
-        .map(|(path, hit)| format!("{}:{hit}", rel_path(&root, path)))
+        .map(|(path, hit)| format!("{}:{hit}", path.display()))
         .collect();
     assert!(
         errors.is_empty(),
-        "UI 문자열에 가운뎃점을 쓸 수 없습니다. 나열은 쉼표나 ' / ', 라벨과 설명은 ': ', 대안은 ' / ', 구분은 ' | ' 또는 줄바꿈을 사용하세요.\n{}",
+        "공용 UI 규칙 위반. 가운뎃점 대신 쉼표, ' / ', ': ', ' | ' 또는 줄바꿈을 사용하세요.\n{}",
         errors.join("\n")
     );
 }
@@ -648,5 +720,63 @@ fn middle_dot_scanner_handles_test_modules_and_escapes() {
             r#"7: "∙""#,
             r#"7: "\u{00B7}""#
         ]
+    );
+}
+
+fn ui_hits(path: &str, source: &str) -> Vec<String> {
+    check_ui_literals(Path::new(path), source, &mut Vec::new())
+}
+
+#[test]
+fn obsolete_label_scanner() {
+    let src = r##"// "맵 모드"
+        #[cfg(test)] mod examples { const X: &str = "맵 기록"; }
+        ("맵 기록 폴더 열기", "완료된 맵 기록이 없습니다", "알람 닫기 안내");
+        ("지금 다시 시작", "맵 모드 위험도", r#"맵 기록"#, "알람 열기", "알람 닫기", "\u{B9F5} 기록");
+    "##;
+    let hits = ui_hits("crates/app/src/menu.rs", src);
+    assert_eq!(hits.len(), 6);
+    assert!(
+        hits.iter()
+            .all(|h| h.starts_with("4:") && h.contains("crate::copy::"))
+    );
+    assert_eq!(ui_hits("crates/core/src/settings.rs", src).len(), 5);
+    assert!(ui_hits("crates/core/src/settings.rs", "\"알람 열기\"").is_empty());
+}
+
+#[test]
+fn glyph_scanner() {
+    let src = r#"/* '▼' */ #[cfg(test)] mod examples { const X: char = '✓'; }
+        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "☑", "☐", '\u{2713}');
+        (r"\u{2713}", "\\u{2713}", '가');
+    "#;
+    let hits = ui_hits("crates/app/src/ui/menu.rs", src);
+    assert_eq!(hits.len(), 14);
+    assert!(hits.iter().all(|h| h.starts_with("2:")
+        && (h.contains("theme::glyph::") || h.contains("widgets::checkbox"))));
+    for path in ["crates/app/src/ui/theme.rs", "crates/app/src/copy.rs"] {
+        assert!(ui_hits(path, src).is_empty());
+    }
+    let rich = "crates/app/src/ui/widgets/rich_text.rs";
+    assert!(ui_hits(rich, r#""↗"=>"⬈","#).is_empty());
+    assert_eq!(ui_hits(rich, r#""↗✓""#).len(), 2);
+}
+
+#[test]
+fn border_scale_scanner() {
+    let src = r#"// BORDER_WIDTH * scale
+        #[cfg(test)] mod examples { fn f() { BORDER_WIDTH * scale; } }
+        ("BORDER_WIDTH * scale", theme::px(theme::BORDER_WIDTH, scale));
+        (MY_BORDER_WIDTH * scale, BORDER_WIDTH * scales, 2. * BORDER_WIDTH);
+        theme::BORDER_WIDTH *
+            scale;
+        scale*theme :: BORDER_WIDTH;
+        scale * BORDER_WIDTH;
+        BORDER_WIDTH * window.scale_factor();
+        window.scale_factor() * theme::BORDER_WIDTH;
+    "#;
+    assert_eq!(
+        ui_hits("crates/app/src/ui/menu.rs", src),
+        [5, 7, 8, 9, 10].map(|line| format!("{line}: theme::px(theme::BORDER_WIDTH, scale) 사용"))
     );
 }

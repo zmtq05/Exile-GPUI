@@ -140,3 +140,33 @@ fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
     assert_eq!(overwritten[1], 0);
     assert!(cx.debug_bounds("anoints-recipe-Ward").is_none());
 }
+
+#[test]
+fn anoints_scrollbar_click_moves_content() {
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        Game::Poe1,
+        AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
+        vec![],
+    );
+    cx.simulate_resize(size(px(390.), px(140.)));
+
+    cx.run_until_parked();
+    for (bar, row) in [
+        ("anoints-scrollbar", "anoints-stock-0"),
+        ("anoints-results-scrollbar", "anoints-recipe-Dash"),
+    ] {
+        let top = cx.debug_bounds(row).unwrap().top();
+        let track = cx.debug_bounds(bar).unwrap();
+        cx.simulate_click(
+            gpui::point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds(row).unwrap().top() < top,
+            "{bar} {track:?} {top:?}"
+        );
+    }
+}

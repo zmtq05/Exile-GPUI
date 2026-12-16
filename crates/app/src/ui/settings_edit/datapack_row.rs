@@ -2,21 +2,22 @@ use gpui::{Context, Div, div, prelude::*};
 
 use super::{super::SettingsWindow, issue, rows::edit_button};
 use crate::{
+    copy::action,
     datapack_update::UpdateState,
     ui::{
-        map_info::is_left_click,
         theme::{self, Theme},
+        widgets::{self, is_left_click},
     },
 };
 
 const LABEL: &str = "데이터 팩 갱신";
-const AUTO_RESTART_HELP: &str = "새 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 다시 시작합니다. 끄면 알림이나 이 화면에서 직접 다시 시작할 수 있습니다.";
+const AUTO_RESTART_HELP: &str = "새 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.";
 
 impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let toggle = theme::settings_control_hover(
-            theme::settings_toggle(self.live.app.datapack_auto_restart, theme, scale),
+        let toggle = widgets::settings_control_hover(
+            widgets::settings_toggle(self.live.app.datapack_auto_restart, theme, scale),
             false,
         )
         .id("settings-datapack-auto-restart")
@@ -27,8 +28,8 @@ impl SettingsWindow {
                 this.toggle_datapack_auto_restart(cx);
             }
         }));
-        theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
+        widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "새 데이터 팩 자동 재시작",
                     Some(AUTO_RESTART_HELP),
@@ -42,7 +43,7 @@ impl SettingsWindow {
     /// The background update's progress, or `None` when this run checks no managed pack.
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
         let help = if self.live.app.datapack_auto_restart {
-            "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 다시 시작해 적용합니다."
+            "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
         } else {
             "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
         };
@@ -65,7 +66,7 @@ impl SettingsWindow {
             .child(state.text());
         let button = if state.is_running() {
             Some(edit_button(
-                "취소",
+                action::CANCEL,
                 "settings-datapack-update-cancel".into(),
                 true,
                 theme,
@@ -75,7 +76,7 @@ impl SettingsWindow {
             ))
         } else if ready {
             Some(edit_button(
-                "지금 다시 시작",
+                action::RESTART_NOW,
                 "settings-datapack-update-restart".into(),
                 !unsaved,
                 theme,
@@ -91,10 +92,10 @@ impl SettingsWindow {
             None
         };
         Some(
-            theme::settings_card_row(theme, scale)
+            widgets::settings_card_row(theme, scale)
                 .gap(theme.px(3., scale))
                 .child(
-                    theme::settings_single_row(theme, scale)
+                    widgets::settings_single_row(theme, scale)
                         .child(self.setting_label(LABEL, Some(help), theme, scale))
                         .child(
                             div()
@@ -125,12 +126,12 @@ impl SettingsWindow {
                 })
                 .when(unsaved, |row| {
                     let hint = if self.note_drafts.is_empty() {
-                        "바뀐 설정을 저장하면 다시 시작하면서 함께 적용됩니다"
+                        "바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
                     } else {
-                        "편의 도구에서 메모를 저장한 뒤 다시 시작하세요"
+                        "편의 도구에서 메모를 저장한 뒤 재시작하세요"
                     };
                     row.child(
-                        theme::settings_secondary(theme, scale)
+                        widgets::settings_secondary(theme, scale)
                             .debug_selector(move || {
                                 format!("settings-datapack-update-unsaved:{hint}")
                             })
@@ -139,11 +140,8 @@ impl SettingsWindow {
                 })
                 .when(model.datapack_restart_failed(), |row| {
                     row.child(
-                        issue(
-                            "다시 시작하지 못했습니다. 직접 다시 시작하세요".into(),
-                            false,
-                        )
-                        .debug_selector(|| "settings-datapack-update-restart-error".into()),
+                        issue("재시작하지 못했습니다. 직접 재시작하세요".into(), false)
+                            .debug_selector(|| "settings-datapack-update-restart-error".into()),
                     )
                 }),
         )

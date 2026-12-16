@@ -16,9 +16,10 @@ use gpui::{
 
 use super::{
     keep_all::keep_all,
-    scrollbar::vertical_scrollbar_in_gutter,
-    theme::{self, ButtonKind, StatTone, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, StatTone, is_left_click, single_line},
 };
+use crate::copy::{action, feature, status};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -114,7 +115,7 @@ impl MapInfoView {
 impl EventEmitter<MapInfoEvent> for MapInfoView {}
 
 fn tag(label: impl Into<SharedString>, color: Rgba, theme: &Theme, scale: f32) -> Div {
-    theme::ledger_tag(label, color, theme, scale)
+    widgets::ledger_tag(label, color, theme, scale)
 }
 
 pub fn map_summary(report: &MapReport) -> String {
@@ -135,7 +136,10 @@ pub fn map_summary(report: &MapReport) -> String {
     if !stats.is_empty() {
         lines.push(stats.join(" | "));
     }
-    for (danger, label) in [(ModDanger::Critical, "치명"), (ModDanger::Warn, "주의")] {
+    for (danger, label) in [
+        (ModDanger::Critical, status::RISK_CRITICAL),
+        (ModDanger::Warn, status::RISK_WARN),
+    ] {
         let mods = report
             .mods
             .iter()
@@ -191,7 +195,7 @@ fn stat_cell(
                 .border_color(theme::LINE)
         })
         .child(
-            theme::stat_value(
+            widgets::stat_value(
                 number,
                 unit,
                 if matches!(tone, StatTone::Met) {
@@ -222,10 +226,10 @@ fn stat_cell(
 fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
     let (rail, sev_label, sev_color) = match danger {
-        ModDanger::Critical => (theme::DANGER, "치명", theme::DANGER),
-        ModDanger::Warn => (theme::WARNING, "주의", theme::WARNING),
-        ModDanger::Info => (theme::INFO, "참고", theme::INFO),
-        ModDanger::Safe => (theme::DIM_TEXT, "무해", theme::DIM_TEXT),
+        ModDanger::Critical => (theme::DANGER, status::RISK_CRITICAL, theme::DANGER),
+        ModDanger::Warn => (theme::WARNING, status::RISK_WARN, theme::WARNING),
+        ModDanger::Info => (theme::INFO, status::RISK_INFO, theme::INFO),
+        ModDanger::Safe => (theme::DIM_TEXT, status::RISK_SAFE, theme::DIM_TEXT),
     };
     let id = modifier.id;
     let cat_label = modifier.category.label();
@@ -344,9 +348,9 @@ impl Render for MapInfoView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .children(
                         [
-                            ("치명", critical, theme::DANGER),
-                            ("주의", warn, theme::WARNING),
-                            ("무해", report.safe_count(), theme::BONE),
+                            (status::RISK_CRITICAL, critical, theme::DANGER),
+                            (status::RISK_WARN, warn, theme::WARNING),
+                            (status::RISK_SAFE, report.safe_count(), theme::BONE),
                         ]
                         .into_iter()
                         .map(|(label, count, color)| {
@@ -381,7 +385,7 @@ impl Render for MapInfoView {
                     "위험 모드만".into()
                 };
                 risk.child(
-                    theme::button(label.clone(), ButtonKind::Normal, theme, scale)
+                    widgets::button(label.clone(), ButtonKind::Normal, theme, scale)
                         .text_size(theme.px(theme::TEXT_MD, scale))
                         .id("map-info-toggle-mods")
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
@@ -395,18 +399,14 @@ impl Render for MapInfoView {
                 )
             });
 
-        let header = theme::overlay_header("지도 정보", None, theme, scale)
+        let header = widgets::overlay_header(feature::MAP_INFO, None, theme, scale)
             .child(div().flex_1())
-            .child(
-                theme::header_close(theme, scale)
-                    .id("map-info-close")
-                    .debug_selector(|| "map-info-close".into())
-                    .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                        if is_left_click(event) {
-                            cx.emit(MapInfoEvent::Close);
-                        }
-                    })),
-            );
+            .child(widgets::close_button(
+                "map-info-close",
+                cx.listener(|_, _, _, cx| cx.emit(MapInfoEvent::Close)),
+                theme,
+                scale,
+            ));
 
         let rarity = match report.item_rarity.as_ref() {
             Some(Rarity::Rare) => Some("희귀 지도"),
@@ -478,15 +478,8 @@ impl Render for MapInfoView {
             .child(risk)
             .when(uncertain, |body| {
                 body.child(
-                    div()
+                    widgets::warning_banner(theme, scale)
                         .debug_selector(|| "map-info-uncertain".into())
-                        .flex_shrink_0()
-                        .px(theme.px(10., scale))
-                        .py(theme.px(6., scale))
-                        .rounded(theme.px(theme::RADIUS, scale))
-                        .bg(theme::WARNING_BG)
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme::WARNING_TEXT)
                         .when(report.unidentified, |warning| {
                             warning.child(div().child(
                                 "미확인 지도: 모드가 보이지 않아 위험도를 판정할 수 없습니다",
@@ -504,74 +497,105 @@ impl Render for MapInfoView {
                 !report.mods.is_empty() || !report.unknown_mods.is_empty(),
                 |body| {
                     body.child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(
-                                div()
-                                    .id("map-info-mods")
-                                    .debug_selector(|| "map-info-mods".into())
-                                    .track_scroll(&self.scroll)
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .children(report.unknown_mods.iter().enumerate().map(
-                                        |(index, raw_line)| {
-                                            div()
-                                                .debug_selector(move || {
-                                                    format!("map-info-unknown-mod-{index}")
-                                                })
-                                                .px(theme.px(6., scale))
-                                                .py(theme.px(3., scale))
-                                                .text_size(theme.px(theme::TEXT_MD, scale))
-                                                .text_color(theme::MUTED_TEXT)
-                                                .child(raw_line.replace(['\r', '\n'], " "))
-                                        },
-                                    ))
-                                    .children(listed_mods.into_iter().enumerate().map(
-                                        |(index, modifier)| {
-                                            let id = modifier.id;
-                                            mod_row(modifier, theme, scale)
-                                                .id(("map-info-mod", index))
-                                                .on_hover(cx.listener(
-                                                    move |view, hovered: &bool, _, cx| {
-                                                        view.hover(id, *hovered, cx);
-                                                    },
-                                                ))
-                                                .on_mouse_down(
-                                                    MouseButton::Right,
-                                                    cx.listener(move |_, _, _, cx| {
-                                                        cx.emit(MapInfoEvent::Rank(id, None));
-                                                    }),
-                                                )
-                                        },
-                                    ))
-                                    .when(hidden_mods > 0, |list| {
-                                        list.child(
-                                            div()
-                                                .px(theme.px(6., scale))
-                                                .py(theme.px(3., scale))
-                                                .text_size(theme.px(theme::TEXT_MD, scale))
-                                                .text_color(theme::MUTED_TEXT)
-                                                .child(format!("모드 {hidden_mods}개 숨김")),
-                                        )
-                                    }),
-                            )
-                            .child(vertical_scrollbar_in_gutter(
-                                &self.scroll,
-                                "map-info",
-                                scale,
-                            )),
+                        widgets::scroll_area_in_gutter(
+                            div()
+                                .id("map-info-mods")
+                                .debug_selector(|| "map-info-mods".into())
+                                .flex_1()
+                                .children(report.unknown_mods.iter().enumerate().map(
+                                    |(index, raw_line)| {
+                                        div()
+                                            .debug_selector(move || {
+                                                format!("map-info-unknown-mod-{index}")
+                                            })
+                                            .px(theme.px(6., scale))
+                                            .py(theme.px(3., scale))
+                                            .text_size(theme.px(theme::TEXT_MD, scale))
+                                            .text_color(theme::MUTED_TEXT)
+                                            .child(single_line(raw_line))
+                                    },
+                                ))
+                                .children(listed_mods.into_iter().enumerate().map(
+                                    |(index, modifier)| {
+                                        let id = modifier.id;
+                                        mod_row(modifier, theme, scale)
+                                            .id(("map-info-mod", index))
+                                            .on_hover(cx.listener(
+                                                move |view, hovered: &bool, _, cx| {
+                                                    view.hover(id, *hovered, cx);
+                                                },
+                                            ))
+                                            .on_mouse_down(
+                                                MouseButton::Right,
+                                                cx.listener(move |_, _, _, cx| {
+                                                    cx.emit(MapInfoEvent::Rank(id, None));
+                                                }),
+                                            )
+                                    },
+                                ))
+                                .when(hidden_mods > 0, |list| {
+                                    list.child(
+                                        div()
+                                            .px(theme.px(6., scale))
+                                            .py(theme.px(3., scale))
+                                            .text_size(theme.px(theme::TEXT_MD, scale))
+                                            .text_color(theme::MUTED_TEXT)
+                                            .child(format!("모드 {hidden_mods}개 숨김")),
+                                    )
+                                }),
+                            &self.scroll,
+                            "map-info",
+                            scale,
+                        )
+                        .flex_1(),
                     )
                 },
             );
 
-        let panel = theme::panel_frame(theme, scale)
-            .gap_0()
-            .overflow_hidden()
+        let footer = widgets::panel_footer(theme, scale)
+            .gap(theme.px(6., scale))
+            .flex_wrap()
+            .justify_end()
+            .child(
+                div()
+                    .flex_1()
+                    .debug_selector(|| "map-info-rank-hint".into())
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .child("모드 위 1 무해 | 2 참고 | 3 주의 | 4 치명 | 우클릭 기본값"),
+            )
+            .child(
+                widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
+                    .px(theme.px(8., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .id("map-info-copy")
+                    .debug_selector(|| "map-info-copy".into())
+                    .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                        if is_left_click(event) {
+                            cx.emit(MapInfoEvent::Copy);
+                        }
+                    })),
+            )
+            .when(self.has_item_links, |footer| {
+                footer.child(
+                    widgets::button(
+                        format!("아이템 링크 열기 {}", theme::glyph::EXTERNAL),
+                        ButtonKind::Normal,
+                        theme,
+                        scale,
+                    )
+                    .px(theme.px(8., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .id("map-info-item-links")
+                    .debug_selector(|| "map-info-item-links".into())
+                    .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                        if is_left_click(event) {
+                            cx.emit(MapInfoEvent::OpenItemLinks);
+                        }
+                    })),
+                )
+            });
+        let panel = widgets::overlay_panel(header, body, Some(footer), theme, scale)
             .debug_selector(|| "map-info-panel".into())
             .flex_shrink_0()
             .w_full()
@@ -581,73 +605,11 @@ impl Render for MapInfoView {
                 panel
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(max_height as f32, scale))
-            })
-            .child(header)
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(theme.px(6., scale))
-                    .flex_wrap()
-                    .justify_end()
-                    .px(theme.px(12., scale))
-                    .py(theme.px(6., scale))
-                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(theme::LINE)
-                    .child(
-                        div()
-                            .flex_1()
-                            .debug_selector(|| "map-info-rank-hint".into())
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::MUTED_TEXT)
-                            .child("모드 위 1 무해 | 2 참고 | 3 주의 | 4 치명 | 우클릭 기본값"),
-                    )
-                    .child(
-                        theme::button("복사", ButtonKind::Normal, theme, scale)
-                            .px(theme.px(8., scale))
-                            .text_size(theme.px(theme::TEXT_MD, scale))
-                            .id("map-info-copy")
-                            .debug_selector(|| "map-info-copy".into())
-                            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    cx.emit(MapInfoEvent::Copy);
-                                }
-                            })),
-                    )
-                    .when(self.has_item_links, |footer| {
-                        footer.child(
-                            theme::button(
-                                format!("아이템 링크 열기 {}", theme::glyph::EXTERNAL),
-                                ButtonKind::Normal,
-                                theme,
-                                scale,
-                            )
-                            .px(theme.px(8., scale))
-                            .text_size(theme.px(theme::TEXT_MD, scale))
-                            .id("map-info-item-links")
-                            .debug_selector(|| "map-info-item-links".into())
-                            .on_click(cx.listener(
-                                |_, event: &ClickEvent, _, cx| {
-                                    if is_left_click(event) {
-                                        cx.emit(MapInfoEvent::OpenItemLinks);
-                                    }
-                                },
-                            )),
-                        )
-                    }),
-            );
+            });
         let measured = Rc::clone(&self.measured);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .on_children_prepainted(move |bounds, _, _| {
-                measured.set(physical_height_ceil(bounds[0].size.height.into(), scale));
-            })
-            .child(panel)
+        widgets::measured_viewport(panel, move |panel, _, _| {
+            measured.set(physical_height_ceil(panel.size.height.into(), scale));
+        })
     }
 }
 
@@ -661,11 +623,6 @@ fn listed_mods(mods: &[MatchedMod], compact: bool) -> (Vec<&MatchedMod>, usize) 
         .collect();
     let hidden = mods.len() - listed.len();
     (listed, hidden)
-}
-
-pub(super) fn is_left_click(event: &ClickEvent) -> bool {
-    matches!(event, ClickEvent::Mouse(event)
-        if event.down.button == MouseButton::Left && event.up.button == MouseButton::Left)
 }
 
 pub(crate) enum MapInfoPlacement {

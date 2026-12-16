@@ -694,7 +694,7 @@ impl SettingKey {
             Self::LayoutScale => "지역 배치도 크기",
             Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",
-            Self::MapInfoEnabled => "맵 모드 위험도",
+            Self::MapInfoEnabled => "지도 모드 위험도",
             Self::MapTrackerEnabled => "맵핑 트래커",
             Self::MapInfoMinQuantity => "수량",
             Self::MapInfoMinRarity => "희귀도",
@@ -764,7 +764,7 @@ pub enum SettingsSaveError {
     ConcurrentEdit,
     #[error("실행 파일 이름이 하나 이상 있어야 합니다")]
     NoGameExecutable,
-    #[error("맵 모드 위험도 설정 오류: {0}")]
+    #[error("지도 모드 위험도 설정 오류: {0}")]
     InvalidMapInfoOverride(String),
     #[error("{}", BindingSaveMessage(.0))]
     Binding(BindingError),

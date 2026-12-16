@@ -11,7 +11,36 @@ pub(in crate::ui::settings_window) struct PendingInputFocus {
     root_drawn: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::ui::settings_window) enum InputPress {
+    Left,
+    Any,
+    PreventDefault,
+    Search,
+}
+
 impl SettingsWindow {
+    pub(in crate::ui::settings_window) fn input_press(
+        input: &Entity<TextInput>,
+        mode: InputPress,
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        let target = input.read(cx).focus_handle(cx);
+        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+            if matches!(mode, InputPress::Left) && event.button != gpui::MouseButton::Left {
+                return;
+            }
+            if matches!(mode, InputPress::Search) && this.search_saving(cx)
+                || this.defer_input_focus(&target, window, cx)
+            {
+                if matches!(mode, InputPress::PreventDefault | InputPress::Search) {
+                    window.prevent_default();
+                }
+                cx.stop_propagation();
+            }
+        })
+    }
+
     pub(in crate::ui::settings_window) fn any_composing(&self, cx: &App) -> bool {
         self.text_inputs()
             .any(|input| input.read(cx).is_composing())

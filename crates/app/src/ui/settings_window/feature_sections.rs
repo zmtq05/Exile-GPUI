@@ -3,9 +3,10 @@ use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
 
 use super::SettingsWindow;
+use crate::copy::action;
 use crate::ui::{
-    map_info::is_left_click,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, is_left_click},
 };
 
 impl SettingsWindow {
@@ -23,7 +24,7 @@ impl SettingsWindow {
                 cx,
             ))
             .child(
-                theme::settings_card_rows(
+                widgets::settings_card_rows(
                         [
                             (
                                 SettingKey::MapTrackerHideWhenPaused,
@@ -46,7 +47,7 @@ impl SettingsWindow {
                             )
                         }).into_iter().chain([
                             self.mechanic_chips_row(scale, cx),
-                            theme::settings_card_row(theme, scale)
+                            widgets::settings_card_row(theme, scale)
                                 .text_size(theme.px(theme::TEXT_MD, scale))
                                 .text_color(theme::DIM_TEXT)
                                 .child("콘텐츠 감지에는 production_Config.ini의 output_all_dialogue_to_chat=true 설정이 필요합니다."),
@@ -57,7 +58,7 @@ impl SettingsWindow {
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
             .child(
-                theme::settings_card_rows(
+                widgets::settings_card_rows(
                     [
                         self.key_row(
                             SettingKey::ToggleMapTracker,
@@ -65,8 +66,8 @@ impl SettingsWindow {
                             scale,
                             cx,
                         ),
-                        theme::settings_card_row(theme, scale).child(self.shortcut(
-                            "맵 기록 폴더 열기",
+                        widgets::settings_card_row(theme, scale).child(self.shortcut(
+                            action::OPEN_MAP_RUNS_FOLDER,
                             "settings-open-map-runs",
                             |this, cx| {
                                 let home = this.game_home(cx)?;
@@ -94,7 +95,7 @@ impl SettingsWindow {
                 .untracked_mechanics
                 .iter()
                 .any(|untracked| untracked == id);
-            theme::filter_chip(mechanic.label(), tracked, theme, scale)
+            widgets::filter_chip(mechanic.label(), tracked, theme, scale)
                 .id(id)
                 .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
                 .when(ready, |chip| {
@@ -179,7 +180,7 @@ impl SettingsWindow {
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(SettingKey::AnointsEnabled, enabled, scale, cx))
-            .child(theme::settings_card_rows(
+            .child(widgets::settings_card_rows(
                 [
                     self.key_row(
                         SettingKey::ToggleAnoints,
@@ -188,8 +189,8 @@ impl SettingsWindow {
                         cx,
                     )
                     .when(!enabled, |row| row.opacity(0.55)),
-                    theme::settings_card_row(theme, scale).child(
-                        theme::settings_secondary(theme, scale)
+                    widgets::settings_card_row(theme, scale).child(
+                        widgets::settings_secondary(theme, scale)
                             .debug_selector({
                                 let status = status.clone();
                                 move || format!("settings-anoints-data:{status}")
@@ -218,7 +219,7 @@ impl SettingsWindow {
         };
         let user_sheet_button =
             |label: &'static str, id: &'static str, run: fn(&mut Self, &mut Context<Self>)| {
-                theme::settings_control(label, kind, theme, scale)
+                widgets::settings_control(label, kind, theme, scale)
                     .id(id)
                     .debug_selector(move || id.into())
                     .when(enabled, |button| {
@@ -256,7 +257,7 @@ impl SettingsWindow {
             Self::paste_user_sheet,
         );
         let refresh = user_sheet_button(
-            "다시 읽기",
+            action::RELOAD,
             "settings-refresh-user-sheets",
             |this, cx| this.refresh_user_sheets(cx),
         );
@@ -272,7 +273,7 @@ impl SettingsWindow {
                 cx,
             ))
             .child(
-                theme::settings_card_rows(
+                widgets::settings_card_rows(
                     [
                         self.key_row(
                             SettingKey::ToggleCheatSheet,
@@ -280,8 +281,8 @@ impl SettingsWindow {
                             scale,
                             cx,
                         ),
-                        theme::settings_card_row(theme, scale)
-                            .child(theme::settings_secondary(theme, scale).child(sheets)),
+                        widgets::settings_card_row(theme, scale)
+                            .child(widgets::settings_secondary(theme, scale).child(sheets)),
                         self.toggle_row_enabled(
                             SettingKey::CheatSheetsEssenceTooltip,
                             SettingKey::CheatSheetsEssenceTooltip.label(),
@@ -297,9 +298,9 @@ impl SettingsWindow {
                 .when(!enabled, |group| group.opacity(0.55)),
             )
             .child(
-                theme::settings_card_rows(
+                widgets::settings_card_rows(
                         [
-                            theme::settings_card_row(theme, scale)
+                            widgets::settings_card_row(theme, scale)
                                 .flex_row()
                                 .flex_wrap()
                                 .justify_start()
@@ -308,8 +309,8 @@ impl SettingsWindow {
                                 .child(open.self_start())
                                 .child(paste)
                                 .child(refresh),
-                            theme::settings_card_row(theme, scale).child(
-                                theme::settings_secondary(theme, scale)
+                            widgets::settings_card_row(theme, scale).child(
+                                widgets::settings_secondary(theme, scale)
                                     .flex()
                                     .flex_col()
                                     .when(self.user_sheets.is_empty(), |list| {

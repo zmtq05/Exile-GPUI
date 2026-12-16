@@ -12,6 +12,7 @@ use gpui::{BackgroundExecutor, Context, Task};
 
 use super::MenuInput;
 use crate::{
+    copy::notice,
     omni::{self, MenuState, PasteState},
     pobbin,
     session::{NoticeLevel, Session, UiNotice},
@@ -73,9 +74,9 @@ impl PobCopies {
             return false;
         }
         let (message, level) = if copied {
-            ("PoB 코드를 복사했습니다", NoticeLevel::Info)
+            (notice::POB_COPIED, NoticeLevel::Info)
         } else {
-            ("PoB 코드를 복사하지 못했습니다", NoticeLevel::Error)
+            (notice::COPY_FAILED, NoticeLevel::Error)
         };
         session.set_pob_copy_notice(UiNotice::new("copy-pob", message, level));
         true

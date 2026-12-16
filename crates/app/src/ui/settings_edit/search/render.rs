@@ -1,25 +1,23 @@
+use crate::copy::{action, notice};
 use crate::omni::CalibrationNeed;
 use crate::ui::settings_window::CalibrationTestResult;
+use crate::ui::settings_window::InputPress;
 use exile_core::search_strings::{
     MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
 };
-use gpui::{
-    ClickEvent, Context, Div, Focusable as _, ScrollHandle, SharedString, Stateful, div, prelude::*,
-};
+use gpui::{ClickEvent, Context, Div, ScrollHandle, SharedString, Stateful, div, prelude::*};
 
 use super::super::{
     SettingHint,
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, CopyFeedback, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus,
-    SettingsWindow,
+    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
 };
 use crate::ui::{
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     text_input::COPY_ERROR,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
 };
 
 mod conditions;
@@ -61,7 +59,7 @@ impl SettingsWindow {
                 )
                 .child(ui.row().child(ui.button(
                     "search-reload",
-                    "다시 읽기",
+                    action::RELOAD,
                     ButtonKind::Normal,
                     true,
                     Action::Reload,
@@ -173,21 +171,13 @@ impl SearchSection<'_, '_> {
             .pr(self.theme.px(4., self.scale) + theme::px(TRACK_WIDTH, self.scale))
             .id(id)
             .debug_selector(move || id.into())
-            .overflow_y_scroll()
-            .track_scroll(handle)
             .drag_over::<DraggedRow>(reorder::auto_scroll(handle, self.theme.px(24., self.scale)));
-        div()
-            .flex()
-            .flex_col()
-            .min_h_0()
+        widgets::scroll_area(viewport, handle, id, self.scale)
             .when(height.is_some(), |view| view.flex_shrink_0())
-            .relative()
-            .child(viewport)
-            .child(vertical_scrollbar(handle, id, self.scale))
     }
 
     fn error(&self, text: impl Into<SharedString>) -> Div {
-        theme::settings_notice(false, self.theme, self.scale).child(text.into())
+        widgets::settings_notice(false, self.theme, self.scale).child(text.into())
     }
 
     fn button(
@@ -200,7 +190,7 @@ impl SearchSection<'_, '_> {
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(valid, &action);
         self.bind_button(
-            theme::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
+            widgets::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
             id.into(),
             enabled,
             action,
@@ -290,18 +280,14 @@ impl SearchSection<'_, '_> {
     ) -> Div {
         if let Some(value) = &field.read_only {
             if id.starts_with("search-string-input-") {
-                return theme::settings_field(self.theme, self.scale)
-                    .flex_1()
-                    .min_w_0()
-                    .border_dashed()
-                    .debug_selector(move || format!("{id}-read-only"))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(self.px(theme::TEXT_SM))
-                            .text_color(theme::MUTED_TEXT)
-                            .child("제어 문자 포함: 파일에서 직접 편집하세요"),
-                    );
+                return widgets::read_only_field(
+                    "제어 문자 포함: 파일에서 직접 편집하세요",
+                    self.theme,
+                    self.scale,
+                )
+                .border_dashed()
+                .debug_selector(move || format!("{id}-read-only"))
+                .text_size(self.px(theme::TEXT_SM));
             }
             return self
                 .column()
@@ -309,10 +295,12 @@ impl SearchSection<'_, '_> {
                 .min_w_0()
                 .debug_selector(move || format!("{id}-read-only"))
                 .child(
-                    theme::settings_field(self.theme, self.scale)
-                        .border_dashed()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(div().truncate().child(value.escape_debug().to_string())),
+                    widgets::read_only_field(
+                        value.escape_debug().to_string(),
+                        self.theme,
+                        self.scale,
+                    )
+                    .border_dashed(),
                 )
                 .child(
                     div()
@@ -322,33 +310,19 @@ impl SearchSection<'_, '_> {
         }
         let input = &field.entity;
         let text = input.read(self.cx).text();
-        let target = input.read(self.cx).focus_handle(self.cx);
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(move || id.clone())
-            .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
-            .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(div().flex().flex_1().min_w_0().child(input.clone()))
-            .when_some(placeholder.filter(|_| text.is_empty()), |field, hint| {
-                field.child(
-                    div()
-                        .absolute()
-                        .left(theme::settings_field_inset(self.theme, self.scale))
-                        .right(theme::settings_field_inset(self.theme, self.scale))
-                        .truncate()
-                        .text_color(theme::SETTINGS_PLACEHOLDER)
-                        .child(hint),
-                )
-            })
+        widgets::input_with_placeholder(
+            input.clone(),
+            placeholder.filter(|_| text.is_empty()),
+            self.theme,
+            self.scale,
+        )
+        .debug_selector(move || id.clone())
+        .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
+        .capture_any_mouse_down(SettingsWindow::input_press(
+            input,
+            InputPress::Search,
+            self.cx,
+        ))
     }
 
     fn labeled_field(
@@ -365,7 +339,7 @@ impl SearchSection<'_, '_> {
             .min_w_0()
             .w_full()
             .gap(self.theme.px(3., self.scale))
-            .child(theme::settings_secondary(self.theme, self.scale).child(label))
+            .child(widgets::settings_secondary(self.theme, self.scale).child(label))
             .child(self.field(view, key, placeholder))
     }
 
@@ -377,8 +351,10 @@ impl SearchSection<'_, '_> {
         action: Action,
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(true, &action);
-        let row = theme::settings_choice(selected, self.theme, self.scale)
-            .when(enabled, |row| theme::settings_control_hover(row, selected))
+        let row = widgets::settings_choice(selected, self.theme, self.scale)
+            .when(enabled, |row| {
+                widgets::settings_control_hover(row, selected)
+            })
             .text_color(if !enabled {
                 theme::SETTINGS_DISABLED_TEXT
             } else if selected {
@@ -450,7 +426,7 @@ impl SearchSection<'_, '_> {
         let keyboard_ready = view.search.calibration_hook_ready;
         let unavailable = match (connected, keyboard_ready, saved) {
             (false, _, _) => Some("게임 연결 필요"),
-            (_, false, _) => Some("키 입력 감시를 쓸 수 없음"),
+            (_, false, _) => Some(notice::INPUT_HOOK_UNAVAILABLE),
             (_, _, false) => Some("저장 후 보정"),
             _ => None,
         };
@@ -521,7 +497,7 @@ impl SearchSection<'_, '_> {
             .child(div().flex_1())
             .child(self.button(
                 "search-cancel-list-delete",
-                "취소",
+                action::CANCEL,
                 ButtonKind::Quiet,
                 true,
                 cancel,
@@ -646,7 +622,7 @@ impl SearchSection<'_, '_> {
             )
             .child(self.button(
                 "search-add-string",
-                "+ 문자열 추가",
+                format!("{} 문자열 추가", theme::glyph::PLUS),
                 ButtonKind::Quiet,
                 true,
                 Action::AddString,
@@ -686,7 +662,7 @@ impl SearchSection<'_, '_> {
                 self.column()
                     .gap(self.theme.px(3., self.scale))
                     .child(
-                        theme::settings_secondary(self.theme, self.scale)
+                        widgets::settings_secondary(self.theme, self.scale)
                             .child("템플릿: {n}이 정확히 한 번"),
                     )
                     .child(
@@ -737,7 +713,7 @@ impl SearchSection<'_, '_> {
                         format!("‘{preview}’ | 휠로 {}~{}, 양끝에서 멈춤", n.min, n.max)
                     };
                     section.child(
-                        theme::settings_field(self.theme, self.scale)
+                        widgets::settings_field(self.theme, self.scale)
                             .text_color(if range_too_long {
                                 theme::SETTINGS_CAUTION
                             } else {
@@ -757,7 +733,7 @@ impl SearchSection<'_, '_> {
 
     fn notices(&self, ready: &ReadyState) -> Div {
         let issues = ready.draft.issues(Some(self.names));
-        let copy_failed = ready.copy_feedback == Some(CopyFeedback::Failed);
+        let copy_failed = ready.copy_feedback.failed();
         if issues.is_empty()
             && !copy_failed
             && ready.status.is_none()
@@ -824,14 +800,14 @@ impl SearchSection<'_, '_> {
             })
             .when(ready.confirm_reload, |footer| {
                 footer.child(
-                    theme::settings_notice(true, self.theme, self.scale)
+                    widgets::settings_notice(true, self.theme, self.scale)
                         .debug_selector(|| "search-reload-warning".into())
                         .child("다시 읽으면 변경이 사라집니다 | 다시 누르면 진행"),
                 )
             })
             .when(ready.confirm_overwrite, |footer| {
                 footer.child(
-                    theme::settings_notice(true, self.theme, self.scale)
+                    widgets::settings_notice(true, self.theme, self.scale)
                         .debug_selector(|| "search-overwrite-warning".into())
                         .child("외부 변경을 덮어씁니다 | 다시 누르면 저장"),
                 )
@@ -901,7 +877,7 @@ impl SearchSection<'_, '_> {
             })
             .child(self.button(
                 "search-reload",
-                "다시 읽기",
+                action::RELOAD,
                 if stale {
                     ButtonKind::Primary
                 } else {
@@ -943,8 +919,4 @@ impl SearchSection<'_, '_> {
                 },
             )
     }
-}
-
-fn single_line(value: &str) -> String {
-    value.replace(['\r', '\n'], " ")
 }

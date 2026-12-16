@@ -36,7 +36,7 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
         ("화면 보정", "menu-corner-화면 보정"),
         ("성유 / 감정", "menu-corner-성유 / 감정"),
         ("치트시트", "menu-corner-치트시트"),
-        ("맵 기록", "menu-corner-맵 기록"),
+        ("맵핑 트래커", "menu-corner-맵핑 트래커"),
     ] {
         check(cx, label, marker, false);
     }

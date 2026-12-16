@@ -44,7 +44,7 @@ fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
     result.map_err(|_| {
         UiNotice::new(
             "restart",
-            "게임 전환을 위해 다시 시작하지 못했습니다",
+            "게임 전환을 위해 재시작하지 못했습니다",
             NoticeLevel::Error,
         )
     })
@@ -345,7 +345,7 @@ impl Coordinator {
             if switching {
                 log::info!(
                     target: LOG_TARGET,
-                    "연결한 게임이 {}에서 {}로 바뀌어 다시 시작합니다",
+                    "연결한 게임이 {}에서 {}로 바뀌어 재시작합니다",
                     self.app_state.game.label(),
                     detected.label()
                 );
@@ -536,7 +536,7 @@ fn game_switch_restart_notice_omits_the_os_error() {
         notice,
         UiNotice::new(
             "restart",
-            "게임 전환을 위해 다시 시작하지 못했습니다",
+            "게임 전환을 위해 재시작하지 못했습니다",
             NoticeLevel::Error,
         )
     );

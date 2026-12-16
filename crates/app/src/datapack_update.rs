@@ -189,7 +189,7 @@ impl UpdateState {
             ),
             Self::Installing => "설치 중".into(),
             Self::UpToDate => "최신 데이터 팩을 사용 중입니다".into(),
-            Self::Ready { patch } => format!("패치 {patch} 준비됨 | 다시 시작하면 적용됩니다"),
+            Self::Ready { patch } => format!("패치 {patch} 준비됨 | 재시작하면 적용됩니다"),
             Self::NeedsNewerApp => "새 데이터 팩은 더 최신 프로그램이 필요합니다".into(),
             Self::Cancelled => "갱신을 취소했습니다. 기존 팩을 사용합니다".into(),
             Self::CheckFailed(reason) => format!("확인 실패: {reason}"),
@@ -200,7 +200,7 @@ impl UpdateState {
     pub(crate) fn notice(&self) -> Option<UiNotice> {
         let (text, level) = match self {
             Self::Ready { patch } => (
-                format!("데이터 팩 패치 {patch}를 받았습니다. 다시 시작하면 적용됩니다"),
+                format!("데이터 팩 패치 {patch}를 받았습니다. 재시작하면 적용됩니다"),
                 NoticeLevel::Info,
             ),
             Self::NeedsNewerApp => (

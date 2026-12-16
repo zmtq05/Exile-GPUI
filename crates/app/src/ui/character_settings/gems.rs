@@ -3,7 +3,9 @@
 use super::super::{
     icon_set::IconSet,
     theme::{self, Theme},
+    widgets::{self, is_action_click},
 };
+use crate::copy::{feature, status};
 use crate::session::Session;
 use exile_core::{
     acquire::{Availability, GemPlan, Source},
@@ -27,7 +29,7 @@ impl CharacterSettings {
         let theme = cx.global::<Theme>();
         column()
             .debug_selector(|| "character-gems".into())
-            .child(theme::section_rule("젬 계획", theme, scale))
+            .child(widgets::section_rule(feature::GEM_PLAN, theme, scale))
             .child(filters(
                 self.unacquired_only,
                 scale,
@@ -56,7 +58,7 @@ pub(crate) fn filters<V: 'static>(
         .justify_end()
         .debug_selector(|| "character-gem-filter-toolbar".into())
         .children([("전체", false), ("미획득", true)].map(|(text, value)| {
-            theme::filter_chip(text, selected == value, theme, scale)
+            widgets::filter_chip(text, selected == value, theme, scale)
                 .id(("gem-filter", value as usize))
                 .debug_selector(move || format!("character-gem-filter-{value}"))
                 .on_click(cx.listener(move |this, click, _, cx| {
@@ -77,7 +79,10 @@ pub(crate) fn list(
 ) -> Div {
     let list = div().flex().flex_col().text_color(theme::BODY_TEXT);
     let Some(plan) = session.active_plan().filter(|plan| !plan.gems.is_empty()) else {
-        return list.child("획득할 젬 없음");
+        return widgets::empty_state("획득할 젬 없음", cx.global::<Theme>(), scale)
+            .py_0()
+            .text_left()
+            .text_color(theme::BODY_TEXT);
     };
     let mut visible = plan
         .gems
@@ -85,10 +90,10 @@ pub(crate) fn list(
         .filter(|gem| !unacquired_only || !gem.acquired)
         .peekable();
     if visible.peek().is_none() {
-        return list
-            .text_color(theme::MUTED_TEXT)
-            .debug_selector(|| "character-gems-unacquired-empty".into())
-            .child("없음");
+        return widgets::empty_state(status::NONE, cx.global::<Theme>(), scale)
+            .py_0()
+            .text_left()
+            .debug_selector(|| "character-gems-unacquired-empty".into());
     }
     list.children(visible.map(|gem| gem_row(session, gem, writable, scale, cx, &bind)))
 }
@@ -159,17 +164,13 @@ fn gem_row(
         )
         .children(required.map(|level| {
             let id = gem.gem.clone();
-            div()
-                .flex_shrink_0()
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::MUTED_TEXT)
+            widgets::level_label(level, theme, scale)
                 .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
-                .child(format!("Lv.{level}"))
         }))
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
-        let item = theme::settings_gem_choice(label.clone(), selected, writable, theme, scale);
+        let item = widgets::settings_gem_choice(label.clone(), selected, writable, theme, scale);
         bind(
             item.debug_selector(|| format!("character-gem-choice-{}-{label}", gem.gem.as_str())),
             CharacterEvent::Choice(gem.gem.clone(), value),
@@ -188,8 +189,10 @@ fn gem_row(
             .pr(theme.px(8., scale))
             .debug_selector(|| format!("character-gem-acquired-{}", gem.gem.as_str()))
             .child("획득")
-            .child(theme::settings_toggle(gem.acquired, theme, scale))
-            .when(writable, |item| theme::settings_control_hover(item, false)),
+            .child(widgets::settings_toggle(gem.acquired, theme, scale))
+            .when(writable, |item| {
+                widgets::settings_control_hover(item, false)
+            }),
         CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
         "acquired".into(),
     );

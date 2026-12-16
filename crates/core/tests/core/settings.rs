@@ -357,7 +357,7 @@ fn module_switches_round_trip_through_save_settings() {
 fn enabled_settings_have_section_specific_labels() {
     for (key, label) in [
         (SettingKey::GuideEnabled, "액트 가이드"),
-        (SettingKey::MapInfoEnabled, "맵 모드 위험도"),
+        (SettingKey::MapInfoEnabled, "지도 모드 위험도"),
         (SettingKey::MapTrackerEnabled, "맵핑 트래커"),
         (SettingKey::CheatSheetsEnabled, "치트시트"),
         (SettingKey::ChatMacrosEnabled, "채팅 매크로"),
@@ -1305,7 +1305,7 @@ fn saves_new_settings_without_rewriting_map_override_lists() {
         binding_label(SettingKey::ToggleCheatSheet.name()),
         "치트시트 열기"
     );
-    assert_eq!(SettingKey::MapInfoEnabled.label(), "맵 모드 위험도");
+    assert_eq!(SettingKey::MapInfoEnabled.label(), "지도 모드 위험도");
     assert_eq!(
         (
             SettingKey::MapInfoEnabled.section(),
@@ -2267,15 +2267,15 @@ fn validate_names_the_other_map_mod_list_in_korean() {
         [
             (
                 SettingKey::MapInfoCritical,
-                format!("맵 모드 규칙 ID {id}이(가) 주의 목록에도 있습니다")
+                format!("지도 모드 규칙 ID {id}이(가) 주의 목록에도 있습니다")
             ),
             (
                 SettingKey::MapInfoIgnored,
-                format!("맵 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
+                format!("지도 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
             ),
             (
                 SettingKey::MapInfoWarn,
-                format!("맵 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
+                format!("지도 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
             ),
         ]
     );
@@ -2288,7 +2288,9 @@ fn validate_names_the_other_map_mod_list_in_korean() {
         .collect();
     assert_eq!(
         errors,
-        [format!("맵 모드 규칙 ID {id}이(가) 무해 목록에도 있습니다")]
+        [format!(
+            "지도 모드 규칙 ID {id}이(가) 무해 목록에도 있습니다"
+        )]
     );
 
     pending.map_info.warn = vec!["no_such_rule".into()];
@@ -2297,7 +2299,7 @@ fn validate_names_the_other_map_mod_list_in_korean() {
         validate(&pending, None, resolve)
             .iter()
             .any(|error| error.key == Some(SettingKey::MapInfoWarn)
-                && error.message == "알 수 없는 맵 모드 규칙 ID: no_such_rule")
+                && error.message == "알 수 없는 지도 모드 규칙 ID: no_such_rule")
     );
 }
 

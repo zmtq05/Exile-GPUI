@@ -1,3 +1,4 @@
+use crate::ui::settings_window::{ButtonPress, InputPress};
 use std::path::{Path, PathBuf};
 
 use exile_core::settings::{
@@ -11,13 +12,13 @@ use gpui::{
 };
 
 use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
+use crate::copy::{action, feature, status};
 use crate::ui::{
     character_settings::CharacterViewMode,
     keep_all::keep_all,
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, uniform_list_scrollbar},
     text_input::{COPY_ERROR, TextInput},
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, uniform_list_scrollbar},
 };
 
 const SAMPLE: &str = "가나다 Abc";
@@ -38,19 +39,19 @@ impl SettingsWindow {
     where
         Open: FnOnce() -> Result<(), String> + 'static,
     {
-        theme::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
-            .self_start()
-            .id(id)
-            .debug_selector(move || id.into())
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-            .on_click(cx.listener(move |this, click, _, cx| {
-                if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                    && !this.any_composing(cx)
-                {
-                    let open = prepare(this, cx);
-                    this.run_shortcut(label, open, cx);
-                }
-            }))
+        Self::bind_button(
+            widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
+                .self_start()
+                .id(id)
+                .debug_selector(move || id.into()),
+            true,
+            ButtonPress::Action,
+            cx,
+            move |this, cx| {
+                let open = prepare(this, cx);
+                this.run_shortcut(label, open, cx);
+            },
+        )
     }
 
     pub(super) fn run_shortcut(
@@ -134,25 +135,30 @@ impl SettingsWindow {
         } else {
             format!("보정 완료 {ready}/{total}")
         };
-        theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
+        widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
                 .child(
-                    theme::settings_secondary(theme, scale)
+                    widgets::settings_secondary(theme, scale)
                         .debug_selector(|| format!("settings-calibration-summary:{summary}"))
                         .child(summary),
                 )
                 .child(
-                    theme::settings_control("검색 목록", ButtonKind::Normal, theme, scale)
-                        .id("settings-open-search-calibration")
-                        .debug_selector(|| "settings-open-search-calibration".into())
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                        .on_click(cx.listener(|this, click, window, cx| {
-                            if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                                && !this.any_composing(cx)
-                            {
-                                this.select_section(SettingsSection::SearchStrings, window, cx);
-                            }
-                        })),
+                    widgets::settings_control(
+                        feature::SEARCH_LISTS,
+                        ButtonKind::Normal,
+                        theme,
+                        scale,
+                    )
+                    .id("settings-open-search-calibration")
+                    .debug_selector(|| "settings-open-search-calibration".into())
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .on_click(cx.listener(|this, click, window, cx| {
+                        if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
+                            && !this.any_composing(cx)
+                        {
+                            this.select_section(SettingsSection::SearchStrings, window, cx);
+                        }
+                    })),
                 ),
         )
     }
@@ -353,22 +359,15 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
-        theme::settings_stepper_button(delta > 0, enabled, theme, scale)
-            .debug_selector(move || selector.into())
-            .id(selector)
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                if this.any_composing(cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .when(enabled, |button| {
-                button.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
-                        step(this, delta, cx);
-                    }
-                }))
-            })
+        Self::bind_button(
+            widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
+                .debug_selector(move || selector.into())
+                .id(selector),
+            enabled,
+            ButtonPress::Left,
+            cx,
+            move |this, cx| step(this, delta, cx),
+        )
     }
 
     fn font_dropdown(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -376,9 +375,12 @@ impl SettingsWindow {
         let gap = theme.px(theme::SETTINGS_GAP, scale);
         let row_height = theme.px(32., scale);
         let fonts = if self.filtered_fonts.is_empty() {
-            theme::settings_secondary(theme, scale)
+            widgets::empty_state("일치 없음", theme, scale)
                 .p(gap)
-                .child("일치 없음")
+                .text_left()
+                .text_color(theme::SETTINGS_LABEL)
+                .text_size(theme.px(theme::TEXT_MD, scale))
+                .line_height(theme.px(16., scale))
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {
@@ -395,8 +397,8 @@ impl SettingsWindow {
                             let selected = name.eq_ignore_ascii_case(&this.live.ui.font_family);
                             let picked = name.clone();
                             let selector = format!("settings-font-row:{name}");
-                            theme::settings_control_hover(
-                                theme::settings_choice(selected, theme, scale),
+                            widgets::settings_control_hover(
+                                widgets::settings_choice(selected, theme, scale),
                                 selected,
                             )
                             .w_full()
@@ -448,22 +450,17 @@ impl SettingsWindow {
                     .items_center()
                     .gap(gap)
                     .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
+                        widgets::input_with_placeholder(self.input.clone(), None, theme, scale)
                             .debug_selector(|| "settings-font-input".into())
-                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                                let target = this.input.read(cx).focus_handle(cx);
-                                if this.defer_input_focus(&target, window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .child(self.input.clone()),
+                            .capture_any_mouse_down(Self::input_press(
+                                &self.input,
+                                InputPress::Any,
+                                cx,
+                            )),
                     )
-                    .child(
-                        theme::settings_control(
-                            "적용",
+                    .child(Self::bind_button(
+                        widgets::settings_control(
+                            action::APPLY,
                             if composing {
                                 ButtonKind::Disabled
                             } else {
@@ -473,20 +470,16 @@ impl SettingsWindow {
                             scale,
                         )
                         .debug_selector(|| "settings-font-apply".into())
-                        .id("settings-font-apply")
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                        .when(!composing, |button| {
-                            button.on_click(cx.listener(|this, click, _, cx| {
-                                if is_left_click(click) {
-                                    this.apply_typed(cx);
-                                }
-                            }))
-                        }),
-                    ),
+                        .id("settings-font-apply"),
+                        !composing,
+                        ButtonPress::Left,
+                        cx,
+                        Self::apply_typed,
+                    )),
             )
             .when(self.font_error, |section| {
                 section.child(
-                    theme::settings_notice(false, theme, scale)
+                    widgets::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-font-error".into())
                         .child("미설치 글꼴"),
                 )
@@ -514,13 +507,13 @@ impl SettingsWindow {
 
     pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let font = theme::settings_card_row(theme, scale)
+        let font = widgets::settings_card_row(theme, scale)
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
-                theme::settings_single_row(theme, scale)
+                widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("글꼴", None, theme, scale))
                     .child(
-                        theme::select_box(
+                        widgets::select_box(
                             self.live.ui.font_family.clone(),
                             self.font_open,
                             theme,
@@ -555,9 +548,9 @@ impl SettingsWindow {
             .when(self.font_open, |row| {
                 row.child(self.font_dropdown(scale, cx))
             });
-        let size = theme::settings_card_row(theme, scale)
+        let size = widgets::settings_card_row(theme, scale)
             .child(
-                theme::settings_single_row(theme, scale)
+                widgets::settings_single_row(theme, scale)
                     .child(self.setting_label(
                         "글자 크기",
                         Some("오버레이 전체에 적용"),
@@ -580,12 +573,12 @@ impl SettingsWindow {
                     .debug_selector(|| "settings-size-error".into()),
                 )
             });
-        let opacity = theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
+        let opacity = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
                 .flex_wrap()
                 .child(self.setting_label("오버레이 불투명도", None, theme, scale))
                 .child(
-                    theme::percent_slider(
+                    widgets::percent_slider(
                         "overlay-opacity",
                         self.live.ui.overlay_opacity.into(),
                         (*OVERLAY_OPACITY_RANGE.start()).into(),
@@ -602,63 +595,64 @@ impl SettingsWindow {
                 ),
         );
         let minutes = self.live.app.auto_close_minutes;
-        let auto_close = theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
+        let auto_close = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
                 .child(self.setting_label("게임 종료 후 자동 종료", None, theme, scale))
-                .child(
-                    theme::settings_stepper(theme, scale)
-                        .child(Self::step_button(
-                            -5,
-                            minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
-                            "settings-auto-close-minus",
-                            Self::step_auto_close,
-                            scale,
-                            cx,
-                        ))
-                        .child(
-                            theme::settings_stepper_value(theme, scale).child(if minutes == 0 {
-                                "끔".into()
-                            } else {
-                                format!("{minutes}분")
-                            }),
-                        )
-                        .child(Self::step_button(
-                            5,
-                            minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
-                            "settings-auto-close-plus",
-                            Self::step_auto_close,
-                            scale,
-                            cx,
-                        )),
-                ),
+                .child(widgets::number_stepper(
+                    Self::step_button(
+                        -5,
+                        minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
+                        "settings-auto-close-minus",
+                        Self::step_auto_close,
+                        scale,
+                        cx,
+                    ),
+                    widgets::settings_stepper_value(theme, scale).child(if minutes == 0 {
+                        status::OFF.into()
+                    } else {
+                        format!("{minutes}분")
+                    }),
+                    Self::step_button(
+                        5,
+                        minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
+                        "settings-auto-close-plus",
+                        Self::step_auto_close,
+                        scale,
+                        cx,
+                    ),
+                    theme,
+                    scale,
+                )),
         );
         div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(
-                theme::settings_card_rows([font, size, opacity, auto_close], theme, scale)
+                widgets::settings_card_rows([font, size, opacity, auto_close], theme, scale)
                     .debug_selector(|| "settings-display-card".into()),
             )
             .child(self.common_hotkeys(scale, cx))
-            .child(theme::settings_card_rows(
-                [theme::settings_card_row(theme, scale).child(self.shortcut(
-                    "설정 폴더 열기",
-                    "settings-open-folder",
-                    |this, cx| {
-                        let dir = this
-                            .settings
-                            .read(cx)
-                            .path
-                            .parent()
-                            .filter(|path| !path.as_os_str().is_empty())
-                            .ok_or("설정 폴더를 찾을 수 없습니다")?
-                            .to_path_buf();
-                        Ok(move || open_folder(&dir))
-                    },
-                    scale,
-                    cx,
-                ))],
+            .child(widgets::settings_card_rows(
+                [
+                    widgets::settings_card_row(theme, scale).child(self.shortcut(
+                        action::OPEN_SETTINGS_FOLDER,
+                        "settings-open-folder",
+                        |this, cx| {
+                            let dir = this
+                                .settings
+                                .read(cx)
+                                .path
+                                .parent()
+                                .filter(|path| !path.as_os_str().is_empty())
+                                .ok_or("설정 폴더를 찾을 수 없습니다")?
+                                .to_path_buf();
+                            Ok(move || open_folder(&dir))
+                        },
+                        scale,
+                        cx,
+                    )),
+                ],
                 theme,
                 scale,
             ))
@@ -671,7 +665,7 @@ impl SettingsWindow {
                 || self.typed_font_size(cx).is_some_and(|size| size != limit);
             let painted = self.size_steps[index].clone();
             let anchor = painted.clone();
-            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
+            widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
                 .relative()
                 .child(
                     canvas(move |bounds, _, _| painted.set(bounds), |_, _, _, _| {})
@@ -699,35 +693,23 @@ impl SettingsWindow {
                     }))
                 })
         };
-        let target = self.size_input.read(cx).focus_handle(cx);
-        theme::settings_stepper(theme, scale)
-            .child(button(
-                "settings-size-minus",
-                0,
-                -1,
-                *FONT_SIZE_RANGE.start(),
-            ))
-            .child(
-                theme::settings_stepper_value(theme, scale)
-                    .debug_selector(|| "settings-size-input".into())
-                    .capture_any_mouse_down(cx.listener(
-                        move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if event.button == gpui::MouseButton::Left
-                                && this.defer_input_focus(&target, window, cx)
-                            {
-                                cx.stop_propagation();
-                            }
-                        },
-                    ))
-                    .child(self.size_input.clone()),
-            )
-            .child(button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()))
+
+        widgets::number_stepper(
+            button("settings-size-minus", 0, -1, *FONT_SIZE_RANGE.start()),
+            widgets::settings_stepper_value(theme, scale)
+                .debug_selector(|| "settings-size-input".into())
+                .capture_any_mouse_down(Self::input_press(&self.size_input, InputPress::Left, cx))
+                .child(self.size_input.clone()),
+            button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
+            theme,
+            scale,
+        )
     }
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         const CAMPAIGN_HELP: &str = "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.";
-        let campaign = theme::settings_card_row(theme, scale)
+        let campaign = widgets::settings_card_row(theme, scale)
             .gap(theme.px(4., scale))
             .child(self.shortcut(
                 "캠페인 기록 폴더 열기",
@@ -745,31 +727,32 @@ impl SettingsWindow {
                 scale,
                 cx,
             ))
-            .child(theme::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
-        let diagnostics = theme::settings_card_row(theme, scale)
-            .child(
-                theme::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
+            .child(widgets::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
+        let diagnostics = widgets::settings_card_row(theme, scale)
+            .child(Self::bind_button(
+                widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
                     .self_start()
                     .id("settings-copy-diagnostics")
-                    .debug_selector(|| "settings-copy-diagnostics".into())
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                    .on_click(cx.listener(|this, click, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
-                            this.copy_diagnostics(cx);
-                        }
-                    })),
-            )
-            .when_some(self.copy_diagnostics_result, |section, copied| {
-                section.child(if copied {
+                    .debug_selector(|| "settings-copy-diagnostics".into()),
+                true,
+                ButtonPress::Left,
+                cx,
+                Self::copy_diagnostics,
+            ))
+            .when(self.diagnostics_feedback.copied(), |section| {
+                section.child(
                     div()
                         .text_color(theme::MUTED_TEXT)
                         .debug_selector(|| "settings-copy-diagnostics-done".into())
-                        .child("복사했습니다")
-                } else {
-                    theme::settings_notice(false, theme, scale)
+                        .child(status::COPIED),
+                )
+            })
+            .when(self.diagnostics_feedback.failed(), |section| {
+                section.child(
+                    widgets::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-copy-diagnostics-error".into())
-                        .child(COPY_ERROR)
-                })
+                        .child(COPY_ERROR),
+                )
             });
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         div()
@@ -777,15 +760,15 @@ impl SettingsWindow {
             .flex_col()
             .gap(gap)
             .children(self.client_groups(scale, cx))
-            .child(theme::settings_card_rows(
+            .child(widgets::settings_card_rows(
                 [self.reset_hotkeys_row(scale, cx)],
                 theme,
                 scale,
             ))
-            .child(theme::settings_card_rows(
+            .child(widgets::settings_card_rows(
                 [
                     self.guide_folder_row(scale, cx),
-                    theme::settings_card_row(theme, scale).child(self.shortcut(
+                    widgets::settings_card_row(theme, scale).child(self.shortcut(
                         "폴더 열기",
                         "settings-open-guide-folder",
                         |this, cx| {
@@ -804,8 +787,8 @@ impl SettingsWindow {
                 theme,
                 scale,
             ))
-            .child(theme::settings_card_rows([campaign], theme, scale))
-            .child(theme::settings_card_rows(
+            .child(widgets::settings_card_rows([campaign], theme, scale))
+            .child(widgets::settings_card_rows(
                 self.timing_fields(scale, cx),
                 theme,
                 scale,
@@ -816,7 +799,7 @@ impl SettingsWindow {
                     .items_stretch()
                     .gap(gap)
                     .child(
-                        theme::settings_card_rows(
+                        widgets::settings_card_rows(
                             self.screen_fields(scale, cx)
                                 .into_iter()
                                 .chain([self.calibration_summary(scale, cx)]),
@@ -826,7 +809,7 @@ impl SettingsWindow {
                         .flex_1(),
                     )
                     .child(
-                        theme::settings_card_rows(
+                        widgets::settings_card_rows(
                             self.debug_flags(scale, cx).chain([
                                 self.key_row(
                                     SettingKey::ToggleDebug,
@@ -877,7 +860,7 @@ impl SettingsWindow {
                     .border_b(theme::px(1., scale))
                     .border_color(theme::LINE)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
-                        theme::ledger_tab(label, selected == tab, theme, scale)
+                        widgets::ledger_tab(label, selected == tab, theme, scale)
                             .id(id)
                             .debug_selector(move || id.into())
                             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -922,25 +905,28 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let seconds = self.live.guide.guide_fade_seconds;
         let fade_label = if seconds == 0 {
-            "끔".to_owned()
+            status::OFF.to_owned()
         } else {
             format!("{seconds}초")
         };
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
-            theme::settings_control_hover(theme::settings_toggle(checked, theme, scale), false)
+            Self::bind_button(
+                widgets::settings_control_hover(
+                    widgets::settings_toggle(checked, theme, scale),
+                    false,
+                )
                 .id(id)
-                .debug_selector(move || id.into())
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                .on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
-                        toggle(this, cx);
-                    }
-                }))
+                .debug_selector(move || id.into()),
+                true,
+                ButtonPress::Left,
+                cx,
+                toggle,
+            )
         };
         let toggle_row = |label, checked, id, action| {
-            theme::settings_card_row(theme, scale).child(
-                theme::settings_single_row(theme, scale)
+            widgets::settings_card_row(theme, scale).child(
+                widgets::settings_single_row(theme, scale)
                     .child(label)
                     .child(toggle(checked, id, action)),
             )
@@ -948,31 +934,28 @@ impl SettingsWindow {
         let step = |delta, enabled, id| {
             Self::step_button(delta, enabled, id, Self::step_guide_fade_seconds, scale, cx)
         };
-        let fade = theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
+        let fade = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "자동 숨김",
                     Some("끔(0초)으로 설정하면 가이드가 계속 표시됩니다."),
                     theme,
                     scale,
                 ))
-                .child(
-                    theme::settings_stepper(theme, scale)
-                        .child(step(-1, seconds > 0, "settings-guide-fade-minus"))
-                        .child(
-                            theme::settings_stepper_value(theme, scale)
-                                .w(theme.px(78., scale))
-                                .child(fade_label.clone())
-                                .debug_selector(move || {
-                                    format!("settings-guide-fade-value:{fade_label}")
-                                }),
-                        )
-                        .child(step(
-                            1,
-                            seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
-                            "settings-guide-fade-plus",
-                        )),
-                ),
+                .child(widgets::number_stepper(
+                    step(-1, seconds > 0, "settings-guide-fade-minus"),
+                    widgets::settings_stepper_value(theme, scale)
+                        .w(theme.px(78., scale))
+                        .child(fade_label.clone())
+                        .debug_selector(move || format!("settings-guide-fade-value:{fade_label}")),
+                    step(
+                        1,
+                        seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
+                        "settings-guide-fade-plus",
+                    ),
+                    theme,
+                    scale,
+                )),
         );
         let display_rows = [
             fade,
@@ -1025,18 +1008,22 @@ impl SettingsWindow {
                     .when(!wide, |group| group.flex_col())
                     .gap(gap)
                     .child(
-                        theme::settings_card_rows(self.guide_hotkey_rows(scale, cx), theme, scale)
-                            .when(wide, |group| group.flex_1()),
+                        widgets::settings_card_rows(
+                            self.guide_hotkey_rows(scale, cx),
+                            theme,
+                            scale,
+                        )
+                        .when(wide, |group| group.flex_1()),
                     )
                     .child(
-                        theme::settings_card_rows(display_rows, theme, scale)
+                        widgets::settings_card_rows(display_rows, theme, scale)
                             .when(wide, |group| group.flex_1()),
                     ),
             )
             .child(
-                theme::settings_card_rows(self.picture_size_rows(scale, cx), theme, scale)
+                widgets::settings_card_rows(self.picture_size_rows(scale, cx), theme, scale)
                     .debug_selector(|| "settings-picture-card".into()),
             )
-            .child(theme::settings_card_rows(progress_rows, theme, scale))
+            .child(widgets::settings_card_rows(progress_rows, theme, scale))
     }
 }
