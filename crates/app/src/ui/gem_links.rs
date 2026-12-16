@@ -17,9 +17,8 @@ use gpui::{
 };
 
 use super::{
-    map_info::is_left_click,
-    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
+    widgets::{self, is_left_click, vertical_scrollbar_in_gutter},
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
@@ -338,7 +337,7 @@ impl GemLinksView {
                 cx.stop_propagation();
             }))
             .children(self.sets.iter().enumerate().map(|(index, set)| {
-                theme::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
+                widgets::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
                     .id(("gem-links-set", index))
                     .debug_selector(move || format!("gem-links-set-{index}"))
                     .min_w_0()
@@ -404,21 +403,21 @@ impl Render for GemLinksView {
         let tabs = (self.sets.len() >= 2).then(|| self.tabs(theme, scale, cx));
         // 게임 툴팁처럼 커서 옆에 뜨는 창이라 닫기 버튼이 없다. 세트가 하나면 클릭을 통과시키고,
         // 다음 옴니 키나 게임 창 전환으로 닫힌다(젬 컷 창과 같다).
-        let panel = theme::panel_frame(theme, scale)
+        let panel = widgets::panel_frame(theme, scale)
             .gap_0()
             .flex_shrink_0()
             .w(theme::px(self.width as f32, scale))
             .when_some(self.max_height, |panel, height| {
                 panel.max_h(theme::px(height as f32, scale))
             })
-            .child(theme::overlay_header_tinted(
+            .child(widgets::overlay_header_tinted(
                 self.title.name.clone(),
                 self.title.color,
                 theme,
                 scale,
             ))
             .child(
-                theme::padded(div(), theme, scale)
+                widgets::padded(div(), theme, scale)
                     .flex()
                     .flex_col()
                     .min_h_0()

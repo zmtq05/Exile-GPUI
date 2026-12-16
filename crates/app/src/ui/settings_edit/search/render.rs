@@ -17,10 +17,9 @@ use super::{
     SettingsWindow,
 };
 use crate::ui::{
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     text_input::COPY_ERROR,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line, vertical_scrollbar},
 };
 
 mod conditions;
@@ -188,7 +187,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn error(&self, text: impl Into<SharedString>) -> Div {
-        theme::settings_notice(false, self.theme, self.scale).child(text.into())
+        widgets::settings_notice(false, self.theme, self.scale).child(text.into())
     }
 
     fn button(
@@ -201,7 +200,7 @@ impl SearchSection<'_, '_> {
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(valid, &action);
         self.bind_button(
-            theme::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
+            widgets::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
             id.into(),
             enabled,
             action,
@@ -291,7 +290,7 @@ impl SearchSection<'_, '_> {
     ) -> Div {
         if let Some(value) = &field.read_only {
             if id.starts_with("search-string-input-") {
-                return theme::settings_field(self.theme, self.scale)
+                return widgets::settings_field(self.theme, self.scale)
                     .flex_1()
                     .min_w_0()
                     .border_dashed()
@@ -310,7 +309,7 @@ impl SearchSection<'_, '_> {
                 .min_w_0()
                 .debug_selector(move || format!("{id}-read-only"))
                 .child(
-                    theme::settings_field(self.theme, self.scale)
+                    widgets::settings_field(self.theme, self.scale)
                         .border_dashed()
                         .text_color(theme::MUTED_TEXT)
                         .child(div().truncate().child(value.escape_debug().to_string())),
@@ -343,8 +342,8 @@ impl SearchSection<'_, '_> {
                 field.child(
                     div()
                         .absolute()
-                        .left(theme::settings_field_inset(self.theme, self.scale))
-                        .right(theme::settings_field_inset(self.theme, self.scale))
+                        .left(widgets::settings_field_inset(self.theme, self.scale))
+                        .right(widgets::settings_field_inset(self.theme, self.scale))
                         .truncate()
                         .text_color(theme::SETTINGS_PLACEHOLDER)
                         .child(hint),
@@ -366,7 +365,7 @@ impl SearchSection<'_, '_> {
             .min_w_0()
             .w_full()
             .gap(self.theme.px(3., self.scale))
-            .child(theme::settings_secondary(self.theme, self.scale).child(label))
+            .child(widgets::settings_secondary(self.theme, self.scale).child(label))
             .child(self.field(view, key, placeholder))
     }
 
@@ -378,8 +377,10 @@ impl SearchSection<'_, '_> {
         action: Action,
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(true, &action);
-        let row = theme::settings_choice(selected, self.theme, self.scale)
-            .when(enabled, |row| theme::settings_control_hover(row, selected))
+        let row = widgets::settings_choice(selected, self.theme, self.scale)
+            .when(enabled, |row| {
+                widgets::settings_control_hover(row, selected)
+            })
             .text_color(if !enabled {
                 theme::SETTINGS_DISABLED_TEXT
             } else if selected {
@@ -687,7 +688,7 @@ impl SearchSection<'_, '_> {
                 self.column()
                     .gap(self.theme.px(3., self.scale))
                     .child(
-                        theme::settings_secondary(self.theme, self.scale)
+                        widgets::settings_secondary(self.theme, self.scale)
                             .child("템플릿: {n}이 정확히 한 번"),
                     )
                     .child(
@@ -738,7 +739,7 @@ impl SearchSection<'_, '_> {
                         format!("‘{preview}’ | 휠로 {}~{}, 양끝에서 멈춤", n.min, n.max)
                     };
                     section.child(
-                        theme::settings_field(self.theme, self.scale)
+                        widgets::settings_field(self.theme, self.scale)
                             .text_color(if range_too_long {
                                 theme::SETTINGS_CAUTION
                             } else {
@@ -825,14 +826,14 @@ impl SearchSection<'_, '_> {
             })
             .when(ready.confirm_reload, |footer| {
                 footer.child(
-                    theme::settings_notice(true, self.theme, self.scale)
+                    widgets::settings_notice(true, self.theme, self.scale)
                         .debug_selector(|| "search-reload-warning".into())
                         .child("다시 읽으면 변경이 사라집니다 | 다시 누르면 진행"),
                 )
             })
             .when(ready.confirm_overwrite, |footer| {
                 footer.child(
-                    theme::settings_notice(true, self.theme, self.scale)
+                    widgets::settings_notice(true, self.theme, self.scale)
                         .debug_selector(|| "search-overwrite-warning".into())
                         .child("외부 변경을 덮어씁니다 | 다시 누르면 저장"),
                 )
@@ -944,8 +945,4 @@ impl SearchSection<'_, '_> {
                 },
             )
     }
-}
-
-fn single_line(value: &str) -> String {
-    value.replace(['\r', '\n'], " ")
 }

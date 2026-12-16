@@ -1,11 +1,14 @@
+//! 세로 스크롤바와, 본문에 스크롤바를 붙인 스크롤 영역.
+
 use std::cell::RefCell;
 
 use gpui::{
     Bounds, Corners, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollHandle, UniformListScrollHandle, canvas, div, fill, point, prelude::*, px, size,
+    Pixels, ScrollHandle, Stateful, UniformListScrollHandle, canvas, div, fill, point, prelude::*,
+    px, size,
 };
 
-use super::theme;
+use super::super::theme;
 
 /// 스크롤바 히트 영역 너비(물리 px 기준).
 pub const TRACK_WIDTH: f32 = 10.0;
@@ -222,6 +225,42 @@ pub fn vertical_scrollbar_in_gutter(
     scale: f32,
 ) -> Div {
     vertical_scrollbar(handle, prefix, scale).right(-theme::px(TRACK_WIDTH, scale))
+}
+
+/// `body`를 세로로 스크롤하고 오른쪽 끝에 스크롤바를 겹친다. 스크롤바가 글자를 덮지 않게 `body`에
+/// 오른쪽 여백 [`TRACK_WIDTH`]를 둔다. 높이를 채울지는 부르는 쪽이 `flex_1`로 정한다.
+pub fn scroll_area(
+    body: Stateful<Div>,
+    handle: &ScrollHandle,
+    prefix: &'static str,
+    scale: f32,
+) -> Div {
+    scroll_area_with(body, handle, vertical_scrollbar(handle, prefix, scale))
+}
+
+/// 패널의 우측 안쪽 여백에 스크롤바를 두는 [`scroll_area`]. `body`에 오른쪽 여백이 필요 없다.
+pub fn scroll_area_in_gutter(
+    body: Stateful<Div>,
+    handle: &ScrollHandle,
+    prefix: &'static str,
+    scale: f32,
+) -> Div {
+    scroll_area_with(
+        body,
+        handle,
+        vertical_scrollbar_in_gutter(handle, prefix, scale),
+    )
+}
+
+/// 스크롤바에 따로 처리를 붙여야 할 때 쓰는 [`scroll_area`].
+pub fn scroll_area_with(body: Stateful<Div>, handle: &ScrollHandle, scrollbar: Div) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(body.min_h_0().overflow_y_scroll().track_scroll(handle))
+        .child(scrollbar)
 }
 
 /// `uniform_list`의 내부 `ScrollHandle`에 연결되는 세로 스크롤바.

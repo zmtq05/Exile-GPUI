@@ -15,6 +15,7 @@ use super::{
     SessionModel,
     icon_set::IconSet,
     theme::{self, Theme},
+    widgets,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,9 +171,9 @@ impl Render for GuidePanel {
                     })
                     .child("+")
             } else {
-                theme::diamond(current, theme, scale)
+                widgets::diamond(current, theme, scale)
             };
-            let rich_line = |spans, sub| theme::rich_line(spans, false, sub, icons, theme, scale);
+            let rich_line = |spans, sub| widgets::rich_line(spans, false, sub, icons, theme, scale);
             lines = lines.child(
                 div()
                     .debug_selector(move || format!("guide-line-{index}"))
@@ -365,6 +366,8 @@ impl Render for GuidePanel {
                     }
                 });
             });
-        theme::panel_frame(theme, scale).size_full().child(viewport)
+        widgets::panel_frame(theme, scale)
+            .size_full()
+            .child(viewport)
     }
 }

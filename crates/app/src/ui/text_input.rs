@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::theme;
+use super::widgets;
 use crate::copy::notice;
 
 const CLIPBOARD_QUEUE_CAPACITY: usize = 8;
@@ -649,7 +650,7 @@ impl Render for TextInput {
         let scale = window.scale_factor();
         let theme = cx.global::<theme::Theme>();
         let focused = self.focus_handle.is_focused(window);
-        theme::settings_field(theme, scale)
+        widgets::settings_field(theme, scale)
             .id("text-input")
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)

@@ -7,7 +7,8 @@ use exile_core::settings::{
 use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
 
 use super::{SettingsSection, SettingsWindow};
-use crate::ui::theme::{self, ButtonKind, Theme};
+use crate::ui::theme::{self, Theme};
+use crate::ui::widgets::{self, ButtonKind};
 
 use SettingKey::*;
 
@@ -176,7 +177,7 @@ impl gpui::Render for SettingHint {
         // GPUI lays tooltips out at min-content width, where text measures as one line. With only
         // a max width the box keeps that height, so wrapped text needs a definite width.
         let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        theme::panel(theme, scale)
+        widgets::panel(theme, scale)
             .debug_selector(|| "settings-hint".into())
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)

@@ -13,8 +13,8 @@ use gpui::{
 };
 
 use super::{
-    map_info::is_left_click,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
 use crate::overlay::{
@@ -216,7 +216,7 @@ impl Render for AnointsView {
             wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
                 // `key`는 테스트 선택자용 ASCII, `label`은 화면에 보이는 기호(설정 숫자 칸과 같은 −).
                 let step = |key: &'static str, label: &'static str, add| {
-                    theme::button(label, ButtonKind::Normal, theme, scale)
+                    widgets::button(label, ButtonKind::Normal, theme, scale)
                         .w(theme.px(21., scale))
                         .px_0()
                         .id((key, index))
@@ -261,9 +261,9 @@ impl Render for AnointsView {
         // 둘 중 하나만 고르는 장신구는 탭, 켜고 끄는 거르기는 칩이다.
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
             if chip {
-                theme::filter_chip(label, active, theme, scale)
+                widgets::filter_chip(label, active, theme, scale)
             } else {
-                theme::ledger_tab(label, active, theme, scale)
+                widgets::ledger_tab(label, active, theme, scale)
             }
             .id(id)
             .debug_selector(move || id.into())
@@ -319,7 +319,7 @@ impl Render for AnointsView {
             ))
             // 정렬은 켜짐/꺼짐이 아니라 누를 때마다 바뀌는 동작이라 탭이 아닌 버튼으로 둔다.
             .child(
-                theme::button(
+                widgets::button(
                     if self.descending {
                         "비용 높은순"
                     } else {
@@ -356,7 +356,7 @@ impl Render for AnointsView {
                 } else {
                     label.to_owned()
                 };
-                theme::filter_chip(label, included, theme, scale)
+                widgets::filter_chip(label, included, theme, scale)
                     .id(("anoints-keyword", index))
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .when(excluded, |chip| {
@@ -380,7 +380,7 @@ impl Render for AnointsView {
             }))
             .when(!self.keywords[usize::from(self.rings)].is_empty(), |bar| {
                 bar.child(
-                    theme::button("필터 해제", ButtonKind::Normal, theme, scale)
+                    widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
                         .id("anoints-reset")
                         .debug_selector(|| "anoints-reset".into())
                         .on_click(cx.listener(|view, click, _, cx| {
@@ -462,15 +462,15 @@ impl Render for AnointsView {
                     )
                     .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
             }));
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .gap_0()
             .size_full()
             .overflow_hidden()
             .child(
-                theme::overlay_header(feature::ANOINTS, None, theme, scale)
+                widgets::overlay_header(feature::ANOINTS, None, theme, scale)
                     .child(div().flex_1())
                     .child(
-                        theme::header_close(theme, scale)
+                        widgets::header_close(theme, scale)
                             .id("anoints-close")
                             .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
                                 if is_left_click(click) {
@@ -492,9 +492,9 @@ impl Render for AnointsView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .child(
                         wrap(theme, scale)
-                            .child(theme::section_title("보유 재고", theme, scale))
+                            .child(widgets::section_title("보유 재고", theme, scale))
                             .child(
-                                theme::button("클립보드 반영", ButtonKind::Normal, theme, scale)
+                                widgets::button("클립보드 반영", ButtonKind::Normal, theme, scale)
                                     .id("anoints-clipboard")
                                     .on_click(cx.listener(|view, click, _, cx| {
                                         if is_left_click(click) {
@@ -510,12 +510,12 @@ impl Render for AnointsView {
                             ),
                     )
                     .child(inventory)
-                    .child(theme::divider(scale))
+                    .child(widgets::divider(scale))
                     .child(options)
                     .child(chips)
-                    .child(theme::divider(scale))
+                    .child(widgets::divider(scale))
                     .child(
-                        theme::section_title(result_header.clone(), theme, scale).debug_selector(
+                        widgets::section_title(result_header.clone(), theme, scale).debug_selector(
                             move || format!("anoints-result-status:{result_header}"),
                         ),
                     )

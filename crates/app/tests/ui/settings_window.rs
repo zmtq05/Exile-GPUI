@@ -9,6 +9,7 @@ use exile_app::{
         },
         text_input::TextInput,
         theme::Theme,
+        widgets,
     },
 };
 use exile_core::{
@@ -603,7 +604,7 @@ fn opacity_slider_shows_its_value_without_stepper_buttons_or_moving_the_track() 
 
 #[test]
 fn overlay_panel_background_uses_only_the_configured_alpha() {
-    use exile_app::ui::theme::{self, BACKGROUND};
+    use exile_app::ui::theme::BACKGROUND;
     use gpui::Styled as _;
 
     let theme = Theme {
@@ -611,7 +612,7 @@ fn overlay_panel_background_uses_only_the_configured_alpha() {
         font_size: 14,
         overlay_opacity: 55,
     };
-    let mut panel = theme::panel(&theme, 1.);
+    let mut panel = widgets::panel(&theme, 1.);
     assert_eq!(
         panel
             .style()

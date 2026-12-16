@@ -7,9 +7,8 @@ use gpui::{Context, Div, Focusable as _, SharedString, TextRun, container_query,
 use super::{super::SettingsWindow, button_kind, rows::field_issue};
 use crate::copy::{action, status};
 use crate::ui::{
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
+    widgets::{self, TRACK_WIDTH, is_left_click, vertical_scrollbar},
 };
 
 impl SettingsWindow {
@@ -30,8 +29,8 @@ impl SettingsWindow {
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
             .child(
-                theme::settings_card_rows(
-                    [theme::settings_card_row(theme, scale).child(
+                widgets::settings_card_rows(
+                    [widgets::settings_card_row(theme, scale).child(
                         div().flex().flex_wrap().gap(theme.px(8., scale)).children(
                             super::MAP_THRESHOLDS.iter().map(|field| {
                                 let issues = self
@@ -46,7 +45,7 @@ impl SettingsWindow {
                                     .flex_1()
                                     .items_center()
                                     .gap(theme.px(4., scale))
-                                    .child(theme::settings_secondary(theme, scale).child(
+                                    .child(widgets::settings_secondary(theme, scale).child(
                                         self.setting_label(
                                             field.label,
                                             Some(THRESHOLD_HELP),
@@ -66,7 +65,7 @@ impl SettingsWindow {
                 .when(!settings.enabled, |group| group.opacity(0.55)),
             )
             .child(
-                theme::settings_card_rows(
+                widgets::settings_card_rows(
                     [
                         self.key_row(
                             MapInfoRecall,
@@ -100,7 +99,7 @@ impl SettingsWindow {
                     && (!settings.critical.is_empty()
                         || !settings.warn.is_empty()
                         || !settings.ignored.is_empty());
-                let reset = theme::settings_control(
+                let reset = widgets::settings_control(
                     action::RESTORE_DEFAULTS,
                     button_kind(can_reset, false),
                     theme,
@@ -129,7 +128,7 @@ impl SettingsWindow {
                         }
                     }))
                 });
-                let toolbar = theme::settings_card_row(theme, scale)
+                let toolbar = widgets::settings_card_row(theme, scale)
                     .border_b(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::SETTINGS_DIVIDER)
                     .child(
@@ -142,7 +141,7 @@ impl SettingsWindow {
                             })
                             .child(self.map_mod_search_field(scale, cx).flex_1())
                             .child(
-                                theme::settings_secondary(theme, scale)
+                                widgets::settings_secondary(theme, scale)
                                     .flex_shrink_0()
                                     .debug_selector(|| "settings-map_info-override-count".into())
                                     .child(count),
@@ -150,7 +149,7 @@ impl SettingsWindow {
                             .child(reset),
                     )
                     .child(
-                        theme::settings_secondary(theme, scale)
+                        widgets::settings_secondary(theme, scale)
                             .mt(theme.px(5., scale))
                             .child("모드를 클릭해 치명 / 주의 / 무해로 바꿀 수 있습니다"),
                     );
@@ -205,7 +204,7 @@ impl SettingsWindow {
                         } else {
                             theme::MUTED_TEXT
                         })
-                        .when(ready, |chip| theme::settings_control_hover(chip, false))
+                        .when(ready, |chip| widgets::settings_control_hover(chip, false))
                         .id(id)
                         .debug_selector(move || format!("map-mod-chip-{id}"))
                         .child(
@@ -249,7 +248,7 @@ impl SettingsWindow {
                             .h(theme.px(19., scale)),
                         )
                         .child(
-                            theme::settings_secondary(theme, scale)
+                            widgets::settings_secondary(theme, scale)
                                 .flex_shrink_0()
                                 .px(theme.px(7., scale))
                                 .py(theme.px(3., scale))
@@ -294,7 +293,7 @@ impl SettingsWindow {
                     .track_scroll(&self.map_mod_scroll)
                     .when(empty, |list| {
                         list.child(
-                            theme::settings_secondary(theme, scale)
+                            widgets::settings_secondary(theme, scale)
                                 .debug_selector(|| "settings-map_info-search-empty".into())
                                 .child("검색 결과 없음"),
                         )
@@ -310,7 +309,7 @@ impl SettingsWindow {
                             ),
                         )
                     }));
-                theme::settings_card(theme, scale)
+                widgets::settings_card(theme, scale)
                     .debug_selector(|| "settings-map-mod-card".into())
                     .flex_1()
                     // Scroll the page when the window is too short for the font.
@@ -332,7 +331,7 @@ impl SettingsWindow {
                     )
                     .when(!empty, |card| {
                         card.child(
-                            theme::settings_secondary(theme, scale)
+                            widgets::settings_secondary(theme, scale)
                                 .flex_shrink_0()
                                 .px(theme.px(14., scale))
                                 .py(theme.px(4., scale))
@@ -384,8 +383,8 @@ impl SettingsWindow {
                 field.child(
                     div()
                         .absolute()
-                        .left(theme::settings_field_inset(theme, scale))
-                        .right(theme::settings_field_inset(theme, scale))
+                        .left(widgets::settings_field_inset(theme, scale))
+                        .right(widgets::settings_field_inset(theme, scale))
                         .truncate()
                         .text_color(theme::SETTINGS_PLACEHOLDER)
                         .child("모드 검색"),

@@ -7,8 +7,9 @@ use gpui::{Div, FontWeight, div, prelude::*};
 
 use super::super::super::reorder::{self, DraggedRow};
 use super::super::{Action, CopyFeedback, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
-use super::{SearchSection, single_line};
-use crate::ui::theme::{self, ButtonKind};
+use super::SearchSection;
+use crate::ui::theme::{self};
+use crate::ui::widgets::{self, ButtonKind, single_line};
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -355,7 +356,7 @@ impl SearchSection<'_, '_> {
                 &Action::CopyExpression,
             );
             let copied = !self.composing && ready.copy_feedback == Some(CopyFeedback::Copied);
-            let copy_button = theme::settings_control(
+            let copy_button = widgets::settings_control(
                 "",
                 ButtonKind::Normal.enabled(copy_enabled),
                 self.theme,
@@ -455,7 +456,7 @@ impl SearchSection<'_, '_> {
                                     },
                                     theme::MUTED_TEXT,
                                 ))
-                                .child(theme::settings_toggle(
+                                .child(widgets::settings_toggle(
                                     list.enabled,
                                     self.theme,
                                     self.scale,

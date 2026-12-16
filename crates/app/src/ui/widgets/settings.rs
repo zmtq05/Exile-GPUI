@@ -1,43 +1,13 @@
-//! Controls for the settings window: buttons, toggles, steppers, key fields and cards.
+//! 설정 창의 부품: 28px 버튼, 토글, 스테퍼, 키 칸, 카드 줄, 슬라이더.
 
-use super::*;
+use gpui::{Div, FontWeight, Pixels, SharedString, div, prelude::*};
 
-pub fn settings_button(
-    label: impl Into<SharedString>,
-    kind: ButtonKind,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    let button = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .px(theme.px(8., scale))
-        .py(theme.px(2., scale))
-        .rounded(theme.px(CONTROL_RADIUS, scale))
-        .whitespace_nowrap()
-        .text_color(if kind == ButtonKind::Primary {
-            BONE
-        } else {
-            kind.colors(FILL, FILL).2
-        })
-        .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
-        .child(label.into());
-    if kind.interactive() {
-        settings_hover(button)
-    } else {
-        button
-    }
-}
+use super::{
+    super::theme::*,
+    controls::{ButtonKind, key_combo, keycap, selected_label, selection_rail},
+};
 
-fn settings_hover(element: Div) -> Div {
-    element
-        .cursor_pointer()
-        .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
-}
-
-pub(in crate::ui) fn settings_control(
+pub(crate) fn settings_control(
     label: impl Into<SharedString>,
     kind: ButtonKind,
     theme: &Theme,
@@ -67,7 +37,7 @@ pub(in crate::ui) fn settings_control(
     })
 }
 
-pub(in crate::ui) fn settings_control_hover(element: Div, selected: bool) -> Div {
+pub(crate) fn settings_control_hover(element: Div, selected: bool) -> Div {
     element.cursor_pointer().hover(move |style| {
         style.bg(if selected {
             SETTINGS_SELECTED_HOVER
@@ -77,7 +47,7 @@ pub(in crate::ui) fn settings_control_hover(element: Div, selected: bool) -> Div
     })
 }
 
-pub(in crate::ui) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .relative()
         .flex()
@@ -90,7 +60,7 @@ pub(in crate::ui) fn settings_choice(selected: bool, theme: &Theme, scale: f32) 
         })
 }
 
-pub(in crate::ui) fn settings_field(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .flex_col()
@@ -103,11 +73,11 @@ pub(in crate::ui) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .border_color(SETTINGS_INSET_BORDER)
 }
 
-pub(in crate::ui) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
+pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
     theme.px(SETTINGS_FIELD_PADDING, scale) + px(BORDER_WIDTH, scale)
 }
 
-pub(in crate::ui) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
     let (background, border, knob) = if checked {
         (ACCENT_BG, SETTINGS_ACCENT, SETTINGS_ACCENT)
     } else {
@@ -141,7 +111,7 @@ pub(in crate::ui) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -
         )
 }
 
-pub(in crate::ui) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
@@ -153,7 +123,7 @@ pub(in crate::ui) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
         .bg(SETTINGS_INSET)
 }
 
-pub(in crate::ui) fn settings_stepper_button(
+pub(crate) fn settings_stepper_button(
     increase: bool,
     enabled: bool,
     theme: &Theme,
@@ -184,7 +154,7 @@ pub(in crate::ui) fn settings_stepper_button(
         .child(if increase { glyph::PLUS } else { glyph::MINUS })
 }
 
-pub(in crate::ui) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
@@ -193,14 +163,24 @@ pub(in crate::ui) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .h(theme.px(26., scale))
 }
 
-const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
-
-pub(in crate::ui) fn settings_key(
-    label: Option<&str>,
-    enabled: bool,
+/// `−`, 값이나 입력 칸, `+`를 한 테두리로 묶은 숫자 칸. 버튼은 [`settings_stepper_button`],
+/// 가운데 칸은 [`settings_stepper_value`]로 만든다.
+pub(crate) fn number_stepper(
+    minus: impl IntoElement,
+    value: impl IntoElement,
+    plus: impl IntoElement,
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    settings_stepper(theme, scale)
+        .child(minus)
+        .child(value)
+        .child(plus)
+}
+
+const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
+
+pub(crate) fn settings_key(label: Option<&str>, enabled: bool, theme: &Theme, scale: f32) -> Div {
     let button = div()
         .flex()
         .flex_shrink_0()
@@ -247,7 +227,7 @@ fn settings_keycap(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div
     })
 }
 
-pub(in crate::ui) fn settings_gem_choice(
+pub(crate) fn settings_gem_choice(
     label: String,
     selected: bool,
     enabled: bool,
@@ -285,29 +265,12 @@ pub(in crate::ui) fn settings_gem_choice(
         .child(label)
 }
 
-pub(in crate::ui) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
-    let (background, text) = if warning {
-        (WARNING_BG, WARNING)
-    } else {
-        (SETTINGS_ERROR_BACKGROUND, SETTINGS_ERROR)
-    };
-    div()
-        .flex_shrink_0()
-        .min_w_0()
-        .px(theme.px(10., scale))
-        .py(theme.px(6., scale))
-        .bg(background)
-        .text_color(text)
-        .border_l(theme.px(2., scale))
-        .border_color(text)
-}
-
-pub(in crate::ui) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
+pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
     // Opus Ledger: flat open ledger rows separated by 1px rules (no redundant card box borders).
     div().flex().flex_col().min_w_0()
 }
 
-pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .flex_col()
@@ -317,7 +280,7 @@ pub(in crate::ui) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .justify_center()
 }
 
-pub(in crate::ui) fn settings_card_rows(
+pub(crate) fn settings_card_rows(
     rows: impl IntoIterator<Item = Div>,
     theme: &Theme,
     scale: f32,
@@ -332,7 +295,7 @@ pub(in crate::ui) fn settings_card_rows(
     card
 }
 
-pub(in crate::ui) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
@@ -340,7 +303,7 @@ pub(in crate::ui) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(16., scale))
 }
 
-pub(in crate::ui) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
     div()
         .text_color(SETTINGS_LABEL)
         .text_size(theme.px(TEXT_MD, scale))
@@ -348,9 +311,11 @@ pub(in crate::ui) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
 }
 
 type SetSlider = std::rc::Rc<dyn Fn(Pixels, &mut gpui::Window, &mut gpui::App)>;
-pub(in crate::ui) struct SliderDrag(SetSlider);
+
+pub(crate) struct SliderDrag(SetSlider);
+
 impl SliderDrag {
-    pub(in crate::ui) fn update(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+    pub(crate) fn update(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
         (self.0)(window.mouse_position().x, window, cx);
     }
 }
@@ -360,7 +325,7 @@ fn slider_value(fraction: f32, min: u32, step: u32) -> u32 {
     (min + (offset / step as f32).round() as u32 * step).min(100)
 }
 
-pub(in crate::ui) fn percent_slider(
+pub(crate) fn percent_slider(
     id: &'static str,
     value: u32,
     min: u32,

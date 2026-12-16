@@ -15,9 +15,9 @@ use super::{
 use crate::copy::{action, feature, status};
 use crate::ui::{
     hotkey_record::{allows_esc, cancel_hint},
-    map_info::is_left_click,
     pending_settings::PendingValue,
     theme::{self, Theme},
+    widgets::{self, is_left_click, single_line},
 };
 
 impl SettingsWindow {
@@ -46,14 +46,14 @@ impl SettingsWindow {
                 }
             },
         ));
-        theme::settings_card_row(theme, scale).child(reset)
+        widgets::settings_card_row(theme, scale).child(reset)
     }
     pub(in crate::ui::settings_window) fn common_hotkeys(
         &self,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        theme::settings_card_rows(
+        widgets::settings_card_rows(
             self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
             cx.global::<Theme>(),
             scale,
@@ -103,7 +103,7 @@ impl SettingsWindow {
             ]
             .map(|(choice, label, id)| {
                 let kind = button_kind(ready, choice == mode);
-                theme::settings_control(label, kind, theme, scale)
+                widgets::settings_control(label, kind, theme, scale)
                     .debug_selector(move || id.into())
                     .id(id)
                     .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -122,23 +122,23 @@ impl SettingsWindow {
             Self::step_button(delta, enabled, id, Self::step_vendor_alert_level, scale, cx)
         };
         [
-            theme::settings_card_row(theme, scale).child(
-                theme::settings_single_row(theme, scale)
+            widgets::settings_card_row(theme, scale).child(
+                widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(choices),
             ),
-            theme::settings_card_row(theme, scale).child(
-                theme::settings_single_row(theme, scale)
+            widgets::settings_card_row(theme, scale).child(
+                widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(
-                        theme::settings_stepper(theme, scale)
+                        widgets::settings_stepper(theme, scale)
                             .child(step(
                                 -1,
                                 enabled && level > *VENDOR_ALERT_MAX_LEVEL_RANGE.start(),
                                 "settings-vendor-alert-level-minus",
                             ))
                             .child(
-                                theme::settings_stepper_value(theme, scale)
+                                widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
                                         value.text_color(theme::SETTINGS_DISABLED_TEXT)
                                     })
@@ -177,7 +177,7 @@ impl SettingsWindow {
             (HintScale, guide.hint_scale),
         ]
         .map(|(key, value)| {
-            let control = theme::percent_slider(
+            let control = widgets::percent_slider(
                 key.name(),
                 value,
                 *PICTURE_SCALE_RANGE.start(),
@@ -219,9 +219,9 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let enabled = !self.edits.is_saving();
         bind_edit_button(
-            theme::settings_control(
+            widgets::settings_control(
                 action::DELETE,
-                theme::ButtonKind::Danger.enabled(enabled),
+                widgets::ButtonKind::Danger.enabled(enabled),
                 theme,
                 scale,
             ),
@@ -320,7 +320,7 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         [
-            theme::settings_card_rows(
+            widgets::settings_card_rows(
                 CLIENT_PATHS
                     .iter()
                     .map(|&(key, label, placeholder)| {
@@ -331,7 +331,7 @@ impl SettingsWindow {
                 theme,
                 scale,
             ),
-            theme::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
+            widgets::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
         ]
     }
 
@@ -351,11 +351,7 @@ impl SettingsWindow {
             .gap(theme.px(3., scale))
             .children(names.iter().enumerate().map(|(index, name)| {
                 let prefix = format!("settings-game_exe_names-{index}");
-                let dragged = DraggedRow::new(
-                    "settings-game_exe_names",
-                    index,
-                    name.replace(['\r', '\n'], " "),
-                );
+                let dragged = DraggedRow::new("settings-game_exe_names", index, single_line(&name));
                 let row = div()
                     .flex()
                     .w_full()
@@ -368,7 +364,7 @@ impl SettingsWindow {
                             .min_w_0()
                             .truncate()
                             .debug_selector(|| prefix.clone())
-                            .child(name.replace(['\r', '\n'], " ")),
+                            .child(single_line(&name)),
                     )
                     .child(self.remove_button(GameExeNames, &prefix, index, scale, cx));
                 self.reorder_row(row, dragged, GameExeNames, scale, cx)
@@ -455,7 +451,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        theme::settings_card_rows(
+        widgets::settings_card_rows(
             [self.toggle_row(key, key.label(), checked, scale, cx)],
             cx.global::<Theme>(),
             scale,
@@ -485,8 +481,10 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let ready = enabled && !self.edits.is_saving();
-        let toggle = theme::settings_toggle(checked, theme, scale)
-            .when(ready, |toggle| theme::settings_control_hover(toggle, false))
+        let toggle = widgets::settings_toggle(checked, theme, scale)
+            .when(ready, |toggle| {
+                widgets::settings_control_hover(toggle, false)
+            })
             .when(!ready, |toggle| toggle.opacity(0.65))
             .id((gpui::ElementId::from(key.section()), key.name()))
             .debug_selector(move || {
@@ -535,7 +533,7 @@ impl SettingsWindow {
             && (key != MapInfoRecall || self.edits.pending.pending().map_info.enabled)
             && (key != ToggleNotepad || self.edits.pending.pending().qol.notepad_enabled)
             && (key != ToggleAlarm || self.edits.pending.pending().qol.alarm_enabled);
-        let control = theme::settings_key(label.as_deref(), ready, theme, scale)
+        let control = widgets::settings_key(label.as_deref(), ready, theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -614,7 +612,7 @@ impl SettingsWindow {
         let cancel = record_button(action::CANCEL, theme, scale)
             .gap(theme.px(5., scale))
             .when(esc_cancels, |button| {
-                button.child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
+                button.child(widgets::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
             });
         let actions = div()
             .flex()
@@ -764,7 +762,7 @@ impl SettingsWindow {
             })
             .when(!esc_cancels, |card| {
                 card.child(
-                    theme::settings_secondary(theme, scale)
+                    widgets::settings_secondary(theme, scale)
                         .text_center()
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .line_height(theme.px(14., scale))
@@ -819,7 +817,7 @@ impl SettingsWindow {
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
         let ready = enabled && !self.edits.is_saving() && !input.is_composing();
         let button = |suffix, enabled, delta| {
-            theme::settings_stepper_button(delta > 0, enabled, theme, scale)
+            widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
                 .id((key.name(), u32::from(delta > 0)))
                 .debug_selector(move || {
                     let state = if enabled { "" } else { "-disabled" };
@@ -840,14 +838,14 @@ impl SettingsWindow {
                     }))
                 })
         };
-        theme::settings_stepper(theme, scale)
+        widgets::settings_stepper(theme, scale)
             .child(button(
                 "minus",
                 ready && value > *field.range.start(),
                 -field.step,
             ))
             .child(
-                theme::settings_stepper_value(theme, scale).child(if enabled {
+                widgets::settings_stepper_value(theme, scale).child(if enabled {
                     self.text_field(key, None, scale, cx)
                 } else {
                     div().child(value.to_string())
@@ -883,7 +881,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-{selector}"));
         if self.edits.is_saving() {
             return field.child(
-                theme::settings_field(theme, scale)
+                widgets::settings_field(theme, scale)
                     .flex_1()
                     .min_w_0()
                     .text_color(theme::MUTED_TEXT)
@@ -925,8 +923,8 @@ impl SettingsWindow {
                     field.child(
                         div()
                             .absolute()
-                            .left(theme::settings_field_inset(theme, scale))
-                            .right(theme::settings_field_inset(theme, scale))
+                            .left(widgets::settings_field_inset(theme, scale))
+                            .right(widgets::settings_field_inset(theme, scale))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_color(theme::SETTINGS_PLACEHOLDER)
@@ -967,7 +965,7 @@ impl SettingsWindow {
                 )
                 .child(control)
         } else {
-            theme::settings_single_row(theme, scale)
+            widgets::settings_single_row(theme, scale)
                 .when(matches!(key, LayoutScale | HintScale), |row| {
                     row.flex_wrap()
                 })
@@ -976,7 +974,7 @@ impl SettingsWindow {
                 )
                 .child(control.min_w_0())
         };
-        theme::settings_card_row(theme, scale)
+        widgets::settings_card_row(theme, scale)
             .justify_center()
             .gap(theme.px(3., scale))
             .child(control)
@@ -994,7 +992,7 @@ pub(super) fn edit_button(
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
     bind_edit_button(
-        theme::settings_control(label, button_kind(enabled, false), theme, scale),
+        widgets::settings_control(label, button_kind(enabled, false), theme, scale),
         id,
         enabled,
         cx,
@@ -1006,7 +1004,7 @@ const RECORD_KEYCAP_HEIGHT: f32 = 28.;
 
 /// A large keycap for the key recording modal.
 fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
-    theme::keycap(label.to_owned(), theme, scale)
+    widgets::keycap(label.to_owned(), theme, scale)
         .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
         .min_w(theme.px(36., scale))
         .px(theme.px(7., scale))
@@ -1017,7 +1015,7 @@ fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
 
 /// A compact button for the key recording modal.
 fn record_button(label: &'static str, theme: &Theme, scale: f32) -> Div {
-    theme::settings_control(label, button_kind(true, false), theme, scale)
+    widgets::settings_control(label, button_kind(true, false), theme, scale)
         .h(theme.px(22., scale))
         .px(theme.px(8., scale))
         .text_size(theme.px(theme::TEXT_MD, scale))

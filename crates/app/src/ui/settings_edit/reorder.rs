@@ -10,6 +10,7 @@ use gpui::{
 
 use super::SettingsWindow;
 use crate::ui::theme::{self, Theme};
+use crate::ui::widgets;
 
 #[derive(Clone)]
 pub(super) struct DraggedRow {
@@ -100,7 +101,7 @@ impl Render for DraggedRow {
                 .text_color(theme::DIM_TEXT)
                 .child(text)
         };
-        let base = theme::settings_choice(true, theme, scale)
+        let base = widgets::settings_choice(true, theme, scale)
             .pl(theme.px(6., scale))
             .pr(theme.px(4., scale))
             .gap(theme.px(6., scale));

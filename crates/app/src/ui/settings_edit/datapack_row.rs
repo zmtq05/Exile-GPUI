@@ -5,8 +5,8 @@ use crate::{
     copy::action,
     datapack_update::UpdateState,
     ui::{
-        map_info::is_left_click,
         theme::{self, Theme},
+        widgets::{self, is_left_click},
     },
 };
 
@@ -16,8 +16,8 @@ const AUTO_RESTART_HELP: &str = "새 데이터 팩이 준비되면 설정 창이
 impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let toggle = theme::settings_control_hover(
-            theme::settings_toggle(self.live.app.datapack_auto_restart, theme, scale),
+        let toggle = widgets::settings_control_hover(
+            widgets::settings_toggle(self.live.app.datapack_auto_restart, theme, scale),
             false,
         )
         .id("settings-datapack-auto-restart")
@@ -28,8 +28,8 @@ impl SettingsWindow {
                 this.toggle_datapack_auto_restart(cx);
             }
         }));
-        theme::settings_card_row(theme, scale).child(
-            theme::settings_single_row(theme, scale)
+        widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "새 데이터 팩 자동 재시작",
                     Some(AUTO_RESTART_HELP),
@@ -92,10 +92,10 @@ impl SettingsWindow {
             None
         };
         Some(
-            theme::settings_card_row(theme, scale)
+            widgets::settings_card_row(theme, scale)
                 .gap(theme.px(3., scale))
                 .child(
-                    theme::settings_single_row(theme, scale)
+                    widgets::settings_single_row(theme, scale)
                         .child(self.setting_label(LABEL, Some(help), theme, scale))
                         .child(
                             div()
@@ -131,7 +131,7 @@ impl SettingsWindow {
                         "편의 도구에서 메모를 저장한 뒤 재시작하세요"
                     };
                     row.child(
-                        theme::settings_secondary(theme, scale)
+                        widgets::settings_secondary(theme, scale)
                             .debug_selector(move || {
                                 format!("settings-datapack-update-unsaved:{hint}")
                             })

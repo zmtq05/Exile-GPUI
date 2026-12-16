@@ -357,12 +357,12 @@ fn overlay_window_kinds_and_win32_style_invariants() {
         }
         if rel.starts_with("crates/app/src/ui/")
             && rel != "crates/app/src/ui/theme.rs"
-            && !rel.starts_with("crates/app/src/ui/theme/")
+            && rel != "crates/app/src/ui/widgets/settings.rs"
             && !rel.starts_with("crates/app/src/ui/settings_window/")
         {
             assert!(
                 !code.contains("SETTINGS_CONTROL_HOVER"),
-                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use theme::selectable or theme::settings_choice for selection state"
+                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use widgets::selectable or widgets::settings_choice for selection state"
             );
         }
     }

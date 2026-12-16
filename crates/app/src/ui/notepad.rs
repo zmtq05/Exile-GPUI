@@ -11,7 +11,8 @@ use exile_core::{
 use exile_platform::{window, window::WindowMode};
 use gpui::{prelude::*, *};
 
-use super::theme::{self, ButtonKind, Theme};
+use super::theme::{self, Theme};
+use super::widgets::{self, ButtonKind, is_left_click};
 use crate::copy::{action, feature};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
@@ -156,7 +157,7 @@ impl Render for AlarmView {
         // 저장 파일을 쓸 수 없으면 시작·취소가 저장 단계에서 거부되므로 버튼부터 막는다.
         let read_only = data.read_only;
         let presets = data.notes.alarm_presets_mins.iter().map(|&mins| {
-            theme::button(alarm_length_label(mins), ButtonKind::Normal, theme, scale)
+            widgets::button(alarm_length_label(mins), ButtonKind::Normal, theme, scale)
                 .id(("alarm-start", usize::from(mins)))
                 .debug_selector(move || format!("alarm-start-{mins}"))
                 .when_else(
@@ -164,7 +165,7 @@ impl Render for AlarmView {
                     |button| button.opacity(0.5),
                     |button| {
                         button.on_click(cx.listener(move |this, click, _, cx| {
-                            if super::map_info::is_left_click(click) {
+                            if is_left_click(click) {
                                 this.model.update(cx, |data, cx| {
                                     let now = Instant::now();
                                     if data
@@ -208,7 +209,7 @@ impl Render for AlarmView {
                         .child(format_remaining(secs)),
                 )
                 .child(
-                    theme::button(action::CANCEL, ButtonKind::Normal, theme, scale)
+                    widgets::button(action::CANCEL, ButtonKind::Normal, theme, scale)
                         .id(("alarm-cancel", id as usize))
                         .debug_selector(move || format!("alarm-cancel-{id}"))
                         .when_else(
@@ -216,7 +217,7 @@ impl Render for AlarmView {
                             |button| button.opacity(0.5),
                             |button| {
                                 button.on_click(cx.listener(move |this, click, _, cx| {
-                                    if super::map_info::is_left_click(click) {
+                                    if is_left_click(click) {
                                         this.model.update(cx, |data, cx| {
                                             if data
                                                 .update_alarms(Instant::now(), |clock| {
@@ -246,14 +247,14 @@ impl Render for AlarmView {
             format!("진행 중 {active}/{MAX_ACTIVE_ALARMS}")
         };
         let has_presets = !data.notes.alarm_presets_mins.is_empty();
-        let header = theme::overlay_header(feature::ALARM, None, theme, scale)
+        let header = widgets::overlay_header(feature::ALARM, None, theme, scale)
             .child(div().flex_1())
             .child(
-                theme::header_close(theme, scale)
+                widgets::header_close(theme, scale)
                     .id("alarm-close")
                     .debug_selector(|| "alarm-close".into())
                     .on_click(cx.listener(|_, click, _, cx| {
-                        if super::map_info::is_left_click(click) {
+                        if is_left_click(click) {
                             cx.emit(AlarmClose);
                         }
                     })),
@@ -295,7 +296,7 @@ impl Render for AlarmView {
                             active == 0,
                             |section| {
                                 section.when(has_presets, |section| {
-                                    section.child(theme::empty_state_with_hint(
+                                    section.child(widgets::empty_state_with_hint(
                                         "진행 중인 알람 없음",
                                         if read_only {
                                             "알람 파일을 저장할 수 없어 새로 시작할 수 없습니다"
@@ -310,7 +311,7 @@ impl Render for AlarmView {
                             |section| {
                                 section
                                     .child(
-                                        theme::section_title(count.clone(), theme, scale)
+                                        widgets::section_title(count.clone(), theme, scale)
                                             .text_color(if full || read_only {
                                                 theme::WARNING_TEXT
                                             } else {
@@ -325,7 +326,7 @@ impl Render for AlarmView {
                         ),
                 )
             });
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
             .overflow_hidden()

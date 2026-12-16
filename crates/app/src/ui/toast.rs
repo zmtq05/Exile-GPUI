@@ -14,9 +14,8 @@ use gpui::{AsyncApp, Context, ScrollHandle, SharedString, Window, div, prelude::
 
 use super::{
     keep_all::keep_all,
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line, vertical_scrollbar},
 };
 use crate::{
     overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay},
@@ -696,7 +695,7 @@ fn pob_detail_line(
     scale: f32,
     window: &Window,
 ) -> SharedString {
-    let detail = detail.replace(['\r', '\n'], " ");
+    let detail = single_line(&detail);
     let detail = detail.trim_end_matches([' ', '|']);
     let mut run = gpui::TextRun {
         len: 0,
@@ -752,7 +751,7 @@ impl Render for NoticeView {
         } else {
             theme::BONE
         };
-        let mut panel = theme::panel_frame(theme, scale)
+        let mut panel = widgets::panel_frame(theme, scale)
             .rounded(theme.px(theme::RADIUS, scale))
             .overflow_hidden()
             .max_w(width)
@@ -799,7 +798,7 @@ impl Render for NoticeView {
                         .gap(theme.px(theme::GAP, scale))
                         .children(self.actions.iter().enumerate().map(|(index, &action)| {
                             let on_choice = Rc::clone(on_choice);
-                            theme::button(action.label(), ButtonKind::Normal, theme, scale)
+                            widgets::button(action.label(), ButtonKind::Normal, theme, scale)
                                 .id(("notice-action", index))
                                 .debug_selector(move || format!("notice-button:{}", action.label()))
                                 .on_click(move |click, _, _| {

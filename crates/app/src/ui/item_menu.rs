@@ -4,9 +4,8 @@ use gpui::{
 
 use super::{
     icon_set::IconSet,
-    map_info::is_left_click,
-    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
+    widgets::{self, is_left_click, single_line, vertical_scrollbar_in_gutter},
 };
 
 pub enum ItemMenuEvent {
@@ -145,7 +144,7 @@ impl Render for ItemMenuWindow {
         });
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
-            theme::rail_row(
+            widgets::rail_row(
                 false,
                 Some(format!("item-link-{index}").into()),
                 theme,
@@ -166,10 +165,10 @@ impl Render for ItemMenuWindow {
                     .min_w_0()
                     .truncate()
                     .debug_selector(move || format!("item-link-label-{index}"))
-                    .child(SharedString::from(label.replace(['\r', '\n'], " "))),
+                    .child(SharedString::from(single_line(&label))),
             )
             .child(
-                theme::symbol(theme::glyph::EXTERNAL)
+                widgets::symbol(theme::glyph::EXTERNAL)
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(theme::DIM_TEXT),
             )
@@ -179,11 +178,11 @@ impl Render for ItemMenuWindow {
                 }
             }))
         });
-        let header = theme::overlay_header(self.title, None, theme, scale)
+        let header = widgets::overlay_header(self.title, None, theme, scale)
             .debug_selector(|| "item-menu-header".into())
             .child(div().flex_1())
             .child(
-                theme::header_close(theme, scale)
+                widgets::header_close(theme, scale)
                     .id("item-menu-close")
                     .debug_selector(|| "item-menu-close".into())
                     .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
@@ -192,13 +191,13 @@ impl Render for ItemMenuWindow {
                         }
                     })),
             );
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
             .overflow_hidden()
             .child(header)
             .child(
-                theme::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
+                widgets::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
                     div()
                         .relative()
                         .flex()
@@ -261,7 +260,7 @@ impl ItemMenuWindow {
                     )),
             }
         });
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .debug_selector(|| "item-menu-icon-row".into())
             .flex_row()

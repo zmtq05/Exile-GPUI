@@ -1,0 +1,218 @@
+//! 가이드 한 줄: 색 입힌 글자, 키 모양, 방향 화살표, 그림을 섞어 그린다.
+
+use exile_core::guide::{Span, SpanKind};
+use gpui::{Div, FontWeight, HighlightStyle, Pixels, StyledText, div, prelude::*};
+
+use super::{
+    super::{icon_set::IconSet, keep_all::push_keep_all, theme::*},
+    controls::keycap,
+};
+
+fn span_highlight(kind: SpanKind, muted: bool) -> Option<HighlightStyle> {
+    (kind != SpanKind::Plain && (!muted || kind == SpanKind::Hint)).then(|| HighlightStyle {
+        color: Some(span_color(kind).into()),
+        ..Default::default()
+    })
+}
+
+fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for span in spans {
+        let start = text.len();
+        push_keep_all(&mut text, &span.text);
+        if let Some(style) = span_highlight(span.kind, muted) {
+            highlights.push((start..text.len(), style));
+        }
+    }
+    let text = StyledText::new(text);
+    if highlights.is_empty() {
+        text
+    } else {
+        text.with_highlights(highlights)
+    }
+}
+
+fn direction_glyph(thin: &str) -> &'static str {
+    match thin {
+        "↑" => "⬆",
+        "↗" => "⬈",
+        "→" => "➡",
+        "↘" => "⬊",
+        "↓" => "⬇",
+        "↙" => "⬋",
+        "←" => "⬅",
+        "↖" => "⬉",
+        _ => unreachable!("unexpected direction span: {thin:?}"),
+    }
+}
+
+fn icon_word_end(text: &str) -> Option<usize> {
+    let mut chars = text.char_indices();
+    let (_, first) = chars.next()?;
+    if first.is_whitespace() {
+        return None;
+    }
+    for (preceding, (index, ch)) in (1..).zip(chars) {
+        if ch.is_whitespace() {
+            return Some(index);
+        }
+        if preceding == 8 {
+            return Some(first.len_utf8());
+        }
+    }
+    Some(text.len())
+}
+
+pub(crate) fn rich_line(
+    spans: Vec<Span>,
+    muted: bool,
+    sub: bool,
+    icons: &IconSet,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let font_size = f32::from(theme.font_size) - if sub { 2. } else { 0. };
+    let line_height = px(font_size * (LINE_HEIGHT / FONT_SIZE), scale);
+    let row = div()
+        .min_w_0()
+        .when(muted, |row| row.opacity(0.55))
+        .when(sub, |row| {
+            row.text_size(px(font_size, scale)).line_height(line_height)
+        })
+        .text_color(if muted { MUTED_TEXT } else { TEXT });
+    let is_inline = |span: &Span| {
+        matches!(
+            span.kind,
+            SpanKind::Key | SpanKind::Direction | SpanKind::Icon(_)
+        )
+    };
+    let Some(first_inline) = spans.iter().position(is_inline) else {
+        return row.child(styled_run(spans.into_iter(), muted));
+    };
+    let keep_text_spacing = spans[first_inline..]
+        .iter()
+        .any(|span| matches!(span.kind, SpanKind::Direction | SpanKind::Icon(_)));
+    let gap = if keep_text_spacing {
+        Pixels::ZERO
+    } else {
+        theme.px(4., scale)
+    };
+    let mut row = row.flex().flex_wrap().items_center().gap_x(gap);
+    let mut spans = spans.into_iter().peekable();
+    while let Some(next) = spans.peek() {
+        match next.kind {
+            SpanKind::Key => {
+                let key = keycap(spans.next().unwrap().text, theme, scale);
+                row = row.child(if keep_text_spacing {
+                    key.mx(theme.px(2., scale))
+                } else {
+                    key
+                });
+            }
+            SpanKind::Direction => {
+                let arrow = spans.next().unwrap();
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(SYMBOL_FONT)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(span_color(SpanKind::Direction))
+                        .child(direction_glyph(&arrow.text)),
+                );
+            }
+            SpanKind::Icon(icon) => {
+                spans.next();
+                let Some(image) = icons.inline(icon, line_height) else {
+                    continue;
+                };
+                let image = image.mr(theme.px(2., scale));
+                if let Some(span) = spans.peek_mut().filter(|span| !is_inline(span))
+                    && let Some(end) = icon_word_end(&span.text)
+                {
+                    let mut word = StyledText::new(&span.text[..end]);
+                    if let Some(style) = span_highlight(span.kind, muted) {
+                        word = word.with_highlights([(0..end, style)]);
+                    }
+                    if end == span.text.len() {
+                        spans.next();
+                    } else {
+                        span.text.replace_range(..end, "");
+                    }
+                    row = row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .max_w_full()
+                            .child(image)
+                            .child(div().min_w_0().child(word)),
+                    );
+                } else {
+                    row = row.child(image);
+                }
+            }
+            _ => {
+                let run = std::iter::from_fn(|| spans.next_if(|span| !is_inline(span)));
+                row = row.child(div().min_w_0().child(styled_run(run, muted)));
+            }
+        }
+    }
+    row
+}
+
+/// 줄바꿈을 빈칸으로 바꿔 한 줄 칸에 넣는다.
+pub(crate) fn single_line(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{direction_glyph, icon_word_end};
+
+    #[test]
+    fn direction_glyph_preserves_all_eight_headings() {
+        for (thin, bold) in [
+            ("↑", "⬆"),
+            ("↗", "⬈"),
+            ("→", "➡"),
+            ("↘", "⬊"),
+            ("↓", "⬇"),
+            ("↙", "⬋"),
+            ("←", "⬅"),
+            ("↖", "⬉"),
+        ] {
+            assert_eq!(direction_glyph(thin), bold);
+        }
+    }
+
+    #[test]
+    fn icon_word_ends_at_first_whitespace() {
+        assert_eq!(icon_word_end("Go there"), Some(2));
+        assert_eq!(icon_word_end("Go"), Some(2));
+        assert_eq!(icon_word_end(" Go"), None);
+        assert_eq!(icon_word_end(""), None);
+    }
+
+    #[test]
+    fn long_icon_word_binds_only_its_first_character() {
+        assert_eq!(icon_word_end("abcdefghijklmnop"), Some(1));
+        assert_eq!(icon_word_end("abcdefghi next"), Some(1));
+    }
+
+    #[test]
+    fn eight_character_icon_word_binds_in_full() {
+        assert_eq!(icon_word_end("abcdefgh next"), Some(8));
+        assert_eq!(icon_word_end("abcdefgh"), Some(8));
+    }
+
+    #[test]
+    fn icon_word_counts_hangul_scalars_but_returns_byte_positions() {
+        assert_eq!(icon_word_end("약품 상자"), Some("약품".len()));
+        assert_eq!(
+            icon_word_end("가나다라마바사아 다음"),
+            Some("가나다라마바사아".len())
+        );
+        assert_eq!(icon_word_end("가나다라마바사아자"), Some("가".len()));
+    }
+}

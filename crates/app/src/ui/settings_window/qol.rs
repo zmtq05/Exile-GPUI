@@ -7,9 +7,9 @@ use gpui::{prelude::*, *};
 use super::{SettingsWindow, TextInput};
 use crate::copy::action;
 use crate::ui::{
-    map_info::is_left_click,
     text_input::TextInputEvent,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, is_left_click},
 };
 
 impl SettingsWindow {
@@ -148,7 +148,7 @@ impl SettingsWindow {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let id = id.into();
-        theme::button(label, kind, cx.global::<Theme>(), scale)
+        widgets::button(label, kind, cx.global::<Theme>(), scale)
             .id(id.clone())
             .debug_selector(move || id.to_string())
             .capture_any_mouse_down(cx.listener(Self::block_composing_press))
@@ -191,7 +191,7 @@ impl SettingsWindow {
                 },
                 |field| {
                     field.child(
-                        theme::settings_field(cx.global::<Theme>(), scale)
+                        widgets::settings_field(cx.global::<Theme>(), scale)
                             .text_color(theme::MUTED_TEXT)
                             .truncate()
                             .child(input.read(cx).text().to_owned()),

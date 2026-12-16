@@ -6,6 +6,7 @@ use super::debug_sections::{
     DebugClock, DebugInputs, DebugRow, DebugTone, InputTable, debug_sections, recent_inputs,
 };
 use super::theme::{self, Theme};
+use super::widgets;
 use super::{LastLogLineChanged, SessionModel};
 use crate::omni;
 
@@ -163,7 +164,7 @@ impl Render for DebugPanel {
             key_name: input_key_name,
         };
 
-        let mut body = theme::padded(div().flex().flex_col(), theme, scale)
+        let mut body = widgets::padded(div().flex().flex_col(), theme, scale)
             .w_full()
             .flex_shrink_0()
             .gap(theme.px(3., scale));
@@ -194,6 +195,8 @@ impl Render for DebugPanel {
                     }
                 });
             });
-        theme::panel_frame(theme, scale).size_full().child(viewport)
+        widgets::panel_frame(theme, scale)
+            .size_full()
+            .child(viewport)
     }
 }

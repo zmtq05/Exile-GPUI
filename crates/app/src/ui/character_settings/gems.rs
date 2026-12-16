@@ -3,6 +3,7 @@
 use super::super::{
     icon_set::IconSet,
     theme::{self, Theme},
+    widgets::{self, is_action_click},
 };
 use crate::copy::{feature, status};
 use crate::session::Session;
@@ -28,7 +29,7 @@ impl CharacterSettings {
         let theme = cx.global::<Theme>();
         column()
             .debug_selector(|| "character-gems".into())
-            .child(theme::section_rule(feature::GEM_PLAN, theme, scale))
+            .child(widgets::section_rule(feature::GEM_PLAN, theme, scale))
             .child(filters(
                 self.unacquired_only,
                 scale,
@@ -57,7 +58,7 @@ pub(crate) fn filters<V: 'static>(
         .justify_end()
         .debug_selector(|| "character-gem-filter-toolbar".into())
         .children([("전체", false), ("미획득", true)].map(|(text, value)| {
-            theme::filter_chip(text, selected == value, theme, scale)
+            widgets::filter_chip(text, selected == value, theme, scale)
                 .id(("gem-filter", value as usize))
                 .debug_selector(move || format!("character-gem-filter-{value}"))
                 .on_click(cx.listener(move |this, click, _, cx| {
@@ -170,7 +171,7 @@ fn gem_row(
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
-        let item = theme::settings_gem_choice(label.clone(), selected, writable, theme, scale);
+        let item = widgets::settings_gem_choice(label.clone(), selected, writable, theme, scale);
         bind(
             item.debug_selector(|| format!("character-gem-choice-{}-{label}", gem.gem.as_str())),
             CharacterEvent::Choice(gem.gem.clone(), value),
@@ -189,8 +190,10 @@ fn gem_row(
             .pr(theme.px(8., scale))
             .debug_selector(|| format!("character-gem-acquired-{}", gem.gem.as_str()))
             .child("획득")
-            .child(theme::settings_toggle(gem.acquired, theme, scale))
-            .when(writable, |item| theme::settings_control_hover(item, false)),
+            .child(widgets::settings_toggle(gem.acquired, theme, scale))
+            .when(writable, |item| {
+                widgets::settings_control_hover(item, false)
+            }),
         CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
         "acquired".into(),
     );

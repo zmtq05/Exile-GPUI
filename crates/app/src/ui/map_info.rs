@@ -16,8 +16,10 @@ use gpui::{
 
 use super::{
     keep_all::keep_all,
-    scrollbar::vertical_scrollbar_in_gutter,
-    theme::{self, ButtonKind, StatTone, Theme},
+    theme::{self, Theme},
+    widgets::{
+        self, ButtonKind, StatTone, is_left_click, single_line, vertical_scrollbar_in_gutter,
+    },
 };
 use crate::copy::{action, feature, status};
 use crate::overlay::{
@@ -115,7 +117,7 @@ impl MapInfoView {
 impl EventEmitter<MapInfoEvent> for MapInfoView {}
 
 fn tag(label: impl Into<SharedString>, color: Rgba, theme: &Theme, scale: f32) -> Div {
-    theme::ledger_tag(label, color, theme, scale)
+    widgets::ledger_tag(label, color, theme, scale)
 }
 
 pub fn map_summary(report: &MapReport) -> String {
@@ -195,7 +197,7 @@ fn stat_cell(
                 .border_color(theme::LINE)
         })
         .child(
-            theme::stat_value(
+            widgets::stat_value(
                 number,
                 unit,
                 if matches!(tone, StatTone::Met) {
@@ -385,7 +387,7 @@ impl Render for MapInfoView {
                     "위험 모드만".into()
                 };
                 risk.child(
-                    theme::button(label.clone(), ButtonKind::Normal, theme, scale)
+                    widgets::button(label.clone(), ButtonKind::Normal, theme, scale)
                         .text_size(theme.px(theme::TEXT_MD, scale))
                         .id("map-info-toggle-mods")
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
@@ -399,10 +401,10 @@ impl Render for MapInfoView {
                 )
             });
 
-        let header = theme::overlay_header(feature::MAP_INFO, None, theme, scale)
+        let header = widgets::overlay_header(feature::MAP_INFO, None, theme, scale)
             .child(div().flex_1())
             .child(
-                theme::header_close(theme, scale)
+                widgets::header_close(theme, scale)
                     .id("map-info-close")
                     .debug_selector(|| "map-info-close".into())
                     .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
@@ -532,7 +534,7 @@ impl Render for MapInfoView {
                                                 .py(theme.px(3., scale))
                                                 .text_size(theme.px(theme::TEXT_MD, scale))
                                                 .text_color(theme::MUTED_TEXT)
-                                                .child(raw_line.replace(['\r', '\n'], " "))
+                                                .child(single_line(raw_line))
                                         },
                                     ))
                                     .children(listed_mods.into_iter().enumerate().map(
@@ -573,7 +575,7 @@ impl Render for MapInfoView {
                 },
             );
 
-        let panel = theme::panel_frame(theme, scale)
+        let panel = widgets::panel_frame(theme, scale)
             .gap_0()
             .overflow_hidden()
             .debug_selector(|| "map-info-panel".into())
@@ -609,7 +611,7 @@ impl Render for MapInfoView {
                             .child("모드 위 1 무해 | 2 참고 | 3 주의 | 4 치명 | 우클릭 기본값"),
                     )
                     .child(
-                        theme::button(action::COPY, ButtonKind::Normal, theme, scale)
+                        widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
                             .px(theme.px(8., scale))
                             .text_size(theme.px(theme::TEXT_MD, scale))
                             .id("map-info-copy")
@@ -622,7 +624,7 @@ impl Render for MapInfoView {
                     )
                     .when(self.has_item_links, |footer| {
                         footer.child(
-                            theme::button(
+                            widgets::button(
                                 format!("아이템 링크 열기 {}", theme::glyph::EXTERNAL),
                                 ButtonKind::Normal,
                                 theme,
@@ -665,11 +667,6 @@ fn listed_mods(mods: &[MatchedMod], compact: bool) -> (Vec<&MatchedMod>, usize) 
         .collect();
     let hidden = mods.len() - listed.len();
     (listed, hidden)
-}
-
-pub(super) fn is_left_click(event: &ClickEvent) -> bool {
-    matches!(event, ClickEvent::Mouse(event)
-        if event.down.button == MouseButton::Left && event.up.button == MouseButton::Left)
 }
 
 pub(crate) enum MapInfoPlacement {

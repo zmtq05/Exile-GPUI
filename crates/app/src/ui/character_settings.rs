@@ -1,9 +1,8 @@
 use super::{
     SessionModel,
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     text_input::{TextInput, TextInputEvent},
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line, vertical_scrollbar},
 };
 use crate::{
     copy::{action, feature},
@@ -18,8 +17,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, MouseButton,
-    MouseMoveEvent, Pixels, Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
+    Bounds, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseMoveEvent, Pixels,
+    Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
 };
 use std::{
     cell::Cell,
@@ -415,26 +414,28 @@ impl CharacterSettings {
                         ),
                 )
             });
-        let row =
-            theme::settings_control_hover(theme::settings_choice(false, theme, scale), selected)
-                .pl_0()
-                .pr(theme.px(if can_delete { 4. } else { 0. }, scale))
-                .w_full()
-                .min_w_0()
-                .gap_0()
-                .when(selected, |row| {
-                    theme::selected_label(row.bg(theme::SETTINGS_CHOICE)).child(
-                        theme::selection_rail(scale)
-                            .debug_selector(move || format!("character-slot-rail-{number}")),
-                    )
-                })
-                .child(Self::action(
-                    pick,
-                    CharacterEvent::Select(number),
-                    generation,
-                    true,
-                    cx,
-                ));
+        let row = widgets::settings_control_hover(
+            widgets::settings_choice(false, theme, scale),
+            selected,
+        )
+        .pl_0()
+        .pr(theme.px(if can_delete { 4. } else { 0. }, scale))
+        .w_full()
+        .min_w_0()
+        .gap_0()
+        .when(selected, |row| {
+            widgets::selected_label(row.bg(theme::SETTINGS_CHOICE)).child(
+                widgets::selection_rail(scale)
+                    .debug_selector(move || format!("character-slot-rail-{number}")),
+            )
+        })
+        .child(Self::action(
+            pick,
+            CharacterEvent::Select(number),
+            generation,
+            true,
+            cx,
+        ));
         if can_delete {
             row.child(self.hold_button(HoldTarget::Delete(number), true, generation, scale, cx))
         } else {
@@ -459,7 +460,7 @@ impl CharacterSettings {
         };
         let bounds = self.bounds.clone();
         let button =
-            theme::settings_choice(false, theme, scale)
+            widgets::settings_choice(false, theme, scale)
                 .when(matches!(target, HoldTarget::Delete(_)), |button| {
                     button
                         .px_0()
@@ -569,11 +570,8 @@ impl CharacterSettings {
             .child(button)
     }
 }
-pub(crate) fn is_action_click(click: &ClickEvent) -> bool {
-    matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click)
-}
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
-    theme::settings_toggle(checked, theme, scale)
+    widgets::settings_toggle(checked, theme, scale)
         .gap(theme.px(8., scale))
         .child(label)
 }
@@ -600,7 +598,7 @@ fn slot_status(row: &SlotSummary) -> Vec<String> {
 
 /// `1. 이름` — the number reads as a list index, with the name after it.
 fn guide_row_label(number: u8, label: &str) -> String {
-    format!("{number}. {}", label.replace(['\r', '\n'], " "))
+    format!("{number}. {}", single_line(&label))
 }
 
 fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f32) -> Div {
@@ -612,7 +610,7 @@ fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f3
         .min_w_0()
         .gap(theme.px(theme::SETTINGS_GAP, scale))
         .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(theme::settings_toggle(checked, theme, scale))
+        .child(widgets::settings_toggle(checked, theme, scale))
 }
 
 fn column() -> Div {
@@ -649,23 +647,25 @@ impl CharacterSettings {
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
-            item.when(writable, |item| theme::settings_control_hover(item, false))
-                .debug_selector(move || format!("character-condition-{id}"))
-                .id(id)
-                .when(writable, |item| {
-                    item.on_click(cx.listener(move |view, click, _, cx| {
-                        if is_action_click(click)
-                            && view.model.read(cx).session.view_generation() == generation
-                        {
-                            view.draft = Some(conditions);
-                            cx.notify();
-                        }
-                    }))
-                })
+            item.when(writable, |item| {
+                widgets::settings_control_hover(item, false)
+            })
+            .debug_selector(move || format!("character-condition-{id}"))
+            .id(id)
+            .when(writable, |item| {
+                item.on_click(cx.listener(move |view, click, _, cx| {
+                    if is_action_click(click)
+                        && view.model.read(cx).session.view_generation() == generation
+                    {
+                        view.draft = Some(conditions);
+                        cx.notify();
+                    }
+                }))
+            })
         };
         let button = |label: &'static str, event, enabled| {
             Self::action(
-                theme::settings_control(label, button_kind(enabled), theme, scale),
+                widgets::settings_control(label, button_kind(enabled), theme, scale),
                 event,
                 generation,
                 enabled,
@@ -698,7 +698,7 @@ impl CharacterSettings {
                     .debug_selector(|| "character-rename".into())
                     .child(div().flex().flex_1().min_w_0().child(input.clone()))
                     .child(
-                        theme::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
+                        widgets::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
                             .id("rename-save")
                             .debug_selector(|| "character-rename-save".into())
                             .on_click(cx.listener(|this, click, _, cx| {
@@ -708,7 +708,7 @@ impl CharacterSettings {
                             })),
                     )
                     .child(
-                        theme::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
+                        widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
                             .id("rename-cancel")
                             .debug_selector(|| "character-rename-cancel".into())
                             .on_click(cx.listener(|this, click, _, cx| {
@@ -725,7 +725,7 @@ impl CharacterSettings {
                             .flex_1()
                             .min_w(theme.px(120., scale))
                             .gap(theme.px(6., scale))
-                            .child(theme::selected_label(
+                            .child(widgets::selected_label(
                                 div()
                                     .min_w_0()
                                     .truncate()
@@ -751,7 +751,7 @@ impl CharacterSettings {
                             }),
                     )
                     .child(
-                        theme::settings_control("이름 변경", button_kind(writable), theme, scale)
+                        widgets::settings_control("이름 변경", button_kind(writable), theme, scale)
                             .id("rename-guide")
                             .debug_selector(|| "character-rename-start".into())
                             .when(writable, |item| {
@@ -781,7 +781,7 @@ impl CharacterSettings {
                             .child(format!("추적 중: {tracked}")),
                     )
                     .child(
-                        theme::settings_control(
+                        widgets::settings_control(
                             "다음 레벨업으로 변경",
                             button_kind(writable),
                             theme,
@@ -838,7 +838,7 @@ impl CharacterSettings {
                         ),
                     )
                     .child(
-                        theme::settings_control("열기", ButtonKind::Normal, theme, scale)
+                        widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
                             .id("open-gems")
                             .debug_selector(|| "character-open-gems".into())
                             .on_click(cx.listener(|this, click, _, cx| {
@@ -871,7 +871,7 @@ impl CharacterSettings {
                             ),
                         )
                         .child(
-                            theme::settings_control("열기", ButtonKind::Normal, theme, scale)
+                            widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
                                 .id("open-permanent-bonuses")
                                 .debug_selector(|| "character-open-bonuses".into())
                                 .on_click(cx.listener(|this, click, _, cx| {
@@ -883,7 +883,7 @@ impl CharacterSettings {
                         ),
                 )
             })
-            .child(theme::divider(scale))
+            .child(widgets::divider(scale))
             .child(
                 row(theme, scale)
                     .debug_selector(|| "character-guide-actions".into())
@@ -917,7 +917,7 @@ impl CharacterSettings {
             .children(
                 self.error
                     .as_ref()
-                    .map(|e| theme::settings_notice(false, theme, scale).child(e.clone())),
+                    .map(|e| widgets::settings_notice(false, theme, scale).child(e.clone())),
             )
             .children(session.pob_copy_notice().map(|notice| {
                 div()
@@ -928,7 +928,7 @@ impl CharacterSettings {
                     })
                     .child(notice.text.clone())
             }))
-            .child(theme::divider(scale))
+            .child(widgets::divider(scale))
             .child(
                 div()
                     .text_size(theme.px(theme::TEXT_MD, scale))
@@ -959,7 +959,7 @@ impl CharacterSettings {
                                         let selected = bandit == draft.bandit;
                                         stage(
                                             label,
-                                            theme::settings_gem_choice(
+                                            widgets::settings_gem_choice(
                                                 label.to_owned(),
                                                 selected,
                                                 // `stage` adds the hover and the pointer.
@@ -1010,7 +1010,7 @@ impl CharacterSettings {
                 .child(
                     ruled_row(theme, scale)
                         .child(Self::action(
-                            theme::settings_control(
+                            widgets::settings_control(
                                 action::APPLY,
                                 ButtonKind::Primary,
                                 theme,
@@ -1022,7 +1022,7 @@ impl CharacterSettings {
                             cx,
                         ))
                         .child(
-                            theme::settings_control(
+                            widgets::settings_control(
                                 action::CANCEL,
                                 ButtonKind::Quiet,
                                 theme,
@@ -1044,7 +1044,7 @@ impl CharacterSettings {
         let mut character = column()
             .flex_shrink_0()
             .child(
-                theme::section_rule("저장된 가이드", theme, scale).child(
+                widgets::section_rule("저장된 가이드", theme, scale).child(
                     button("가이드 추가", CharacterEvent::Add, can_add)
                         .debug_selector(|| "character-add-guide".into()),
                 ),
@@ -1055,11 +1055,11 @@ impl CharacterSettings {
                     .filter(|summary| summary.occupied)
                     .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
             )
-            .child(theme::section_rule("활성 가이드", theme, scale))
+            .child(widgets::section_rule("활성 가이드", theme, scale))
             .child(card);
         if let Some(pob) = session.active_pob() {
             character = character.child(
-                theme::section_rule("빌드 선택", theme, scale)
+                widgets::section_rule("빌드 선택", theme, scale)
                     .debug_selector(|| "character-build-section".into()),
             );
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
@@ -1080,7 +1080,7 @@ impl CharacterSettings {
                             .children([("모두", true), ("해제", false)].map(
                                 |(label, selected)| {
                                     Self::action(
-                                        theme::settings_control(
+                                        widgets::settings_control(
                                             label,
                                             button_kind(enabled),
                                             theme,
@@ -1144,7 +1144,7 @@ impl CharacterSettings {
                         scale,
                     )
                     .when(sets_enabled, |item| {
-                        theme::settings_control_hover(item, false)
+                        widgets::settings_control_hover(item, false)
                     });
                     Self::action(
                         item,
@@ -1184,7 +1184,7 @@ impl CharacterSettings {
                                     scale,
                                 )
                                 .when(trees_enabled, |item| {
-                                    theme::settings_control_hover(item, false)
+                                    widgets::settings_control_hover(item, false)
                                 });
                                 Self::action(
                                     item,

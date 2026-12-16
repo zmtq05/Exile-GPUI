@@ -16,9 +16,8 @@ use gpui::{
 use super::{
     SessionModel,
     keep_all::keep_all,
-    map_info::is_left_click,
-    scrollbar::vertical_scrollbar_in_gutter,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, is_left_click, vertical_scrollbar_in_gutter},
 };
 use crate::copy::feature;
 
@@ -204,7 +203,7 @@ impl Render for PobNotesView {
                         });
                     }
                 });
-            theme::panel_frame(theme, scale)
+            widgets::panel_frame(theme, scale)
                 .gap_0()
                 .overflow_hidden()
                 .debug_selector(|| "pob-notes-panel".into())
@@ -214,10 +213,10 @@ impl Render for PobNotesView {
                 .child(
                     // 닫기는 창을 숨기지 않고 접힌 "PoB 노트" 버튼으로 되돌린다.
                     // 노트 창은 가이드가 열려 있는 동안 늘 떠 있어서, 다시 펼칠 자리가 그 버튼뿐이다.
-                    theme::overlay_header(feature::POB_NOTES, None, theme, scale)
+                    widgets::overlay_header(feature::POB_NOTES, None, theme, scale)
                         .child(div().flex_1())
                         .child(
-                            theme::header_close(theme, scale)
+                            widgets::header_close(theme, scale)
                                 .id("pob-notes-toggle")
                                 .debug_selector(|| "pob-notes-toggle".into())
                                 .on_click(cx.listener(toggle)),
@@ -246,7 +245,7 @@ impl Render for PobNotesView {
                 )
         } else {
             div().flex_shrink_0().child(
-                theme::button(feature::POB_NOTES, ButtonKind::Normal, theme, scale)
+                widgets::button(feature::POB_NOTES, ButtonKind::Normal, theme, scale)
                     .px(theme.px(8., scale))
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .id("pob-notes-toggle")

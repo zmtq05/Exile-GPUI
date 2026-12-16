@@ -25,12 +25,13 @@ pub mod menu_widget;
 pub mod notepad;
 pub mod pending_settings;
 pub mod pob_notes;
-pub(crate) mod scrollbar;
+
 pub mod search_menu;
 pub mod settings_window;
 pub mod text_input;
 pub mod toast;
 pub mod tree_view;
+pub mod widgets;
 
 use std::collections::VecDeque;
 

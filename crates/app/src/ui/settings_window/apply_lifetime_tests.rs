@@ -128,7 +128,7 @@ fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
         ) -> impl IntoElement {
             let theme = cx.global::<Theme>();
             self.0.set(theme.overlay_opacity);
-            crate::ui::theme::panel(theme, 1.).size_full()
+            crate::ui::widgets::panel(theme, 1.).size_full()
         }
     }
 

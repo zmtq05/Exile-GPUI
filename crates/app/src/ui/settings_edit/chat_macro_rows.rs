@@ -16,6 +16,7 @@ use crate::copy::action;
 use crate::ui::{
     icon_set::IconSet,
     theme::{self, Theme},
+    widgets,
 };
 
 impl SettingsWindow {
@@ -43,7 +44,7 @@ impl SettingsWindow {
             .child(self.module_switch(ChatMacrosEnabled, enabled, scale, cx))
             .when(self.chat_macros_missing_hotkey(), |section| {
                 section.child(
-                    theme::settings_secondary(theme, scale)
+                    widgets::settings_secondary(theme, scale)
                         .text_color(theme::WARNING_TEXT)
                         .debug_selector(|| "settings-chat-macros-no-hotkey".into())
                         .child("단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요."),
@@ -55,7 +56,7 @@ impl SettingsWindow {
                     .flex_col()
                     .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
                     .when(!enabled, |group| group.opacity(0.55))
-                    .child(theme::settings_card_rows(
+                    .child(widgets::settings_card_rows(
                             [
                                 self.key_row(FastTravel, keys.fast_travel, scale, cx),
                                 self.fast_travel_row(scale, cx),
@@ -63,7 +64,7 @@ impl SettingsWindow {
                             theme,
                             scale,
                         ))
-                    .child(theme::settings_card_rows(
+                    .child(widgets::settings_card_rows(
                             [
                                 self.key_row(CustomMacros, keys.custom_macros, scale, cx),
                                 self.custom_macro_row(scale, cx),
@@ -90,7 +91,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(6., scale))
                     .child(
-                        theme::settings_secondary(theme, scale)
+                        widgets::settings_secondary(theme, scale)
                             .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
                             .child("짧게 누름"),
                     )
@@ -117,7 +118,7 @@ impl SettingsWindow {
                     .gap(theme.px(4., scale))
                     .when(in_menu, |row| {
                         row.child(
-                            theme::settings_secondary(theme, scale)
+                            widgets::settings_secondary(theme, scale)
                                 .flex_shrink_0()
                                 .debug_selector(move || role)
                                 .child("메뉴"),
@@ -142,7 +143,7 @@ impl SettingsWindow {
                         .filter(|dest| !list.iter().any(|item| item == dest))
                         .map(|dest| {
                             bind_edit_button(
-                                theme::settings_control(
+                                widgets::settings_control(
                                     "+",
                                     super::button_kind(ready, false),
                                     theme,
@@ -174,7 +175,7 @@ impl SettingsWindow {
             ))
             .when(!self.poe1, |column| {
                 column.child(
-                    theme::settings_secondary(theme, scale)
+                    widgets::settings_secondary(theme, scale)
                         .debug_selector(|| "settings-fast_travel-poe2-note".into())
                         .child("PoE2에서는 /guild만 메뉴에 나옵니다"),
                 )
@@ -229,7 +230,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(4., scale))
                     .child(
-                        theme::settings_secondary(theme, scale)
+                        widgets::settings_secondary(theme, scale)
                             .flex_shrink_0()
                             .debug_selector(move || role)
                             .child(label),
@@ -300,7 +301,7 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(6., scale))
                 .debug_selector(move || format!("{prefix}-deleted"))
-                .child(theme::settings_secondary(theme, scale).child("행 삭제됨 |"))
+                .child(widgets::settings_secondary(theme, scale).child("행 삭제됨 |"))
                 .child(edit_button(
                     "실행 취소",
                     format!("{prefix}-undo"),

@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::{TreeScreen, diagram::Diagram};
+use crate::ui::widgets::single_line;
 use crate::{overlay::tree_physical_scale, session::Session, ui::theme};
 
 const STRIP_BACKGROUND: Rgba = Rgba {
@@ -132,7 +133,7 @@ impl TreeView {
         StageDiagram {
             main: Rc::new(main),
             title: if cur.title.contains(['\r', '\n']) {
-                cur.title.replace(['\r', '\n'], " ").into()
+                single_line(&cur.title).into()
             } else {
                 cur.title.as_str().into()
             },

@@ -1,6 +1,6 @@
 use super::{
-    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
+    widgets::{self, is_left_click, single_line, vertical_scrollbar_in_gutter},
 };
 use crate::copy::feature;
 use crate::omni::{MenuRequest, calibration_targets};
@@ -230,7 +230,7 @@ impl Render for SearchMenu {
         let on_pick = |action: SearchMenuEvent| {
             cx.listener(move |view, event: &ClickEvent, _, cx| {
                 // The previous frame's handler can still receive the release before repaint.
-                if view.revision == row_revision && super::map_info::is_left_click(event) {
+                if view.revision == row_revision && is_left_click(event) {
                     cx.emit(action.clone());
                 }
             })
@@ -238,7 +238,7 @@ impl Render for SearchMenu {
         let narrow = window.viewport_size().width <= gpui::px(160.);
         let row_base = |index: usize, category: &str| {
             let group = SharedString::from(format!("sr{index}"));
-            theme::rail_row(false, Some(group), theme, scale)
+            widgets::rail_row(false, Some(group), theme, scale)
                 .id(("search-row", index))
                 .flex_shrink_0()
                 .h(theme.px(ROW_HEIGHT, scale))
@@ -254,13 +254,13 @@ impl Render for SearchMenu {
                             .text_size(theme.px(theme::TEXT_XS, scale))
                             .text_color(theme::MUTED_TEXT)
                             .debug_selector(move || format!("search-row-category-{index}"))
-                            .child(SharedString::from(category.replace(['\r', '\n'], " "))),
+                            .child(SharedString::from(single_line(&category))),
                     )
                 })
         };
         let enter = |index| {
             (!narrow).then(|| {
-                theme::keycap_sm("↵", theme, scale)
+                widgets::keycap_sm("↵", theme, scale)
                     .invisible()
                     .group_hover(SharedString::from(format!("sr{index}")), |style| {
                         style.visible()
@@ -273,7 +273,7 @@ impl Render for SearchMenu {
                 .min_w_0()
                 .truncate()
                 .debug_selector(move || format!("search-row-label-{index}"))
-                .child(SharedString::from(text.replace(['\r', '\n'], " ")))
+                .child(SharedString::from(single_line(text)))
         };
         let header = || {
             div()
@@ -349,14 +349,14 @@ impl Render for SearchMenu {
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
-        let chrome = theme::overlay_header("빠른 검색", None, theme, scale)
+        let chrome = widgets::overlay_header("빠른 검색", None, theme, scale)
             .gap(theme.px(12., scale))
             .child(div().flex_1())
             .when_some(self.context.hotkey.as_deref(), |header, hotkey| {
-                header.child(theme::key_combo(hotkey, true, theme, scale))
+                header.child(widgets::key_combo(hotkey, true, theme, scale))
             })
             .child(
-                theme::header_close(theme, scale)
+                widgets::header_close(theme, scale)
                     .id(("search-menu-close", row_revision))
                     .debug_selector(|| "search-menu-close".into())
                     .on_click(on_pick(SearchMenuEvent::Close {
@@ -377,7 +377,7 @@ impl Render for SearchMenu {
             .border_b(theme::px(theme::BORDER_WIDTH, scale))
             .border_color(theme::LINE)
             .child(
-                theme::symbol(theme::glyph::SEARCH)
+                widgets::symbol(theme::glyph::SEARCH)
                     .text_size(theme.px(theme::FONT_SIZE, scale))
                     .text_color(theme::DIM_TEXT),
             )
@@ -393,7 +393,7 @@ impl Render for SearchMenu {
             .child(
                 div()
                     .debug_selector(|| "search-context-count".into())
-                    .child(theme::ledger_tag(
+                    .child(widgets::ledger_tag(
                         format!("{}개", self.context.count),
                         theme::MUTED_TEXT,
                         theme,
@@ -423,7 +423,7 @@ impl Render for SearchMenu {
             .when_some(hint, |bar, text| {
                 bar.child(div().min_w_0().truncate().child(text))
             });
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
             .overflow_hidden()

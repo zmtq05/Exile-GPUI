@@ -12,7 +12,8 @@ use super::super::{
 };
 use super::SearchSection;
 use crate::copy::action;
-use crate::ui::theme::{self, ButtonKind};
+use crate::ui::theme::{self};
+use crate::ui::widgets::{self, ButtonKind};
 
 const LABEL_WIDTH: f32 = 56.;
 const CHIP_HEIGHT: f32 = 24.;
@@ -59,7 +60,7 @@ impl SearchSection<'_, '_> {
                             }),
                     )
                     .child(
-                        theme::settings_secondary(self.theme, self.scale)
+                        widgets::settings_secondary(self.theme, self.scale)
                             .whitespace_normal()
                             .child(summary),
                     ),
@@ -311,7 +312,7 @@ impl SearchSection<'_, '_> {
             }))
             .child(self.bind_button(
                 add.when(enabled, |chip| {
-                    theme::settings_control_hover(chip, open).text_color(if open {
+                    widgets::settings_control_hover(chip, open).text_color(if open {
                         theme::ACCENT_TEXT
                     } else {
                         theme::BODY_TEXT
@@ -332,23 +333,28 @@ impl SearchSection<'_, '_> {
         action: Action,
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(true, &action);
-        let chip =
-            theme::settings_gem_choice(area.ko.clone(), selected, enabled, self.theme, self.scale)
-                .h(self.px(CHIP_HEIGHT))
-                .gap(self.px(5.))
-                .text_size(self.px(theme::TEXT_MD))
-                .when_some(level, |chip, level| {
-                    chip.child(
-                        div()
-                            .text_size(self.px(theme::TEXT_XS))
-                            .text_color(if selected {
-                                theme::BODY_TEXT
-                            } else {
-                                theme::DIM_TEXT
-                            })
-                            .child(format!("Lv.{level}")),
-                    )
-                });
+        let chip = widgets::settings_gem_choice(
+            area.ko.clone(),
+            selected,
+            enabled,
+            self.theme,
+            self.scale,
+        )
+        .h(self.px(CHIP_HEIGHT))
+        .gap(self.px(5.))
+        .text_size(self.px(theme::TEXT_MD))
+        .when_some(level, |chip, level| {
+            chip.child(
+                div()
+                    .text_size(self.px(theme::TEXT_XS))
+                    .text_color(if selected {
+                        theme::BODY_TEXT
+                    } else {
+                        theme::DIM_TEXT
+                    })
+                    .child(format!("Lv.{level}")),
+            )
+        });
         self.bind_button(chip, id.into(), enabled, action)
     }
 
@@ -434,7 +440,7 @@ impl SearchSection<'_, '_> {
                 })
                 .text_size(self.px(theme::TEXT_MD))
                 .text_color(theme::MUTED_TEXT)
-                .when(selected, theme::selected_label)
+                .when(selected, widgets::selected_label)
                 .when(enabled && !selected, |tab| {
                     tab.cursor_pointer()
                         .hover(|style| style.text_color(theme::BONE))
@@ -524,7 +530,7 @@ impl SearchSection<'_, '_> {
                 let action = Action::StepLevel(group, bound, delta);
                 let enabled = self.button_enabled(valid, &action);
                 self.bind_button(
-                    theme::settings_stepper_button(delta > 0, enabled, self.theme, self.scale),
+                    widgets::settings_stepper_button(delta > 0, enabled, self.theme, self.scale),
                     format!(
                         "search-level-{group}-{name}-{}",
                         if delta > 0 { "plus" } else { "minus" }
@@ -534,10 +540,10 @@ impl SearchSection<'_, '_> {
                     action,
                 )
             };
-            theme::settings_stepper(self.theme, self.scale)
+            widgets::settings_stepper(self.theme, self.scale)
                 .child(step(-1, value.is_some_and(|value| value > 1)))
                 .child(
-                    theme::settings_stepper_value(self.theme, self.scale)
+                    widgets::settings_stepper_value(self.theme, self.scale)
                         .w(self.px(48.))
                         .child(self.level_input(
                             &fields[bound],

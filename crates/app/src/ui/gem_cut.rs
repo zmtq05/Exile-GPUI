@@ -22,9 +22,8 @@ use gpui::{
 
 use super::{
     SessionModel,
-    map_info::is_left_click,
-    scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
+    widgets::{self, TRACK_WIDTH, is_left_click, vertical_scrollbar},
 };
 use crate::copy::feature;
 use crate::overlay::{
@@ -369,7 +368,7 @@ impl GemCutView {
                 } else {
                     format!("검색 {}/{batch_count}", page + 1)
                 };
-                theme::selectable(false, theme, scale)
+                widgets::selectable(false, theme, scale)
                     .id(("search-page", page))
                     .debug_selector(|| format!("gem-cut-button-{label}:{button_label}"))
                     .whitespace_nowrap()
@@ -404,7 +403,7 @@ impl Render for GemCutView {
                     .gap_x(theme.px(3., scale))
                     .flex_shrink_0()
                     .children(self.sets.iter().enumerate().map(|(index, set)| {
-                        theme::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
+                        widgets::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
                             .id(("skill-set", index))
                             .debug_selector(move || format!("gem-cut-set-{index}"))
                             .max_w_full()
@@ -434,7 +433,7 @@ impl Render for GemCutView {
                 if self.only_eligible && set.has_candidates_of_kind {
                     // The line names the filter, so pressing it turns the filter off in place.
                     body.child(
-                        theme::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
+                        widgets::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
                             .id("filtered-empty")
                             .rounded(theme.px(theme::RADIUS, scale))
                             .cursor_pointer()
@@ -446,18 +445,22 @@ impl Render for GemCutView {
                             })),
                     )
                 } else {
-                    body.child(theme::empty_state("이 종류의 젬이 없습니다", theme, scale))
+                    body.child(widgets::empty_state(
+                        "이 종류의 젬이 없습니다",
+                        theme,
+                        scale,
+                    ))
                 }
             })
         } else {
-            body.child(theme::empty_state_with_hint(
+            body.child(widgets::empty_state_with_hint(
                 "PoB 스킬 세트가 없습니다",
                 "설정 > 액트 가이드 > 캐릭터 / PoB에서 PoB를 가져오세요",
                 theme,
                 scale,
             ))
         };
-        theme::panel(theme, scale)
+        widgets::panel(theme, scale)
             .size_full()
             .child(
                 div()
@@ -494,7 +497,7 @@ impl Render for GemCutView {
             })
             .when(self.model.is_some(), |panel| {
                 panel.child(
-                    theme::filter_chip(
+                    widgets::filter_chip(
                         "미획득, 세공 가능만 보기",
                         self.only_eligible,
                         theme,

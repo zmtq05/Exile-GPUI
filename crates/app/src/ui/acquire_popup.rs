@@ -1,8 +1,7 @@
 use super::{
     SessionModel,
-    map_info::is_left_click,
-    scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
+    widgets::{self, is_left_click, vertical_scrollbar_in_gutter},
 };
 use crate::{
     omni::{Purchase, ShownPurchase},
@@ -218,11 +217,11 @@ impl Render for AcquireView {
             .w_full()
             .flex_shrink_0()
             .when(total == 0, |body| {
-                body.child(theme::empty_state("획득 목록이 없습니다", theme, scale))
+                body.child(widgets::empty_state("획득 목록이 없습니다", theme, scale))
             });
         for (i, label) in self.labels.iter().enumerate() {
             if i > 0 {
-                let divider = theme::divider(scale);
+                let divider = widgets::divider(scale);
                 body = body.child(
                     if label.carry_start.is_some() && self.labels[i - 1].carry_start.is_none() {
                         divider.my(theme.px(3., scale))
@@ -262,13 +261,13 @@ impl Render for AcquireView {
                     .cursor_pointer()
                     .hover(|style| style.bg(theme::FILL_STRONG))
                     .when(i < 9, |row| {
-                        row.child(theme::keycap_sm(
+                        row.child(widgets::keycap_sm(
                             ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i],
                             theme,
                             scale,
                         ))
                     })
-                    .child(theme::checkbox(label.checked, theme, scale))
+                    .child(widgets::checkbox(label.checked, theme, scale))
                     .child(name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |event, _, _| {
@@ -294,7 +293,7 @@ impl Render for AcquireView {
             .overflow_y_scroll()
             .child(body);
         let close = Rc::clone(&self.input);
-        let header = theme::overlay_header("획득 표시", None, theme, scale)
+        let header = widgets::overlay_header("획득 표시", None, theme, scale)
             .child(div().flex_1())
             .child(
                 div()
@@ -309,7 +308,7 @@ impl Render for AcquireView {
                     .child(format!("{checked}/{total}")),
             )
             .child(
-                theme::header_close(theme, scale)
+                widgets::header_close(theme, scale)
                     .id("purchase-close")
                     .debug_selector(|| "purchase-close".into())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -319,7 +318,7 @@ impl Render for AcquireView {
                         }
                     }),
             );
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .gap_0()
             .w(theme::px(width as f32, scale))
             .h_full()

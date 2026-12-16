@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use super::{
-    map_info::is_left_click,
-    theme::{self, ButtonKind, Theme},
+    theme::{self, Theme},
+    widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::{action, feature};
 
@@ -48,7 +48,7 @@ impl Render for SubmenuHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        theme::panel(theme, scale)
+        widgets::panel(theme, scale)
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::BODY_TEXT)
             .whitespace_nowrap()
@@ -258,7 +258,7 @@ impl Render for MenuWidget {
                     let Some((label, command)) = *cell else {
                         return slot;
                     };
-                    let button = theme::button(label, ButtonKind::Normal, theme, scale)
+                    let button = widgets::button(label, ButtonKind::Normal, theme, scale)
                         .size_full()
                         .px(theme.px(4., scale))
                         .bg(theme.background())
@@ -326,7 +326,7 @@ impl Render for MenuWidget {
                     })
                 }))
         });
-        theme::panel_frame(theme, scale)
+        widgets::panel_frame(theme, scale)
             .size_full()
             .gap(gap)
             .p(gap)

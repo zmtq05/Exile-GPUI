@@ -7,8 +7,8 @@ use super::{
 };
 use crate::copy::{action, status};
 use crate::ui::{
-    map_info::is_left_click,
     theme::{self, Theme},
+    widgets::{self, is_left_click},
 };
 
 impl SettingsWindow {
@@ -96,7 +96,7 @@ impl SettingsWindow {
         let saving = self.edits.is_saving();
         let can_revert = !saving && !self.any_composing(cx);
         let changed = self.edits.changed;
-        let control = theme::settings_control(
+        let control = widgets::settings_control(
             if saving {
                 status::RESTARTING
             } else {
@@ -160,7 +160,7 @@ impl SettingsWindow {
             )
             .when_some(self.apply_save_error(), |band, message| {
                 band.child(
-                    theme::settings_notice(false, theme, scale)
+                    widgets::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-apply-error".into())
                         .child(message.to_owned()),
                 )
@@ -205,7 +205,7 @@ impl SettingsWindow {
                     .justify_end()
                     .gap(theme.px(7., scale))
                     .child(
-                        theme::settings_secondary(theme, scale)
+                        widgets::settings_secondary(theme, scale)
                             .flex()
                             .items_center()
                             .flex_auto()
@@ -222,9 +222,9 @@ impl SettingsWindow {
                             .child("개"),
                     )
                     .child(
-                        theme::settings_control(
+                        widgets::settings_control(
                             "앱 설정 되돌리기",
-                            theme::ButtonKind::Quiet.enabled(can_revert),
+                            widgets::ButtonKind::Quiet.enabled(can_revert),
                             theme,
                             scale,
                         )
