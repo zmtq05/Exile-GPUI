@@ -1,5 +1,3 @@
-//! 세로 스크롤바와, 본문에 스크롤바를 붙인 스크롤 영역.
-
 use std::cell::RefCell;
 
 use gpui::{
@@ -10,7 +8,6 @@ use gpui::{
 
 use super::super::theme;
 
-/// 스크롤바 히트 영역 너비(물리 px 기준).
 pub const TRACK_WIDTH: f32 = 10.0;
 const THUMB_WIDTH: f32 = 4.0;
 const MIN_THUMB_HEIGHT: f32 = 20.0;
@@ -218,7 +215,6 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
         )
 }
 
-/// 패널의 우측 내부 여백(10px) 안쪽에 스크롤바를 배치해 본문 우측 끝선을 다른 요소와 맞춘다.
 pub fn vertical_scrollbar_in_gutter(
     handle: &ScrollHandle,
     prefix: &'static str,
@@ -252,7 +248,6 @@ pub fn scroll_area_in_gutter(
     )
 }
 
-/// 스크롤바에 따로 처리를 붙여야 할 때 쓰는 [`scroll_area`].
 pub fn scroll_area_with(body: Stateful<Div>, handle: &ScrollHandle, scrollbar: Div) -> Div {
     div()
         .relative()

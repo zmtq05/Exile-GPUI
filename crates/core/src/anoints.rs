@@ -255,7 +255,6 @@ pub fn load_stock(game: Game, path: &Path) -> (Vec<u32>, StockLoadStatus) {
 fn backup_corrupt_stock(path: &Path, backup: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
 
-    // A restart before the first successful edit can reuse the same backup.
     if fs::read(backup).is_ok_and(|saved| saved == bytes) {
         return Ok(());
     }

@@ -203,15 +203,14 @@ impl Render for PobNotesView {
                         });
                     }
                 });
-            let header=
-                    // 닫기는 창을 숨기지 않고 접힌 "PoB 노트" 버튼으로 되돌린다.
-                    // 노트 창은 가이드가 열려 있는 동안 늘 떠 있어서, 다시 펼칠 자리가 그 버튼뿐이다.
-                    widgets::overlay_header(feature::POB_NOTES, None, theme, scale)
-                        .child(div().flex_1())
-                        .child(
-widgets::close_button("pob-notes-toggle",cx.listener(toggle),theme,scale),
-                        )
-;
+            let header = widgets::overlay_header(feature::POB_NOTES, None, theme, scale)
+                .child(div().flex_1())
+                .child(widgets::close_button(
+                    "pob-notes-toggle",
+                    cx.listener(toggle),
+                    theme,
+                    scale,
+                ));
             let body = widgets::scroll_area_in_gutter(
                 div()
                     .id("pob-notes-body")

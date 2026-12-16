@@ -10,6 +10,21 @@ const TABLES_INCOMPLETE: &str = ".tables-incomplete";
 
 pub(crate) struct Lock(fs::File);
 
+pub(crate) struct LockedCache {
+    _lock: Lock,
+    path: PathBuf,
+}
+
+impl LockedCache {
+    pub(crate) fn new(lock: Lock, path: PathBuf) -> Self {
+        Self { _lock: lock, path }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl Lock {
     pub(crate) fn acquire(staging: &Path) -> anyhow::Result<Self> {
         let path = staging.join(".assets-pack.lock");
@@ -194,7 +209,6 @@ mod tests {
         assert!(!temporary.exists());
     }
 
-    /// A failed final step must leave the previous data where it was.
     #[test]
     fn replace_dir_restores_previous_data_when_finish_fails() {
         let root = tempfile::tempdir().unwrap();

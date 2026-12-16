@@ -493,7 +493,6 @@ fn reimport_into_current_slot_keeps_conditions_progress_and_gem_records() {
         state.gem_choices,
         BTreeMap::from([(GemId::from(GEM), GemChoice::Skip)])
     );
-    // A gem the new PoB lacks keeps its mark for a later PoB that adds it back.
     assert_eq!(state.acquired, [GemId::from(GEM), GemId::from(ABSENT)]);
     assert_eq!(s.displayed().step_id, displayed);
 }

@@ -1,5 +1,3 @@
-//! The strings tree of the search-strings settings and its row editor.
-
 use crate::copy::{action, status};
 use crate::omni::CalibrationNeed;
 use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
@@ -363,7 +361,6 @@ impl SearchSection<'_, '_> {
                 self.scale,
             )
             .relative()
-            // Preserve the original label’s width so acknowledgement does not move nearby controls.
             .child(div().when(copied, |label| label.opacity(0.)).child(copy))
             .when(copied, |button| {
                 button.child(

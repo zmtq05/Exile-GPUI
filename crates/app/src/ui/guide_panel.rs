@@ -36,7 +36,6 @@ pub enum GuidePanelEvent {
 /// 게임으로 통과하므로 조정자가 커서가 이 영역 중 하나에 올라올 때만 창이 클릭을 받게 바꾼다.
 #[derive(Debug, Default)]
 pub struct HitAreas {
-    /// 이동 손잡이.
     pub grip: Cell<Option<PhysicalRect>>,
     /// 타이머 버튼. 타이머가 꺼져 있으면 None.
     pub timer: Cell<Option<PhysicalRect>>,
@@ -50,7 +49,6 @@ impl HitAreas {
 
 pub type GuideHitAreas = Rc<HitAreas>;
 
-/// GPUI 영역을 물리 픽셀로 바꾼다. 안쪽으로 반올림해 GPUI가 누름을 받는 영역을 넘지 않게 한다.
 fn inner_physical(bounds: gpui::Bounds<Pixels>, scale: f32) -> PhysicalRect {
     let left = (f32::from(bounds.left()) * scale).ceil();
     let top = (f32::from(bounds.top()) * scale).ceil();
@@ -68,8 +66,6 @@ const MAX_WIDTH: f32 = 640.;
 /// 타이머 버튼을 우클릭해 붉게 바뀐 뒤 이 시간 안에 한 번 더 눌러야 초기화한다.
 pub const RESET_CONFIRM: Duration = Duration::from_secs(3);
 
-/// 초기화 확인을 띄운 입력. 같은 버튼으로, 같은 슬롯의 같은 타이머 상태에서 다시
-/// 눌러야만 초기화한다.
 struct ResetArm {
     button: MouseButton,
     slot: u8,
@@ -82,7 +78,6 @@ pub struct GuidePanel {
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
     areas: GuideHitAreas,
-    /// 초기화를 기다리는 동안 있다. 시간이 지나면 스스로 지운다.
     reset_armed: Option<ResetArm>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -94,7 +89,6 @@ impl GuidePanel {
     pub fn new(session: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
         Self {
             _session_subscription: cx.observe(&session, |panel: &mut Self, session, cx| {
-                // 슬롯을 바꾸거나 타이머가 끝나면 확인을 거둔다. 돌아와도 되살아나지 않는다.
                 let model = session.read(cx);
                 let slot = model.session.active_slot();
                 let completed = model
@@ -119,9 +113,6 @@ impl GuidePanel {
         Rc::clone(&self.areas)
     }
 
-    /// 타이머 버튼을 눌렀다. 초기화는 타이머와 가이드 진도를 함께 지우므로 우클릭(끝난
-    /// 타이머는 아무 클릭)으로 먼저 버튼을 붉게 바꾸고, 정해진 시간 안에 한 번 더 눌러야 한다.
-    /// 지금 슬롯·타이머 상태에서 초기화 확인이 떠 있는지.
     fn armed_for(&self, slot: u8, completed: bool) -> Option<MouseButton> {
         self.reset_armed
             .as_ref()
@@ -132,7 +123,6 @@ impl GuidePanel {
     fn press_timer(&mut self, button: MouseButton, completed: bool, cx: &mut Context<Self>) {
         let slot = self.session.read(cx).session.active_slot();
         let confirmed = self.armed_for(slot, completed) == Some(button);
-        // 다른 버튼이나 다른 슬롯·상태의 누름은 확인을 거두고 평소대로 처리한다.
         if self.reset_armed.take().is_some() {
             cx.notify();
         }
@@ -161,9 +151,6 @@ impl GuidePanel {
     }
 }
 
-/// 점 여섯 개(2열×3행)로 그린 이동 손잡이. 글꼴에 기대지 않는다.
-/// 점 묶음 높이를 바닥줄 글자의 대문자 높이(글꼴 크기의 약 0.64)에 맞추고,
-/// 누르기 쉽게 둔 좌우 여백은 음수 바깥 여백으로 상쇄해 글자 사이 간격과 같게 보이게 한다.
 fn grip(theme: &Theme, scale: f32) -> gpui::Div {
     let dot = theme.px(2., scale);
     let row_gap = theme.px(1.5, scale);
@@ -180,18 +167,13 @@ fn grip(theme: &Theme, scale: f32) -> gpui::Div {
         .gap(dot)
         .px(pad_x)
         .ml(-pad_x)
-        // 글자 대문자 높이의 가운데는 줄 상자 가운데보다 조금 아래라 점 묶음을 1px 내린다.
         .pt(theme.px(4., scale))
         .pb(theme.px(2., scale))
         .child(column())
         .child(column())
 }
 
-/// 타이머 버튼. 멈춰 있으면 재생 삼각형, 도는 중이면 일시정지 막대 두 개, 끝났으면
-/// 정지 사각형을 그린다. 초기화를 기다리는 동안은 붉게 그린다. 글꼴에 기대지 않는다. 크기와 여백은 이동 손잡이와 같게 맞춰
-/// 기호 높이가 바닥줄 글자의 대문자 높이와 같다.
 fn timer_button(status: TimerStatus, armed: bool, theme: &Theme, scale: f32) -> gpui::Div {
-    // 초기화를 기다리는 동안 붉게 그려 한 번 더 누르면 지워진다는 것을 알린다.
     let color = if armed {
         theme::DANGER
     } else {
@@ -240,10 +222,8 @@ fn timer_button(status: TimerStatus, armed: bool, theme: &Theme, scale: f32) -> 
         .flex()
         .px(pad_x)
         .mx(-pad_x)
-        // 손잡이와 같이 대문자 높이의 가운데에 맞춘다.
         .pt(theme.px(4., scale))
         .pb(theme.px(2., scale))
-        // 두 모양의 폭을 같게 두어 누를 때 옆 글자가 움직이지 않게 한다.
         .child(div().flex().w(theme.px(7., scale)).child(glyph))
 }
 
@@ -371,7 +351,6 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Completed => theme::BONE,
                 TimerStatus::Stopped => theme::MUTED_TEXT,
             };
-            // 끝난 타이머는 다시 시작할 수 없으니 왼쪽 클릭도 초기화 확인을 띄운다.
             let completed = match timer.status {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
@@ -480,7 +459,6 @@ impl Render for GuidePanel {
             )
             .on_children_prepainted(move |bounds, window, _| {
                 let scale = window.scale_factor();
-                // 타이머 버튼은 바닥줄 첫 칸, 손잡이는 마지막 칸이다.
                 let timer = bounds.first().filter(|_| timer_button_shown);
                 areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
                 areas

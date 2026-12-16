@@ -793,7 +793,6 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
             false,
             false,
         ),
-        // 한국어 이름이 에센스 표와 달라도 영어 이름으로 찾는다.
         (
             "Currency",
             "Lesser Essence of the Body",
@@ -985,7 +984,6 @@ fn poe2_unique_links_name_and_vaal_enchant_for_defence_bases() {
         )),
         [POE2_VAAL]
     );
-    // 이름도 방어 속성도 모르는 고유는 종류 페이지만 남긴다.
     let fallback = poe2_menu("반지", "고유", "미등록 고유\n빈 홈 반지", "");
     assert_eq!(labels(&fallback), ["PoE2DB: 반지"]);
 }
@@ -1028,7 +1026,6 @@ fn poe2_augment_keeps_tier_prefix_even_when_it_matches_quality() {
         "https://www.poe2wiki.net/wiki/Greater_Storm_Rune",
         None,
     );
-    // 장비에 붙은 품질 접두사는 여전히 제거한다.
     assert_eq!(
         poe2_menu("장갑", "일반", "상급 비단 장갑", ""),
         poe2_menu("장갑", "일반", "비단 장갑", "")

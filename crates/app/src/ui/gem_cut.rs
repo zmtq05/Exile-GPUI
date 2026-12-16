@@ -128,7 +128,6 @@ impl GemCutView {
         let only_eligible = state.gem_cut_only_eligible;
         let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
         let selection = &state.skill_set_selection;
-        // 체크 수가 맞지 않는 옛 슬롯이나 표시할 젬이 없는 단계는 기존 선택 순서를 유지한다.
         let selected = state
             .last_level
             .filter(|_| selection.len() == sets.len())
@@ -436,7 +435,6 @@ impl Render for GemCutView {
             }))
             .when(set.groups.is_empty(), |body| {
                 if self.only_eligible && set.has_candidates_of_kind {
-                    // The line names the filter, so pressing it turns the filter off in place.
                     body.child(
                         widgets::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
                             .id("filtered-empty")
@@ -552,7 +550,6 @@ impl GemCutWindow {
     pub(crate) fn place(&mut self, client: PhysicalRect, foreground: impl Fn() -> bool) -> bool {
         let hwnd = self.window.hwnd();
         if self.placed.is_none() {
-            // A hidden panel does not subscribe to hook events.
             self.alt_held = send::alt_held();
         }
         if self.alt_held {
@@ -838,7 +835,6 @@ mod tests {
             ["^(화염.피해.추가.보조)$", "^(냉기.피해.추가.보조)$"]
         );
 
-        // A filtered-out stage must not replace a tab with usable search results.
         state
             .acquired
             .push("Metadata/Items/Gems/SupportGemAddedFireDamage".into());
@@ -1067,7 +1063,6 @@ mod tests {
             assert!(cx.debug_bounds(expected).is_some());
             assert!(cx.debug_bounds(absent).is_none());
             if kind == GemKind::Skill {
-                // A retired panel cannot change either slot's saved preference.
                 model.update(cx, |model, _| {
                     let session = &mut model.session;
                     session.select_slot(2).unwrap();
@@ -1085,7 +1080,6 @@ mod tests {
             }
         }
 
-        // Pressing the filtered-empty line clears the filter where the eye already is.
         app.update(|cx| model.update(cx, |model, _| model.session.select_slot(1).unwrap()));
         let (_, cx) = app.add_window_view(|_, cx| {
             let session = &model.read(cx).session;

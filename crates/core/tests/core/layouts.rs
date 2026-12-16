@@ -124,7 +124,6 @@ fn clues_show_two_at_a_time_and_three_pages_to_the_next_two() {
     assert_eq!(pick.view(&files).key_count(), 1);
     assert!(!pick.press(&files, 3));
 
-    // 단서 4를 고르면 그 단서의 전체 배치도 둘 중 하나를 고른다.
     let mut pick = LayoutPick::default();
     pick.press(&files, 3);
     assert!(pick.press(&files, 2));

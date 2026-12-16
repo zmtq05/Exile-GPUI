@@ -72,7 +72,6 @@ struct CanonicalWhen {
     library: Option<bool>,
 }
 
-/// 정규 JSON: NFC, 문장 양끝 공백 제거, 정렬된 키와 밴딧, 없는 축은 null.
 fn canonical_step<'a>(
     text: &str,
     sub: impl Iterator<Item = &'a str>,

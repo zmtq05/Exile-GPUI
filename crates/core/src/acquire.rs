@@ -180,8 +180,6 @@ struct GemSources {
     incomplete: bool,
 }
 
-// A cheap rejection key for the many vendor rows that don't contain a planned gem.
-// Buckets may collide; the full ID lookup still decides whether a row is relevant.
 fn vendor_bucket(id: &GemId) -> usize {
     let name = id.as_str().as_bytes();
     let [.., previous, last] = name else {

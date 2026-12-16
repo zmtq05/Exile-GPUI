@@ -372,7 +372,6 @@ fn enabled_settings_have_section_specific_labels() {
         (SettingKey::AlarmEnabled, SettingKey::ToggleAlarm),
         (SettingKey::NotepadEnabled, SettingKey::ToggleNotepad),
     ] {
-        // Both rows share a page without headings, so the hotkey needs its own name.
         assert_ne!(enabled.label(), binding_label(hotkey.name()));
     }
     assert_eq!(binding_label("enabled"), "enabled");
@@ -2243,13 +2242,11 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
     let created = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(created.ui.font_size, 21);
 
-    // Existing file must not be overwritten on subsequent runs.
     Settings::ensure_file_with_font_size(&file, 28).unwrap();
     let preserved = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(preserved.ui.font_size, 21);
 }
 
-/// 같은 규칙이 두 목록에 있으면 설정 화면의 위험도 이름(치명·주의·무해)으로 알린다.
 #[test]
 fn validate_names_the_other_map_mod_list_in_korean() {
     let id = exile_core::map_info::all_rules()[0].id.to_owned();
@@ -2343,6 +2340,31 @@ fn guide_options_and_bounds() {
             .action,
         ActionKey::GuideHint
     );
+}
+
+#[test]
+fn guide_hint_edit_preserves_or_updates_layout() {
+    for (layout, edit) in [
+        ("", None),
+        ("zone_layout = 'F8' # keep\n", None),
+        ("", Some("F8")),
+        ("", Some("")),
+    ] {
+        let dir = TestDir::new();
+        let path = dir.file();
+        let source = format!("[hotkeys]\nguide_hint = 'F6'\n{layout}");
+        fs::write(&path, &source).unwrap();
+        let base = Settings::parse(&path, &source).unwrap();
+        let mut pending = base.clone();
+        pending.hotkeys.guide_hint = Some(Hotkey::parse("F7").unwrap());
+        if let Some(key) = edit {
+            pending.hotkeys.zone_layout = (!key.is_empty()).then(|| Hotkey::parse(key).unwrap());
+        }
+        save_settings(&path, &base, &pending, resolve).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(layout));
+        assert_eq!(Settings::parse(&path, &text).unwrap(), pending);
+    }
 }
 
 #[test]

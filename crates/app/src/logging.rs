@@ -46,7 +46,6 @@ impl RotatingWriter {
 
     fn rotate(&mut self) -> io::Result<()> {
         self.flush()?;
-        // Windows에서도 rename 전에 현재 파일 핸들을 닫는다.
         drop(self.file.take());
         fs::rename(&self.path, &self.backup)?;
         self.len = 0;
@@ -111,7 +110,6 @@ pub fn init(dirs: &AppDirs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 다음 실행에서 비정상 종료를 알릴 수 있도록 빌드 정보만 담은 표식을 남긴다.
 fn record_crash(logs: &Path) {
     let _ = fs::write(
         logs.join(CRASH_MARKER),
@@ -141,7 +139,6 @@ mod tests {
         let logs = tempfile::tempdir().unwrap();
         assert!(!crash_marker_exists(logs.path()));
         record_crash(logs.path());
-        // 데이터 팩 설치·복구를 취소해 알림 없이 끝난 실행은 표식을 지우지 않는다.
         assert!(crash_marker_exists(logs.path()));
         assert!(crash_marker_exists(logs.path()));
         clear_crash_marker(logs.path());

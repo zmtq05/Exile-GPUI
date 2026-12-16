@@ -36,7 +36,6 @@ fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
 pub struct AnointsView {
     game: Game,
     db: Arc<AnointDatabase>,
-    /// Oil labels without the shared ` 성유` suffix, Korean once the pack is known.
     names: Vec<String>,
     stock: Vec<u32>,
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
@@ -261,7 +260,6 @@ impl Render for AnointsView {
                         scale,
                     ))
             }));
-        // 둘 중 하나만 고르는 장신구는 탭, 켜고 끄는 거르기는 칩이다.
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
             if chip {
                 widgets::filter_chip(label, active, theme, scale)
@@ -298,7 +296,6 @@ impl Render for AnointsView {
                         v.reset_keywords();
                     }
                 }))
-                // 둘 중 하나만 고르는 장신구 탭과 켜고 끄는 거르기를 나눈다.
                 .child(
                     div()
                         .w(theme::px(theme::BORDER_WIDTH, scale))
@@ -320,7 +317,6 @@ impl Render for AnointsView {
                 true,
                 |v| v.stock_only = !v.stock_only,
             ))
-            // 정렬은 켜짐/꺼짐이 아니라 누를 때마다 바뀌는 동작이라 탭이 아닌 버튼으로 둔다.
             .child(
                 widgets::button(
                     if self.descending {
@@ -396,7 +392,6 @@ impl Render for AnointsView {
                 )
             });
         let rows = self.results();
-        // With no stock entered every oil would read as missing, so mark nothing.
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {

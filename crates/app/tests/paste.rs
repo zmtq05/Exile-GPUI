@@ -702,7 +702,6 @@ fn ownerless_public_text_or_file_list_is_preserved() {
         fake.copied = (!file_list).then_some("item");
         let (clipboard, other_formats) = (fake.clipboard.clone(), fake.image.clone());
         let file_bytes = file_list.then_some(vec![1, 2, 3]);
-        // The non-text clipboard slot models a file list with no CF_UNICODETEXT.
         *other_formats.lock().unwrap() = file_bytes.clone();
         let calls = fake.calls.clone();
         let (worker, rx) = start(fake);

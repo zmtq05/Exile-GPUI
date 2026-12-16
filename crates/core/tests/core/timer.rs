@@ -131,7 +131,6 @@ fn fractional_act_times_agree_in_hud_splits_and_reloaded_campaign_csv() {
         now += Duration::from_millis(1_600);
         timer.elapse(clock.sample(now, true, active));
         if act == 4 {
-            // A stop, saved slot reload and resume must not lose fractional time.
             clock.stop();
             timer = serde_json::from_slice(&serde_json::to_vec(&timer).unwrap()).unwrap();
             now += Duration::from_secs(30);

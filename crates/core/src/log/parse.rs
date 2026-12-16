@@ -98,7 +98,6 @@ fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
         return None;
     }
     const MAX_SPEAKER: usize = 64;
-    // The two delimiter bytes must follow a name of at most MAX_SPEAKER bytes.
     let end = msg.floor_char_boundary(MAX_SPEAKER + 2);
     let (speaker, _) = msg[..end].split_once(": ")?;
     if !(1..=MAX_SPEAKER).contains(&speaker.len())

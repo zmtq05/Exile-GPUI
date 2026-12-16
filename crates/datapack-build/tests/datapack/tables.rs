@@ -484,7 +484,6 @@ fn builds_mini_tables() {
     assert_eq!(report.rows["items.bases"], 18);
     assert_eq!(report.rows["items.uniques"], 0);
 
-    // 특화 패시브만, 번역된 이름만, 한국어가 하나로 정해지는 이름만 내보낸다.
     let passives: BTreeMap<String, String> = read(out.join("game/passives.json"));
     assert_eq!(
         passives,
@@ -1469,7 +1468,6 @@ fn poe2_tables_export_localized_emotion_bases_and_requirement_labels() {
     }
 }
 
-/// 원본 표끼리의 행 참조가 깨지면 빌드는 멈추고, 어느 표의 어떤 참조인지 알려야 한다.
 #[test]
 fn dangling_row_references_name_the_table_and_target() {
     let missing = 1_000_000;
@@ -1535,7 +1533,6 @@ fn quest_rule_target_must_belong_to_the_same_quest() {
     );
 }
 
-/// 젬 아이템 종류의 한국어 이름은 아이템 메뉴가 젬을 알아보는 기준이라 비거나 겹치면 안 된다.
 #[test]
 fn gem_item_class_names_must_exist_and_be_unique() {
     for (step, (row, name, expected)) in [
@@ -1634,7 +1631,6 @@ fn poe2_tables_export_currency_bases_and_plain_descriptions() {
                 "Description": if korean { desc_ko } else { desc_en }
             }));
         }
-        // 화폐가 아닌 베이스의 설명은 내보내지 않는다.
         currency.push(json!({"_index": currency.len(), "BaseItemType": 2, "Description": "glove"}));
         fs::write(path, json!(base_rows).to_string()).unwrap();
         fs::write(dir.join("CurrencyItems.json"), json!(currency).to_string()).unwrap();

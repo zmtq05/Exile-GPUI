@@ -184,7 +184,6 @@ fn inline_icons_stay_with_their_fragments() {
         step.text,
         "{@area_move}➞ {area}, kill {@kill}{monster}, complete {@quest}{quest}, then {@waypoint}Waypoint ➞ {area2}"
     );
-    // The ID hashes the text without inline icons.
     assert_eq!(step.id.as_str(), "a1.1_1_1.7bdd4c");
 }
 

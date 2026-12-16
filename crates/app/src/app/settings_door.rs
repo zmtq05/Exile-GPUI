@@ -308,14 +308,12 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
         let (changed_tx, changed) = async_channel::bounded(1);
         let resize = self.cx.update(|cx| {
             let observer = cx.observe(&wiring.settings, move |_, _| {
-                // A full channel already has a wakeup pending.
                 let _ = changed_tx.try_send(());
             });
             cx.spawn(async move |cx| {
                 let _observer = observer;
                 let mut applied = (work, font_size);
                 loop {
-                    // A font size change is followed at once, before another click can land.
                     // GPUI does not expose work-area-only changes, such as changes to the taskbar.
                     select(
                         pin!(changed.recv()),
@@ -373,7 +371,6 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                 .handle()
                 .update(self.cx, |view, _, cx| view.request_close(cx))?;
         }
-        // A request without a close event armed the warning. Show it outside the App borrow.
         Ok(!open.close_requested.get())
     }
 
@@ -423,7 +420,6 @@ fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> R
     Ok(())
 }
 
-/// Resize the window for its font size, keeping a clicked step button under the cursor.
 fn follow_font_size(
     cx: &mut AsyncApp,
     handle: WindowHandle<SettingsWindow>,
@@ -438,7 +434,6 @@ fn follow_font_size(
     let Some(anchor) = anchor else {
         return Ok(());
     };
-    // Lay out at the new size now; waiting for the next frame would show the button moving.
     let moved = cx.update_window(handle.into(), |_, window, cx| {
         window.draw(cx).clear(cx);
         anchor.moved_origin(before, window.scale_factor())
@@ -446,7 +441,6 @@ fn follow_font_size(
     resize_settings(hwnd, work, size, moved)
 }
 
-/// Give the window `size` with its top-left corner at that of `from`, kept inside `work`.
 fn resize_settings(
     hwnd: Hwnd,
     work: PhysicalRect,

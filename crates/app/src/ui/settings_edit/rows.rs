@@ -233,7 +233,6 @@ impl SettingsWindow {
         .px(theme.px(7., scale))
     }
 
-    /// Put a drag grip before a string-list row and accept drops of the same list onto it.
     pub(super) fn reorder_row(
         &self,
         row: Div,
@@ -547,7 +546,6 @@ impl SettingsWindow {
         self.field_row(key, Some(label), control, scale, cx)
     }
 
-    /// Open the key recording modal for `key`, showing `current` as its present key.
     pub fn record_hotkey(
         &mut self,
         key: SettingKey,
@@ -931,7 +929,6 @@ pub(super) fn edit_button(
 
 const RECORD_KEYCAP_HEIGHT: f32 = 28.;
 
-/// A large keycap for the key recording modal.
 fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
     widgets::keycap(label.to_owned(), theme, scale)
         .h(theme.px(RECORD_KEYCAP_HEIGHT, scale))
@@ -942,7 +939,6 @@ fn record_keycap(label: &str, theme: &Theme, scale: f32) -> Div {
         .whitespace_nowrap()
 }
 
-/// A compact button for the key recording modal.
 fn record_button(label: &'static str, theme: &Theme, scale: f32) -> Div {
     widgets::settings_control(label, button_kind(true, false), theme, scale)
         .h(theme.px(22., scale))

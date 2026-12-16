@@ -30,7 +30,6 @@ fn selection_large_enough(rect: PhysicalRect) -> bool {
     rect.width >= MIN_SELECTION_PX && rect.height >= MIN_SELECTION_PX
 }
 
-/// The next step for the current selection, at most two lines. Keys wait until the drag ends.
 fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> &'static [&'static str] {
     match selection {
         _ if dragging => &["마우스를 놓아 영역을 확정하세요"],

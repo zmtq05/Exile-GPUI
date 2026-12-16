@@ -87,7 +87,6 @@ impl DevReload {
         self.ready.is_some()
     }
 
-    /// 준비 여부가 바뀐 경우에만 새 상태를 반환한다.
     pub(crate) fn poll(&mut self, now: Instant) -> Option<bool> {
         if now.duration_since(self.last_poll) < POLL_INTERVAL {
             return None;

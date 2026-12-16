@@ -250,6 +250,18 @@ fn newer_meta_schema_is_rejected_as_newer_before_other_fields() {
 }
 
 #[test]
+fn invalid_names_take_precedence_over_invalid_items() {
+    let t = format3_with_items();
+    let names = t.path().join("game/names.json");
+    fs::write(&names, "{").unwrap();
+    fs::write(t.path().join("game/items.json"), "{").unwrap();
+    assert!(matches!(
+        DataPack::load(t.path(), Game::Poe1),
+        Err(LoadError::Parse { file, .. }) if file == names
+    ));
+}
+
+#[test]
 fn item_file_errors_follow_earlier_required_files() {
     for game in [Game::Poe1, Game::Poe2] {
         let t = format3_with_items();
@@ -436,7 +448,7 @@ fn emotion_english_alias_keeps_first_valid_id_and_korean_priority() {
     assert_eq!(stock("Liquid Envy"), Some((1, 7)));
     assert_eq!(stock("액체 선망"), Some((4, 7)));
     assert_eq!(stock("다른 감정"), Some((12, 7)));
-    assert_eq!(stock("무효"), Some((4, 7))); // Invalid ID still falls back to its English label.
+    assert_eq!(stock("무효"), Some((4, 7)));
     assert_eq!(stock("가죽 링"), None);
 }
 

@@ -156,7 +156,6 @@ impl Coordinator {
                     hotkey,
                     wheel_hint,
                 };
-                // The header and mouse hook use the same per-opening ID.
                 static NEXT_SEARCH_OPENING: AtomicU64 = AtomicU64::new(1 << 63);
                 let id = NEXT_SEARCH_OPENING.fetch_add(1, Ordering::Relaxed);
                 self.menu_state.set_search_opening(id);

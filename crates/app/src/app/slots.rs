@@ -97,7 +97,6 @@ impl PobCopies {
     }
 }
 
-/// The foreground coordinator and the slot event subscription share this owner.
 /// Dropping a handle cancels its task; Session independently rejects late tokens.
 #[derive(Default)]
 pub struct SlotOverlay {
@@ -160,7 +159,6 @@ impl SlotOverlay {
         target: ImportTarget,
         spawn: impl FnOnce(ImportToken) -> Task<()>,
     ) -> Result<ImportToken, UiNotice> {
-        // A second click can arrive before the disabled button has rendered.
         if origin == ImportOrigin::Guide
             && target == ImportTarget::New
             && let Some(token) = self.pending_guide_import(session)

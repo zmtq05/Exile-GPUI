@@ -47,7 +47,6 @@ struct Icon {
     points: Option<u16>,
 }
 
-/// `game` 팩에 넣는 아이콘 종류. 빠른 이동 아이콘은 그 게임에서 갈 수 있는 목적지만 있다.
 fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
     ICON_KINDS.into_iter().map(str::to_owned).chain(
         fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),

@@ -157,7 +157,6 @@ impl Render for AlarmView {
         let data = self.model.read(cx);
         let now = Instant::now();
         let full = data.clock.active().len() >= MAX_ACTIVE_ALARMS;
-        // 저장 파일을 쓸 수 없으면 시작·취소가 저장 단계에서 거부되므로 버튼부터 막는다.
         let read_only = data.read_only;
         let presets = data.notes.alarm_presets_mins.iter().map(|&mins| {
             widgets::button(alarm_length_label(mins), ButtonKind::Normal, theme, scale)
@@ -429,6 +428,25 @@ mod persistence_tests {
     use std::time::Instant;
 
     use super::QolModel;
+
+    #[test]
+    fn corrupt_notepad_warning_names_only_the_backup_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        std::fs::write(&path, b"{").unwrap();
+
+        let warning = QolModel::load(path).load_warning.unwrap();
+        let backup = std::fs::read_dir(dir.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name();
+        let name = backup.to_str().unwrap();
+        assert!(name.starts_with(&format!("{}.broken-", exile_core::notepad::FILE)));
+        assert!(warning.contains(name));
+        assert!(!warning.contains(dir.path().to_str().unwrap()));
+    }
 
     #[test]
     fn running_alarms_survive_a_reload() {

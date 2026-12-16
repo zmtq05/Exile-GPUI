@@ -95,7 +95,6 @@ fn text_filters_keep_fields_and_tabs_separate() {
     assert_eq!(trial_match[0].name, "명예 회복 금지");
     assert!(filter_tab_rows(campaign, false, query, None).is_empty());
 
-    // A cell header plus the start of its description is not a single searchable field.
     assert!(filter_tab_rows(trials, false, Some("위험 시련 도중"), None).is_empty());
     assert_eq!(filter_tab_rows(trials, false, query, None), trial_match);
     assert_eq!(
@@ -323,19 +322,16 @@ fn user_ranking_replaces_built_in_recommendations_in_the_ranked_filter() {
         .map(|row| row.subtitle)
         .collect();
     assert_eq!(ranked, ["Vorici"]);
-    // A division chip shows only members ranked in that division.
     assert_eq!(
         filter_tab_rows(tab, true, Some("개입"), Some(&ranks)).len(),
         1
     );
     assert!(filter_tab_rows(tab, true, Some("방어"), Some(&ranks)).is_empty());
-    // Clearing every rank is a real choice, not a fallback to the defaults.
     assert!(filter_tab_rows(tab, true, None, Some(&RewardRanks::new())).is_empty());
     assert_eq!(
         filter_tab_rows(tab, true, None, None),
         filter_tab_rows(tab, true, None, Some(&default_reward_ranks()))
     );
-    // Other tabs keep their own highlights.
     assert_eq!(
         filter_tab_rows(SheetTab::Incursion, true, None, Some(&RewardRanks::new())),
         filter_tab_rows(SheetTab::Incursion, true, None, None)

@@ -73,7 +73,6 @@ impl Attached {
         map_info: Option<MapInfoWindow>,
         cx: &mut AsyncApp,
     ) {
-        // The map panel owns a strong hook reference while its mouse watcher is active.
         if let Some(popup) = map_info {
             popup.close(cx);
         }
@@ -158,7 +157,6 @@ impl Coordinator {
                 self.detach_game(cx).await;
             } else {
                 let current = self.attached.as_mut().expect("attached");
-                // The watchdog can fail to reinstall while the debug panel is closed.
                 if let Some(hook) = &current.hook {
                     let stats = hook.stats();
                     self.model.update(cx, |model, cx| {
@@ -280,7 +278,6 @@ impl Coordinator {
             self.sync_log_pause(cx, closed_at, input_age);
         }
         for input in pending {
-            // The campaign drain already applied these inputs to the session.
             if !matches!(input, MenuInput::Log { .. } | MenuInput::StartPatch(_)) {
                 let _ = self.menu_tx.try_send(input);
             }

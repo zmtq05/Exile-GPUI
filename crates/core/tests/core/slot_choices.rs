@@ -159,7 +159,6 @@ fn tree_selection_must_match_the_pob_tree_count() {
     assert!(validate_tree_selection(&[], &pob_with_trees(0)).is_ok());
 }
 
-/// A slot saved before `tree_selection` existed gets every tree checked once its PoB is known.
 #[test]
 fn legacy_slot_without_tree_selection_is_filled_once() {
     let mut json = serde_json::to_value(SlotState::default()).unwrap();

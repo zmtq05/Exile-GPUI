@@ -46,7 +46,6 @@ enum ButtonPress {
     Edit,
 }
 
-/// 설정의 보정 [테스트]가 지금 게임 화면에서 감지한 결과.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalibrationTestResult {
     Found,
@@ -78,11 +77,13 @@ enum SearchSaveResult {
     Error(String),
 }
 
+const RESTART_FAILED: &str = "저장됨 | 직접 재시작 필요";
+
 impl ApplyResult {
     fn error_message(&self) -> Option<&str> {
         match self {
             Self::SaveFailed(error) => Some(error),
-            Self::RestartFailed => Some("저장됨 | 직접 재시작 필요"),
+            Self::RestartFailed => Some(RESTART_FAILED),
             Self::RestartStarted(_) => None,
         }
     }
@@ -158,16 +159,20 @@ impl SettingsSection {
     }
 }
 
+enum ApplyState {
+    Idle,
+    Saving(Settings),
+    SaveFailed { draft: Settings, error: String },
+    Restarting,
+    RestartFailed,
+}
+
 pub struct SettingsStore {
     live: LiveSettings,
     base: Settings,
     running_hotkey: Option<Hotkey>,
     restart: fn(SettingsSection) -> io::Result<()>,
-    applying: bool,
-    apply_error: Option<String>,
-    /// The draft of the last apply until it saves or the user discards it. A window opened
-    /// during or after a failed apply starts from it.
-    apply_draft: Option<Settings>,
+    apply_state: ApplyState,
     apply_task: Option<Task<()>>,
     search_saving: Option<Task<()>>,
     quitting: Cell<bool>,
@@ -179,7 +184,6 @@ pub struct SettingsStore {
     datapack: Option<DatapackStatus>,
 }
 
-/// The background data pack update this run started, shown under the advanced paths.
 struct DatapackStatus {
     state: UpdateState,
     control: Arc<UpdateControl>,
@@ -310,7 +314,6 @@ pub struct SettingsWindow {
     map_mod_search: Entity<TextInput>,
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
-    // Active tab only: field 0 is the title; each later field is a line.
     note_drafts: BTreeMap<usize, String>,
     preset_input: Entity<TextInput>,
     qol_error: Option<String>,
@@ -320,7 +323,6 @@ pub struct SettingsWindow {
     consume_recorded_repeats: bool,
     section: SettingsNavigation,
     content_scroll: ScrollHandle,
-    /// Painted bounds of the font size `−` and `+` buttons.
     size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
     size_anchor: Option<SizeAnchor>,
     nav_scroll: ScrollHandle,
@@ -334,12 +336,9 @@ pub struct SettingsWindow {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Where a font size step button was clicked. The step rescales the window and everything in it,
-/// so the window must move for the button to stay under the cursor.
 pub struct SizeAnchor {
     button: Rc<Cell<Bounds<Pixels>>>,
     clicked: Point<Pixels>,
-    /// The clicked spot as a fraction of the button, which changes size with the font.
     spot: Point<f32>,
 }
 
@@ -403,15 +402,22 @@ impl SettingsWindow {
             cx.new(|cx| TextInput::new(live.ui.font_size.to_string(), cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
-        let model = settings.read(cx);
-        let hotkey = model.running_hotkey;
-        let draft = model.apply_draft.clone();
+        let (hotkey, base, apply_draft, is_applying, apply_error) = {
+            let model = settings.read(cx);
+            (
+                model.running_hotkey,
+                model.base.clone(),
+                model.apply_draft().cloned(),
+                model.is_applying(),
+                model.apply_error().map(str::to_owned),
+            )
+        };
         let edits = SettingsEdits::new(
-            model.base.clone(),
-            draft.as_ref(),
+            base,
+            apply_draft.as_ref(),
             game,
-            model.applying,
-            model.apply_error.clone(),
+            is_applying,
+            apply_error,
             cx,
         );
         let search = SearchEdits::new(window, cx);
@@ -442,7 +448,6 @@ impl SettingsWindow {
                 cx.notify();
             }),
             cx.on_blur(&size_focus, window, |this, window, cx| {
-                // Resizing between press and release can move the click target away.
                 match this.size_blur {
                     SizeBlur::Idle => cx.defer_in(window, |this, _, cx| this.leave_font_size(cx)),
                     SizeBlur::Pressed | SizeBlur::ApplyOnRelease => {
@@ -452,7 +457,6 @@ impl SettingsWindow {
             }),
             cx.observe(&map_mod_search, |this, input, cx| {
                 let input = input.read(cx);
-                // Keep the previous filter while the input displays marked text.
                 if !input.is_composing() {
                     this.map_mod_query = input.text().trim().to_lowercase();
                 }
@@ -666,8 +670,6 @@ impl SettingsWindow {
             .copy(summary, cx, |view| Some(&mut view.diagnostics_feedback));
     }
 
-    /// A dirty window only arms the warning band. Its `변경 버리고 닫기` button is the only way to
-    /// discard the draft, so a repeated close request keeps the warning up.
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
         if self.has_unsaved_edits(cx) {
             if !self.close_armed {
@@ -686,7 +688,7 @@ impl SettingsWindow {
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {
-        self.settings.read(cx).applying
+        self.settings.read(cx).is_applying()
             || self.has_unsaved_edits(cx)
             || self.any_composing(cx)
             || self.character.read(cx).is_renaming_guide()
@@ -700,12 +702,9 @@ impl SettingsWindow {
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.disarm_close(cx);
-        // An apply in flight keeps its draft, so a failed write still reopens with it.
         if !self.edits.is_saving() {
             self.settings.update(cx, |settings, _| {
-                if settings.apply_draft.take().is_some() {
-                    settings.apply_error = None;
-                }
+                settings.discard_failed_apply();
             });
         }
         cx.emit(SettingsEvent::Close);
@@ -717,7 +716,6 @@ impl SettingsWindow {
         }
     }
 
-    /// Keep navigation steady while leaving room to scroll the longest forms on a 1080p screen.
     pub fn content_size(font_size: u8) -> (u32, u32) {
         let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
         (scaled(780), scaled(620))
@@ -728,7 +726,6 @@ impl SettingsWindow {
             std::mem::replace(&mut self.size_blur, SizeBlur::Idle),
             SizeBlur::ApplyOnRelease
         ) {
-            // Run after the button's click handler, even when release was captured first.
             cx.defer_in(window, |this, _, cx| this.leave_font_size(cx));
         }
     }

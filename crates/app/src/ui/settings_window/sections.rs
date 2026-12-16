@@ -250,7 +250,6 @@ impl SettingsWindow {
         self.apply_font(&name, cx);
     }
 
-    /// The typed font size, if it is one the app accepts.
     fn typed_font_size(&self, cx: &Context<Self>) -> Option<u8> {
         let text = self.size_input.read(cx).text();
         text.trim()
@@ -272,7 +271,6 @@ impl SettingsWindow {
         }
     }
 
-    /// Leaving the field keeps a usable size and drops anything else.
     pub(super) fn leave_font_size(&mut self, cx: &mut Context<Self>) {
         let size = self.typed_font_size(cx).unwrap_or(self.live.ui.font_size);
         self.set_font_size(size, cx);
@@ -675,8 +673,6 @@ impl SettingsWindow {
                 .id(selector)
                 .debug_selector(move || selector.into())
                 .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    // Keep the field focused: applying typed text on mouse down would resize the
-                    // window and move this button away before the click lands.
                     window.prevent_default();
                     if this.any_composing(cx) {
                         cx.stop_propagation();
@@ -989,7 +985,6 @@ impl SettingsWindow {
                 Self::toggle_lab_layout,
             )
         }));
-        // Too wide for a half-width column beside their controls.
         let progress_rows = [self.guide_progress_row(scale, cx)].into_iter().chain(
             (!self.poe1)
                 .then(|| self.vendor_alert_rows(scale, cx))

@@ -85,7 +85,6 @@ fn saved_guide_keeps_its_outer_edge_and_grows_up_to_client_top() {
             height: 200,
         }
     );
-    // 위쪽 공간보다 긴 내용은 자르지 않고 창 맨 위에 붙여 아래로 늘린다.
     assert_eq!(
         guide_rect(client, Some(saved), content(700, 900), 14),
         PhysicalRect {
@@ -104,7 +103,6 @@ fn a_short_guide_saved_at_the_top_shows_a_longer_page_in_full() {
         width: 1920,
         height: 1080,
     };
-    // 짧은 페이지를 게임 창 맨 위로 끌어다 놓은 위치.
     let short = guide_rect(client, None, content(440, 120), 14);
     let saved = PhysicalRect {
         y: client.y,
@@ -114,7 +112,6 @@ fn a_short_guide_saved_at_the_top_shows_a_longer_page_in_full() {
     assert_eq!(long.height, 400);
     assert_eq!(long.y, client.y);
     assert_eq!(long.x, saved.x);
-    // 게임 창보다 긴 내용만 게임 창 높이로 자른다.
     let huge = guide_rect(client, Some(saved), content(440, 5000), 14);
     assert_eq!((huge.y, huge.height), (client.y, client.height));
 }
@@ -611,7 +608,6 @@ fn clickable_app(session: Session) -> (TestAppContext, gpui::Entity<SessionModel
     (app, model)
 }
 
-/// 클릭을 받는 영역은 그려진 영역을 넘지 않는다.
 fn assert_inside(area: PhysicalRect, drawn: gpui::Bounds<gpui::Pixels>, scale: f32) {
     assert_eq!(area.x, (f32::from(drawn.left()) * scale).ceil() as i32);
     assert_eq!(area.y, (f32::from(drawn.top()) * scale).ceil() as i32);
@@ -629,7 +625,6 @@ fn drag_handle_reports_where_it_was_drawn() {
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
     assert_inside(areas.grip.get().unwrap(), drawn, scale);
-    // 타이머가 꺼져 있으면 버튼이 없다.
     assert!(cx.debug_bounds("guide-timer-button:false").is_none());
     assert_eq!(areas.timer.get(), None);
 }
@@ -654,7 +649,6 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
     assert_inside(areas.timer.get().unwrap(), drawn, scale);
-    // 버튼은 타이머 글자 왼쪽에 따로 있고 글자를 덮지 않는다.
     assert!(drawn.right() <= text.left());
     cx.simulate_click(text.center(), Default::default());
     assert!(events.borrow().is_empty());
@@ -662,7 +656,6 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
     events.borrow_mut().clear();
 
-    // 우클릭 한 번은 버튼만 붉게 바꾸고, 시간이 지나면 돌아온다.
     let right_click = |cx: &mut gpui::VisualTestContext| {
         cx.simulate_mouse_down(drawn.center(), MouseButton::Right, Default::default());
         cx.simulate_mouse_up(drawn.center(), MouseButton::Right, Default::default());
@@ -677,21 +670,18 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     right_click(cx);
     assert!(events.borrow().is_empty());
 
-    // 붉은 동안 평소처럼 왼쪽 클릭하면 확인을 거두고 시작·정지만 한다.
     cx.simulate_click(drawn.center(), Default::default());
     cx.run_until_parked();
     assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
     assert!(cx.debug_bounds("guide-timer-button:true").is_none());
     events.borrow_mut().clear();
 
-    // 붉은 동안 같은 우클릭을 한 번 더 하면 초기화한다.
     right_click(cx);
     right_click(cx);
     assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
     assert!(cx.debug_bounds("guide-timer-button:true").is_none());
     events.borrow_mut().clear();
 
-    // 다른 슬롯으로 바꾸면 앞 슬롯의 확인은 쓰지 않는다.
     let first = model.read_with(cx, |model, _| model.session.active_slot());
     right_click(cx);
     model.update(cx, |model, cx| {
@@ -705,7 +695,6 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     assert!(events.borrow().is_empty());
     assert!(cx.debug_bounds("guide-timer-button:true").is_some());
 
-    // 앞 슬롯으로 돌아와도 그 슬롯의 이전 확인은 되살아나지 않는다.
     let back = |cx: &mut gpui::VisualTestContext, slot| {
         model.update(cx, |model, cx| {
             model.session.select_slot(slot).unwrap();
@@ -720,7 +709,6 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     right_click(cx);
     assert!(events.borrow().is_empty());
 
-    // 설정에서 타이머를 끄면 클릭 영역도 사라진다.
     model.update(cx, |model, cx| {
         model.session = clickable_session(false);
         cx.notify();

@@ -97,11 +97,9 @@ pub(super) struct Recording {
     pub(super) current: Option<String>,
     pub(super) key: SettingKey,
     pub(super) unsupported: bool,
-    /// A pressed key that another binding already uses, kept in the modal instead of assigned.
     pub(super) conflict: Option<(String, HotkeyConflict)>,
 }
 
-/// The last chat macro row the user deleted, kept so the delete can be undone in place.
 pub(super) struct DeletedMacroRow {
     pub(super) key: SettingKey,
     index: usize,
@@ -370,7 +368,7 @@ impl SettingsEdits {
         result: &ApplyResult,
         cx: &mut Context<SettingsWindow>,
     ) {
-        self.saving = model.read(cx).applying;
+        self.saving = model.read(cx).is_applying();
         if !matches!(result, ApplyResult::SaveFailed(_)) {
             self.pending.set_base(&model.read(cx).base);
             self.revert(cx);

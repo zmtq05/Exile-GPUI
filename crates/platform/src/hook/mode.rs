@@ -101,7 +101,6 @@ pub(super) fn sync_mode_at(
         let prepared = if id == 0 { None } else { menu.prepared(id) };
         (id, prepared, id != 0 && menu.id() == id)
     });
-    // An already-visible menu still needs callbacks after a failed watchdog reinstall.
     let menu_needs_mouse = menu_requests
         .iter()
         .any(|&(id, prepared, active)| id != 0 && (active || prepared != Some(false)));
@@ -225,7 +224,7 @@ mod tests {
                 foreground_pid: || Some(1),
                 watched_foreground_pid: Some(1),
                 game_foreground: true,
-                calibration_pressed: [None; 7],
+                calibration_pressed: Default::default(),
                 event_retry: Default::default(),
                 debug: false,
                 hook: None,
@@ -246,7 +245,6 @@ mod tests {
                 wheel_token: 0,
                 wheel_throttle_ms: 300,
                 popup: None,
-                links_wheel_cache: None,
             };
 
             mouse_watchdog(

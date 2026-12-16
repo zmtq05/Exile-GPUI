@@ -1,5 +1,3 @@
-//! A short-lived Win32 window for startup work before GPUI takes over the main thread.
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use exile_core::datapack::install::InstallCancellation;

@@ -58,7 +58,6 @@ impl Session {
         })
     }
 
-    /// The best run's running total at the end of the act in progress, to race against.
     pub(crate) fn campaign_target(&self) -> Option<u64> {
         let timer = &self.active_state().campaign_timer;
         if !self.campaign_timer_enabled || !timer.has_started() {
@@ -216,7 +215,6 @@ impl Session {
         self.stop_campaign_timer();
     }
 
-    /// Seeds the act-by-act comparison from the saved `campaign-runs.csv`.
     pub(crate) fn set_campaign_best(&mut self, best: Option<Vec<u64>>) {
         self.campaign_best = best;
     }

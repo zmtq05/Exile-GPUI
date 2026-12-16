@@ -1,5 +1,3 @@
-//! 오버레이와 창의 껍데기: 테두리, 머리줄, 빈 상태, 구역 제목, 구분선, 큰 수치.
-
 use gpui::{
     App, Bounds, ClickEvent, Div, FontWeight, Pixels, Rgba, SharedString, Stateful, Window, div,
     prelude::*,
@@ -33,7 +31,6 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .text_color(TEXT)
 }
 
-/// Panel header bar (title, optional subtitle, then the caller's controls) separated by a 1px hairline rule.
 pub(crate) fn ledger_header_sub(
     title: impl Into<SharedString>,
     sub: Option<SharedString>,
@@ -89,7 +86,6 @@ pub(crate) fn overlay_header(
     ledger_header_sub(title, sub, theme, scale).h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
 }
 
-/// `overlay_header` whose title keeps its own color, e.g. a gem name in its attribute color.
 pub(crate) fn overlay_header_tinted(
     title: impl Into<SharedString>,
     title_color: Rgba,
@@ -110,7 +106,6 @@ pub(crate) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div 
         .child(text)
 }
 
-/// Empty state with a second line that tells the user how to fill it.
 pub(crate) fn empty_state_with_hint(
     text: &'static str,
     hint: &'static str,
@@ -131,8 +126,6 @@ pub(crate) fn empty_state_with_hint(
         )
 }
 
-/// 창 안의 작은 구역 제목("화면과 오버레이", "보유 재고", "최근 기록 2/2").
-/// 모든 창이 이 모양 하나만 쓴다. 상태를 알릴 때만 글자색을 바꾼다.
 pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex_shrink_0()
@@ -142,7 +135,6 @@ pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale
         .child(label.into())
 }
 
-/// 위아래 여백을 둔 구역 제목 줄.
 pub(crate) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -205,7 +197,6 @@ pub(crate) fn divider(scale: f32) -> Div {
         .bg(LINE)
 }
 
-/// 오버레이 헤더 우측에 공통으로 쓰는 무테 닫기 버튼 (Opus 원장 .x).
 pub fn header_close(theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(22., scale))
@@ -225,7 +216,6 @@ pub fn header_close(theme: &Theme, scale: f32) -> Div {
         .child(glyph::CLOSE)
 }
 
-/// 머리줄, 본문, 선택적 푸터를 쌓은 오버레이 창 껍데기. 창 크기와 본문 여백은 부르는 쪽이 정한다.
 pub(crate) fn overlay_panel(
     header: impl IntoElement,
     body: impl IntoElement,
@@ -241,7 +231,6 @@ pub(crate) fn overlay_panel(
         .children(footer)
 }
 
-/// 위쪽에 줄을 그은 오버레이 아래 칸.
 pub(crate) fn panel_footer(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
@@ -253,7 +242,6 @@ pub(crate) fn panel_footer(theme: &Theme, scale: f32) -> Div {
         .border_color(LINE)
 }
 
-/// 왼쪽 클릭만 받는 [`header_close`]. `id`는 테스트 선택자로도 쓴다.
 pub(crate) fn close_button(
     id: &'static str,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -270,8 +258,6 @@ pub(crate) fn close_button(
         })
 }
 
-/// 창을 채우는 투명한 칸 위쪽에 `panel`을 놓고, 그릴 때마다 패널이 차지한 자리를 알린다.
-/// 내용 높이에 맞춰 OS 창 크기를 정하는 오버레이가 쓴다.
 pub(crate) fn measured_viewport(
     panel: impl IntoElement,
     on_measure: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,

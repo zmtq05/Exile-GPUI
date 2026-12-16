@@ -1,4 +1,3 @@
-//! 게임에서 복사, 검색창 붙여넣기, 채팅 명령에 쓸 키 순서와 주입 입력 실행.
 //! Enter는 게임 채팅으로 전송될 수 있어 검색에서 보내지 않는다.
 //! 키 누름 직전마다 호출자의 대상 확인을 거친다.
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
@@ -29,7 +28,6 @@ pub enum Step {
     Wait(u32),
 }
 
-/// 설계 43번의 순서. 기본 대기값 100ms는 호출자가 설정에서 전달한다.
 pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
     use Step::{Down, Up, Wait};
     vec![
@@ -212,9 +210,8 @@ pub(crate) fn replay_key_tap_once(index: u16) -> TapOutcome {
     send_tap_once(&inputs, send_inputs)
 }
 
-/// 한 번만 키 뗌을 보낸다. 실패 시 차단 여부를 반환한다.
-pub(crate) fn replay_key_up_once(index: u16) -> Result<(), bool> {
-    send_inputs(&[replay_key_input(index, true)]).map_err(|failure| failure.blocked)
+pub(crate) fn replay_key_up_once(index: u16) -> Result<(), SendFailure> {
+    send_inputs(&[replay_key_input(index, true)])
 }
 
 /// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
@@ -290,9 +287,19 @@ const BLOCKED_REASON: &str = ": ERROR_ACCESS_DENIED (UIPI 가능성)";
 pub(crate) const RELEASE_RETRIES: usize = 2;
 pub(crate) const RELEASE_RETRY_DELAY: Duration = Duration::from_millis(15);
 
-struct SendFailure {
+pub(crate) struct SendFailure {
     sent: u32,
-    blocked: bool,
+    pub(crate) blocked: bool,
+}
+
+#[cfg(test)]
+impl SendFailure {
+    pub(crate) fn blocked_for_test() -> Self {
+        Self {
+            sent: 0,
+            blocked: true,
+        }
+    }
 }
 
 fn send_inputs(inputs: &[INPUT]) -> Result<(), SendFailure> {

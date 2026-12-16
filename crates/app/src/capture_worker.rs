@@ -234,7 +234,6 @@ fn perform(
                 Err(error) => return Some(CaptureResult::Error(error)),
             };
 
-            // 한 프레임을 공유하되, 다른 보정 영역의 픽셀을 비교하거나 저장하지 않는다.
             let mut failed = Vec::new();
             for target in targets {
                 if stop.load(Ordering::Acquire) {
@@ -286,7 +285,6 @@ fn perform(
     }
 }
 
-/// 클라이언트 안의 두 탐색 영역을 모두 포함하는 최소 사각형.
 fn covering_rect(a: PhysicalRect, b: PhysicalRect) -> PhysicalRect {
     let x = a.x.min(b.x);
     let y = a.y.min(b.y);

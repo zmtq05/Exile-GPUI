@@ -137,7 +137,6 @@ fn without_apostrophes(text: &str) -> impl Iterator<Item = char> + '_ {
 }
 
 fn poe2_notes(korean: &str, english: Option<&str>) -> Vec<String> {
-    // 일반 장비를 복사해도 매번 호출된다. 표 순서는 두 이름의 일치 우선순위다.
     static ROWS: LazyLock<Vec<(&str, &str, &str)>> = LazyLock::new(|| {
         POE2_ESSENCES
             .lines()
@@ -246,7 +245,6 @@ mod tests {
         for name in ["The Runefather’s Alloy", "THE RUNEFATHER'S ALLOY"] {
             assert_eq!(poe2_notes("다른 이름", Some(name)), alloy);
         }
-        // 한국어와 영어가 서로 다른 행을 가리켜도 먼저 등록된 행을 쓴다.
         assert_eq!(
             poe2_notes("룬 아버지의 합금", Some("Lesser Essence of the Body")),
             poe2_notes("하위 육신의 에센스", None)

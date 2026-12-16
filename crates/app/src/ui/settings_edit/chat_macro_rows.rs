@@ -20,7 +20,6 @@ use crate::ui::{
 };
 
 impl SettingsWindow {
-    /// The module is on, but neither chat macro hotkey is bound, so nothing can run it.
     pub(in crate::ui::settings_window) fn chat_macros_missing_hotkey(&self) -> bool {
         let settings = self.edits.pending.pending();
         settings.chat_macros.enabled
@@ -101,7 +100,6 @@ impl SettingsWindow {
             .children(list.iter().enumerate().map(|(i, dest)| {
                 let prefix = format!("settings-fast_travel-{i}");
                 let selector = format!("{prefix}:{dest}");
-                // PoE2의 길게 누름 메뉴에는 /guild만 나오므로 나머지에는 라벨을 붙이지 않는다.
                 let in_menu = self.poe1 || dest == "guild";
                 let role = format!("{prefix}-role:메뉴");
                 let dragged = DraggedRow::new("settings-fast_travel", i, format!("/{dest}"));
@@ -317,7 +315,6 @@ impl SettingsWindow {
         )
     }
 
-    /// Adds the typed list entry, from the add button or Enter in its input.
     pub(super) fn add_list_draft(&mut self, key: SettingKey, cx: &mut Context<Self>) {
         match key {
             GameExeNames => {
@@ -354,8 +351,6 @@ impl SettingsWindow {
     }
 }
 
-/// 목적지 이름 앞의 지도 핀 그림. 데이터 팩에 없으면 글자만 둔다. 메뉴에 나오지 않는 목적지는
-/// 글자처럼 흐리게 둔다.
 fn travel_icon(
     icons: Option<&IconSet>,
     destination: &str,

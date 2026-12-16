@@ -1,5 +1,3 @@
-//! 설정 창의 부품: 28px 버튼, 토글, 스테퍼, 키 칸, 카드 줄, 슬라이더.
-
 use gpui::{Div, FontWeight, Pixels, SharedString, div, prelude::*};
 
 use super::{
@@ -163,8 +161,6 @@ pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .h(theme.px(26., scale))
 }
 
-/// `−`, 값이나 입력 칸, `+`를 한 테두리로 묶은 숫자 칸. 버튼은 [`settings_stepper_button`],
-/// 가운데 칸은 [`settings_stepper_value`]로 만든다.
 pub(crate) fn number_stepper(
     minus: impl IntoElement,
     value: impl IntoElement,
@@ -266,7 +262,6 @@ pub(crate) fn settings_gem_choice(
 }
 
 pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
-    // Opus Ledger: flat open ledger rows separated by 1px rules (no redundant card box borders).
     div().flex().flex_col().min_w_0()
 }
 
@@ -354,7 +349,6 @@ pub(crate) fn percent_slider(
         },
     );
     let press = set.clone();
-    // Keep the track as the value range while accepting presses on the overhanging thumb.
     let radius = theme.px(6., scale);
     let slider = div()
         .flex()
@@ -409,7 +403,6 @@ pub(crate) fn percent_slider(
         .gap(radius)
         .child(slider)
         .child(
-            // Fixed width, so the track stays put while the digits change.
             div()
                 .flex()
                 .justify_end()

@@ -245,8 +245,6 @@ fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
     assert!(o.shows("character-bonus-group-ancient-vows"));
     assert!(o.shows("character-bonus-group-venom-draught"));
     let session = o.session.downgrade();
-    // The standalone window has no coordinator. Feed the matching reward through
-    // the public log entry point, which calls the same session setter.
     let _sub = o.cx.update(|_, cx| {
         cx.subscribe(&o.character, move |_, event: &CharacterEvent, cx| {
             assert!(matches!(
@@ -1102,7 +1100,6 @@ fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-size-error"));
     assert_eq!(opened.changes(), [live("Gulim", 20)]);
-    // The field is back at 20, so a step continues from there.
     opened.click("settings-size-plus");
     assert_eq!(opened.changes().last(), Some(&live("Gulim", 21)));
 }
@@ -1113,7 +1110,6 @@ fn font_size_steps_continue_from_a_typed_size() {
     #[allow(clippy::disallowed_methods)]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
-    // Back to the current size: nothing resizes, so nothing may wait to move the window.
     type_font_size(&mut opened, "13");
     opened.click("settings-size-plus");
     opened.cx.run_until_parked();
@@ -1159,7 +1155,6 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
     assert!(!opened.shows("settings-font-input"));
     assert!(!opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
-    // No edits were made, so the second Esc invokes the settings close hotkey directly.
     opened.cx.simulate_keystrokes("escape");
     assert!(!opened.shows("settings-close-warning"));
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
@@ -1270,7 +1265,6 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
     let initial = LiveSettings::default();
     let mut opened = open_with(initial.clone(), path.clone(), None);
     opened.click("settings-section-고급");
-    // Mirror settings_door's live SettingsEvent subscription in this standalone window.
     let settings = opened.settings.downgrade();
     opened.cx.update(|_, cx| {
         cx.subscribe(&opened.view, move |_, event: &SettingsEvent, cx| {
@@ -1749,7 +1743,6 @@ fn guide_help_underlines_are_clear_of_their_controls() {
             let underline = opened.cx.debug_bounds(label).unwrap();
             let control = opened.cx.debug_bounds(control).unwrap();
             assert!(underline.right() < control.left(), "{label}");
-            // The half-width right column cannot hold these labels beside their controls.
             assert!(underline.left() < hotkeys.right(), "{label}");
         }
     }
@@ -1973,7 +1966,6 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            // A chosen bandit is drawn as a selected chip.
             let selected = gpui::Background::from(exile_app::ui::theme::ACCENT_BG);
             window
                 .painted_quads()
@@ -2973,7 +2965,6 @@ fn assert_settings_button_guards(
             assert!(!result.propagate);
             assert!(input.read(cx).is_composing());
         });
-        // Committing between down and up must not turn a blocked press into a click.
         input.update_in(opened.cx, |input, window, cx| {
             input.replace_text_in_range(None, "", window, cx);
         });
@@ -2984,7 +2975,6 @@ fn assert_settings_button_guards(
         assert_unchanged(opened);
     }
 
-    // An IME session can also start after the mouse-down capture has completed.
     opened.cx.update(|window, cx| {
         let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
         mark(window, cx);
@@ -3842,7 +3832,6 @@ fn close_ignores_mixed_buttons_and_active_composition() {
         assert!(opened.events.borrow().is_empty());
     });
 
-    // Keep the discard warning armed until mouse-up, before the IME observer disarms it.
     opened.click(close);
     assert!(opened.shows("settings-close-warning"));
     let position = opened.cx.debug_bounds(close).unwrap().center();
@@ -3923,7 +3912,6 @@ fn search_editor_remains_visible_at_max_font_size() {
     assert!(editor.size.height > gpui::px(0.));
 }
 
-/// Switch to the largest font on a 1920×1040 work area, smaller than the window wants to be.
 fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
     let scale = opened.cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
@@ -3936,7 +3924,6 @@ fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
     size
 }
 
-/// Scroll the page to its end with the wheel over the section title.
 fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
     opened.cx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(size.width * 0.5, size.height * 0.2),
@@ -3976,7 +3963,6 @@ fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
         gpui::px(height as f32 / scale),
     ));
     opened.cx.run_until_parked();
-    // At the usual size the rules scroll in their own list and the page does not.
     let list = opened.cx.debug_bounds("settings-map-mod-list").unwrap();
     assert!(list.bottom() < gpui::px(height as f32 / scale), "{list:?}");
 
@@ -4190,7 +4176,6 @@ fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
     ]
     .map(|selectors| selectors.map(|selector| cx.debug_bounds(selector).unwrap()));
     for [slider, value] in &rows {
-        // Leave room for the label to stay on one line.
         assert!(slider.left() - content.left() > gpui::px(100. / scale));
         assert!(slider.right() < value.left());
         assert!(value.right() <= content.right());
@@ -4483,7 +4468,6 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
     }
 }
 
-/// A settings window on a virtual desktop, resized and moved the way the app does it.
 struct OnScreen {
     opened: Opened,
     _dir: TempDir,
@@ -4520,7 +4504,6 @@ impl OnScreen {
         self.opened.cx.run_until_parked();
     }
 
-    /// The button's left, top, right and bottom edges on the screen.
     fn button(&mut self, selector: &'static str) -> [f32; 4] {
         let bounds = self.opened.cx.debug_bounds(selector).unwrap();
         let (x, y) = (self.window.x as f32, self.window.y as f32);
@@ -4532,7 +4515,6 @@ impl OnScreen {
         ]
     }
 
-    /// Click at a fixed screen position and let the window follow the new font size.
     fn click(&mut self, (x, y): (f32, f32)) {
         self.opened.cx.simulate_click(
             gpui::point(
@@ -4571,7 +4553,6 @@ fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
         (14_u8, 24_u8, "settings-size-plus"),
         (24, 10, "settings-size-minus"),
     ] {
-        // Near the corners too: the button itself grows and shrinks around the cursor.
         for (fx, fy) in [(0.5, 0.5), (0.1, 0.1), (0.9, 0.9)] {
             let mut screen = OnScreen::new(start, work);
             let [left, top, right, bottom] = screen.button(selector);

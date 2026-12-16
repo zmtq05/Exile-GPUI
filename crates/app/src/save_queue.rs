@@ -39,7 +39,6 @@ impl PartialCsvWrite {
         if current.identity != id || current.len != self.start.len + self.written as u64 {
             return Ok(false);
         }
-        // Read back the prefix separately so normal appends only need write access.
         let mut file = match open_shared(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -149,8 +148,6 @@ struct Pending {
     generations: HashMap<PathBuf, u64>,
     failed_csv: HashMap<PathBuf, CsvBatch>,
     failed_removes: HashMap<PathBuf, u64>,
-    /// Latest generation of a superseding `Write` or `Remove` per path so an
-    /// in-flight `AppendCsv` failure never resurrects rows across a reset/delete.
     csv_barrier: HashMap<PathBuf, u64>,
     stopping: bool,
     shutdown_retried: bool,
@@ -612,7 +609,6 @@ mod tests {
     fn csv_intervening_remove_prevents_failed_row_resurrection() {
         let mut pending = Pending::default();
         let path = PathBuf::from("runs.csv");
-        // Simulate gen 1 AppendCsv in flight, then gen 2 Remove, then gen 3 AppendCsv queued.
         pending.generations.insert(path.clone(), 3);
         pending.csv_barrier.insert(path.clone(), 2);
         pending.operations.insert(

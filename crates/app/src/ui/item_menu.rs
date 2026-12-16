@@ -17,13 +17,11 @@ pub struct ItemMenuWindow {
     title: &'static str,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
-    /// 빠른 이동 메뉴: 목적지(`/kingsmarch` 등)를 글자 없이 지도 핀 그림 한 줄로 보인다.
     icon_row: bool,
     scroll: ScrollHandle,
 }
 
 const ROW_HEIGHT: f32 = 34.;
-/// 그림 줄의 칸, 칸 사이, 창 안쪽 여백.
 const ICON_CELL: f32 = 34.;
 const ICON_GAP: f32 = 2.;
 const ICON_PADDING: f32 = 4.;
@@ -58,7 +56,6 @@ impl ItemMenuWindow {
         self
     }
 
-    /// What decides the window size; kept by the opener to place the window again.
     pub fn layout(&self) -> MenuLayout {
         if self.icon_row {
             MenuLayout::Icons(self.labels.len())
@@ -84,7 +81,6 @@ impl ItemMenuWindow {
     }
 }
 
-/// 글자 목록(메모와 선택지 줄 수) 또는 그림 줄(그림 수).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuLayout {
     Rows(usize),
@@ -103,7 +99,6 @@ impl MenuLayout {
     }
 }
 
-/// 그림 `count`개를 한 줄로 놓은 창의 물리 크기(테두리 포함).
 fn icon_row_size(count: usize, font_size: u8) -> (u32, u32) {
     let scale = f32::from(font_size) / theme::FONT_SIZE;
     let count = count as f32;
@@ -233,7 +228,6 @@ impl ItemMenuWindow {
                 }));
             match icons.and_then(|icons| icons.travel(label, theme.px(ICON_SIZE, scale))) {
                 Some(icon) => cell.child(icon),
-                // 호출부는 그림이 모두 있을 때만 이 모양을 쓴다. 그래도 빠지면 글자 첫머리를 둔다.
                 None => cell
                     .text_size(theme.px(theme::TEXT_XS, scale))
                     .child(SharedString::from(
@@ -258,7 +252,6 @@ mod tests {
 
     #[test]
     fn icon_row_falls_back_when_wider_than_the_game_window() {
-        // PoE1 기본 빠른 이동 메뉴 7개.
         assert!(icon_row_fits(7, 14, 640));
         assert!(!icon_row_fits(7, 48, 640));
         assert!(icon_row_fits(7, 48, 1920));

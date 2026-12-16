@@ -5,7 +5,7 @@ use serde::de::{self, Deserializer};
 
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
-use crate::input::bindings::{BindingError, ResolvedKey, build_tables_focused};
+use crate::input::bindings::{BindingError, BindingScope, ResolvedKey, build_tables_focused};
 use crate::map_info::{MapInfoSettings, all_rules};
 use crate::map_tracker::LeagueMechanic;
 
@@ -176,7 +176,6 @@ pub fn binding_label(name: &'static str) -> &'static str {
     }
 }
 
-/// `{size}은/는 허용 범위 …px 밖입니다`, with the particle that fits the number.
 pub(super) fn font_size_message(size: &u8) -> String {
     format!(
         "{size}{} 허용 범위 {}..={}px 밖입니다",
@@ -186,7 +185,6 @@ pub(super) fn font_size_message(size: &u8) -> String {
     )
 }
 
-/// `label` with 과/와 picked by its last sound; `과(와)` when it ends in a Latin letter.
 fn with_gwa(label: &str) -> String {
     format!("{label}{}", choose(label, Particle::Gwa))
 }
@@ -215,7 +213,6 @@ pub(super) fn check_game_executables(settings: &Settings) -> Result<(), Settings
 pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
     use SettingKey::*;
 
-    // Same names as the danger badges in the settings window.
     let lists = [
         (MapInfoCritical, "치명", &settings.critical),
         (MapInfoWarn, "주의", &settings.warn),
@@ -269,9 +266,14 @@ impl Settings {
         key: SettingKey,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Option<HotkeyConflict> {
-        let Err(BindingError::Conflict { first, second }) =
-            build_tables_focused(self, game, true, Some(key.name()), resolve)
-        else {
+        let Err(BindingError::Conflict { first, second }) = build_tables_focused(
+            self,
+            game,
+            BindingScope::SharedFile {
+                focus: Some(key.name()),
+            },
+            resolve,
+        ) else {
             return None;
         };
         let other = if binding_key(first) == Some(key) {
@@ -295,15 +297,18 @@ pub struct HotkeyConflict {
     pub particle: &'static str,
 }
 
-/// 설정 파일은 두 게임이 함께 쓴다. PoE1 전용 키(지도 정보 다시 보기)와의 충돌은
-/// PoE2에서 저장할 때도 막아야 PoE1로 돌아갔을 때 키보드 훅이 실패하지 않는다.
-/// PoE1 트리 화면 키는 PoE2에서 써도 되므로 검사하지 않는다.
 pub(super) fn build_shared_tables(
     settings: &Settings,
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<(), BindingError> {
-    build_tables_focused(settings, game, true, None, resolve).map(|_| ())
+    build_tables_focused(
+        settings,
+        game,
+        BindingScope::SharedFile { focus: None },
+        resolve,
+    )
+    .map(|_| ())
 }
 
 fn validate_for_game(

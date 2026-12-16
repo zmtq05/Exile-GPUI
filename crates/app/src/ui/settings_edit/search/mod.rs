@@ -21,6 +21,7 @@ use gpui::{
 
 use super::super::{
     CalibrationTestResult, SearchSaveResult, SettingsWindow, TextInput, TextInputEvent,
+    persistence::SearchSaveMode,
 };
 use crate::omni::{CalibrationNeed, TemplateCache};
 
@@ -29,14 +30,12 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     lists_scroll: ScrollHandle,
     editor_scroll: ScrollHandle,
     string_inputs: Vec<SearchInput>,
-    /// `[min, max]` level inputs of each condition group of the selected entry.
     level_inputs: Vec<[SearchInput; 2]>,
     pub(in crate::ui::settings_window) calibration_loaded: bool,
     pub(in crate::ui::settings_window) calibration:
         HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
     game_connected: bool,
     calibration_hook_ready: bool,
-    /// 마지막 보정 테스트의 목록 ID와 결과. 보정 상태가 바뀌면 지운다.
     calibration_test: Option<(String, CalibrationTestResult)>,
     issues_scroll: ScrollHandle,
     path: Option<PathBuf>,
@@ -230,7 +229,6 @@ struct ReadyState {
     confirm_reload: bool,
     confirm_overwrite: bool,
     n_text: [String; 3],
-    /// Raw `[min, max]` level text of each condition group of the selected entry.
     level_text: Vec<[String; 2]>,
     picker: Option<Picker>,
     saving: bool,
@@ -372,7 +370,6 @@ impl ReadyState {
         self.clear_status();
     }
 
-    /// Set one bound; a range with neither bound is no level condition at all.
     fn set_level(&mut self, group: usize, bound: usize, value: Option<u32>) {
         let Some(condition) = self.condition_mut(group) else {
             return;
@@ -469,7 +466,6 @@ impl ReadyState {
     }
 }
 
-/// The open area picker of one condition group's `previous` names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Picker {
     group: usize,
@@ -478,7 +474,6 @@ struct Picker {
 
 pub(super) const MAX_LEVEL: u32 = 100;
 
-/// Empty text is no bound; anything else must be a whole level.
 fn parse_level(text: &str) -> Result<Option<u32>, ()> {
     let text = text.trim();
     if text.is_empty() {
@@ -502,7 +497,6 @@ fn level_texts(entry: &Entry) -> Vec<[String; 2]> {
         .collect()
 }
 
-/// Which name list of a condition group an area chip edits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AreaField {
     Town,
@@ -533,8 +527,6 @@ impl AreaField {
     }
 }
 
-/// Pack areas in campaign order: act, then area level, then the numbers inside the area id.
-/// The index is the area's position in `names.areas`, which actions use to name it.
 fn ordered_areas(names: &Names) -> Vec<(usize, &exile_core::datapack::AreaEntry)> {
     fn id_key(id: &str) -> Vec<(u32, &str)> {
         id.split('_')
@@ -563,7 +555,6 @@ fn clamp_index(index: Option<usize>, len: usize) -> Option<usize> {
     len.checked_sub(1).map(|last| index.unwrap_or(0).min(last))
 }
 
-/// A reorderable row group; `Alt+↑/↓` moves the selected row of the last group used.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum RowGroup {
     List,
@@ -606,9 +597,7 @@ enum Action {
     ToggleCollapsed(usize),
     AddCondition,
     DeleteCondition(usize),
-    /// Toggle the area at this `names.areas` position in a group's town or previous names.
     ToggleArea(usize, AreaField, usize),
-    /// Remove the name at this position, including names the pack does not know.
     RemoveArea(usize, AreaField, usize),
     Picker(Option<usize>),
     PickerAct(u8),
@@ -639,7 +628,6 @@ impl Action {
     }
 }
 
-// Return whether the selected record itself changed, so reordering keeps its active text buffers.
 fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAction) -> bool {
     match action {
         RowAction::Select(index) if index < rows.len() && *selected != Some(index) => {
@@ -681,7 +669,6 @@ impl SearchEdits {
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
         let inputs = FIELDS.map(|key| SearchInput::new(Some(key), cx));
-        // Enter in the new list form adds the list, like its add button.
         let add_list_submit = [Field::NewId, Field::NewName].map(|key| {
             cx.subscribe_in(
                 &inputs[key as usize].entity,
@@ -805,7 +792,6 @@ impl SearchEdits {
                 cx.notify();
             }
             LoadState::Loading if self.load_task.is_none() => {
-                // A reopened window waits for the writer before reading its baseline.
                 if let Some(path) = self.path.clone() {
                     self.load(path, cx);
                 }
@@ -817,7 +803,6 @@ impl SearchEdits {
 
 fn reset_scroll(scroll: &ScrollHandle) {
     scroll.set_offset(Point::default());
-    // A reveal requested before this frame must not carry over to the next list.
     scroll.scroll_to_top_of_item(0);
 }
 
@@ -971,7 +956,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The calibration images changed, so the last test no longer describes them.
     pub fn clear_calibration_test(&mut self, cx: &mut Context<Self>) {
         if self.search.calibration_test.take().is_some() {
             cx.notify();
@@ -1088,13 +1072,13 @@ impl SettingsWindow {
         if !ready.dirty() || ready.draft.issues(None).iter().any(|issue| !issue.warning) {
             return;
         }
-        let expected = if overwrite {
-            None
+        let mode = if overwrite {
+            SearchSaveMode::Overwrite
         } else {
-            Some(ready.disk.clone())
+            SearchSaveMode::IfUnchanged(ready.disk.clone())
         };
         if self.settings.update(cx, |settings, cx| {
-            settings.submit_search_save(ready.draft.clone(), expected, cx)
+            settings.submit_search_save(ready.draft.clone(), mode, cx)
         }) {
             self.pending_input_focus = None;
             window.focus(&self.focus_handle, cx);
@@ -1103,7 +1087,6 @@ impl SettingsWindow {
         }
     }
 
-    /// Open the area picker of a condition group's previous names on one act's tab.
     pub fn open_search_area_picker(
         &mut self,
         group: usize,
@@ -1115,7 +1098,6 @@ impl SettingsWindow {
         self.search_action(Action::PickerAct(act), window, cx);
     }
 
-    /// Show the editor of the list at `index` instead of one of its entries.
     pub fn select_search_list(&mut self, index: usize, cx: &mut Context<Self>) {
         if let LoadState::Ready(ready) = &mut self.search.state
             && index < ready.draft.lists.len()
@@ -1127,7 +1109,6 @@ impl SettingsWindow {
         }
     }
 
-    /// Close an open area picker; returns whether one was open.
     pub(in crate::ui::settings_window) fn close_search_picker(
         &mut self,
         cx: &mut Context<Self>,
@@ -1141,7 +1122,6 @@ impl SettingsWindow {
         false
     }
 
-    /// `Alt+↑/↓`: move the selected row of the active group.
     pub(in crate::ui::settings_window) fn search_reorder_key(
         &mut self,
         down: bool,

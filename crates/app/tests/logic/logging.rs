@@ -108,7 +108,6 @@ fn sharing_violation_keeps_appending_and_rotation_recovers() {
     fs::write(&backup, b"old backup").unwrap();
     let mut writer = RotatingWriter::open(path.clone(), 4).unwrap();
     writer.write_all(b"abcd").unwrap();
-    // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately no FILE_SHARE_DELETE.
     let held = fs::OpenOptions::new()
         .read(true)
         .share_mode(3)
@@ -121,7 +120,6 @@ fn sharing_violation_keeps_appending_and_rotation_recovers() {
     assert_eq!(fs::read(&path).unwrap(), b"abcdefgh");
     drop(held);
 
-    // Allow the 250 ms retry cooldown to elapse after the handle closes.
     thread::sleep(Duration::from_millis(300));
     writer.write_all(b"ij").unwrap();
     writer.flush().unwrap();

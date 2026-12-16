@@ -357,7 +357,6 @@ impl PasteState {
         ) {
             Ok(text) => text,
             Err(notice) => {
-                // 길이 제한에 걸린 항목도 다음 스크롤로 지나갈 수 있다.
                 self.unrenderable = Some(snapshot);
                 return Some(Err(notice));
             }

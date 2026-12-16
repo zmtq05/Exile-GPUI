@@ -792,7 +792,6 @@ fn lexical_reward_winner_leaves_vendor_fallback_at_the_first_offer_anchor() {
     pack.vendor.as_mut().unwrap().rewards[0].classes = Classes::List(vec![ClassId::from("Other")]);
     vendor(&mut pack, "Zulu", "later", 2);
     quest(&mut pack, "other-anchor", "other", 1, &[]);
-    // Same length and suffix as Zulu, but not the same gem ID.
     vendor(&mut pack, "Mulu", "other", 1);
 
     let build = acquire::plan(&slot, &pob, &pack);

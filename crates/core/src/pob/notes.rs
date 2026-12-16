@@ -5,7 +5,6 @@ use super::decode::decode;
 
 pub const MAX_NOTE_CHARS: usize = 64 * 1024;
 const MAX_HEADING_CHARS: usize = 40;
-/// Words that introduce a character level, longest first so `lvl` wins over `lv`.
 pub(super) const LEVEL_WORDS: [&str; 7] = ["levels", "level", "lvls", "lvl", "lv", "레벨", "렙"];
 
 #[derive(Clone, PartialEq, Eq)]
@@ -91,7 +90,7 @@ impl PobNotes {
             .iter()
             .find(|section| section.key == Some(SectionKey::Level(level)))?;
         let line = plain(section.lines.first()?);
-        let (_, title) = heading_parts(&line);
+        let title = heading_parts(&line).title;
         Some(title.to_owned())
     }
 }
@@ -251,9 +250,12 @@ fn heading_end(after: &str) -> bool {
         || after.starts_with("to ")
 }
 
-/// The part to match and the title to display. In "[12렙] 젬 교체" only
-/// the bracketed label identifies the level, but the notice needs both.
-fn heading_parts(line: &str) -> (&str, &str) {
+struct HeadingParts<'a> {
+    label: &'a str,
+    title: &'a str,
+}
+
+fn heading_parts(line: &str) -> HeadingParts<'_> {
     let is_decoration =
         |ch: char| ch.is_whitespace() || matches!(ch, '#' | '-' | '=' | '*' | '_' | '|' | ':');
     let title = line.trim_matches(is_decoration);
@@ -261,13 +263,19 @@ fn heading_parts(line: &str) -> (&str, &str) {
         && (suffix.starts_with(char::is_whitespace) || heading_end(suffix))
     {
         let label = label.trim_matches(is_decoration);
-        return (label, if suffix.is_empty() { label } else { title });
+        return HeadingParts {
+            label,
+            title: if suffix.is_empty() { label } else { title },
+        };
     }
-    (title, title)
+    HeadingParts {
+        label: title,
+        title,
+    }
 }
 
 fn heading_key(line: &str) -> Option<SectionKey> {
-    let (label, title) = heading_parts(line);
+    let HeadingParts { label, title } = heading_parts(line);
     if label.is_empty() || title.chars().count() > MAX_HEADING_CHARS {
         return None;
     }
@@ -305,13 +313,11 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         }
         rest = end[count..].trim_start();
     }
-    // A prose reference like "2막에서" must not disable level navigation.
     if let Some(after) = rest.strip_prefix('막')
         && (after.starts_with(char::is_whitespace) || heading_end(after))
     {
         return digits.parse().ok().map(SectionKey::Act);
     }
-    // `30레벨`, `12~24렙`: Korean puts the number before the word.
     let after = rest
         .strip_prefix("레벨")
         .or_else(|| rest.strip_prefix("렙"))?

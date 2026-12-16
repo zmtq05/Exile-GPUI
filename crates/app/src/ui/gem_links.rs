@@ -3,12 +3,12 @@ use std::{cell::Cell, rc::Rc};
 use exile_core::{
     datapack::{DataPack, GemKind},
     gem_links::{LinkSet, LinkTarget},
-    geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, physical_height_ceil},
     guide::SpanKind,
     ids::GemId,
 };
 use exile_platform::{
-    hook::HookHandle,
+    hook::{HookHandle, ScrollRegion},
     window::{self, WindowMode},
 };
 use gpui::{
@@ -48,7 +48,6 @@ impl GemLabel {
         }
     }
 
-    /// 보조 젬은 한 단 들여 세로선을 긋고, 조회 대상은 굵게·옅은 바탕·왼쪽 막대로 표시한다.
     fn row(&self, level: Option<u32>, theme: &Theme, scale: f32) -> Div {
         let name = self.name.clone();
         let locked = level.is_some_and(|level| self.required_level > level);
@@ -103,7 +102,6 @@ struct Group {
 }
 
 struct SetView {
-    /// 원본 PoB `skill_sets` 위치.
     set_index: usize,
     title: SharedString,
     groups: Vec<Group>,
@@ -136,7 +134,6 @@ fn slot_name(slot: &str) -> &str {
     }
 }
 
-/// 슬롯·라벨 중 있는 것만 잇는다. 모두 없으면 머리줄을 두지 않는다.
 fn group_heading(slot: Option<&str>, label: &str) -> Option<SharedString> {
     let parts = [
         slot.map(|slot| truncate(slot_name(slot))),
@@ -152,25 +149,19 @@ fn group_heading(slot: Option<&str>, label: &str) -> Option<SharedString> {
     (!heading.is_empty()).then(|| heading.into())
 }
 
-/// 탭 줄 휠을 픽셀로 받을 때 세트 하나를 넘기는 누적량(논리 픽셀).
 const WHEEL_STEP: f32 = 24.;
 
 pub struct GemLinksView {
     title: GemLabel,
     sets: Vec<SetView>,
-    /// 보이는 세트의 `sets` 위치.
     selected: usize,
-    /// 마지막으로 본 세트의 원본 `set_index`. 창을 연 쪽과 나눠 다음 조회에 쓴다.
     seen: Rc<Cell<usize>>,
     wheel: f32,
     width: u32,
-    /// 캐릭터 레벨. 있으면 요구 레벨이 더 높은 젬을 흐리게 한다.
     level: Option<u32>,
-    /// 물리 픽셀 높이 상한. 있으면 본문을 스크롤한다.
     max_height: Option<u32>,
     scroll: ScrollHandle,
-    /// (측정한 폭, 스크롤 없이 필요한 전체 높이)
-    measured: Rc<Cell<(u32, u32)>>,
+    measured: Rc<Cell<PhysicalSize>>,
 }
 
 impl GemLinksView {
@@ -281,7 +272,6 @@ impl GemLinksView {
         cx.notify();
     }
 
-    /// 탭 줄 위 휠: 줄 단위는 한 번에 한 세트, 픽셀 단위는 누적해 넘긴다. 끝에서 멈춘다.
     fn wheel_tabs(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
         let step = match delta {
             ScrollDelta::Lines(lines) => {
@@ -325,7 +315,6 @@ impl GemLinksView {
             .flex_shrink_0()
             .gap(theme.px(3., scale))
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
-                // 수정키 휠은 세트 넘김이 아니므로 건드리지 않고 흘려보낸다.
                 if event.modifiers.modified() {
                     return;
                 }
@@ -392,8 +381,6 @@ impl Render for GemLinksView {
             .flex_col()
             .child(content);
         let tabs = (self.sets.len() >= 2).then(|| self.tabs(theme, scale, cx));
-        // 게임 툴팁처럼 커서 옆에 뜨는 창이라 닫기 버튼이 없다. 세트가 하나면 클릭을 통과시키고,
-        // 다음 옴니 키나 게임 창 전환으로 닫힌다(젬 컷 창과 같다).
         let header =
             widgets::overlay_header_tinted(self.title.name.clone(), self.title.color, theme, scale);
         let content = widgets::padded(div(), theme, scale)
@@ -421,31 +408,37 @@ impl Render for GemLinksView {
         let scroll = self.scroll.clone();
         let width = self.width;
         widgets::measured_viewport(panel, move |panel, _, _| {
-            // 높이 상한으로 잘린 본문도 펼친 전체 높이로 잰다.
             let height = panel.size.height + scroll.max_offset().y;
-            measured.set((width, physical_height_ceil(height.into(), scale)));
+            measured.set(PhysicalSize {
+                width,
+                height: physical_height_ceil(height.into(), scale),
+            });
         })
     }
 }
 
-/// 측정한 내용 높이와 상한으로 (본문 높이 상한, 클릭·휠을 받는지)를 정한다.
-/// 넘칠 때만 상한을 걸고, 세트가 여럿이거나 스크롤이 필요할 때만 입력을 받는다.
-fn links_layout(content_height: u32, max_height: u32, many_sets: bool) -> (Option<u32>, bool) {
+#[derive(Debug, PartialEq, Eq)]
+struct LinksLayout {
+    max_height: Option<u32>,
+    interactive: bool,
+}
+
+fn links_layout(content_height: u32, max_height: u32, many_sets: bool) -> LinksLayout {
     let applied = (content_height > max_height).then_some(max_height);
-    (applied, many_sets || applied.is_some())
+    LinksLayout {
+        max_height: applied,
+        interactive: many_sets || applied.is_some(),
+    }
 }
 
 pub(crate) struct GemLinksWindow {
     window: OverlayWindow<GemLinksView>,
-    measured: Rc<Cell<(u32, u32)>>,
+    measured: Rc<Cell<PhysicalSize>>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
     width: u32,
-    /// 클릭·휠을 받는지. 세트가 여럿이면 늘, 하나면 스크롤이 필요한 동안만 켠다.
     interactive: bool,
-    /// 지금 뷰에 건 본문 높이 상한. 있으면 본문을 스크롤한다.
     applied_max_height: Option<u32>,
-    /// 세트가 둘 이상이라 게임 위 맨 휠로 세트를 넘길 수 있는지.
     many_sets: bool,
     placed: Option<PhysicalRect>,
 }
@@ -476,7 +469,7 @@ impl GemLinksWindow {
             opened.close(cx);
             return Err(error);
         }
-        if measured.get().1 == 0 {
+        if measured.get().height == 0 {
             opened.close(cx);
             anyhow::bail!("젬 링크 창의 내용 높이를 측정하지 못했습니다");
         }
@@ -508,14 +501,17 @@ impl GemLinksWindow {
                 cx.notify();
             });
         }
-        let (measured_width, content_height) = self.measured.get();
-        // 최종 폭으로 다시 잰 높이로만 정한다.
+        let PhysicalSize {
+            width: measured_width,
+            height: content_height,
+        } = self.measured.get();
         if measured_width != width {
             return false;
         }
-        // 탭을 바꿔 내용 높이가 달라지면 상한 안에서 창 높이를 따라가고,
-        // 상한을 넘을 때만 본문 스크롤바를 건다.
-        let (applied, interactive) = links_layout(content_height, max_height, self.many_sets);
+        let LinksLayout {
+            max_height: applied,
+            interactive,
+        } = links_layout(content_height, max_height, self.many_sets);
         if interactive != self.interactive {
             let mode = if interactive {
                 WindowMode::Interactive
@@ -527,7 +523,6 @@ impl GemLinksWindow {
                 Err(error) => log::warn!("젬 링크 창 입력 모드를 바꾸지 못했습니다: {error}"),
             }
         }
-        // 게임 창 높이가 바뀌면 넘친 채로도 상한 값이 달라지므로 값으로 비교한다.
         if applied != self.applied_max_height {
             self.applied_max_height = applied;
             let _ = self.window.handle().update(cx, |view, _, cx| {
@@ -570,10 +565,13 @@ impl GemLinksWindow {
     }
 
     /// 훅에 알릴 맨 휠 감시 영역. 보이는 다중 세트 창만 `Some`이다.
-    pub fn wheel_watch(&self) -> Option<(PhysicalRect, bool)> {
+    pub fn wheel_watch(&self) -> Option<ScrollRegion> {
         self.placed
             .filter(|_| self.many_sets)
-            .map(|rect| (rect, self.applied_max_height.is_some()))
+            .map(|rect| ScrollRegion {
+                rect,
+                scrollable: self.applied_max_height.is_some(),
+            })
     }
 
     pub fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
@@ -589,20 +587,27 @@ impl GemLinksWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{group_heading, links_layout, slot_name};
+    use super::{LinksLayout, group_heading, links_layout, slot_name};
 
     #[test]
     fn layout_follows_overflow_both_ways() {
-        // 단일 세트: 넘치면 상한·입력을 켜고, 다시 맞으면 둘 다 끈다.
-        assert_eq!(links_layout(500, 600, false), (None, false));
-        assert_eq!(links_layout(500, 360, false), (Some(360), true));
-        assert_eq!(links_layout(500, 600, false), (None, false));
-        // 넘친 채로 상한만 바뀌어도 새 상한을 건다.
-        assert_eq!(links_layout(900, 600, false), (Some(600), true));
-        assert_eq!(links_layout(900, 360, false), (Some(360), true));
-        // 다중 세트는 맞아도 탭 클릭·휠을 받는다.
-        assert_eq!(links_layout(500, 600, true), (None, true));
-        assert_eq!(links_layout(600, 600, true), (None, true));
+        for (height, limit, many_sets, max_height, interactive) in [
+            (500, 600, false, None, false),
+            (500, 360, false, Some(360), true),
+            (500, 600, false, None, false),
+            (900, 600, false, Some(600), true),
+            (900, 360, false, Some(360), true),
+            (500, 600, true, None, true),
+            (600, 600, true, None, true),
+        ] {
+            assert_eq!(
+                links_layout(height, limit, many_sets),
+                LinksLayout {
+                    max_height,
+                    interactive
+                }
+            );
+        }
     }
 
     #[test]

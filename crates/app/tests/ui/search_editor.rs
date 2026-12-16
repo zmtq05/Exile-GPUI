@@ -834,12 +834,10 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     }
     assert_eq!(writes.try_recv().unwrap(), "tier:2");
 
-    // Selecting another entry clears a completed result.
     editor.click("search-entry-0");
     assert_eq!(editor.text("search-entry-name"), "품질");
     assert!(!editor.shows(copied));
 
-    // Reordering keeps the active entry but invalidates any pending feedback.
     editor.click("search-entry-1");
     editor.click(copy);
     attempts.try_recv().unwrap();
@@ -943,7 +941,6 @@ fn copy_expression_ignores_non_left_clicks_and_commits_preedit() {
             assert!(input.focus_handle(cx).is_focused(window));
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
-        // The enabled copy button is still on screen when composition starts.
         window.dispatch_event(
             PlatformInput::MouseDown(MouseDownEvent {
                 position,
@@ -1339,7 +1336,6 @@ fn incomplete_entry_clicks_leave_the_entries_offset_and_draft_untouched() {
     editor.scroll_entries(px(-1000.));
     let offset = editor.entries_offset();
     assert!(offset < px(0.));
-    // Row 0 is selected and already first, so moving it up is a no-op.
     editor.keys("alt-up");
     assert_eq!(editor.entries_offset(), offset);
     assert!(!editor.shows("search-dirty"));
@@ -1743,7 +1739,6 @@ fn condition_chips_picker_and_level_edits_save_as_toml() {
     assert!(!editor.shows("search-area-picker"));
     assert!(editor.shows("search-editor"), "Esc closes only the picker");
 
-    // It reopens on the act of the first chosen area, and a press outside closes it.
     editor.click("search-condition-0-previous-add");
     assert!(editor.shows("search-area-남쪽 숲"));
     editor.click("search-strings");

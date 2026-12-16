@@ -219,7 +219,6 @@ pub mod file_id {
 }
 
 pub mod fonts {
-    /// 설치된 글꼴은 GPUI의 `all_font_names`가 이미 모두 알려 준다.
     pub fn family_installed(_name: &str) -> bool {
         false
     }
@@ -322,19 +321,20 @@ pub mod hook {
         }
 
         pub fn set_guide_hint_hold_ms(&self, _ms: u32) {}
-        pub fn set_acquire_digits(&self, _count: u8, _generation: u64) {
+        pub fn set_acquire_digits(
+            &self,
+            _count: u8,
+            _generation: u64,
+            _region: Option<PhysicalRect>,
+        ) {
             match self.never {}
         }
 
-        pub fn set_acquire_digits_rect(&self, _rect: Option<PhysicalRect>) {
+        pub fn set_acquire_rect(&self, _popup: Option<crate::ScrollRegion>) {
             match self.never {}
         }
 
-        pub fn set_acquire_rect(&self, _popup: Option<(PhysicalRect, bool)>) {
-            match self.never {}
-        }
-
-        pub fn set_links_wheel(&self, _watch: Option<(PhysicalRect, bool)>) {
+        pub fn set_links_wheel(&self, _watch: Option<crate::ScrollRegion>) {
             match self.never {}
         }
 

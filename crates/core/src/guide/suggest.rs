@@ -82,7 +82,6 @@ fn build_ascii_peq(query: &[u8]) -> [u64; 128] {
     peq
 }
 
-/// Myers' bit-parallel exact Levenshtein distance for ASCII strings with `query_len <= 64`.
 fn myers_ascii_distance(peq: &[u64; 128], query_len: usize, candidate: &[u8]) -> usize {
     if query_len == 0 {
         return candidate.len();
@@ -110,8 +109,6 @@ fn myers_ascii_distance(peq: &[u64; 128], query_len: usize, candidate: &[u8]) ->
     score
 }
 
-/// Banded Levenshtein distance capped at `limit + 1`. `previous` and `current`
-/// need `query.len() + 1` cells and may hold stale values from an earlier call.
 fn distance<'a, T: PartialEq>(
     query: &[T],
     candidate: &[T],
@@ -121,6 +118,8 @@ fn distance<'a, T: PartialEq>(
 ) -> usize {
     let outside = limit + 1;
     let width = query.len();
+    debug_assert!(previous.len() > width);
+    debug_assert!(current.len() > width);
     if candidate.len().abs_diff(width) > limit {
         return outside;
     }
@@ -189,7 +188,6 @@ mod tests {
 
     #[test]
     fn banded_distance_matches_reference_for_long_ascii_bytes() {
-        // Queries over 64 bytes skip the bit-parallel path and use the banded rows.
         let base = "Synthetic_Quest_Step_With_A_Deliberately_Long_Identifier_Name_0001";
         let words = [
             base.to_owned(),

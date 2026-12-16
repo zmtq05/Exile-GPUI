@@ -446,7 +446,6 @@ fn initial_search_file_creation_is_queued_for_reload() {
     assert!(!guide.files.is_empty());
     let (_watcher, results) = startup.watch.expect("시작 시 파일 감시가 필요합니다");
     let deadline = Instant::now() + Duration::from_secs(5);
-    // The only search file write happened inside the initial load.
     let result = loop {
         match results.try_recv() {
             Ok(result) => break result,
@@ -1055,7 +1054,6 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
             font_size: 14,
             overlay_opacity: 100,
         });
-        // Keep a hidden window alive while the panel closes and the hook joins.
         let host = crate::overlay::open_hidden_overlay(cx, rect, 1., |_, _| {
             MapInfoView::new(report(), false)
         })
@@ -1191,7 +1189,6 @@ fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
             Some(Duration::from_secs(4)),
         );
 
-        // A pump can still enqueue observations while its worker is joining.
         tx.try_send(campaign_foreground_loss(closed_at + join_delay))
             .unwrap();
         drain_departing_campaign(
@@ -1791,7 +1788,6 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
             assert!(door.open.is_some());
             assert!(rx.is_empty());
             assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
-            // A repeated toggle keeps the draft. Only the discard button closes.
             settings_input(&mut door, &mut host, &toggle)
                 .unwrap()
                 .unwrap();
@@ -2117,7 +2113,6 @@ fn reconnect_keeps_observed_town_after_current_slot_import() {
         let before = session.last_area().cloned();
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "synthetic"));
-        // Re-importing keeps the character's guide position, its last area included.
         assert_eq!(session.last_area(), before.as_ref());
     });
 }
@@ -3667,7 +3662,6 @@ fn search_menu_dismissal_disarms_and_unmatched_ids_fall_through() {
     assert!(menu.dismiss_search(42));
     assert!(menu.open.is_none());
     assert_eq!(disarmed.get(), 1);
-    // An unclaimed dismissal continues to the coordinator's map-info handler.
     assert!(!menu.dismiss_search(42));
 }
 

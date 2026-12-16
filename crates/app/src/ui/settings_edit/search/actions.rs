@@ -1,5 +1,3 @@
-//! Applies one search-strings edit: row moves, adds, deletes, field edits and saving.
-
 use exile_core::{
     datapack::Names,
     search_strings::{
@@ -563,7 +561,6 @@ impl SettingsWindow {
                 let current = range.and_then(|range| [range.min, range.max][bound]);
                 let value = match current {
                     Some(value) => value.saturating_add_signed(i32::from(delta)),
-                    // An empty bound starts from the other bound, or level 1.
                     None => range
                         .and_then(|range| [range.max, range.min][bound])
                         .unwrap_or(1),
@@ -649,7 +646,6 @@ impl SettingsWindow {
     }
 }
 
-/// The picker opens on the act of the first chosen area the pack knows, else act 1.
 fn first_act(names: &Names, condition: &Condition) -> u8 {
     let acts = picker_acts(names);
     AreaField::Previous
@@ -667,7 +663,6 @@ fn first_act(names: &Names, condition: &Condition) -> u8 {
         .unwrap_or(1)
 }
 
-/// Acts that have areas to pick as the previous area.
 pub(super) fn picker_acts(names: &Names) -> Vec<u8> {
     let mut acts: Vec<u8> = names
         .areas

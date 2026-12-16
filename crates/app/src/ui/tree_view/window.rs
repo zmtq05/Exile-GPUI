@@ -77,7 +77,6 @@ impl Drag {
         }
         drag.next = now + Duration::from_millis(16);
         if is_held() == Some(false) {
-            // Give a queued hook release one frame to apply its original point.
             if drag.button_was_up {
                 *active = None;
             } else {

@@ -235,8 +235,6 @@ pub(crate) fn load_startup_pack<'a>(
     (default_dir, DataPack::load(default_dir, game))
 }
 
-/// The app downloads and repairs only the user-folder pack, never a bundled or configured one.
-/// A bundled folder wins even when the user folder is the executable folder.
 pub(super) fn manages_pack(exe_dir: &Path, override_dir: Option<&Path>, game: Game) -> bool {
     override_dir.is_none() && !exe_dir.join(paths::datapack_dir_name(game)).is_dir()
 }
@@ -252,9 +250,6 @@ pub fn load_launch_pack(
     launch_pack(pack, pack_dir, &exe_dir, home, game, override_dir)
 }
 
-/// Loads the managed user-folder pack, calls `repair` once if its files are damaged, and drops a
-/// leftover backup once the pack loads.
-/// `None` means the user cancelled the repair download, which ends startup without a dialog.
 pub(crate) fn load_managed_pack(
     home: &Path,
     game: Game,
@@ -282,7 +277,6 @@ pub(crate) fn load_managed_pack(
         }
     }
     let loaded = launch_pack(pack, &pack_dir, &exe_dir, home, game, None)?;
-    // The live pack loads, so a leftover backup is no longer needed.
     let previous = pack_dir.with_extension("prev");
     if previous.exists()
         && let Err(error) = std::fs::remove_dir_all(&previous)
@@ -328,7 +322,6 @@ fn pack_source(pack_dir: &Path, exe_dir: &Path, home: &Path, game: Game) -> &'st
 }
 
 fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
-    // The loader supplies fixed locations under the chosen pack directory.
     let file_label = |file: &Path| {
         file.strip_prefix(pack_dir)
             .ok()
@@ -584,7 +577,6 @@ mod tests {
         let folder = paths::datapack_dir_name(Game::Poe1);
         assert!(manages_pack(exe_dir, None, Game::Poe1));
         assert!(!manages_pack(exe_dir, Some(exe_dir), Game::Poe1));
-        // EXILE_GPUI_HOME may be the executable folder, so its pack is also the bundled one.
         fs::create_dir(exe_dir.join(folder)).unwrap();
         assert!(!manages_pack(exe_dir, None, Game::Poe1));
         assert!(manages_pack(exe_dir, None, Game::Poe2));
@@ -631,7 +623,6 @@ mod tests {
         assert_eq!((calls.get(), source), (1, "사용자 폴더"));
         assert_eq!(notices.len(), 1);
 
-        // An offline or failed reinstall keeps the original redacted failure.
         fs::remove_file(&names).unwrap();
         calls.set(0);
         let error = load_managed_pack(&home, Game::Poe1, &mut notices, || {
@@ -644,7 +635,6 @@ mod tests {
         assert!(text.contains("names.json"), "{text}");
         assert!(!text.contains("private-"), "{text}");
 
-        // Cancelling the download ends startup without the failure dialog.
         calls.set(0);
         let cancelled = load_managed_pack(&home, Game::Poe1, &mut notices, || {
             calls.set(calls.get() + 1);
@@ -654,7 +644,6 @@ mod tests {
         assert!(cancelled.is_none());
         assert_eq!((calls.get(), notices.len()), (1, 1));
 
-        // Reinstalling cannot help a pack made for a newer program.
         fs::write(
             live.join("meta.json"),
             format!(r#"{{"format_version":{}}}"#, DATAPACK_FORMAT + 1),

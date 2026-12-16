@@ -146,14 +146,12 @@ impl Coordinator {
         }
     }
 
-    /// 가이드 창 이동 손잡이를 확인한다. 위치가 바뀌었으면 true.
     pub(super) fn poll_guide_mover(&mut self, cx: &mut AsyncApp) -> bool {
         let current = self
             .attached
             .as_ref()
             .filter(|current| self.shown.guide && current.in_foreground());
         let guide = current.and(self.windows.guide_placement);
-        // Without a visible guide the mover ignores the client rectangle.
         let client = current.map_or(
             PhysicalRect {
                 x: 0,
@@ -184,7 +182,6 @@ impl Coordinator {
             }
         }
         match poll.step {
-            // 끄기가 놓기 없이 끝났으면(가이드가 숨음, 제자리 놓기) 저장한 위치로 돌아간다.
             MoveStep::Idle => {
                 !self.guide_mover.dragging() && self.windows.guide_preview.take().is_some()
             }
@@ -491,11 +488,8 @@ impl Coordinator {
                 cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
-                if popup.digits != 0
-                    && popup.placed() != before
-                    && let Some(hook) = &current.hook
-                {
-                    hook.set_acquire_digits_rect(popup.placed());
+                if popup.placed() != before && (popup.digits != 0 || popup.rank_hover().is_some()) {
+                    self.publish_shared_digits();
                 }
             }
         } else {
@@ -719,7 +713,6 @@ impl Coordinator {
         if self.guide_mover.dragging() {
             delay = delay.min(Duration::from_millis(12));
         } else if self.guide_mover.wants_fast_poll() {
-            // 손잡이에 올린 커서를 놓치지 않을 만큼만 자주 본다.
             delay = delay.min(Duration::from_millis(30));
         }
         if let Some(drag_delay) = self.overlays.tree.drag_delay() {

@@ -10,7 +10,6 @@ pub(super) const fn color(hex: u32) -> Rgba {
     }
 }
 
-// ── Palette: black slab, hairline rules, Exile-UI lime (toned down) for state only ──
 pub const INK: Rgba = color(0x000000);
 pub const SLAB: Rgba = color(0x000000);
 pub const BACKGROUND: Rgba = SLAB;
@@ -28,7 +27,6 @@ pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 pub const BUTTON_BORDER: Rgba = LINE_STRONG;
 
-// ── 색 역할: 색 하나에 뜻 하나 ──
 // 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
 // 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
 
@@ -62,7 +60,6 @@ pub const INFO_TEXT: Rgba = color(0x9CC0C9);
 pub const INFO_BG: Rgba = Rgba { a: 0.10, ..INFO };
 pub const INFO_BORDER: Rgba = Rgba { a: 0.28, ..INFO };
 
-/// 스크롤바 홈과 손잡이.
 pub const SCROLL_TRACK: Rgba = Rgba {
     a: 0x48 as f32 / 255.,
     ..INK
@@ -72,7 +69,6 @@ pub const SCROLL_THUMB: Rgba = Rgba {
     ..color(0x6E7580)
 };
 
-// ── Settings Window Tokens (Opus Ledger Slab) ──
 pub(super) const SETTINGS_BACKGROUND: Rgba = SLAB;
 pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
 pub(super) const SETTINGS_CARD: Rgba = SLAB;
@@ -115,7 +111,6 @@ pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;
 pub const FONT_FAMILY: &str = "Malgun Gothic";
-/// Face for the shared glyphs below, so a mark looks the same in every window.
 pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
 
 /// 앱 전체가 함께 쓰는 기호. 창마다 문자를 따로 적지 말고 여기 이름을 쓴다.
@@ -147,7 +142,6 @@ pub mod glyph {
     pub const COLLAPSED: &str = "▸";
     pub const EXPANDED: &str = "▾";
 }
-// ── Type scale: sizes at the default font size, scaled by `Theme::px` ──
 /// Captions, badges and narrow column labels.
 pub const TEXT_XS: f32 = 10.;
 /// Secondary lines: sub-headers, meta and hints.
@@ -158,7 +152,6 @@ pub const TEXT_MD: f32 = 12.;
 pub const FONT_SIZE: f32 = 14.;
 /// Window and page titles, headline numbers.
 pub const TEXT_LG: f32 = 18.;
-/// Big stat figures (`stat_value`).
 pub(super) const STAT_VALUE_SIZE: f32 = 24.;
 pub(super) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;

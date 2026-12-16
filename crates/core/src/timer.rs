@@ -217,7 +217,6 @@ impl CampaignTimer {
         }
         header.push_str(",총 시간\n");
         let mut row = format!("\"{}\"", name.replace('"', "\"\""));
-        // Differences between the displayed boundaries keep the CSV splits and total in sync.
         let mut previous = 0;
         for boundary in self.split_boundaries() {
             write!(row, ",{}", format_time(boundary - previous)).unwrap();
@@ -283,7 +282,6 @@ pub fn best_run(csv: &str, game: Game) -> Option<Vec<u64>> {
     csv.lines()
         .skip(1)
         .filter_map(|row| {
-            // Times hold no commas, so read them from the right past the quoted start stamp.
             let mut fields: Vec<&str> = row.trim_end().rsplitn(acts + 2, ',').collect();
             if fields.len() != acts + 2 {
                 return None;
@@ -301,7 +299,6 @@ pub fn best_run(csv: &str, game: Game) -> Option<Vec<u64>> {
             if cumulative.len() != acts || total < *cumulative.last()? {
                 return None;
             }
-            // Older rows rounded each act down separately, but recorded the true total.
             *cumulative.last_mut()? = total;
             Some((total, cumulative))
         })

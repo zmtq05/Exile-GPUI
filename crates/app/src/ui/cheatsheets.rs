@@ -83,7 +83,6 @@ pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
         .collect()
 }
 
-/// 붙여넣을 그림을 읽는다. 앱은 Windows 클립보드를, 테스트는 고정 그림을 쓴다.
 pub type ClipboardReader = fn() -> Result<Option<ClipboardImage>, String>;
 
 pub fn read_clipboard_image() -> Result<Option<ClipboardImage>, String> {
@@ -170,12 +169,9 @@ fn user_sheet_limits() -> image::Limits {
     limits
 }
 
-/// First hook digit id for Betrayal rewards, below map info's. Each reward gets its own id so a
-/// digit carries the reward that was armed when the key went down, however late it is handled.
 const BETRAYAL_RANK_DIGITS: u64 = u64::MAX >> 5;
 const RANK_CELL_COLUMNS: usize = 8;
 
-/// A Betrayal reward cell: member row and division column in the built-in sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RankCell {
     pub row: usize,
@@ -208,14 +204,12 @@ pub enum CheatSheetEvent {
     Hover(Option<RankCell>),
     Rank(RankCell, Option<RewardRank>),
     ResetRanks,
-    /// 커서가 창 위에 있는 동안 숫자 키 `1`부터 몇 개를 이미지 고르기에 쓸지. 0이면 돌려준다.
     DigitKeys(u8),
 }
 
 /// 치트시트가 숫자 키를 빌렸을 때 훅이 돌려주는 세대 값. 다른 창의 세대와 겹치지 않는다.
 pub const CHEATSHEET_DIGITS: u64 = (u64::MAX >> 4) - 0x10;
 
-/// 터치패드처럼 픽셀 단위로 오는 휠을 줄 수로 바꿀 때 한 줄의 높이.
 const WHEEL_LINE_PX: f32 = 40.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -234,7 +228,6 @@ pub struct CheatSheetView {
     high_only: bool,
     selected_filter: Option<&'static str>,
     scroll: ScrollHandle,
-    /// The current character's Betrayal ranking; `None` shows the built-in recommendations.
     ranks: Option<RewardRanks>,
     cell_hover: Option<RankCell>,
     ranked: Option<RankCell>,
@@ -284,7 +277,6 @@ impl CheatSheetView {
     pub fn set_betrayal_ranks(&mut self, ranks: Option<RewardRanks>, cx: &mut Context<Self>) {
         if self.ranks != ranks {
             self.ranks = ranks;
-            // Release the keys now, before a digit can reach a reward that just left the list.
             self.drop_hidden_hover(cx);
             cx.notify();
         }
@@ -362,7 +354,6 @@ impl CheatSheetView {
         self
     }
 
-    /// 붙여넣기가 읽을 그림. 기본은 Windows 클립보드다.
     pub fn with_clipboard(mut self, read: ClipboardReader) -> Self {
         self.clipboard = read;
         self
@@ -393,7 +384,6 @@ impl CheatSheetView {
         }
     }
 
-    /// 탭 줄에서 휠을 굴리면 앞뒤 탭으로 넘긴다. 끝에서는 멈춘다.
     fn on_tabs_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         // 한 칸은 보통 여러 줄로 오므로 한 줄 이상 모이면 한 탭만 넘기고 나머지는 버린다.
         self.wheel_lines += match event.delta {
@@ -455,7 +445,6 @@ impl CheatSheetView {
     fn show_pasted(&mut self, saved: &Path, sheets: Vec<UserSheetEntry>, cx: &mut Context<Self>) {
         let index = sheets.iter().position(|sheet| sheet.path == saved);
         self.user_sheets = sheets;
-        // 목록이 바뀌면 같은 번호가 다른 그림일 수 있으니 다시 고른다.
         self.active_tab = ActiveTab::Builtin(self.last_builtin);
         match index {
             Some(index) => self.select_user_sheet(index, cx),
@@ -619,7 +608,6 @@ impl CheatSheetView {
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
 
-/// 이미지 탭에서 넘기는 방법을 알린다. 숫자 키는 앞의 9개만 받는다.
 fn user_sheet_hint(count: usize) -> String {
     match count.min(9) {
         0 | 1 => "탭 줄에서 휠로 넘기기".to_owned(),
@@ -676,7 +664,6 @@ fn cell_value(
         )
 }
 
-/// Cells of the Betrayal sheet answer hover and right-click so the hook's 1~3 keys rank them.
 struct RankTarget<'a> {
     row: usize,
     hovered: Option<RankCell>,
@@ -1151,13 +1138,10 @@ impl Render for CheatSheetView {
 
 pub(crate) struct CheatSheetWindow {
     window: OverlayWindow<CheatSheetView>,
-    /// The Betrayal reward under the cursor; while set, the 1~3 keys rank it instead of
-    /// picking image tabs.
     rank_hover: Option<RankCell>,
     _subscription: Subscription,
     pub(crate) generation: u64,
     placed: Option<PhysicalRect>,
-    /// 훅에 빌려 둔 숫자 키 수. 창을 닫을 때 돌려주는 데 쓴다.
     pub(crate) digits: u8,
 }
 
@@ -1213,8 +1197,6 @@ impl CheatSheetWindow {
         self.window.handle().window_id()
     }
 
-    /// True only while `cell` is both shown and still under the pointer, so a digit armed for
-    /// one reward never lands on another or on a reward the pointer has already left.
     pub(crate) fn still_targets(&self, cx: &mut AsyncApp, cell: RankCell) -> bool {
         self.window
             .handle()
@@ -1226,7 +1208,6 @@ impl CheatSheetWindow {
         self.rank_hover
     }
 
-    /// The coordinator publishes the hook's digit keys after this changes.
     pub(crate) fn hover_rank(&mut self, cell: Option<RankCell>) {
         self.rank_hover = cell;
     }
@@ -1244,7 +1225,6 @@ impl CheatSheetWindow {
             .ok()
     }
 
-    /// 화면에 놓인 창 영역. 숫자 키는 커서가 이 안에 있을 때만 가로챈다.
     pub(crate) fn placed(&self) -> Option<PhysicalRect> {
         self.placed
     }

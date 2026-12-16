@@ -329,7 +329,6 @@ fn poe2_wiki_url(page: &str) -> String {
     url
 }
 
-/// 팩 이름이 없을 때만 한국어 끝 단어로 증강물 종류 문서를 고른다.
 fn poe2_augment(name_en: Option<&str>, name_ko: &str) -> Option<(&'static str, &'static str)> {
     let soul_core = ("soul cores", "Soul core");
     let idol = ("idols", "Idol");
@@ -410,7 +409,6 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
                 item.rarity,
                 Some(Rarity::Magic | Rarity::Rare | Rarity::Currency)
             )
-            // 화폐는 데이터 팩에 이름이 있는 것만 위키를 연다. 증강물은 아래 종류별 문서를 쓴다.
             || (item.rarity == Some(Rarity::Currency)
                 && !class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)))
         && let Some(target) = if unique == Some(false) && item.base.is_some() {

@@ -538,7 +538,6 @@ impl Render for SettingsWindow {
                     .flex()
                     .flex_auto()
                     .min_h_0()
-                    // Let the click finish before removing the warning and shifting the form.
                     .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.disarm_close(cx)))
                     .child(
                         widgets::scroll_area(nav, &self.nav_scroll, "settings-nav", scale)
@@ -729,7 +728,6 @@ fn paint_section_icon(
     let mut stroke = PathBuilder::stroke(px((1.35 * u).max(1.)));
     match section {
         SettingsSection::General => {
-            // 2단 설정 슬라이더
             line(&mut stroke, (1.8, 4.6), (4.3, 4.6));
             circle(&mut stroke, 6.2, 4.6, 1.9);
             line(&mut stroke, (8.1, 4.6), (14.2, 4.6));
@@ -738,7 +736,6 @@ fn paint_section_icon(
             line(&mut stroke, (11.7, 11.4), (14.2, 11.4));
         }
         SettingsSection::Advanced => {
-            // 정밀 육각 너트
             poly(
                 &mut stroke,
                 &[
@@ -754,7 +751,6 @@ fn paint_section_icon(
             circle(&mut stroke, 8.0, 8.0, 2.3);
         }
         SettingsSection::Guide => {
-            // 펼친 가이드북
             poly(
                 &mut stroke,
                 &[
@@ -781,7 +777,6 @@ fn paint_section_icon(
             );
         }
         SettingsSection::MapInfo => {
-            // 3단 접이식 아틀라스 지도
             poly(
                 &mut stroke,
                 &[
@@ -831,7 +826,6 @@ fn paint_section_icon(
             line(&mut stroke, (7.1, 5.4), (7.1, 11.2));
         }
         SettingsSection::ChatMacros => {
-            // 말풍선 + 대화 2줄
             let rad = point(px(1.5 * u), px(1.5 * u));
             stroke.move_to(p(3.4, 2.5));
             stroke.line_to(p(12.6, 2.5));
@@ -850,7 +844,6 @@ fn paint_section_icon(
             line(&mut stroke, (4.7, 8.1), (8.9, 8.1));
         }
         SettingsSection::SearchStrings => {
-            // 돋보기
             circle(&mut stroke, 6.8, 6.8, 4.5);
             line(&mut stroke, (10.1, 10.1), (13.9, 13.9));
         }

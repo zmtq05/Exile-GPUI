@@ -299,7 +299,6 @@ pub(super) struct Windows {
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
-    /// 끄는 중인 가이드 위치. 놓기 전까지는 저장한 위치 대신 쓰고 저장하지 않는다.
     pub(super) guide_preview: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,

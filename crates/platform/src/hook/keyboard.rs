@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
+use std::{mem, num::NonZeroU64};
 
 use exile_core::input::{ActionKey, Mode};
 use exile_core::settings::Modifiers;
@@ -14,10 +15,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostThreadMessageW, SetTimer, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
+use super::controls::AcquireDigits;
 use super::dispatch::{CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent};
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
-use super::state::{STATE, State};
+use super::state::{CalibrationPress, STATE, State};
 use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -94,19 +96,21 @@ pub(super) unsafe extern "system" fn keyboard_proc(
 }
 
 thread_local! {
-    // Record a physical release even while the outer callback borrows State.
     static MISSED_CALIBRATION_RELEASES: Cell<u8> = const { Cell::new(0) };
 }
 
 const CALIBRATION_SCANS: [u16; 7] = [0x14b, 0x14d, 0x148, 0x150, 0x1c, 0x11c, ESC_SCAN];
+const _: () = const {
+    assert!(CALIBRATION_SCANS.len() <= u8::BITS as usize);
+};
 
 pub(super) fn reconcile_calibration_keys(
     state: &mut State,
     mut is_down: impl FnMut(u16) -> Option<bool>,
 ) {
     for (pressed, scan) in state.calibration_pressed.iter_mut().zip(CALIBRATION_SCANS) {
-        if pressed.is_some() && is_down(scan) == Some(false) {
-            *pressed = None;
+        if *pressed != CalibrationPress::Up && is_down(scan) == Some(false) {
+            *pressed = CalibrationPress::Up;
         }
     }
 }
@@ -122,14 +126,21 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
     };
     let pressed = &mut state.calibration_pressed[slot];
     if !event.pressed {
-        return pressed.take().is_some_and(|owner| owner != 0);
+        return match mem::take(pressed) {
+            CalibrationPress::Up | CalibrationPress::Passed => false,
+            CalibrationPress::Owned(_) => true,
+        };
     }
 
-    // Zero records a press routed through the normal input path.
-    let id = state.controls.calibration_id();
-    let active = id != 0 && state.game_foreground;
-    let repeat = pressed.is_some();
-    let owner = *pressed.get_or_insert(if active { id } else { 0 });
+    let active = NonZeroU64::new(state.controls.calibration_id()).filter(|_| state.game_foreground);
+    let repeat = *pressed != CalibrationPress::Up;
+    if !repeat {
+        *pressed = active.map_or(CalibrationPress::Passed, CalibrationPress::Owned);
+    }
+    let owner = match *pressed {
+        CalibrationPress::Up | CalibrationPress::Passed => return false,
+        CalibrationPress::Owned(owner) => owner,
+    };
     let key = match event.index {
         0x14b => CalibrationKey::Adjust {
             x: -1,
@@ -147,10 +158,13 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
         ESC_SCAN => CalibrationKey::Cancel,
         _ => unreachable!(),
     };
-    if active && owner == id && (!repeat || matches!(key, CalibrationKey::Adjust { .. })) {
-        state.emit(HookEvent::Calibration { id, key });
+    if active == Some(owner) && (!repeat || matches!(key, CalibrationKey::Adjust { .. })) {
+        state.emit(HookEvent::Calibration {
+            id: owner.get(),
+            key,
+        });
     }
-    owner != 0
+    true
 }
 
 pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) -> bool {
@@ -189,7 +203,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         if missed != 0 {
             for (slot, pressed) in state.calibration_pressed.iter_mut().enumerate() {
                 if missed & (1 << slot) != 0 {
-                    *pressed = None;
+                    *pressed = CalibrationPress::Up;
                 }
             }
         }
@@ -204,8 +218,10 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
         if (2..=10).contains(&event.index) && event.pressed {
-            let (mut count, generation) = state.controls.acquire_digits();
-            // 렌더와 메뉴 큐를 거친 영역 해제보다 키가 먼저 올 수 있으니 누르는 순간의 커서로 다시 본다.
+            let AcquireDigits {
+                mut count,
+                generation,
+            } = state.controls.acquire_digits();
             if count != 0
                 && !state
                     .controls

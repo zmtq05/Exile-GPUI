@@ -163,7 +163,6 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             menu_bases.push((k.Name.as_str(), e.Name.as_str(), (e, class)));
         }
     }
-    // 아이템 링크 메뉴용 장비·증강물 베이스. 한국어 이름이 같은데 영어 이름이 다르면 판정할 수 없으므로 뺀다.
     let mut item_name_warnings = Vec::new();
     for (ko, en, (e, class)) in unambiguous_names(
         "BaseItemTypes",
@@ -230,7 +229,6 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     })
 }
 
-/// 화폐 베이스 Id별 게임 안 설명. 아이템 링크 메뉴의 안내 문구로 쓴다.
 fn currency_notes(
     raw_dir: &Path,
     bases: &Pair<raw::Poe2BaseItemTypes>,

@@ -31,33 +31,103 @@ fn rel_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Strip comments, string/char literals, and any trailing `#[cfg(test)]` block so static
-/// source invariants inspect only executable production tokens without false positives.
 fn strip_comments_strings_and_tests(source: &str) -> String {
-    let prod = match source.find("#[cfg(test)]") {
-        Some(idx) => &source[..idx],
-        None => source,
-    };
-
-    scan_rust(prod, |_, _, _| {})
+    let stripped = scan_rust(source, |_| {});
+    strip_cfg_test_items(&stripped)
 }
 
-// Report the position in the stripped code as well as the original source offset.
-fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) -> String {
+fn strip_cfg_test_items(code: &str) -> String {
+    static CFG_TEST: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"#\s*\[\s*cfg\s*\(\s*test\s*,?\s*\)\s*\]").unwrap()
+    });
+
+    let bytes = code.as_bytes();
+    let mut out = String::with_capacity(code.len());
+    let mut cursor = 0;
+
+    for m in CFG_TEST.find_iter(code) {
+        if m.start() < cursor {
+            continue;
+        }
+        out.push_str(&code[cursor..m.start()]);
+        let end = skip_cfg_test_target(bytes, m.end());
+        for &b in &bytes[m.start()..end] {
+            out.push(if b == b'\n' { '\n' } else { ' ' });
+        }
+        cursor = end;
+    }
+
+    out.push_str(&code[cursor..]);
+    out
+}
+
+fn skip_cfg_test_target(bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    loop {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < len && bytes[i] == b'#' && bytes[i + 1] == b'[' {
+            if let Some(close) = find_matching_delim(bytes, i + 1, b'[', b']') {
+                i = close + 1;
+                continue;
+            }
+            return len;
+        }
+        break;
+    }
+
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    while i < len {
+        match bytes[i] {
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b';' if paren_depth == 0 && bracket_depth == 0 => return i + 1,
+            b'{' if paren_depth == 0 && bracket_depth == 0 => {
+                let close = find_matching_delim(bytes, i, b'{', b'}').unwrap_or(len - 1);
+                let mut next = close + 1;
+                while next < len && bytes[next].is_ascii_whitespace() {
+                    next += 1;
+                }
+                if bytes[next..].starts_with(b"else")
+                    && !bytes
+                        .get(next + 4)
+                        .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    i = next + 4;
+                    continue;
+                }
+                return close + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    len
+}
+
+struct RustLiteral<'a> {
+    stripped_offset: usize,
+    source_offset: usize,
+    text: &'a str,
+}
+
+fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(RustLiteral<'a>)) -> String {
     let bytes = prod.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(prod.len());
     let mut i = 0;
 
     while i < len {
-        // Line comment
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             while i < len && bytes[i] != b'\n' {
                 i += 1;
             }
             continue;
         }
-        // Block comment (supports nesting)
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             out.push(' ');
             i += 2;
@@ -78,11 +148,14 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
             }
             continue;
         }
-        // Raw string literal: r#"..."# or br#"..."#
         if (bytes[i] == b'r' || (bytes[i] == b'b' && i + 1 < len && bytes[i + 1] == b'r'))
             && let Some(end) = skip_raw_string(bytes, i)
         {
-            literal(out.len(), i, &prod[i..end]);
+            literal(RustLiteral {
+                stripped_offset: out.len(),
+                source_offset: i,
+                text: &prod[i..end],
+            });
             for &b in &bytes[i..end] {
                 if b == b'\n' {
                     out.push('\n');
@@ -92,7 +165,6 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
             i = end;
             continue;
         }
-        // Normal string literal
         if bytes[i] == b'"' {
             let start = i;
             let position = out.len();
@@ -114,11 +186,14 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                 }
                 i += 1;
             }
-            literal(position, start, &prod[start..i]);
+            literal(RustLiteral {
+                stripped_offset: position,
+                source_offset: start,
+                text: &prod[start..i],
+            });
             out.push_str("\"\"");
             continue;
         }
-        // Char literal (avoid lifetimes like `'static` or `'a`)
         if bytes[i] == b'\'' {
             if i + 2 < len && bytes[i + 1] == b'\\' {
                 let mut j = i + 3;
@@ -126,7 +201,11 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                     j += 1;
                 }
                 if j < len && bytes[j] == b'\'' {
-                    literal(out.len(), i, &prod[i..=j]);
+                    literal(RustLiteral {
+                        stripped_offset: out.len(),
+                        source_offset: i,
+                        text: &prod[i..=j],
+                    });
                     out.push_str("''");
                     i = j + 1;
                     continue;
@@ -135,7 +214,11 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                 && bytes.get(i + 1 + ch.len_utf8()) == Some(&b'\'')
             {
                 let end = i + 2 + ch.len_utf8();
-                literal(out.len(), i, &prod[i..end]);
+                literal(RustLiteral {
+                    stripped_offset: out.len(),
+                    source_offset: i,
+                    text: &prod[i..end],
+                });
                 out.push_str("''");
                 i = end;
                 continue;
@@ -323,10 +406,7 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     let mut found: Vec<(String, usize)> = Vec::new();
     for file in files {
         let raw = fs::read_to_string(&file).unwrap();
-        let prod = match raw.find("#[cfg(test)]") {
-            Some(idx) => &raw[..idx],
-            None => &raw,
-        };
+        let prod = strip_comments_strings_and_tests(&raw);
         let count = prod.matches("clippy::disallowed_methods").count();
         if count > 0 {
             found.push((rel_path(&root, &file), count));
@@ -438,7 +518,6 @@ fn find_sync_win32_reentrancy_violations(code: &str) -> Vec<String> {
     let mut violations = Vec::new();
     let bytes = code.as_bytes();
 
-    // 1. Check `fn render(` bodies
     let mut pos = 0;
     while let Some(rel_idx) = code[pos..].find("fn render(") {
         let start = pos + rel_idx;
@@ -458,7 +537,6 @@ fn find_sync_win32_reentrancy_violations(code: &str) -> Vec<String> {
         pos = start + 10;
     }
 
-    // 2. Check GPUI App-borrow callback/update calls
     for marker in [
         "cx.update(",
         ".update_window(",
@@ -527,6 +605,55 @@ fn reentrancy_scanner_catches_sync_calls_and_allows_deferred_place() {
     assert!(find_sync_win32_reentrancy_violations(safe_place).is_empty());
 }
 
+#[test]
+fn cfg_test_items_do_not_hide_following_production_code() {
+    let source = r#"
+        fn before() {
+            #[cfg(test)]
+            {
+                WindowKind::Normal;
+                cx.update(|cx| { window::show(hwnd); });
+                #[allow(clippy::disallowed_methods)]
+                let _ = 1;
+            }
+            WindowKind::Normal;
+        }
+
+        #[cfg(test)]
+        #[allow(dead_code)]
+        impl Helper {
+            fn fake() {
+                MA_NOACTIVATEANDEAT;
+            }
+        }
+
+        #[cfg(test)]
+        mod external_tests;
+
+        fn after_impl() {
+            cx.update(|cx| { window::show(hwnd); });
+            MA_NOACTIVATEANDEAT;
+        }
+    "#;
+
+    let stripped = strip_comments_strings_and_tests(source);
+    assert_eq!(stripped.matches("WindowKind::Normal").count(), 1);
+    assert_eq!(stripped.matches("MA_NOACTIVATEANDEAT").count(), 1);
+    assert!(!stripped.contains("clippy::disallowed_methods"));
+    assert_eq!(find_sync_win32_reentrancy_violations(&stripped).len(), 1);
+    assert!(stripped.contains("fn after_impl()"));
+
+    let root = repo_root();
+    let guide = strip_comments_strings_and_tests(
+        &fs::read_to_string(root.join("crates/app/src/session/guide.rs")).unwrap(),
+    );
+    assert!(guide.contains("fn build_display("));
+    let send = strip_comments_strings_and_tests(
+        &fs::read_to_string(root.join("crates/platform/src/send.rs")).unwrap(),
+    );
+    assert!(send.contains("fn send_inputs("));
+}
+
 fn literal_value(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.starts_with(['"', '\'']) {
         return text[text.find('"').unwrap() + 1..text.rfind('"').unwrap()].into();
@@ -554,7 +681,7 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         .unwrap()
     });
     let mut strings = Vec::new();
-    let code = scan_rust(source, |pos, start, text| strings.push((pos, start, text)));
+    let code = scan_rust(source, |literal| strings.push(literal));
     let mut tests = Vec::new();
     for m in TEST_MOD.captures_iter(&code) {
         let decl = m.get(0).unwrap();
@@ -563,12 +690,11 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             tests.push(decl.start()..end);
         } else {
             let parent = path.parent().unwrap();
-            if let Some((_, _, name)) = strings
+            if let Some(literal) = strings
                 .iter()
-                .find(|(pos, _, _)| decl.range().contains(pos))
+                .find(|literal| decl.range().contains(&literal.stripped_offset))
             {
-                // #[path = "send_tests.rs"]
-                excluded.push(parent.join(name.trim_matches('"')));
+                excluded.push(parent.join(literal.text.trim_matches('"')));
             } else {
                 let dir = match path.file_stem().unwrap().to_str().unwrap() {
                     "lib" | "main" | "mod" => parent.to_path_buf(),
@@ -587,7 +713,12 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         && path != Path::new("crates/app/src/copy.rs");
     let is_test = |pos| tests.iter().any(|r| r.contains(&pos));
     let mut hits = Vec::new();
-    for (pos, start, text) in strings {
+    for RustLiteral {
+        stripped_offset: pos,
+        source_offset: start,
+        text,
+    } in strings
+    {
         if is_test(pos) {
             continue;
         }

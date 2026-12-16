@@ -1,5 +1,3 @@
-//! Gem plan: the acquisition plan, one row per PoB gem.
-
 use super::super::{
     icon_set::IconSet,
     theme::{self, Theme},

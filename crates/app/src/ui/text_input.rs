@@ -43,7 +43,6 @@ impl TextInputClipboard {
         F: Future<Output = bool> + Send + 'static,
     {
         let (jobs, queue) = async_channel::bounded(CLIPBOARD_QUEUE_CAPACITY);
-        // One worker runs both reads and writes in their submission order.
         let worker: BoxFuture<'static, ()> = Box::pin(async move {
             while let Ok(job) = queue.recv().await {
                 match job {
@@ -466,8 +465,6 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-/// End of the next word run after `offset`. Separators skip first, then the
-/// word run skips. All returned offsets sit on char boundaries.
 fn word_boundary_after(text: &str, offset: usize) -> usize {
     let offset = text.floor_char_boundary(offset.min(text.len()));
     let mut chars = text[offset..].char_indices().peekable();
@@ -482,8 +479,6 @@ fn word_boundary_after(text: &str, offset: usize) -> usize {
         .map_or(text.len(), |&(index, _)| offset + index)
 }
 
-/// Start of the previous word run before `offset`. Separators skip first,
-/// then the word run skips backwards.
 fn word_boundary_before(text: &str, offset: usize) -> usize {
     let offset = text.floor_char_boundary(offset.min(text.len()));
     let mut start = 0;
@@ -767,7 +762,6 @@ impl Element for TextElement {
         };
         let line_width = line.width();
         let scroll_x = if input.stepper_style && line_width < bounds.size.width {
-            // Keep painting, hit testing and IME coordinates on the same origin.
             -(bounds.size.width - line_width) / 2.
         } else if !focused || line_width <= bounds.size.width {
             Pixels::ZERO
@@ -889,7 +883,6 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     fn assert_boundaries(text: &str) {
-        // Repeated jumps visit only char boundaries and reach both ends.
         let mut offset = 0;
         while offset < text.len() {
             assert!(text.is_char_boundary(offset), "{text:?} at {offset}");
@@ -992,7 +985,6 @@ mod tests {
         assert_eq!(word_boundary_before(mixed, 13), 4);
         assert_eq!(word_boundary_before(mixed, 4), 0);
 
-        // Latin and Hangul letters form one run with no separator between them.
         let joined = "abc한글";
         assert_eq!(word_boundary_after(joined, 0), joined.len());
         assert_eq!(word_boundary_before(joined, joined.len()), 0);
@@ -1043,7 +1035,6 @@ mod tests {
     #[test]
     fn ctrl_arrow_keys_move_by_words_and_clear_the_selection() {
         let (input, cx) = open_input("foo bar baz");
-        // Ctrl+Left clears the select-all range and lands on the word before the cursor.
         cx.simulate_keystrokes("home ctrl-a ctrl-left");
         assert_eq!(selection(&input, cx), 8..8);
         cx.simulate_keystrokes("ctrl-left ctrl-left");
@@ -1072,17 +1063,14 @@ mod tests {
     #[test]
     fn ctrl_shift_left_extends_and_shrinks_a_reversed_selection() {
         let (input, cx) = open_input("foo bar baz");
-        // Cursor starts at the end. Extending left selects backwards from there.
         cx.simulate_keystrokes("ctrl-shift-left");
         assert_eq!(selection(&input, cx), 8..11);
         cx.simulate_keystrokes("ctrl-shift-left");
         assert_eq!(selection(&input, cx), 4..11);
-        // The anchor is still at the end, so extending right shrinks the range.
         cx.simulate_keystrokes("ctrl-shift-right");
         assert_eq!(selection(&input, cx), 7..11);
         cx.simulate_keystrokes("ctrl-shift-right");
         assert_eq!(selection(&input, cx), 11..11);
-        // Extending left again from the collapsed end selects backwards again.
         cx.simulate_keystrokes("ctrl-shift-left");
         assert_eq!(selection(&input, cx), 8..11);
     }
@@ -1092,7 +1080,6 @@ mod tests {
         let (input, cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home right right right right ctrl-shift-left");
         assert_eq!(selection(&input, cx), 0..4);
-        // Extending right past the anchor at 4 flips the selection forward again.
         cx.simulate_keystrokes("ctrl-shift-right");
         assert_eq!(selection(&input, cx), 3..4);
         cx.simulate_keystrokes("ctrl-shift-right");
@@ -1115,7 +1102,6 @@ mod tests {
             input.replace_text_in_range(None, "체", window, cx);
         });
         cx.simulate_keystrokes("ctrl-left");
-        // 단어체 starts after "한글 " byte offset 7 in the committed text.
         assert_eq!(selection(&input, cx), 7..7);
     }
 }

@@ -63,7 +63,6 @@ mod tests {
 
     #[test]
     fn decomposed_syllables_stay_whole() {
-        // 가각 as conjoining jamo: join only where a new leading consonant starts.
         assert_eq!(
             keep_all("\u{1100}\u{1161}\u{1100}\u{1161}\u{11A8}").as_ref(),
             "\u{1100}\u{1161}\u{2060}\u{1100}\u{1161}\u{11A8}"

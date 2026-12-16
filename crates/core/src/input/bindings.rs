@@ -102,21 +102,24 @@ pub(crate) fn build_tables_for_game(
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    build_tables_focused(settings, game, false, None, resolve)
+    build_tables_focused(settings, game, BindingScope::Runtime, resolve)
 }
 
-/// With `focus`, conflicts between two other bindings are skipped, so the first conflict
-/// returned is one that involves `focus`.
-///
-/// `shared_file`이면 다른 게임에서만 쓰는 선택 단축키도 넣는다. 설정 파일을 두 게임이
-/// 함께 쓰므로 저장 검사는 이것으로 하고, 실제 훅에는 넣지 않는다.
+pub(crate) enum BindingScope<'a> {
+    Runtime,
+    SharedFile { focus: Option<&'a str> },
+}
+
 pub(crate) fn build_tables_focused(
     settings: &Settings,
     game: Game,
-    shared_file: bool,
-    focus: Option<&str>,
+    scope: BindingScope<'_>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
+    let (include_map_info, focus) = match scope {
+        BindingScope::Runtime => (game == Game::Poe1, None),
+        BindingScope::SharedFile { focus } => (true, focus),
+    };
     const COMMON_BINDINGS: usize = 18;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
@@ -234,8 +237,7 @@ pub(crate) fn build_tables_focused(
         ),
         (
             "map_info_recall",
-            // 지도 보고서는 PoE1에서만 만든다.
-            settings.map_info.enabled && (shared_file || game == Game::Poe1),
+            settings.map_info.enabled && include_map_info,
             settings.hotkeys.map_info_recall.as_ref(),
             ActionKey::MapInfoRecall,
             BindingKind::PressRelease,
@@ -328,7 +330,6 @@ pub(crate) fn build_tables_focused(
     )?;
 
     let mut tree = default.clone();
-    // The menu widget opens only in the default mode, so tree keys like Q stay free for it.
     if let Some(hotkey) = &settings.hotkeys.menu_widget {
         insert(
             &mut default,

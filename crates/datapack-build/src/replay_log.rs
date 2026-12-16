@@ -1,8 +1,3 @@
-//! 가이드 경로를 더미 게임(`tools/dummy-game.ps1`)이 재생할 합성 로그로 쓴다.
-//!
-//! 실제 로그를 쓰지 않으므로 저장소에 둘 수 있다. 캐릭터명은 더미 게임과 같은 `TestExile`이다.
-//! 시각은 재생기가 현재 시각으로 바꾸고, 줄 사이 간격만 자동 재생 속도에 쓴다.
-
 use std::fmt::Write;
 
 use exile_core::datapack::DataPack;
@@ -76,7 +71,6 @@ pub fn guide_log(
     out
 }
 
-/// 2026/01/01 00:00:00부터 `seconds`초 뒤. 한 달을 넘는 시나리오는 만들지 않는다.
 fn stamp(seconds: u32) -> String {
     let day = 1 + seconds / 86_400;
     assert!(day <= 31, "재생 시나리오가 한 달을 넘습니다");

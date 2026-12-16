@@ -23,13 +23,15 @@ pub(crate) fn source_dir(repo: &Path, game: Game) -> PathBuf {
     repo.join("tools/datapack/hints").join(game.token())
 }
 
-pub(crate) fn lock_cache(build_dir: &Path) -> anyhow::Result<staging::Lock> {
-    staging::Lock::acquire(&build_dir.join(".hints-lock"))
-        .context("그림 힌트 캐시 잠금을 얻지 못했습니다")
+pub(crate) fn lock_and_recover_cache(build_dir: &Path) -> anyhow::Result<staging::LockedCache> {
+    let lock = staging::Lock::acquire(&build_dir.join(".hints-lock"))
+        .context("그림 힌트 캐시 잠금을 얻지 못했습니다")?;
+    let cache = cache_dir(build_dir);
+    recover_cache(&cache)?;
+    Ok(staging::LockedCache::new(lock, cache))
 }
 
-/// Keep the cache lock held while restoring a generation.
-pub(crate) fn recover_cache(cache: &Path) -> anyhow::Result<()> {
+fn recover_cache(cache: &Path) -> anyhow::Result<()> {
     let backup = cache.with_extension("prev");
     if staging::metadata_if_present(cache)?.is_none()
         && staging::metadata_if_present(&backup)?.is_some()
@@ -158,9 +160,8 @@ fn run_with(base: &str, build_dir: &Path, repo: &Path, game: Game) -> anyhow::Re
         .build()
         .into();
 
-    let _lock = lock_cache(build_dir)?;
-    let cache = cache_dir(build_dir);
-    recover_cache(&cache)?;
+    let locked = lock_and_recover_cache(build_dir)?;
+    let cache = locked.path();
     let backup = cache.with_extension("prev");
     let (temporary, _) =
         staging::generation_paths(build_dir, "hints", "", &staging::generation_id()?);
@@ -192,7 +193,7 @@ fn run_with(base: &str, build_dir: &Path, repo: &Path, game: Game) -> anyhow::Re
                 .with_context(|| format!("이전 그림 힌트 캐시 제거 실패: {}", backup.display()))?;
         }
         let previous = cache.is_dir().then_some(backup.as_path());
-        staging::replace_dir(&temporary, &cache, previous, || Ok(()))?;
+        staging::replace_dir(&temporary, cache, previous, || Ok(()))?;
         if let Some(previous) = previous {
             remove_temporary(previous);
         }
@@ -264,7 +265,6 @@ mod tests {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             assert_eq!(line.trim_end(), REQUEST);
-            // Read the complete request before closing the socket.
             loop {
                 line.clear();
                 assert_ne!(reader.read_line(&mut line).unwrap(), 0);

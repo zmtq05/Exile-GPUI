@@ -159,8 +159,6 @@ impl<W> OverlaySlot<W> {
     }
 }
 
-/// 같은 실행에서 슬롯별로 마지막으로 본 젬 링크 세트(원본 `set_index`). 저장하지 않는다.
-/// 세트 구성 지문이 달라진(같은 슬롯에 PoB를 다시 가져온) 기억은 쓰지 않는다.
 #[derive(Default)]
 pub(super) struct GemLinksSeen(BTreeMap<u8, (u64, Rc<Cell<usize>>)>);
 
@@ -172,7 +170,6 @@ impl GemLinksSeen {
             .map(|(_, cell)| cell.get())
     }
 
-    /// `open`이 성공했을 때만 그 창의 세트 기억으로 바꾼다. 실패하면 이전 기억을 둔다.
     pub(super) fn open_with<T, E>(
         &mut self,
         slot: u8,
@@ -193,9 +190,7 @@ pub(super) struct TransientOverlays {
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
-    /// 마지막으로 Omni 키로 확인한 지도. 다시 보기 키가 이것을 다시 연다.
     pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
-    /// 지금 열린 지도 정보 창을 다시 보기 키가 열었는지.
     pub(super) map_info_recalled: bool,
     pub(super) cheatsheet: OverlaySlot<CheatSheetWindow>,
     pub(super) alarm: OverlaySlot<crate::ui::notepad::AlarmWindow>,
@@ -265,18 +260,14 @@ impl TransientOverlays {
     }
 }
 
-/// 공용 숫자 키 슬롯을 가질 창.
 #[derive(Debug, PartialEq, Eq)]
 enum DigitsOwner {
     Layouts,
     MapRank,
     CheatSheet,
-    /// 아이템 획득 창이 없으면 아무도 받지 않는다.
     Acquire,
 }
 
-/// 배치도는 키를 누르고 있는 동안만 보이므로 다른 창이 키를 바꾸거나 놓아도 계속 가진다.
-/// 그다음은 커서를 올린 지도 위험도 행, 치트시트, 획득 창 순이다.
 fn digits_owner(layout_keys: bool, map_rank_hovered: bool, cheatsheet_digits: bool) -> DigitsOwner {
     if layout_keys {
         DigitsOwner::Layouts
@@ -294,11 +285,9 @@ pub(super) struct GuideHint {
     hint: PictureHold,
     layout: PictureHold,
     picks: LayoutPicks,
-    /// 훅에 알린 배치도 숫자 키 수.
     digits: u8,
 }
 
-/// 지역 인스턴스(지역, 시드)마다 고른 단서. 마을에 다녀와도 같은 인스턴스면 남는다.
 #[derive(Default)]
 struct LayoutPicks {
     entries: std::collections::VecDeque<(LayoutKey, LayoutPick)>,
@@ -343,7 +332,6 @@ struct HintHold {
     generation: u64,
     source: Option<PictureSource>,
     stage: HintStage,
-    /// 단서를 고른 뒤 새 창이 뜰 때까지 남겨 두는 이전 창.
     replacing: Vec<GuideHintWindow>,
 }
 
@@ -400,7 +388,6 @@ impl HintHold {
         }
     }
 
-    /// 보이는 창은 새 그림이 뜰 때까지 두고 그림을 다시 읽는다.
     fn reload(&mut self) {
         if let HintStage::Shown(windows) = std::mem::replace(&mut self.stage, HintStage::Requested)
         {
@@ -468,7 +455,6 @@ impl GuideHint {
             .filter_map(|slot| slot.hold.as_mut())
     }
 
-    /// 보이는 배치도 창이 받는 숫자 키 수.
     fn layout_keys(&mut self) -> u8 {
         self.holds()
             .filter_map(|hold| hold.layout_window()?.layout_keys())
@@ -544,19 +530,14 @@ impl Coordinator {
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         }
         if held_digits {
-            // 다른 창(지도 위험도, 배치도, 획득 창)이 지금 가져야 할 키를 다시 정한다.
             self.publish_shared_digits();
         }
     }
 
-    /// 치트시트가 빌린 숫자 키 수를 훅에 알린다. 0이면 성유 창이 쓰던 키를 되살린다.
-    /// 훅은 키를 누르는 순간 커서가 창 영역 안에 있는지 다시 확인한다.
-    /// 배신 보상 칸 위에서는 이미지 고르기 대신 그 칸의 순위 키(1~3)를 건다.
     pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
         use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
         use exile_core::cheatsheets::RewardRank;
         if self.overlays.guide_hint.digits != 0 {
-            // 배치도가 보이는 동안은 배치도가 키를 가진다. 닫힐 때 다시 나눈다.
             return;
         }
         let popup = self.overlays.cheatsheet.as_ref();
@@ -567,15 +548,8 @@ impl Coordinator {
         };
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             match rect.filter(|_| count != 0) {
-                // 영역을 먼저 정해야 개수를 올린 순간에도 창 밖의 숫자 키가 게임으로 간다.
-                Some(rect) => {
-                    hook.set_acquire_digits_rect(Some(rect));
-                    hook.set_acquire_digits(count, id);
-                }
-                None => {
-                    hook.set_acquire_digits(0, CHEATSHEET_DIGITS);
-                    hook.set_acquire_digits_rect(None);
-                }
+                Some(rect) => hook.set_acquire_digits(count, id, Some(rect)),
+                None => hook.set_acquire_digits(0, CHEATSHEET_DIGITS, None),
             }
         }
         if count == 0
@@ -598,10 +572,8 @@ impl Coordinator {
         raised
     }
 
-    /// 배치도가 보이는 동안 숫자 키를 받는다. 닫히면 그 전에 숫자 키를 쓰던 창에 돌려준다.
     fn publish_layout_digits(&mut self) {
         let keys = self.overlays.guide_hint.layout_keys();
-        // 보이는 동안에는 다른 창이 그사이 키를 바꿨어도 다시 가져온다.
         if keys == 0 && self.overlays.guide_hint.digits == 0 {
             return;
         }
@@ -609,7 +581,6 @@ impl Coordinator {
         self.publish_shared_digits();
     }
 
-    /// 공용 숫자 키 슬롯을 지금 가져야 할 창에 준다. 다른 창이 키를 바꾸거나 놓은 뒤에 부른다.
     pub(super) fn publish_shared_digits(&self) {
         let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
             return;
@@ -632,21 +603,18 @@ impl Coordinator {
             .is_some_and(|popup| popup.rank_hover().is_some());
         match digits_owner(layouts != 0, map_rank, cheatsheet != 0 || cheatsheet_ranks) {
             DigitsOwner::Layouts => {
-                // 치트시트가 남긴 창 영역 제한을 풀어야 배치도 위가 아니어도 키를 받는다.
-                hook.set_acquire_digits_rect(None);
-                hook.set_acquire_digits(layouts, LAYOUT_DIGITS);
+                hook.set_acquire_digits(layouts, LAYOUT_DIGITS, None);
             }
             DigitsOwner::MapRank => {
-                hook.set_acquire_digits_rect(None);
                 hook.set_acquire_digits(
                     crate::ui::map_info::RANK_KEYS.len() as u8,
                     crate::ui::map_info::MAP_RANK_DIGITS,
+                    None,
                 );
             }
             DigitsOwner::CheatSheet => self.publish_cheatsheet_digits(cheatsheet),
             DigitsOwner::Acquire => {
-                hook.set_acquire_digits_rect(None);
-                hook.set_acquire_digits(0, 0);
+                hook.set_acquire_digits(0, 0, None);
                 if let Some(acquire) = &self.overlays.acquire {
                     acquire.restore_digits();
                 }
@@ -887,11 +855,9 @@ mod tests {
     #[test]
     fn layouts_keep_digits_while_shown_and_hand_them_back_on_release() {
         use super::{DigitsOwner, digits_owner};
-        // 지도 위험도 행을 가리킨 채 배치도를 열어도, 행에서 벗어나도 배치도가 키를 가진다.
         assert_eq!(digits_owner(true, true, false), DigitsOwner::Layouts);
         assert_eq!(digits_owner(true, false, true), DigitsOwner::Layouts);
         assert_eq!(digits_owner(true, false, false), DigitsOwner::Layouts);
-        // 배치도를 닫으면 아직 키를 쓰는 창에 돌려준다.
         assert_eq!(digits_owner(false, true, false), DigitsOwner::MapRank);
         assert_eq!(digits_owner(false, true, true), DigitsOwner::MapRank);
         assert_eq!(digits_owner(false, false, true), DigitsOwner::CheatSheet);
@@ -912,7 +878,6 @@ mod tests {
         let key = |seed| ("g1_5".to_owned(), Some(seed));
         assert!(picks.update(key(1), |pick| pick.press(&files, 2)));
         assert_ne!(picks.get(&key(1)), LayoutPick::default());
-        // 같은 지역이라도 새 인스턴스(다른 시드)는 처음부터 고른다.
         assert_eq!(picks.get(&key(2)), LayoutPick::default());
         assert!(!picks.update(key(2), |pick| pick.press(&files, 9)));
         assert_eq!(picks.entries.len(), 1);
@@ -943,11 +908,9 @@ mod tests {
             seen.open_with(slot, print, Rc::new(Cell::new(index)), || Ok::<_, ()>(()))
         };
         open(&mut seen, 0, 11, 3).unwrap();
-        // A→B→A: B를 열어도 A 기억은 남는다.
         open(&mut seen, 1, 22, 5).unwrap();
         assert_eq!(seen.get(0, 11), Some(3));
         assert_eq!(seen.get(1, 22), Some(5));
-        // 같은 슬롯에 세트 구성이 다른 PoB를 가져오면 이전 위치를 쓰지 않는다.
         assert_eq!(seen.get(0, 99), None);
         open(&mut seen, 0, 99, 1).unwrap();
         assert_eq!(seen.get(0, 99), Some(1));
@@ -963,7 +926,6 @@ mod tests {
         let failed = Rc::new(Cell::new(0));
         assert!(seen.open_with(2, 7, failed, || Err::<(), _>(())).is_err());
         assert_eq!(seen.get(2, 7), Some(4));
-        // 열린 창에서 세트를 넘기면 기억도 따라간다.
         cell.set(6);
         assert_eq!(seen.get(2, 7), Some(6));
     }

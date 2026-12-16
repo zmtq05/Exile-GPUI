@@ -1,8 +1,12 @@
-// Windows 밖에서는 앱 실행 쪽이 빠져 그쪽에서만 쓰는 항목이 남는다.
-#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "앱 실행부가 Windows 전용이라 비-Windows 빌드에서 공용 항목이 미사용으로 보임"
+    )
+)]
 
-// 앱 실행(게임 연결, 트레이, 명령줄)은 Windows 전용이다. 나머지 UI는 Windows 밖에서도
-// 빌드되어 게임 없이 렌더링할 수 있다(`tools/ui-shots.sh`).
 #[cfg(windows)]
 pub mod app;
 pub mod calibration_store;

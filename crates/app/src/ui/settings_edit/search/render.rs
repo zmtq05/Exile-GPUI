@@ -23,8 +23,6 @@ use crate::ui::{
 mod conditions;
 mod tree;
 
-/// The entry editor's direct scroll children before its first condition group:
-/// caption, name, actions, body and the conditions header.
 pub(super) const FIRST_CONDITION_CHILD: usize = 5;
 
 impl SettingsWindow {
@@ -37,7 +35,6 @@ impl SettingsWindow {
         let content = ui
             .column()
             .flex_1()
-            // When the window is too short for the font, the page scrolls instead.
             .min_h(ui.px(260.))
             .debug_selector(|| "search-editor".into());
         match &self.search.state {
@@ -238,7 +235,6 @@ impl SearchSection<'_, '_> {
                     || (!composing
                         && action.needs_valid_number()
                         && this.search.has_number_parse_error());
-                // The settings root would otherwise take focus on mouse down.
                 if blocked || keep_focus || composing {
                     window.prevent_default();
                 }
@@ -362,7 +358,6 @@ impl SearchSection<'_, '_> {
             } else {
                 theme::BODY_TEXT
             })
-            // The rail takes the first 2px, so the text keeps 4px clear of it.
             .pl(self.theme.px(6., self.scale))
             .pr(self.theme.px(4., self.scale))
             .flex_1()
@@ -455,7 +450,6 @@ impl SearchSection<'_, '_> {
         })
     }
 
-    /// Only for a list calibrated for the current screen; checks the screen once.
     fn calibration_test_button(&self, view: &SettingsWindow, index: usize) -> Stateful<Div> {
         let enabled = view.search.game_connected && view.search.calibration_hook_ready;
         self.button(

@@ -39,7 +39,6 @@ enum Submenu {
     Timer,
 }
 
-/// 모서리 초록 삼각형(하위 메뉴 있음)의 뜻을 알려 주는 툴팁.
 const SUBMENU_HINT: &str = "길게 누르거나 우클릭: 하위 메뉴";
 
 struct SubmenuHint;
@@ -107,7 +106,6 @@ pub struct WidgetModules {
     pub map_tracker: bool,
 }
 
-/// 메뉴를 연 순간 켜져 있는 기능. 켜진 버튼은 초록으로 채운다.
 #[derive(Default)]
 pub struct WidgetActive {
     pub guide: bool,
@@ -120,23 +118,22 @@ pub struct WidgetActive {
 }
 
 impl WidgetActive {
-    /// 켜고 끄는 버튼이면 지금 켜져 있는지, 한 번 실행하고 끝나는 버튼이면 `None`.
-    fn state(&self, command: WidgetCommand) -> Option<bool> {
+    fn is_on(&self, command: WidgetCommand) -> bool {
         use WidgetCommand as Command;
         match command {
-            Command::Guide => Some(self.guide),
-            Command::ToggleTimer => Some(self.campaign_timer),
-            Command::CheatSheet => Some(self.cheatsheets),
-            Command::Anoints => Some(self.anoints),
-            Command::Notepad => Some(self.notepad),
-            Command::Alarm => Some(self.alarm),
-            Command::MapTracker => Some(self.map_tracker),
+            Command::Guide => self.guide,
+            Command::ToggleTimer => self.campaign_timer,
+            Command::CheatSheet => self.cheatsheets,
+            Command::Anoints => self.anoints,
+            Command::Notepad => self.notepad,
+            Command::Alarm => self.alarm,
+            Command::MapTracker => self.map_tracker,
             Command::Settings
             | Command::Calibrate
             | Command::Restart
             | Command::Quit
             | Command::GuideSelect
-            | Command::ResetTimer => None,
+            | Command::ResetTimer => false,
         }
     }
 }
@@ -294,9 +291,7 @@ impl Render for MenuWidget {
                     let Some((label, command)) = *cell else {
                         return slot;
                     };
-                    let on = command
-                        .and_then(|command| self.active.state(command))
-                        .unwrap_or(false);
+                    let on = command.is_some_and(|c| self.active.is_on(c));
                     let slot = slot.when(on, |slot| {
                         slot.debug_selector(move || format!("menu-on-{label}"))
                     });

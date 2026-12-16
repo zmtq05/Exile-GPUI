@@ -8,7 +8,6 @@ use gpui::{Global, ImageSource, Img, Pixels, Styled, img};
 
 pub struct IconSet {
     guide: HashMap<&'static str, ImageSource>,
-    /// 빠른 이동 목적지 이름(`hideout`, `kingsmarch` 등)별 그림. 팩에 없는 목적지는 빠진다.
     travel: HashMap<&'static str, ImageSource>,
 }
 

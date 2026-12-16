@@ -93,7 +93,6 @@ fn centered_guide_sends_layouts_left_and_the_hint_right() {
         (layouts.rect.x, layouts.rect.y),
         (105, 50 + (1080 - 256) / 2)
     );
-    // 넓은 힌트는 띠 폭(30% - 여백)으로 줄고 오른쪽 끝에 붙는다.
     let hint = picture_column_rect(CLIENT, Some(guide), false, 1., &[(1000., 1087.)]).unwrap();
     assert_eq!(hint.rect.width, 571);
     assert_eq!(hint.rect.x + hint.rect.width as i32, 100 + 1920 - 5);
@@ -109,7 +108,6 @@ fn guide_on_the_left_keeps_the_hint_beside_it_and_moves_layouts_right() {
         height: 300,
     };
     let hint = picture_column_rect(CLIENT, Some(guide), false, 1., &[(500., 200.)]).unwrap();
-    // 가이드 아래(430px)가 위(350px)보다 넓다.
     assert_eq!(
         hint.rect,
         PhysicalRect {
@@ -453,7 +451,6 @@ fn item_tooltip_rect_opens_toward_the_client_center_and_avoids_the_cursor() {
         height: 800,
     };
     let rect = |x, y| item_tooltip_rect(client, 14, 200, Some(PhysicalPoint { x, y }));
-    // 오른쪽 절반: 커서 왼쪽에 16px 띄운다.
     assert_eq!(
         rect(900, 100),
         PhysicalRect {
@@ -463,14 +460,10 @@ fn item_tooltip_rect_opens_toward_the_client_center_and_avoids_the_cursor() {
             height: 200,
         }
     );
-    // 가운데 바로 오른쪽도 왼쪽 우선이다.
     assert_eq!(rect(600, 100).x, 184);
-    // 왼쪽 절반: 커서 오른쪽에 16px 띄운다.
     assert_eq!(rect(599, 100).x, 615);
-    // 커서가 게임 창 밖이어도 게임 창 안쪽으로 연다.
     assert_eq!(rect(1200, 100).x, 700);
     assert_eq!(rect(50, 100).x, 100);
-    // 양쪽 모두 커서를 덮으면 우선 쪽을 게임 창 안으로 민다.
     let tight = PhysicalRect {
         width: 600,
         ..client
@@ -478,14 +471,11 @@ fn item_tooltip_rect_opens_toward_the_client_center_and_avoids_the_cursor() {
     let tight_x = |x| item_tooltip_rect(tight, 14, 200, Some(PhysicalPoint { x, y: 100 })).x;
     assert_eq!(tight_x(420), 100);
     assert_eq!(tight_x(380), 300);
-    // 아래쪽 경계는 기존처럼 게임 창 안으로 올린다.
     assert_eq!(rect(900, 790).y, 600);
 }
 
 #[test]
 fn map_info_over_an_inventory_item_opens_left_of_the_cursor() {
-    // 지도 정보도 젬 링크와 같은 공용 배치를 쓴다. 인벤토리는 화면 오른쪽이므로
-    // 커서 왼쪽에 열려 아이템과 커서를 가리지 않는다.
     let client = PhysicalRect {
         x: 0,
         y: 0,

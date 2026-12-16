@@ -1,5 +1,3 @@
-//! GGG 패치 서버에 최신 패치 번호를 묻는다.
-//!
 //! 게임 런처처럼 TCP로 `01 06`을 보내면 서버가 패치 CDN 주소를 돌려준다.
 //! 응답은 `0x02`, 0 32바이트, 그 뒤로 `u16` 빅엔디언 글자 수와 UTF-16LE 주소가 두 번 이어진다.
 //! 주소 끝의 `/patch/<번호>/` 또는 마지막 경로 조각이 패치 번호다.
@@ -139,8 +137,6 @@ mod tests {
         );
     }
 
-    /// Serves one connection: checks the request, then writes `chunks` and runs `after`.
-    /// Join the handle so a failed check on the server side fails the test.
     fn serve(
         chunks: Vec<Vec<u8>>,
         after: impl FnOnce() + Send + 'static,
@@ -169,7 +165,6 @@ mod tests {
         let (first, second) = full.split_at(5);
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let (address, server) = serve(vec![first.to_vec(), second.to_vec()], move || {
-            // Hold the connection open until the client has finished.
             let _ = wait.recv();
         });
         assert_eq!(query(address, "test").unwrap(), "3.30.0.9");

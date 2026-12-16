@@ -167,7 +167,6 @@ fn identical_regions_reuse_one_capture_within_a_detect_job() {
 #[test]
 fn disjoint_regions_share_one_capture_and_match_only_their_own_pixels() {
     let mut second_only = image(8, 30, 22);
-    // 두 번째 탐색 영역의 오른쪽 아래 모서리. 첫 영역에서는 찾을 수 없다.
     let end = second_only.bgra.len();
     second_only.bgra[end - 4..].copy_from_slice(&[7, 7, 7, 255]);
     let source = fake(vec![

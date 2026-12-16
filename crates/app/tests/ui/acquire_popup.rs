@@ -460,7 +460,6 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
     };
     assert_eq!((generation, row), (id, 11));
 
-    // Mouse and digit inputs use the same coordinator path after purchase validation.
     let toggle = |cx: &mut VisualTestContext, generation, row| {
         cx.update(|_, cx| {
             let accepted = model.update(cx, |model, _| {

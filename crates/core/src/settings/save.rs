@@ -366,13 +366,9 @@ fn edit_settings_text(
     old_layout: Option<Hotkey>,
 ) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
-    // 기존 파일에서 생략한 배치도 키는 그림 힌트 키를 바꿔도 원래 키를 유지한다.
-    let layout = if edits
-        .iter()
-        .any(|e| e.section == "hotkeys" && e.key == "guide_hint")
-        && !edits
-            .iter()
-            .any(|e| e.section == "hotkeys" && e.key == "zone_layout")
+    let edits_hotkey = |key: &str| edits.iter().any(|e| e.section == "hotkeys" && e.key == key);
+    let preserved_layout_edit = if edits_hotkey("guide_hint")
+        && !edits_hotkey("zone_layout")
         && document
             .get("hotkeys")
             .and_then(|t| t.get("zone_layout"))
@@ -389,7 +385,7 @@ fn edit_settings_text(
     let mut patches = Vec::with_capacity(edits.len());
     let mut replacement = String::new();
     let mut missing: Vec<(&str, Vec<&SettingEdit>)> = Vec::new();
-    for edit in edits.iter().chain(layout.iter()) {
+    for edit in edits.iter().chain(preserved_layout_edit.iter()) {
         let value = if edit.section.is_empty() {
             document.get(edit.key)
         } else {

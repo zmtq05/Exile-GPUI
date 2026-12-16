@@ -57,7 +57,6 @@ pub struct LogReader;
 
 pub struct LogReaderHandle {
     stop: Arc<AtomicBool>,
-    // Odd generations are paused. One atomic keeps the generation and pause state in sync.
     pause_generation: Arc<AtomicU64>,
     tx: Sender<LogMessage>,
     join: JoinHandle<()>,
@@ -96,12 +95,16 @@ impl LogReader {
     }
 }
 
+fn is_paused(generation: u64) -> bool {
+    generation & 1 != 0
+}
+
 impl LogReaderHandle {
     pub fn set_paused(&self, on: bool) {
         let changed = self
             .pause_generation
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
-                let paused = generation & 1 != 0;
+                let paused = is_paused(generation);
                 (paused != on).then(|| generation.wrapping_add(1))
             })
             .is_ok();
@@ -129,7 +132,6 @@ fn open_log(path: &Path) -> io::Result<(File, FileIdentity, Metadata)> {
 }
 
 fn read_checkpoint(file: &mut File, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
-    // 체크포인트는 항상 현재 커서 직전 바이트이므로 시작 위치를 따로 저장하지 않는다.
     file.seek(SeekFrom::Start(offset - bytes.len() as u64))?;
     file.read_exact(bytes)
 }
@@ -176,7 +178,6 @@ fn read_chunk(
         return TailChunk::default();
     }
     if partial_generation.is_some_and(|previous| previous != generation) {
-        // Consume the old line through its delimiter before accepting any new lines.
         let Some(newline) = bytes.iter().position(|&byte| byte == b'\n') else {
             tail.on_bytes(bytes);
             return TailChunk::default();
@@ -246,7 +247,7 @@ fn dispatch_chunk(
 ) -> bool {
     let running = || !stop.load(Ordering::Relaxed) && !tx.is_closed();
     let cancelled = || pause_generation.load(Ordering::Relaxed) != generation || !running();
-    if generation & 1 != 0 || cancelled() {
+    if is_paused(generation) || cancelled() {
         return running();
     }
     let send = |message| {
@@ -281,6 +282,19 @@ fn dispatch_chunk(
         send(LogMessage::Oversized(chunk.oversized));
     }
     running()
+}
+
+fn report_and_dispatch(
+    tx: &Sender<LogMessage>,
+    status: &mut LogStatus,
+    next: LogStatus,
+    (chunk, generation): (TailChunk, u64),
+    stop: &AtomicBool,
+    pause_generation: &AtomicU64,
+    waker: &Waker,
+) -> bool {
+    report_status(tx, status, next)
+        && dispatch_chunk(chunk, tx, stop, pause_generation, generation, waker)
 }
 
 fn run(
@@ -366,7 +380,6 @@ fn run(
                     code as u32 == ERROR_SHARING_VIOLATION.0
                         || code as u32 == ERROR_LOCK_VIOLATION.0
                 });
-                // 교체 파일이 나타날 때 이전 로그의 마지막 줄을 읽을 수 있게 한다.
                 if !locked && error.kind() != io::ErrorKind::NotFound {
                     active = None;
                 }
@@ -423,7 +436,6 @@ fn run(
         let len = metadata.len();
         let tail = tail.get_or_insert_with(|| TailState::at_end(id, 0));
         let file = active.get_or_insert(file);
-        // Recovery status delivery can block after this read while pause changes.
         let generation = pause_generation.load(Ordering::Relaxed);
         let read = seek_tail(
             file,
@@ -461,28 +473,112 @@ fn run(
             || previous.is_none_or(|(previous_id, previous_len)| {
                 id != previous_id || (!recovered && len > previous_len)
             });
-        if is_stale_log(
+        let next = if is_stale_log(
             observed_since.elapsed(),
             activity_seen,
             metadata.modified().ok(),
             game_started,
         ) {
-            if !matches!(status, LogStatus::Stale { .. })
-                && !report_status(
-                    &tx,
-                    &mut status,
-                    LogStatus::Stale {
-                        path: path.to_path_buf(),
-                    },
-                )
-            {
-                return;
+            LogStatus::Stale {
+                path: path.to_path_buf(),
             }
-        } else if !report_status(&tx, &mut status, LogStatus::Healthy) {
+        } else {
+            LogStatus::Healthy
+        };
+        if !report_and_dispatch(
+            &tx,
+            &mut status,
+            next,
+            (chunk, generation),
+            stop,
+            pause_generation,
+            &waker,
+        ) {
             return;
         }
-        if !dispatch_chunk(chunk, &tx, stop, pause_generation, generation, &waker) {
-            return;
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exile_core::ids::AreaId;
+
+    #[test]
+    fn immediate_resume_drops_the_chunk_behind_a_blocked_recovery_status() {
+        let (tx, rx) = async_channel::bounded(1);
+        let mut status = LogStatus::Healthy;
+        assert!(report_error(
+            &tx,
+            &mut status,
+            Path::new("synthetic.log"),
+            io::ErrorKind::NotFound.into()
+        ));
+        let (ready, read) = std::sync::mpsc::sync_channel(0);
+        let pause_generation = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let join = {
+            let tx = tx.clone();
+            let pause_generation = Arc::clone(&pause_generation);
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                let waker = Waker::from(Arc::new(ReaderWake(thread::current())));
+                let mut tail = TailState::at_end(
+                    FileIdentity {
+                        volume: 1,
+                        index: 1,
+                    },
+                    0,
+                );
+                let mut partial = None;
+                for area in ["before-pause", "after-resume"] {
+                    let generation = pause_generation.load(Ordering::Relaxed);
+                    let line = format!("[test] Generating level 2 area \"{area}\" with seed 1\n");
+                    let chunk = read_chunk(&mut tail, line.as_bytes(), &mut partial, generation);
+                    assert_eq!(chunk.lines.len(), 1);
+                    assert!(parse_line(&chunk.lines[0]).is_some());
+                    if area == "before-pause" {
+                        ready.send(()).unwrap();
+                    }
+                    assert!(report_and_dispatch(
+                        &tx,
+                        &mut status,
+                        LogStatus::Healthy,
+                        (chunk, generation),
+                        &stop,
+                        &pause_generation,
+                        &waker
+                    ));
+                }
+            })
+        };
+        let handle = LogReaderHandle {
+            stop,
+            pause_generation,
+            tx,
+            join,
+        };
+        read.recv().unwrap();
+        handle.set_paused(true);
+        handle.set_paused(false);
+        drop(handle.tx);
+        assert!(matches!(
+            rx.recv_blocking().unwrap(),
+            LogMessage::Status(LogStatus::Unreadable { .. })
+        ));
+        assert_eq!(
+            rx.recv_blocking().unwrap(),
+            LogMessage::Status(LogStatus::Healthy)
+        );
+        assert_eq!(
+            rx.recv_blocking().unwrap(),
+            LogMessage::Event(LogEvent::AreaGenerated {
+                level: 2,
+                area: AreaId("after-resume".into()),
+                seed: Some(1),
+            })
+        );
+        handle.join.join().unwrap();
+        assert!(rx.is_empty());
     }
 }

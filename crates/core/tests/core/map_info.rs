@@ -355,7 +355,6 @@ Travel to a Map by using this in a personal Map Device.";
 
 #[test]
 fn every_rule_is_unique_and_matches_in_both_languages() {
-    // 로컬 게임 표에서 한국어 명칭을 확인하지 못한 3.30 모드는 영어 문구만 둔다.
     const ENGLISH_ONLY: [&str; 4] = [
         "area_mirage",
         "area_beidat_evocator",
@@ -507,7 +506,6 @@ fn korean_330_area_content_mods_need_the_area_sentence_frame() {
             "area_delirium_mirror",
         ]
     );
-    // 같은 명사가 들어도 "지역에 …" 문장이 아니면 잡지 않는다.
     let negative = "지도 등급: 16
 --------
 { 접두어 속성 }

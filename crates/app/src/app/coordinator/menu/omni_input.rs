@@ -187,7 +187,6 @@ impl Coordinator {
             self.paste_state.outcome(outcome)
         };
         if let Some(notice) = notice {
-            // 젬 링크 창이 열려 있으면 휠 모드로 다시 들어가지 않는다(창 휠과 경합).
             if !was_wheel && self.overlays.gem_links.is_some() {
                 self.paste_state.wheel = None;
             } else if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {

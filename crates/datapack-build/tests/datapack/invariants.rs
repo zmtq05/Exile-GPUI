@@ -1,7 +1,3 @@
-//! exile-app의 `disallowed_methods_exemptions_are_strictly_allowlisted`와 같은 검사를
-//! datapack-build에만 적용한다. 데이터 팩 쪽만 바뀐 PR은 CI에서 앱 테스트를 건너뛰므로
-//! 여기서도 확인한다. datapack-build에는 허용된 예외가 없다.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 

@@ -1,9 +1,3 @@
-//! 되돌릴 수 없는 일을 0.5초 길게 눌러 확정하는 버튼.
-//!
-//! 화면이 [`HoldConfirm`]을 하나 들고, 버튼마다 [`HoldConfirm::button`]을, 화면 맨 위에
-//! [`hold_tracker`]를 한 번 그린다. 누른 채 버튼 밖으로 나가거나, 창이 뒤로 가거나, 대상 자료가
-//! 바뀌면(`generation`) 취소한다.
-
 use std::{
     cell::Cell,
     rc::Rc,
@@ -76,12 +70,10 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         }
     }
 
-    /// 누르던 것을 취소하고, 누르던 중이었는지 돌려준다.
     pub(crate) fn clear(&mut self) -> bool {
         self.0.take().is_some()
     }
 
-    /// 진행 막대가 아직 차는 중이라 다음 프레임이 필요한지.
     pub(crate) fn is_animating(&self, now: Instant) -> bool {
         self.0
             .as_ref()
@@ -103,7 +95,6 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             })
     }
 
-    /// `base`(크기와 배치를 정한 칸)에 빨간 글자, 진행 막대, 누르기 처리를 붙인다.
     pub(crate) fn button<V: 'static>(
         &self,
         base: Div,
@@ -128,7 +119,6 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         let fill = self
             .fill(target, cx.background_executor().now())
             .filter(|_| enabled);
-        // 누름 처리는 같은 프레임에 잰 자리를 읽으므로 화면 상태에 자리를 남기지 않는다.
         let bounds = Rc::new(Cell::new(None));
         let measured = Rc::clone(&bounds);
         let button = base
@@ -218,20 +208,16 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
     }
 }
 
-/// 길게 누르는 버튼 하나의 모양과 이름.
 pub(crate) struct HoldButton<T> {
     pub(crate) target: T,
     pub(crate) label: SharedString,
     pub(crate) id: ElementId,
     pub(crate) selector: String,
-    /// 진행 막대의 테스트 선택자.
     pub(crate) fill_selector: String,
-    /// 이 버튼을 그린 때의 자료 세대. 다시 그리기 전에 자료가 바뀌었으면 누름을 받지 않는다.
     pub(crate) generation: u64,
     pub(crate) enabled: bool,
 }
 
-/// 버튼과 추적기가 화면 `V`에서 상태를 찾고 확정을 알리는 길.
 pub(crate) struct HoldOwner<V, T: 'static> {
     pub(crate) hold: fn(&mut V) -> &mut HoldConfirm<T>,
     pub(crate) generation: fn(&V, &App) -> u64,

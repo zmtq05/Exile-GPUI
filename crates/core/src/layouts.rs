@@ -93,7 +93,6 @@ pub struct LayoutPick {
     turns: Vec<(String, Orientation)>,
 }
 
-/// 앞에서 보여 줄 단서 수. 나머지는 작게 보여 주고 다음 키로 넘긴다.
 const CLUES_PER_PAGE: usize = 2;
 const MAX_KEY: usize = 9;
 
@@ -181,7 +180,6 @@ impl LayoutPick {
         self.turns.push((variant.to_owned(), turned));
     }
 
-    /// 지금 고를 단서가 하위 그림을 가지면 앞 두 장을 크게, 나머지를 작게 보여 준다.
     fn page(&self, files: &[ZoneFile]) -> (Vec<usize>, Vec<usize>, bool) {
         let candidates = self.candidates(files);
         let clues = candidates

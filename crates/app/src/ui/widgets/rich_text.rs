@@ -1,5 +1,3 @@
-//! 가이드 한 줄: 색 입힌 글자, 키 모양, 방향 화살표, 그림을 섞어 그린다.
-
 use exile_core::guide::{Span, SpanKind};
 use gpui::{Div, FontWeight, HighlightStyle, Pixels, StyledText, div, prelude::*};
 
@@ -161,7 +159,6 @@ pub(crate) fn rich_line(
     row
 }
 
-/// 줄바꿈을 빈칸으로 바꿔 한 줄 칸에 넣는다.
 pub(crate) fn single_line(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
 }

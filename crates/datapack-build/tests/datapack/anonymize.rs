@@ -168,7 +168,6 @@ fn xorshift64(state: &mut u64) -> u64 {
     *state
 }
 
-/// 사용자가 넘기는 로그를 줄 단위로 잘라 붙이고 조각을 끼워 넣어도 패닉하지 않는지 본다.
 #[test]
 fn mutated_logs_never_panic() {
     const PIECES: [&str; 12] = [

@@ -97,7 +97,6 @@ pub(super) fn watch_foreground(s: &mut State, polling: bool) {
     s.watched_foreground_pid = pid;
     set_foreground(s, game);
     // 보안 데스크톱의 이탈 알림 없이 같은 게임 PID로 돌아올 수 있다.
-    // 게임으로 다시 바뀌는 경우에는 reinstall에서 물리 상태를 맞춘다.
     if pid.is_some()
         && (was_game || (!game && (previous.is_none() || previous == Some(s.target_pid))))
     {
@@ -113,7 +112,6 @@ pub(super) fn set_foreground(s: &mut State, game: bool) {
 }
 
 pub(super) fn refresh_foreground(s: &mut State) -> bool {
-    // 비동기 WinEvent가 도착하기 전에도 입력은 현재 전경을 따라야 한다.
     let pid = (s.foreground_pid)();
     set_foreground(s, pid == Some(s.target_pid));
     pid.is_some()

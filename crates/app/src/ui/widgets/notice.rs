@@ -1,12 +1,9 @@
-//! 경고·오류 띠와 작은 레벨 표시.
-
 use std::fmt::Display;
 
 use gpui::{Div, div, prelude::*};
 
 use super::super::theme::*;
 
-/// 오버레이 본문 안의 경고 띠.
 pub(crate) fn warning_banner(theme: &Theme, scale: f32) -> Div {
     div()
         .flex_shrink_0()
@@ -20,7 +17,6 @@ pub(crate) fn warning_banner(theme: &Theme, scale: f32) -> Div {
         .text_color(WARNING_TEXT)
 }
 
-/// 이름 옆에 붙는 작은 `Lv.{level}`.
 pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div {
     div()
         .flex_shrink_0()
@@ -29,7 +25,6 @@ pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div
         .child(format!("Lv.{level}"))
 }
 
-/// 설정 창의 경고(`warning`)·오류 띠.
 pub(crate) fn settings_notice(warning: bool, theme: &Theme, scale: f32) -> Div {
     let (background, text) = if warning {
         (WARNING_BG, WARNING)

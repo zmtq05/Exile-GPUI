@@ -157,7 +157,6 @@ fn user_tabs_decode_images_and_keep_the_last_builtin_tab() {
     for selector in ["cheat-sheet-user-tab-2", "cheat-sheet-user-tab-3"] {
         click(cx, selector);
         assert!(cx.debug_bounds("cheatsheet-user-error").is_some());
-        // The rendered message itself is the selector, so a path suffix fails the lookup.
         assert!(cx.debug_bounds("사용자 시트 이미지 해석 실패").is_some());
         assert!(cx.debug_bounds("cheatsheet-user-image").is_none());
     }
@@ -201,7 +200,6 @@ fn rapid_user_tab_switch_keeps_the_last_image_and_reselection_refreshes_changed_
     cx.run_until_parked();
     assert_eq!(image_size(cx), size(px(24. / scale), px(16. / scale)));
 
-    // Keep the file stamp unchanged so a fresh decode would fail but a cache hit succeeds.
     let metadata = fs::metadata(&b_path).unwrap();
     let original_len = metadata.len();
     fs::write(&b_path, vec![0; original_len as usize]).unwrap();
@@ -324,7 +322,6 @@ fn toggling_filters_resets_scroll_to_top() {
     let first_member = "cheat-sheet-row-그라비시우스";
     let top = cx.debug_bounds(first_member).unwrap().origin.y;
 
-    // 추천만 and 수송 both keep the Betrayal list scrollable on their own.
     for filter in [
         "cheatsheet-filter-high",
         "cheatsheet-filter-high",
@@ -539,7 +536,6 @@ fn pasted_images_get_the_next_free_name_and_never_overwrite() {
     let pixel = |a| [10, 20, 30, a].repeat(6);
     let first = save_user_sheet(&dir, 3, 2, pixel(0)).unwrap();
     assert_eq!(first, dir.join("붙여넣기 01.png"));
-    // 알파가 모두 0이면 불투명으로 저장한다.
     let saved = image::open(&first).unwrap().to_rgba8();
     assert_eq!((saved.width(), saved.height()), (3, 2));
     assert!(saved.pixels().all(|p| p.0 == [10, 20, 30, 255]));
@@ -594,7 +590,6 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
     cx.run_until_parked();
     assert!(shown(cx, "b.png"));
     assert!(cx.debug_bounds("cheatsheet-user-hint").is_some());
-    // 없는 번호는 무시한다.
     cx.update(|_, app| view.update(app, |view, cx| view.select_user_digit(5, cx)));
     cx.run_until_parked();
     assert!(shown(cx, "b.png"));
@@ -608,10 +603,8 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
         });
         cx.run_until_parked();
     };
-    // 아래로 굴려도 마지막 탭에서 멈춘다.
     wheel(cx, -3.);
     assert!(shown(cx, "b.png"));
-    // 위로 한 칸이면 이미지 a, 한 칸 더면 마지막 기본 탭이다. 한 줄이 안 되면 모아 둔다.
     wheel(cx, 3.);
     assert!(shown(cx, "a.png"));
     wheel(cx, 0.4);
@@ -678,7 +671,6 @@ fn paste_button_saves_the_clipboard_picture_and_opens_its_tab() {
     );
     assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
     assert!(cx.read(|cx| view.read(cx).paste_error().is_none()));
-    // 두 번째 붙여넣기는 새 이름으로 저장하고 그 탭을 연다.
     click_paste(cx);
     assert_eq!(scan_user_sheets(&dir).len(), 2);
     assert!(
@@ -707,7 +699,6 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
             Some(expected.to_owned())
         );
         assert!(scan_user_sheets(&dir).is_empty());
-        // 탭을 바꾸면 오류를 지운다.
         let tab = cx.debug_bounds("cheat-sheet-tab-침공").unwrap().center();
         cx.simulate_click(tab, Modifiers::default());
         cx.run_until_parked();
@@ -744,14 +735,12 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
     let (view, cx) = open_ranked(&mut app, Some(ranks));
     assert!(cx.debug_bounds("cheatsheet-rank-아이슬링-개입-3").is_some());
     assert!(cx.debug_bounds("cheatsheet-rank-토라-연구-2").is_some());
-    // A built-in recommendation the user did not keep loses its mark.
     assert!(
         cx.debug_bounds("cheatsheet-rank-그라비시우스-수송-1")
             .is_none()
     );
     assert!(cx.debug_bounds("cheatsheet-rank-hint").is_some());
 
-    // 추천만 follows the user's ranking.
     let high = cx.debug_bounds("cheatsheet-filter-high").unwrap().center();
     cx.simulate_click(high, Modifiers::default());
     cx.run_until_parked();
@@ -825,7 +814,6 @@ fn a_reward_hidden_by_its_rank_being_cleared_stops_taking_the_rank_keys() {
         Some(tora_research)
     );
 
-    // Right-click cleared the only rank, so 추천만 hides the row under the cursor.
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_betrayal_ranks(Some(RewardRanks::new()), cx);
@@ -844,7 +832,6 @@ fn each_betrayal_reward_arms_its_own_digit_id() {
     for cell in [tora_research, gravicius_transport] {
         assert_eq!(RankCell::from_digit_id(cell.digit_id()), Some(cell));
     }
-    // Ids outside the Betrayal sheet (map info's, acquire popups') are not rewards.
     assert_eq!(RankCell::from_digit_id(u64::MAX >> 4), None);
     assert_eq!(RankCell::from_digit_id(7), None);
     assert_eq!(

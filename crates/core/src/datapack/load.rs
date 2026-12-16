@@ -78,7 +78,6 @@ struct IndexedBase {
     id: String,
 }
 
-// 종류별로 첫 글자가 같은 이름만 모아 첫 조회 시 정규식을 컴파일하지 않는다.
 type ClassBases = HashMap<char, Vec<IndexedBase>>;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -199,7 +198,6 @@ impl DataPack {
         let meta_file = dir.join("meta.json");
         let meta_text = read_text(&meta_file)?;
         let meta = parse::<Meta>(&meta_file, &meta_text);
-        // Read the version alone if a future pack no longer matches today's schema.
         let version = match &meta {
             Ok(meta) => Some(u64::from(meta.format_version)),
             Err(_) => serde_json::from_str::<serde_json::Value>(&meta_text)
@@ -233,8 +231,6 @@ impl DataPack {
 
         let (names, quest_rewards, gems, items): (Names, _, Gems, Items) =
             thread::scope(|scope| {
-                // PoE2's names and item tables have similar parsing costs. Keep PoE1
-                // serial, and only check the item result after the earlier required tables.
                 let load_items = || read_json(dir, &meta, "game/items.json");
                 let items_task = (meta.game == Game::Poe2
                     && meta.format_version >= 3
@@ -277,7 +273,6 @@ impl DataPack {
                     id: id.clone(),
                 });
         }
-        // 영어 별칭은 한국어 이름이 없어도 유효하다. 기존 ID 순회의 첫 일치를 유지한다.
         let mut emotion_tier_by_en = BTreeMap::new();
         for (id, base) in &items.bases {
             if let Some(tier) = crate::anoints::poe2_emotion_tier(id) {
@@ -407,7 +402,6 @@ impl DataPack {
                 let entry = self.items.bases.get(&base.id)?;
                 (entry.class == *class).then_some(((base.char_len, &base.ko), entry))
             })
-            // 겹치는 이름도 모두 고려하고, 글자 수가 같으면 기존처럼 이름 내림차순이다.
             .max_by_key(|(key, _)| *key)
             .map(|(_, entry)| entry)
     }

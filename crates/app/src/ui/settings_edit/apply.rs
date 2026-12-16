@@ -30,8 +30,6 @@ impl SettingsWindow {
             && self.note_drafts.is_empty()
     }
 
-    /// Blocking field errors with the page that holds their control. The page is `None` when
-    /// this game has no control for the key.
     fn blocking_field_errors(
         &self,
     ) -> impl Iterator<Item = (SettingKey, &str, Option<SettingsSection>)> {
@@ -51,8 +49,6 @@ impl SettingsWindow {
             })
     }
 
-    /// The page of the first blocking field error whose control is not on screen, with the
-    /// number of blocking errors on that page. Field controls sit on the general guide tab.
     fn hidden_error_section(&self) -> Option<(SettingsSection, usize)> {
         let current = self.section.get();
         let on_screen = |section| {

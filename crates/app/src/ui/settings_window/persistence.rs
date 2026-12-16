@@ -13,13 +13,19 @@ use exile_core::{
 use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 
 use super::{
-    ApplyResult, DatapackStatus, SaveState, SearchSaveResult, SettingsSection, SettingsStore,
+    ApplyResult, ApplyState, DatapackStatus, SaveState, SearchSaveResult, SettingsSection,
+    SettingsStore,
 };
 use crate::{
     datapack_update::{UpdateControl, UpdateState},
     startup_messages::settings_save_error,
     ui::theme::Theme,
 };
+
+pub(super) enum SearchSaveMode {
+    Overwrite,
+    IfUnchanged(Option<Vec<u8>>),
+}
 
 impl SaveState {
     pub fn request(&mut self, live: LiveSettings) -> bool {
@@ -63,9 +69,7 @@ impl SettingsStore {
             running_hotkey: base.hotkeys.toggle_settings,
             base,
             restart,
-            applying: false,
-            apply_error: None,
-            apply_draft: None,
+            apply_state: ApplyState::Idle,
             apply_task: None,
             search_saving: None,
             quitting: Cell::default(),
@@ -96,8 +100,36 @@ impl SettingsStore {
         self.datapack.as_ref().map(|status| &status.state)
     }
 
+    pub(crate) fn is_applying(&self) -> bool {
+        matches!(
+            self.apply_state,
+            ApplyState::Saving(_) | ApplyState::Restarting
+        )
+    }
+
+    pub(super) fn apply_draft(&self) -> Option<&Settings> {
+        match &self.apply_state {
+            ApplyState::Saving(draft) | ApplyState::SaveFailed { draft, .. } => Some(draft),
+            ApplyState::Idle | ApplyState::Restarting | ApplyState::RestartFailed => None,
+        }
+    }
+
+    pub(super) fn apply_error(&self) -> Option<&str> {
+        match &self.apply_state {
+            ApplyState::SaveFailed { error, .. } => Some(error),
+            ApplyState::RestartFailed => Some(super::RESTART_FAILED),
+            ApplyState::Idle | ApplyState::Saving(_) | ApplyState::Restarting => None,
+        }
+    }
+
     pub(crate) fn has_pending_apply(&self) -> bool {
-        self.applying || self.apply_draft.is_some()
+        self.is_applying() || self.apply_draft().is_some()
+    }
+
+    pub(super) fn discard_failed_apply(&mut self) {
+        if matches!(self.apply_state, ApplyState::SaveFailed { .. }) {
+            self.apply_state = ApplyState::Idle;
+        }
     }
 
     pub(crate) fn set_datapack_restart_failed(&mut self, cx: &mut Context<Self>) {
@@ -119,18 +151,17 @@ impl SettingsStore {
         }
     }
 
-    /// Restarts so the next start swaps in the staged pack; the window has no unsaved edits.
     pub(super) fn restart_for_datapack(
         &mut self,
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
-        if self.applying {
+        if self.is_applying() {
             return;
         }
         match (self.restart)(section) {
             Ok(()) => {
-                self.applying = true;
+                self.apply_state = ApplyState::Restarting;
                 cx.emit(ApplyResult::RestartStarted(section));
             }
             Err(error) => {
@@ -201,14 +232,13 @@ impl SettingsStore {
         self.search_saving.is_some()
     }
 
-    /// An outer `None` overwrites the file. `Some(None)` expects the file to be absent.
     pub(super) fn submit_search_save(
         &mut self,
         draft: SearchStrings,
-        expected: Option<Option<Vec<u8>>>,
+        mode: SearchSaveMode,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.is_search_saving() || self.quitting.get() || self.applying {
+        if self.is_search_saving() || self.quitting.get() || self.is_applying() {
             return false;
         }
         let path = self.search_strings_file.clone();
@@ -231,9 +261,13 @@ impl SettingsStore {
             }
             let bytes = toml.into_bytes();
             let _write = lock.lock().await;
-            let result = match expected {
-                Some(baseline) => save_atomic_if_matches(&path, baseline.as_deref(), &bytes),
-                None => save_atomic_bytes(&path, &bytes).map(|()| ConditionalSave::Saved),
+            let result = match mode {
+                SearchSaveMode::IfUnchanged(baseline) => {
+                    save_atomic_if_matches(&path, baseline.as_deref(), &bytes)
+                }
+                SearchSaveMode::Overwrite => {
+                    save_atomic_bytes(&path, &bytes).map(|()| ConditionalSave::Saved)
+                }
             };
             match result {
                 Ok(ConditionalSave::Saved) => SearchSaveResult::Saved(bytes),
@@ -261,12 +295,10 @@ impl SettingsStore {
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
-        if self.applying {
+        if self.is_applying() {
             return;
         }
-        self.applying = true;
-        self.apply_error = None;
-        self.apply_draft = Some(pending.clone());
+        self.apply_state = ApplyState::Saving(pending.clone());
         let (base, pending) = (self.base.clone(), pending.clone());
         let (path, lock) = (self.path.clone(), self.file_write.clone());
         let write = cx.background_executor().spawn(async move {
@@ -280,17 +312,21 @@ impl SettingsStore {
                 let outcome = match result {
                     Ok(saved) => {
                         model.base = saved;
-                        model.apply_draft = None;
+                        model.apply_state = ApplyState::Idle;
                         if model.quitting.get() {
                             None
                         } else {
                             Some(match (model.restart)(section) {
-                                Ok(()) => ApplyResult::RestartStarted(section),
+                                Ok(()) => {
+                                    model.apply_state = ApplyState::Restarting;
+                                    ApplyResult::RestartStarted(section)
+                                }
                                 Err(error) => {
                                     log::warn!(
                                         "저장 후 앱을 재시작하지 못했습니다 ({:?})",
                                         error.kind()
                                     );
+                                    model.apply_state = ApplyState::RestartFailed;
                                     ApplyResult::RestartFailed
                                 }
                             })
@@ -298,13 +334,20 @@ impl SettingsStore {
                     }
                     Err(error) => {
                         log::warn!("설정을 저장하지 못했습니다: {error}");
+                        let ApplyState::Saving(draft) =
+                            std::mem::replace(&mut model.apply_state, ApplyState::Idle)
+                        else {
+                            unreachable!()
+                        };
+                        model.apply_state = ApplyState::SaveFailed {
+                            draft,
+                            error: error.clone(),
+                        };
                         Some(ApplyResult::SaveFailed(error))
                     }
                 };
-                model.applying = matches!(outcome, Some(ApplyResult::RestartStarted(_)));
                 model.apply_task = None;
                 if let Some(outcome) = outcome {
-                    model.apply_error = outcome.error_message().map(str::to_owned);
                     cx.emit(outcome);
                 }
                 cx.notify();

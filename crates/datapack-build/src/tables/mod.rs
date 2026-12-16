@@ -27,8 +27,6 @@ pub use poe2::run_poe2;
 const CONFIRM_GEM_KO: &str = "화염구";
 pub(crate) const PASSIVE_NAMES_FILE: &str = "game/passives.json";
 
-/// 특화 패시브의 영어 이름 → 한국어 이름. 기름 부음 목록이 영어 이름만 담아서 쓴다.
-/// 번역되지 않은 이름과 같은 영어 이름이 서로 다른 한국어로 나오는 이름은 넣지 않는다.
 fn passive_names(raw_dir: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     let passives = Pair::<raw::PassiveSkills>::load(raw_dir, "PassiveSkills")?;
     let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();

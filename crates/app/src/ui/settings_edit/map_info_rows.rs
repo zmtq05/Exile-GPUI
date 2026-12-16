@@ -272,7 +272,6 @@ impl SettingsWindow {
                 let list = div()
                     .id("settings-map-mod-list")
                     .debug_selector(|| "settings-map-mod-list".into())
-                    // Out of the flow, so the page never grows to fit every rule.
                     .absolute()
                     .size_full()
                     .flex()
@@ -307,7 +306,6 @@ impl SettingsWindow {
                 widgets::settings_card(theme, scale)
                     .debug_selector(|| "settings-map-mod-card".into())
                     .flex_1()
-                    // Scroll the page when the window is too short for the font.
                     .min_h(theme.px(260., scale))
                     .child(toolbar)
                     .child(

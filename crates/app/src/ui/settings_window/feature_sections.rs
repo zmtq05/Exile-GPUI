@@ -136,7 +136,6 @@ impl SettingsWindow {
         );
     }
 
-    /// 클립보드 그림을 치트시트 폴더에 저장하고 목록을 다시 읽는다.
     fn paste_user_sheet(&mut self, cx: &mut Context<Self>) {
         const LABEL: &str = "그림 붙여넣기";
         if self.shortcut_task.is_some() {

@@ -100,7 +100,6 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e:#}");
-            // 자동 갱신 워크플로가 Wiki 접속 실패만 골라 이전 상인 자료를 다시 쓴다.
             if e.downcast_ref::<wiki::Unavailable>().is_some() {
                 ExitCode::from(WIKI_UNAVAILABLE_EXIT)
             } else {
