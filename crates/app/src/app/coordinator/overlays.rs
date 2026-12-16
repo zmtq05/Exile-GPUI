@@ -265,18 +265,22 @@ impl TransientOverlays {
     }
 }
 
-/// 공용 숫자 키 슬롯을 배치도가 놓았을 때 이어받을 창.
+/// 공용 숫자 키 슬롯을 가질 창.
 #[derive(Debug, PartialEq, Eq)]
 enum DigitsOwner {
+    Layouts,
     MapRank,
     CheatSheet,
     /// 아이템 획득 창이 없으면 아무도 받지 않는다.
     Acquire,
 }
 
-/// 커서를 올린 지도 위험도 행이 가장 최근에 키를 가져간 창이고, 치트시트, 획득 창 순이다.
-fn digits_after_layouts(map_rank_hovered: bool, cheatsheet_digits: bool) -> DigitsOwner {
-    if map_rank_hovered {
+/// 배치도는 키를 누르고 있는 동안만 보이므로 다른 창이 키를 바꾸거나 놓아도 계속 가진다.
+/// 그다음은 커서를 올린 지도 위험도 행, 치트시트, 획득 창 순이다.
+fn digits_owner(layout_keys: bool, map_rank_hovered: bool, cheatsheet_digits: bool) -> DigitsOwner {
+    if layout_keys {
+        DigitsOwner::Layouts
+    } else if map_rank_hovered {
         DigitsOwner::MapRank
     } else if cheatsheet_digits {
         DigitsOwner::CheatSheet
@@ -548,6 +552,10 @@ impl Coordinator {
     /// 훅은 키를 누르는 순간 커서가 창 영역 안에 있는지 다시 확인한다.
     pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
         use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
+        if self.overlays.guide_hint.digits != 0 {
+            // 배치도가 보이는 동안은 배치도가 키를 가진다. 닫힐 때 다시 나눈다.
+            return;
+        }
         let rect = self
             .overlays
             .cheatsheet
@@ -589,19 +597,20 @@ impl Coordinator {
     /// 배치도가 보이는 동안 숫자 키를 받는다. 닫히면 그 전에 숫자 키를 쓰던 창에 돌려준다.
     fn publish_layout_digits(&mut self) {
         let keys = self.overlays.guide_hint.layout_keys();
-        if keys == self.overlays.guide_hint.digits {
+        // 보이는 동안에는 다른 창이 그사이 키를 바꿨어도 다시 가져온다.
+        if keys == 0 && self.overlays.guide_hint.digits == 0 {
             return;
         }
         self.overlays.guide_hint.digits = keys;
+        self.publish_shared_digits();
+    }
+
+    /// 공용 숫자 키 슬롯을 지금 가져야 할 창에 준다. 다른 창이 키를 바꾸거나 놓은 뒤에 부른다.
+    pub(super) fn publish_shared_digits(&self) {
         let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
             return;
         };
-        if keys > 0 {
-            // 치트시트가 남긴 창 영역 제한을 풀어야 배치도 위가 아니어도 키를 받는다.
-            hook.set_acquire_digits_rect(None);
-            hook.set_acquire_digits(keys, LAYOUT_DIGITS);
-            return;
-        }
+        let layouts = self.overlays.guide_hint.digits;
         let map_rank = self
             .overlays
             .map_info
@@ -612,13 +621,22 @@ impl Coordinator {
             .cheatsheet
             .as_ref()
             .map_or(0, |popup| popup.digits);
-        match digits_after_layouts(map_rank, cheatsheet != 0) {
-            DigitsOwner::MapRank => hook.set_acquire_digits(
-                crate::ui::map_info::RANK_KEYS.len() as u8,
-                crate::ui::map_info::MAP_RANK_DIGITS,
-            ),
+        match digits_owner(layouts != 0, map_rank, cheatsheet != 0) {
+            DigitsOwner::Layouts => {
+                // 치트시트가 남긴 창 영역 제한을 풀어야 배치도 위가 아니어도 키를 받는다.
+                hook.set_acquire_digits_rect(None);
+                hook.set_acquire_digits(layouts, LAYOUT_DIGITS);
+            }
+            DigitsOwner::MapRank => {
+                hook.set_acquire_digits_rect(None);
+                hook.set_acquire_digits(
+                    crate::ui::map_info::RANK_KEYS.len() as u8,
+                    crate::ui::map_info::MAP_RANK_DIGITS,
+                );
+            }
             DigitsOwner::CheatSheet => self.publish_cheatsheet_digits(cheatsheet),
             DigitsOwner::Acquire => {
+                hook.set_acquire_digits_rect(None);
                 hook.set_acquire_digits(0, 0);
                 if let Some(acquire) = &self.overlays.acquire {
                     acquire.restore_digits();
@@ -858,13 +876,17 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn closing_layouts_hands_digits_back_to_the_window_that_still_uses_them() {
-        use super::{DigitsOwner, digits_after_layouts};
-        // 지도 위험도 행에 커서를 둔 채 배치도를 열었다 닫으면 위험도 키가 돌아온다.
-        assert_eq!(digits_after_layouts(true, false), DigitsOwner::MapRank);
-        assert_eq!(digits_after_layouts(true, true), DigitsOwner::MapRank);
-        assert_eq!(digits_after_layouts(false, true), DigitsOwner::CheatSheet);
-        assert_eq!(digits_after_layouts(false, false), DigitsOwner::Acquire);
+    fn layouts_keep_digits_while_shown_and_hand_them_back_on_release() {
+        use super::{DigitsOwner, digits_owner};
+        // 지도 위험도 행을 가리킨 채 배치도를 열어도, 행에서 벗어나도 배치도가 키를 가진다.
+        assert_eq!(digits_owner(true, true, false), DigitsOwner::Layouts);
+        assert_eq!(digits_owner(true, false, true), DigitsOwner::Layouts);
+        assert_eq!(digits_owner(true, false, false), DigitsOwner::Layouts);
+        // 배치도를 닫으면 아직 키를 쓰는 창에 돌려준다.
+        assert_eq!(digits_owner(false, true, false), DigitsOwner::MapRank);
+        assert_eq!(digits_owner(false, true, true), DigitsOwner::MapRank);
+        assert_eq!(digits_owner(false, false, true), DigitsOwner::CheatSheet);
+        assert_eq!(digits_owner(false, false, false), DigitsOwner::Acquire);
     }
 
     #[test]
