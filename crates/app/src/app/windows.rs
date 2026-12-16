@@ -298,6 +298,8 @@ pub(super) struct Windows {
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
+    /// 끄는 중인 가이드 위치. 놓기 전까지는 저장한 위치 대신 쓰고 저장하지 않는다.
+    pub(super) guide_preview: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
     pub(super) select_size: (u32, u32),
@@ -307,6 +309,13 @@ pub(super) struct Windows {
 }
 
 impl Windows {
+    fn guide_rect(&self, state: &AppState, client: PhysicalRect) -> PhysicalRect {
+        let saved = self
+            .guide_preview
+            .or_else(|| state.window_rects.get("guide").cloned().map(Into::into));
+        crate::overlay::guide_rect(client, saved, self.guide_size, self.font_size)
+    }
+
     pub(super) fn rect(
         &self,
         state: &AppState,
@@ -317,29 +326,13 @@ impl Windows {
         match index {
             PANEL_NOTEPAD => notepad_rect(
                 client,
-                guide_visible.then(|| {
-                    panel_rect(
-                        state,
-                        client,
-                        PANEL_GUIDE,
-                        self.guide_size,
-                        self.debug_height,
-                        self.font_size,
-                    )
-                }),
+                guide_visible.then(|| self.guide_rect(state, client)),
                 self.notepad_rows,
                 self.font_size,
             ),
             PANEL_NOTES => notes_rect(
                 client,
-                panel_rect(
-                    state,
-                    client,
-                    PANEL_GUIDE,
-                    self.guide_size,
-                    self.debug_height,
-                    self.font_size,
-                ),
+                self.guide_rect(state, client),
                 self.notes_size.unwrap_or(PhysicalSize {
                     width: 1,
                     height: 1,
@@ -348,6 +341,7 @@ impl Windows {
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
             PANEL_GUIDE_SELECT => guide_select_rect(client, self.select_size),
+            PANEL_GUIDE => self.guide_rect(state, client),
             _ => panel_rect(
                 state,
                 client,
@@ -721,6 +715,7 @@ mod tests {
                 height: 220,
             },
             guide_placement: None,
+            guide_preview: None,
             debug_height: 0,
             notepad_rows: 2,
             select_size: (0, 0),

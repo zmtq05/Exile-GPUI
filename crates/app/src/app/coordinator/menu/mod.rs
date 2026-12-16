@@ -329,6 +329,9 @@ impl Coordinator {
                 }
                 MenuInput::GuideResetPosition => {
                     self.guide_mover.cancel();
+                    if self.windows.guide_preview.take().is_some() {
+                        *guide_client_changed = true;
+                    }
                     let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
                     if self
                         .app_state

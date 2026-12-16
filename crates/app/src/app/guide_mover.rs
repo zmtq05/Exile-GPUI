@@ -9,8 +9,6 @@ use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
 
 use crate::ui::guide_panel::DragHandle;
 
-/// 손잡이 둘레 여유. 점 손잡이가 작아서 조금 넓게 잡는다.
-const HANDLE_SLOP: i64 = 4;
 /// 커서가 가이드 창에서 이만큼 안쪽이면 손잡이 확인을 자주 한다.
 const NEAR_MARGIN: i64 = 48;
 
@@ -149,7 +147,9 @@ impl GuideMover {
                         y: guide.y.saturating_add(handle.y),
                         ..handle
                     },
-                    HANDLE_SLOP,
+                    // 클릭을 받는 범위가 GPUI가 누름을 받는 손잡이 영역과 같아야 한다.
+                    // 더 넓으면 그 여백을 누를 때 게임도 가이드도 클릭을 받지 못한다.
+                    0,
                     cursor,
                 )
             })
@@ -213,6 +213,18 @@ mod tests {
         let poll = mover.poll(Some(GUIDE), CLIENT, at(100, 100), false);
         assert_eq!(poll.set_interactive, Some(false));
         assert!(!mover.wants_fast_poll());
+    }
+
+    #[test]
+    fn the_handle_edge_is_exact() {
+        let mut mover = mover();
+        // 손잡이는 화면 (1140, 1040)부터 12×14다.
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(1139, 1045), false);
+        assert_eq!(poll.set_interactive, None);
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(1140, 1040), false);
+        assert_eq!(poll.set_interactive, Some(true));
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(1152, 1045), false);
+        assert_eq!(poll.set_interactive, Some(false));
     }
 
     #[test]

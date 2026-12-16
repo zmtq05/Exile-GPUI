@@ -674,6 +674,8 @@ fn xp_tracks_active_character_without_invalidating_the_guide_page() {
         assert_eq!(session.guide_page_generation(), generation);
 
         session.apply_log(&area("SyntheticHideout", 1), 0);
+        assert!(session.xp_status().is_none());
+        session.apply_log(&map, 0);
         assert_eq!(session.xp_status(), Some(safe));
         session.reset_log_status();
         assert!(session.xp_status().is_none());

@@ -564,6 +564,7 @@ pub(super) fn start(
                 height: initial.height,
             },
             guide_placement: None,
+            guide_preview: None,
             debug_height: initial.height,
             menu_rect: initial,
             font_size: 14,

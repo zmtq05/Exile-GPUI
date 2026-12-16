@@ -587,7 +587,10 @@ fn drag_handle_reports_where_it_was_drawn() {
         .get()
         .unwrap();
     let scale = cx.update(|window, _| window.scale_factor());
-    assert_eq!(handle.x, (f32::from(drawn.left()) * scale).floor() as i32);
-    assert_eq!(handle.y, (f32::from(drawn.top()) * scale).floor() as i32);
+    assert_eq!(handle.x, (f32::from(drawn.left()) * scale).ceil() as i32);
+    assert_eq!(handle.y, (f32::from(drawn.top()) * scale).ceil() as i32);
+    // 클릭 투과를 끄는 영역은 손잡이가 그려진 영역을 넘지 않는다.
+    assert!(handle.x as f32 + handle.width as f32 <= f32::from(drawn.right()) * scale);
+    assert!(handle.y as f32 + handle.height as f32 <= f32::from(drawn.bottom()) * scale);
     assert!(handle.width > 0 && handle.height > 0);
 }

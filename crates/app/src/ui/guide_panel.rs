@@ -73,8 +73,8 @@ fn grip(theme: &Theme, scale: f32) -> gpui::Div {
     div()
         .flex()
         .gap(dot)
-        .px(theme.px(3., scale))
-        .py(theme.px(2., scale))
+        .px(theme.px(5., scale))
+        .py(theme.px(3., scale))
         .child(column())
         .child(column())
 }
@@ -293,11 +293,18 @@ impl Render for GuidePanel {
             )
             .on_children_prepainted(move |bounds, window, _| {
                 let scale = window.scale_factor();
-                handle.set(bounds.last().map(|b| PhysicalRect {
-                    x: (f32::from(b.left()) * scale).floor() as i32,
-                    y: (f32::from(b.top()) * scale).floor() as i32,
-                    width: (f32::from(b.size.width) * scale).ceil() as u32,
-                    height: (f32::from(b.size.height) * scale).ceil() as u32,
+                // 안쪽으로 반올림해 GPUI가 누름을 받는 영역을 넘지 않게 한다.
+                handle.set(bounds.last().map(|b| {
+                    let left = (f32::from(b.left()) * scale).ceil();
+                    let top = (f32::from(b.top()) * scale).ceil();
+                    let right = (f32::from(b.right()) * scale).floor();
+                    let bottom = (f32::from(b.bottom()) * scale).floor();
+                    PhysicalRect {
+                        x: left as i32,
+                        y: top as i32,
+                        width: (right - left).max(0.) as u32,
+                        height: (bottom - top).max(0.) as u32,
+                    }
                 }));
             });
         body = body

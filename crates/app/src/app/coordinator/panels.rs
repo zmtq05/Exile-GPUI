@@ -172,16 +172,16 @@ impl Coordinator {
             }
         }
         match poll.step {
-            MoveStep::Idle => false,
+            // 끄기가 놓기 없이 끝났으면(가이드가 숨음, 제자리 놓기) 저장한 위치로 돌아간다.
+            MoveStep::Idle => {
+                !self.guide_mover.dragging() && self.windows.guide_preview.take().is_some()
+            }
             MoveStep::Moved(rect) => {
-                self.app_state
-                    .saved
-                    .value
-                    .window_rects
-                    .insert("guide".into(), rect.into());
+                self.windows.guide_preview = Some(rect);
                 true
             }
             MoveStep::Released(rect) => {
+                self.windows.guide_preview = None;
                 let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
                 self.placement_save = self.app_state.save_guide_rect(
                     Some(rect),
