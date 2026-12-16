@@ -1,4 +1,4 @@
-use exile_core::{cheatsheets::SheetTab, settings::SettingKey};
+use exile_core::{cheatsheets::SheetTab, map_tracker::LeagueMechanic, settings::SettingKey};
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
 
@@ -33,7 +33,6 @@ impl SettingsWindow {
                                 SettingKey::MapTrackerTrackSideAreas,
                                 settings.map_tracker.track_side_areas,
                             ),
-                            (SettingKey::MapTrackerTrackLeagueMechanics, settings.map_tracker.track_league_mechanics),
                             (SettingKey::MapTrackerPortalReminder, settings.map_tracker.portal_reminder),
                         ]
                         .map(|(key, checked)| {
@@ -46,6 +45,7 @@ impl SettingsWindow {
                                 cx,
                             )
                         }).into_iter().chain([
+                            self.mechanic_chips_row(scale, cx),
                             theme::settings_card_row(theme, scale)
                                 .text_size(theme.px(theme::TEXT_MD, scale))
                                 .text_color(theme::DIM_TEXT)
@@ -83,11 +83,90 @@ impl SettingsWindow {
             )
     }
 
+    fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let ready = settings.map_tracker.enabled && !self.edits.is_saving();
+        let chips = LeagueMechanic::ALL.map(|mechanic| {
+            let id = mechanic.id();
+            let tracked = !settings
+                .map_tracker
+                .untracked_mechanics
+                .iter()
+                .any(|untracked| untracked == id);
+            theme::filter_chip(mechanic.label(), tracked, theme, scale)
+                .id(id)
+                .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
+                .when(ready, |chip| {
+                    chip.on_click(cx.listener(move |this, click, _, cx| {
+                        if is_left_click(click) && !this.any_composing(cx) {
+                            this.edits.edit_string_list(
+                                SettingKey::MapTrackerUntrackedMechanics,
+                                |list| {
+                                    if tracked {
+                                        list.push(id.to_owned());
+                                    } else {
+                                        list.retain(|untracked| untracked != id);
+                                    }
+                                },
+                            );
+                            cx.notify();
+                        }
+                    }))
+                })
+        });
+        self.field_row(
+            SettingKey::MapTrackerUntrackedMechanics,
+            Some(SettingKey::MapTrackerUntrackedMechanics.label()),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(theme.px(6., scale))
+                .children(chips),
+            scale,
+            cx,
+        )
+    }
+
     pub(super) fn refresh_user_sheets(&mut self, cx: &Context<Self>) {
         self.user_sheets = self.game_home(cx).map_or_else(
             |_| Vec::new(),
             |home| crate::ui::cheatsheets::scan_user_sheets(&home.join("cheatsheets")),
         );
+    }
+
+    /// 클립보드 그림을 치트시트 폴더에 저장하고 목록을 다시 읽는다.
+    fn paste_user_sheet(&mut self, cx: &mut Context<Self>) {
+        const LABEL: &str = "그림 붙여넣기";
+        if self.shortcut_task.is_some() {
+            return;
+        }
+        let section = self.section.get();
+        let dir = match self.game_home(cx) {
+            Ok(home) => home.join("cheatsheets"),
+            Err(error) => {
+                self.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+                return;
+            }
+        };
+        self.shortcut_error = None;
+        let save = cx.background_executor().spawn(async move {
+            use crate::ui::cheatsheets::{paste_user_sheet, read_clipboard_image};
+            paste_user_sheet(&dir, read_clipboard_image)
+        });
+        self.shortcut_task = Some(cx.spawn(async move |view, cx| {
+            let result = save.await;
+            let _ = view.update(cx, |view, cx| {
+                view.shortcut_task = None;
+                view.refresh_user_sheets(cx);
+                if let Err(error) = result
+                    && view.section.get() == section
+                {
+                    view.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -171,6 +250,11 @@ impl SettingsWindow {
                 this.run_shortcut("이미지 폴더 열기", open, cx);
             },
         );
+        let paste = user_sheet_button(
+            "클립보드 그림 붙여넣기",
+            "settings-paste-user-sheet",
+            Self::paste_user_sheet,
+        );
         let refresh = user_sheet_button(
             "다시 읽기",
             "settings-refresh-user-sheets",
@@ -217,17 +301,19 @@ impl SettingsWindow {
                         [
                             theme::settings_card_row(theme, scale)
                                 .flex_row()
+                                .flex_wrap()
                                 .justify_start()
                                 .items_center()
                                 .gap(theme.px(theme::SETTINGS_GAP, scale))
                                 .child(open.self_start())
+                                .child(paste)
                                 .child(refresh),
                             theme::settings_card_row(theme, scale).child(
                                 theme::settings_secondary(theme, scale)
                                     .flex()
                                     .flex_col()
                                     .when(self.user_sheets.is_empty(), |list| {
-                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣으면 치트시트 탭에 표시됩니다")
+                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다")
                                     })
                                     .children(self.user_sheets.iter().map(|sheet| {
                                         let name = sheet

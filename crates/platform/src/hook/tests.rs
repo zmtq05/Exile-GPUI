@@ -69,6 +69,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
+                digits_rect: Default::default(),
             }),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
@@ -196,6 +197,25 @@ fn menu_watch_updates_the_active_hit_test_rect() {
     );
     assert_eq!(menu.outside(old_point), Some(41));
     assert_eq!(menu.outside(new_point), None);
+}
+
+#[test]
+fn digit_rect_lets_digits_through_once_the_cursor_leaves() {
+    let (state, _rx) = wheel_state();
+    let controls = &state.controls;
+    let inside = PhysicalPoint { x: -190, y: 60 };
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    assert!(controls.digits_cursor_allowed(|| None));
+    controls.set_digits_rect(Some(ITEM_RECT));
+    assert!(ITEM_RECT.contains(inside) && !ITEM_RECT.contains(outside));
+    assert!(controls.digits_cursor_allowed(|| Some(inside)));
+    assert!(!controls.digits_cursor_allowed(|| Some(outside)));
+    assert!(!controls.digits_cursor_allowed(|| None));
+    let held = controls.digits_rect.write().unwrap();
+    assert!(!controls.digits_cursor_allowed(|| Some(inside)));
+    drop(held);
+    controls.set_digits_rect(None);
+    assert!(controls.digits_cursor_allowed(|| Some(outside)));
 }
 
 #[test]

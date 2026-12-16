@@ -18,7 +18,7 @@ use super::{
 use crate::{
     overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
     ui::{
-        item_menu::{ItemMenuEvent, ItemMenuWindow},
+        item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout},
         theme,
     },
 };
@@ -112,7 +112,7 @@ pub(super) struct OpenItemMenu {
     pub(super) window: OverlayWindow<ItemMenuWindow>,
     pub(super) _subscription: Subscription,
     pub(super) choices: Vec<ItemMenuChoice>,
-    row_count: usize,
+    layout: MenuLayout,
     pub(super) cursor: Option<PhysicalPoint>,
     pub(super) placed: Option<PhysicalRect>,
     pub(super) generation: u64,
@@ -126,46 +126,40 @@ impl OpenItemMenu {
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
-        let rows = menu.entries.into_iter().map(|entry| {
-            (
-                entry.label.into(),
-                ItemMenuChoice::Link(ItemLinks {
-                    urls: entry.urls,
-                    clipboard_after: entry.clipboard_after,
-                }),
-            )
-        });
+        let (labels, choices): (Vec<SharedString>, _) = menu
+            .entries
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.label.into(),
+                    ItemMenuChoice::Link(ItemLinks {
+                        urls: entry.urls,
+                        clipboard_after: entry.clipboard_after,
+                    }),
+                )
+            })
+            .unzip();
         let notes = menu.notes.into_iter().map(SharedString::from).collect();
-        Self::open(
-            cx,
-            ItemMenuWindow::LINK_TITLE,
-            rows,
-            notes,
-            current,
-            generation,
-            tx,
-        )
+        let window = ItemMenuWindow::new(labels).with_notes(notes);
+        Self::open(cx, window, choices, current, generation, tx)
     }
 
     pub(super) fn open_commands(
         cx: &mut AsyncApp,
-        title: &'static str,
+        window: ItemMenuWindow,
         commands: Vec<String>,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
-        let rows = commands
-            .into_iter()
-            .map(|command| (command.as_str().into(), ItemMenuChoice::Chat(command)));
-        Self::open(cx, title, rows, Vec::new(), current, generation, tx)
+        let choices = commands.into_iter().map(ItemMenuChoice::Chat).collect();
+        Self::open(cx, window, choices, current, generation, tx)
     }
 
     fn open(
         cx: &mut AsyncApp,
-        title: &'static str,
-        rows: impl Iterator<Item = (SharedString, ItemMenuChoice)>,
-        notes: Vec<SharedString>,
+        menu: ItemMenuWindow,
+        choices: Vec<ItemMenuChoice>,
         current: &Attached,
         generation: u64,
         tx: async_channel::Sender<MenuInput>,
@@ -175,13 +169,11 @@ impl OpenItemMenu {
             .as_deref()
             .context("선택 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
-        let (labels, choices): (Vec<_>, Vec<_>) = rows.unzip();
-        let row_count = labels.len() + notes.len();
+        let layout = menu.layout();
         let mut subscription = None;
         let opened = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;
-            let width = ItemMenuWindow::width(font_size, current.rect.width);
-            let height = ItemMenuWindow::height(row_count, font_size);
+            let (width, height) = layout.physical_size(font_size, current.rect.width);
             let rect = cursor_menu_rect(current.rect, cursor, width, height);
             open_hidden_overlay(cx, rect, current.scale, |window, cx| {
                 let window = window.window_handle().window_id();
@@ -201,9 +193,7 @@ impl OpenItemMenu {
                     };
                     let _ = tx.try_send(input);
                 }));
-                ItemMenuWindow::new(labels)
-                    .with_title(title)
-                    .with_notes(notes)
+                menu
             })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
@@ -215,7 +205,7 @@ impl OpenItemMenu {
             window: opened,
             _subscription: subscription.expect("메뉴 구독"),
             choices,
-            row_count,
+            layout,
             cursor,
             placed: None,
             generation,
@@ -228,8 +218,7 @@ impl OpenItemMenu {
         };
         let rect = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;
-            let width = ItemMenuWindow::width(font_size, current.rect.width);
-            let height = ItemMenuWindow::height(self.row_count, font_size);
+            let (width, height) = self.layout.physical_size(font_size, current.rect.width);
             cursor_menu_rect(current.rect, self.cursor, width, height)
         });
         let id = self.window.handle().window_id().as_u64();

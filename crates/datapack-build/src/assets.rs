@@ -9,6 +9,8 @@ use dds::{ColorFormat, Decoder, Format, ImageViewMut};
 use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
+use exile_core::{chat_macros::fast_travel_icon_destinations, game::Game};
+
 use crate::config::BuildConfig;
 use crate::staging;
 
@@ -45,10 +47,16 @@ struct Icon {
     points: Option<u16>,
 }
 
-pub(crate) fn staged_files() -> impl Iterator<Item = String> {
-    ICON_KINDS
-        .into_iter()
-        .map(icon_path)
+/// `game` 팩에 넣는 아이콘 종류. 빠른 이동 아이콘은 그 게임에서 갈 수 있는 목적지만 있다.
+fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
+    ICON_KINDS.into_iter().map(str::to_owned).chain(
+        fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),
+    )
+}
+
+pub(crate) fn staged_files(game: Game) -> impl Iterator<Item = String> {
+    icon_kinds(game)
+        .map(|kind| icon_path(&kind))
         .chain(DIRECTION_STEPS.map(direction_path))
 }
 
@@ -66,7 +74,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     let incomplete = staging.join(INCOMPLETE_FILE);
     staging::mark_incomplete(&incomplete)?;
     let source_patch_file = staging.join(SOURCE_PATCH_FILE);
-    for relative in staged_files() {
+    for relative in staged_files(cfg.game) {
         staging::metadata_if_present(&staging.join(relative))?;
     }
     staging::metadata_if_present(&source_patch_file)?;
@@ -84,7 +92,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
         "아이콘 manifest 패치 {} != 원본 패치 {source_patch}",
         manifest.patch
     );
-    validate_icons(&manifest.icons)?;
+    validate_icons(&manifest.icons, cfg.game)?;
     fs::create_dir_all(staging.join("icons"))?;
     manifest
         .icons
@@ -137,12 +145,13 @@ fn build_sheet(icons_dir: &Path, staging: &Path, icons: &[Icon]) -> anyhow::Resu
     Ok(())
 }
 
-fn validate_icons(icons: &[Icon]) -> anyhow::Result<()> {
+fn validate_icons(icons: &[Icon], game: Game) -> anyhow::Result<()> {
+    let required: Vec<String> = icon_kinds(game).collect();
     let mut kinds = BTreeSet::new();
     for icon in icons {
         let kind = icon.kind.as_str();
         ensure!(
-            kind == "direction" || ICON_KINDS.contains(&kind),
+            kind == "direction" || required.iter().any(|known| known == kind),
             "알 수 없는 아이콘: {kind}"
         );
         ensure!(kinds.insert(kind), "중복 아이콘: {kind}");
@@ -162,7 +171,7 @@ fn validate_icons(icons: &[Icon]) -> anyhow::Result<()> {
             icon.sheet
         );
     }
-    for kind in ICON_KINDS.into_iter().chain(["direction"]) {
+    for kind in required.iter().map(String::as_str).chain(["direction"]) {
         ensure!(kinds.contains(kind), "필수 아이콘 누락: {kind}");
     }
     Ok(())
@@ -295,5 +304,25 @@ fn sample(source: &RgbaImage, x: f64, y: f64) -> Rgba<u8> {
     } else {
         let [r, g, b] = rgb.map(|value| (value / alpha).round() as u8);
         Rgba([r, g, b, a])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use exile_core::chat_macros::fast_travel_icon_path;
+
+    use super::*;
+
+    #[test]
+    fn fast_travel_icons_are_staged_where_the_app_loads_them() {
+        for game in [Game::Poe1, Game::Poe2] {
+            let staged: Vec<_> = staged_files(game).collect();
+            for destination in fast_travel_icon_destinations(game) {
+                assert!(
+                    staged.contains(&fast_travel_icon_path(destination)),
+                    "{destination}"
+                );
+            }
+        }
     }
 }

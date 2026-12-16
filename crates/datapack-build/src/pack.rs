@@ -215,7 +215,7 @@ fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
+fn copy_assets(staging: &Path, output: &Path, game: Game) -> anyhow::Result<String> {
     let incomplete = staging.join(assets::INCOMPLETE_FILE);
     match fs::symlink_metadata(&incomplete) {
         Ok(_) => bail!("staging 에셋 생성 미완료: {}", incomplete.display()),
@@ -240,7 +240,7 @@ fn copy_assets(staging: &Path, output: &Path) -> anyhow::Result<String> {
         )
     })?;
     fs::create_dir(output.join("icons"))?;
-    for relative in assets::staged_files() {
+    for relative in assets::staged_files(game) {
         let source = staging.join(&relative);
         copy_file(&source, &output.join(relative))
             .with_context(|| format!("staging 에셋 복사 실패: {}", source.display()))?;
@@ -717,7 +717,7 @@ fn build(
         }
     }
     require_gem_colors(&output.join("game/gems.json"))?;
-    let assets_patch = copy_assets(&staging, output)?;
+    let assets_patch = copy_assets(&staging, output, cfg.game)?;
     copy_hints(repo, build_dir, output, cfg.game)?;
     copy_anoints(repo, output, cfg.game)?;
     copy_layouts(repo, build_dir, output, cfg.game)?;
@@ -876,7 +876,7 @@ mod tests {
                 r#"{"bases":{},"uniques":[]}"#,
             )
             .unwrap();
-            for relative in assets::staged_files().chain([assets::SOURCE_PATCH_FILE.into()]) {
+            for relative in assets::staged_files(game).chain([assets::SOURCE_PATCH_FILE.into()]) {
                 let path = staging.join(relative);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, &cfg.patch).unwrap();

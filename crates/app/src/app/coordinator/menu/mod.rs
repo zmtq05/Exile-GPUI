@@ -43,6 +43,7 @@ fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
         | ActionKey::GuideHint
         | ActionKey::ZoneLayout => settings.guide.enabled,
         ActionKey::ToggleMapTracker => settings.map_tracker.enabled,
+        ActionKey::MapInfoRecall => settings.map_info.enabled,
         ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
         ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
         ActionKey::ToggleAnoints => settings.anoints.enabled,
@@ -132,6 +133,10 @@ impl Coordinator {
             } = &event
             {
                 if !module_action_enabled(&self.settings, action.key) {
+                    continue;
+                }
+                if action.key == ActionKey::MapInfoRecall {
+                    self.recall_map_info(cx, action.phase, *generation, refresh_targets);
                     continue;
                 }
                 if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
@@ -320,6 +325,34 @@ impl Coordinator {
                 }
                 MenuInput::GuideSize(size) => {
                     self.windows.guide_size = size;
+                    continue;
+                }
+                MenuInput::GuideDragStart(point) => {
+                    let placed = self.shown.guide.then_some(self.windows.guide_placement);
+                    self.guide_mover.start(point, placed.flatten());
+                    continue;
+                }
+                MenuInput::GuideResetPosition => {
+                    self.guide_mover.cancel();
+                    if self.windows.guide_preview.take().is_some() {
+                        *guide_client_changed = true;
+                    }
+                    let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+                    if self
+                        .app_state
+                        .saved
+                        .value
+                        .window_rects
+                        .contains_key("guide")
+                    {
+                        self.placement_save = self.app_state.save_guide_rect(
+                            None,
+                            active_slot,
+                            &self.app_file,
+                            self.queue.borrow().as_ref(),
+                        );
+                        *guide_client_changed = true;
+                    }
                     continue;
                 }
                 MenuInput::NotesSize(size) => {
@@ -565,6 +598,18 @@ impl Coordinator {
                     event: CheatSheetEvent::Close,
                 } => {
                     self.handle_cheatsheet_close(cx, window_id, generation);
+                    continue;
+                }
+                MenuInput::CheatSheet {
+                    window_id,
+                    generation,
+                    event: CheatSheetEvent::DigitKeys(count),
+                } => {
+                    self.handle_cheatsheet_digits(window_id, generation, count);
+                    continue;
+                }
+                MenuInput::CheatSheetDigit { index, generation } => {
+                    self.handle_cheatsheet_digit(cx, index, generation);
                     continue;
                 }
                 MenuInput::ToggleMapTracker => {

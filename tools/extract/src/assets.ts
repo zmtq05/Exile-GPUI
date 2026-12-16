@@ -2,13 +2,13 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { REPO_ROOT, openPatch, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
-import { collectIconAssets, parseIconSpec } from "./icon_spec.ts";
+import { collectIconAssets, iconsForGame, parseIconSpec } from "./icon_spec.ts";
 
 const SPEC_PATH = path.join(REPO_ROOT, "tools", "datapack", "icons.toml");
 
 async function main(): Promise<void> {
   const { game, patch } = await parsePatch("assets");
-  const spec = parseIconSpec(await readFile(SPEC_PATH, "utf8"));
+  const spec = iconsForGame(parseIconSpec(await readFile(SPEC_PATH, "utf8")), game);
   const { readGameFile } = await openPatch(game, patch);
   const { manifest, sheets } = await collectIconAssets(patch, spec, readGameFile);
   const iconsDir = path.join(rawPatchDir(game, patch), "icons");

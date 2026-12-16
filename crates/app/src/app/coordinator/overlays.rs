@@ -6,6 +6,7 @@ use exile_core::{
     input::{ActionKey, ActionPhase},
     item_menu::ItemMenu,
     layouts::{LayoutPick, Orientation},
+    map_info::MapReport,
 };
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -192,6 +193,10 @@ pub(super) struct TransientOverlays {
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
+    /// 마지막으로 Omni 키로 확인한 지도. 다시 보기 키가 이것을 다시 연다.
+    pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
+    /// 지금 열린 지도 정보 창을 다시 보기 키가 열었는지.
+    pub(super) map_info_recalled: bool,
     pub(super) cheatsheet: OverlaySlot<CheatSheetWindow>,
     pub(super) alarm: OverlaySlot<crate::ui::notepad::AlarmWindow>,
     pub(super) anoints: OverlaySlot<crate::ui::anoints::AnointsWindow>,
@@ -210,6 +215,7 @@ impl TransientOverlays {
     }
 
     pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
+        self.map_info_recalled = false;
         let (popup, links) = self.map_info.take()?;
         popup.close(cx);
         if let Some(acquire) = &self.acquire {
@@ -256,6 +262,26 @@ impl TransientOverlays {
         if let Some(popup) = menu_widget.take() {
             popup.close(cx, hook);
         }
+    }
+}
+
+/// 공용 숫자 키 슬롯을 배치도가 놓았을 때 이어받을 창.
+#[derive(Debug, PartialEq, Eq)]
+enum DigitsOwner {
+    MapRank,
+    CheatSheet,
+    /// 아이템 획득 창이 없으면 아무도 받지 않는다.
+    Acquire,
+}
+
+/// 커서를 올린 지도 위험도 행이 가장 최근에 키를 가져간 창이고, 치트시트, 획득 창 순이다.
+fn digits_after_layouts(map_rank_hovered: bool, cheatsheet_digits: bool) -> DigitsOwner {
+    if map_rank_hovered {
+        DigitsOwner::MapRank
+    } else if cheatsheet_digits {
+        DigitsOwner::CheatSheet
+    } else {
+        DigitsOwner::Acquire
     }
 }
 
@@ -504,9 +530,46 @@ impl PictureHold {
 
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .is_some_and(|popup| popup.digits != 0)
+        {
+            self.publish_cheatsheet_digits(0);
+        }
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+    }
+
+    /// 치트시트가 빌린 숫자 키 수를 훅에 알린다. 0이면 성유 창이 쓰던 키를 되살린다.
+    /// 훅은 키를 누르는 순간 커서가 창 영역 안에 있는지 다시 확인한다.
+    pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
+        use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
+        let rect = self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .and_then(|popup| popup.placed());
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            match rect.filter(|_| count != 0) {
+                // 영역을 먼저 정해야 개수를 올린 순간에도 창 밖의 숫자 키가 게임으로 간다.
+                Some(rect) => {
+                    hook.set_acquire_digits_rect(Some(rect));
+                    hook.set_acquire_digits(count, CHEATSHEET_DIGITS);
+                }
+                None => {
+                    hook.set_acquire_digits(0, CHEATSHEET_DIGITS);
+                    hook.set_acquire_digits_rect(None);
+                }
+            }
+        }
+        if count == 0
+            && let Some(acquire) = &self.overlays.acquire
+        {
+            acquire.restore_digits();
         }
     }
 
@@ -523,7 +586,7 @@ impl Coordinator {
         raised
     }
 
-    /// 배치도가 보이는 동안 숫자 키를 받는다. 닫히면 아이템 획득 창의 키를 되돌린다.
+    /// 배치도가 보이는 동안 숫자 키를 받는다. 닫히면 그 전에 숫자 키를 쓰던 창에 돌려준다.
     fn publish_layout_digits(&mut self) {
         let keys = self.overlays.guide_hint.layout_keys();
         if keys == self.overlays.guide_hint.digits {
@@ -534,11 +597,32 @@ impl Coordinator {
             return;
         };
         if keys > 0 {
+            // 치트시트가 남긴 창 영역 제한을 풀어야 배치도 위가 아니어도 키를 받는다.
+            hook.set_acquire_digits_rect(None);
             hook.set_acquire_digits(keys, LAYOUT_DIGITS);
-        } else {
-            hook.set_acquire_digits(0, 0);
-            if let Some(acquire) = &self.overlays.acquire {
-                acquire.restore_digits();
+            return;
+        }
+        let map_rank = self
+            .overlays
+            .map_info
+            .as_ref()
+            .is_some_and(|(popup, _)| popup.rank_hover().is_some());
+        let cheatsheet = self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .map_or(0, |popup| popup.digits);
+        match digits_after_layouts(map_rank, cheatsheet != 0) {
+            DigitsOwner::MapRank => hook.set_acquire_digits(
+                crate::ui::map_info::RANK_KEYS.len() as u8,
+                crate::ui::map_info::MAP_RANK_DIGITS,
+            ),
+            DigitsOwner::CheatSheet => self.publish_cheatsheet_digits(cheatsheet),
+            DigitsOwner::Acquire => {
+                hook.set_acquire_digits(0, 0);
+                if let Some(acquire) = &self.overlays.acquire {
+                    acquire.restore_digits();
+                }
             }
         }
     }
@@ -773,6 +857,16 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn closing_layouts_hands_digits_back_to_the_window_that_still_uses_them() {
+        use super::{DigitsOwner, digits_after_layouts};
+        // 지도 위험도 행에 커서를 둔 채 배치도를 열었다 닫으면 위험도 키가 돌아온다.
+        assert_eq!(digits_after_layouts(true, false), DigitsOwner::MapRank);
+        assert_eq!(digits_after_layouts(true, true), DigitsOwner::MapRank);
+        assert_eq!(digits_after_layouts(false, true), DigitsOwner::CheatSheet);
+        assert_eq!(digits_after_layouts(false, false), DigitsOwner::Acquire);
+    }
+
     #[test]
     fn layout_picks_are_kept_per_area_instance_and_the_oldest_is_dropped() {
         use exile_core::layouts::{LayoutPick, ZoneFile};

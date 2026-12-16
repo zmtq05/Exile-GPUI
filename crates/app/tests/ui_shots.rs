@@ -43,6 +43,7 @@ use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
     layouts::{LayoutPick, ZoneFile, zone_files},
+    log::LogEvent,
     settings::{Hotkey, SettingKey, Settings},
 };
 #[cfg(windows)]
@@ -93,12 +94,33 @@ fn capture_ui() -> Result<()> {
     let condition_list = home.path().join("search_conditions.toml");
     let layouts = layout_fixture(home.path())?;
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
+    let user_sheets = home.path().join("cheatsheets");
+    std::fs::create_dir_all(&user_sheets)?;
+    sample_sheet_picture().save(user_sheets.join("붙여넣기 01.png"))?;
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 40, 40, 255]))
+        .save(user_sheets.join("유물 시세.png"))?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
     base.chat_macros.fast_travel.truncate(2);
     base.chat_macros.custom.truncate(1);
     let model = fixtures::session(&fixtures, &base)?;
+    // The fixture character is level 8: a level 8 area is inside the XP safe zone, 15 is not.
+    let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
+        .into_iter()
+        .map(|(name, level)| {
+            let mut model = fixtures::session(&fixtures, &base)?;
+            model.session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: "SyntheticCombatArea".into(),
+                    level,
+                    seed: None,
+                },
+                0,
+            );
+            Ok((name, model))
+        })
+        .collect::<Result<Vec<_>>>()?;
     #[cfg(windows)]
     let work = {
         exile_platform::dpi::enable_per_monitor_v2()?;
@@ -313,6 +335,12 @@ fn capture_ui() -> Result<()> {
                     GuidePanel::new(model.clone(), cx)
                 })
                 .await;
+            for (name, xp_model) in xp_models {
+                let xp_model = cx.new(|_| xp_model);
+                gallery
+                    .shot(cx, name, (440, 232), |_, cx| GuidePanel::new(xp_model, cx))
+                    .await;
+            }
             gallery
                 .shot(cx, "pob-notes", (440, 300), |_, cx| {
                     let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
@@ -353,6 +381,14 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .shot(
+                    cx,
+                    "item-menu-fast-travel",
+                    fast_travel_menu().physical_size(FONT_SIZE, 640),
+                    move |_, _| fast_travel_menu(),
+                )
+                .await;
             let rows = search_rows();
             let size = (
                 search_menu::menu_width(FONT_SIZE, 640),
@@ -377,6 +413,18 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "cheatsheets", (760, 540), |_, _| {
                     CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                })
+                .await;
+            gallery
+                .shot(cx, "cheatsheets-image", (760, 540), |_, cx| {
+                    let mut view =
+                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                            .with_user_sheets(exile_app::ui::cheatsheets::scan_user_sheets(
+                                &user_sheets,
+                            ))
+                            .with_user_dir(user_sheets.clone());
+                    view.select_user_digit(0, cx);
+                    view
                 })
                 .await;
             gallery
@@ -847,6 +895,17 @@ impl Gallery {
     }
 }
 
+/// 게임 안 빠른 이동 메뉴. 갤러리 팩에는 그림이 없어 글자 첫머리가 대신 나온다.
+fn fast_travel_menu() -> ItemMenuWindow {
+    ItemMenuWindow::new(
+        exile_core::chat_macros::FAST_TRAVEL_DESTINATIONS
+            .map(|dest| format!("/{dest}").into())
+            .into(),
+    )
+    .with_title("빠른 이동")
+    .with_icon_row()
+}
+
 fn search_rows() -> Vec<MenuRow> {
     let mut rows: Vec<MenuRow> = ["이동 속도", "생명력"]
         .into_iter()
@@ -860,4 +919,23 @@ fn search_rows() -> Vec<MenuRow> {
         .collect();
     rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
     rows
+}
+
+/// A table-like stand-in for a pasted community cheat sheet.
+fn sample_sheet_picture() -> image::RgbaImage {
+    let (width, height) = (640u32, 300u32);
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let header = y < 40;
+        let grid = x % 160 == 0 || y % 40 == 0 || x == width - 1 || y == height - 1;
+        let pixel = if grid {
+            [90, 84, 70, 255]
+        } else if header {
+            [58, 48, 32, 255]
+        } else if (y / 40) % 2 == 0 {
+            [26, 26, 30, 255]
+        } else {
+            [34, 34, 38, 255]
+        };
+        image::Rgba(pixel)
+    })
 }

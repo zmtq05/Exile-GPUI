@@ -83,14 +83,38 @@ fn saved_guide_keeps_its_outer_edge_and_grows_up_to_client_top() {
             height: 200,
         }
     );
+    // 위쪽 공간보다 긴 내용은 자르지 않고 창 맨 위에 붙여 아래로 늘린다.
     assert_eq!(
         guide_rect(client, Some(saved), content(700, 900), 14),
         PhysicalRect {
             y: 100,
-            height: 400,
+            height: 900,
             ..saved
         }
     );
+}
+
+#[test]
+fn a_short_guide_saved_at_the_top_shows_a_longer_page_in_full() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    // 짧은 페이지를 게임 창 맨 위로 끌어다 놓은 위치.
+    let short = guide_rect(client, None, content(440, 120), 14);
+    let saved = PhysicalRect {
+        y: client.y,
+        ..short
+    };
+    let long = guide_rect(client, Some(saved), content(440, 400), 14);
+    assert_eq!(long.height, 400);
+    assert_eq!(long.y, client.y);
+    assert_eq!(long.x, saved.x);
+    // 게임 창보다 긴 내용만 게임 창 높이로 자른다.
+    let huge = guide_rect(client, Some(saved), content(440, 5000), 14);
+    assert_eq!((huge.y, huge.height), (client.y, client.height));
 }
 
 #[test]
@@ -174,12 +198,14 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
+    assert!(cx.debug_bounds("guide-xp-safe").is_some());
     model.update(cx, |model, cx| {
         model.session.apply_log(&area(25), 0);
         cx.notify();
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
+    assert!(cx.debug_bounds("guide-xp-safe").is_none());
 
     model.update(cx, |model, cx| {
         model.session.reload_guide(self::guide("가")).unwrap();
@@ -214,8 +240,9 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
     let sink = sizes.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentSize(size) = *event;
-            sink.borrow_mut().push(size.width);
+            if let GuidePanelEvent::ContentSize(size) = *event {
+                sink.borrow_mut().push(size.width);
+            }
         })
         .detach();
         GuidePanel::new(model.clone(), cx)
@@ -337,8 +364,9 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let sink = heights.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentSize(PhysicalSize { height, .. }) = *event;
-            sink.borrow_mut().push(height);
+            if let GuidePanelEvent::ContentSize(PhysicalSize { height, .. }) = *event {
+                sink.borrow_mut().push(height);
+            }
         })
         .detach();
         GuidePanel::new(model.clone(), cx)
@@ -552,4 +580,41 @@ fn footer_shows_the_next_pob_milestone_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
+}
+
+#[test]
+fn drag_handle_reports_where_it_was_drawn() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let guide = guide("가");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (panel, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
+    let handle = panel
+        .read_with(cx, |panel, _| panel.drag_handle())
+        .get()
+        .unwrap();
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert_eq!(handle.x, (f32::from(drawn.left()) * scale).ceil() as i32);
+    assert_eq!(handle.y, (f32::from(drawn.top()) * scale).ceil() as i32);
+    // 클릭 투과를 끄는 영역은 손잡이가 그려진 영역을 넘지 않는다.
+    assert!(handle.x as f32 + handle.width as f32 <= f32::from(drawn.right()) * scale);
+    assert!(handle.y as f32 + handle.height as f32 <= f32::from(drawn.bottom()) * scale);
+    assert!(handle.width > 0 && handle.height > 0);
 }

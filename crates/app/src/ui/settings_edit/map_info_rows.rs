@@ -64,6 +64,30 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .when(!settings.enabled, |group| group.opacity(0.55)),
             )
+            .child(
+                theme::settings_card_rows(
+                    [
+                        self.key_row(
+                            MapInfoRecall,
+                            self.edits.pending.pending().hotkeys.map_info_recall,
+                            scale,
+                            cx,
+                        ),
+                        self.toggle_row_enabled(
+                            MapInfoRecallHold,
+                            MapInfoRecallHold.label(),
+                            settings.recall_hold,
+                            settings.enabled,
+                            scale,
+                            cx,
+                        ),
+                    ],
+                    theme,
+                    scale,
+                )
+                .flex_shrink_0()
+                .when(!settings.enabled, |group| group.opacity(0.55)),
+            )
             .child({
                 let customized = all_rules()
                     .iter()

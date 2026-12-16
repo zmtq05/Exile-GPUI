@@ -30,6 +30,7 @@ use crate::{
     ui::{
         DebugState, LastLogLineChanged, SessionModel,
         acquire_popup::Input as AcquireInput,
+        cheatsheets::CHEATSHEET_DIGITS,
         guide_hint::{LAYOUT_DIGITS, LayoutAction},
         map_info::MAP_RANK_DIGITS,
         settings_window::SettingsStore,
@@ -464,6 +465,8 @@ pub(super) fn hook_pump(
                                 MenuInput::MapRankDigit { index, generation }
                             } else if id == LAYOUT_DIGITS {
                                 MenuInput::LayoutAction(LayoutAction::Key(row))
+                            } else if id == CHEATSHEET_DIGITS {
+                                MenuInput::CheatSheetDigit { index, generation }
                             } else {
                                 MenuInput::Acquire {
                                     id,

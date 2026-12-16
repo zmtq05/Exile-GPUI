@@ -1,11 +1,18 @@
 use std::{cell::RefCell, fs, rc::Rc};
 
 use exile_app::ui::{
-    cheatsheets::{CheatSheetEvent, CheatSheetView, UserSheetEntry, scan_user_sheets},
+    cheatsheets::{
+        CheatSheetEvent, CheatSheetView, ClipboardReader, MAX_USER_SHEETS, NO_CLIPBOARD_IMAGE,
+        UserSheetEntry, save_user_sheet, scan_user_sheets,
+    },
     theme::{self, Theme},
 };
 use exile_core::{cheatsheets::SheetTab, game::Game};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use exile_platform::clipboard::ClipboardImage;
+use gpui::{
+    Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px, size,
+};
 
 fn open(
     app: &mut TestAppContext,
@@ -520,4 +527,187 @@ fn betrayal_columns_align_and_legend_stays_below_the_table() {
     }
     assert!(legend.top() > header.bottom());
     assert!(cx.debug_bounds("cheatsheet-data-3.30").is_some());
+}
+
+#[test]
+fn pasted_images_get_the_next_free_name_and_never_overwrite() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("cheatsheets");
+    let pixel = |a| [10, 20, 30, a].repeat(6);
+    let first = save_user_sheet(&dir, 3, 2, pixel(0)).unwrap();
+    assert_eq!(first, dir.join("붙여넣기 01.png"));
+    // 알파가 모두 0이면 불투명으로 저장한다.
+    let saved = image::open(&first).unwrap().to_rgba8();
+    assert_eq!((saved.width(), saved.height()), (3, 2));
+    assert!(saved.pixels().all(|p| p.0 == [10, 20, 30, 255]));
+
+    fs::write(dir.join("붙여넣기 02.jpg"), b"x").unwrap();
+    let third = save_user_sheet(&dir, 3, 2, pixel(128)).unwrap();
+    assert_eq!(third, dir.join("붙여넣기 03.png"));
+    let saved = image::open(&third).unwrap().to_rgba8();
+    assert!(saved.pixels().all(|p| p.0 == [10, 20, 30, 128]));
+}
+
+#[test]
+fn pasting_rejects_bad_sizes_and_a_full_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let error = save_user_sheet(dir, 4097, 1, vec![0; 4097 * 4]).unwrap_err();
+    assert!(error.contains("4097×1"), "{error}");
+    assert!(save_user_sheet(dir, 2, 2, vec![0; 4]).is_err());
+    assert!(save_user_sheet(dir, 0, 0, Vec::new()).is_err());
+    assert!(fs::read_dir(dir).unwrap().next().is_none());
+
+    for index in 0..MAX_USER_SHEETS {
+        image::RgbImage::new(1, 1)
+            .save(dir.join(format!("{index:02}.png")))
+            .unwrap();
+    }
+    let error = save_user_sheet(dir, 1, 1, vec![1, 2, 3, 255]).unwrap_err();
+    assert!(error.contains("16개"), "{error}");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), MAX_USER_SHEETS);
+}
+
+#[test]
+fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["a.png", "b.png"] {
+        image::RgbImage::from_pixel(40, 20, image::Rgb([1, 2, 3]))
+            .save(temp.path().join(name))
+            .unwrap();
+    }
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_with_user_sheets(
+        &mut app,
+        Game::Poe2,
+        SheetTab::for_game(Game::Poe2)[0],
+        scan_user_sheets(temp.path()),
+    );
+    let shown = |cx: &mut VisualTestContext, file: &str| {
+        let selector: &str = format!("cheatsheet-user-file:{file}").leak();
+        cx.debug_bounds(selector).is_some() && cx.debug_bounds("cheatsheet-user-image").is_some()
+    };
+    cx.update(|_, app| view.update(app, |view, cx| view.select_user_digit(1, cx)));
+    cx.run_until_parked();
+    assert!(shown(cx, "b.png"));
+    assert!(cx.debug_bounds("cheatsheet-user-hint").is_some());
+    // 없는 번호는 무시한다.
+    cx.update(|_, app| view.update(app, |view, cx| view.select_user_digit(5, cx)));
+    cx.run_until_parked();
+    assert!(shown(cx, "b.png"));
+
+    let wheel = |cx: &mut VisualTestContext, lines: f32| {
+        let position = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    // 아래로 굴려도 마지막 탭에서 멈춘다.
+    wheel(cx, -3.);
+    assert!(shown(cx, "b.png"));
+    // 위로 한 칸이면 이미지 a, 한 칸 더면 마지막 기본 탭이다. 한 줄이 안 되면 모아 둔다.
+    wheel(cx, 3.);
+    assert!(shown(cx, "a.png"));
+    wheel(cx, 0.4);
+    assert!(shown(cx, "a.png"));
+    wheel(cx, 0.6);
+    assert!(cx.debug_bounds("cheatsheet-user-image").is_none());
+    assert!(cx.debug_bounds("cheatsheet-legend").is_some());
+    let last_builtin = *SheetTab::for_game(Game::Poe2).last().unwrap();
+    assert_eq!(cx.read(|cx| view.read(cx).active_tab()), last_builtin);
+}
+
+fn open_with_clipboard(
+    app: &mut TestAppContext,
+    dir: std::path::PathBuf,
+    read: ClipboardReader,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_user_dir(dir)
+            .with_clipboard(read)
+    });
+    cx.simulate_resize(size(px(760.), px(540.)));
+    cx.run_until_parked();
+    (view, cx)
+}
+
+fn click_paste(cx: &mut VisualTestContext) {
+    let center = cx.debug_bounds("cheat-sheet-paste").unwrap().center();
+    cx.simulate_click(center, Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[test]
+fn paste_button_saves_the_clipboard_picture_and_opens_its_tab() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    assert!(cx.debug_bounds("cheat-sheet-paste").is_none());
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("cheatsheets");
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_with_clipboard(&mut app, dir.clone(), || {
+        Ok(Some(ClipboardImage {
+            width: 40,
+            height: 20,
+            rgba: [200, 100, 50, 255].repeat(800),
+        }))
+    });
+    click_paste(cx);
+    let saved = scan_user_sheets(&dir);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].path, dir.join("붙여넣기 01.png"));
+    assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
+    assert!(
+        cx.debug_bounds("cheatsheet-user-file:붙여넣기 01.png")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
+    assert!(cx.read(|cx| view.read(cx).paste_error().is_none()));
+    // 두 번째 붙여넣기는 새 이름으로 저장하고 그 탭을 연다.
+    click_paste(cx);
+    assert_eq!(scan_user_sheets(&dir).len(), 2);
+    assert!(
+        cx.debug_bounds("cheatsheet-user-file:붙여넣기 02.png")
+            .is_some()
+    );
+}
+
+#[test]
+fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
+    for (read, expected) in [
+        ((|| Ok(None)) as ClipboardReader, NO_CLIPBOARD_IMAGE),
+        (
+            || Err("클립보드를 열 수 없습니다".to_owned()),
+            "클립보드를 열 수 없습니다",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("cheatsheets");
+        let mut app = TestAppContext::single();
+        let (view, cx) = open_with_clipboard(&mut app, dir.clone(), read);
+        click_paste(cx);
+        assert!(cx.debug_bounds("cheatsheet-paste-error").is_some());
+        assert_eq!(
+            cx.read(|cx| view.read(cx).paste_error().map(str::to_owned)),
+            Some(expected.to_owned())
+        );
+        assert!(scan_user_sheets(&dir).is_empty());
+        // 탭을 바꾸면 오류를 지운다.
+        let tab = cx.debug_bounds("cheat-sheet-tab-침공").unwrap().center();
+        cx.simulate_click(tab, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("cheatsheet-paste-error").is_none());
+    }
 }

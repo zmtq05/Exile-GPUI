@@ -2510,7 +2510,11 @@ fn map_tracker_display_and_tracking_toggles_save() {
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
     opened.click("settings-hide_when_paused");
     opened.click("settings-track_side_areas");
-    opened.click("settings-track_league_mechanics");
+    opened.click("settings-mechanic-harvest:true");
+    opened.click("settings-mechanic-blight:true");
+    opened.click("settings-mechanic-blight:false");
+    assert!(opened.shows("settings-mechanic-blight:true"));
+    assert!(opened.shows("settings-mechanic-harvest:false"));
     opened.click("settings-portal_reminder");
     assert!(opened.shows("settings-change-count:변경 4개"));
     opened.click("settings-apply");
@@ -2519,8 +2523,26 @@ fn map_tracker_display_and_tracking_toggles_save() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.map_tracker.hide_when_paused);
     assert!(!saved.map_tracker.track_side_areas);
-    assert!(!saved.map_tracker.track_league_mechanics);
+    assert_eq!(saved.map_tracker.untracked_mechanics, ["harvest"]);
     assert!(saved.map_tracker.portal_reminder);
+}
+
+#[test]
+fn map_info_recall_hold_toggle_saves_and_follows_the_module_switch() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    assert!(opened.shows("settings-map_info_recall-value:(없음)"));
+    opened.click("settings-map_info-enabled");
+    opened.click("settings-recall_hold");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-map_info-enabled");
+    opened.click("settings-recall_hold");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.map_info.enabled);
+    assert!(!saved.map_info.recall_hold);
 }
 
 #[test]
@@ -2532,7 +2554,7 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
     for toggle in [
         "settings-hide_when_paused",
         "settings-track_side_areas",
-        "settings-track_league_mechanics",
+        "settings-mechanic-harvest:true",
         "settings-portal_reminder",
     ] {
         opened.click(toggle);

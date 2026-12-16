@@ -373,6 +373,7 @@ impl Coordinator {
             }
             MenuEffect::MapInfo { report, links } => {
                 self.overlays.close_map_info(cx);
+                self.overlays.last_map_info = Some((report.clone(), links.clone()));
                 if let Some(popup) = self.overlays.gem_links.take() {
                     popup.close(cx, hook);
                 }

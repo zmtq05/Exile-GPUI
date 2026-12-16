@@ -34,3 +34,35 @@ minimap = [11, 7]
 sprite = "Common/FourIconArrowSmall"
 # 원본 화살표는 오른쪽을 가리킨다 (위=0, 시계방향).
 points = 90
+
+# 빠른 이동 목적지: 세계 지도 웨이포인트 핀. game이 있으면 그 게임 팩에만 넣는다.
+[travel_hideout]
+sprite = "InGame/WorldPanelHideoutWaypointPinIcon"
+
+[travel_guild]
+sprite = "InGame/WorldPanelGuildWaypointPinIcon"
+
+[travel_kingsmarch]
+sprite = "InGame/WorldPanelKingsmarchWaypointPinIcon"
+game = "poe1"
+
+[travel_monastery]
+# 균열 리그 허브(Monastery of the Keepers)는 지도에서 균열 핀을 쓴다.
+sprite = "InGame/WorldPanelBreachWaypointPinIcon"
+game = "poe1"
+
+[travel_menagerie]
+sprite = "InGame/WorldPanelBestiaryWaypointPinIcon"
+game = "poe1"
+
+[travel_heist]
+sprite = "InGame/WorldPanelRogueHarbourWaypointPinIcon"
+game = "poe1"
+
+[travel_sanctum]
+sprite = "InGame/WorldPanelSanctumWaypointPinIcon"
+game = "poe1"
+
+[travel_delve]
+sprite = "InGame/WorldPanelDelveWaypointPinIcon"
+game = "poe1"

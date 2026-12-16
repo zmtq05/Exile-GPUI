@@ -1,4 +1,4 @@
-use exile_core::input::Mode;
+use exile_core::input::{ActionPhase, Mode};
 use exile_platform::{game, hook::HookEvent};
 use gpui::{AsyncApp, WindowId};
 
@@ -179,6 +179,50 @@ impl Coordinator {
         reset_wheel(hook);
     }
 
+    /// 마지막으로 확인한 지도의 정보를 다시 연다. 화면 검사는 하지 않는다.
+    pub(super) fn recall_map_info(
+        &mut self,
+        cx: &mut AsyncApp,
+        phase: ActionPhase,
+        generation: u64,
+        refresh_targets: &mut bool,
+    ) {
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        let hold = self.settings.map_info.recall_hold;
+        let recalled = self.overlays.map_info_recalled && self.overlays.map_info.is_some();
+        match phase {
+            ActionPhase::Press if recalled && !hold => {
+                self.overlays.close_map_info(cx);
+            }
+            ActionPhase::Press => {
+                let Some((report, links)) = self.overlays.last_map_info.clone() else {
+                    self.windows.notices.push(UiNotice::new(
+                        "map-info-recall",
+                        "다시 볼 지도가 없습니다. 지도에 Omni 키를 눌러 먼저 확인하세요.",
+                        NoticeLevel::Info,
+                    ));
+                    return;
+                };
+                self.apply_menu_effect(
+                    cx,
+                    MenuEffect::MapInfo { report, links },
+                    None,
+                    refresh_targets,
+                );
+                self.overlays.map_info_recalled = self.overlays.map_info.is_some();
+            }
+            ActionPhase::Release if recalled && hold => {
+                self.overlays.close_map_info(cx);
+            }
+            ActionPhase::Release
+            | ActionPhase::Pending
+            | ActionPhase::Short
+            | ActionPhase::Long => {}
+        }
+    }
+
     pub(super) fn handle_map_info_dismissal(
         &mut self,
         cx: &mut AsyncApp,
@@ -210,6 +254,47 @@ impl Coordinator {
                 .is_some_and(|popup| popup.id() == window_id)
         {
             self.close_cheatsheet(cx);
+        }
+    }
+
+    /// 커서가 치트시트 위에 있는 동안만 숫자 키를 빌린다. 떠나면 성유 창 등에 돌려준다.
+    pub(super) fn handle_cheatsheet_digits(
+        &mut self,
+        window_id: WindowId,
+        generation: u64,
+        count: u8,
+    ) {
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        let Some(popup) = self
+            .overlays
+            .cheatsheet
+            .as_mut()
+            .filter(|popup| popup.id() == window_id)
+        else {
+            return;
+        };
+        // 아직 화면에 놓이지 않은 창은 영역이 없어 숫자 키를 빌리지 않는다.
+        let count = if popup.placed().is_some() { count } else { 0 };
+        popup.digits = count;
+        self.publish_cheatsheet_digits(count);
+    }
+
+    pub(super) fn handle_cheatsheet_digit(
+        &mut self,
+        cx: &mut AsyncApp,
+        index: usize,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && let Some(popup) = self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .filter(|popup| popup.digits != 0)
+        {
+            popup.select_user_digit(cx, index);
         }
     }
 
