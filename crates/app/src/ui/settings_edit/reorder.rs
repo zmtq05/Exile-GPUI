@@ -1,6 +1,3 @@
-//! Drag-to-reorder for settings lists: a grip starts the drag, rows accept drops of their own
-//! group, and the preview is drawn over the lifted element at its measured size.
-
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
@@ -19,10 +16,8 @@ pub(super) struct DraggedRow {
     label: SharedString,
     prefix: Option<SharedString>,
     suffix: Option<SharedString>,
-    /// Last painted bounds of the element the preview copies.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     scroll_frame_pending: Rc<Cell<bool>>,
-    /// Offset from the grabbed point's element to the copied element.
     shift: Point<Pixels>,
 }
 
@@ -62,7 +57,6 @@ impl DraggedRow {
         self
     }
 
-    /// Record `element`'s painted bounds so the preview can match its size and position.
     pub(super) fn measure<E: ParentElement + Styled>(&self, element: E) -> E {
         let bounds = self.bounds.clone();
         element.relative().child(
@@ -73,7 +67,6 @@ impl DraggedRow {
     }
 
     fn preview(&self, offset: Point<Pixels>, window: &Window) -> Self {
-        // `offset` is the cursor inside the grabbed element; shift the preview onto the copied one.
         let grabbed = window.mouse_position() - offset;
         Self {
             group: self.group.clone(),
@@ -81,7 +74,6 @@ impl DraggedRow {
             prefix: self.prefix.clone(),
             suffix: self.suffix.clone(),
             bounds: self.bounds.clone(),
-            // Pending scroll callbacks belong to the drag payload, whose lifetime ends on drop.
             scroll_frame_pending: Rc::default(),
             shift: self.bounds.get().origin - grabbed,
             ..*self
@@ -137,7 +129,6 @@ fn start_drag(
     cx.new(|_| preview)
 }
 
-/// Grip that starts a row drag; faint until its row is hovered or selected.
 pub(super) fn grip(
     row: DraggedRow,
     enabled: bool,
@@ -171,7 +162,6 @@ pub(super) fn grip(
         })
 }
 
-/// Accept drops from the same group; a 2px accent line marks where the row will land.
 pub(super) fn drop_target(
     row: Div,
     group: impl Into<SharedString>,
@@ -196,7 +186,6 @@ pub(super) fn drop_target(
             if dragged.group != group || dragged.index == index {
                 return style;
             }
-            // Keep the box size: the unlit side trades its border for padding.
             let style = style.border_color(theme::ACCENT);
             let zero = gpui::px(0.);
             match (vertical, dragged.index < index) {
@@ -213,7 +202,6 @@ pub(super) fn drop_target(
         }))
 }
 
-/// Scroll `handle` while a row is dragged within `edge` of its top or bottom.
 pub(super) fn auto_scroll(
     handle: &ScrollHandle,
     edge: Pixels,
@@ -234,7 +222,6 @@ pub(super) fn auto_scroll(
                             edge_scroll_offset(&handle, edge, window.mouse_position())
                     {
                         handle.set_offset(offset);
-                        // Repaint the drop indicator and schedule another step if still at the edge.
                         window.refresh();
                     }
                 }
@@ -265,7 +252,6 @@ fn edge_scroll_offset(
     (next != offset.y).then_some(point(offset.x, next))
 }
 
-/// Move one item so it lands at `to`, shifting the rows in between.
 pub(super) fn move_item<T>(rows: &mut Vec<T>, from: usize, to: usize) -> bool {
     if from == to || from >= rows.len() || to >= rows.len() {
         return false;

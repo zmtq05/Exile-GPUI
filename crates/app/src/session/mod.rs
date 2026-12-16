@@ -174,6 +174,13 @@ impl SlotSummary {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlotSaveFollowUp {
+    None,
+    ReportFailure,
+    FlushPending,
+}
+
 pub struct Session {
     pack: Arc<DataPack>,
     pub(crate) anoints: (
@@ -211,9 +218,7 @@ pub struct Session {
     campaign_log_paused: bool,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
-    /// Running totals per act of the fastest finished run, from `campaign-runs.csv`.
     campaign_best: Option<Vec<u64>>,
-    /// Other characters (party members) whose level-up was already noticed this run.
     other_characters: std::collections::HashSet<String>,
 }
 
@@ -641,13 +646,9 @@ impl Session {
                 }
             }
         }
-        // Re-importing into a slot updates the same character's build, so its guide position,
-        // acquired gems, gem choices and other records stay. Gem records are keyed by gem
-        // id: gems the new PoB lacks are ignored by planning and return if it adds them back.
-        // Only the selections indexed by the old PoB's sets and trees start over, below.
         let previous = self.bank.entries.get(&token.slot);
         let mut state = previous.map_or_else(SlotState::default, |previous| SlotState {
-            progress: previous.saved_progress(),
+            progress: previous.progress_snapshot(),
             ..previous.state.clone()
         });
         if self.game() == Game::Poe1 {
@@ -655,7 +656,6 @@ impl Session {
         }
         state.skill_set_selection = initial_skill_selection(&imported.pob);
         state.tree_selection = initial_tree_selection(&imported.pob);
-        // A stage from the previous PoB names another tree list; follow the character level.
         if let Some(stage) = state
             .last_level
             .and_then(|level| imported.pob.tree_for_level(level, &state.tree_selection))
@@ -739,27 +739,36 @@ impl Session {
         })
     }
 
-    /// Returns true on the first failure of a streak.
-    pub(crate) fn slot_save_failed(&mut self, slot: u8, now: Instant) -> bool {
+    pub(crate) fn finish_slot_save(
+        &mut self,
+        slot: u8,
+        saved: &Result<(), String>,
+        now: Instant,
+    ) -> SlotSaveFollowUp {
         let Some(runtime) = self.bank.entries.get_mut(&slot) else {
-            // Failed removals are reported by the queue's existing removal path.
-            return true;
+            return match saved {
+                Ok(()) => SlotSaveFollowUp::None,
+                Err(_) => SlotSaveFollowUp::ReportFailure,
+            };
         };
-        runtime.dirty = true;
-        runtime
-            .save_retry
-            .replace(crate::slots::SaveRetry::WaitingUntil(
-                now + Duration::from_secs(3),
-            ))
-            .is_none()
-    }
-
-    /// Returns true when an edit made during a retry can now be flushed.
-    pub(crate) fn slot_save_succeeded(&mut self, slot: u8) -> bool {
-        self.bank
-            .entries
-            .get_mut(&slot)
-            .is_some_and(|runtime| runtime.save_retry.take().is_some() && runtime.dirty)
+        match saved {
+            Ok(()) => {
+                if runtime.save_retry.take().is_some() && runtime.dirty {
+                    SlotSaveFollowUp::FlushPending
+                } else {
+                    SlotSaveFollowUp::None
+                }
+            }
+            Err(_) => {
+                runtime.dirty = true;
+                let retry = crate::slots::SaveRetry::WaitingUntil(now + Duration::from_secs(3));
+                if runtime.save_retry.replace(retry).is_none() {
+                    SlotSaveFollowUp::ReportFailure
+                } else {
+                    SlotSaveFollowUp::None
+                }
+            }
+        }
     }
 
     pub fn final_slot_saves(&mut self) -> Vec<SlotSnapshot> {

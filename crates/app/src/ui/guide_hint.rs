@@ -133,7 +133,6 @@ pub(super) fn load_picture(
     Ok(picture)
 }
 
-/// 배치도 창에서 누른 것. 숫자 키는 훅이 `LAYOUT_DIGITS` 세대로 보낸다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayoutAction {
     Key(u8),
@@ -142,10 +141,8 @@ pub enum LayoutAction {
     Reset,
 }
 
-/// 배치도 숫자 키의 획득 세대. 지도 순위 키 바로 아래 값을 쓴다.
 pub(crate) const LAYOUT_DIGITS: u64 = crate::ui::map_info::MAP_RANK_DIGITS - 1;
 
-/// 다음 단서 미리 보기 한 장의 원본 대비 너비. 한 줄에 네 장이 들어간다.
 const THUMB_WEIGHT: f32 = 0.23;
 const THUMBS_PER_ROW: usize = 4;
 
@@ -153,7 +150,6 @@ struct Item {
     image: Arc<RenderImage>,
     size: (f32, f32),
     key: Option<u8>,
-    /// 돌리거나 뒤집을 수 있는 배치도 그림의 변형 이름.
     turnable: Option<String>,
 }
 
@@ -164,7 +160,6 @@ struct NextClues {
 }
 
 pub struct GuideHintPictures {
-    /// 배치도면 지역의 그림 목록. 단서를 고를 때 다시 읽지 않고 쓴다.
     files: Vec<ZoneFile>,
     items: Vec<Item>,
     next: NextClues,
@@ -172,11 +167,9 @@ pub struct GuideHintPictures {
     layouts: bool,
     factor: f32,
     gap: f32,
-    // 그림은 배경 스레드에서 읽어 넘기므로 `Send`여야 한다.
     on_action: Option<Arc<dyn Fn(LayoutAction) + Send + Sync>>,
 }
 
-/// 돌리고 뒤집은 그림을 새로 만든다. 원본은 그림 캐시에 그대로 둔다.
 fn oriented(picture: DecodedPicture, orientation: Orientation) -> DecodedPicture {
     if orientation.is_identity() {
         return picture;
@@ -284,7 +277,6 @@ impl GuideHintPictures {
         })
     }
 
-    /// 창 밖에서 그릴 때(갤러리) 배율과 간격, 누른 것을 받을 곳을 정한다.
     pub fn preview(
         mut self,
         factor: f32,
@@ -297,7 +289,6 @@ impl GuideHintPictures {
         self
     }
 
-    /// 다음 단서 미리 보기는 네 장씩 한 줄로 묶어 세로 열의 한 칸으로 센다.
     fn sizes(&self) -> Vec<(f32, f32)> {
         let mut sizes: Vec<_> = self.items.iter().map(|item| item.size).collect();
         if !self.next.items.is_empty() {
@@ -478,7 +469,6 @@ impl Render for GuideHintPictures {
                     }))
             })
             .collect::<Vec<_>>();
-        // 미리 보기 전체가 한 번의 클릭 대상이다. 배지는 첫 줄에만 둔다.
         let next = (!rows.is_empty()).then(|| {
             div()
                 .relative()
@@ -516,7 +506,6 @@ impl Render for GuideHintPictures {
     }
 }
 
-// 배경 스레드에서 읽은 그림을 채널로 넘긴다. Windows 밖에서도 빌드할 때 잡히게 둔다.
 const _: fn() = || {
     fn send<T: Send>() {}
     send::<LoadedHints>();
@@ -606,7 +595,6 @@ impl GuideHintWindow {
             placed: plan.rect,
         };
         let hwnd = hint.window.hwnd();
-        // 배치도는 단서를 클릭해 고르고 돌릴 수 있어야 한다. 활성화는 하지 않는다.
         let mode = if layouts {
             WindowMode::Interactive
         } else {
@@ -651,12 +639,10 @@ impl GuideHintWindow {
         true
     }
 
-    /// 배치도 창이면 그 지역의 그림 목록.
     pub(crate) fn layout_files(&self) -> Option<&[ZoneFile]> {
         self.layouts.then_some(self.files.as_slice())
     }
 
-    /// 배치도 창이 받는 숫자 키 수.
     pub(crate) fn layout_keys(&self) -> Option<u8> {
         self.layouts.then_some(self.keys)
     }
@@ -763,7 +749,6 @@ mod tests {
             changed: false,
         };
         let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
-        // 미리 보기 다섯 장은 네 장, 한 장 두 줄이다.
         assert_eq!(
             pictures.sizes(),
             [(100., 50.), (66., 33.), (100., 11.5), (100., 11.5)]
@@ -794,7 +779,6 @@ mod tests {
     fn turned_layouts_swap_width_and_height_and_move_pixels() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
-        // 왼쪽 위 한 칸만 흰색인 4×2 그림.
         let mut source = image::RgbImage::new(4, 2);
         source.put_pixel(0, 0, image::Rgb([255, 255, 255]));
         source.save(&path).unwrap();
@@ -830,7 +814,6 @@ mod tests {
         image::RgbImage::new(100, 100).save(&path).unwrap();
         let view = LayoutView {
             shown: vec![shown(false, Some(1), Orientation::default())],
-            // 여섯 장이면 네 장, 두 장 두 줄이다.
             next: vec![0; 6],
             next_key: Some(3),
             changed: false,
@@ -850,7 +833,6 @@ mod tests {
         });
         let (_, cx) = app.add_window_view(|_, _| pictures);
         let modifiers = Modifiers::default();
-        // 테스트 창은 배율 2라 그림 50, 간격 2, 미리 보기 한 줄 11.5다. 둘째 줄은 y 65.5~77이다.
         let second_row = point(gpui::px(3.), gpui::px(72.));
         cx.simulate_click(second_row, modifiers);
         assert_eq!(*actions.lock().unwrap(), [LayoutAction::Key(3)]);

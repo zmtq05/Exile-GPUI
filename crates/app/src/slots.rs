@@ -201,7 +201,6 @@ impl SlotBank {
             })
     }
 
-    /// Adds an empty guide in the lowest free number and returns that number.
     pub(crate) fn create(
         &mut self,
         pack: &DataPack,
@@ -340,7 +339,7 @@ impl SlotBank {
                 && (final_save
                     || runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now)))
             {
-                runtime.state.progress = runtime.saved_progress();
+                runtime.state.progress = runtime.progress_snapshot();
                 saves.push(SlotSnapshot {
                     slot,
                     epoch: self.lifetimes[usize::from(slot - 1)].epoch,
@@ -357,8 +356,7 @@ impl SlotBank {
 }
 
 impl RuntimeSlot {
-    /// The live guide position in its saved form; `state.progress` holds it only after a save.
-    pub(crate) fn saved_progress(&self) -> Option<SlotProgress> {
+    pub(crate) fn progress_snapshot(&self) -> Option<SlotProgress> {
         self.progress.has_position().then(|| SlotProgress {
             max: self.progress.max.clone(),
             display: self.progress.display.clone(),

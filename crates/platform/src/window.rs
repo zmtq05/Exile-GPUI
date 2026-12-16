@@ -1,6 +1,4 @@
 // 원본: mttzzz/poe2-oracle 25b75b5 crates/poe2-oracle/src/platform/win32.rs, MIT OR Apache-2.0
-//! 오버레이 창 처리: 스타일, 비활성화, 미룬 배치. 일반 설정 창의 표시·활성화도 여기 한 곳에 둔다.
-//!
 //! GPUI의 창 프로시저가 호출 스택에 있는 동안 `SetWindowPos`를 부르면 GPUI가 다시 불린다
 //! (`WM_SIZE`/`WM_WINDOWPOSCHANGED`가 동기로 간다). 그래서 [`place`]는 스레드 지역 대기열에
 //! 넣기만 하고, [`flush_deferred`]가 GPUI 콜백 밖에서 적용한다. 이 모듈은 GPUI를 부르지 않는다.

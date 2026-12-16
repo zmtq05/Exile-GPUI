@@ -601,7 +601,6 @@ impl Render for MapInfoView {
             .w_full()
             .max_h_full()
             .when_some(self.limits, |panel, (width, max_height)| {
-                // Measure against the placement limit so expansion can outgrow the current window.
                 panel
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(max_height as f32, scale))
@@ -613,7 +612,6 @@ impl Render for MapInfoView {
     }
 }
 
-/// 목록에 그릴 모드와 숨긴 모드 수. 간략 보기에서는 치명·주의 모드만 그린다.
 fn listed_mods(mods: &[MatchedMod], compact: bool) -> (Vec<&MatchedMod>, usize) {
     let listed: Vec<_> = mods
         .iter()
@@ -732,9 +730,9 @@ impl MapInfoWindow {
         let was = std::mem::replace(&mut self.rank_hover, id);
         if let Some(hook) = &self.hook {
             if id.is_some() {
-                hook.set_acquire_digits(RANK_KEYS.len() as u8, MAP_RANK_DIGITS);
+                hook.set_acquire_digits(RANK_KEYS.len() as u8, MAP_RANK_DIGITS, None);
             } else if was.is_some() {
-                hook.set_acquire_digits(0, 0);
+                hook.set_acquire_digits(0, 0, None);
             }
         }
     }
@@ -757,7 +755,6 @@ impl MapInfoWindow {
         client: PhysicalRect,
         foreground: impl Fn() -> bool,
     ) -> MapInfoPlacement {
-        // 젬 링크와 같은 아이템 툴팁 배치: 인벤토리 아이템이면 커서 왼쪽에 연다.
         let rect = item_tooltip_rect(
             client,
             self.font_size,
@@ -791,7 +788,6 @@ impl MapInfoWindow {
             && let Some(hook) = &self.hook
         {
             if moved && self.click_watch == ClickWatch::Armed {
-                // The hook has a single rectangle. Disarm it before moving the window.
                 self.click_watch = ClickWatch::Unarmed;
                 hook.clear_item_menu();
                 hook.prepare_item_menu(self.dismiss_id);

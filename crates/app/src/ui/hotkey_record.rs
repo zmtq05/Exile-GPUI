@@ -63,7 +63,6 @@ fn hotkey(key: KeyName, modifiers: Modifiers) -> Hotkey {
     }
 }
 
-/// The passive tree field can bind a bare Esc, so only a click outside cancels its recording.
 pub(super) fn allows_esc(key: SettingKey) -> bool {
     key == SettingKey::GamePassiveTree
 }

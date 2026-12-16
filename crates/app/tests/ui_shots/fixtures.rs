@@ -1,5 +1,3 @@
-//! Supply sample state for views that normally receive game or user data.
-
 use std::{path::Path, rc::Rc, sync::Arc};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -64,7 +62,6 @@ name = "회복량"
 strings = ["recovery"]
 "#;
 
-/// A vendor entry with two condition groups; one previous area is not in the data pack.
 pub const SEARCH_CONDITIONS: &str = r#"
 [[list]]
 id = "vendor"
@@ -89,7 +86,6 @@ strings = ["저항"]
 
 pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
-    // As in the purchase UI tests, make the sample gems available at the current vendor.
     pack.quest_rewards.offers.clear();
     let vendor = pack.vendor.as_mut().context("sample vendor data")?;
     vendor.rewards.truncate(3);
@@ -249,7 +245,6 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             total_deaths: 1,
             total_portals: 3,
         },
-        // The temple run matches the current map, so its time shows as the best.
         recent_runs: [
             ("sample-forest", "견본 숲", 94, 1, 2),
             ("sample-current", "견본 사원", 36, 0, 1),
@@ -298,7 +293,6 @@ pub fn calibrate(_: &mut gpui::Window, cx: &mut gpui::Context<CalibrateView>) ->
     view
 }
 
-/// A template calibrated for a 1920×1080 SDR screen.
 pub fn calibration_templates(
     id: &str,
 ) -> (

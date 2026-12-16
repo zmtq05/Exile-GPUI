@@ -1,27 +1,20 @@
-//! 버튼, 탭, 칩, 목록 줄, 체크 칸, 키 모양.
-
 use gpui::{Div, FontWeight, Rgba, SharedString, div, prelude::*};
 
 use super::super::theme::*;
 
-/// 공용 기호(`glyph`) 하나를 기호 글꼴로 그린다. 크기·색은 부르는 쪽이 정한다.
 pub(crate) fn symbol(mark: &'static str) -> Div {
     div().flex_shrink_0().font_family(SYMBOL_FONT).child(mark)
 }
 
-// ── Selection: one look per kind of control ──
 // 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
 // 칩(목록을 거르는 필터, 값 고르기): 초록 테두리와 옅은 초록 바탕 — `filter_chip`, `segmented`.
 // 목록 항목(세로 목록에서 지금 고른 줄): 왼쪽 막대와 옅은 바탕 — `rail_row`, `settings_choice`.
 // 고른 글자는 셋 다 `selected_label`로 같게 쓰고, 초록 글자만으로 선택을 나타내지 않는다.
 
-/// Label of the selected tab, chip or list row.
 pub(crate) fn selected_label(el: Div) -> Div {
     el.text_color(BONE).font_weight(FontWeight::SEMIBOLD)
 }
 
-/// Left accent rail of the selected list row; its parent must be `relative`.
-/// It covers the middle 60% of the row, so short and tall rows show the same proportion.
 pub(crate) fn selection_rail(scale: f32) -> Div {
     div()
         .absolute()
@@ -172,7 +165,6 @@ pub(crate) fn ledger_tag(
         .child(label)
 }
 
-/// Subtle filter chip (Opus Ledger: never blinding solid green; uses soft tint + bone text).
 pub(crate) fn filter_chip(
     label: impl Into<SharedString>,
     active: bool,
@@ -266,7 +258,6 @@ impl ButtonKind {
         }
     }
 
-    /// Background, border, text and hover background.
     pub(super) fn colors(self, normal_bg: Rgba, disabled_bg: Rgba) -> (Rgba, Rgba, Rgba, Rgba) {
         let clear = Rgba { a: 0., ..BONE };
         match self {
@@ -289,7 +280,6 @@ impl ButtonKind {
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
     let (bg, border, text, hover) = match kind {
-        // 켜진 토글은 오버레이 위에 놓이므로 배경·호버 모두 설정한 불투명도를 따른다.
         ButtonKind::On => (
             theme.accent_fill(0.12),
             ACCENT_BORDER,

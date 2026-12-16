@@ -234,7 +234,6 @@ mod tests {
         let shown = deadline + Duration::from_secs(10);
         windows.queue_mut().expire(shown);
         assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
-        // Alt+Tab after delivery but before the first display.
         assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
         windows.queue_mut().first_shown(id, shown);
         windows

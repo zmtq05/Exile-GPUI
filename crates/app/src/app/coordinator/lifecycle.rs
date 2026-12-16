@@ -21,7 +21,7 @@ use crate::{
     datapack_update::{UPDATE_NOTICE, UpdateState},
     restart,
     save_queue::SaveQueue,
-    session::{NoticeLevel, Session, UiNotice},
+    session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
     ui::{
         guide_select,
         settings_window::{SettingsSection, SettingsStore},
@@ -108,7 +108,6 @@ impl AutoCloseTimer {
                 return self.tick(now, true, minutes, blocked);
             }
         } else if self.probing_process && self.disconnected_since.is_none() {
-            // A live process was observed. Start counting when a probe first sees it absent.
             return false;
         }
         if !self.tick(now, false, minutes, blocked) {
@@ -351,7 +350,6 @@ impl Coordinator {
             let prev_guide_size = self.windows.guide_size;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
-            // A tray click can cancel a queued open before foreground events consume it.
             if self.poll_tray(cx) {
                 break;
             }
@@ -560,13 +558,16 @@ impl Coordinator {
                 });
                 let Some(slot) = slot else { continue };
                 self.model.update(cx, |model, cx| {
-                    if done.result.is_err() {
-                        model.session.slot_save_failed(slot, Instant::now())
-                    } else {
-                        if model.session.slot_save_succeeded(slot) {
+                    match model
+                        .session
+                        .finish_slot_save(slot, &done.result, Instant::now())
+                    {
+                        SlotSaveFollowUp::None => false,
+                        SlotSaveFollowUp::ReportFailure => true,
+                        SlotSaveFollowUp::FlushPending => {
                             cx.notify();
+                            false
                         }
-                        false
                     }
                 })
             };
@@ -722,7 +723,6 @@ impl Coordinator {
         )
         .await;
         model.update(cx, |model, _| {
-            // Late log messages may update the session, but the campaign clock is closed.
             pending.extend(drain_departing_campaign(
                 &mut model.session,
                 None,
@@ -800,11 +800,9 @@ impl Coordinator {
                 });
                 if let Some(slot) = slot {
                     model.update(cx, |model, _| {
-                        if done.result.is_err() {
-                            model.session.slot_save_failed(slot, Instant::now());
-                        } else {
-                            model.session.slot_save_succeeded(slot);
-                        }
+                        let _ = model
+                            .session
+                            .finish_slot_save(slot, &done.result, Instant::now());
                     });
                 }
                 slot.is_some()
@@ -878,7 +876,6 @@ mod auto_close_tests {
         assert!(!timer.should_quit(at(1), false, 5, false, false, || panic!("too early")));
         assert!(!timer.should_quit(at(301), false, 5, false, false, || true));
 
-        // The game exits at t=600. The next scheduled probe sees it absent at t=601.
         for seconds in 302..901 {
             let mut probes = 0;
             assert!(
@@ -940,7 +937,6 @@ mod auto_close_tests {
             assert!(!timer.should_quit(at(1), false, 5, false, false, || panic!("too early")));
             assert!(!timer.should_quit(at(301), false, 5, false, false, || true));
 
-            // Opening settings or pausing auto-close must not drop process probing.
             assert!(!timer.should_quit(
                 at(302),
                 false,
@@ -950,8 +946,6 @@ mod auto_close_tests {
                 || panic!("paused")
             ));
 
-            // Resuming probes immediately at t=303 and keeps probing every 3s.
-            // The game exits at t=602; the next probe sees it absent at t=603.
             for seconds in 303..903 {
                 let mut probes = 0;
                 assert!(

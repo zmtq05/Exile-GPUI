@@ -407,7 +407,6 @@ fn slot_status(row: &SlotSummary) -> Vec<String> {
     status
 }
 
-/// `1. 이름` — the number reads as a list index, with the name after it.
 fn guide_row_label(number: u8, label: &str) -> String {
     format!("{number}. {}", single_line(label))
 }
@@ -779,7 +778,6 @@ impl CharacterSettings {
                                             widgets::settings_gem_choice(
                                                 label.to_owned(),
                                                 selected,
-                                                // `stage` adds the hover and the pointer.
                                                 false,
                                                 theme,
                                                 scale,
@@ -912,7 +910,6 @@ impl CharacterSettings {
                             )),
                     )
             };
-            // Shows the level a title switches at, so users see which titles the level alert reads.
             let label = |title: &str, fallback: String, selector: String| {
                 let shown = if title.trim().is_empty() {
                     fallback

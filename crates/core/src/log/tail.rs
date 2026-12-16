@@ -209,18 +209,48 @@ pub fn scan_startup(
     Ok((tail, patch))
 }
 
+#[test]
+fn web_root_search_matches_sliding_windows() {
+    let n = WEB_ROOT_MARKER.len();
+    let check = |haystack: &[u8]| {
+        assert_eq!(
+            contains_web_root_marker(haystack),
+            haystack.windows(n).any(|w| w == WEB_ROOT_MARKER),
+            "{haystack:?}"
+        );
+    };
+    for byte in 0..=u8::MAX {
+        let mut bytes = vec![byte; 4 * n];
+        check(&bytes);
+        for offset in 0..=3 * n {
+            bytes.fill(byte);
+            bytes[offset..offset + n].copy_from_slice(WEB_ROOT_MARKER);
+            check(&bytes);
+            for end in offset..offset + n {
+                check(&bytes[..end]);
+            }
+        }
+    }
+}
+
 const WEB_ROOT_MARKER: &[u8] = b"] Web root: ";
 
-/// Boyer-Moore-Horspool search for `"] Web root: "` across a 64 KiB block.
 fn contains_web_root_marker(haystack: &[u8]) -> bool {
+    const SKIP: [usize; 256] = {
+        let n = WEB_ROOT_MARKER.len();
+        let mut skip = [n; 256];
+        let mut i = 0;
+        while i < n - 1 {
+            skip[WEB_ROOT_MARKER[i] as usize] = n - 1 - i;
+            i += 1;
+        }
+        skip
+    };
+
     let n = WEB_ROOT_MARKER.len();
     if haystack.len() < n {
         return false;
     }
-    // Skip distances for the 12-byte ASCII needle `"] Web root: "`.
-    // Last byte is b' '; distances from the last index (n - 1 = 11):
-    // ']'@0->11, ' '@1->10 (overridden by ' '@5->6), 'W'@2->9, 'e'@3->8, 'b'@4->7,
-    // ' '@5->6, 'r'@6->5, 'o'@7->4 (overridden by 'o'@8->3), 't'@9->2, ':'@10->1.
     let mut i = n - 1;
     let last = WEB_ROOT_MARKER[n - 1];
     while i < haystack.len() {
@@ -228,18 +258,7 @@ fn contains_web_root_marker(haystack: &[u8]) -> bool {
         if b == last && &haystack[i + 1 - n..=i] == WEB_ROOT_MARKER {
             return true;
         }
-        i += match b {
-            b':' => 1,
-            b't' => 2,
-            b'o' => 3,
-            b'r' => 5,
-            b' ' => 6,
-            b'b' => 7,
-            b'e' => 8,
-            b'W' => 9,
-            b']' => 11,
-            _ => 12,
-        };
+        i += SKIP[b as usize];
     }
     false
 }

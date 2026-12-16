@@ -239,7 +239,6 @@ fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
         .flat_map(char::to_lowercase)
 }
 
-// Built-in sheet data is immutable. Cache only the tabs that actually use text search.
 fn normalized_row_fields(tab: SheetTab) -> &'static [Vec<String>] {
     static FIELDS: [OnceLock<Vec<Vec<String>>>; SheetTab::ALL.len() + SheetTab::POE2.len()] =
         [const { OnceLock::new() }; SheetTab::ALL.len() + SheetTab::POE2.len()];
@@ -268,7 +267,6 @@ pub fn filter_tab_rows(
     let ranks = ranks.filter(|_| tab == SheetTab::Betrayal);
     let ranked = |row: &SheetRow, cell: &SheetColumn| cell_rank(ranks, row, cell).is_some();
     let focus = tab.focused_header(category_query);
-    // 엔드게임 콘텐츠 칩은 본문(예: 심연의 "균열을 닫으면")이 아니라 행 이름만 고른다.
     let row_name = (tab == SheetTab::EndgameMechanics)
         .then_some(category_query)
         .flatten()
@@ -366,7 +364,6 @@ macro_rules! member {
     };
 }
 
-// 3.30 안전가옥 보상 기준. 강조는 해당 대원에서 노릴 만한 보상이다.
 static BETRAYAL: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::Betrayal,
@@ -1082,7 +1079,6 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
     ],
 };
 
-// 진행·아이템 설명은 PoE2DB kr 균열·의식·환영·탐험·심연 페이지(1.0.0)의 게임 내 설명을 요약했다.
 const POE2_ENDGAME: CheatSheet = CheatSheet {
     data_version: "1.0",
     tab: SheetTab::EndgameMechanics,

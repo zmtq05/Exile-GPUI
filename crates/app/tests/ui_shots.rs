@@ -1,8 +1,3 @@
-//! Read back real GPUI rendering for game-free visual review in an isolated test process.
-//!
-//! Windows reads hidden native windows back through DirectX. Linux renders the same views
-//! offscreen with GPUI's headless test platform, a wgpu renderer and cosmic-text.
-
 #![cfg(all(any(windows, target_os = "linux"), debug_assertions))]
 
 #[path = "ui_shots/fixtures.rs"]
@@ -106,7 +101,6 @@ fn capture_ui() -> Result<()> {
     base.chat_macros.fast_travel.truncate(2);
     base.chat_macros.custom.truncate(1);
     let model = fixtures::session(&fixtures, &base)?;
-    // The fixture character is level 8: a level 8 area is inside the XP safe zone, 15 is not.
     let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
         .into_iter()
         .map(|(name, level)| {
@@ -139,7 +133,6 @@ fn capture_ui() -> Result<()> {
         width: 1920,
         height: 1080,
     };
-    // Hidden gallery windows render at scale 1, like the fixed sizes of the other shots.
     let settings_content = SettingsWindow::content_size(FONT_SIZE);
     ensure!(
         settings_content == (780, 620),
@@ -211,7 +204,6 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
-            // The first vendor entry opens selected; its condition groups sit below the strings.
             for (name, picker) in [
                 ("settings-search-conditions", None),
                 ("settings-search-conditions-picker", Some((1, 2))),
@@ -250,7 +242,6 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
-            // A list calibrated for the current screen, after its [테스트] found the image.
             let saved = exile_core::search_strings::SearchStrings::parse(
                 &condition_list_path,
                 fixtures::SEARCH_CONDITIONS,
@@ -310,7 +301,6 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
-            // The key recording modal: an action that can be unset, and a key another action uses.
             for (name, key, current, press) in [
                 (
                     "settings-hotkey-record",
@@ -547,7 +537,6 @@ fn capture_ui() -> Result<()> {
                     AlarmView::new(model, cx)
                 })
                 .await;
-            // 여러 세트(탭 줄, `Early Game` 선택)와 한 세트(탭 줄 생략) 결과.
             for (name, height, many) in
                 [("gem-links", 420, true), ("gem-links-compact", 300, false)]
             {
@@ -560,7 +549,6 @@ fn capture_ui() -> Result<()> {
                             ids::GemId,
                             pob::xml::parse_xml,
                         };
-                        // 추적된 축소 데이터팩만 써서 어느 환경에서나 같은 샷을 만든다.
                         let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)
                             .expect("datapack-mini fixture");
                         let xml = std::fs::read(fixtures.join("pob/fixed_build.xml"))
@@ -687,8 +675,6 @@ fn capture_ui() -> Result<()> {
     Ok(())
 }
 
-/// Line drawings in place of the Exile-UI layout pictures, which stay out of the repository.
-/// Clue `n` and its full layout `n_1` share an outline; the full layout adds the rest of the map.
 fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
     let dir = home.join("layouts");
     std::fs::create_dir_all(&dir)?;
@@ -766,8 +752,6 @@ fn font_family(installed: &[String]) -> &'static str {
 
 const LINUX_FONT_FAMILY: &str = "Noto Sans CJK KR";
 
-/// Drive the gallery on GPUI's deterministic test platform. Each test window renders through
-/// its own wgpu headless renderer, so windows start at scale 1 like the Windows shots.
 #[cfg(not(windows))]
 fn run_headless(start: impl FnOnce(&mut App), finished: &Cell<Option<usize>>) -> Result<()> {
     use std::{collections::HashSet, sync::Arc};
@@ -791,7 +775,6 @@ fn run_headless(start: impl FnOnce(&mut App), finished: &Cell<Option<usize>>) ->
             }
         }
         cx.advance_clock(Duration::from_millis(16));
-        // Let real threads, like the search list reader, make progress.
         std::thread::sleep(Duration::from_millis(1));
     }
     bail!("UI screenshots did not finish");
@@ -832,7 +815,6 @@ impl Gallery {
             .await;
     }
 
-    /// Like `shot`, with `prepare` run on the drawn view before the capture.
     async fn prepared_shot<V: Render + 'static>(
         &mut self,
         cx: &mut AsyncApp,
@@ -889,7 +871,6 @@ impl Gallery {
         let captured = async {
             #[cfg(windows)]
             self.place(cx, window.into(), (width, height))?;
-            // Allow queued resize events and the search settings' fixture read to settle.
             cx.background_executor()
                 .timer(Duration::from_millis(64))
                 .await;
@@ -935,7 +916,6 @@ impl Gallery {
 
 #[cfg(windows)]
 impl Gallery {
-    /// Size the hidden native window so its client area is exactly the shot size.
     fn place(
         &self,
         cx: &mut AsyncApp,
@@ -968,7 +948,6 @@ impl Gallery {
     }
 }
 
-/// 게임 안 빠른 이동 메뉴. 갤러리 팩에는 그림이 없어 글자 첫머리가 대신 나온다.
 fn fast_travel_menu() -> ItemMenuWindow {
     ItemMenuWindow::new(
         exile_core::chat_macros::FAST_TRAVEL_DESTINATIONS
@@ -994,7 +973,6 @@ fn search_rows() -> Vec<MenuRow> {
     rows
 }
 
-/// A table-like stand-in for a pasted community cheat sheet.
 fn sample_sheet_picture() -> image::RgbaImage {
     let (width, height) = (640u32, 300u32);
     image::RgbaImage::from_fn(width, height, |x, y| {

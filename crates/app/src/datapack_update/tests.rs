@@ -1,5 +1,3 @@
-//! Exercises startup installation and background updates against a loopback release server.
-
 use std::{
     collections::HashMap,
     fs,
@@ -35,7 +33,6 @@ const OLD_PATCH: &str = "3.29.3.4";
 const NEW_PATCH: &str = "3.29.3.5";
 const ZIP_FILE: &str = "datapack-poe1-test.zip";
 
-/// The progress window registers one class per process, so window-owning tests run one at a time.
 fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -45,13 +42,8 @@ fn serial() -> MutexGuard<'static, ()> {
 enum Reply {
     Body(Vec<u8>),
     Status(u16),
-    /// Accept the request and never answer.
     Hang,
-    /// Announce `total` bytes, send `head`, then hold the connection open.
-    Stall {
-        head: Vec<u8>,
-        total: usize,
-    },
+    Stall { head: Vec<u8>, total: usize },
 }
 
 struct Server {
@@ -207,7 +199,6 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// A release ZIP built from the core fixture, with its manifest entry.
 struct Release {
     zip: Vec<u8>,
     entry: Value,
@@ -273,7 +264,6 @@ fn installed_patch(home: &Path) -> String {
     DataPack::load(&live(home), Game::Poe1).unwrap().meta.patch
 }
 
-/// Installs `release` through the real first-install path so later tests start from a valid pack.
 fn home_with(release: &Release) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let server = Server::start(routes(
@@ -294,9 +284,8 @@ fn background_update(home: &Path, base: &str) -> BackgroundUpdate {
     }
 }
 
-/// Every state the background worker reports, in order, ending with the finished one.
 fn background(home: &Path, base: &str) -> Vec<UpdateState> {
-    let (_worker, progress) = background_update(home, base).spawn();
+    let (_worker, progress) = background_update(home, base).spawn(&());
     std::iter::from_fn(|| progress.states.recv_blocking().ok()).collect()
 }
 
@@ -431,7 +420,6 @@ fn background_states_read_as_settings_labels_and_notices() {
         notice(UpdateState::Failed("x".into())),
         Some((KEPT_PACK.into(), NoticeLevel::Error))
     );
-    // An offline start or a cancel stays quiet, like the old startup check.
     for quiet in [
         UpdateState::UpToDate,
         UpdateState::Cancelled,
@@ -497,7 +485,6 @@ fn background_update_stages_the_pack_until_the_next_start() {
             },
         ]
     );
-    // The running app keeps reading the live folder until it restarts.
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
     assert_eq!(
         DataPack::load(&staged(home.path()), Game::Poe1)
@@ -507,7 +494,6 @@ fn background_update_stages_the_pack_until_the_next_start() {
         NEW_PATCH
     );
 
-    // The next start swaps it in and keeps the old pack until the new one loads.
     assert_eq!(apply_staged(home.path(), Game::Poe1), Ok(true));
     assert_eq!(installed_patch(home.path()), NEW_PATCH);
     let previous = live(home.path()).with_extension("prev");
@@ -622,7 +608,6 @@ fn broken_downloads_keep_the_old_pack_and_fail_first_install() {
             assert!(matches!(last, UpdateState::Failed(_)), "{states:?}");
             assert_eq!(last.notice().unwrap().text, KEPT_PACK);
         } else {
-            // A bad manifest is logged and the installed pack is used without a notice.
             assert!(matches!(last, UpdateState::CheckFailed(_)), "{states:?}");
             assert!(last.notice().is_none());
         }
@@ -645,7 +630,6 @@ fn local_install_failures_keep_the_pack_or_point_at_the_folder() {
     let new = release(NEW_PATCH);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
 
-    // A file where the staging folder should be stops the background install.
     let home = home_with(&release(OLD_PATCH));
     fs::write(staging_home(home.path(), Game::Poe1), b"").unwrap();
     let states = background(home.path(), &server.base);
@@ -681,7 +665,6 @@ fn local_install_failures_keep_the_pack_or_point_at_the_folder() {
     assert!(DataPack::load(&previous, Game::Poe1).is_ok());
     assert!(!staging_home(home.path(), Game::Poe1).exists());
 
-    // A file where the app data folder should be cannot hold a pack.
     let parent = tempfile::tempdir().unwrap();
     let blocked = parent.path().join("Exile-GPUI");
     fs::write(&blocked, b"").unwrap();
@@ -725,7 +708,7 @@ fn cancelling_a_background_download_keeps_the_pack() {
         },
     ));
 
-    let (_worker, progress) = background_update(home.path(), &server.base).spawn();
+    let (_worker, progress) = background_update(home.path(), &server.base).spawn(&());
     let mut seen = Vec::new();
     while let Ok(state) = progress.states.recv_blocking() {
         if matches!(state, UpdateState::Downloading { received: 0, .. }) {
@@ -750,7 +733,6 @@ enum Dismiss {
     CancelButton,
 }
 
-/// Finds this process's progress window; tests in other worktrees may show one at the same time.
 fn own_progress_window() -> Option<HWND> {
     let mut after = None;
     loop {
@@ -798,12 +780,9 @@ fn press_cancel(window: HWND) {
     }
 }
 
-/// Waits for the progress window, checks it never took the foreground, then dismisses it.
-/// If the dismissal is ignored, the window is closed anyway so the test fails instead of hanging.
 fn dismiss_progress(how: Dismiss, finished: Arc<AtomicBool>) -> JoinHandle<()> {
     thread::spawn(move || {
         let window = wait_for_progress_window();
-        // Let the window show and process a few timer ticks before checking focus.
         thread::sleep(Duration::from_millis(300));
         assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
         // SAFETY: Reading the foreground window has no preconditions.
@@ -879,7 +858,6 @@ fn install_phase_retitles_the_download_window_and_keeps_cancel() {
     let cancel = InstallCancellation::default();
     thread::scope(|scope| {
         scope.spawn(|| {
-            // Ends the window even if an assertion below fails.
             let _done = SignalDone(&done);
             let window = wait_for_progress_window();
             assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
@@ -936,7 +914,6 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// `meta.json` still matches the release, so only the startup load notices the missing file.
 fn home_missing_names(release: &Release) -> (tempfile::TempDir, PathBuf) {
     let home = home_with(release);
     let names = live(home.path()).join("game/names.json");
@@ -1031,7 +1008,6 @@ fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
     let leftovers = fs::read_dir(home.path()).unwrap().count();
     assert_eq!(leftovers, 1, "손상된 팩 임시 폴더가 남았습니다");
 
-    // An unloadable backup falls through to the download, which alone may discard it.
     let (home, names) = home_missing_names(&release(NEW_PATCH));
     let previous = live(home.path()).with_extension("prev");
     fs::create_dir(&previous).unwrap();
@@ -1043,7 +1019,6 @@ fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
     assert!(previous.is_dir());
 }
 
-/// A damaged older pack beside a loadable backup of the same release.
 fn damaged_old_pack_with_backup() -> tempfile::TempDir {
     let home = home_with(&release(OLD_PATCH));
     let live = live(home.path());

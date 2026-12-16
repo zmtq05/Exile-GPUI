@@ -1,6 +1,5 @@
 #[cfg(windows)]
 mod controls;
-// 판정기와 휠 상태는 Win32 호출이 없어 Windows 밖에서도 앱이 쓰는 이벤트 타입을 준다.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod dispatch;
 #[cfg(windows)]
@@ -23,6 +22,13 @@ pub mod wheel;
 #[cfg(not(windows))]
 pub use crate::unsupported::hook::{HookHandle, StatsSnapshot, right_button_held, tick_ms};
 pub use dispatch::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ScrollRegion {
+    pub rect: crate::PhysicalRect,
+    pub scrollable: bool,
+}
+
 #[cfg(windows)]
 pub use mode::wheel_epoch;
 #[cfg(windows)]

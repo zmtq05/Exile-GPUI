@@ -75,7 +75,6 @@ fn slot_betrayal_ranks_round_trip_as_numbers_and_are_omitted_until_set() {
     assert_eq!(saved["betrayal_ranks"]["Vorici/fortification"], 3);
     assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
 
-    // An emptied ranking is still the user's choice, not the built-in default.
     slot.betrayal_ranks = Some(BTreeMap::new());
     let saved = serde_json::to_value(&slot).unwrap();
     assert_eq!(saved["betrayal_ranks"], serde_json::json!({}));
@@ -257,7 +256,6 @@ fn saving_backup(path: &std::path::Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// A conditional save that stopped after moving the old file aside must not lose it.
 #[test]
 fn interrupted_conditional_save_backup_is_restored() {
     let dir = TestDir::new();
@@ -284,7 +282,6 @@ fn backup_recovery_never_overwrites_a_present_file() {
     assert!(!recover_backup_if_missing(&path).unwrap());
     assert_eq!(fs::read(&path).unwrap(), b"newer");
 
-    // The next conditional save compares against the present file, not the backup.
     assert_eq!(
         save_atomic_if_matches(&path, Some(b"newer"), b"draft").unwrap(),
         ConditionalSave::Saved
@@ -331,6 +328,9 @@ fn broken_file_moved_aside() {
         .collect();
     assert_eq!(entries.len(), 1);
     let name = entries[0].file_name().unwrap().to_str().unwrap();
+    let message = &loaded.notices[0].message;
+    assert!(message.contains(name));
+    assert!(!message.contains(dir.0.path().to_str().unwrap()));
     let stamp = name.strip_prefix("test.json.broken-").unwrap();
     assert_eq!(stamp.len(), 16);
     assert_eq!(&stamp[8..9], "T");

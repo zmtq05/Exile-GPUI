@@ -20,6 +20,7 @@ pub mod fonts;
 #[cfg(windows)]
 pub mod game;
 pub mod hook;
+pub use hook::ScrollRegion;
 #[cfg(windows)]
 pub mod instance;
 pub mod keys;

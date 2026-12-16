@@ -275,7 +275,6 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
                 ),
             ],
         ),
-        // 방어 속성별로 나뉘는 종류는 베이스를 모르면 PoE2DB 항목을 만들지 않는다.
         (
             armour,
             vec![entry(
@@ -585,12 +584,9 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
         groups: Vec::new(),
     });
     let selection = [false, true, false];
-    // 마지막으로 본 세트가 결과에 있으면 그대로 연다.
     assert_eq!(initial_link_set(&sets, &pob, &selection, Some(1), None), 0);
-    // 범위 밖·결과에 없는 기억은 무시하고 PoB 활성 세트(ID 30 → 위치 2)를 고른다.
     assert_eq!(initial_link_set(&sets, &pob, &selection, Some(0), None), 1);
     assert_eq!(initial_link_set(&sets, &pob, &selection, Some(9), None), 1);
-    // 활성 세트가 결과에 없으면 선택의 첫 세트, 그것도 없으면 첫 세트.
     pob.active_skill_set = Some(10);
     assert_eq!(initial_link_set(&sets, &pob, &selection, None, None), 0);
     pob.active_skill_set = Some(99);
@@ -601,7 +597,6 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     assert_eq!(initial_link_set(&sets, &pob, &[true], None, None), 0);
     assert_eq!(initial_link_set(&sets, &pob, &[], None, None), 0);
 
-    // 세트 구성(개수·ID·제목)이 같으면 지문도 같고, 하나라도 바뀌면 달라진다.
     let print = skill_set_fingerprint(&pob);
     pob.active_skill_set = Some(10);
     assert_eq!(skill_set_fingerprint(&pob), print);
@@ -615,7 +610,6 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
         assert_ne!(skill_set_fingerprint(&changed), print);
     }
 
-    // 레벨에 맞는 세트(제목 Level N)는 더 앞 단계를 마지막으로 본 기억보다 먼저 연다.
     for (set, title) in pob
         .skill_sets
         .iter_mut()

@@ -249,11 +249,10 @@ fn copy_assets(staging: &Path, output: &Path, game: Game) -> anyhow::Result<Stri
 }
 
 fn copy_hints(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
-    let _lock = crate::hints::lock_cache(build_dir)?;
-    let cache = crate::hints::cache_dir(build_dir);
+    let locked = crate::hints::lock_and_recover_cache(build_dir)?;
+    let cache = locked.path();
     let source = crate::hints::source_dir(repo, game);
-    crate::hints::recover_cache(&cache)?;
-    let Some(names) = crate::hints::read_cache(&cache, &source)? else {
+    let Some(names) = crate::hints::read_cache(cache, &source)? else {
         println!("그림 힌트를 받지 않아 팩에 넣지 않습니다. `datapack-build hints`로 받으세요");
         return Ok(());
     };
@@ -275,12 +274,11 @@ pub(super) fn copy_layouts(
     output: &Path,
     game: Game,
 ) -> anyhow::Result<()> {
-    let _lock = crate::layouts::lock_cache(build_dir)?;
-    let cache = crate::layouts::cache_dir(build_dir);
-    crate::layouts::recover_cache(&cache)?;
+    let locked = crate::layouts::lock_and_recover_cache(build_dir)?;
+    let cache = locked.path();
     let list = cache.join(crate::layouts::LIST_FILE);
     metadata_if_present(&list)?;
-    let Some((names, zones)) = crate::layouts::read_cache(&cache)? else {
+    let Some((names, zones)) = crate::layouts::read_cache(cache)? else {
         println!(
             "지역 배치 그림을 받지 않아 팩에 넣지 않습니다. `datapack-build layouts`로 받으세요"
         );
@@ -489,7 +487,6 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
     };
     let _dist_lock = staging::Lock::acquire(&dist)?;
     if let Some(prefix) = &release_prefix {
-        // The content ID is only known after building, so recover this league's interrupted releases first.
         let mut releases = BTreeSet::new();
         for entry in fs::read_dir(&dist)? {
             let name = entry?.file_name();
@@ -576,20 +573,10 @@ fn publish_pack(
     let had_dir = pack_dir_exists(output)?;
     fs::File::create_new(output.with_added_extension(PUBLISH_MARKER))?;
     let install = (|| -> std::io::Result<()> {
-        // A file at .prev or a directory at .zip.prev records an absent original.
-        if had_dir {
-            fs::rename(output, &backup)?;
-        } else {
-            fs::File::create_new(&backup)?;
-        }
+        backup_directory_or_mark_absent(output, &backup, had_dir)?;
         fs::rename(folder, output)?;
-        if had_zip {
-            fs::rename(&zip, &zip_backup)?;
-        } else {
-            fs::create_dir(&zip_backup)?;
-        }
+        backup_zip_or_mark_absent(&zip, &zip_backup, had_zip)?;
         fs::rename(staged_zip, &zip)?;
-        // Retiring .prev in one rename commits the pair before recursive cleanup.
         fs::rename(&backup, folder)
     })();
     if let Err(error) = install {
@@ -600,18 +587,74 @@ fn publish_pack(
     recover_pack(output, root_name)
 }
 
+fn backup_directory_or_mark_absent(
+    output: &Path,
+    backup: &Path,
+    exists: bool,
+) -> std::io::Result<()> {
+    if exists {
+        fs::rename(output, backup)
+    } else {
+        fs::File::create_new(backup).map(drop)
+    }
+}
+
+fn backup_zip_or_mark_absent(zip: &Path, backup: &Path, exists: bool) -> std::io::Result<()> {
+    if exists {
+        fs::rename(zip, backup)
+    } else {
+        fs::create_dir(backup)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackupState {
+    Missing,
+    AbsentOriginal,
+    Saved,
+}
+
+fn directory_backup_state(path: &Path) -> anyhow::Result<BackupState> {
+    Ok(match metadata_if_present(path)? {
+        None => BackupState::Missing,
+        Some(metadata) if metadata.is_dir() => BackupState::Saved,
+        Some(_metadata) => BackupState::AbsentOriginal,
+    })
+}
+
+fn zip_backup_state(path: &Path) -> anyhow::Result<BackupState> {
+    Ok(match metadata_if_present(path)? {
+        None => BackupState::Missing,
+        Some(metadata) if metadata.is_dir() => BackupState::AbsentOriginal,
+        Some(_metadata) => BackupState::Saved,
+    })
+}
+
+enum RecoveryAction {
+    CheckLegacy,
+    Rollback,
+    Cleanup,
+}
+
+fn recovery_action(directory: BackupState, zip: BackupState, marked: bool) -> RecoveryAction {
+    match directory {
+        BackupState::Missing => RecoveryAction::Cleanup,
+        BackupState::Saved if !marked && zip == BackupState::Missing => RecoveryAction::CheckLegacy,
+        BackupState::Saved | BackupState::AbsentOriginal => RecoveryAction::Rollback,
+    }
+}
+
 fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
     let marker = output.with_added_extension(PUBLISH_MARKER);
     let recover = || -> anyhow::Result<()> {
-        let previous = metadata_if_present(&backup)?;
-        let zip_previous = metadata_if_present(&zip_backup)?;
+        let previous = directory_backup_state(&backup)?;
+        let zip_previous = zip_backup_state(&zip_backup)?;
         let marked = metadata_if_present(&marker)?.is_some();
-        if !marked
-            && zip_previous.is_none()
-            && previous.as_ref().is_some_and(fs::Metadata::is_dir)
+        let action = recovery_action(previous, zip_previous, marked);
+        if matches!(action, RecoveryAction::CheckLegacy)
             && pack_dir_exists(output)?
             && pack_zip_exists(&zip)?
         {
@@ -627,7 +670,6 @@ fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
                 };
                 Ok(metadata.is_file() && fs::read(path)? == meta)
             };
-            // Legacy publishers replaced the ZIP without backing it up.
             if matches_zip(output)? {
                 fs::remove_dir_all(&backup)?;
                 return Ok(());
@@ -637,28 +679,29 @@ fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
                 "설치된 ZIP과 일치하는 팩 폴더가 없습니다"
             );
         }
-        // Restore the ZIP first. On interruption, .prev still guards directory rollback.
-        if let Some(metadata) = zip_previous {
-            if previous.is_some() && pack_zip_exists(&zip)? {
-                fs::remove_file(&zip)?;
-            }
-            if metadata.is_dir() {
-                fs::remove_dir(&zip_backup)?;
-            } else if previous.is_some() {
-                fs::rename(&zip_backup, &zip)?;
-            } else {
-                // Only the ZIP backup remains when publication committed before cleanup.
-                fs::remove_file(&zip_backup)?;
-            }
-        }
-        if let Some(metadata) = previous {
-            if pack_dir_exists(output)? {
-                fs::remove_dir_all(output)?;
-            }
-            if metadata.is_dir() {
-                fs::rename(&backup, output)?;
-            } else {
-                fs::remove_file(&backup)?;
+        match action {
+            RecoveryAction::Cleanup => match zip_previous {
+                BackupState::Missing => {}
+                BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
+                BackupState::Saved => fs::remove_file(&zip_backup)?,
+            },
+            RecoveryAction::CheckLegacy | RecoveryAction::Rollback => {
+                if zip_previous != BackupState::Missing && pack_zip_exists(&zip)? {
+                    fs::remove_file(&zip)?;
+                }
+                match zip_previous {
+                    BackupState::Missing => {}
+                    BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
+                    BackupState::Saved => fs::rename(&zip_backup, &zip)?,
+                }
+                if pack_dir_exists(output)? {
+                    fs::remove_dir_all(output)?;
+                }
+                match previous {
+                    BackupState::Missing => unreachable!(),
+                    BackupState::AbsentOriginal => fs::remove_file(&backup)?,
+                    BackupState::Saved => fs::rename(&backup, output)?,
+                }
             }
         }
         if marked {

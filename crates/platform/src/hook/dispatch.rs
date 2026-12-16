@@ -181,8 +181,12 @@ impl Completion {
     }
 }
 
-// 모드/드래그 종료 3건, 좌우 Alt 뗌 2건, 전직 키 뗌 4건, 젬 세공 Alt 상태 1건.
-const RETRY_SLOTS: usize = 3 + 2 + 4 + 1;
+const MODE_AND_DRAG_ENDINGS: usize = 3;
+const TREE_HIDE_RELEASES: usize = 2;
+const ASCENDANCY_RELEASES: usize = 4;
+const GEM_CUT_ALT_SLOTS: usize = 1;
+const RETRY_SLOTS: usize =
+    MODE_AND_DRAG_ENDINGS + TREE_HIDE_RELEASES + ASCENDANCY_RELEASES + GEM_CUT_ALT_SLOTS;
 
 #[derive(Default)]
 pub(super) struct EventRetry {
@@ -293,7 +297,6 @@ impl EventRetry {
             false
         };
         if !sent && let Some(kind) = kind {
-            // Alt 상태는 큐에 넣기 전에 이전 상태를 지운다.
             if !matches!(kind, Completion::TreeHide | Completion::GemCutAlt) {
                 self.discard_completion(kind);
             }
@@ -381,7 +384,6 @@ pub struct Dispatcher {
     tables: [Bindings; 3],
     acquire_digits: (u8, u64),
     escape_hold: Option<EscapeHold>,
-    /// 메뉴 위젯 키가 없을 때만 ESC 길게 누르기로 위젯을 연다.
     escape_opens_widget: bool,
     omni_machine: KeyMachine,
     machines: Vec<(ActionKey, KeyMachine)>,
@@ -780,7 +782,6 @@ impl Dispatcher {
         {
             binding.kind = BindingKind::ShortLong;
         }
-        // Snapshot on the first down so live edits cannot change a pending release.
         if binding.kind == BindingKind::HoldTap {
             let ms = self.guide_hint_hold_ms.load(Ordering::Relaxed);
             *self.machine(binding.action)? = KeyMachine::new(binding.action, ms);

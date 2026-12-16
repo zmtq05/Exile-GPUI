@@ -62,7 +62,6 @@ pub(super) fn stale_notices(
         .collect()
 }
 
-/// Mirror progress in settings and let the coordinator decide how to handle a ready pack.
 pub(super) fn datapack_update_pump(
     cx: &mut App,
     update: crate::datapack_update::UpdateProgress,
@@ -317,7 +316,6 @@ pub(super) fn drain_departing_campaign(
     closed_at: Instant,
     input_age_at_close: Option<Duration>,
 ) -> Vec<MenuInput> {
-    // The pumps timestamp observations as they enqueue them on the main thread.
     let pending: Vec<_> = ready
         .into_iter()
         .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()))
@@ -332,7 +330,6 @@ pub(super) fn drain_departing_campaign(
                 input_age,
             } => {
                 if observed_at > closed_at && matches!(event, LogEvent::AreaGenerated { .. }) {
-                    // A late area change can split or complete the timer.
                     session.sample_campaign_timer(closed_at, false, input_age_at_close);
                 }
                 let sample = (departing_id == Some(attachment_id) && observed_at <= closed_at)
@@ -438,7 +435,6 @@ pub(super) fn hook_pump(
                 while let Some(next) = event {
                     match next {
                         HookEvent::Foreground(on) => {
-                            // Keep timer samples in the same queue as area changes.
                             let _ = menu_tx.try_send(MenuInput::TrackerForeground {
                                 attachment_id: feedback.attachment_id,
                                 on,
@@ -611,7 +607,6 @@ pub(super) fn log_pump(
                 if changed || (model.force_redraw && last_line_changed) {
                     cx.notify();
                 } else if last_line_changed {
-                    // The timestamp is only rendered by the debug panel. Diagnostics read it on demand.
                     cx.emit(LastLogLineChanged);
                 }
                 model.force_redraw

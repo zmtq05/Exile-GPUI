@@ -135,7 +135,6 @@ pub enum CopyOutcome {
 }
 
 fn lock_copies(copies_file: &Path) -> io::Result<fs::File> {
-    // The metadata is replaced atomically, so lock a separate file and keep its handle open.
     let lock_path = copies_file.with_added_extension("lock");
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;

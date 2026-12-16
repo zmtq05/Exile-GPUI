@@ -164,8 +164,6 @@ fn id_groups<'a>(
         .collect()
 }
 
-/// names.json은 최상위 키(WorldAreas 등)별로, gems.json은 "gems" 한 묶음으로 Id를 비교한다.
-/// 형식 구조체(`Names`, deny_unknown_fields) 대신 JSON 값으로 읽어 팩 형식이 달라도 비교한다.
 pub(crate) fn id_changes(
     file: &str,
     old: &Value,

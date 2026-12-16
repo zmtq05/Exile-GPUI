@@ -927,7 +927,6 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                     }
                     normalize(line, &mut normalized);
                     let patterns = &*PATTERNS;
-                    // One line can match multiple rules, including overlapping literals.
                     let mut matches = patterns
                         .matcher
                         .find_overlapping_iter(&normalized)

@@ -260,7 +260,6 @@ impl SettingsWindow {
     ) -> Div {
         let row = div().min_w_0();
         if let Some(help) = help {
-            // A flex parent keeps the underline as wide as the text.
             row.flex().child(
                 div()
                     .id(label)

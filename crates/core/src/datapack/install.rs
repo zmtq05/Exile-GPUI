@@ -5,7 +5,7 @@ use std::{
     fmt::Write as _,
     fs::{self, File},
     io::{self, BufWriter, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU8, Ordering},
 };
 
@@ -139,6 +139,11 @@ fn replace_live(
     live: &Path,
     cancel: &InstallCancellation,
 ) -> Result<(), InstallError> {
+    enum Displaced {
+        Previous(PathBuf),
+        Staging(PathBuf),
+    }
+
     let previous = live.with_extension("prev");
     let directories = directory_exists(live).and_then(|had_live| {
         directory_exists(&previous).map(|had_previous| (had_live, had_previous))
@@ -152,24 +157,30 @@ fn replace_live(
     })?;
     cancel.begin_commit()?;
     let displaced = if had_live {
-        // Keep an existing `.prev` intact until the replacement is live, in case moving `live` fails.
         let displaced = if had_previous {
-            staging.path().join("replaced")
+            Displaced::Staging(staging.path().join("replaced"))
         } else {
-            previous.clone()
+            Displaced::Previous(previous.clone())
         };
-        fs::rename(live, &displaced).map_err(|_| InstallError::Replace)?;
+        let path = match &displaced {
+            Displaced::Previous(path) | Displaced::Staging(path) => path,
+        };
+        fs::rename(live, path).map_err(|_| InstallError::Replace)?;
         Some(displaced)
     } else {
         None
     };
     if fs::rename(staged, live).is_err() {
-        if let Some(displaced) = displaced
-            && fs::rename(&displaced, live).is_err()
-            && had_previous
-        {
-            // Keep the displaced live pack on disk if rolling back its name also fails.
-            let _ = staging.keep();
+        match displaced {
+            Some(Displaced::Previous(path)) => {
+                let _ = fs::rename(path, live);
+            }
+            Some(Displaced::Staging(path)) => {
+                if fs::rename(path, live).is_err() {
+                    let _ = staging.keep();
+                }
+            }
+            None => {}
         }
         return Err(InstallError::Replace);
     }
@@ -186,7 +197,6 @@ fn check_cancel(cancel: &InstallCancellation) -> Result<(), InstallError> {
     Ok(())
 }
 
-/// Records a write failure so `io::copy` errors split into ZIP read errors and local disk errors.
 struct HashingWriter {
     output: BufWriter<File>,
     hash: Sha256,
@@ -563,7 +573,6 @@ mod tests {
     fn extraction_write_failures_are_local_errors() {
         let home = tempfile::tempdir().unwrap();
         let (zip, _) = fixture_zip(home.path(), None, false);
-        // A file where the staging folder should be stops every write below it.
         let blocker = home.path().join("blocker");
         fs::write(&blocker, b"").unwrap();
         assert_eq!(
@@ -619,7 +628,6 @@ mod tests {
         assert_eq!(fs::read(live.join("meta.json")).unwrap(), b"damaged");
     }
 
-    /// Appends entries to a fixture ZIP. `extract_and_install` trusts the caller's ZIP hash check.
     fn append(zip: &Path, add: impl FnOnce(&mut ZipWriter<File>)) {
         let file = fs::OpenOptions::new()
             .read(true)

@@ -15,7 +15,6 @@ use crate::ui::{
 
 impl SettingsWindow {
     pub(super) fn rebuild_note_inputs(&mut self, cx: &mut Context<Self>) {
-        // The constructor and with_qol initialize the inputs before the window is used.
         self.preset_input = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe(&self.preset_input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.add_alarm_preset(cx),
@@ -55,7 +54,6 @@ impl SettingsWindow {
                 if text != field.text() {
                     input.update(cx, |input, cx| input.set_text(text.clone(), cx));
                 }
-                // Selection changes notify observers too. Only retry on a real edit.
                 let notes = &this.qol.read(cx).notes;
                 let saved = notes
                     .tabs
@@ -99,7 +97,6 @@ impl SettingsWindow {
     }
 
     fn edit_qol(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut NotepadStore)) -> bool {
-        // Alarms can change independently. Merge only edited fields before changing tabs or rows.
         let mut notes = self.qol.read(cx).notes.clone();
         for (&index, text) in &self.note_drafts {
             if index == 0 {
@@ -137,8 +134,6 @@ impl SettingsWindow {
         self.qol_button_kind(id, label, kind, scale, cx, action)
     }
 
-    /// `kind` already carries the disabled look (`ButtonKind::enabled`); only an interactive kind
-    /// takes clicks.
     fn qol_button_kind(
         &self,
         id: impl Into<SharedString>,

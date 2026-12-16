@@ -13,7 +13,6 @@ pub(super) struct Calibration {
     pub(super) settings_handoff: Option<SettingsCalibration>,
     pub(super) settings_context: Option<SettingsCaptureContext>,
     pub(super) pending: Option<CalibrationCapture>,
-    /// 설정의 [테스트]가 보낸 감지 캡처.
     pub(super) test: Option<CalibrationTest>,
     pub(super) context: Option<Result<CaptureContext, String>>,
     pub(super) id: u64,
@@ -39,7 +38,6 @@ pub(super) struct CalibrationTest {
     pub name: String,
 }
 
-/// 설정에서 게임으로 전경을 넘긴 뒤 할 일.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsHandoff {
     Calibrate,

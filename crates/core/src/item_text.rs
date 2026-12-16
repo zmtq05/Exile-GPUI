@@ -42,7 +42,6 @@ pub struct ItemText {
     pub unique_modifier: bool,
 }
 
-/// 클립보드 글을 [`ItemText`]로 읽지 못한 이유.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotParsed {
     /// 종류·희귀도 머리줄이 없다. 아이템 글이 아니다.
@@ -153,7 +152,6 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let unidentified = unidentified_label.is_some().then_some(unidentified);
     let base = match header.next() {
         Some(base) => Some(strip_template_prefix(base, synthesised)),
-        // 팩에 없는 등급의 룬에서 짧은 다른 룬 이름을 찾지 않는다.
         None if augment || unidentified == Some(true) || rarity == Some(Rarity::Normal) => {
             Some(name)
         }

@@ -1,5 +1,3 @@
-//! 점검 도구(`overlay_check`) 전용 도우미. 앱 본체는 쓰지 않는다.
-
 use std::mem::size_of;
 
 use windows::Win32::Foundation::{HWND, POINT};

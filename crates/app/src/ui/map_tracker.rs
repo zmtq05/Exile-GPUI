@@ -45,7 +45,6 @@ enum Armed {
 }
 
 const RESET_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(3);
-/// The running map timer: the one number meant to be read at a glance mid-map.
 const TIMER_TEXT_SIZE: f32 = 44.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -122,7 +121,6 @@ impl MapTrackerView {
             self.scroll.set_offset(gpui::Point::default());
         }
         if self.armed.is_some() {
-            // Only the active map's elapsed seconds tick between tracker events.
             if let (Some(previous), Some(current)) = (&mut previous.current, &self.snapshot.current)
             {
                 previous.elapsed_secs = current.elapsed_secs;
@@ -342,7 +340,6 @@ pub fn format_delta(diff_secs: i64) -> String {
     format!("{sign}{}:{:02}", magnitude / 60, magnitude % 60)
 }
 
-/// 시간당 완료 맵 수("4.0"). 완료 맵이나 추적 시간이 없으면 `None`.
 fn maps_per_hour(completed_runs: u32, total_secs: u64) -> Option<String> {
     if completed_runs == 0 || total_secs == 0 {
         return None;
@@ -539,7 +536,6 @@ impl Render for MapTrackerView {
             .debug_selector(|| "map-tracker-reset".into())
             .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
                 if is_left_click(click) {
-                    // Keep this click from dismissing the confirmation it just armed.
                     cx.stop_propagation();
                     let executor = cx.background_executor();
                     let now = executor.now();

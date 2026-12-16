@@ -328,7 +328,6 @@ fn run_clipboard_background(cx: &mut VisualTestContext, shortcut: &'static str) 
         window.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(), cx);
         cx.background_executor().clone()
     });
-    // Leave the foreground clipboard completion queued while the test changes the field.
     let dispatcher = executor.dispatcher().as_test().unwrap();
     while dispatcher.tick(true) {}
 }

@@ -794,8 +794,6 @@ fn pack_restores_an_interrupted_release_before_a_failed_build() {
         recover();
         assert_original();
 
-        // Interrupt before directory install, after it, after backing up the ZIP,
-        // and after ZIP install but before retiring the directory backup.
         for step in 0..4 {
             fs::File::create_new(&marker).unwrap();
             fs::rename(&output, &backup).unwrap();
@@ -813,13 +811,22 @@ fn pack_restores_an_interrupted_release_before_a_failed_build() {
             assert_original();
         }
 
-        // After commit, a remaining ZIP backup is only awaiting cleanup.
+        fs::File::create_new(&marker).unwrap();
+        fs::rename(&output, &backup).unwrap();
+        fs::create_dir(&output).unwrap();
+        fs::write(output.join("release-b"), "new directory").unwrap();
+        fs::rename(&zip, &zip_backup).unwrap();
+        fs::rename(&zip_backup, &zip).unwrap();
+        for _ in 0..2 {
+            recover();
+            assert_original();
+        }
+
         fs::File::create_new(&marker).unwrap();
         fs::write(&zip_backup, "retired ZIP").unwrap();
         recover();
         assert_original();
 
-        // A first publication rolls back to an empty output at each install step.
         fs::remove_dir_all(&output).unwrap();
         fs::remove_file(&zip).unwrap();
         for step in 0..4 {
@@ -898,7 +905,6 @@ fn interrupted_tables_block_pack_and_route_conversion_until_rerun() {
         r#"{"patch":"3.29.3.4","tool":"fixture","schema_sha256":"abc","index_sha256":"def"}"#,
     )
     .unwrap();
-    // Use a guide that only references an area present in the raw table fixture.
     fs::remove_file(repo.0.join("guide/act-2.toml")).unwrap();
     fs::write(
         repo.0.join("guide/act-1.toml"),
@@ -1366,22 +1372,16 @@ fn cli_pack_uses_build_config_and_cli_patch() {
     assert!(metadata.ends_with("}\n"));
 }
 
-// One grayscale pixel, using a single DC and AC Huffman code.
 const HINT_JPEG: &[u8] = &[
-    0xff, 0xd8, // SOI
-    0xff, 0xdb, 0x00, 0x43, 0x00, // Quantization table
+    0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-    0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11,
-    0x00, // 1×1 frame
-    0xff, 0xc4, 0x00, 0x26, // Huffman tables
-    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
-    0x00, // Scan header
-    0x3f, 0xff, 0xd9, // Pixel data and EOI
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01,
+    0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00, 0x26, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xda, 0x00, 0x08,
+    0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x3f, 0xff, 0xd9,
 ];
 
 #[test]
@@ -1559,6 +1559,35 @@ fn tiny_jpeg() -> Vec<u8> {
         .encode(&[90; 12], 2, 2, image::ExtendedColorType::Rgb8)
         .unwrap();
     bytes
+}
+
+#[test]
+fn layout_lock_remains_exclusive_across_cache_replacement() {
+    let repo = Repo::new();
+    repo.run().unwrap();
+    let build = repo.0.join("build");
+    let cache = build.join("layouts");
+    fs::create_dir(&cache).unwrap();
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(build.join(".layouts-lock/.assets-pack.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    let assert_locked = || {
+        let error = repo.run().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("배치 그림 캐시 잠금"),
+            "{error:#}"
+        );
+    };
+    assert_locked();
+    fs::rename(&cache, build.join("old-layouts")).unwrap();
+    fs::create_dir(&cache).unwrap();
+    assert_locked();
+    drop(lock);
+    fs::remove_dir(cache).unwrap();
+    repo.run().unwrap();
 }
 
 #[test]

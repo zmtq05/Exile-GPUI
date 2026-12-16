@@ -89,7 +89,6 @@ fn compare_press_sequence(
         ActionKey::GuideNext
     };
     let mut machine = KeyMachine::new(key, LIMIT as u32);
-    // Use an unbounded logical clock in the model and project it to wrapping ticks for the machine.
     let mut wall = u64::from(u32::MAX) - 100;
     let mut down: Option<u64> = None;
     let mut opened = false;

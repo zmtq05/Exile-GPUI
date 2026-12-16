@@ -1,5 +1,3 @@
-//! 글자 칸(`TextInput`)을 감싸는 모양: 안내 글, 읽기 전용.
-
 use gpui::{Div, Entity, SharedString, div, prelude::*};
 
 use super::{
@@ -7,7 +5,6 @@ use super::{
     settings::{settings_field, settings_field_inset},
 };
 
-/// 남은 폭을 채우는 글자 칸. `placeholder`는 칸이 비었을 때만 넘긴다.
 pub(crate) fn input_with_placeholder(
     input: Entity<TextInput>,
     placeholder: Option<&'static str>,
@@ -35,7 +32,6 @@ pub(crate) fn input_with_placeholder(
         })
 }
 
-/// 지금 고칠 수 없는 글자 칸. 값은 한 줄로 잘라 보인다.
 pub(crate) fn read_only_field(text: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     settings_field(theme, scale)
         .flex_1()

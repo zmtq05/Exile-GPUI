@@ -148,7 +148,6 @@ impl NoticeQueue {
                 NoticeLevel::Info => 2,
                 NoticeLevel::Error => 4,
             };
-            // A detail line (PoB level switches, import summaries) needs time to read mid-fight.
             let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
             let duration = Duration::from_secs(seconds);
             entry.expires = Some(now + duration);
@@ -499,7 +498,6 @@ impl NoticeWindows {
         }
         if place {
             window::flush_deferred();
-            // Batch DPI corrections for new HWNDs after the first batch has landed.
             let mut retry = false;
             for overlay in self.windows.iter_mut().filter(|w| w.first_placement) {
                 let Some(rect) = overlay.placed else {

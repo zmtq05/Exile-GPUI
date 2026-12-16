@@ -195,8 +195,7 @@ impl FrameSignal {
         self.changed.notify_one();
     }
 
-    fn wait(&self, deadline: Instant) {
-        // Remember a notification delivered between TryGetNextFrame and waiting.
+    fn wait(&self, deadline: Instant) -> bool {
         let ready = self.ready.lock().unwrap();
         let (mut ready, _) = self
             .changed
@@ -206,7 +205,7 @@ impl FrameSignal {
                 |ready| !*ready,
             )
             .unwrap();
-        *ready = false;
+        std::mem::take(&mut *ready)
     }
 }
 
@@ -225,6 +224,19 @@ struct Session {
 }
 
 impl Session {
+    fn wait_for_frame_until(&self, deadline: Instant) -> Result<Option<Frame>, CaptureError> {
+        if self.item.Size().map_err(api_error)? != self.size {
+            return Ok(None);
+        }
+        while Instant::now() < deadline {
+            if let Some(frame) = self.try_next_frame()? {
+                return Ok(Some(frame));
+            }
+            self.frame_signal.wait(deadline);
+        }
+        Ok(None)
+    }
+
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
@@ -392,19 +404,8 @@ impl WgcCapturer {
         let deadline = Instant::now() + Duration::from_millis(100);
         loop {
             let frames = std::iter::from_fn(|| session.try_next_frame().transpose());
-            let mut frame = select_capture_frame(frames, || {
-                // 풀이 이미 예전 크기라면 대기 시간을 풀 재생성 뒤의 프레임에 쓴다.
-                if session.item.Size().map_err(api_error)? != session.size {
-                    return Ok(None);
-                }
-                while Instant::now() < deadline {
-                    if let Some(frame) = session.try_next_frame()? {
-                        return Ok(Some(frame));
-                    }
-                    session.frame_signal.wait(deadline);
-                }
-                Ok(None)
-            })?;
+            let mut frame =
+                select_capture_frame(frames, || session.wait_for_frame_until(deadline))?;
             session.check_open()?;
             let live_size = session.item.Size().map_err(api_error)?;
             if discard_resized_frame(
@@ -590,6 +591,15 @@ impl WgcCapturer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn expired_wait_consumes_a_prior_notification_once() {
+        let signal = super::FrameSignal::default();
+        let deadline = std::time::Instant::now();
+        signal.notify();
+        assert!(signal.wait(deadline));
+        assert!(!signal.wait(deadline));
+    }
+
     use super::{
         CaptureError, D3D11_MAPPED_SUBRESOURCE, ERROR_RETRY, HRESULT, POINT, RECT, SizeInt32,
         crop_origin, discard_resized_frame, mapped_row_bytes, select_capture_frame,
@@ -738,7 +748,6 @@ mod tests {
             assert!(frame.is_none());
             assert!(cached.is_none());
 
-            // 풀을 1280×720으로 재생성한 뒤에도 새 프레임이 오지 않는다.
             let mut fresh =
                 select_capture_frame::<(SizeInt32, [u8; 4])>(std::iter::empty(), || Ok(None))
                     .unwrap();
@@ -800,7 +809,6 @@ mod tests {
     fn timeout_reuses_cache_only_at_the_original_client_size() {
         let cached_size = Some((64, 64));
         assert!(validate_cached_client_size(cached_size, || Ok((64, 64))).is_ok());
-        // 두 번째 캡처 요청 전에 리사이즈가 끝나도 이전 프레임은 재사용할 수 없다.
         for current in [(63, 64), (64, 63), (65, 64), (64, 65)] {
             assert!(matches!(
                 validate_cached_client_size(cached_size, || Ok(current)),

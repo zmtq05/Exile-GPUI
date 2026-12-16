@@ -190,7 +190,6 @@ pub fn spawn(
                             log::debug!("감시 폴더 등록 재시도 실패");
                             return true;
                         }
-                        // Pick up files created before the directory could be watched.
                         debounce.touch(Target::Guide, Instant::now());
                         false
                     });

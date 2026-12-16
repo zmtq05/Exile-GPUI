@@ -200,7 +200,6 @@ impl Coordinator {
         reset_wheel(hook);
     }
 
-    /// 마지막으로 확인한 지도의 정보를 다시 연다. 화면 검사는 하지 않는다.
     pub(super) fn recall_map_info(
         &mut self,
         cx: &mut AsyncApp,
@@ -328,9 +327,6 @@ impl Coordinator {
         index: usize,
         generation: u64,
     ) {
-        // `cell` is the reward armed when the key went down. It must still be the shown reward
-        // under the pointer: a digit racing a pointer move in either order is dropped, not
-        // applied to the other reward.
         if self.foreground_epoch.accepts(generation)
             && let Some(&rank) = RewardRank::ALL.get(index)
             && self
@@ -344,7 +340,6 @@ impl Coordinator {
         }
     }
 
-    /// 커서가 치트시트 위에 있는 동안만 숫자 키를 빌린다. 떠나면 성유 창 등에 돌려준다.
     pub(super) fn handle_cheatsheet_digits(
         &mut self,
         window_id: WindowId,
@@ -362,7 +357,6 @@ impl Coordinator {
         else {
             return;
         };
-        // 아직 화면에 놓이지 않은 창은 영역이 없어 숫자 키를 빌리지 않는다.
         let count = if popup.placed().is_some() { count } else { 0 };
         popup.digits = count;
         self.publish_cheatsheet_digits(count);
@@ -406,7 +400,6 @@ impl Coordinator {
                 if let Some((popup, _)) = &mut self.overlays.map_info {
                     popup.hover_rank(id);
                 }
-                // 지도 창은 제 키만 바꾸므로, 배치도나 다른 창이 쓰던 키를 다시 나눈다.
                 self.publish_shared_digits();
                 return None;
             }

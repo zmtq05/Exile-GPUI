@@ -56,7 +56,6 @@ pub struct DebugInputs<'a> {
     pub step: &'a str,
     pub max_step: &'a str,
     pub page_area: Option<&'a str>,
-    /// Character level from the log, and the next level a checked PoB title starts at.
     pub level: Option<u32>,
     pub next_pob_level: Option<u32>,
     pub last_log_line: Option<LogTime>,

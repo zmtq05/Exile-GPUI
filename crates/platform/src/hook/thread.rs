@@ -40,9 +40,10 @@ use super::mouse::{
 use super::state::{KEY_TAP_CAPACITY, STATE, State, with_state};
 use super::wheel::TreeMouse;
 use crate::send::{
-    RELEASE_RETRIES, RELEASE_RETRY_DELAY, TapOutcome, replay_key_tap_once, replay_key_up_once,
+    RELEASE_RETRIES, RELEASE_RETRY_DELAY, SendFailure, TapOutcome, replay_key_tap_once,
+    replay_key_up_once,
 };
-use crate::{Hwnd, PhysicalRect};
+use crate::{Hwnd, PhysicalRect, ScrollRegion};
 
 const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
@@ -220,21 +221,16 @@ impl HookHandle {
         self.guide_hint_hold_ms.store(ms, Ordering::Relaxed);
     }
 
-    pub fn set_acquire_digits(&self, count: u8, generation: u64) {
-        self.controls.publish_digits(count, generation);
+    pub fn set_acquire_digits(&self, count: u8, generation: u64, region: Option<PhysicalRect>) {
+        self.controls.publish_digits(count, generation, region);
     }
 
-    /// 숫자 키를 커서가 이 영역 안에 있을 때만 가로챈다. `None`이면 어디서나 가로챈다.
-    pub fn set_acquire_digits_rect(&self, rect: Option<PhysicalRect>) {
-        self.controls.set_digits_rect(rect);
-    }
-
-    pub fn set_acquire_rect(&self, popup: Option<(PhysicalRect, bool)>) {
+    pub fn set_acquire_rect(&self, popup: Option<ScrollRegion>) {
         self.controls.set_popup(popup);
     }
 
     /// 다중 세트 젬 링크의 창 영역과 본문 스크롤 여부. 켜고 끌 때 마우스 훅을 맞춘다.
-    pub fn set_links_wheel(&self, watch: Option<(PhysicalRect, bool)>) {
+    pub fn set_links_wheel(&self, watch: Option<ScrollRegion>) {
         if self.controls.set_links_wheel(watch) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
@@ -423,7 +419,7 @@ fn initialize(
         foreground_pid: crate::game::foreground_pid,
         watched_foreground_pid: None,
         game_foreground: false,
-        calibration_pressed: [None; 7],
+        calibration_pressed: Default::default(),
         event_retry: EventRetry::default(),
         debug: false,
         hook: None,
@@ -444,7 +440,6 @@ fn initialize(
         wheel_token: 0,
         wheel_throttle_ms,
         popup: None,
-        links_wheel_cache: None,
     };
     STATE.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -546,7 +541,6 @@ fn run(stop: &StopSignal) {
             }
         }
     }
-    // 훅을 떼기 전에 이미 보낸 누름의 키 뗌을 한 번 더 시도한다.
     let now = Instant::now();
     for release in &mut releases {
         release.due = now;
@@ -615,16 +609,16 @@ fn key_release_timeout(releases: &[PendingKeyRelease], now: Instant) -> u32 {
 fn retry_key_releases(
     releases: &mut Vec<PendingKeyRelease>,
     now: Instant,
-    mut send_up: impl FnMut(u16) -> Result<(), bool>,
+    mut send_up: impl FnMut(u16) -> Result<(), SendFailure>,
 ) {
     releases.retain_mut(|release| {
         if release.due > now {
             return true;
         }
-        let Err(blocked) = send_up(release.index) else {
+        let Err(failure) = send_up(release.index) else {
             return false;
         };
-        release.blocked |= blocked;
+        release.blocked |= failure.blocked;
         release.attempts_left -= 1;
         if release.attempts_left == 0 {
             log::warn!(
@@ -655,7 +649,6 @@ fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
             while let Some(tap) = s.pending_key_taps.front().copied() {
                 if tracked == tap.modifiers && physical == tap.modifiers {
                     if releases.iter().any(|release| release.index == tap.scan) {
-                        // 앞선 키 뗌이 이번 재생과 섞이지 않도록 기다린다.
                         break;
                     }
                     s.pending_key_taps.pop_front();
@@ -744,7 +737,11 @@ mod tests {
         let mut attempts = Vec::new();
         let mut send = |index| {
             attempts.push(index);
-            if index == 0x11c { Err(true) } else { Ok(()) }
+            if index == 0x11c {
+                Err(SendFailure::blocked_for_test())
+            } else {
+                Ok(())
+            }
         };
 
         assert_eq!(key_release_timeout(&releases, now), 15);

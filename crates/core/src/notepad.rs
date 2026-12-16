@@ -259,8 +259,6 @@ impl AlarmClock {
         Some(self.next_id)
     }
 
-    /// Keeps the soonest alarm first. Alarms ending together keep the order they were
-    /// added in: start order while running, saved order when restored.
     fn insert(&mut self, alarm: ActiveAlarm) {
         let at = self
             .active
@@ -410,7 +408,6 @@ mod tests {
         };
         assert_eq!(labels(&clock), ["5a", "5b", "10", "30"]);
 
-        // An older notepad.json may have saved them in start order.
         let saved = [
             SavedAlarm {
                 label: "늦음".into(),

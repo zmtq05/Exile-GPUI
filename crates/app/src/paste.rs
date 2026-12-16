@@ -318,7 +318,6 @@ impl State {
     fn set_wheel_mode(&mut self, mode: Option<u32>) {
         if mode != self.wheel_mode {
             self.wheel_mode = mode;
-            // 대기 요청은 세대로 걸러내고, 이미 실행 중인 요청에는 키 송신 취소를 알린다.
             self.wheel_epoch += 1;
             if let Some(active) = &self.active
                 && active.wheel
@@ -851,7 +850,6 @@ fn retry_restore<B: PasteBackend, T>(
         if !matches!(result, Err(clipboard::ClipboardError::Open)) {
             break;
         }
-        // 취소된 입력도 복원한다. 매번 잠금을 다시 얻은 뒤 게시 번호를 확인한다.
         backend.sleep_ms(delay);
         result = restore(backend);
     }
@@ -1119,7 +1117,6 @@ mod tests {
             gates: [(entered1_tx, release1_rx), (entered2_tx, release2_rx)].into(),
         };
         let (worker, _outcomes) = PasteWorker::start(backend, 0);
-        // Drop the gates before joining the worker if an assertion fails.
         let (release1_tx, release2_tx) = (release1_tx, release2_tx);
         let shared = Arc::clone(&worker.shared);
         worker.set_target(Some(1));

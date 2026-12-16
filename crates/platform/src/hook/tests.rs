@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
+use super::ScrollRegion;
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
     ReplayTap,
@@ -47,7 +48,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             foreground_pid: || None,
             watched_foreground_pid: None,
             game_foreground: false,
-            calibration_pressed: [None; 7],
+            calibration_pressed: Default::default(),
             event_retry: EventRetry::default(),
             debug: false,
             hook: None,
@@ -80,7 +81,6 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             wheel: Some(WheelGate::new(300, now)),
             wheel_throttle_ms: 300,
             popup: None,
-            links_wheel_cache: None,
         },
         rx,
     )
@@ -200,13 +200,45 @@ fn menu_watch_updates_the_active_hit_test_rect() {
 }
 
 #[test]
+fn digit_publication_switches_between_local_and_global_owners() {
+    let (state, _rx) = wheel_state();
+    let controls = &state.controls;
+    for (count, generation, region) in [
+        (4, 11, Some(ITEM_RECT)),
+        (2, 12, None),
+        (9, 13, Some(LINKS_RECT)),
+    ] {
+        controls.publish_digits(count, generation, region);
+        assert_eq!(
+            controls.acquire_digits(),
+            AcquireDigits { count, generation }
+        );
+        assert_eq!(*controls.digits_rect.read().unwrap(), region);
+    }
+}
+
+#[test]
+fn digit_count_changes_while_the_narrower_region_applies() {
+    let (state, _rx) = wheel_state();
+    let controls = &state.controls;
+    controls.publish_digits(4, 11, Some(ITEM_RECT));
+    controls.publish_with_region(None, || {
+        assert_eq!(*controls.digits_rect.read().unwrap(), Some(ITEM_RECT));
+    });
+    assert_eq!(*controls.digits_rect.read().unwrap(), None);
+    controls.publish_with_region(Some(LINKS_RECT), || {
+        assert_eq!(*controls.digits_rect.read().unwrap(), Some(LINKS_RECT));
+    });
+}
+
+#[test]
 fn digit_rect_lets_digits_through_once_the_cursor_leaves() {
     let (state, _rx) = wheel_state();
     let controls = &state.controls;
     let inside = PhysicalPoint { x: -190, y: 60 };
     let outside = PhysicalPoint { x: 0, y: 0 };
     assert!(controls.digits_cursor_allowed(|| None));
-    controls.set_digits_rect(Some(ITEM_RECT));
+    controls.publish_digits(3, 17, Some(ITEM_RECT));
     assert!(ITEM_RECT.contains(inside) && !ITEM_RECT.contains(outside));
     assert!(controls.digits_cursor_allowed(|| Some(inside)));
     assert!(!controls.digits_cursor_allowed(|| Some(outside)));
@@ -214,7 +246,7 @@ fn digit_rect_lets_digits_through_once_the_cursor_leaves() {
     let held = controls.digits_rect.write().unwrap();
     assert!(!controls.digits_cursor_allowed(|| Some(inside)));
     drop(held);
-    controls.set_digits_rect(None);
+    controls.publish_digits(3, 17, None);
     assert!(controls.digits_cursor_allowed(|| Some(outside)));
 }
 
@@ -583,7 +615,7 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
 fn full_action_queue_passes_new_key_presses_until_release() {
     for scan in [0x3d, 0x3a, 0x0f, ESC_SCAN, 2] {
         let (controls, _) = short_long_keyboard();
-        controls.digits.store((73 << 4) | 1, Ordering::Relaxed);
+        controls.publish_digits(1, 73, None);
         let (tx, rx) = async_channel::bounded(1);
         let filler = HookEvent::DismissItemMenu { id: 1 };
         tx.try_send(filler).unwrap();
@@ -772,7 +804,7 @@ fn tree_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
 #[test]
 fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
     let (controls, rx) = tree_keyboard();
-    controls.publish_digits(5, 73);
+    controls.publish_digits(5, 73, None);
     for row in 1..=4 {
         let scan = u16::from(row) + 1;
         assert!(key_input(scan, true, 100));
@@ -1613,7 +1645,7 @@ fn scan_mapping_preserves_modifier_sides_and_extended_keys() {
 #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
 fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(1, 73);
+    controls.publish_digits(1, 73, None);
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         record_key_install(&s.stats, Some(1428));
@@ -1831,7 +1863,7 @@ fn dropped_foreground_return_replays_after_loss_used_last_queue_slot() {
 #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
 fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(1, 73);
+    controls.publish_digits(1, 73, None);
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         set_foreground(s, false);
@@ -1860,7 +1892,7 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
 fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
     let (controls, rx) = short_long_keyboard();
     assert!(!key_input(3, true, 1));
-    controls.publish_digits(2, 73);
+    controls.publish_digits(2, 73, None);
     assert!(!key_input(3, false, 2));
     assert!(key_input(2, true, 10));
     assert_eq!(
@@ -1870,7 +1902,7 @@ fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
             generation: 73
         })
     );
-    controls.publish_digits(0, 0);
+    controls.publish_digits(0, 0, None);
     assert!(key_input(2, false, 20));
     assert!(!key_input(2, true, 30));
     assert!(rx.try_recv().is_err());
@@ -1903,7 +1935,12 @@ fn wheel_passes_only_over_overflowing_popup() {
         (true, true, false),
         (false, true, true),
     ] {
-        with_state(|s| *s.controls.popup.write().unwrap() = visible.then_some((rect, overflow)));
+        with_state(|s| {
+            *s.controls.popup.write().unwrap() = visible.then_some(ScrollRegion {
+                rect,
+                scrollable: overflow,
+            })
+        });
         assert_eq!(wheel(-200, 30), consumed);
         assert!(wheel(-20, 40));
         assert!(wheel(-150, 130));
@@ -2249,6 +2286,11 @@ fn calibration_reconcile_preserves_held_save_and_clears_released_save() {
 
     with_state(|state| {
         reconcile_keyboard(state, [0; 4], |index| Some(index == 0x1c), 102);
+        assert_eq!(
+            state.calibration_pressed[4],
+            CalibrationPress::Owned(std::num::NonZeroU64::new(7).unwrap())
+        );
+        assert_eq!(state.calibration_pressed[5], CalibrationPress::Up);
     });
     assert!(key_input(0x1c, true, 103));
     assert!(rx.try_recv().is_err());
@@ -2292,11 +2334,10 @@ fn links_wheel_state(scrollable: bool) -> (Arc<Controls>, async_channel::Receive
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
-    assert!(
-        state
-            .controls
-            .set_links_wheel(Some((LINKS_RECT, scrollable)))
-    );
+    assert!(state.controls.set_links_wheel(Some(ScrollRegion {
+        rect: LINKS_RECT,
+        scrollable
+    })));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
@@ -2328,7 +2369,6 @@ fn plain_wheel_outside_gem_links_steps_sets_and_modified_wheel_passes() {
     assert!(wheel_at(-120, 0, 0));
     assert_eq!(rx.try_recv(), links_wheel_event(false));
 
-    // Ctrl, Shift, Alt
     for (time, scan) in (200..).zip([0x1D, 0x2A, 0x38]) {
         key_input(scan, true, time);
         while rx.try_recv().is_ok() {}
@@ -2396,7 +2436,10 @@ fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
     mouse_watchdog(&mut state, 1, || panic!("links wheel is off"), |_| false);
     assert!(state.mouse_hook.is_none());
 
-    assert!(state.controls.set_links_wheel(Some((LINKS_RECT, false))));
+    assert!(state.controls.set_links_wheel(Some(ScrollRegion {
+        rect: LINKS_RECT,
+        scrollable: false
+    })));
     mouse_watchdog(&mut state, 2, || Ok(first), |_| false);
     assert_eq!(state.mouse_hook, Some(first));
     assert_eq!(state.last_mouse_callback_ms, 2);
@@ -2423,32 +2466,57 @@ fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
 }
 
 #[test]
+fn popup_contention_uses_cached_geometry_for_wheel_and_click() {
+    let (mut state, _rx) = wheel_state();
+    let controls = state.controls;
+    let inside = PhysicalPoint { x: 150, y: 150 };
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    for scrollable in [false, true] {
+        *controls.popup.write().unwrap() = Some(ScrollRegion {
+            rect: LINKS_RECT,
+            scrollable,
+        });
+        assert!(controls.popup_passes(&mut state.popup, inside, true));
+        let mut writing = controls.popup.write().unwrap();
+        *writing = None;
+        for click in [false, true] {
+            assert_eq!(
+                controls.popup_passes(&mut state.popup, inside, click),
+                scrollable || click
+            );
+            assert!(!controls.popup_passes(&mut state.popup, outside, click));
+        }
+        drop(writing);
+        assert!(!controls.popup_passes(&mut state.popup, inside, true));
+    }
+}
+
+#[test]
 fn links_wheel_lock_contention_passes_instead_of_using_a_stale_cache() {
     let (state, _) = wheel_state();
     let controls = state.controls;
-    assert!(controls.set_links_wheel(Some((LINKS_RECT, false))));
-    let mut stale = Some((LINKS_RECT, false));
+    assert!(controls.set_links_wheel(Some(ScrollRegion {
+        rect: LINKS_RECT,
+        scrollable: false
+    })));
     let inside = PhysicalPoint { x: 150, y: 150 };
     let outside = PhysicalPoint { x: 0, y: 0 };
-    assert!(!controls.links_wheel_passes(&mut stale, outside));
+    assert!(!controls.links_wheel_passes(outside));
     {
         let _writing = controls.links_wheel.write().unwrap();
-        // 낡은 캐시는 소비하라고 하지만, 감시를 바꾸는 중이면 게임에 넘긴다.
-        assert!(controls.links_wheel_passes(&mut stale, outside));
-        assert!(controls.links_wheel_passes(&mut stale, inside));
+        assert!(controls.links_wheel_passes(outside));
+        assert!(controls.links_wheel_passes(inside));
     }
-    assert!(!controls.links_wheel_passes(&mut stale, inside));
+    assert!(!controls.links_wheel_passes(inside));
 }
 
 #[test]
 fn links_wheel_callback_with_an_old_active_read_passes_after_close() {
     let (controls, _) = links_wheel_state(false);
     assert!(controls.links_wheel_active());
-    let mut cache = Some((LINKS_RECT, false));
 
     assert!(controls.set_links_wheel(None));
-    assert!(controls.links_wheel_passes(&mut cache, PhysicalPoint { x: 0, y: 0 }));
-    assert_eq!(cache, None);
+    assert!(controls.links_wheel_passes(PhysicalPoint { x: 0, y: 0 }));
 }
 
 #[test]
@@ -2458,7 +2526,10 @@ fn links_wheel_first_install_failure_is_retried_by_the_mouse_watchdog() {
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
     state.unhook_mouse = |_| {};
-    assert!(state.controls.set_links_wheel(Some((LINKS_RECT, false))));
+    assert!(state.controls.set_links_wheel(Some(ScrollRegion {
+        rect: LINKS_RECT,
+        scrollable: false
+    })));
     sync_mode_at(&mut state, 1, || Err(mouse_install_error()));
     assert!(state.mouse_hook.is_none());
 

@@ -107,10 +107,13 @@ pub fn load_or_default<T: Versioned + Default + DeserializeOwned>(path: &Path) -
     default_with_notice(
         path,
         true,
-        format!(
-            "손상된 상태 파일을 {}에 보관하고 기본값으로 시작합니다.",
-            broken.display()
-        ),
+        match broken.file_name() {
+            Some(name) => format!(
+                "손상된 상태 파일을 {}에 보관하고 기본값으로 시작합니다.",
+                name.to_string_lossy()
+            ),
+            None => "손상된 상태 파일을 보관하고 기본값으로 시작합니다.".into(),
+        },
     )
 }
 
@@ -161,7 +164,6 @@ fn prepare_save(dir: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     Ok(temp)
 }
 
-// A save and recovery share the same backup name for a given target.
 static CONDITIONAL_SAVE_LOCK: Mutex<()> = Mutex::new(());
 const SAVING_BACKUP_SUFFIX: &str = ".saving-backup";
 
@@ -202,7 +204,6 @@ pub fn save_atomic_if_matches(
                 }
                 Err(error) => return Err(error),
             }
-            // Recheck the file we actually moved: another writer could have replaced it.
             match fs::read(&backup) {
                 Ok(displaced) if displaced == expected => {}
                 other => {
@@ -214,7 +215,6 @@ pub fn save_atomic_if_matches(
 
         match temp.persist_noclobber(path) {
             Ok(_) => {
-                // The target is committed even if a stale backup cannot be removed.
                 let _ = fs::remove_file(&backup);
                 Ok(ConditionalSave::Saved)
             }

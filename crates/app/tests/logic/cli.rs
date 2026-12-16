@@ -154,7 +154,6 @@ fn copy_all_reports_each_act() {
 #[test]
 fn copy_all_distinguishes_an_empty_guide_directory_from_an_enumeration_error() {
     let mut f = Fixture::new();
-    // PoE2 pack loading does not require a guide directory.
     let meta = f.env.pack_dir.join("meta.json");
     let text = fs::read_to_string(&meta).unwrap();
     fs::write(

@@ -77,7 +77,6 @@ fn set(set_index: usize, title: &str, groups: Vec<LinkGroup>) -> LinkSet {
     }
 }
 
-/// 세트마다 첫 젬이 다른 세 세트. 보이는 세트를 첫 젬으로 가린다.
 fn three_sets() -> Vec<LinkSet> {
     [(2, ORB_OF_STORMS), (5, FLAME_DASH), (7, POWER_CHARGE)]
         .into_iter()
@@ -168,14 +167,11 @@ fn headings_skip_empty_parts_and_single_set_omits_tabs() {
     assert!(cx.debug_bounds("gem-links-sets").is_none());
     assert!(cx.debug_bounds("gem-links-set-0").is_none());
     assert!(cx.debug_bounds("gem-links-group-투구 | 보조").is_some());
-    // 미등록 슬롯은 원문, 라벨이 비면 꼬리 구분자 없이 슬롯만 둔다.
     let ring = cx.debug_bounds("gem-links-group-Ring 9").unwrap();
-    // 슬롯·라벨이 모두 없는 두 번째 묶음은 머리줄 없이 첫 젬이 바로 온다.
     let dash = gem_row(cx, &ko(&pack, FLAME_DASH));
     let orb = gem_row(cx, &ko(&pack, ORB_OF_STORMS));
     assert!(dash.top() > orb.top());
     assert!(dash.top() < ring.top());
-    // 모두 보조 젬인 묶음은 들여쓰지 않는다.
     let power = gem_row(cx, &ko(&pack, POWER_CHARGE));
     assert_eq!(power.left(), orb.left());
 }
@@ -223,10 +219,8 @@ fn wheel_over_tabs_steps_sets_and_clamps_at_the_ends() {
     let cx = open(&mut app, view, 600.);
     assert_eq!(visible(cx, &pack), [true, false, false]);
 
-    // 위로 굴리면 첫 세트에서 멈춘다.
     wheel(cx, "gem-links-sets", lines(1.));
     assert_eq!(visible(cx, &pack), [true, false, false]);
-    // 아래로 한 칸이면 한 세트씩, 마지막에서 멈춘다.
     wheel(cx, "gem-links-sets", lines(-3.));
     assert_eq!(visible(cx, &pack), [false, true, false]);
     wheel(cx, "gem-links-sets", lines(-1.));
@@ -234,7 +228,6 @@ fn wheel_over_tabs_steps_sets_and_clamps_at_the_ends() {
     assert_eq!(visible(cx, &pack), [false, false, true]);
     assert_eq!(seen.get(), 7);
 
-    // 픽셀 휠은 누적량이 넘을 때만 넘긴다.
     let pixels = |y: f32| ScrollDelta::Pixels(point(px(0.), px(y)));
     wheel(cx, "gem-links-sets", pixels(10.));
     assert_eq!(visible(cx, &pack), [false, false, true]);
@@ -294,7 +287,6 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     let short_body = cx.debug_bounds("gem-links-scroll").unwrap();
     assert!(short_body.size.height < body.size.height, "{short_body:?}");
 
-    // 긴 세트로 돌아오면 스크롤은 처음부터다.
     let long = cx.debug_bounds("gem-links-set-0").unwrap();
     cx.simulate_click(long.center(), Modifiers::default());
     cx.run_until_parked();
@@ -373,7 +365,6 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
     };
     let heading = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
 
-    // 위(-1)는 첫 세트에서 멈춘다.
     step(cx, -1);
     assert_eq!(seen.get(), 2);
     assert_eq!(
@@ -385,7 +376,6 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
     let scrolled = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
     assert!(scrolled.top() < heading.top(), "{scrolled:?}");
 
-    // 아래(+1)는 한 세트씩 넘기고 본문 스크롤을 처음으로 되돌린다.
     step(cx, 1);
     assert_eq!(seen.get(), 5);
     assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 0").is_none());
@@ -396,7 +386,6 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
         heading
     );
 
-    // 마지막에서 멈추고, 큰 이동도 양 끝으로 자른다.
     step(cx, 1);
     assert_eq!(seen.get(), 7);
     step(cx, -1);
@@ -424,7 +413,6 @@ fn ctrl_wheel_over_tabs_keeps_the_selected_set() {
     assert_eq!(visible(cx, &pack), [true, false, false]);
     assert_eq!(seen.get(), 2);
 
-    // 수정키가 없으면 같은 휠이 세트를 넘긴다.
     wheel(cx, "gem-links-sets", lines(-1.));
     assert_eq!(visible(cx, &pack), [false, true, false]);
 }

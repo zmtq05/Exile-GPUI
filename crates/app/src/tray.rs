@@ -61,7 +61,6 @@ impl TrayStatus {
         }
     }
 
-    /// Waiting and connected lines name the selected game; alerts read the same for both games.
     fn label(self, game: Game) -> Cow<'static, str> {
         match self {
             Self::Waiting | Self::Connected => format!("{} {}", game.label(), self.text()).into(),
@@ -197,7 +196,6 @@ pub struct Tray {
     icon: tray_icon::TrayIcon,
     ids: MenuIds,
     status_item: MenuItem,
-    /// `None` until the first sync, because the menu is built before the game is known.
     status: Option<(TrayStatus, Game)>,
     tooltip: TooltipStatus,
     overlays_enabled: [bool; 3],

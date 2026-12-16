@@ -4,40 +4,62 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::OmniProfile;
 
-use crate::PhysicalRect;
+use crate::{PhysicalRect, ScrollRegion};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AcquireDigits {
+    pub(super) count: u8,
+    pub(super) generation: u64,
+}
+
+impl AcquireDigits {
+    const COUNT_BITS: u32 = 4;
+    const COUNT_MASK: u64 = (1 << Self::COUNT_BITS) - 1;
+
+    fn pack(self) -> u64 {
+        assert!(self.generation <= u64::MAX >> Self::COUNT_BITS);
+        (self.generation << Self::COUNT_BITS) | u64::from(self.count.min(9))
+    }
+
+    fn unpack(value: u64) -> Self {
+        Self {
+            count: (value & Self::COUNT_MASK) as u8,
+            generation: value >> Self::COUNT_BITS,
+        }
+    }
+}
 
 pub(super) struct Controls {
     pub(super) mode: AtomicU64,
     pub(super) omni_profile: AtomicU8,
     pub(super) digits: AtomicU64,
-    pub(super) popup: RwLock<Option<(PhysicalRect, bool)>>,
+    pub(super) popup: RwLock<Option<ScrollRegion>>,
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
     pub(super) calibration: AtomicU64,
-    /// 다중 세트 젬 링크가 보이는 동안 켠다. 모드 동기화가 잠금 없이 읽는다.
     pub(super) links_wheel_active: AtomicBool,
-    /// `Some((창 영역, 본문 스크롤 가능))`.
-    pub(super) links_wheel: RwLock<Option<(PhysicalRect, bool)>>,
-    /// 숫자 키를 빌린 창 영역. 있으면 커서가 이 안에 있을 때만 숫자 키를 가로챈다.
+    pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
     pub(super) digits_rect: RwLock<Option<PhysicalRect>>,
 }
 
 impl Controls {
-    pub(super) fn publish_digits(&self, count: u8, generation: u64) {
-        assert!(generation <= u64::MAX >> 4);
-        self.digits.store(
-            (generation << 4) | u64::from(count.min(9)),
-            Ordering::Release,
-        );
+    pub(super) fn publish_digits(&self, count: u8, generation: u64, region: Option<PhysicalRect>) {
+        let packed = AcquireDigits { count, generation }.pack();
+        self.publish_with_region(region, || self.digits.store(packed, Ordering::Release));
     }
 
-    pub(super) fn set_digits_rect(&self, rect: Option<PhysicalRect>) {
-        *self.digits_rect.write().expect("digits rect") = rect;
+    pub(super) fn publish_with_region(&self, region: Option<PhysicalRect>, publish: impl FnOnce()) {
+        let changed = *self.digits_rect.read().expect("digits rect") != region;
+        if changed && region.is_some() {
+            *self.digits_rect.write().expect("digits rect") = region;
+        }
+        publish();
+        if changed && region.is_none() {
+            *self.digits_rect.write().expect("digits rect") = None;
+        }
     }
 
-    /// 숫자 키 영역이 없거나 커서가 그 안에 있으면 true. 잠금을 얻지 못하거나
-    /// 커서를 읽지 못하면 키를 게임에 넘기도록 false다.
     pub(super) fn digits_cursor_allowed(
         &self,
         cursor: impl FnOnce() -> Option<PhysicalPoint>,
@@ -48,34 +70,29 @@ impl Controls {
         }
     }
 
-    /// `publish_digits`가 묶은 (개수, 세대)를 푼다.
-    pub(super) fn acquire_digits(&self) -> (u8, u64) {
-        let digits = self.digits.load(Ordering::Acquire);
-        ((digits & 15) as u8, digits >> 4)
+    pub(super) fn acquire_digits(&self) -> AcquireDigits {
+        AcquireDigits::unpack(self.digits.load(Ordering::Acquire))
     }
 
-    pub(super) fn set_popup(&self, popup: Option<(PhysicalRect, bool)>) {
+    pub(super) fn set_popup(&self, popup: Option<ScrollRegion>) {
         if *self.popup.read().expect("popup rect") != popup {
             *self.popup.write().expect("popup rect") = popup;
         }
     }
 
-    /// 휠은 넘치는 팝업 위에서만, 왼쪽 클릭은 팝업 위면 항상 게임에 넘긴다.
-    /// 잠금을 얻지 못하면 훅 스레드가 마지막으로 본 `cache`로 판정한다.
     pub(super) fn popup_passes(
         &self,
-        cache: &mut Option<(PhysicalRect, bool)>,
+        cache: &mut Option<ScrollRegion>,
         point: PhysicalPoint,
         click: bool,
     ) -> bool {
         if let Ok(popup) = self.popup.try_read() {
             *cache = *popup;
         }
-        cache.is_some_and(|(rect, overflow)| (overflow || click) && rect.contains(point))
+        cache.is_some_and(|watch| (watch.scrollable || click) && watch.rect.contains(point))
     }
 
-    /// 젬 링크 휠 감시를 갱신하고 켜짐/꺼짐이 바뀌었는지 돌려준다.
-    pub(super) fn set_links_wheel(&self, watch: Option<(PhysicalRect, bool)>) -> bool {
+    pub(super) fn set_links_wheel(&self, watch: Option<ScrollRegion>) -> bool {
         let was_active = watch.is_none() && self.links_wheel_active.swap(false, Ordering::AcqRel);
         if *self.links_wheel.read().expect("links wheel") != watch {
             *self.links_wheel.write().expect("links wheel") = watch;
@@ -91,36 +108,25 @@ impl Controls {
         self.links_wheel_active.load(Ordering::Acquire)
     }
 
-    /// 본문이 스크롤되는 젬 링크 창 위의 휠은 창이 직접 받도록 넘긴다.
-    /// 감시를 바꾸는 중이라 잠금을 얻지 못하면 낡은 `cache`로 소비하지 않고 넘긴다.
-    pub(super) fn links_wheel_passes(
-        &self,
-        cache: &mut Option<(PhysicalRect, bool)>,
-        point: PhysicalPoint,
-    ) -> bool {
+    pub(super) fn links_wheel_passes(&self, point: PhysicalPoint) -> bool {
         let Ok(watch) = self.links_wheel.try_read() else {
             return true;
         };
-        *cache = *watch;
-        // The callback may have read the active flag before close cleared it.
-        cache.is_none_or(|(rect, scrollable)| scrollable && rect.contains(point))
+        watch.is_none_or(|watch| watch.scrollable && watch.rect.contains(point))
     }
 
     pub(super) fn menus(&self) -> [&MenuWatch; 2] {
         [&self.item_menu, &self.escape_menu]
     }
 
-    /// 마우스 훅 설치를 요청한 메뉴가 있다.
     pub(super) fn any_menu_requested(&self) -> bool {
         self.menus().into_iter().any(MenuWatch::is_requested)
     }
 
-    /// 화면에 보이며 바깥 클릭을 관찰 중인 메뉴가 있다.
     pub(super) fn any_menu_active(&self) -> bool {
         self.menus().into_iter().any(|menu| menu.id() != 0)
     }
 
-    /// 마우스 훅을 해제하면 설치 완료 표시를 지운다.
     pub(super) fn clear_menu_ready(&self) {
         for menu in self.menus() {
             menu.ready.store(0, Ordering::Release);
@@ -143,7 +149,6 @@ impl Controls {
         self.calibration.store(id.unwrap_or(0), Ordering::Release);
     }
 
-    /// 메뉴나 젬 세공 패널이 ESC를 먼저 가져가므로 길게 누르기를 열지 않는다.
     pub(super) fn has_active_overlay_blocker(&self) -> bool {
         self.any_menu_active() || self.gem_cut_id() != 0
     }
@@ -181,7 +186,6 @@ impl MenuWatch {
         self.requested_id() != 0
     }
 
-    /// 훅 스레드가 마우스 훅 설치 결과를 알린다.
     pub(super) fn report_prepared(&self, id: u64, installed: bool) {
         let result = if installed { &self.ready } else { &self.failed };
         result.store(id, Ordering::Release);
@@ -256,5 +260,36 @@ impl MenuWatch {
             height: size as u32,
         };
         (!rect.contains(point)).then_some(id)
+    }
+}
+
+#[cfg(test)]
+mod digit_tests {
+    use super::AcquireDigits;
+
+    #[test]
+    fn packed_digits_preserve_generation_and_cap_count() {
+        for generation in [0, 1, 73, u64::MAX >> AcquireDigits::COUNT_BITS] {
+            for count in 0..=u8::MAX {
+                let digits = AcquireDigits { count, generation };
+                assert_eq!(
+                    AcquireDigits::unpack(digits.pack()),
+                    AcquireDigits {
+                        count: count.min(9),
+                        generation
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn generation_must_fit_above_count() {
+        AcquireDigits {
+            count: 0,
+            generation: (u64::MAX >> AcquireDigits::COUNT_BITS) + 1,
+        }
+        .pack();
     }
 }

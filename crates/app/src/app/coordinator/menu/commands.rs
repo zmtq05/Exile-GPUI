@@ -45,7 +45,6 @@ fn finish_slot_import(
 ) -> Result<Option<UiNotice>, UiNotice> {
     let result = slots.finish_import(session, token, result, stamp);
     if *route == ImportErrorRoute::SettingsLine && !matches!(result, Ok(None)) {
-        // A copy already queued on the foreground executor must also become stale.
         slots.invalidate_pob_copy();
         match &result {
             Ok(Some(summary)) => session.set_pob_copy_notice(summary.clone()),
@@ -116,7 +115,6 @@ impl Coordinator {
         }
     }
 
-    /// 캠페인 타이머를 시작·멈추거나(`reset`이 false) 처음으로 되돌린다.
     pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: bool) {
         if !self.settings.guide.enabled {
             return;
@@ -300,7 +298,6 @@ impl Coordinator {
                 .collect(),
         )
         .with_title(title);
-        // 팩에 모든 목적지 그림이 있고 한 줄이 게임 창에 들어갈 때만 글자 없는 그림 줄로 보인다.
         let icon_row = travel
             && cx.update(|cx| {
                 let font_size = cx.global::<Theme>().font_size;
@@ -507,7 +504,6 @@ mod tests {
             );
             let generation = session.view_generation();
             let (copies, ticket) = slots.submit_pob_copy();
-            // Import into another slot so only the copy ticket can reject the late result.
             let token = slots
                 .start_import(
                     &mut session,

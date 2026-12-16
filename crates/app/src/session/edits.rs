@@ -290,8 +290,6 @@ impl Session {
         Ok(changed)
     }
 
-    /// The first edit starts from the built-in recommendations, so ranking one reward keeps
-    /// the rest of the defaults visible.
     pub(crate) fn set_betrayal_rank(
         &mut self,
         key: String,
@@ -327,7 +325,6 @@ impl Session {
         Ok(changed)
     }
 
-    /// A read-only slot can still use the filter in the open panel.
     pub(crate) fn set_gem_cut_only_eligible(&mut self, only_eligible: bool) -> bool {
         let runtime = self.bank.current_mut();
         if !runtime.writable || runtime.state.gem_cut_only_eligible == only_eligible {

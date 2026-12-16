@@ -725,7 +725,6 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
         },
         0,
     );
-    // The first page ends with "Follow the beach to {area}", which points at 1_1_town (level 13).
     session.apply_log(&area(10), 0);
     let displayed = session.displayed();
     let generation = session.guide_page_generation();
@@ -745,7 +744,6 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
         Some(XpStatus::Penalty { .. })
     ));
 
-    // The next page targets 1_1_2, whose level the mini pack does not know.
     session.apply_log(&area(10), 0);
     session.apply_action(
         Action {
@@ -997,7 +995,23 @@ fn slot_save_retries_wait_and_report_each_failure_streak_once() {
         .unwrap();
     let now = Instant::now();
     let due = now + Duration::from_secs(3);
-    assert!(session.slot_save_failed(slot, now));
+    assert_eq!(
+        session.finish_slot_save(0, &done.result, now),
+        SlotSaveFollowUp::ReportFailure
+    );
+    assert_eq!(
+        session.finish_slot_save(slot, &Ok(()), now),
+        SlotSaveFollowUp::None
+    );
+    session.bank.current_mut().dirty = true;
+    assert_eq!(
+        session.finish_slot_save(slot, &Ok(()), now),
+        SlotSaveFollowUp::None
+    );
+    assert_eq!(
+        session.finish_slot_save(slot, &done.result, now),
+        SlotSaveFollowUp::ReportFailure
+    );
     assert!(!session.slot_retry_due(now));
     assert!(session.bank.snapshots(false, now).is_empty());
     assert!(session.slot_retry_due(due));
@@ -1008,15 +1022,24 @@ fn slot_save_retries_wait_and_report_each_failure_streak_once() {
     session.bank.current_mut().dirty = true;
     assert!(!session.slot_retry_due(due));
     assert!(session.bank.snapshots(false, due).is_empty());
-    assert!(!session.slot_save_failed(slot, due));
+    assert_eq!(
+        session.finish_slot_save(slot, &done.result, due),
+        SlotSaveFollowUp::None
+    );
     assert!(session.bank.snapshots(false, due).is_empty());
     let next_due = due + Duration::from_secs(3);
     assert_eq!(session.bank.snapshots(false, next_due).len(), 1);
     session.bank.current_mut().dirty = true;
-    assert!(session.slot_save_succeeded(slot));
+    assert_eq!(
+        session.finish_slot_save(slot, &Ok(()), next_due),
+        SlotSaveFollowUp::FlushPending
+    );
     assert_eq!(session.bank.snapshots(false, next_due).len(), 1);
 
-    assert!(session.slot_save_failed(slot, next_due));
+    assert_eq!(
+        session.finish_slot_save(slot, &done.result, next_due),
+        SlotSaveFollowUp::ReportFailure
+    );
     session.delete_slot(slot).unwrap();
     assert_eq!(
         tracker.current_slot(&done, |slot| session.slot_epoch(slot)),
@@ -1025,7 +1048,10 @@ fn slot_save_retries_wait_and_report_each_failure_streak_once() {
     let replacement = session.bank.snapshots(false, next_due).pop().unwrap();
     assert_ne!(replacement.epoch, snapshot.epoch);
     assert!(!session.active_state().gem_cut_only_eligible);
-    assert!(session.slot_save_failed(replacement.slot, next_due));
+    assert_eq!(
+        session.finish_slot_save(replacement.slot, &done.result, next_due),
+        SlotSaveFollowUp::ReportFailure
+    );
     assert_eq!(session.bank.snapshots(true, next_due).len(), 1);
 }
 
@@ -1122,7 +1148,6 @@ fn betrayal_ranks_start_from_defaults_per_character_and_reset() {
     use exile_core::cheatsheets::{RewardRank, default_reward_ranks};
     let mut session = reward_test_session();
     assert_eq!(session.active_state().betrayal_ranks, None);
-    // Re-ranking a default to the same rank changes nothing and keeps the defaults implicit.
     let default_key = default_reward_ranks().into_keys().next().unwrap();
     assert_eq!(
         session.set_betrayal_rank(default_key.clone(), Some(RewardRank::First)),

@@ -1,6 +1,3 @@
-//! cargo test -p exile-app --lib --release capture_worker::bench:: -- --ignored --nocapture
-//! 실제 창을 열지 않고 고정 BGRA 이미지에서 요청 영역을 복사한다. WGC·GPU 대기는 제외한다.
-
 use super::{CaptureJob, CaptureResult, CaptureSource, DetectTarget, Image, PhysicalRect, perform};
 use std::{
     hint::black_box,
@@ -62,7 +59,7 @@ fn synthetic_detection() {
             };
             let mut image = source.image.crop(rect).unwrap();
             if expected != Some(id) {
-                image.bgra[0] = 255; // 화면의 B 값은 0~126이므로 항상 불일치한다.
+                image.bgra[0] = 255;
             }
             (rect, Arc::new(image))
         };

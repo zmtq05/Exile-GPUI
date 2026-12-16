@@ -1,6 +1,4 @@
-//! 시작 실패와 상태·설정 파일 오류를 사용자에게 보일 문구로 바꾼다. 앱 실행과 설정 창이 함께 쓴다.
-
-use std::{fmt, path::Path};
+use std::fmt;
 
 use exile_core::{settings::SettingsSaveError, state::Notice};
 
@@ -19,23 +17,7 @@ impl fmt::Display for PublicStartupError {
 impl std::error::Error for PublicStartupError {}
 
 pub(crate) fn state_recovery_notice(key: impl Into<String>, notice: &Notice) -> UiNotice {
-    // The state store embeds the backup path in this recovery message.
-    let prefix = "손상된 상태 파일을 ";
-    let suffix = "에 보관하고 기본값으로 시작합니다.";
-    let text = if let Some(backup) = notice
-        .message
-        .strip_prefix(prefix)
-        .and_then(|message| message.strip_suffix(suffix))
-    {
-        let name = Path::new(backup).file_name().and_then(|name| name.to_str());
-        match name {
-            Some(name) => format!("{prefix}{name}{suffix}"),
-            None => "손상된 상태 파일을 보관하고 기본값으로 시작합니다.".to_owned(),
-        }
-    } else {
-        notice.message.clone()
-    };
-    UiNotice::new(key, text, NoticeLevel::Error)
+    UiNotice::new(key, notice.message.clone(), NoticeLevel::Error)
 }
 
 pub(crate) fn settings_parse_error(line: u32, column: u32) -> String {

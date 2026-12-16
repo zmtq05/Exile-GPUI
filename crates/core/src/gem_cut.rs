@@ -54,7 +54,6 @@ pub fn for_set<'a>(
     uncut_level: Option<u32>,
     only_eligible: bool,
 ) -> Result<CutSet<'a>, RegexError> {
-    // Pack data stores character level; resolve the uncut rank once for the set.
     let levels: &[u32] = match kind {
         GemKind::Skill | GemKind::Spirit => &[
             1, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90,
@@ -94,8 +93,6 @@ pub fn for_set<'a>(
             (!name.is_empty()).then_some((id, name))
         }));
         let patterns = korean_gem_regex(all_targets[start..].iter().copied())?;
-        // The eligible-only filter hides the skill a support belongs to.
-        // Read the heading from the original group, never from the search targets.
         let label = if kind == GemKind::Support && group.label.trim().is_empty() {
             enabled
                 .clone()

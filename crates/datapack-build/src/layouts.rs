@@ -17,7 +17,6 @@ const WORKERS: usize = 4;
 const ATTEMPTS: u32 = 3;
 const MAX_JSON_BYTES: u64 = 1 << 20;
 const MAX_IMAGE_BYTES: u64 = 8 << 20;
-/// 원본 파일 목록에 들어 있지만 앱이 쓰지 않는 설명 그림.
 pub(crate) const EXPLANATION: &str = "explanation.jpg";
 pub(crate) const VERSION_FILE: &str = "version.json";
 pub(crate) const LIST_FILE: &str = "file-list.json";
@@ -55,8 +54,7 @@ fn previous_cache_dir(cache: &Path) -> PathBuf {
     cache.with_extension("prev")
 }
 
-/// Call with the cache lock held so a publisher cannot race the restore.
-pub(crate) fn recover_cache(cache: &Path) -> anyhow::Result<()> {
+fn recover_cache(cache: &Path) -> anyhow::Result<()> {
     let backup = previous_cache_dir(cache);
     if !cache.try_exists()? && backup.try_exists()? {
         fs::rename(&backup, cache)
@@ -65,10 +63,12 @@ pub(crate) fn recover_cache(cache: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) fn lock_cache(build_dir: &Path) -> anyhow::Result<staging::Lock> {
-    // The lock must stay in place while the cache directory is replaced.
-    staging::Lock::acquire(&build_dir.join(".layouts-lock"))
-        .context("지역 배치 그림 캐시 잠금을 얻지 못했습니다")
+pub(crate) fn lock_and_recover_cache(build_dir: &Path) -> anyhow::Result<staging::LockedCache> {
+    let lock = staging::Lock::acquire(&build_dir.join(".layouts-lock"))
+        .context("지역 배치 그림 캐시 잠금을 얻지 못했습니다")?;
+    let cache = cache_dir(build_dir);
+    recover_cache(&cache)?;
+    Ok(staging::LockedCache::new(lock, cache))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -215,9 +215,8 @@ fn sync_pictures(
 
 fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Report> {
     let agent = agent()?;
-    let _lock = lock_cache(build_dir)?;
-    let cache = cache_dir(build_dir);
-    recover_cache(&cache)?;
+    let locked = lock_and_recover_cache(build_dir)?;
+    let cache = locked.path();
     let version_bytes = fetch_retrying(&agent, &url(base, source, source.version), MAX_JSON_BYTES)?;
     let version = parse_version(&version_bytes)?;
     let list_bytes = fetch_retrying(&agent, &url(base, source, source.list), MAX_JSON_BYTES)?;
@@ -229,7 +228,7 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
     let cached_zones = cache.join(ZONES);
     let (temporary, _) =
         staging::generation_paths(build_dir, "layouts", "", &staging::generation_id()?);
-    let backup = previous_cache_dir(&cache);
+    let backup = previous_cache_dir(cache);
     fs::create_dir(&temporary)?;
     let result = (|| {
         let zones = temporary.join(ZONES);
@@ -245,14 +244,13 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
         fs::write(temporary.join(VERSION_FILE), &version_bytes)?;
         fs::write(temporary.join(LIST_FILE), &list_bytes)?;
 
-        // An interrupted cleanup can leave both generations in place.
         if backup.try_exists()? {
             fs::remove_dir_all(&backup).with_context(|| {
                 format!("이전 지역 배치 그림 캐시 제거 실패: {}", backup.display())
             })?;
         }
         let previous = cache.is_dir().then_some(backup.as_path());
-        staging::replace_dir(&temporary, &cache, previous, || Ok(()))?;
+        staging::replace_dir(&temporary, cache, previous, || Ok(()))?;
         if let Some(previous) = previous {
             remove_temporary(previous);
         }
@@ -567,7 +565,7 @@ mod tests {
         let build = root.path().join("build");
         let output = root.path().join("pack");
         fs::create_dir(&output).unwrap();
-        let publisher = lock_cache(&build).unwrap();
+        let publisher = lock_and_recover_cache(&build).unwrap();
         let error =
             crate::pack::copy_layouts(root.path(), &build, &output, Game::Poe1).unwrap_err();
         assert!(

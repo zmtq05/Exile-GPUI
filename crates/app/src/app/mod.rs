@@ -298,7 +298,6 @@ impl RuntimeAppState {
             .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
     }
 
-    /// `None`이면 저장한 위치를 지워 기본 위치(하단 중앙)로 돌린다.
     fn save_guide_rect(
         &mut self,
         rect: Option<PhysicalRect>,
@@ -498,7 +497,6 @@ enum MenuInput {
     GuideSize(PhysicalSize),
     GuideDragStart(PhysicalPoint),
     GuideResetPosition,
-    /// 가이드의 타이머 버튼을 눌렀다. `reset`이면 초기화, 아니면 시작·정지다.
     GuideTimer {
         reset: bool,
     },
@@ -627,7 +625,6 @@ enum MenuInput {
     SettingsCalibrate {
         id: u64,
         list_id: String,
-        /// 보정 대신 저장된 보정이 지금 화면에서 감지되는지 확인한다.
         test: bool,
     },
     RestartStarted,
@@ -660,7 +657,6 @@ pub fn run() -> Result<()> {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
-    // 이전 인스턴스가 종료되고 단일 인스턴스 잠금을 얻은 뒤에만 정리한다.
     crate::dev_reload::cleanup_old_exe();
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
@@ -687,7 +683,6 @@ pub fn run() -> Result<()> {
         .into_iter()
         .map(PublishedNotice::capture)
         .collect();
-    // 표식은 coordinator가 시작 알림을 실제로 띄울 때 지운다. 그 전에 끝나면 다음 실행에서 다시 알린다.
     if logging::crash_marker_exists(&dirs.logs) {
         log::warn!("지난 실행이 오류로 종료되었습니다");
         startup_notices.push(PublishedNotice::capture(crash_notice()));
@@ -709,7 +704,6 @@ pub fn run() -> Result<()> {
             false
         });
     let has_user_pack = managed && datapack_update::has_user_pack(&dirs.home, game);
-    // A pack this start just installed may only be repaired from its backup.
     let mut update_attempted = applied;
     if managed && !has_user_pack {
         let Some(notice) = datapack_update::first_install(
@@ -742,7 +736,6 @@ pub fn run() -> Result<()> {
         let Some(loaded) = loaded else {
             return Ok(());
         };
-        // A repair replaced the staged pack, so its own notice tells what loaded.
         if applied && repair_notices.is_empty() {
             repair_notices.push(datapack_update::applied_notice(&loaded.0.meta.patch));
         }
@@ -792,7 +785,6 @@ pub fn run() -> Result<()> {
     }
     let startup_error = Rc::new(Cell::new(None));
     let callback_error = Rc::clone(&startup_error);
-    // Stop and join the worker before releasing the single-instance guard.
     let _update_worker = should_spawn_background_update(
         has_user_pack,
         staged_apply_failed,
@@ -807,7 +799,7 @@ pub fn run() -> Result<()> {
             user_agent,
             release_url: datapack_update::RELEASE_URL.to_owned(),
         }
-        .spawn();
+        .spawn(&_instance);
         startup.datapack_update = Some(progress);
         worker
     });
@@ -857,7 +849,6 @@ fn load_startup_files(
         user_dir: &dirs.user_guide,
         pack_dir: &pack.dir,
     };
-    // Queue edits that land while startup reads its initial snapshots.
     let watch = match watch::spawn(WatchConfig {
         guide_dir: guide_dir.map(Path::to_path_buf),
         user_guide: dirs.user_guide.clone(),

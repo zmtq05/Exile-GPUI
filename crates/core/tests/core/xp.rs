@@ -73,7 +73,6 @@ fn safe_areas_use_character_level_and_penalty_without_diff_omits_parentheses() {
 #[test]
 fn next_higher_warning_needs_an_above_safezone_penalty_and_a_higher_next_area() {
     let status = |game, area, next| calculate_xp(game, 10, area, false, next).unwrap();
-    // Level 10 has a safe zone of 3 below and above, so area 20 is 7 levels too high.
     assert_eq!(
         status(Game::Poe1, 20, Some(21)),
         XpStatus::UnderleveledNextHigher {
@@ -88,7 +87,6 @@ fn next_higher_warning_needs_an_above_safezone_penalty_and_a_higher_next_area() 
             XpStatus::Penalty { .. }
         ));
     }
-    // Overleveled and safe results keep their colors even when the next area is higher.
     assert!(matches!(
         status(Game::Poe1, 1, Some(60)),
         XpStatus::Penalty { .. }
@@ -105,7 +103,6 @@ fn next_higher_warning_needs_an_above_safezone_penalty_and_a_higher_next_area() 
         status(Game::Poe2, 20, Some(21)),
         XpStatus::UnderleveledNextHigher { .. }
     ));
-    // PoE1 compares raw area levels, not the scaled level used for the penalty above 70.
     assert!(matches!(
         calculate_xp(Game::Poe1, 60, 80, false, Some(81)).unwrap(),
         XpStatus::UnderleveledNextHigher { .. }

@@ -276,7 +276,6 @@ fn level_up_sets_character_once() {
     let saved = load_or_default::<SlotState>(&path);
     assert_eq!(saved.value.character_name, "가짜");
     assert_eq!(saved.value.last_level, Some(2));
-    // Every level-up of the same character persists the level for the XP panel.
     s.apply_log(
         &LogEvent::LevelUp {
             character: "가짜".into(),
@@ -1114,7 +1113,6 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
     use exile_core::state::GemChoice;
     let (pack, mut guide, slot) = acquisition_fixture();
     guide.files[0].sections[0].pages[1].steps[0].optional = false;
-    // Allow choosing Act 10 without providing any offers there.
     let mut later = guide.files[0].clone();
     later.meta.act = 10;
     later.sections.clear();

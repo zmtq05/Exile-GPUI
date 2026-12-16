@@ -76,7 +76,6 @@ pub(super) struct CachedDisplay {
     position: StepPos,
     step: DisplayedStep,
     hint: Option<PathBuf>,
-    /// 표시 페이지 본문이 마지막으로 가리키는 지역(Exile-UI `target_area`).
     target_area: Option<AreaId>,
 }
 
@@ -141,7 +140,6 @@ impl Session {
             return;
         }
 
-        // The loader already reports overflows at these source positions without a build.
         let baseline = check(&self.guide, &self.pack);
         warnings.retain(|warning| {
             !baseline.iter().any(|diagnostic| {
@@ -347,7 +345,6 @@ impl Session {
                 if runtime.state.character_name.is_empty() || new_start {
                     runtime.state.character_name.clone_from(character);
                 } else if runtime.state.character_name != *character {
-                    // Party members level up too; say so once per character, not every level.
                     if self.other_characters.insert(character.clone()) {
                         self.notices.push(UiNotice::new(
                             "different-character",
@@ -496,7 +493,6 @@ impl Session {
     }
 
     fn cached_display(&self) -> Ref<'_, CachedDisplay> {
-        // Guide reloads, slot switches, build edits and page changes advance this generation.
         let generation = self.guide_page_generation;
         let position = &self.bank.current().progress.display;
         let cached = self.display_cache.borrow();
@@ -504,7 +500,15 @@ impl Session {
             .as_ref()
             .is_some_and(|cached| cached.generation == generation && cached.position == *position)
         {
-            return Ref::map(cached, |cached| cached.as_ref().unwrap());
+            let hit = Ref::map(cached, |cached| cached.as_ref().unwrap());
+            #[cfg(test)]
+            {
+                let (step, hint, target_area) = self.build_display();
+                assert_eq!(hit.step, step);
+                assert_eq!(hit.hint, hint);
+                assert_eq!(hit.target_area, target_area);
+            }
+            return hit;
         }
         drop(cached);
         let (step, hint, target_area) = self.build_display();

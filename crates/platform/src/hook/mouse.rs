@@ -30,7 +30,6 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
     let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
-/// 게임이 전경이고 다중 세트 젬 링크가 보이면 기본 모드에서도 휠을 본다.
 pub(super) fn links_wheel_needs_mouse(s: &State) -> bool {
     s.game_foreground && s.controls.links_wheel_active()
 }
@@ -187,8 +186,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             // Ctrl+휠(창고 탭 전환)처럼 수정키가 눌린 휠은 게임 조작이므로 넘긴다.
             if delta == 0
                 || s.dispatcher.modifier_bits() != 0
-                || s.controls
-                    .links_wheel_passes(&mut s.links_wheel_cache, point)
+                || s.controls.links_wheel_passes(point)
             {
                 return;
             }

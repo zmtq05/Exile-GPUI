@@ -8,8 +8,6 @@ pub fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.trim().to_lowercase();
-    // Separate markers keep their established priority (e.g. a gem Lv.1
-    // and a character Level 38). Only a range joins the two numbers.
     for word in LEVEL_WORDS {
         for (start, _) in lower.match_indices(word) {
             let before = &lower[..start];
@@ -19,7 +17,6 @@ pub fn title_level(title: &str) -> Option<u32> {
             {
                 continue;
             }
-            // In "12레벨 4링크" the adjacent number is the level, not the socket count.
             if matches!(word, "레벨" | "렙")
                 && let Some(level) = trailing_number(before)
             {
@@ -37,7 +34,6 @@ pub fn title_level(title: &str) -> Option<u32> {
     let after = lower
         .trim_start_matches(|ch: char| ch.is_ascii_digit())
         .trim_start();
-    // Without a level marker, require the entire range: not "4 — 6 Links".
     let em_dash_range = after
         .strip_prefix('—')
         .is_some_and(|end| end.trim().parse::<u32>().is_ok());
@@ -54,8 +50,6 @@ fn split_trailing_number(text: &str) -> Option<(&str, u32)> {
     Some((prefix.trim_end(), text[prefix.len()..].parse().ok()?))
 }
 
-/// Left endpoint of "Lv.12 - Level 24" or "12렙 ~ 24레벨", given
-/// the text immediately before the second endpoint.
 fn marked_range_start(before: &str) -> Option<u32> {
     let left = before
         .trim_end()
@@ -73,21 +67,17 @@ fn marked_range_start(before: &str) -> Option<u32> {
     })
 }
 
-/// The number that ends `text`, or the start of a range that ends it (`12~24` → 12).
 fn trailing_number(text: &str) -> Option<u32> {
     let (before, last) = split_trailing_number(text)?;
     if let Some(first) = marked_range_start(before) {
         return Some(first);
     }
-    // An em dash can also separate a label or game version from a level.
-    // Only a leading number, as in "[12—24레벨]", starts a range here.
     if let Some(left) = before.strip_suffix('—') {
         let left = left.trim_start_matches(['[', '(']).trim();
         return Some(left.parse().unwrap_or(last));
     }
     let first = before.strip_suffix(['~', '-', '–']).and_then(|range| {
         let (prefix, first) = split_trailing_number(range.trim_end())?;
-        // "Act 3 - 12레벨" is not a level range starting at 3.
         if matches!(
             prefix.split_whitespace().next_back(),
             Some("act" | "acts" | "액트")
@@ -114,14 +104,12 @@ impl LevelMilestones<'_> {
     }
 }
 
-/// Entries the user checked. A selection that does not match the PoB (an older save) counts every
-/// entry as checked.
 fn checked<'a, T>(items: &'a [T], selection: &'a [bool]) -> impl Iterator<Item = (usize, &'a T)> {
-    let all = selection.len() != items.len();
+    let select_all_on_length_mismatch = selection.len() != items.len();
     items
         .iter()
         .enumerate()
-        .filter(move |&(index, _)| all || selection[index])
+        .filter(move |&(index, _)| select_all_on_length_mismatch || selection[index])
 }
 
 fn latest_started<'a>(titles: impl Iterator<Item = (usize, &'a str)>, level: u32) -> Option<usize> {

@@ -173,7 +173,6 @@ pub(super) fn start(
     let mut guide_subscription = None;
     let mut guide_areas = None;
     let guide = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        // Subscribe before open_window's first layout.
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &GuidePanelEvent, _| {
@@ -194,7 +193,6 @@ pub(super) fn start(
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
     let debug = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        // Subscribe before open_window's first layout.
         debug_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &DebugPanelEvent, _| {
@@ -307,8 +305,6 @@ pub(super) fn start(
     let campaign_runs_file = dirs
         .game_home
         .join(exile_core::timer::runs_filename(app_state.game));
-    // One short row per finished campaign, so a direct read is cheap. Read it even with
-    // the timer off, so turning the timer on later still compares against the best run.
     let best = match std::fs::read_to_string(&campaign_runs_file) {
         Ok(csv) => best_run(&csv, model.read(cx).session.game()),
         Err(error) => {
@@ -718,7 +714,6 @@ mod tests {
 
         let newest = "new,MapSyntheticNew,MapSyntheticNew,81,20,1,2\n";
         let old_row_end = ",MapSyntheticOld,MapSyntheticOld,80,10,0,1\n";
-        // The tail starts inside the first field, so the partial row still has seven fields.
         let padding = "x".repeat(CAP - 2 - old_row_end.len() - newest.len());
         fs::write(&path, format!("가{padding}{old_row_end}{newest}")).unwrap();
 

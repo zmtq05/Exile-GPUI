@@ -331,7 +331,6 @@ fn npc_dialogue_falls_back_and_redacts_speaker() {
     ));
 }
 
-/// 캐릭터명이 없는 일반 보상 문구. 영어·한국어 이름이 모두 같은 종류로 읽혀야 한다.
 #[test]
 fn generic_reward_notices_read_every_stat_alias() {
     use exile_core::permanent_bonuses::RewardKind::*;

@@ -67,7 +67,6 @@ impl LabState {
         }
     }
 
-    /// 지역이 마지막으로 만들어질 때의 시드. 다른 지역이거나 시드가 없으면 `None`이다.
     pub(super) fn area_seed(&self, area: &str) -> Option<u64> {
         self.generated_area
             .as_ref()
@@ -183,7 +182,6 @@ impl Coordinator {
             let files = Arc::clone(&self.lab.files);
             let tx = self.menu_tx.clone();
             let task = cx.background_executor().spawn(async move {
-                // 취소한 가져오기의 저장이 디스크 잠금 아래에서 진행 중일 수 있다.
                 let assets = files.load();
                 let _ = tx.try_send(MenuInput::LabLoaded { token, assets });
             });
@@ -198,12 +196,7 @@ impl Coordinator {
                     .last_area_for_omni()
                     .map(|area| area.as_str().to_owned())
             });
-            let seed = self
-                .lab
-                .generated_area
-                .as_ref()
-                .filter(|(generated, _)| Some(generated.as_str()) == area.as_deref())
-                .and_then(|(_, seed)| *seed);
+            let seed = area.as_deref().and_then(|area| self.lab.area_seed(area));
             self.lab.tracker = Some(Tracker::start(
                 compass,
                 area.as_deref().unwrap_or(""),
@@ -241,7 +234,6 @@ impl Coordinator {
         let token = self.lab.next_token();
         self.lab.files.set_import_token(token);
         if self.lab.import.is_some() {
-            // 이전 가져오기가 디스크 저장을 마친 뒤 알림만 남겼을 수 있다.
             self.lab.reset_assets();
         }
         let job = ImportJob {

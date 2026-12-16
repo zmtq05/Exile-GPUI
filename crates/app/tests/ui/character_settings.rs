@@ -362,7 +362,6 @@ fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
     ));
     assert!(events.borrow().is_empty());
 
-    // Switch slots between press and release while the old click handler is still painted.
     cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
     let next_generation = model.update(cx, |model, _| {
         model.session.select_slot(3).unwrap();
@@ -684,7 +683,6 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         cx.debug_bounds("character-gem-level-Metadata/Items/Gems/SupportGemAddedLightningDamage:8")
             .is_some()
     );
-    // Titles the PoB level alert reads show their level; others show none.
     for selector in ["character-set-level-1", "character-tree-level-3"] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }

@@ -119,7 +119,6 @@ pub(super) fn finish_departing_tracker(
             | MenuInput::ToggleTrackerLogPause { observed_at, .. } => observed_at,
             _ => return true,
         };
-        // Pumps can still enqueue during teardown. The departing run ends at the cutoff.
         let before_close = observed_at <= closed_at;
         if before_close {
             apply_queued_tracker_input(tracker, names, departing_id, paused, input);

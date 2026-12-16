@@ -228,7 +228,6 @@ impl PendingSettings {
         }
     }
 
-    /// Starts the draft from an earlier draft of the same base.
     pub(super) fn restore(&mut self, draft: &Settings) {
         self.pending.clone_from(draft);
         self.revalidate(None);
@@ -270,7 +269,6 @@ impl PendingSettings {
     }
 }
 
-/// Writes one edited value into `pending`.
 fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
     use PendingValue::*;
     use SettingKey::*;

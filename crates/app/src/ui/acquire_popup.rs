@@ -16,6 +16,7 @@ use exile_core::{
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
+    ScrollRegion,
     mouse_pos::{cursor_physical, primary_button_down},
     window::{self, WindowMode},
 };
@@ -344,7 +345,6 @@ impl Render for AcquireView {
             .w(theme::px(width as f32, scale))
             .h_full()
             .on_children_prepainted(move |bounds, _, _| {
-                // Placement needs the full body height even when the viewport clips it.
                 if let Some(body) = scroll.bounds_for_item(0) {
                     let height = bounds[0].size.height + body.size.height + chrome;
                     measured.set((width, physical_height_ceil(height.into(), scale)));
@@ -417,7 +417,7 @@ impl PopupPosition<'_> {
     }
 }
 
-pub(crate) type PopupPlacement = ((PhysicalRect, bool), Option<ShownPurchase>);
+pub(crate) type PopupPlacement = (ScrollRegion, Option<ShownPurchase>);
 
 pub(crate) struct AcquireWindow {
     window: OverlayWindow<AcquireView>,
@@ -508,7 +508,7 @@ impl AcquireWindow {
         if self.visible()
             && let Some(hook) = self.hook.as_ref().and_then(std::rc::Weak::upgrade)
         {
-            hook.set_acquire_digits(self.digits, self.generation);
+            hook.set_acquire_digits(self.digits, self.generation, None);
         }
     }
     pub fn dragging(&self) -> bool {
@@ -520,7 +520,7 @@ impl AcquireWindow {
             self.digits,
             |count| {
                 if let Some(hook) = self.hook.as_ref().and_then(std::rc::Weak::upgrade) {
-                    hook.set_acquire_digits(count, self.generation);
+                    hook.set_acquire_digits(count, self.generation, None);
                 }
             },
             |visible| {
@@ -592,7 +592,13 @@ impl AcquireWindow {
             }
             self.placed = Some(rect);
         }
-        Ok(Some(((rect, overflow), shown)))
+        Ok(Some((
+            ScrollRegion {
+                rect,
+                scrollable: overflow,
+            },
+            shown,
+        )))
     }
 }
 

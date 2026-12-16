@@ -1,6 +1,5 @@
 use super::SettingsSection;
 
-/// Usage tips shown under a feature page header when its `?` button is on.
 pub(super) fn section_help(
     section: SettingsSection,
     poe1: bool,

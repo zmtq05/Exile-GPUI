@@ -85,7 +85,6 @@ impl Coordinator {
         Ok(())
     }
 
-    /// 저장된 보정 이미지가 지금 게임 화면에 있는지 한 번 감지한다.
     fn begin_calibration_test(
         &mut self,
         target: omni::CalibrationTarget,
@@ -155,13 +154,11 @@ impl Coordinator {
             .capture
             .finish(id, self.foreground_epoch.current())
             .is_some();
-        // The foreground-loss event can still be queued behind this result, so ask Windows too.
         let game_foreground = self
             .attached
             .as_ref()
             .is_some_and(|current| game::foreground_pid() == Some(current.game.pid));
         if !current_token || !game_foreground {
-            // The user left the game mid-test: drop the stale result and keep their focus.
             if let Some(handoff) = self.calibration.settings_handoff.take()
                 && let Some((_, settings)) = self
                     .settings_door
@@ -202,7 +199,6 @@ impl Coordinator {
         self.restore_calibration_settings();
     }
 
-    /// A new or reloaded calibration image makes an earlier test result stale.
     pub(super) fn clear_settings_calibration_test(&mut self, cx: &mut AsyncApp) {
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
             let _ = settings.handle().update(cx, |view, _, cx| {

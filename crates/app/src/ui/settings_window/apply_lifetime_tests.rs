@@ -310,7 +310,6 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
                 .as_deref(),
             Some("sentinel")
         );
-        // A pending copy shows neither result.
         assert!(cx.debug_bounds(error).is_none());
         assert!(cx.debug_bounds(done).is_none());
         release.try_send(succeeds).unwrap();
@@ -601,7 +600,6 @@ fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
             view.run_shortcut(
                 "폴더 열기",
                 Ok(move || {
-                    // Simulate a Windows message dispatching GPUI work during the shell call.
                     nested.update(|_| {});
                     Err("테스트 오류".into())
                 }),
@@ -675,7 +673,7 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         );
         settings.read_with(&app, |settings, _| {
             assert_eq!(settings.base.timing.copy_wait_ms, 110);
-            assert!(!settings.applying);
+            assert!(!settings.is_applying());
         });
         if !quit {
             let reopened = open_window(&mut app, &settings, &session);
@@ -990,7 +988,6 @@ fn open_section(
     (path, handle)
 }
 
-/// The recording modal refuses a key another action uses, so the clash comes from the saved file.
 fn open_guide_with_key_conflict(
     app: &mut TestAppContext,
     case: &str,
@@ -1029,7 +1026,6 @@ fn note_window_with_write_failure(
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(notepad::FILE);
     let model = app.new(|_| crate::ui::notepad::QolModel::load(file.clone()));
-    // Load a writable store first. A directory at the file path then blocks atomic replacement.
     std::fs::create_dir(file).unwrap();
     let handle = app.add_window(|window, cx| {
         SettingsWindow::new(
@@ -1071,7 +1067,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     let restart = "settings-datapack-update-restart";
     let restarting = |cx: &mut VisualTestContext| {
         handle
-            .read_with(cx, |view, cx| view.settings.read(cx).applying)
+            .read_with(cx, |view, cx| view.settings.read(cx).is_applying())
             .unwrap()
     };
     click(cx, restart);

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -12,9 +13,17 @@ use super::dispatch::{Dispatcher, EventRetry, HookEvent, HookStats, InputRecord,
 use super::mode::wheel_epoch;
 use super::thread::SILENCE_LIMIT_MS;
 use super::wheel::{TreeMouse, WheelGate};
-use crate::PhysicalRect;
+use crate::ScrollRegion;
 
 pub(super) const KEY_TAP_CAPACITY: usize = 16;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum CalibrationPress {
+    #[default]
+    Up,
+    Passed,
+    Owned(NonZeroU64),
+}
 
 pub(super) struct State {
     pub(super) dispatcher: Dispatcher,
@@ -25,7 +34,7 @@ pub(super) struct State {
     pub(super) foreground_pid: fn() -> Option<u32>,
     pub(super) watched_foreground_pid: Option<u32>,
     pub(super) game_foreground: bool,
-    pub(super) calibration_pressed: [Option<u64>; 7],
+    pub(super) calibration_pressed: [CalibrationPress; 7],
     pub(super) event_retry: EventRetry,
     pub(super) debug: bool,
     pub(super) hook: Option<HHOOK>,
@@ -45,8 +54,7 @@ pub(super) struct State {
     pub(super) wheel: Option<WheelGate>,
     pub(super) wheel_token: u64,
     pub(super) wheel_throttle_ms: u32,
-    pub(super) popup: Option<(PhysicalRect, bool)>,
-    pub(super) links_wheel_cache: Option<(PhysicalRect, bool)>,
+    pub(super) popup: Option<ScrollRegion>,
 }
 
 const PICTURES: [ActionKey; 2] = [ActionKey::GuideHint, ActionKey::ZoneLayout];

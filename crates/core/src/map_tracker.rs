@@ -1,5 +1,3 @@
-//! Track map runs across side areas and portal re-entry using the foreground and idle clock.
-
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},

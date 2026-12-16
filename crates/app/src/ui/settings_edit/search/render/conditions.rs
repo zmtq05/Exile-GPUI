@@ -1,5 +1,3 @@
-//! The condition groups of a screen-list entry: towns, previous areas and level range.
-
 use crate::ui::settings_window::InputPress;
 use std::collections::HashSet;
 
@@ -22,7 +20,6 @@ const CHIP_HEIGHT: f32 = 24.;
 type Areas<'a> = [(usize, &'a AreaEntry)];
 
 impl SearchSection<'_, '_> {
-    /// Each group is one direct child of `panel`, so opening a picker can reveal its group.
     pub(super) fn conditions(
         &self,
         panel: Div,
@@ -184,7 +181,6 @@ impl SearchSection<'_, '_> {
             .child(card)
     }
 
-    /// A condition row: a fixed label column, then its value.
     fn row_with_label(&self, label: &'static str, active: bool, content: Div) -> Div {
         div().flex().flex_col().child(
             div()
@@ -358,7 +354,6 @@ impl SearchSection<'_, '_> {
         self.bind_button(chip, id.into(), enabled, action)
     }
 
-    /// A chosen name with its remove button. Names the pack lacks only come from hand edits.
     fn removable_chip(
         &self,
         group: usize,

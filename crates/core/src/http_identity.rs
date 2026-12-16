@@ -1,5 +1,3 @@
-//! Shared HTTP identification policy; this module performs no network operations.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum IdentityError {
     #[error("HTTP identity version is empty or contains a control character")]

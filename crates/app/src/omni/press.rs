@@ -219,8 +219,6 @@ pub(crate) fn gem_link_groups(
     })
 }
 
-/// PoB 스킬 세트 구성(개수·순서·ID·제목) 지문. 같은 슬롯에 다른 PoB를 가져와
-/// 구성이 바뀌면 달라져, 이전 PoB에서 기억한 세트 위치를 버리게 한다.
 pub(crate) fn skill_set_fingerprint(pob: &Pob) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -232,10 +230,6 @@ pub(crate) fn skill_set_fingerprint(pob: &Pob) -> u64 {
     hasher.finish()
 }
 
-/// 처음 보일 세트의 `sets` 위치. 같은 실행에서 마지막으로 본 세트, 캐릭터 레벨에 맞는
-/// 세트(제목 `Level 12` 등), PoB 활성 세트, 스킬 세트 선택의 첫 세트 순으로 `sets`에 있는
-/// 후보를 고르고, 없으면 첫 세트다. 마지막으로 본 세트가 레벨에 맞는 세트보다 앞 단계면
-/// 레벨에 맞는 세트를 먼저 연다.
 pub(crate) fn initial_link_set(
     sets: &[LinkSet],
     pob: &Pob,
@@ -487,17 +481,24 @@ impl MenuState {
         }
 
         let capture_failed = matches!(press.screen, ScreenState::CaptureFailed(_));
-        // 검색에 표시할 캡처 오류만 다시 확인하고, 구매·가이드 동작은 그대로 둔다.
-        if let ScreenState::Captured(request) | ScreenState::CaptureFailed(request) = &press.screen
-            && (matches!(decision, Decision::Search(()))
-                || (!capture_failed
-                    && matches!(
-                        decision,
-                        Decision::Tree | Decision::Purchase | Decision::GuideSelect
-                    )))
+        let revalidate = match &decision {
+            Decision::Search(()) => true,
+            Decision::Tree | Decision::Purchase | Decision::GuideSelect => !capture_failed,
+            Decision::Wait
+            | Decision::WaitForGemHold
+            | Decision::Gem(_)
+            | Decision::GemCut { .. }
+            | Decision::OpenAnoints
+            | Decision::AnointsStock { .. }
+            | Decision::ItemMenu(_)
+            | Decision::MapInfo { .. }
+            | Decision::None => false,
+        };
+        if revalidate
+            && let ScreenState::Captured(request) | ScreenState::CaptureFailed(request) =
+                &press.screen
         {
             let live = current();
-            // 현재 맥락을 읽지 못한 것만으로 캡처 오류를 무효화하지 않는다.
             let valid = live
                 .as_ref()
                 .map_or(capture_failed, |current| current == request);

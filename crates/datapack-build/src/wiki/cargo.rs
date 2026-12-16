@@ -140,7 +140,6 @@ pub(super) fn fetch(
     let mut remaining_bytes = limits.total_bytes - count_text.len();
     let mut rows = Vec::new();
     let mut ids = BTreeSet::new();
-    // The final empty page consumes the same request and byte budgets.
     for page_index in 0..limits.pages {
         ensure!(remaining_bytes != 0, "Wiki total byte limit exhausted");
         sleep(Duration::from_secs(1));

@@ -40,7 +40,6 @@ impl SettingsWindow {
         )
     }
 
-    /// The background update's progress, or `None` when this run checks no managed pack.
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
         let help = if self.live.app.datapack_auto_restart {
             "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."

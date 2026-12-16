@@ -303,7 +303,6 @@ impl TreeHeaderView {
             if index != 0 {
                 width += gap;
             }
-            // Without cues the title can use whatever width the other labels leave.
             if !text.is_empty() && (color.is_some() || layout == HeaderLayout::Full) {
                 run.len = text.len();
                 width += window

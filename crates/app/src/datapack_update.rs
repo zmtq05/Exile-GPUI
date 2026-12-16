@@ -1,10 +1,8 @@
-//! Keeps the managed pack current. A first install blocks startup behind the progress window;
-//! a working pack is updated in the background and swapped in at the next start.
-
 use std::{
     fmt::Write as _,
     fs::{self, File},
     io::{self, Write},
+    marker::PhantomData,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -47,7 +45,6 @@ const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
 const PACK_READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const UPDATE_NOTICE: &str = "datapack-update";
 
-/// Display-only stage of a pack download, shown as the progress window title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UpdatePhase {
     Downloading,
@@ -64,7 +61,6 @@ impl UpdatePhase {
     }
 }
 
-/// Picks the recovery step a first install names when it fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UpdateFailureKind {
     Network,
@@ -88,7 +84,6 @@ impl UpdateFailureKind {
     }
 }
 
-/// An update error raised in this module, tagged with its failure kind.
 #[derive(Debug)]
 struct UpdateFailure {
     kind: UpdateFailureKind,
@@ -119,8 +114,6 @@ fn local(message: &'static str) -> anyhow::Error {
     fail(UpdateFailureKind::LocalInstall, message)
 }
 
-/// Installs the first managed pack behind the progress window. `None` is a cancellation, which
-/// ends startup without a dialog.
 pub(crate) fn first_install(
     home: &Path,
     game: Game,
@@ -148,24 +141,15 @@ pub(crate) fn first_install(
     }
 }
 
-/// The background update of a working pack. Each state replaces the previous one; the last state
-/// a worker reports is one of the finished states.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum UpdateState {
     Checking,
-    Downloading {
-        received: u64,
-        total: u64,
-    },
+    Downloading { received: u64, total: u64 },
     Installing,
     UpToDate,
-    /// A verified pack waits in the staging folder until the next start swaps it in.
-    Ready {
-        patch: String,
-    },
+    Ready { patch: String },
     NeedsNewerApp,
     Cancelled,
-    /// The release list could not be read; like an offline start, this raises no notice.
     CheckFailed(String),
     Failed(String),
 }
@@ -221,7 +205,6 @@ impl UpdateState {
     }
 }
 
-/// Stops a background update until its install starts moving folders.
 pub(crate) struct UpdateControl {
     cancel: InstallCancellation,
     abort: AbortHandle,
@@ -251,12 +234,13 @@ pub(crate) struct UpdateProgress {
     pub(crate) states: async_channel::Receiver<UpdateState>,
 }
 
-pub(crate) struct UpdateWorker {
+pub(crate) struct UpdateWorker<'g> {
+    _guard: PhantomData<&'g ()>,
     control: Arc<UpdateControl>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
-impl Drop for UpdateWorker {
+impl Drop for UpdateWorker<'_> {
     fn drop(&mut self) {
         self.control.cancel();
         if let Some(thread) = self.thread.take()
@@ -267,8 +251,6 @@ impl Drop for UpdateWorker {
     }
 }
 
-/// Checks for a newer pack while the app runs on the installed one, and stages it beside the live
-/// folder. The live folder stays untouched: the running app keeps reading and watching it.
 pub(crate) struct BackgroundUpdate {
     pub(crate) home: PathBuf,
     pub(crate) game: Game,
@@ -278,7 +260,7 @@ pub(crate) struct BackgroundUpdate {
 }
 
 impl BackgroundUpdate {
-    pub(crate) fn spawn(self) -> (UpdateWorker, UpdateProgress) {
+    pub(crate) fn spawn<'g, G>(self, _guard: &'g G) -> (UpdateWorker<'g>, UpdateProgress) {
         let (control, registration) = UpdateControl::new();
         let control = Arc::new(control);
         let (sender, receiver) = async_channel::unbounded();
@@ -300,6 +282,7 @@ impl BackgroundUpdate {
         (
             UpdateWorker {
                 control: Arc::clone(&control),
+                _guard: PhantomData,
                 thread: spawned.ok(),
             },
             UpdateProgress {
@@ -309,7 +292,6 @@ impl BackgroundUpdate {
         )
     }
 
-    /// Reports each running state and returns the finished one.
     fn run(
         &self,
         cancel: &InstallCancellation,
@@ -353,7 +335,6 @@ impl BackgroundUpdate {
                     cancel,
                     registration,
                     |received| {
-                        // One step per MiB is enough for an `n/m MB` label.
                         let step = received >> 20;
                         if step != shown || received == total {
                             shown = step;
@@ -374,15 +355,10 @@ impl BackgroundUpdate {
     }
 }
 
-/// The background update installs into `<staging>/<pack folder>`, so the install step keeps its
-/// temporary files on the same volume and its swap never touches the live folder.
 fn staging_home(home: &Path, game: Game) -> PathBuf {
     home.join(format!("{}.staged", datapack_dir_name(game)))
 }
 
-/// Swaps a pack an earlier run staged into the live folder before anything reads it, returning
-/// whether it did. A rollback copy stays as `.prev` until the new pack loads. Leftovers of an
-/// interrupted download are removed either way.
 pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
     let staging = staging_home(home, game);
     let staged = staging.join(datapack_dir_name(game));
@@ -415,7 +391,6 @@ pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
     result
 }
 
-/// The notice for a staged pack that loaded at startup.
 pub(crate) fn applied_notice(patch: &str) -> UiNotice {
     UiNotice::new(
         UPDATE_NOTICE,
@@ -448,8 +423,6 @@ fn swap_in(home: &Path, staged: &Path, live: &Path) -> io::Result<()> {
     })
 }
 
-/// Puts back a loadable backup when the live folder holds no pack, then reports whether a user
-/// pack exists. A failed restore is retried and reported by `first_install`.
 pub(crate) fn has_user_pack(home: &Path, game: Game) -> bool {
     if let Err(error) = restore_backup(home, game) {
         log::warn!("{error}");
@@ -472,13 +445,10 @@ fn restore_backup(home: &Path, game: Game) -> Result<(), InstallError> {
 
 pub(crate) enum RepairOutcome {
     Repaired(UiNotice),
-    /// The user closed the download window; startup ends like a cancelled first install.
     Cancelled,
     Failed,
 }
 
-/// Restores a loadable backup or, if startup has yet to try a download, reinstalls the current
-/// release even when `meta.json` already matches.
 pub(crate) fn repair(
     home: &Path,
     game: Game,
@@ -497,7 +467,6 @@ pub(crate) fn repair(
         }
         Ok(false) if !*update_attempted => {}
         Ok(false) => return RepairOutcome::Failed,
-        // The backup may still be good, so keep it rather than risk it for a download.
         Err(error) => {
             log::warn!("데이터 팩 복구 실패: {error}");
             return RepairOutcome::Failed;
@@ -524,8 +493,6 @@ pub(crate) fn repair(
     }
 }
 
-/// Swaps a loadable backup in for a live pack that holds no pack or failed to load. A backup that
-/// could not be read is kept, since the failure may pass.
 fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError> {
     let live = home.join(datapack_dir_name(game));
     let previous = live.with_extension("prev");
@@ -543,7 +510,6 @@ fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError
     }
     if fs::rename(&previous, &live).is_err() {
         if had_live && fs::rename(&damaged, &live).is_err() {
-            // Neither pack is at the live name; keep the moved one on disk rather than delete it.
             let _ = trash.keep();
             log::warn!("손상된 데이터 팩을 되돌리지 못해 임시 폴더에 남겼습니다");
         }
@@ -563,7 +529,6 @@ fn manifest_failure(game: Game, error: &anyhow::Error) -> PublicStartupError {
 fn startup_failure(game: Game, kind: UpdateFailureKind) -> PublicStartupError {
     let label = game.label();
     let folder = datapack_dir_name(game);
-    // The release ZIP already holds the `{folder}` directory.
     let manual = format!(
         "릴리스 페이지에서 받은 ZIP을 %APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 {folder} 폴더를 만드세요"
     );
@@ -631,7 +596,6 @@ async fn response_body(
     Ok(response.into_body())
 }
 
-/// The worker can finish while the progress window is being created, including on unwind.
 struct SignalDone<'a>(&'a AtomicBool);
 
 impl Drop for SignalDone<'_> {
@@ -640,7 +604,6 @@ impl Drop for SignalDone<'_> {
     }
 }
 
-/// One window covers both phases, so a Cancel press is never lost between them.
 fn show_progress(
     game: Game,
     received: &AtomicU64,
@@ -702,7 +665,6 @@ fn download_and_install(
         let result = worker
             .join()
             .map_err(|_| local("데이터 팩 다운로드 작업이 중단되었습니다"))?;
-        // Cancellation wins even if the worker encountered an error before the pump closed.
         result.map_err(|error| {
             if cancel.is_cancelled() {
                 InstallError::Cancelled.into()
@@ -713,7 +675,6 @@ fn download_and_install(
     })
 }
 
-/// Downloads `pack` into a temporary folder under `home`, then installs it as `home`'s pack.
 #[allow(clippy::too_many_arguments)]
 fn fetch_and_install(
     home: &Path,

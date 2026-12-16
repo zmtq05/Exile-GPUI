@@ -9,7 +9,6 @@
 //! - 지도 아이템을 읽는 창은 `지도 정보`, 모드별 판정은 `지도 모드 위험도`다.
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
-/// 기능과 창의 이름. 설정, 트레이, 메뉴, 창 머리줄이 같은 이름을 쓴다.
 pub(crate) mod feature {
     pub const SETTINGS: &str = "설정";
     pub const GUIDE: &str = "가이드";
@@ -30,7 +29,6 @@ pub(crate) mod feature {
     pub const DEBUG: &str = "디버그";
 }
 
-/// 버튼과 메뉴의 동작 이름.
 pub(crate) mod action {
     pub const RESTART: &str = "재시작";
     pub const RESTART_NEW_BUILD: &str = "새 빌드로 재시작";
@@ -53,10 +51,8 @@ pub(crate) mod action {
     pub const OPEN_MAP_RUNS_FOLDER: &str = "맵 기록 폴더 열기";
 }
 
-/// 짧은 상태 표시.
 pub(crate) mod status {
     pub const RESTARTING: &str = "재시작 중…";
-    /// 복사 버튼 자리에 잠깐 보이는 결과.
     pub const COPIED: &str = "복사됨";
     pub const CONNECTED: &str = "연결됨";
     pub const ON: &str = "켬";
@@ -66,14 +62,12 @@ pub(crate) mod status {
     pub const FILE_MISSING: &str = "파일 없음";
     pub const OK: &str = "정상";
 
-    /// 지도 모드 위험도 네 단계.
     pub const RISK_CRITICAL: &str = "치명";
     pub const RISK_WARN: &str = "주의";
     pub const RISK_INFO: &str = "참고";
     pub const RISK_SAFE: &str = "무해";
 }
 
-/// 알림과 오류 문장.
 pub(crate) mod notice {
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
@@ -87,7 +81,6 @@ pub(crate) mod notice {
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
 }
 
-/// 트레이의 오버레이 토글 항목. 이름 뒤에 누르면 할 일을 괄호로 붙인다.
 pub(crate) mod overlay_toggle {
     pub fn cancel_open(feature: &str) -> String {
         format!("{feature} (열기 취소)")

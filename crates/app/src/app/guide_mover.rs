@@ -1,15 +1,7 @@
-//! 가이드 창 끌어 옮기기.
-//!
-//! 가이드 창은 평소 클릭이 게임으로 통과한다(Passive). 커서가 이동 손잡이나 타이머 버튼
-//! 위에 있을 때만 창이 클릭을 받게(Interactive) 바꾸고, 손잡이를 누른 뒤에는 버튼을 뗄 때까지 커서를
-//! 따라 옮긴다. 창 밖으로 빠르게 끌어도 놓치지 않도록 이동은 창 이벤트가 아니라 커서 위치와
-//! 버튼 상태를 매 틱 읽어 정한다.
-
 use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
 
 use crate::ui::guide_panel::GuideHitAreas;
 
-/// 커서가 가이드 창에서 이만큼 안쪽이면 손잡이 확인을 자주 한다.
 const NEAR_MARGIN: i64 = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,16 +32,13 @@ impl Drag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MoveStep {
     Idle,
-    /// 끄는 중. 저장하지 않고 위치만 바꾼다.
     Moved(PhysicalRect),
-    /// 버튼을 뗐다. 이 위치를 저장한다.
     Released(PhysicalRect),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MovePoll {
     pub(crate) step: MoveStep,
-    /// 창 입력 모드를 바꿔야 하면 새 값(true면 클릭을 받는다).
     pub(crate) set_interactive: Option<bool>,
 }
 
@@ -81,12 +70,10 @@ impl GuideMover {
         self.drag.is_some()
     }
 
-    /// 커서가 가이드 창 가까이 있거나 끄는 중이라 자주 확인해야 하는지.
     pub(crate) fn wants_fast_poll(&self) -> bool {
         self.near || self.drag.is_some()
     }
 
-    /// 손잡이를 눌렀다. 창이 클릭을 받는 동안 온 누름만 받는다.
     pub(crate) fn start(&mut self, cursor: PhysicalPoint, placed: Option<PhysicalRect>) {
         if let Some(rect) = placed.filter(|_| self.interactive) {
             self.drag = Some(Drag {
@@ -100,12 +87,10 @@ impl GuideMover {
         self.drag = None;
     }
 
-    /// 모드 변경이 실패하면 다음 틱에 다시 시도하도록 되돌린다.
     pub(crate) fn mode_failed(&mut self, wanted: bool) {
         self.interactive = !wanted;
     }
 
-    /// `guide`는 지금 보이는 가이드 창의 화면 위치다. 숨었거나 게임이 전경이 아니면 None.
     pub(crate) fn poll(
         &mut self,
         guide: Option<PhysicalRect>,
@@ -147,8 +132,6 @@ impl GuideMover {
                         y: guide.y.saturating_add(area.y),
                         ..area
                     },
-                    // 클릭을 받는 범위가 GPUI가 누름을 받는 영역과 같아야 한다.
-                    // 더 넓으면 그 여백을 누를 때 게임도 가이드도 클릭을 받지 못한다.
                     0,
                     cursor,
                 )
@@ -186,14 +169,12 @@ mod tests {
 
     fn mover() -> GuideMover {
         let areas = GuideHitAreas::default();
-        // 손잡이는 창 오른쪽 아래, 창 기준 (400, 180)부터 12×14.
         areas.grip.set(Some(PhysicalRect {
             x: 400,
             y: 180,
             width: 12,
             height: 14,
         }));
-        // 타이머 버튼은 창 왼쪽 아래, 창 기준 (10, 180)부터 17×15.
         areas.timer.set(Some(PhysicalRect {
             x: 10,
             y: 180,
@@ -225,7 +206,6 @@ mod tests {
     #[test]
     fn the_handle_edge_is_exact() {
         let mut mover = mover();
-        // 손잡이는 화면 (1140, 1040)부터 12×14다.
         let poll = mover.poll(Some(GUIDE), CLIENT, at(1139, 1045), false);
         assert_eq!(poll.set_interactive, None);
         let poll = mover.poll(Some(GUIDE), CLIENT, at(1140, 1040), false);
@@ -237,17 +217,14 @@ mod tests {
     #[test]
     fn the_timer_takes_clicks_only_while_shown() {
         let mut mover = mover();
-        // 타이머 버튼은 화면 (750, 1040)부터 17×15다.
         let poll = mover.poll(Some(GUIDE), CLIENT, at(749, 1045), false);
         assert_eq!(poll.set_interactive, None);
         let poll = mover.poll(Some(GUIDE), CLIENT, at(750, 1040), false);
         assert_eq!(poll.set_interactive, Some(true));
         let poll = mover.poll(Some(GUIDE), CLIENT, at(766, 1054), false);
         assert_eq!(poll.set_interactive, None);
-        // 버튼 옆 타이머 글자 위는 게임으로 통과한다.
         let poll = mover.poll(Some(GUIDE), CLIENT, at(767, 1054), false);
         assert_eq!(poll.set_interactive, Some(false));
-        // 타이머가 꺼져 버튼이 없으면 그 자리도 게임으로 통과한다.
         mover.areas.timer.set(None);
         let poll = mover.poll(Some(GUIDE), CLIENT, at(800, 1045), false);
         assert_eq!(poll.set_interactive, None);
@@ -266,7 +243,6 @@ mod tests {
         mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
         mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
         assert!(mover.dragging());
-        // 손잡이를 벗어나도 끄는 동안은 클릭을 계속 받는다.
         let poll = mover.poll(Some(GUIDE), CLIENT, at(645, 545), true);
         let moved = PhysicalRect {
             x: 240,
@@ -278,7 +254,6 @@ mod tests {
         let poll = mover.poll(Some(moved), CLIENT, at(645, 545), false);
         assert_eq!(poll.step, MoveStep::Released(moved));
         assert!(!mover.dragging());
-        // 놓은 자리에서도 커서가 옮겨진 손잡이 위에 있으므로 클릭을 계속 받는다.
         assert_eq!(poll.set_interactive, None);
         let poll = mover.poll(Some(moved), CLIENT, at(100, 100), false);
         assert_eq!(poll.set_interactive, Some(false));

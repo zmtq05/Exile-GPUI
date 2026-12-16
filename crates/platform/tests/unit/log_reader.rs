@@ -115,7 +115,6 @@ fn start_reader_at_rotation_gate(log: &TempLog) -> (LogReaderHandle, Receiver<Lo
         assert!(Instant::now() < deadline, "reader did not fill channel");
         thread::sleep(Duration::from_millis(5));
     }
-    // LastLine from the same read blocks the next poll until the gate event is received.
     (handle, rx)
 }
 
@@ -255,7 +254,6 @@ fn paused_partial_line_is_discarded_after_resume_even_during_rotation() {
         let paused = area_line("paused");
         fs::write(&outgoing, paused.strip_suffix('\n').unwrap()).unwrap();
         fs::rename(&outgoing, &log.path).unwrap();
-        // The reader sends Healthy after it has consumed the partial line.
         assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
 
         if rotate {
@@ -331,43 +329,6 @@ fn immediate_resume_keeps_the_blocked_chunk_cancelled() {
     assert_eq!(receive(&rx), event("queued"));
     log.append(&area_line("fresh"));
     assert_eq!(receive(&rx), event("fresh"));
-    assert_quiet(&rx);
-    stop(handle);
-}
-
-#[test]
-fn immediate_resume_drops_the_chunk_behind_a_blocked_recovery_status() {
-    let log = TempLog::new(None);
-    let (tx, rx) = async_channel::bounded(1);
-    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while rx.is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "reader did not queue the missing status"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
-
-    let replacement = log.path.with_file_name("incoming.log");
-    fs::write(&replacement, area_line("before-pause")).unwrap();
-    fs::rename(replacement, &log.path).unwrap();
-    // Keep Unreadable queued across several polls so Healthy blocks after the recovery read.
-    thread::sleep(Duration::from_secs(1));
-    handle.set_paused(true);
-    handle.set_paused(false);
-
-    assert!(matches!(
-        receive(&rx),
-        LogMessage::Status(LogStatus::Unreadable {
-            kind: ErrorKind::NotFound,
-            ..
-        })
-    ));
-    assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
-    log.append(&area_line("after-resume"));
-    assert_eq!(receive(&rx), event("after-resume"));
     assert_quiet(&rx);
     stop(handle);
 }

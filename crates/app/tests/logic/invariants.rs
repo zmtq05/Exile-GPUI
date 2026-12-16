@@ -31,33 +31,34 @@ fn rel_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Strip comments, string/char literals, and any trailing `#[cfg(test)]` block so static
-/// source invariants inspect only executable production tokens without false positives.
 fn strip_comments_strings_and_tests(source: &str) -> String {
     let prod = match source.find("#[cfg(test)]") {
         Some(idx) => &source[..idx],
         None => source,
     };
 
-    scan_rust(prod, |_, _, _| {})
+    scan_rust(prod, |_| {})
 }
 
-// Report the position in the stripped code as well as the original source offset.
-fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) -> String {
+struct RustLiteral<'a> {
+    stripped_offset: usize,
+    source_offset: usize,
+    text: &'a str,
+}
+
+fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(RustLiteral<'a>)) -> String {
     let bytes = prod.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(prod.len());
     let mut i = 0;
 
     while i < len {
-        // Line comment
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             while i < len && bytes[i] != b'\n' {
                 i += 1;
             }
             continue;
         }
-        // Block comment (supports nesting)
         if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             out.push(' ');
             i += 2;
@@ -78,11 +79,14 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
             }
             continue;
         }
-        // Raw string literal: r#"..."# or br#"..."#
         if (bytes[i] == b'r' || (bytes[i] == b'b' && i + 1 < len && bytes[i + 1] == b'r'))
             && let Some(end) = skip_raw_string(bytes, i)
         {
-            literal(out.len(), i, &prod[i..end]);
+            literal(RustLiteral {
+                stripped_offset: out.len(),
+                source_offset: i,
+                text: &prod[i..end],
+            });
             for &b in &bytes[i..end] {
                 if b == b'\n' {
                     out.push('\n');
@@ -92,7 +96,6 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
             i = end;
             continue;
         }
-        // Normal string literal
         if bytes[i] == b'"' {
             let start = i;
             let position = out.len();
@@ -114,11 +117,14 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                 }
                 i += 1;
             }
-            literal(position, start, &prod[start..i]);
+            literal(RustLiteral {
+                stripped_offset: position,
+                source_offset: start,
+                text: &prod[start..i],
+            });
             out.push_str("\"\"");
             continue;
         }
-        // Char literal (avoid lifetimes like `'static` or `'a`)
         if bytes[i] == b'\'' {
             if i + 2 < len && bytes[i + 1] == b'\\' {
                 let mut j = i + 3;
@@ -126,7 +132,11 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                     j += 1;
                 }
                 if j < len && bytes[j] == b'\'' {
-                    literal(out.len(), i, &prod[i..=j]);
+                    literal(RustLiteral {
+                        stripped_offset: out.len(),
+                        source_offset: i,
+                        text: &prod[i..=j],
+                    });
                     out.push_str("''");
                     i = j + 1;
                     continue;
@@ -135,7 +145,11 @@ fn scan_rust<'a>(prod: &'a str, mut literal: impl FnMut(usize, usize, &'a str)) 
                 && bytes.get(i + 1 + ch.len_utf8()) == Some(&b'\'')
             {
                 let end = i + 2 + ch.len_utf8();
-                literal(out.len(), i, &prod[i..end]);
+                literal(RustLiteral {
+                    stripped_offset: out.len(),
+                    source_offset: i,
+                    text: &prod[i..end],
+                });
                 out.push_str("''");
                 i = end;
                 continue;
@@ -438,7 +452,6 @@ fn find_sync_win32_reentrancy_violations(code: &str) -> Vec<String> {
     let mut violations = Vec::new();
     let bytes = code.as_bytes();
 
-    // 1. Check `fn render(` bodies
     let mut pos = 0;
     while let Some(rel_idx) = code[pos..].find("fn render(") {
         let start = pos + rel_idx;
@@ -458,7 +471,6 @@ fn find_sync_win32_reentrancy_violations(code: &str) -> Vec<String> {
         pos = start + 10;
     }
 
-    // 2. Check GPUI App-borrow callback/update calls
     for marker in [
         "cx.update(",
         ".update_window(",
@@ -554,7 +566,7 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         .unwrap()
     });
     let mut strings = Vec::new();
-    let code = scan_rust(source, |pos, start, text| strings.push((pos, start, text)));
+    let code = scan_rust(source, |literal| strings.push(literal));
     let mut tests = Vec::new();
     for m in TEST_MOD.captures_iter(&code) {
         let decl = m.get(0).unwrap();
@@ -563,12 +575,11 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             tests.push(decl.start()..end);
         } else {
             let parent = path.parent().unwrap();
-            if let Some((_, _, name)) = strings
+            if let Some(literal) = strings
                 .iter()
-                .find(|(pos, _, _)| decl.range().contains(pos))
+                .find(|literal| decl.range().contains(&literal.stripped_offset))
             {
-                // #[path = "send_tests.rs"]
-                excluded.push(parent.join(name.trim_matches('"')));
+                excluded.push(parent.join(literal.text.trim_matches('"')));
             } else {
                 let dir = match path.file_stem().unwrap().to_str().unwrap() {
                     "lib" | "main" | "mod" => parent.to_path_buf(),
@@ -587,7 +598,12 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         && path != Path::new("crates/app/src/copy.rs");
     let is_test = |pos| tests.iter().any(|r| r.contains(&pos));
     let mut hits = Vec::new();
-    for (pos, start, text) in strings {
+    for RustLiteral {
+        stripped_offset: pos,
+        source_offset: start,
+        text,
+    } in strings
+    {
         if is_test(pos) {
             continue;
         }
