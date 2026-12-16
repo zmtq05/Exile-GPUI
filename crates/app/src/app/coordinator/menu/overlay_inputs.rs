@@ -319,11 +319,8 @@ impl Coordinator {
                 if let Some((popup, _)) = &mut self.overlays.map_info {
                     popup.hover_rank(id);
                 }
-                if id.is_none()
-                    && let Some(acquire) = &self.overlays.acquire
-                {
-                    acquire.restore_digits();
-                }
+                // 지도 창은 제 키만 바꾸므로, 배치도나 다른 창이 쓰던 키를 다시 나눈다.
+                self.publish_shared_digits();
                 return None;
             }
             MapInfoEvent::Rank(id, danger) => {

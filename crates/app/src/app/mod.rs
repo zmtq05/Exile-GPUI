@@ -508,6 +508,7 @@ enum MenuInput {
         window: WindowId,
         action: crate::ui::lab::Action,
     },
+    LayoutAction(crate::ui::guide_hint::LayoutAction),
     DebugHeight(u32),
     Capture {
         id: u64,
