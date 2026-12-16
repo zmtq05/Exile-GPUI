@@ -3213,6 +3213,7 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
         assert!(!opened.shows("settings-apply-band"));
 
         if game == Game::Poe2 {
+            opened.click("settings-section-일반");
             assert!(opened.shows("settings-font-select"));
             assert!(!opened.shows("settings-font-input"));
             opened.click("settings-section-고급");

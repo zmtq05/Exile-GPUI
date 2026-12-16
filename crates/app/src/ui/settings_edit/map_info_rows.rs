@@ -113,7 +113,7 @@ impl SettingsWindow {
                     && [&settings.critical, &settings.warn, &settings.ignored]
                         .into_iter()
                         .flatten()
-                        .any(|id| game_rules.iter().any(|rule| rule.id == id));
+                        .any(|id| !crate::ui::pending_settings::other_game_rule(game, id));
                 let reset = Self::bind_button(
                     widgets::settings_control(
                         action::RESTORE_DEFAULTS,

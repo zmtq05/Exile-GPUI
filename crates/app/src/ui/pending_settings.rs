@@ -128,14 +128,14 @@ impl PendingSettings {
 
     /// 설정 파일을 함께 쓰는 다른 게임의 위험도는 남긴다.
     pub fn reset_map_mod_overrides(&mut self) {
-        let shown = rules(self.game);
+        let game = self.game;
         let settings = &mut self.pending.map_info;
         for list in [
             &mut settings.critical,
             &mut settings.warn,
             &mut settings.ignored,
         ] {
-            list.retain(|id| !shown.iter().any(|rule| rule.id == id));
+            list.retain(|id| other_game_rule(game, id));
         }
         self.revalidate(None);
     }
@@ -341,6 +341,11 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (MapInfoMinPackSize, Number(value)) => pending.map_info.min_pack_size = value,
         _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
     }
+}
+
+/// `id`가 `game`이 아닌 다른 게임의 지도 모드 규칙인지. 초기화가 남기는 항목이다.
+pub fn other_game_rule(game: Game, id: &str) -> bool {
+    find_rule(id).is_some_and(|rule| !rules(game).contains(rule))
 }
 
 #[cfg(test)]
