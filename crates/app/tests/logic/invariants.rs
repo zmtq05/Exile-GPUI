@@ -32,12 +32,81 @@ fn rel_path(root: &Path, path: &Path) -> String {
 }
 
 fn strip_comments_strings_and_tests(source: &str) -> String {
-    let prod = match source.find("#[cfg(test)]") {
-        Some(idx) => &source[..idx],
-        None => source,
-    };
+    let stripped = scan_rust(source, |_| {});
+    strip_cfg_test_items(&stripped)
+}
 
-    scan_rust(prod, |_| {})
+fn strip_cfg_test_items(code: &str) -> String {
+    static CFG_TEST: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"#\s*\[\s*cfg\s*\(\s*test\s*,?\s*\)\s*\]").unwrap()
+    });
+
+    let bytes = code.as_bytes();
+    let mut out = String::with_capacity(code.len());
+    let mut cursor = 0;
+
+    for m in CFG_TEST.find_iter(code) {
+        if m.start() < cursor {
+            continue;
+        }
+        out.push_str(&code[cursor..m.start()]);
+        let end = skip_cfg_test_target(bytes, m.end());
+        for &b in &bytes[m.start()..end] {
+            out.push(if b == b'\n' { '\n' } else { ' ' });
+        }
+        cursor = end;
+    }
+
+    out.push_str(&code[cursor..]);
+    out
+}
+
+fn skip_cfg_test_target(bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    loop {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < len && bytes[i] == b'#' && bytes[i + 1] == b'[' {
+            if let Some(close) = find_matching_delim(bytes, i + 1, b'[', b']') {
+                i = close + 1;
+                continue;
+            }
+            return len;
+        }
+        break;
+    }
+
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    while i < len {
+        match bytes[i] {
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b';' if paren_depth == 0 && bracket_depth == 0 => return i + 1,
+            b'{' if paren_depth == 0 && bracket_depth == 0 => {
+                let close = find_matching_delim(bytes, i, b'{', b'}').unwrap_or(len - 1);
+                let mut next = close + 1;
+                while next < len && bytes[next].is_ascii_whitespace() {
+                    next += 1;
+                }
+                if bytes[next..].starts_with(b"else")
+                    && !bytes
+                        .get(next + 4)
+                        .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    i = next + 4;
+                    continue;
+                }
+                return close + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    len
 }
 
 struct RustLiteral<'a> {
@@ -337,10 +406,7 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     let mut found: Vec<(String, usize)> = Vec::new();
     for file in files {
         let raw = fs::read_to_string(&file).unwrap();
-        let prod = match raw.find("#[cfg(test)]") {
-            Some(idx) => &raw[..idx],
-            None => &raw,
-        };
+        let prod = strip_comments_strings_and_tests(&raw);
         let count = prod.matches("clippy::disallowed_methods").count();
         if count > 0 {
             found.push((rel_path(&root, &file), count));
@@ -537,6 +603,55 @@ fn reentrancy_scanner_catches_sync_calls_and_allows_deferred_place() {
 
     let safe_place = "cx.update(|cx| { request_place(cx, hwnd, rect); window::place(hwnd, rect); }); window::flush_deferred(); window::show(hwnd);";
     assert!(find_sync_win32_reentrancy_violations(safe_place).is_empty());
+}
+
+#[test]
+fn cfg_test_items_do_not_hide_following_production_code() {
+    let source = r#"
+        fn before() {
+            #[cfg(test)]
+            {
+                WindowKind::Normal;
+                cx.update(|cx| { window::show(hwnd); });
+                #[allow(clippy::disallowed_methods)]
+                let _ = 1;
+            }
+            WindowKind::Normal;
+        }
+
+        #[cfg(test)]
+        #[allow(dead_code)]
+        impl Helper {
+            fn fake() {
+                MA_NOACTIVATEANDEAT;
+            }
+        }
+
+        #[cfg(test)]
+        mod external_tests;
+
+        fn after_impl() {
+            cx.update(|cx| { window::show(hwnd); });
+            MA_NOACTIVATEANDEAT;
+        }
+    "#;
+
+    let stripped = strip_comments_strings_and_tests(source);
+    assert_eq!(stripped.matches("WindowKind::Normal").count(), 1);
+    assert_eq!(stripped.matches("MA_NOACTIVATEANDEAT").count(), 1);
+    assert!(!stripped.contains("clippy::disallowed_methods"));
+    assert_eq!(find_sync_win32_reentrancy_violations(&stripped).len(), 1);
+    assert!(stripped.contains("fn after_impl()"));
+
+    let root = repo_root();
+    let guide = strip_comments_strings_and_tests(
+        &fs::read_to_string(root.join("crates/app/src/session/guide.rs")).unwrap(),
+    );
+    assert!(guide.contains("fn build_display("));
+    let send = strip_comments_strings_and_tests(
+        &fs::read_to_string(root.join("crates/platform/src/send.rs")).unwrap(),
+    );
+    assert!(send.contains("fn send_inputs("));
 }
 
 fn literal_value(text: &str) -> std::borrow::Cow<'_, str> {
