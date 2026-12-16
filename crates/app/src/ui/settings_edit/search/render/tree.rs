@@ -6,7 +6,7 @@ use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
 use gpui::{Div, FontWeight, div, prelude::*};
 
 use super::super::super::reorder::{self, DraggedRow};
-use super::super::{Action, CopyFeedback, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
+use super::super::{Action, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
 use super::SearchSection;
 use crate::ui::theme::{self};
 use crate::ui::widgets::{self, ButtonKind, single_line};
@@ -246,7 +246,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.button(
                             "search-add-list",
-                            "+ 목록",
+                            format!("{} 목록", theme::glyph::PLUS),
                             ButtonKind::Quiet,
                             true,
                             Action::AddForm(true),
@@ -258,7 +258,7 @@ impl SearchSection<'_, '_> {
                 self.row().px(self.px(6.)).child(
                     self.button(
                         "search-add-universal-string",
-                        "+ 범용 문자열",
+                        format!("{} 범용 문자열", theme::glyph::PLUS),
                         ButtonKind::Primary,
                         !ready.adding_list,
                         Action::AddUniversalString,
@@ -284,14 +284,14 @@ impl SearchSection<'_, '_> {
                     .border_color(theme::LINE)
                     .child(self.button(
                         "search-add-strings",
-                        "+ 문자열",
+                        format!("{} 문자열", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         ready.list().is_some(),
                         Action::AddEntry(false),
                     ))
                     .child(self.button(
                         "search-add-template",
-                        "+ 숫자",
+                        format!("{} 숫자", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         ready.list().is_some(),
                         Action::AddEntry(true),
@@ -355,7 +355,7 @@ impl SearchSection<'_, '_> {
                 ready.copy_expression().is_some() || self.composing,
                 &Action::CopyExpression,
             );
-            let copied = !self.composing && ready.copy_feedback == Some(CopyFeedback::Copied);
+            let copied = !self.composing && ready.copy_feedback.copied();
             let copy_button = widgets::settings_control(
                 "",
                 ButtonKind::Normal.enabled(copy_enabled),
@@ -479,14 +479,14 @@ impl SearchSection<'_, '_> {
                     .flex_wrap()
                     .child(self.button(
                         "search-add-entry-string",
-                        "+ 문자열 항목",
+                        format!("{} 문자열 항목", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         true,
                         Action::AddEntry(false),
                     ))
                     .child(self.button(
                         "search-add-entry-template",
-                        "+ 숫자 항목",
+                        format!("{} 숫자 항목", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         true,
                         Action::AddEntry(true),

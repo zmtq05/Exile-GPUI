@@ -1,25 +1,23 @@
 use crate::copy::{action, notice};
 use crate::omni::CalibrationNeed;
 use crate::ui::settings_window::CalibrationTestResult;
+use crate::ui::settings_window::InputPress;
 use exile_core::search_strings::{
     MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
 };
-use gpui::{
-    ClickEvent, Context, Div, Focusable as _, ScrollHandle, SharedString, Stateful, div, prelude::*,
-};
+use gpui::{ClickEvent, Context, Div, ScrollHandle, SharedString, Stateful, div, prelude::*};
 
 use super::super::{
     SettingHint,
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, CopyFeedback, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus,
-    SettingsWindow,
+    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
 };
 use crate::ui::{
     text_input::COPY_ERROR,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line, vertical_scrollbar},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
 };
 
 mod conditions;
@@ -173,17 +171,9 @@ impl SearchSection<'_, '_> {
             .pr(self.theme.px(4., self.scale) + theme::px(TRACK_WIDTH, self.scale))
             .id(id)
             .debug_selector(move || id.into())
-            .overflow_y_scroll()
-            .track_scroll(handle)
             .drag_over::<DraggedRow>(reorder::auto_scroll(handle, self.theme.px(24., self.scale)));
-        div()
-            .flex()
-            .flex_col()
-            .min_h_0()
+        widgets::scroll_area(viewport, handle, id, self.scale)
             .when(height.is_some(), |view| view.flex_shrink_0())
-            .relative()
-            .child(viewport)
-            .child(vertical_scrollbar(handle, id, self.scale))
     }
 
     fn error(&self, text: impl Into<SharedString>) -> Div {
@@ -290,18 +280,14 @@ impl SearchSection<'_, '_> {
     ) -> Div {
         if let Some(value) = &field.read_only {
             if id.starts_with("search-string-input-") {
-                return widgets::settings_field(self.theme, self.scale)
-                    .flex_1()
-                    .min_w_0()
-                    .border_dashed()
-                    .debug_selector(move || format!("{id}-read-only"))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(self.px(theme::TEXT_SM))
-                            .text_color(theme::MUTED_TEXT)
-                            .child("제어 문자 포함: 파일에서 직접 편집하세요"),
-                    );
+                return widgets::read_only_field(
+                    "제어 문자 포함: 파일에서 직접 편집하세요",
+                    self.theme,
+                    self.scale,
+                )
+                .border_dashed()
+                .debug_selector(move || format!("{id}-read-only"))
+                .text_size(self.px(theme::TEXT_SM));
             }
             return self
                 .column()
@@ -309,10 +295,12 @@ impl SearchSection<'_, '_> {
                 .min_w_0()
                 .debug_selector(move || format!("{id}-read-only"))
                 .child(
-                    widgets::settings_field(self.theme, self.scale)
-                        .border_dashed()
-                        .text_color(theme::MUTED_TEXT)
-                        .child(div().truncate().child(value.escape_debug().to_string())),
+                    widgets::read_only_field(
+                        value.escape_debug().to_string(),
+                        self.theme,
+                        self.scale,
+                    )
+                    .border_dashed(),
                 )
                 .child(
                     div()
@@ -322,33 +310,19 @@ impl SearchSection<'_, '_> {
         }
         let input = &field.entity;
         let text = input.read(self.cx).text();
-        let target = input.read(self.cx).focus_handle(self.cx);
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(move || id.clone())
-            .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
-            .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(div().flex().flex_1().min_w_0().child(input.clone()))
-            .when_some(placeholder.filter(|_| text.is_empty()), |field, hint| {
-                field.child(
-                    div()
-                        .absolute()
-                        .left(widgets::settings_field_inset(self.theme, self.scale))
-                        .right(widgets::settings_field_inset(self.theme, self.scale))
-                        .truncate()
-                        .text_color(theme::SETTINGS_PLACEHOLDER)
-                        .child(hint),
-                )
-            })
+        widgets::input_with_placeholder(
+            input.clone(),
+            placeholder.filter(|_| text.is_empty()),
+            self.theme,
+            self.scale,
+        )
+        .debug_selector(move || id.clone())
+        .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
+        .capture_any_mouse_down(SettingsWindow::input_press(
+            input,
+            InputPress::Search,
+            self.cx,
+        ))
     }
 
     fn labeled_field(
@@ -648,7 +622,7 @@ impl SearchSection<'_, '_> {
             )
             .child(self.button(
                 "search-add-string",
-                "+ 문자열 추가",
+                format!("{} 문자열 추가", theme::glyph::PLUS),
                 ButtonKind::Quiet,
                 true,
                 Action::AddString,
@@ -759,7 +733,7 @@ impl SearchSection<'_, '_> {
 
     fn notices(&self, ready: &ReadyState) -> Div {
         let issues = ready.draft.issues(Some(self.names));
-        let copy_failed = ready.copy_feedback == Some(CopyFeedback::Failed);
+        let copy_failed = ready.copy_feedback.failed();
         if issues.is_empty()
             && !copy_failed
             && ready.status.is_none()

@@ -3,7 +3,7 @@ use crate::copy::{action, feature};
 use crate::ui::{
     character_settings::{CharacterEvent, gem_plan_counts, gems},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line, vertical_scrollbar},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
 };
 use exile_core::permanent_bonuses::{BONUSES, Bonus, max_selectable_count, selectable_count};
 use gpui::{Context, Div, FontWeight, Window, div, point, prelude::*, px};
@@ -51,14 +51,7 @@ impl SettingsWindow {
                 }
             })
         };
-        let backdrop = div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(gpui::rgba(0x000000aa))
-            .id("character-modal-backdrop")
-            .debug_selector(|| "character-modal-backdrop".into())
-            .on_click(close());
+
         let footer = div()
             .flex()
             .flex_shrink_0()
@@ -66,41 +59,31 @@ impl SettingsWindow {
             .px(padding)
             .py(theme.px(10., scale))
             .child(
-                widgets::settings_control(action::CLOSE, ButtonKind::Normal, theme, scale)
-                    .gap(theme.px(5., scale))
-                    .child(widgets::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
-                    .id("character-modal-close")
-                    .debug_selector(|| "character-modal-close".into())
-                    .on_click(close()),
+                widgets::with_esc_keycap(
+                    widgets::settings_control(action::CLOSE, ButtonKind::Normal, theme, scale),
+                    theme,
+                    scale,
+                )
+                .id("character-modal-close")
+                .debug_selector(|| "character-modal-close".into())
+                .on_click(close()),
             );
         let height = viewport.height - theme.px(48., scale);
-        let panel = div()
-            .occlude()
-            .flex()
-            .flex_col()
+        let panel = widgets::modal_card(theme, scale)
             .w(theme
                 .px(width, scale)
                 .min(viewport.width - theme.px(32., scale)))
             .h(theme.px(680., scale).min(height))
             .max_h(height)
-            .bg(theme::SETTINGS_BACKGROUND)
-            .border_1()
-            .border_color(theme::SETTINGS_CONTROL_BORDER)
-            .rounded(theme.px(theme::PANEL_RADIUS, scale))
             .debug_selector(move || selector.into())
             .children(content)
             .child(widgets::divider(scale))
             .child(footer);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(backdrop)
-                .child(panel),
-        )
+        Some(widgets::modal_frame(
+            panel,
+            "character-modal-backdrop",
+            close(),
+        ))
     }
 
     fn gems_content(&self, scale: f32, cx: &Context<Self>) -> [Div; 3] {
@@ -326,19 +309,16 @@ impl SettingsWindow {
     }
 
     fn modal_body(&self, id: &'static str, list: Div, scale: f32) -> Div {
-        div()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .child(
-                div()
-                    .id(id)
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.modal_scroll)
-                    .pr(theme::px(TRACK_WIDTH, scale))
-                    .child(list),
-            )
-            .child(vertical_scrollbar(&self.modal_scroll, id, scale))
+        widgets::scroll_area(
+            div()
+                .id(id)
+                .size_full()
+                .pr(theme::px(TRACK_WIDTH, scale))
+                .child(list),
+            &self.modal_scroll,
+            id,
+            scale,
+        )
+        .flex_1()
     }
 }

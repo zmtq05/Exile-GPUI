@@ -13,7 +13,6 @@ use crate::omni;
 const GOOD_TEXT: Rgba = theme::POSITIVE_TEXT;
 const ERROR_TEXT: Rgba = theme::DANGER_TEXT;
 const HEADER_TEXT: Rgba = theme::DIM_TEXT;
-const SEPARATOR: Rgba = theme::LINE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebugPanelEvent {
@@ -109,22 +108,14 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
         .children(columns);
     if table.rows.is_empty() {
         div().flex().flex_col().child(grid).child(
-            div()
-                .text_size(theme.px(theme::TEXT_MD, scale))
-                .text_color(theme::MUTED_TEXT)
-                .child("기록 없음"),
+            widgets::empty_state("기록 없음", theme, scale)
+                .py_0()
+                .text_left()
+                .text_size(theme.px(theme::TEXT_MD, scale)),
         )
     } else {
         grid
     }
-}
-
-fn separator(theme: &Theme, scale: f32) -> Div {
-    div()
-        .w_full()
-        .h(theme::px(theme::BORDER_WIDTH, scale))
-        .my(theme.px(3., scale))
-        .bg(SEPARATOR)
 }
 
 impl Render for DebugPanel {
@@ -171,30 +162,24 @@ impl Render for DebugPanel {
         for section in debug_sections(&inputs) {
             body = body
                 .child(rows_block(&section.rows, theme, scale))
-                .child(separator(theme, scale));
+                .child(widgets::divider(scale).my(theme.px(3., scale)));
         }
         body = body.child(table_block(&recent_inputs(&inputs), theme, scale));
         let view = cx.weak_entity();
-        let viewport = div()
-            .size_full()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .child(body)
-            .on_children_prepainted(move |bounds, window, cx| {
-                let scale = window.scale_factor();
-                if f32::from(window.viewport_size().width) * scale <= 1. {
-                    return;
+        let viewport = widgets::measured_viewport(body, move |bounds, window, cx| {
+            let scale = window.scale_factor();
+            if f32::from(window.viewport_size().width) * scale <= 1. {
+                return;
+            }
+            let height =
+                (f32::from(bounds.size.height) * scale + 2. * theme::BORDER_WIDTH).ceil() as u32;
+            let _ = view.update(cx, |panel, cx| {
+                if height != panel.content_height {
+                    panel.content_height = height;
+                    cx.emit(DebugPanelEvent::ContentHeight(height));
                 }
-                let height = (f32::from(bounds[0].size.height) * scale + 2. * theme::BORDER_WIDTH)
-                    .ceil() as u32;
-                let _ = view.update(cx, |panel, cx| {
-                    if height != panel.content_height {
-                        panel.content_height = height;
-                        cx.emit(DebugPanelEvent::ContentHeight(height));
-                    }
-                });
             });
+        });
         widgets::panel_frame(theme, scale)
             .size_full()
             .child(viewport)

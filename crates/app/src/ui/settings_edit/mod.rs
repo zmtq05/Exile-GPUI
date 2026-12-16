@@ -22,7 +22,11 @@ mod rows;
 mod search;
 mod state;
 
-pub(super) use self::{focus::PendingInputFocus, search::SearchEdits, state::SettingsEdits};
+pub(super) use self::{
+    focus::{InputPress, PendingInputFocus},
+    search::SearchEdits,
+    state::SettingsEdits,
+};
 
 type PathField = (SettingKey, &'static str, Option<&'static str>);
 const GUIDE_PATH: PathField = (GuideDir, "사용자 가이드 폴더", Some("자동"));

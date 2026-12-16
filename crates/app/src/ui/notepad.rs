@@ -111,12 +111,11 @@ impl Render for PinnedNotepadView {
             .children(notes.pinned_tabs().map(|tab| {
                 div()
                     .child(
-                        div()
+                        widgets::section_title(tab.title.clone(), theme, scale)
                             .truncate()
+                            .text_size(theme.px(theme::FONT_SIZE, scale))
                             .text_color(theme::BONE)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .debug_selector(|| format!("pinned-note:{}", tab.title))
-                            .child(tab.title.clone()),
+                            .debug_selector(|| format!("pinned-note:{}", tab.title)),
                     )
                     .children(tab.lines.iter().map(|line| {
                         div()
@@ -136,12 +135,16 @@ pub(crate) struct AlarmClose;
 
 pub struct AlarmView {
     model: Entity<QolModel>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl AlarmView {
     pub fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        Self { model }
+        Self {
+            model,
+            scroll: gpui::ScrollHandle::new(),
+        }
     }
 }
 
@@ -249,21 +252,15 @@ impl Render for AlarmView {
         let has_presets = !data.notes.alarm_presets_mins.is_empty();
         let header = widgets::overlay_header(feature::ALARM, None, theme, scale)
             .child(div().flex_1())
-            .child(
-                widgets::header_close(theme, scale)
-                    .id("alarm-close")
-                    .debug_selector(|| "alarm-close".into())
-                    .on_click(cx.listener(|_, click, _, cx| {
-                        if is_left_click(click) {
-                            cx.emit(AlarmClose);
-                        }
-                    })),
-            );
+            .child(widgets::close_button(
+                "alarm-close",
+                cx.listener(|_, _, _, cx| cx.emit(AlarmClose)),
+                theme,
+                scale,
+            ));
         let body = div()
             .flex_1()
-            .min_h_0()
             .id("alarm-body")
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(theme.px(8., scale))
@@ -272,6 +269,7 @@ impl Render for AlarmView {
                 div()
                     .flex()
                     .flex_wrap()
+                    .flex_shrink_0()
                     .gap(theme.px(6., scale))
                     .children(presets),
             )
@@ -285,6 +283,7 @@ impl Render for AlarmView {
             .when(active > 0 || has_presets, |body| {
                 body.child(
                     div()
+                        .flex_shrink_0()
                         .mt(theme.px(2., scale))
                         .pt(theme.px(8., scale))
                         .border_t(theme::px(theme::BORDER_WIDTH, scale))
@@ -326,12 +325,14 @@ impl Render for AlarmView {
                         ),
                 )
             });
-        widgets::panel_frame(theme, scale)
-            .size_full()
-            .gap_0()
-            .overflow_hidden()
-            .child(header)
-            .child(body)
+        widgets::overlay_panel(
+            header,
+            widgets::scroll_area(body, &self.scroll, "alarm", scale).flex_1(),
+            None,
+            theme,
+            scale,
+        )
+        .size_full()
     }
 }
 

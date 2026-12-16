@@ -17,7 +17,7 @@ use super::{
     SessionModel,
     keep_all::keep_all,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click, vertical_scrollbar_in_gutter},
+    widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
 
@@ -203,46 +203,32 @@ impl Render for PobNotesView {
                         });
                     }
                 });
-            widgets::panel_frame(theme, scale)
-                .gap_0()
-                .overflow_hidden()
-                .debug_selector(|| "pob-notes-panel".into())
-                .flex_shrink_0()
-                .w(theme::px(limits.width as f32, scale))
-                .max_h(theme::px(limits.height as f32, scale))
-                .child(
+            let header=
                     // 닫기는 창을 숨기지 않고 접힌 "PoB 노트" 버튼으로 되돌린다.
                     // 노트 창은 가이드가 열려 있는 동안 늘 떠 있어서, 다시 펼칠 자리가 그 버튼뿐이다.
                     widgets::overlay_header(feature::POB_NOTES, None, theme, scale)
                         .child(div().flex_1())
                         .child(
-                            widgets::header_close(theme, scale)
-                                .id("pob-notes-toggle")
-                                .debug_selector(|| "pob-notes-toggle".into())
-                                .on_click(cx.listener(toggle)),
-                        ),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            div()
-                                .id("pob-notes-body")
-                                .size_full()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .px(theme.px(12., scale))
-                                .py(theme.px(8., scale))
-                                .child(sections),
+widgets::close_button("pob-notes-toggle",cx.listener(toggle),theme,scale),
                         )
-                        .child(vertical_scrollbar_in_gutter(
-                            &self.scroll,
-                            "pob-notes",
-                            scale,
-                        )),
-                )
+;
+            let body = widgets::scroll_area_in_gutter(
+                div()
+                    .id("pob-notes-body")
+                    .size_full()
+                    .px(theme.px(12., scale))
+                    .py(theme.px(8., scale))
+                    .child(sections),
+                &self.scroll,
+                "pob-notes",
+                scale,
+            )
+            .flex_1();
+            widgets::overlay_panel(header, body, None, theme, scale)
+                .debug_selector(|| "pob-notes-panel".into())
+                .flex_shrink_0()
+                .w(theme::px(limits.width as f32, scale))
+                .max_h(theme::px(limits.height as f32, scale))
         } else {
             div().flex_shrink_0().child(
                 widgets::button(feature::POB_NOTES, ButtonKind::Normal, theme, scale)
@@ -254,22 +240,14 @@ impl Render for PobNotesView {
             )
         };
 
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_end()
-            .overflow_hidden()
-            .on_children_prepainted(move |bounds, window, cx| {
-                let scale = window.scale_factor();
-                if let Some(panel) = bounds.first() {
-                    let size = PhysicalSize {
-                        width: (f32::from(panel.size.width) * scale).ceil() as u32,
-                        height: (f32::from(panel.size.height) * scale).ceil() as u32,
-                    };
-                    measure(size, cx, &entity);
-                }
-            })
-            .child(panel)
+        widgets::measured_viewport(panel, move |panel, window, cx| {
+            let scale = window.scale_factor();
+            let size = PhysicalSize {
+                width: (f32::from(panel.size.width) * scale).ceil() as u32,
+                height: (f32::from(panel.size.height) * scale).ceil() as u32,
+            };
+            measure(size, cx, &entity);
+        })
+        .items_end()
     }
 }

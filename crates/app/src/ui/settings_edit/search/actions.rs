@@ -11,7 +11,7 @@ use gpui::{Context, Focusable as _, Window};
 
 use super::super::super::SettingsWindow;
 use super::*;
-use crate::ui::{settings_window::SettingsEvent, text_input::TextInputClipboard};
+use crate::ui::settings_window::SettingsEvent;
 
 impl SettingsWindow {
     pub(super) fn search_button_action(
@@ -100,25 +100,12 @@ impl SettingsWindow {
                 if let LoadState::Ready(ready) = &mut self.search.state
                     && let Some(text) = ready.copy_expression()
                 {
-                    if ready.copy_feedback == Some(CopyFeedback::Copied) {
-                        ready.clear_copy_feedback();
-                        cx.notify();
-                    }
-                    let written = TextInputClipboard::copy_text(text, cx);
-                    ready.copy_task = Some(cx.spawn(async move |view, cx| {
-                        let copied = written.await;
-                        let _ = view.update(cx, |view, cx| {
-                            if let LoadState::Ready(ready) = &mut view.search.state {
-                                ready.copy_task = None;
-                                ready.copy_feedback = Some(if copied {
-                                    CopyFeedback::Copied
-                                } else {
-                                    CopyFeedback::Failed
-                                });
-                                cx.notify();
-                            }
+                    ready
+                        .copy_feedback
+                        .copy(text, cx, |view| match &mut view.search.state {
+                            LoadState::Ready(ready) => Some(&mut ready.copy_feedback),
+                            LoadState::Idle | LoadState::Loading | LoadState::Broken { .. } => None,
                         });
-                    }));
                 }
                 return;
             }

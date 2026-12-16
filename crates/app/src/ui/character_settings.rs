@@ -2,7 +2,7 @@ use super::{
     SessionModel,
     text_input::{TextInput, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line, vertical_scrollbar},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
 };
 use crate::{
     copy::{action, feature},
@@ -17,13 +17,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Bounds, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseMoveEvent, Pixels,
-    Point, ScrollHandle, Subscription, Window, canvas, div, prelude::*,
-};
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
+    Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window, div,
+    prelude::*,
 };
 
 pub(crate) mod gems;
@@ -44,8 +39,6 @@ pub(crate) fn gem_plan_counts(session: &Session) -> Option<(usize, usize)> {
     }
     Some((acquired, total))
 }
-
-const HOLD_DURATION: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
 pub enum CharacterEvent {
@@ -72,95 +65,6 @@ pub enum HoldTarget {
     Reset,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HoldRelease {
-    Confirmed(HoldTarget),
-    TooShort,
-    Canceled,
-}
-
-#[derive(Default)]
-pub struct ConfirmHold(Option<Press>);
-struct Press {
-    target: HoldTarget,
-    generation: u64,
-    start: Instant,
-    bounds: Bounds<Pixels>,
-}
-impl ConfirmHold {
-    pub fn begin(
-        &mut self,
-        target: HoldTarget,
-        generation: u64,
-        start: Instant,
-        bounds: Bounds<Pixels>,
-    ) {
-        self.0 = Some(Press {
-            target,
-            generation,
-            start,
-            bounds,
-        });
-    }
-    pub fn track(&mut self, position: Point<Pixels>, active: bool, generation: u64) {
-        if self
-            .0
-            .as_ref()
-            .is_some_and(|p| !active || p.generation != generation || !p.bounds.contains(&position))
-        {
-            self.0 = None;
-        }
-    }
-    pub fn release(
-        &mut self,
-        position: Point<Pixels>,
-        active: bool,
-        generation: u64,
-        now: Instant,
-    ) -> HoldRelease {
-        self.track(position, active, generation);
-        match self.0.take() {
-            Some(press) if now.saturating_duration_since(press.start) >= HOLD_DURATION => {
-                HoldRelease::Confirmed(press.target)
-            }
-            Some(_) => HoldRelease::TooShort,
-            None => HoldRelease::Canceled,
-        }
-    }
-    fn target(&self) -> Option<HoldTarget> {
-        self.0.as_ref().map(|p| p.target)
-    }
-    fn clear(&mut self) -> bool {
-        self.0.take().is_some()
-    }
-    fn fill(&self, target: HoldTarget, now: Instant) -> Option<f32> {
-        self.0.as_ref().filter(|p| p.target == target).map(|p| {
-            now.saturating_duration_since(p.start)
-                .div_duration_f32(HOLD_DURATION)
-                .min(1.)
-        })
-    }
-    fn is_animating(&self, now: Instant) -> bool {
-        self.0
-            .as_ref()
-            .is_some_and(|p| now.saturating_duration_since(p.start) < HOLD_DURATION)
-    }
-}
-
-#[derive(Default)]
-struct HoldBounds {
-    slots: [Cell<Option<Bounds<Pixels>>>; 9],
-    reset: Cell<Option<Bounds<Pixels>>>,
-}
-impl HoldBounds {
-    fn cell(&self, target: HoldTarget) -> &Cell<Option<Bounds<Pixels>>> {
-        match target {
-            HoldTarget::Delete(number) => &self.slots[usize::from(number - 1)],
-            HoldTarget::Reset => &self.reset,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CharacterViewMode {
     #[default]
@@ -170,8 +74,7 @@ pub enum CharacterViewMode {
 
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
-    hold: ConfirmHold,
-    bounds: Rc<HoldBounds>,
+    hold: widgets::HoldConfirm<HoldTarget>,
     rename: Option<Entity<TextInput>>,
     unacquired_only: bool,
     draft: Option<Conditions>,
@@ -243,7 +146,7 @@ impl CharacterSettings {
         Self {
             model,
             hold: Default::default(),
-            bounds: Rc::new(Default::default()),
+
             rename: None,
             unacquired_only: false,
             draft: None,
@@ -437,139 +340,47 @@ impl CharacterSettings {
             cx,
         ));
         if can_delete {
-            row.child(self.hold_button(HoldTarget::Delete(number), true, generation, scale, cx))
+            row.child(
+                self.hold.button(
+                    widgets::settings_choice(false, theme, scale)
+                        .px_0()
+                        .w(theme.px(DELETE_COLUMN_WIDTH, scale))
+                        .min_w(theme.px(DELETE_COLUMN_WIDTH, scale))
+                        .justify_center(),
+                    widgets::HoldButton {
+                        target: HoldTarget::Delete(number),
+                        label: action::DELETE.into(),
+                        id: ("delete", usize::from(number - 1)).into(),
+                        selector: format!("character-delete-{number}"),
+                        fill_selector: format!("character-delete-hold-{number}"),
+                        generation,
+                        enabled: true,
+                    },
+                    Self::HOLD_OWNER,
+                    scale,
+                    cx,
+                ),
+            )
         } else {
             row
         }
     }
 
-    fn hold_button(
-        &self,
-        target: HoldTarget,
-        enabled: bool,
-        generation: u64,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        let (label, id): (_, gpui::ElementId) = match target {
-            HoldTarget::Delete(number) => {
-                (action::DELETE, ("delete", usize::from(number - 1)).into())
-            }
-            HoldTarget::Reset => (action::RESET, "reset-progress".into()),
-        };
-        let bounds = self.bounds.clone();
-        let button =
-            widgets::settings_choice(false, theme, scale)
-                .when(matches!(target, HoldTarget::Delete(_)), |button| {
-                    button
-                        .px_0()
-                        .w(theme.px(DELETE_COLUMN_WIDTH, scale))
-                        .min_w(theme.px(DELETE_COLUMN_WIDTH, scale))
-                        .justify_center()
-                })
-                .overflow_hidden()
-                .font_weight(FontWeight::NORMAL)
-                .whitespace_nowrap()
-                .when(enabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme::FILL_STRONG))
-                        .children(self.hold.fill(target, cx.background_executor().now()).map(
-                            |fill| {
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .top_0()
-                                    .h_full()
-                                    .w(gpui::relative(fill))
-                                    .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
-                                    .bg(theme::DANGER_BG)
-                                    .debug_selector(move || match target {
-                                        HoldTarget::Delete(number) => {
-                                            format!("character-delete-hold-{number}")
-                                        }
-                                        HoldTarget::Reset => "character-reset-hold".into(),
-                                    })
-                            },
-                        ))
-                })
-                .child(
-                    div()
-                        .relative()
-                        .text_color(if enabled {
-                            theme::DANGER_TEXT
-                        } else {
-                            theme::DIM_TEXT
-                        })
-                        .child(label),
-                )
-                .id(id)
-                .debug_selector(move || match target {
-                    HoldTarget::Delete(number) => format!("character-delete-{number}"),
-                    HoldTarget::Reset => "character-reset-progress".into(),
-                })
-                .when(enabled, |button| {
-                    button
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                if window.is_window_active()
-                                    && this.model.read(cx).session.view_generation() == generation
-                                    && let Some(bounds) = this.bounds.cell(target).get()
-                                {
-                                    this.hold.begin(
-                                        target,
-                                        generation,
-                                        cx.background_executor().now(),
-                                        bounds,
-                                    );
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
-                                if this.hold.target() != Some(target) {
-                                    return;
-                                }
-                                match this.hold.release(
-                                    event.position,
-                                    window.is_window_active(),
-                                    this.model.read(cx).session.view_generation(),
-                                    cx.background_executor().now(),
-                                ) {
-                                    HoldRelease::Confirmed(held) => cx.emit(match held {
-                                        HoldTarget::Delete(slot) => CharacterEvent::Delete(slot),
-                                        HoldTarget::Reset => {
-                                            this.draft = None;
-                                            CharacterEvent::ResetProgress
-                                        }
-                                    }),
-                                    HoldRelease::TooShort | HoldRelease::Canceled => {}
-                                }
-                                cx.notify();
-                            }),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                if this.hold.target() == Some(target) {
-                                    this.cancel_hold();
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                });
-        div()
-            .flex_shrink_0()
-            .on_children_prepainted(move |children, _, _| {
-                bounds.cell(target).set(children.first().copied())
+    const HOLD_OWNER: widgets::HoldOwner<Self, HoldTarget> = widgets::HoldOwner {
+        hold: |view| &mut view.hold,
+        generation: |view, cx| view.model.read(cx).session.view_generation(),
+        confirmed: |view, target, cx| {
+            cx.emit(match target {
+                HoldTarget::Delete(slot) => CharacterEvent::Delete(slot),
+                HoldTarget::Reset => {
+                    view.draft = None;
+                    CharacterEvent::ResetProgress
+                }
             })
-            .child(button)
-    }
+        },
+    };
 }
+
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
     widgets::settings_toggle(checked, theme, scale)
         .gap(theme.px(8., scale))
@@ -598,7 +409,7 @@ fn slot_status(row: &SlotSummary) -> Vec<String> {
 
 /// `1. 이름` — the number reads as a list index, with the name after it.
 fn guide_row_label(number: u8, label: &str) -> String {
-    format!("{number}. {}", single_line(&label))
+    format!("{number}. {}", single_line(label))
 }
 
 fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f32) -> Div {
@@ -904,14 +715,23 @@ impl CharacterSettings {
                         .debug_selector(|| "character-copy-pob".into()),
                     )
                     .child(
-                        self.hold_button(
-                            HoldTarget::Reset,
-                            actions_writable,
-                            generation,
-                            scale,
-                            cx,
-                        )
-                        .ml_auto(),
+                        self.hold
+                            .button(
+                                widgets::settings_choice(false, theme, scale),
+                                widgets::HoldButton {
+                                    target: HoldTarget::Reset,
+                                    label: action::RESET.into(),
+                                    id: "reset-progress".into(),
+                                    selector: "character-reset-progress".into(),
+                                    fill_selector: "character-reset-hold".into(),
+                                    generation,
+                                    enabled: actions_writable,
+                                },
+                                Self::HOLD_OWNER,
+                                scale,
+                                cx,
+                            )
+                            .ml_auto(),
                     ),
             )
             .children(
@@ -930,12 +750,9 @@ impl CharacterSettings {
             }))
             .child(widgets::divider(scale))
             .child(
-                div()
-                    .text_size(theme.px(theme::TEXT_MD, scale))
-                    .font_weight(FontWeight::SEMIBOLD)
+                widgets::section_title("가이드 조건", theme, scale)
                     .text_color(theme::BODY_TEXT)
-                    .debug_selector(|| "character-conditions-section".into())
-                    .child("가이드 조건"),
+                    .debug_selector(|| "character-conditions-section".into()),
             )
             .when(poe1, |left| {
                 left.child(
@@ -1066,12 +883,9 @@ impl CharacterSettings {
                 row(theme, scale)
                     .whitespace_nowrap()
                     .child(
-                        div()
-                            .text_size(theme.px(theme::TEXT_MD, scale))
-                            .font_weight(FontWeight::SEMIBOLD)
+                        widgets::section_title(title, theme, scale)
                             .text_color(theme::BODY_TEXT)
-                            .flex_1()
-                            .child(title),
+                            .flex_1(),
                     )
                     .child(
                         div()
@@ -1114,12 +928,9 @@ impl CharacterSettings {
                     .child(div().min_w_0().truncate().child(shown))
                     .when_some(title_level(title), |label, level| {
                         label.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(theme.px(theme::TEXT_SM, scale))
+                            widgets::level_label(level, theme, scale)
                                 .text_color(theme::DIM_TEXT)
-                                .debug_selector(move || selector)
-                                .child(format!("Lv.{level}")),
+                                .debug_selector(move || selector),
                         )
                     })
             };
@@ -1213,9 +1024,7 @@ impl Render for CharacterSettings {
         let active = session.active_slot();
         let rows = session.slot_summaries();
         let writable = rows[usize::from(active - 1)].writable;
-        // Win32 captures the mouse on button down. Listen in the capture phase,
-        // including moves outside our element/window, rather than using hover.
-        let view = cx.weak_entity();
+
         if self.hold.is_animating(cx.background_executor().now()) {
             window.request_animation_frame();
         }
@@ -1227,65 +1036,22 @@ impl Render for CharacterSettings {
                 |content| content.child(self.gem_section(session, writable, generation, scale, cx)),
             )
             .pb(theme.px(10., scale));
-        let root = div().relative();
         let root = if self.mode == CharacterViewMode::All {
-            root.size_full()
-                .child(
-                    div()
-                        .size_full()
-                        .id("character-controls")
-                        .overflow_y_scroll()
-                        .track_scroll(&self.standalone_scroll)
-                        .pr(theme::px(TRACK_WIDTH, scale))
-                        .child(content),
-                )
-                .child(vertical_scrollbar(
-                    &self.standalone_scroll,
-                    "character-controls",
-                    scale,
-                ))
-        } else {
-            root.child(content)
-        };
-        root.child(
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    let up_view = view.clone();
-                    window.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, _, cx| {
-                        if phase == gpui::DispatchPhase::Capture && e.button != MouseButton::Left {
-                            let _ = up_view.update(cx, |this, cx| {
-                                if this.hold.clear() {
-                                    cx.notify();
-                                }
-                            });
-                        }
-                    });
-                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                        if phase == gpui::DispatchPhase::Capture {
-                            let _ = view.update(cx, |this, cx| {
-                                if this.hold.target().is_some() {
-                                    if e.pressed_button == Some(MouseButton::Left) {
-                                        this.hold.track(
-                                            e.position,
-                                            window.is_window_active(),
-                                            this.model.read(cx).session.view_generation(),
-                                        );
-                                    } else {
-                                        this.cancel_hold();
-                                    }
-                                    if this.hold.target().is_none() {
-                                        cx.notify();
-                                    }
-                                }
-                            });
-                        }
-                    });
-                },
+            widgets::scroll_area(
+                div()
+                    .size_full()
+                    .id("character-controls")
+                    .pr(theme::px(TRACK_WIDTH, scale))
+                    .child(content),
+                &self.standalone_scroll,
+                "character-controls",
+                scale,
             )
-            .absolute()
-            .size_0(),
-        )
+            .size_full()
+        } else {
+            div().relative().child(content)
+        };
+        root.child(widgets::hold_tracker(Self::HOLD_OWNER, cx))
     }
 }
 

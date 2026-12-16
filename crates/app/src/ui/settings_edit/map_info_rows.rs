@@ -1,14 +1,15 @@
+use crate::ui::settings_window::{ButtonPress, InputPress};
 use exile_core::{
     map_info::{ModDanger, all_rules, effective_danger},
     settings::SettingKey::*,
 };
-use gpui::{Context, Div, Focusable as _, SharedString, TextRun, container_query, div, prelude::*};
+use gpui::{Context, Div, SharedString, TextRun, container_query, div, prelude::*};
 
 use super::{super::SettingsWindow, button_kind, rows::field_issue};
 use crate::copy::{action, status};
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH, is_left_click, vertical_scrollbar},
+    widgets::{self, TRACK_WIDTH},
 };
 
 impl SettingsWindow {
@@ -99,35 +100,30 @@ impl SettingsWindow {
                     && (!settings.critical.is_empty()
                         || !settings.warn.is_empty()
                         || !settings.ignored.is_empty());
-                let reset = widgets::settings_control(
-                    action::RESTORE_DEFAULTS,
-                    button_kind(can_reset, false),
-                    theme,
-                    scale,
-                )
-                .id("settings-map_info-reset")
-                .debug_selector(move || {
-                    if can_reset {
-                        "settings-map_info-reset"
-                    } else {
-                        "settings-map_info-reset-disabled"
-                    }
-                    .into()
-                })
-                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    if this.any_composing(cx) {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }))
-                .when(can_reset, |button| {
-                    button.on_click(cx.listener(|this, click, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
-                            this.edits.reset_map_mod_overrides();
-                            cx.notify();
+                let reset = Self::bind_button(
+                    widgets::settings_control(
+                        action::RESTORE_DEFAULTS,
+                        button_kind(can_reset, false),
+                        theme,
+                        scale,
+                    )
+                    .id("settings-map_info-reset")
+                    .debug_selector(move || {
+                        if can_reset {
+                            "settings-map_info-reset"
+                        } else {
+                            "settings-map_info-reset-disabled"
                         }
-                    }))
-                });
+                        .into()
+                    }),
+                    can_reset,
+                    ButtonPress::Left,
+                    cx,
+                    |this, cx| {
+                        this.edits.reset_map_mod_overrides();
+                        cx.notify();
+                    },
+                );
                 let toolbar = widgets::settings_card_row(theme, scale)
                     .border_b(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::SETTINGS_DIVIDER)
@@ -185,93 +181,90 @@ impl SettingsWindow {
                         ModDanger::Info => (status::RISK_INFO, theme::SETTINGS_INFO),
                         ModDanger::Safe => (status::RISK_SAFE, theme::SETTINGS_SAFE),
                     };
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .justify_between()
-                        .gap(theme.px(8., scale))
-                        .h(theme.px(34., scale))
-                        .px(theme.px(10., scale))
-                        .bg(theme::SETTINGS_CARD)
-                        .rounded(theme.px(theme::RADIUS, scale))
-                        .overflow_hidden()
-                        .border(theme::px(theme::BORDER_WIDTH, scale))
-                        .border_color(if danger == rule.default_danger {
-                            theme::SETTINGS_CARD_BORDER
-                        } else {
-                            theme::MUTED_TEXT
-                        })
-                        .when(ready, |chip| widgets::settings_control_hover(chip, false))
-                        .id(id)
-                        .debug_selector(move || format!("map-mod-chip-{id}"))
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left_0()
-                                .w(theme.px(3., scale))
-                                .bg(text),
-                        )
-                        .child(
-                            container_query(move |bounds, window, cx| {
-                                let theme = cx.global::<Theme>();
-                                let text = window.text_style();
-                                let run = TextRun {
-                                    len: label.len(),
-                                    font: text.font(),
-                                    color: text.color,
-                                    background_color: None,
-                                    underline: None,
-                                    strikethrough: None,
-                                };
-                                let normal = theme.px(theme::FONT_SIZE, scale);
-                                let width = window
-                                    .text_system()
-                                    .layout_line(label, normal, &[run], None)
-                                    .width;
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_size(if width > bounds.width {
-                                        theme.px(13., scale)
-                                    } else {
-                                        normal
-                                    })
-                                    .child(label)
-                            })
+                    Self::bind_button(
+                        div()
+                            .relative()
+                            .flex()
                             .flex_1()
                             .min_w_0()
-                            .h(theme.px(19., scale)),
-                        )
-                        .child(
-                            widgets::settings_secondary(theme, scale)
-                                .flex_shrink_0()
-                                .px(theme.px(7., scale))
-                                .py(theme.px(3., scale))
-                                .rounded(theme.px(theme::RADIUS, scale))
-                                .bg(gpui::Rgba { a: 0.12, ..text })
-                                .text_color(text)
-                                .debug_selector(move || format!("map-mod-chip-{id}-badge:{badge}"))
-                                .child(badge),
-                        )
-                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            if this.any_composing(cx) {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .when(ready, |chip| {
-                            chip.on_click(cx.listener(move |this, click, _, cx| {
-                                if is_left_click(click) && !this.any_composing(cx) {
-                                    this.edits.cycle_map_mod_danger(id);
-                                    cx.notify();
-                                }
-                            }))
-                        })
+                            .items_center()
+                            .justify_between()
+                            .gap(theme.px(8., scale))
+                            .h(theme.px(34., scale))
+                            .px(theme.px(10., scale))
+                            .bg(theme::SETTINGS_CARD)
+                            .rounded(theme.px(theme::RADIUS, scale))
+                            .overflow_hidden()
+                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_color(if danger == rule.default_danger {
+                                theme::SETTINGS_CARD_BORDER
+                            } else {
+                                theme::MUTED_TEXT
+                            })
+                            .when(ready, |chip| widgets::settings_control_hover(chip, false))
+                            .id(id)
+                            .debug_selector(move || format!("map-mod-chip-{id}"))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .w(theme.px(3., scale))
+                                    .bg(text),
+                            )
+                            .child(
+                                container_query(move |bounds, window, cx| {
+                                    let theme = cx.global::<Theme>();
+                                    let text = window.text_style();
+                                    let run = TextRun {
+                                        len: label.len(),
+                                        font: text.font(),
+                                        color: text.color,
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    };
+                                    let normal = theme.px(theme::FONT_SIZE, scale);
+                                    let width = window
+                                        .text_system()
+                                        .layout_line(label, normal, &[run], None)
+                                        .width;
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_size(if width > bounds.width {
+                                            theme.px(13., scale)
+                                        } else {
+                                            normal
+                                        })
+                                        .child(label)
+                                })
+                                .flex_1()
+                                .min_w_0()
+                                .h(theme.px(19., scale)),
+                            )
+                            .child(
+                                widgets::settings_secondary(theme, scale)
+                                    .flex_shrink_0()
+                                    .px(theme.px(7., scale))
+                                    .py(theme.px(3., scale))
+                                    .rounded(theme.px(theme::RADIUS, scale))
+                                    .bg(gpui::Rgba { a: 0.12, ..text })
+                                    .text_color(text)
+                                    .debug_selector(move || {
+                                        format!("map-mod-chip-{id}-badge:{badge}")
+                                    })
+                                    .child(badge),
+                            ),
+                        ready,
+                        ButtonPress::Left,
+                        cx,
+                        move |this, cx| {
+                            this.edits.cycle_map_mod_danger(id);
+                            cx.notify();
+                        },
+                    )
                 };
                 let mut chips = rules.map(chip).peekable();
                 let empty = chips.peek().is_none();
@@ -289,13 +282,15 @@ impl SettingsWindow {
                     .pr(theme.px(4., scale) + theme::px(TRACK_WIDTH, scale))
                     .pt(theme.px(9., scale))
                     .pb(theme.px(18., scale))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.map_mod_scroll)
                     .when(empty, |list| {
                         list.child(
-                            widgets::settings_secondary(theme, scale)
-                                .debug_selector(|| "settings-map_info-search-empty".into())
-                                .child("검색 결과 없음"),
+                            widgets::empty_state("검색 결과 없음", theme, scale)
+                                .py_0()
+                                .text_left()
+                                .text_color(theme::SETTINGS_LABEL)
+                                .text_size(theme.px(theme::TEXT_MD, scale))
+                                .line_height(theme.px(16., scale))
+                                .debug_selector(|| "settings-map_info-search-empty".into()),
                         )
                     })
                     .children(std::iter::from_fn(|| {
@@ -316,18 +311,13 @@ impl SettingsWindow {
                     .min_h(theme.px(260., scale))
                     .child(toolbar)
                     .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(list)
-                            .child(vertical_scrollbar(
-                                &self.map_mod_scroll,
-                                "settings-map-mods",
-                                scale,
-                            )),
+                        widgets::scroll_area(
+                            list,
+                            &self.map_mod_scroll,
+                            "settings-map-mods",
+                            scale,
+                        )
+                        .flex_1(),
                     )
                     .when(!empty, |card| {
                         card.child(
@@ -359,36 +349,22 @@ impl SettingsWindow {
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .debug_selector(|| "settings-map_info-search".into())
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                let target = this.map_mod_search.read(cx).focus_handle(cx);
-                if this.defer_input_focus(&target, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.map_mod_search.clone()),
-            )
-            .when(self.map_mod_search.read(cx).text().is_empty(), |field| {
-                field.child(
-                    div()
-                        .absolute()
-                        .left(widgets::settings_field_inset(theme, scale))
-                        .right(widgets::settings_field_inset(theme, scale))
-                        .truncate()
-                        .text_color(theme::SETTINGS_PLACEHOLDER)
-                        .child("모드 검색"),
-                )
-            })
+        widgets::input_with_placeholder(
+            self.map_mod_search.clone(),
+            self.map_mod_search
+                .read(cx)
+                .text()
+                .is_empty()
+                .then_some("모드 검색"),
+            theme,
+            scale,
+        )
+        .flex_initial()
+        .debug_selector(|| "settings-map_info-search".into())
+        .capture_any_mouse_down(Self::input_press(
+            &self.map_mod_search,
+            InputPress::PreventDefault,
+            cx,
+        ))
     }
 }

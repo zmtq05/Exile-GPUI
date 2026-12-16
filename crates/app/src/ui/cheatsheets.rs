@@ -26,7 +26,7 @@ use super::{
     guide_hint::{DecodedPicture, load_picture},
     keep_all::keep_all,
     theme::{self, Theme},
-    widgets::{self, is_left_click, vertical_scrollbar_in_gutter},
+    widgets::{self, is_left_click},
 };
 use crate::copy::feature;
 use crate::overlay::{
@@ -479,27 +479,17 @@ impl CheatSheetView {
                     ),
             )
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id(("cheat-sheet-user-scroll", index))
-                            .track_scroll(&self.scroll)
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .pr(gutter)
-                            .child(content),
-                    )
-                    .child(vertical_scrollbar_in_gutter(
-                        &self.scroll,
-                        "cheatsheet",
-                        scale,
-                    )),
+                widgets::scroll_area_in_gutter(
+                    div()
+                        .id(("cheat-sheet-user-scroll", index))
+                        .flex_1()
+                        .pr(gutter)
+                        .child(content),
+                    &self.scroll,
+                    "cheatsheet",
+                    scale,
+                )
+                .flex_1(),
             )
     }
 
@@ -712,22 +702,15 @@ impl Render for CheatSheetView {
                     .py(theme.px(4., scale))
             })
             .child(tabs)
-            .child(
-                widgets::header_close(theme, scale)
-                    .id("cheat-sheet-close")
-                    .debug_selector(|| "cheat-sheet-close".into())
-                    .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                        if is_left_click(event) {
-                            cx.emit(CheatSheetEvent::Close);
-                        }
-                    })),
-            );
-        let frame = widgets::panel_frame(theme, scale)
-            .gap_0()
-            .size_full()
-            .overflow_hidden()
-            .child(header)
-            .when_some(self.paste_error.clone(), |frame, error| {
+            .child(widgets::close_button(
+                "cheat-sheet-close",
+                cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
+                theme,
+                scale,
+            ));
+        let body = div().flex().flex_col().flex_1().min_h_0().when_some(
+            self.paste_error.clone(),
+            |frame, error| {
                 frame.child(
                     div()
                         .flex_shrink_0()
@@ -738,9 +721,17 @@ impl Render for CheatSheetView {
                         .debug_selector(|| "cheatsheet-paste-error".into())
                         .child(error),
                 )
-            });
+            },
+        );
         if let ActiveTab::User(index) = self.active_tab {
-            return frame.child(self.user_sheet_body(index, window, theme));
+            return widgets::overlay_panel(
+                header,
+                body.child(self.user_sheet_body(index, window, theme)),
+                None,
+                theme,
+                scale,
+            )
+            .size_full();
         }
         let sheet = sheet(tab);
         let focus = tab.focused_header(self.selected_filter);
@@ -764,7 +755,7 @@ impl Render for CheatSheetView {
                 .map(|(idx, &label)| (Some(label), label, format!("cheatsheet-filter-{idx}"))),
         );
         let rows = filter_tab_rows(tab, self.high_only, self.selected_filter);
-        frame.child(
+        let body = body.child(
             div()
                 .flex()
                 .flex_col()
@@ -859,48 +850,36 @@ impl Render for CheatSheetView {
                     )
                 })
                 .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            div()
-                                .id(("cheat-sheet-scroll", tab as usize))
-                                .track_scroll(&self.scroll)
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .pr(theme::px(4., scale))
-                                .when(rows.is_empty(), |list| {
-                                    let hint = if self.high_only {
-                                        "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
-                                    } else {
-                                        "필터 결과가 없습니다"
-                                    };
-                                    list.child(widgets::empty_state(hint, theme, scale))
-                                })
-                                .children(rows.into_iter().map(|row| {
+                    widgets::scroll_area_in_gutter(
+                        div()
+                            .id(("cheat-sheet-scroll", tab as usize))
+                            .flex_1()
+                            .pr(theme::px(4., scale))
+                            .when(rows.is_empty(), |list| {
+                                let hint = if self.high_only {
+                                    "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
+                                } else {
+                                    "필터 결과가 없습니다"
+                                };
+                                list.child(widgets::empty_state(hint, theme, scale))
+                            })
+                            .children(
+                                rows.into_iter().map(|row| {
                                     sheet_row(row, matrix, focus, name_width, theme, scale)
-                                }))
-                                .child(div().h(theme.px(10., scale))),
-                        )
-                        .child(vertical_scrollbar_in_gutter(
-                            &self.scroll,
-                            "cheatsheet",
-                            scale,
-                        )),
+                                }),
+                            )
+                            .child(div().h(theme.px(10., scale))),
+                        &self.scroll,
+                        "cheatsheet",
+                        scale,
+                    )
+                    .flex_1(),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
+                    widgets::panel_footer(theme, scale)
+                        .px_0()
+                        .pb_0()
                         .gap(theme.px(14., scale))
-                        .pt(theme.px(6., scale))
-                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                        .border_color(theme::LINE)
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::DIM_TEXT)
                         .debug_selector(|| "cheatsheet-legend".into())
@@ -936,7 +915,8 @@ impl Render for CheatSheetView {
                                 .child(format!("데이터 {}", sheet.data_version)),
                         ),
                 ),
-        )
+        );
+        widgets::overlay_panel(header, body, None, theme, scale).size_full()
     }
 }
 

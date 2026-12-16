@@ -9,7 +9,7 @@ use crate::session::Session;
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click, vertical_scrollbar_in_gutter},
+    widgets::{self, ButtonKind, is_left_click},
 };
 
 const EMPTY_HINT: &str = "PoB 코드 복사 후 ‘가져오기’를 누르세요";
@@ -97,11 +97,8 @@ impl Render for GuideSelect {
             .id("guide-select-rows")
             .debug_selector(|| "guide-select-rows".into())
             .flex_1()
-            .min_h_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
             .when(rows.is_empty(), |list| {
                 list.child(widgets::empty_state_with_hint(
                     "선택할 가이드가 없습니다",
@@ -155,58 +152,34 @@ impl Render for GuideSelect {
         }
         let header = widgets::overlay_header(feature::GUIDE_SELECT, None, theme, scale)
             .child(div().flex_1())
+            .child(widgets::close_button(
+                "guide-close",
+                send(GuideSelectEvent::Close),
+                theme,
+                scale,
+            ));
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px(theme.px(8., scale))
+            .py(theme.px(4., scale))
             .child(
-                widgets::header_close(theme, scale)
-                    .id("guide-close")
-                    .debug_selector(|| "guide-close".into())
-                    .on_click(send(GuideSelectEvent::Close)),
+                widgets::scroll_area_in_gutter(list, &self.scroll, "guide-select", scale).flex_1(),
             );
-        widgets::panel_frame(theme, scale)
-            .size_full()
-            .gap_0()
-            .overflow_hidden()
-            .child(header)
+        let footer = widgets::panel_footer(theme, scale)
+            .justify_end()
+            .px(theme.px(8., scale))
+            .pb(theme.px(8., scale))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .px(theme.px(8., scale))
-                    .py(theme.px(4., scale))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(list)
-                            .child(vertical_scrollbar_in_gutter(
-                                &self.scroll,
-                                "guide-select",
-                                scale,
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .flex_shrink_0()
-                    .px(theme.px(8., scale))
-                    .pt(theme.px(6., scale))
-                    .pb(theme.px(8., scale))
-                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                    .border_color(theme::LINE)
-                    .child(
-                        widgets::button(import_label, import_kind, theme, scale)
-                            .id("guide-import")
-                            .debug_selector(|| "guide-import".into())
-                            .when(!importing, |button| {
-                                button.on_click(send(GuideSelectEvent::Import))
-                            }),
-                    ),
-            )
+                widgets::button(import_label, import_kind, theme, scale)
+                    .id("guide-import")
+                    .debug_selector(|| "guide-import".into())
+                    .when(!importing, |button| {
+                        button.on_click(send(GuideSelectEvent::Import))
+                    }),
+            );
+        widgets::overlay_panel(header, body, Some(footer), theme, scale).size_full()
     }
 }

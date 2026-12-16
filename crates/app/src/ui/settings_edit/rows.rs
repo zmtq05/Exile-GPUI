@@ -1,8 +1,9 @@
+use crate::ui::settings_window::{ButtonPress, InputPress};
 use exile_core::settings::{
     FieldError, Hotkey, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey, SettingKey::*,
     VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
 };
-use gpui::{ClickEvent, Context, Div, Focusable as _, SharedString, div, prelude::*};
+use gpui::{Context, Div, SharedString, div, prelude::*};
 
 use super::{
     super::SettingsWindow,
@@ -103,19 +104,19 @@ impl SettingsWindow {
             ]
             .map(|(choice, label, id)| {
                 let kind = button_kind(ready, choice == mode);
-                widgets::settings_control(label, kind, theme, scale)
-                    .debug_selector(move || id.into())
-                    .id(id)
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                    .when(ready, |button| {
-                        button.on_click(cx.listener(move |this, click, _, cx| {
-                            if is_left_click(click) && !this.any_composing(cx) {
-                                this.edits
-                                    .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
-                                cx.notify();
-                            }
-                        }))
-                    })
+                Self::bind_button(
+                    widgets::settings_control(label, kind, theme, scale)
+                        .debug_selector(move || id.into())
+                        .id(id),
+                    ready,
+                    ButtonPress::Left,
+                    cx,
+                    move |this, cx| {
+                        this.edits
+                            .set(SettingKey::VendorAlert, PendingValue::VendorMode(choice));
+                        cx.notify();
+                    },
+                )
             }),
         );
         let step = |delta, enabled, id| {
@@ -131,27 +132,22 @@ impl SettingsWindow {
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(
-                        widgets::settings_stepper(theme, scale)
-                            .child(step(
+                        widgets::number_stepper(step(
                                 -1,
                                 enabled && level > *VENDOR_ALERT_MAX_LEVEL_RANGE.start(),
                                 "settings-vendor-alert-level-minus",
-                            ))
-                            .child(
-                                widgets::settings_stepper_value(theme, scale)
+                            ),widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
                                         value.text_color(theme::SETTINGS_DISABLED_TEXT)
                                     })
                                     .debug_selector(move || {
                                         format!("settings-vendor-alert-level:{level}")
                                     })
-                                    .child(level.to_string()),
-                            )
-                            .child(step(
+                                    .child(level.to_string()),step(
                                 1,
                                 enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
                                 "settings-vendor-alert-level-plus",
-                            )),
+                            ),theme, scale),
                     ),
             ),
         ]
@@ -351,7 +347,7 @@ impl SettingsWindow {
             .gap(theme.px(3., scale))
             .children(names.iter().enumerate().map(|(index, name)| {
                 let prefix = format!("settings-game_exe_names-{index}");
-                let dragged = DraggedRow::new("settings-game_exe_names", index, single_line(&name));
+                let dragged = DraggedRow::new("settings-game_exe_names", index, single_line(name));
                 let row = div()
                     .flex()
                     .w_full()
@@ -364,7 +360,7 @@ impl SettingsWindow {
                             .min_w_0()
                             .truncate()
                             .debug_selector(|| prefix.clone())
-                            .child(single_line(&name)),
+                            .child(single_line(name)),
                     )
                     .child(self.remove_button(GameExeNames, &prefix, index, scale, cx));
                 self.reorder_row(row, dragged, GameExeNames, scale, cx)
@@ -481,40 +477,35 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let ready = enabled && !self.edits.is_saving();
-        let toggle = widgets::settings_toggle(checked, theme, scale)
-            .when(ready, |toggle| {
-                widgets::settings_control_hover(toggle, false)
-            })
-            .when(!ready, |toggle| toggle.opacity(0.65))
-            .id((gpui::ElementId::from(key.section()), key.name()))
-            .debug_selector(move || {
-                if key.name() == "enabled" {
-                    format!("settings-{}-enabled", key.section())
-                } else {
-                    format!("settings-{}", key.name())
-                }
-            })
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                if this.any_composing(cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .when(ready, |control| {
-                control.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
-                        if key == MapInfoEnabled && checked {
-                            for field in super::MAP_THRESHOLDS {
-                                let value = (field.value)(this.edits.pending.pending());
-                                this.edits.set(field.key, PendingValue::Number(value));
-                                this.edits.field_mut(field.key).reset(value.to_string(), cx);
-                            }
-                        }
-                        this.edits.set(key, PendingValue::Bool(!checked));
-                        cx.notify();
+        let toggle = Self::bind_button(
+            widgets::settings_toggle(checked, theme, scale)
+                .when(ready, |toggle| {
+                    widgets::settings_control_hover(toggle, false)
+                })
+                .when(!ready, |toggle| toggle.opacity(0.65))
+                .id((gpui::ElementId::from(key.section()), key.name()))
+                .debug_selector(move || {
+                    if key.name() == "enabled" {
+                        format!("settings-{}-enabled", key.section())
+                    } else {
+                        format!("settings-{}", key.name())
                     }
-                }))
-            });
+                }),
+            ready,
+            ButtonPress::Left,
+            cx,
+            move |this, cx| {
+                if key == MapInfoEnabled && checked {
+                    for field in super::MAP_THRESHOLDS {
+                        let value = (field.value)(this.edits.pending.pending());
+                        this.edits.set(field.key, PendingValue::Number(value));
+                        this.edits.field_mut(field.key).reset(value.to_string(), cx);
+                    }
+                }
+                this.edits.set(key, PendingValue::Bool(!checked));
+                cx.notify();
+            },
+        );
         self.field_row(key, Some(label), div().flex().child(toggle), scale, cx)
     }
 
@@ -609,11 +600,9 @@ impl SettingsWindow {
             binding_label(key.name())
         };
         let esc_cancels = !allows_esc(key);
-        let cancel = record_button(action::CANCEL, theme, scale)
-            .gap(theme.px(5., scale))
-            .when(esc_cancels, |button| {
-                button.child(widgets::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
-            });
+        let cancel = record_button(action::CANCEL, theme, scale).when(esc_cancels, |button| {
+            widgets::with_esc_keycap(button, theme, scale)
+        });
         let actions = div()
             .flex()
             .justify_end()
@@ -655,7 +644,7 @@ impl SettingsWindow {
                 .text_color(theme::DANGER_TEXT),
             None => record_keycap("?", theme, scale)
                 .border_dashed()
-                .border_b(gpui::px(theme::BORDER_WIDTH * scale))
+                .border_b(theme::px(theme::BORDER_WIDTH, scale))
                 .border_color(theme::ACCENT_BORDER)
                 .bg(theme::ACCENT_BG)
                 .text_color(theme::ACCENT_TEXT),
@@ -708,7 +697,7 @@ impl SettingsWindow {
                     div()
                         .px(theme.px(5., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
-                        .border(gpui::px(theme::BORDER_WIDTH * scale))
+                        .border(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(theme::LINE_STRONG)
                         .bg(theme::FILL_STRONG)
                         .text_color(theme::TEXT)
@@ -719,19 +708,12 @@ impl SettingsWindow {
                     conflict.particle
                 ))
         });
-        let card = div()
-            .occlude()
-            .flex()
-            .flex_col()
+        let card = widgets::modal_card(theme, scale)
             .gap(theme.px(16., scale))
             .min_w(theme.px(240., scale))
             .max_w(theme.px(340., scale))
             .px(theme.px(24., scale))
             .py(theme.px(22., scale))
-            .rounded(theme.px(theme::PANEL_RADIUS, scale))
-            .bg(theme::SETTINGS_BACKGROUND)
-            .border_1()
-            .border_color(theme::SETTINGS_CONTROL_BORDER)
             .debug_selector(|| "settings-recording".into())
             .child(
                 div().flex().justify_center().child(
@@ -739,7 +721,7 @@ impl SettingsWindow {
                         .px(theme.px(10., scale))
                         .py(theme.px(3., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
-                        .border(gpui::px(theme::BORDER_WIDTH * scale))
+                        .border(theme::px(theme::BORDER_WIDTH, scale))
                         .border_color(theme::ACCENT_BORDER)
                         .bg(theme::ACCENT_BG)
                         .text_size(theme.px(theme::FONT_SIZE, scale))
@@ -771,29 +753,16 @@ impl SettingsWindow {
                 )
             })
             .child(actions);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .bg(gpui::rgba(0x000000aa))
-                        .id("record-backdrop")
-                        .on_click(cx.listener(|this, event, _, cx| {
-                            if is_left_click(event) {
-                                this.edits.cancel_recording();
-                                cx.notify();
-                            }
-                        })),
-                )
-                .child(card),
-        )
+        Some(widgets::modal_frame(
+            card,
+            "record-backdrop",
+            cx.listener(|this, event, _, cx| {
+                if is_left_click(event) {
+                    this.edits.cancel_recording();
+                    cx.notify();
+                }
+            }),
+        ))
     }
     fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
         self.field_row(
@@ -817,45 +786,37 @@ impl SettingsWindow {
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
         let ready = enabled && !self.edits.is_saving() && !input.is_composing();
         let button = |suffix, enabled, delta| {
-            widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
-                .id((key.name(), u32::from(delta > 0)))
-                .debug_selector(move || {
-                    let state = if enabled { "" } else { "-disabled" };
-                    format!("settings-{}-{suffix}{state}", key.name())
-                })
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, click, _, cx| {
-                        if !is_left_click(click) || this.any_composing(cx) {
-                            return;
-                        }
-                        let value = (field.value)(this.edits.pending.pending())
-                            .saturating_add_signed(delta)
-                            .clamp(*field.range.start(), *field.range.end());
-                        this.edits.set(key, PendingValue::Number(value));
-                        this.edits.field_mut(key).reset(value.to_string(), cx);
-                        cx.notify();
-                    }))
-                })
-        };
-        widgets::settings_stepper(theme, scale)
-            .child(button(
-                "minus",
-                ready && value > *field.range.start(),
-                -field.step,
-            ))
-            .child(
-                widgets::settings_stepper_value(theme, scale).child(if enabled {
-                    self.text_field(key, None, scale, cx)
-                } else {
-                    div().child(value.to_string())
-                }),
+            Self::bind_button(
+                widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
+                    .id((key.name(), u32::from(delta > 0)))
+                    .debug_selector(move || {
+                        let state = if enabled { "" } else { "-disabled" };
+                        format!("settings-{}-{suffix}{state}", key.name())
+                    }),
+                enabled,
+                ButtonPress::Left,
+                cx,
+                move |this, cx| {
+                    let value = (field.value)(this.edits.pending.pending())
+                        .saturating_add_signed(delta)
+                        .clamp(*field.range.start(), *field.range.end());
+                    this.edits.set(key, PendingValue::Number(value));
+                    this.edits.field_mut(key).reset(value.to_string(), cx);
+                    cx.notify();
+                },
             )
-            .child(button(
-                "plus",
-                ready && value < *field.range.end(),
-                field.step,
-            ))
+        };
+        widgets::number_stepper(
+            button("minus", ready && value > *field.range.start(), -field.step),
+            widgets::settings_stepper_value(theme, scale).child(if enabled {
+                self.text_field(key, None, scale, cx)
+            } else {
+                div().child(value.to_string())
+            }),
+            button("plus", ready && value < *field.range.end(), field.step),
+            theme,
+            scale,
+        )
     }
 
     pub(super) fn text_field(
@@ -880,58 +841,26 @@ impl SettingsWindow {
             .min_w_0()
             .debug_selector(move || format!("settings-{selector}"));
         if self.edits.is_saving() {
-            return field.child(
-                widgets::settings_field(theme, scale)
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(theme::MUTED_TEXT)
-                    .child(
-                        div()
-                            .truncate()
-                            .child(SharedString::from(text.unwrap_or_default())),
-                    ),
-            );
+            return field.child(widgets::read_only_field(
+                SharedString::from(text.unwrap_or_default()),
+                theme,
+                scale,
+            ));
         }
-        field
-            .capture_any_mouse_down(cx.listener(
-                move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    if event.button != gpui::MouseButton::Left {
-                        return;
-                    }
-                    let target = this.edit_input(key).expect("편집 입력 칸");
-                    let target = target.read(cx).focus_handle(cx);
-                    if this.defer_input_focus(&target, window, cx) {
-                        cx.stop_propagation();
-                    }
-                },
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .when(key != GameExeNames, |field| {
-                        field.debug_selector(|| {
-                            format!("settings-{selector}-value:{}", text.unwrap_or_default())
-                        })
-                    })
-                    .child(input.clone()),
-            )
-            .when_some(
+        field.child(
+            widgets::input_with_placeholder(
+                input.clone(),
                 placeholder.filter(|_| text == Some("")),
-                |field, placeholder| {
-                    field.child(
-                        div()
-                            .absolute()
-                            .left(widgets::settings_field_inset(theme, scale))
-                            .right(widgets::settings_field_inset(theme, scale))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_color(theme::SETTINGS_PLACEHOLDER)
-                            .child(placeholder),
-                    )
-                },
+                theme,
+                scale,
             )
+            .when(key != GameExeNames, |field| {
+                field.debug_selector(|| {
+                    format!("settings-{selector}-value:{}", text.unwrap_or_default())
+                })
+            })
+            .capture_any_mouse_down(Self::input_press(input, InputPress::Left, cx)),
+        )
     }
 
     pub(in crate::ui) fn field_row(
@@ -1028,22 +957,14 @@ pub(super) fn bind_edit_button(
     cx: &Context<SettingsWindow>,
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
-    base.id(SharedString::from(id.clone()))
-        .debug_selector(move || id)
-        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-            if this.edits.is_saving() || this.any_composing(cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-        }))
-        .when(enabled, |button| {
-            button.on_click(cx.listener(move |this, event, _, cx| {
-                let activate = !matches!(event, ClickEvent::Mouse(_)) || is_left_click(event);
-                if activate && !this.edits.is_saving() && !this.any_composing(cx) {
-                    click(this, cx);
-                }
-            }))
-        })
+    SettingsWindow::bind_button(
+        base.id(SharedString::from(id.clone()))
+            .debug_selector(move || id),
+        enabled,
+        ButtonPress::Edit,
+        cx,
+        click,
+    )
 }
 
 fn value_help(key: SettingKey) -> Option<&'static str> {

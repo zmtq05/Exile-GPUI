@@ -8,8 +8,8 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
-    ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
+    AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, ScrollHandle,
+    Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
@@ -48,6 +48,7 @@ pub struct AnointsView {
     exclude: Vec<usize>,
     keywords: [Vec<usize>; 2],
     status: Option<&'static str>,
+    body_scroll: ScrollHandle,
     results_scroll: ScrollHandle,
 }
 
@@ -74,6 +75,7 @@ impl AnointsView {
             exclude: Vec::new(),
             keywords,
             status: None,
+            body_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
         }
     }
@@ -201,6 +203,7 @@ impl AnointsView {
 
 fn wrap(theme: &Theme, scale: f32) -> Div {
     div()
+        .flex_shrink_0()
         .flex()
         .flex_wrap()
         .items_center()
@@ -214,11 +217,9 @@ impl Render for AnointsView {
         let tiers = &self.names;
         let inventory =
             wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
-                // `key`는 테스트 선택자용 ASCII, `label`은 화면에 보이는 기호(설정 숫자 칸과 같은 −).
-                let step = |key: &'static str, label: &'static str, add| {
-                    widgets::button(label, ButtonKind::Normal, theme, scale)
+                let step = |key: &'static str, add| {
+                    widgets::settings_stepper_button(add, true, theme, scale)
                         .w(theme.px(21., scale))
-                        .px_0()
                         .id((key, index))
                         .debug_selector(move || format!("anoints-{index}-{key}"))
                         .on_click(cx.listener(move |view, click, _, cx| {
@@ -242,21 +243,23 @@ impl Render for AnointsView {
                     .w(theme.px(166., scale))
                     .flex_shrink_0()
                     .gap(theme.px(3., scale))
-                    .py(theme.px(3., scale))
-                    .rounded(theme.px(4., scale))
+                    .py(theme.px(2., scale))
+                    .rounded(theme.px(theme::RADIUS, scale))
                     .bg(theme::FILL)
                     .px(theme.px(5., scale))
                     .child(div().flex_1().min_w_0().child(name.clone()))
-                    .child(step("-", theme::glyph::MINUS, false))
-                    .child(
-                        div()
+                    .child(widgets::number_stepper(
+                        step("-", false),
+                        widgets::settings_stepper_value(theme, scale)
                             .w(theme.px(33., scale))
                             .flex_shrink_0()
                             .text_center()
                             .child(self.stock[index].to_string())
                             .debug_selector(move || format!("anoints-stock-{index}")),
-                    )
-                    .child(step("+", theme::glyph::PLUS, true))
+                        step("+", true),
+                        theme,
+                        scale,
+                    ))
             }));
         // 둘 중 하나만 고르는 장신구는 탭, 켜고 끄는 거르기는 칩이다.
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
@@ -408,10 +411,8 @@ impl Render for AnointsView {
             .flex()
             .flex_col()
             .gap(theme.px(5., scale))
-            .min_h(theme.px(100., scale))
             .flex_1()
-            .overflow_y_scroll()
-            .track_scroll(&self.results_scroll)
+            .pr(theme::px(widgets::TRACK_WIDTH, scale))
             .children(rows.into_iter().map(|recipe| {
                 let missing = if track_stock {
                     anoints::missing_oils(&recipe.oils, &self.stock)
@@ -441,9 +442,10 @@ impl Render for AnointsView {
                     .flex()
                     .flex_col()
                     .gap(theme.px(4., scale))
+                    .flex_shrink_0()
                     .bg(theme::FILL)
                     .p(theme.px(7., scale))
-                    .rounded(theme.px(4., scale))
+                    .rounded(theme.px(theme::RADIUS, scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
                     .child(div().font_weight(FontWeight::BOLD).child(title))
                     .child(
@@ -456,71 +458,70 @@ impl Render for AnointsView {
                                     theme::BODY_TEXT
                                 })
                                 .px(theme.px(5., scale))
-                                .rounded(theme.px(3., scale))
+                                .rounded(theme.px(theme::RADIUS, scale))
                                 .child(oil)
                         })),
                     )
                     .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
             }));
-        widgets::panel_frame(theme, scale)
-            .gap_0()
-            .size_full()
-            .overflow_hidden()
+        let header = widgets::overlay_header(feature::ANOINTS, None, theme, scale)
+            .child(div().flex_1())
+            .child(widgets::close_button(
+                "anoints-close",
+                cx.listener(|_, _, _, cx| cx.emit(AnointsClose)),
+                theme,
+                scale,
+            ));
+        let body = div()
+            .id("anoints-body")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .p(theme.px(12., scale))
+            .gap(theme.px(7., scale))
+            .text_size(theme.px(theme::TEXT_MD, scale))
             .child(
-                widgets::overlay_header(feature::ANOINTS, None, theme, scale)
-                    .child(div().flex_1())
+                wrap(theme, scale)
+                    .child(widgets::section_title("보유 재고", theme, scale))
                     .child(
-                        widgets::header_close(theme, scale)
-                            .id("anoints-close")
-                            .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
+                        widgets::button("클립보드 반영", ButtonKind::Normal, theme, scale)
+                            .id("anoints-clipboard")
+                            .on_click(cx.listener(|view, click, _, cx| {
                                 if is_left_click(click) {
-                                    cx.emit(AnointsClose);
+                                    view.clipboard(cx);
+                                    cx.notify();
                                 }
                             })),
+                    )
+                    .children(
+                        self.stock_load_notice()
+                            .into_iter()
+                            .chain(self.status)
+                            .map(|status| div().text_color(theme::MUTED_TEXT).child(status)),
                     ),
             )
+            .child(inventory)
+            .child(widgets::divider(scale))
+            .child(options)
+            .child(chips)
+            .child(widgets::divider(scale))
             .child(
-                div()
-                    .id("anoints-body")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p(theme.px(12., scale))
-                    .gap(theme.px(7., scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
-                    .child(
-                        wrap(theme, scale)
-                            .child(widgets::section_title("보유 재고", theme, scale))
-                            .child(
-                                widgets::button("클립보드 반영", ButtonKind::Normal, theme, scale)
-                                    .id("anoints-clipboard")
-                                    .on_click(cx.listener(|view, click, _, cx| {
-                                        if is_left_click(click) {
-                                            view.clipboard(cx);
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .children(
-                                self.stock_load_notice().into_iter().chain(self.status).map(
-                                    |status| div().text_color(theme::MUTED_TEXT).child(status),
-                                ),
-                            ),
-                    )
-                    .child(inventory)
-                    .child(widgets::divider(scale))
-                    .child(options)
-                    .child(chips)
-                    .child(widgets::divider(scale))
-                    .child(
-                        widgets::section_title(result_header.clone(), theme, scale).debug_selector(
-                            move || format!("anoints-result-status:{result_header}"),
-                        ),
-                    )
-                    .child(results),
+                widgets::section_title(result_header.clone(), theme, scale)
+                    .debug_selector(move || format!("anoints-result-status:{result_header}")),
             )
+            .child(
+                widgets::scroll_area(results, &self.results_scroll, "anoints-results", scale)
+                    .flex_1()
+                    .min_h(theme.px(100., scale)),
+            );
+        widgets::overlay_panel(
+            header,
+            widgets::scroll_area(body, &self.body_scroll, "anoints", scale).flex_1(),
+            None,
+            theme,
+            scale,
+        )
+        .size_full()
     }
 }
 

@@ -79,7 +79,10 @@ pub(crate) fn list(
 ) -> Div {
     let list = div().flex().flex_col().text_color(theme::BODY_TEXT);
     let Some(plan) = session.active_plan().filter(|plan| !plan.gems.is_empty()) else {
-        return list.child("획득할 젬 없음");
+        return widgets::empty_state("획득할 젬 없음", cx.global::<Theme>(), scale)
+            .py_0()
+            .text_left()
+            .text_color(theme::BODY_TEXT);
     };
     let mut visible = plan
         .gems
@@ -87,10 +90,10 @@ pub(crate) fn list(
         .filter(|gem| !unacquired_only || !gem.acquired)
         .peekable();
     if visible.peek().is_none() {
-        return list
-            .text_color(theme::MUTED_TEXT)
-            .debug_selector(|| "character-gems-unacquired-empty".into())
-            .child(status::NONE);
+        return widgets::empty_state(status::NONE, cx.global::<Theme>(), scale)
+            .py_0()
+            .text_left()
+            .debug_selector(|| "character-gems-unacquired-empty".into());
     }
     list.children(visible.map(|gem| gem_row(session, gem, writable, scale, cx, &bind)))
 }
@@ -161,12 +164,8 @@ fn gem_row(
         )
         .children(required.map(|level| {
             let id = gem.gem.clone();
-            div()
-                .flex_shrink_0()
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::MUTED_TEXT)
+            widgets::level_label(level, theme, scale)
                 .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
-                .child(format!("Lv.{level}"))
         }))
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
     let choose = |label: String, value| {

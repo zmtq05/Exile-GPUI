@@ -121,6 +121,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             id,
             selector,
             fill_selector,
+            generation,
             enabled,
         } = spec;
         let theme = cx.global::<Theme>();
@@ -162,9 +163,9 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                         MouseButton::Left,
                         cx.listener(move |view, _, window, cx| {
                             if window.is_window_active()
+                                && (owner.generation)(view, cx) == generation
                                 && let Some(bounds) = bounds.get()
                             {
-                                let generation = (owner.generation)(view, cx);
                                 (owner.hold)(view).begin(
                                     target,
                                     generation,
@@ -225,6 +226,8 @@ pub(crate) struct HoldButton<T> {
     pub(crate) selector: String,
     /// 진행 막대의 테스트 선택자.
     pub(crate) fill_selector: String,
+    /// 이 버튼을 그린 때의 자료 세대. 다시 그리기 전에 자료가 바뀌었으면 누름을 받지 않는다.
+    pub(crate) generation: u64,
     pub(crate) enabled: bool,
 }
 

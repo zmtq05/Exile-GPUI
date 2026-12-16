@@ -235,14 +235,7 @@ struct ReadyState {
     picker: Option<Picker>,
     saving: bool,
     status: Option<SearchStatus>,
-    copy_feedback: Option<CopyFeedback>,
-    copy_task: Option<Task<()>>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CopyFeedback {
-    Copied,
-    Failed,
+    copy_feedback: crate::ui::widgets::CopyFeedback,
 }
 
 enum SearchStatus {
@@ -279,8 +272,7 @@ impl ReadyState {
             picker: None,
             saving: false,
             status: None,
-            copy_feedback: None,
-            copy_task: None,
+            copy_feedback: Default::default(),
         };
         ready.clamp_selection();
         ready.selected_entry = ready
@@ -470,15 +462,10 @@ impl ReadyState {
     }
 
     fn clear_status(&mut self) {
-        self.clear_copy_feedback();
+        self.copy_feedback.clear();
         if !matches!(self.status, Some(SearchStatus::Stale)) {
             self.status = None;
         }
-    }
-
-    fn clear_copy_feedback(&mut self) {
-        self.copy_feedback = None;
-        self.copy_task = None;
     }
 }
 
@@ -754,7 +741,7 @@ impl SearchEdits {
         cx: &mut Context<SettingsWindow>,
     ) {
         if let LoadState::Ready(ready) = &mut self.state {
-            ready.clear_copy_feedback();
+            ready.copy_feedback.clear();
         }
         if self.path.as_ref() != Some(&path) {
             if saving {
@@ -1004,7 +991,7 @@ impl SettingsWindow {
             && let LoadState::Ready(ready) = &mut self.search.state
         {
             if ready.selected_string != Some(index) {
-                ready.clear_copy_feedback();
+                ready.copy_feedback.clear();
             }
             ready.selected_string = Some(index);
             ready.reorder = RowGroup::String;
@@ -1084,7 +1071,7 @@ impl SettingsWindow {
         self.rendered_text_input.as_ref()
     }
 
-    fn search_saving(&self, cx: &App) -> bool {
+    pub(super) fn search_saving(&self, cx: &App) -> bool {
         self.search.saving() || self.settings.read(cx).is_search_saving()
     }
 

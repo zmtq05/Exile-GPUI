@@ -23,7 +23,7 @@ use gpui::{
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH, is_left_click, vertical_scrollbar},
+    widgets::{self, TRACK_WIDTH, is_left_click},
 };
 use crate::copy::feature;
 use crate::overlay::{
@@ -80,13 +80,8 @@ struct GemRow {
 }
 
 impl GemRow {
-    fn label(&self, can_toggle: bool) -> SharedString {
-        if can_toggle {
-            let checkbox = if self.acquired { "☑" } else { "☐" };
-            format!("{checkbox} {}", self.name).into()
-        } else {
-            self.name.clone()
-        }
+    fn checkbox_state(&self, can_toggle: bool) -> Option<bool> {
+        can_toggle.then_some(self.acquired)
     }
 }
 
@@ -349,7 +344,16 @@ impl GemCutView {
                                 .max_w_full()
                                 .text_color(gem.color)
                                 .when(!gem.cuttable, |item| item.opacity(0.6))
-                                .child(gem.label(toggle_id.is_some()))
+                                .flex()
+                                .items_center()
+                                .gap(theme.px(4., scale))
+                                .when_some(
+                                    gem.checkbox_state(toggle_id.is_some()),
+                                    |item, checked| {
+                                        item.child(widgets::checkbox(checked, theme, scale))
+                                    },
+                                )
+                                .child(div().min_w_0().child(gem.name.clone()))
                                 .when_some(toggle_id.cloned(), |item, id| {
                                     item.cursor_pointer().on_click(cx.listener(
                                         move |view, event, _, cx| {
@@ -368,16 +372,20 @@ impl GemCutView {
                 } else {
                     format!("검색 {}/{batch_count}", page + 1)
                 };
-                widgets::selectable(false, theme, scale)
-                    .id(("search-page", page))
-                    .debug_selector(|| format!("gem-cut-button-{label}:{button_label}"))
-                    .whitespace_nowrap()
-                    .child(button_label)
-                    .on_click(cx.listener(move |view, event, window, _| {
-                        if is_left_click(event) {
-                            view.search(window, target, page);
-                        }
-                    }))
+                widgets::button(
+                    button_label.clone(),
+                    widgets::ButtonKind::Normal,
+                    theme,
+                    scale,
+                )
+                .id(("search-page", page))
+                .debug_selector(|| format!("gem-cut-button-{label}:{button_label}"))
+                .whitespace_nowrap()
+                .on_click(cx.listener(move |view, event, window, _| {
+                    if is_left_click(event) {
+                        view.search(window, target, page);
+                    }
+                }))
             }))
     }
 }
@@ -389,12 +397,9 @@ impl Render for GemCutView {
         let body = div()
             .id("gem-cut-scroll")
             .debug_selector(|| "gem-cut-scroll".into())
-            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             .pr(theme::px(TRACK_WIDTH, scale))
             .child(
                 div()
@@ -460,49 +465,39 @@ impl Render for GemCutView {
                 scale,
             ))
         };
-        widgets::panel(theme, scale)
-            .size_full()
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(theme.px(4., scale))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(FontWeight::BOLD)
-                            .child(feature::GEM_CUT),
-                    ),
-            )
-            .when_some(
-                self.sets
-                    .get(self.selected)
-                    .and_then(|set| set.attribute_summary.clone()),
-                |panel, summary| {
-                    panel.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme::MUTED_TEXT)
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .debug_selector(|| format!("gem-attributes-{summary}"))
-                            .child(summary),
-                    )
-                },
-            )
-            .when_some(self.error.clone(), |panel, error| {
-                panel.child(div().text_color(theme::WARNING).child(error))
-            })
-            .when(self.model.is_some(), |panel| {
+        let header = widgets::overlay_header(feature::GEM_CUT, None, theme, scale);
+        let body = widgets::padded(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap(theme.px(6., scale)),
+            theme,
+            scale,
+        )
+        .when_some(
+            self.sets
+                .get(self.selected)
+                .and_then(|set| set.attribute_summary.clone()),
+            |panel, summary| {
                 panel.child(
-                    widgets::filter_chip(
-                        "미획득, 세공 가능만 보기",
-                        self.only_eligible,
-                        theme,
-                        scale,
-                    )
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::MUTED_TEXT)
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .debug_selector(|| format!("gem-attributes-{summary}"))
+                        .child(summary),
+                )
+            },
+        )
+        .when_some(self.error.clone(), |panel, error| {
+            panel.child(div().text_color(theme::WARNING).child(error))
+        })
+        .when(self.model.is_some(), |panel| {
+            panel.child(
+                widgets::filter_chip("미획득, 세공 가능만 보기", self.only_eligible, theme, scale)
                     .id("eligible-gems")
                     .debug_selector(|| "gem-cut-eligible-gems".into())
                     .on_click(cx.listener(|view, event, _, cx| {
@@ -510,18 +505,10 @@ impl Render for GemCutView {
                             view.update_gems(None, cx);
                         }
                     })),
-                )
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(body)
-                    .child(vertical_scrollbar(&self.scroll, "gem-cut", scale)),
             )
+        })
+        .child(widgets::scroll_area(body, &self.scroll, "gem-cut", scale).flex_1());
+        widgets::overlay_panel(header, body, None, theme, scale).size_full()
     }
 }
 
@@ -1144,11 +1131,11 @@ mod tests {
             acquired: false,
             cuttable: false,
         };
-        assert_eq!(gem.label(false).as_ref(), "화염구");
-        assert_eq!(gem.label(true).as_ref(), "☐ 화염구");
+        assert_eq!(gem.checkbox_state(false), None);
+        assert_eq!(gem.checkbox_state(true), Some(false));
         gem.acquired = true;
-        assert_eq!(gem.label(false).as_ref(), "화염구");
-        assert_eq!(gem.label(true).as_ref(), "☑ 화염구");
+        assert_eq!(gem.checkbox_state(false), None);
+        assert_eq!(gem.checkbox_state(true), Some(true));
     }
 
     #[test]

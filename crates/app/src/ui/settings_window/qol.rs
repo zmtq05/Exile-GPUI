@@ -1,3 +1,4 @@
+use crate::ui::settings_window::{ButtonPress, InputPress};
 use exile_core::{
     notepad::{self, DEFAULT_PRESETS, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
     settings::SettingKey,
@@ -9,7 +10,7 @@ use crate::copy::action;
 use crate::ui::{
     text_input::TextInputEvent,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind},
 };
 
 impl SettingsWindow {
@@ -148,17 +149,15 @@ impl SettingsWindow {
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let id = id.into();
-        widgets::button(label, kind, cx.global::<Theme>(), scale)
-            .id(id.clone())
-            .debug_selector(move || id.to_string())
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-            .when(kind.interactive(), |button| {
-                button.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
-                        action(this, cx);
-                    }
-                }))
-            })
+        Self::bind_button(
+            widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
+                .id(id.clone())
+                .debug_selector(move || id.to_string()),
+            kind.interactive(),
+            ButtonPress::Left,
+            cx,
+            action,
+        )
     }
 
     fn qol_input(
@@ -169,35 +168,14 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let target = input.read(cx).focus_handle(cx);
-        div()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(move || id.clone())
-            .when_else(
-                enabled,
-                |field| {
-                    field
-                        .capture_any_mouse_down(cx.listener(
-                            move |this, event: &MouseDownEvent, window, cx| {
-                                if event.button == MouseButton::Left
-                                    && this.defer_input_focus(&target, window, cx)
-                                {
-                                    cx.stop_propagation();
-                                }
-                            },
-                        ))
-                        .child(input.clone())
-                },
-                |field| {
-                    field.child(
-                        widgets::settings_field(cx.global::<Theme>(), scale)
-                            .text_color(theme::MUTED_TEXT)
-                            .truncate()
-                            .child(input.read(cx).text().to_owned()),
-                    )
-                },
-            )
+        let theme = cx.global::<Theme>();
+        let field = if enabled {
+            widgets::input_with_placeholder(input.clone(), None, theme, scale)
+                .capture_any_mouse_down(Self::input_press(input, InputPress::Left, cx))
+        } else {
+            widgets::read_only_field(input.read(cx).text().to_owned(), theme, scale)
+        };
+        field.debug_selector(move || id.clone())
     }
 
     pub(super) fn qol_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -216,18 +194,21 @@ impl SettingsWindow {
                 } else {
                     &tab.title
                 };
-                let label = if index == notes.active_tab {
-                    format!("{} {title}", theme::glyph::DOT)
-                } else {
-                    title.to_owned()
-                };
+                let id = SharedString::from(format!("qol-tab-{index}"));
                 div()
                     .debug_selector(|| format!("qol-tab-title:{}", tab.title))
-                    .child(self.qol_button(
-                        format!("qol-tab-{index}"),
-                        label,
+                    .child(Self::bind_button(
+                        widgets::ledger_tab(
+                            title.to_owned(),
+                            index == notes.active_tab,
+                            theme,
+                            scale,
+                        )
+                        .when(!notepad, |tab| tab.opacity(0.5).cursor_default())
+                        .id(id.clone())
+                        .debug_selector(move || id.to_string()),
                         notepad,
-                        scale,
+                        ButtonPress::Left,
                         cx,
                         move |this, cx| {
                             if this.qol.read(cx).notes.active_tab != index
@@ -240,7 +221,7 @@ impl SettingsWindow {
             }))
             .child(self.qol_button(
                 "qol-add-tab",
-                "+ 탭 추가",
+                format!("{} 탭 추가", theme::glyph::PLUS),
                 notepad && notes.tabs.len() < MAX_NOTE_TABS,
                 scale,
                 cx,
@@ -330,7 +311,7 @@ impl SettingsWindow {
                 )
                 .child(row().child(self.qol_button(
                     "qol-add-line",
-                    "+ 줄 추가",
+                    format!("{} 줄 추가", theme::glyph::PLUS),
                     notepad && tab.lines.len() < MAX_NOTE_LINES,
                     scale,
                     cx,
@@ -412,7 +393,10 @@ impl SettingsWindow {
             )
             .when_some(
                 self.qol_error.as_ref().or(model.load_warning.as_ref()),
-                |section, error| section.child(error.clone()),
+                |section, error| {
+                    section
+                        .child(widgets::settings_notice(false, theme, scale).child(error.clone()))
+                },
             )
     }
 }

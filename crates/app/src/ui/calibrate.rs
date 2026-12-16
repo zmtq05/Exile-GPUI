@@ -465,16 +465,12 @@ impl Render for CalibrateView {
                                 },
                             )),
                         )
-                        .child(
-                            widgets::header_close(theme, scale)
-                                .id("calibrate-close")
-                                .debug_selector(|| "calibrate-close".into())
-                                .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                                    if is_left_click(event) {
-                                        cx.emit(CalibrateEvent::Cancel);
-                                    }
-                                })),
-                        ),
+                        .child(widgets::close_button(
+                            "calibrate-close",
+                            cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel)),
+                            theme,
+                            scale,
+                        )),
                 )
                 .when_some(selection, |panel, rect| {
                     let too_small = !selection_large_enough(rect);

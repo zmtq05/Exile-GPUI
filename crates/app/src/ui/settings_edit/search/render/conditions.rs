@@ -1,9 +1,10 @@
 //! The condition groups of a screen-list entry: towns, previous areas and level range.
 
+use crate::ui::settings_window::InputPress;
 use std::collections::HashSet;
 
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
-use gpui::{Div, Focusable as _, FontWeight, Stateful, div, prelude::*};
+use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
 use super::super::super::SettingHint;
 use super::super::{
@@ -72,7 +73,7 @@ impl SearchSection<'_, '_> {
             )
             .child(self.row().child(self.button(
                 "search-add-condition",
-                "+ 조건 묶음 추가",
+                format!("{} 조건 묶음 추가", theme::glyph::PLUS),
                 ButtonKind::Normal,
                 true,
                 Action::AddCondition,
@@ -220,11 +221,11 @@ impl SearchSection<'_, '_> {
                     .text_color(theme::DIM_TEXT)
                     .child("그리고"),
             )
-            .child(div().flex_1().h(self.px(1.)).bg(theme::LINE).opacity(0.5))
+            .child(widgets::divider(self.scale).flex_1().opacity(0.5))
     }
 
     fn or_divider(&self) -> Div {
-        let rule = || div().flex_1().h(self.px(1.)).bg(theme::LINE);
+        let rule = || widgets::divider(self.scale).flex_1();
         self.row()
             .h(self.px(26.))
             .gap(self.px(8.))
@@ -302,7 +303,7 @@ impl SearchSection<'_, '_> {
                         .text_color(theme::MUTED_TEXT)
                 },
             )
-            .child("+ 추가");
+            .child(format!("{} 추가", theme::glyph::PLUS));
         let action = Action::Picker(Some(group));
         let enabled = self.button_enabled(true, &action);
         self.chips()
@@ -345,14 +346,13 @@ impl SearchSection<'_, '_> {
         .text_size(self.px(theme::TEXT_MD))
         .when_some(level, |chip, level| {
             chip.child(
-                div()
+                widgets::level_label(level, self.theme, self.scale)
                     .text_size(self.px(theme::TEXT_XS))
                     .text_color(if selected {
                         theme::BODY_TEXT
                     } else {
                         theme::DIM_TEXT
-                    })
-                    .child(format!("Lv.{level}")),
+                    }),
             )
         });
         self.bind_button(chip, id.into(), enabled, action)
@@ -540,18 +540,19 @@ impl SearchSection<'_, '_> {
                     action,
                 )
             };
-            widgets::settings_stepper(self.theme, self.scale)
-                .child(step(-1, value.is_some_and(|value| value > 1)))
-                .child(
-                    widgets::settings_stepper_value(self.theme, self.scale)
-                        .w(self.px(48.))
-                        .child(self.level_input(
-                            &fields[bound],
-                            format!("search-level-{group}-{name}"),
-                            ["최소", "최대"][bound],
-                        )),
-                )
-                .child(step(1, value.is_none_or(|value| value < MAX_LEVEL)))
+            widgets::number_stepper(
+                step(-1, value.is_some_and(|value| value > 1)),
+                widgets::settings_stepper_value(self.theme, self.scale)
+                    .w(self.px(48.))
+                    .child(self.level_input(
+                        &fields[bound],
+                        format!("search-level-{group}-{name}"),
+                        ["최소", "최대"][bound],
+                    )),
+                step(1, value.is_none_or(|value| value < MAX_LEVEL)),
+                self.theme,
+                self.scale,
+            )
         };
         let inverted =
             range.is_some_and(|range| range.min.zip(range.max).is_some_and(|(min, max)| min > max));
@@ -581,33 +582,20 @@ impl SearchSection<'_, '_> {
     fn level_input(&self, field: &SearchInput, id: String, placeholder: &'static str) -> Div {
         let input = &field.entity;
         let empty = input.read(self.cx).text().is_empty();
-        let target = input.read(self.cx).focus_handle(self.cx);
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .flex_1()
-            .min_w_0()
-            .debug_selector(move || id.clone())
-            .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                if this.search_saving(cx) || this.defer_input_focus(&target, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(div().flex().flex_1().min_w_0().child(input.clone()))
-            .when(empty, |field| {
-                field.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(self.px(theme::TEXT_MD))
-                        .text_color(theme::SETTINGS_PLACEHOLDER)
-                        .child(placeholder),
-                )
-            })
+        widgets::input_with_placeholder(
+            input.clone(),
+            empty.then_some(placeholder),
+            self.theme,
+            self.scale,
+        )
+        .debug_selector(move || id.clone())
+        .when(empty, |field| {
+            field.text_size(self.px(theme::TEXT_MD)).text_center()
+        })
+        .capture_any_mouse_down(SettingsWindow::input_press(
+            input,
+            InputPress::Search,
+            self.cx,
+        ))
     }
 }

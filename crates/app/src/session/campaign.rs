@@ -6,7 +6,7 @@ use exile_core::{
     timer::{CampaignCsv, CampaignTimer, Split, TimerDisplay, format_time},
 };
 
-use crate::slots::read_only;
+use crate::{slots::read_only, ui::theme::glyph};
 
 use super::{NoticeLevel, Session, UiNotice};
 
@@ -19,9 +19,9 @@ fn split_notice(act: &str, total: u64, best: Option<u64>) -> UiNotice {
     match best {
         Some(best) => {
             let (sign, gap) = if total <= best {
-                ("−", best - total)
+                (glyph::MINUS, best - total)
             } else {
-                ("+", total - best)
+                (glyph::PLUS, total - best)
             };
             notice.with_detail(format!(
                 "최고 기록 대비 {sign}{} | 최고 {}",

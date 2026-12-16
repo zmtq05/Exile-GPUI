@@ -1,3 +1,4 @@
+use crate::ui::settings_window::{ButtonPress, InputPress};
 use std::path::{Path, PathBuf};
 
 use exile_core::settings::{
@@ -38,19 +39,19 @@ impl SettingsWindow {
     where
         Open: FnOnce() -> Result<(), String> + 'static,
     {
-        widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
-            .self_start()
-            .id(id)
-            .debug_selector(move || id.into())
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-            .on_click(cx.listener(move |this, click, _, cx| {
-                if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                    && !this.any_composing(cx)
-                {
-                    let open = prepare(this, cx);
-                    this.run_shortcut(label, open, cx);
-                }
-            }))
+        Self::bind_button(
+            widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
+                .self_start()
+                .id(id)
+                .debug_selector(move || id.into()),
+            true,
+            ButtonPress::Action,
+            cx,
+            move |this, cx| {
+                let open = prepare(this, cx);
+                this.run_shortcut(label, open, cx);
+            },
+        )
     }
 
     pub(super) fn run_shortcut(
@@ -358,22 +359,15 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
-        widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
-            .debug_selector(move || selector.into())
-            .id(selector)
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                if this.any_composing(cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .when(enabled, |button| {
-                button.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
-                        step(this, delta, cx);
-                    }
-                }))
-            })
+        Self::bind_button(
+            widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
+                .debug_selector(move || selector.into())
+                .id(selector),
+            enabled,
+            ButtonPress::Left,
+            cx,
+            move |this, cx| step(this, delta, cx),
+        )
     }
 
     fn font_dropdown(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -381,9 +375,12 @@ impl SettingsWindow {
         let gap = theme.px(theme::SETTINGS_GAP, scale);
         let row_height = theme.px(32., scale);
         let fonts = if self.filtered_fonts.is_empty() {
-            widgets::settings_secondary(theme, scale)
+            widgets::empty_state("일치 없음", theme, scale)
                 .p(gap)
-                .child("일치 없음")
+                .text_left()
+                .text_color(theme::SETTINGS_LABEL)
+                .text_size(theme.px(theme::TEXT_MD, scale))
+                .line_height(theme.px(16., scale))
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {
@@ -453,20 +450,15 @@ impl SettingsWindow {
                     .items_center()
                     .gap(gap)
                     .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
+                        widgets::input_with_placeholder(self.input.clone(), None, theme, scale)
                             .debug_selector(|| "settings-font-input".into())
-                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                                let target = this.input.read(cx).focus_handle(cx);
-                                if this.defer_input_focus(&target, window, cx) {
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .child(self.input.clone()),
+                            .capture_any_mouse_down(Self::input_press(
+                                &self.input,
+                                InputPress::Any,
+                                cx,
+                            )),
                     )
-                    .child(
+                    .child(Self::bind_button(
                         widgets::settings_control(
                             action::APPLY,
                             if composing {
@@ -478,16 +470,12 @@ impl SettingsWindow {
                             scale,
                         )
                         .debug_selector(|| "settings-font-apply".into())
-                        .id("settings-font-apply")
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                        .when(!composing, |button| {
-                            button.on_click(cx.listener(|this, click, _, cx| {
-                                if is_left_click(click) {
-                                    this.apply_typed(cx);
-                                }
-                            }))
-                        }),
-                    ),
+                        .id("settings-font-apply"),
+                        !composing,
+                        ButtonPress::Left,
+                        cx,
+                        Self::apply_typed,
+                    )),
             )
             .when(self.font_error, |section| {
                 section.child(
@@ -610,32 +598,31 @@ impl SettingsWindow {
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label("게임 종료 후 자동 종료", None, theme, scale))
-                .child(
-                    widgets::settings_stepper(theme, scale)
-                        .child(Self::step_button(
-                            -5,
-                            minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
-                            "settings-auto-close-minus",
-                            Self::step_auto_close,
-                            scale,
-                            cx,
-                        ))
-                        .child(widgets::settings_stepper_value(theme, scale).child(
-                            if minutes == 0 {
-                                status::OFF.into()
-                            } else {
-                                format!("{minutes}분")
-                            },
-                        ))
-                        .child(Self::step_button(
-                            5,
-                            minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
-                            "settings-auto-close-plus",
-                            Self::step_auto_close,
-                            scale,
-                            cx,
-                        )),
-                ),
+                .child(widgets::number_stepper(
+                    Self::step_button(
+                        -5,
+                        minutes > *AUTO_CLOSE_MINUTES_RANGE.start(),
+                        "settings-auto-close-minus",
+                        Self::step_auto_close,
+                        scale,
+                        cx,
+                    ),
+                    widgets::settings_stepper_value(theme, scale).child(if minutes == 0 {
+                        status::OFF.into()
+                    } else {
+                        format!("{minutes}분")
+                    }),
+                    Self::step_button(
+                        5,
+                        minutes < *AUTO_CLOSE_MINUTES_RANGE.end(),
+                        "settings-auto-close-plus",
+                        Self::step_auto_close,
+                        scale,
+                        cx,
+                    ),
+                    theme,
+                    scale,
+                )),
         );
         div()
             .flex()
@@ -706,29 +693,17 @@ impl SettingsWindow {
                     }))
                 })
         };
-        let target = self.size_input.read(cx).focus_handle(cx);
-        widgets::settings_stepper(theme, scale)
-            .child(button(
-                "settings-size-minus",
-                0,
-                -1,
-                *FONT_SIZE_RANGE.start(),
-            ))
-            .child(
-                widgets::settings_stepper_value(theme, scale)
-                    .debug_selector(|| "settings-size-input".into())
-                    .capture_any_mouse_down(cx.listener(
-                        move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if event.button == gpui::MouseButton::Left
-                                && this.defer_input_focus(&target, window, cx)
-                            {
-                                cx.stop_propagation();
-                            }
-                        },
-                    ))
-                    .child(self.size_input.clone()),
-            )
-            .child(button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()))
+
+        widgets::number_stepper(
+            button("settings-size-minus", 0, -1, *FONT_SIZE_RANGE.start()),
+            widgets::settings_stepper_value(theme, scale)
+                .debug_selector(|| "settings-size-input".into())
+                .capture_any_mouse_down(Self::input_press(&self.size_input, InputPress::Left, cx))
+                .child(self.size_input.clone()),
+            button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
+            theme,
+            scale,
+        )
     }
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -754,29 +729,30 @@ impl SettingsWindow {
             ))
             .child(widgets::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
         let diagnostics = widgets::settings_card_row(theme, scale)
-            .child(
+            .child(Self::bind_button(
                 widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
                     .self_start()
                     .id("settings-copy-diagnostics")
-                    .debug_selector(|| "settings-copy-diagnostics".into())
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                    .on_click(cx.listener(|this, click, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
-                            this.copy_diagnostics(cx);
-                        }
-                    })),
-            )
-            .when_some(self.copy_diagnostics_result, |section, copied| {
-                section.child(if copied {
+                    .debug_selector(|| "settings-copy-diagnostics".into()),
+                true,
+                ButtonPress::Left,
+                cx,
+                Self::copy_diagnostics,
+            ))
+            .when(self.diagnostics_feedback.copied(), |section| {
+                section.child(
                     div()
                         .text_color(theme::MUTED_TEXT)
                         .debug_selector(|| "settings-copy-diagnostics-done".into())
-                        .child(status::COPIED)
-                } else {
+                        .child(status::COPIED),
+                )
+            })
+            .when(self.diagnostics_feedback.failed(), |section| {
+                section.child(
                     widgets::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-copy-diagnostics-error".into())
-                        .child(COPY_ERROR)
-                })
+                        .child(COPY_ERROR),
+                )
             });
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         div()
@@ -935,15 +911,18 @@ impl SettingsWindow {
         };
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
-            widgets::settings_control_hover(widgets::settings_toggle(checked, theme, scale), false)
+            Self::bind_button(
+                widgets::settings_control_hover(
+                    widgets::settings_toggle(checked, theme, scale),
+                    false,
+                )
                 .id(id)
-                .debug_selector(move || id.into())
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                .on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
-                        toggle(this, cx);
-                    }
-                }))
+                .debug_selector(move || id.into()),
+                true,
+                ButtonPress::Left,
+                cx,
+                toggle,
+            )
         };
         let toggle_row = |label, checked, id, action| {
             widgets::settings_card_row(theme, scale).child(
@@ -963,23 +942,20 @@ impl SettingsWindow {
                     theme,
                     scale,
                 ))
-                .child(
-                    widgets::settings_stepper(theme, scale)
-                        .child(step(-1, seconds > 0, "settings-guide-fade-minus"))
-                        .child(
-                            widgets::settings_stepper_value(theme, scale)
-                                .w(theme.px(78., scale))
-                                .child(fade_label.clone())
-                                .debug_selector(move || {
-                                    format!("settings-guide-fade-value:{fade_label}")
-                                }),
-                        )
-                        .child(step(
-                            1,
-                            seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
-                            "settings-guide-fade-plus",
-                        )),
-                ),
+                .child(widgets::number_stepper(
+                    step(-1, seconds > 0, "settings-guide-fade-minus"),
+                    widgets::settings_stepper_value(theme, scale)
+                        .w(theme.px(78., scale))
+                        .child(fade_label.clone())
+                        .debug_selector(move || format!("settings-guide-fade-value:{fade_label}")),
+                    step(
+                        1,
+                        seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
+                        "settings-guide-fade-plus",
+                    ),
+                    theme,
+                    scale,
+                )),
         );
         let display_rows = [
             fade,

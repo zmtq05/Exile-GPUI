@@ -1,6 +1,6 @@
 use super::{
     theme::{self, Theme},
-    widgets::{self, is_left_click, single_line, vertical_scrollbar_in_gutter},
+    widgets::{self, is_left_click, single_line},
 };
 use crate::copy::feature;
 use crate::omni::{MenuRequest, calibration_targets};
@@ -254,7 +254,7 @@ impl Render for SearchMenu {
                             .text_size(theme.px(theme::TEXT_XS, scale))
                             .text_color(theme::MUTED_TEXT)
                             .debug_selector(move || format!("search-row-category-{index}"))
-                            .child(SharedString::from(single_line(&category))),
+                            .child(SharedString::from(single_line(category))),
                     )
                 })
         };
@@ -297,12 +297,7 @@ impl Render for SearchMenu {
                 .items_center()
                 .flex_shrink_0()
                 .h(theme.px(SEPARATOR_HEIGHT, scale))
-                .child(
-                    div()
-                        .w_full()
-                        .h(theme::px(theme::BORDER_WIDTH, scale))
-                        .bg(theme::LINE),
-                )
+                .child(widgets::divider(scale))
                 .into_any_element(),
             MenuRow::GuideSelect => row_base(index, "도구")
                 .child(label(index, feature::GUIDE_SELECT))
@@ -410,24 +405,20 @@ impl Render for SearchMenu {
             (false, true) => Some("휠 다음 문자열"),
             (false, false) => None,
         };
-        let hints = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
+        let hints = widgets::panel_footer(theme, scale)
+            .py_0()
             .h(theme.px(HINTS_HEIGHT, scale))
             .px(theme.px(if narrow { 6. } else { 14. }, scale))
-            .border_t(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::LINE)
             .text_size(theme.px(theme::TEXT_SM, scale))
             .text_color(theme::DIM_TEXT)
             .when_some(hint, |bar, text| {
                 bar.child(div().min_w_0().truncate().child(text))
             });
-        widgets::panel_frame(theme, scale)
-            .size_full()
-            .gap_0()
-            .overflow_hidden()
-            .child(chrome)
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
             .child(context_bar)
             .child(
                 div()
@@ -438,30 +429,20 @@ impl Render for SearchMenu {
                     .px(theme.px(8., scale))
                     .py(theme.px(theme::PANEL_PADDING_Y, scale))
                     .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .child(
-                                div()
-                                    // Scope row IDs to discard their pending mouse-down state after repaint.
-                                    .id(("search-menu-rows", row_revision))
-                                    .debug_selector(|| "search-menu-rows".into())
-                                    .track_scroll(&self.scroll)
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .children(rows.clone().take(footer_start).map(&render_row)),
-                            )
-                            .child(vertical_scrollbar_in_gutter(
-                                &self.scroll,
-                                "search-menu",
-                                scale,
-                            )),
+                        widgets::scroll_area_in_gutter(
+                            div()
+                                // Scope row IDs to discard their pending mouse-down state after repaint.
+                                .id(("search-menu-rows", row_revision))
+                                .debug_selector(|| "search-menu-rows".into())
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .children(rows.clone().take(footer_start).map(&render_row)),
+                            &self.scroll,
+                            "search-menu",
+                            scale,
+                        )
+                        .flex_1(),
                     )
                     .when(footer_start < self.rows.len(), |panel| {
                         panel.child(
@@ -474,7 +455,7 @@ impl Render for SearchMenu {
                                 .children(rows.skip(footer_start).map(render_row)),
                         )
                     }),
-            )
-            .when(has_items, |panel| panel.child(hints))
+            );
+        widgets::overlay_panel(chrome, body, has_items.then_some(hints), theme, scale).size_full()
     }
 }
