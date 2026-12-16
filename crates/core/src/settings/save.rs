@@ -42,6 +42,7 @@ universal = ""           # 범용 목록 키. 비우면 끈다
 toggle_guide = ""
 toggle_guide_select = ""
 toggle_settings = ""
+menu_widget = ""         # 빠른 메뉴 키. 비우면 ESC 길게 누르기로 연다
 toggle_debug = ""
 toggle_cheatsheet = ""
 toggle_anoints = ""

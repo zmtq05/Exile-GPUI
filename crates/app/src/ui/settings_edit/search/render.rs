@@ -1,4 +1,5 @@
 use crate::omni::CalibrationNeed;
+use crate::ui::settings_window::CalibrationTestResult;
 use exile_core::search_strings::{
     MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
 };
@@ -476,6 +477,42 @@ impl SearchSection<'_, '_> {
         .when_some(unavailable.filter(|_| compact), |button, reason| {
             button.tooltip(move |_, cx| cx.new(|_| SettingHint(reason)).into())
         })
+    }
+
+    /// Only for a list calibrated for the current screen; checks the screen once.
+    fn calibration_test_button(&self, view: &SettingsWindow, index: usize) -> Stateful<Div> {
+        let enabled = view.search.game_connected && view.search.calibration_hook_ready;
+        self.button(
+            "search-calibration-test",
+            "테스트",
+            ButtonKind::Quiet,
+            enabled,
+            Action::TestCalibration(index),
+        )
+    }
+
+    fn calibration_test_caption(&self, view: &SettingsWindow, id: &str) -> Option<Div> {
+        let (_, result) = view
+            .search
+            .calibration_test
+            .as_ref()
+            .filter(|(test_id, _)| test_id == id)?;
+        let (text, color) = match result {
+            CalibrationTestResult::Found => ("테스트: 화면에서 찾음", theme::SETTINGS_SAFE),
+            CalibrationTestResult::NotFound => (
+                "테스트: 찾지 못함. 게임에서 이 목록의 창을 연 채 다시 누르세요",
+                theme::SETTINGS_ERROR,
+            ),
+            CalibrationTestResult::Failed => ("테스트: 화면 캡처 실패", theme::SETTINGS_ERROR),
+        };
+        let selector = format!("search-calibration-test-{result:?}");
+        Some(
+            self.caption(text, color)
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .debug_selector(move || selector.clone()),
+        )
     }
 
     fn confirm_delete(&self, label: &'static str, cancel: Action, confirm: Action) -> Div {

@@ -113,7 +113,7 @@ pub(crate) fn build_tables_focused(
     focus: Option<&str>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    const COMMON_BINDINGS: usize = 17;
+    const COMMON_BINDINGS: usize = 18;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -184,6 +184,13 @@ pub(crate) fn build_tables_focused(
             true,
             settings.hotkeys.toggle_settings.as_ref(),
             ActionKey::ToggleSettings,
+            BindingKind::PressRelease,
+        ),
+        (
+            "menu_widget",
+            true,
+            settings.hotkeys.menu_widget.as_ref(),
+            ActionKey::MenuWidget,
             BindingKind::PressRelease,
         ),
         (

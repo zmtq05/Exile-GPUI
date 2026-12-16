@@ -297,3 +297,37 @@ pub fn calibrate(_: &mut gpui::Window, cx: &mut gpui::Context<CalibrateView>) ->
     }
     view
 }
+
+/// A template calibrated for a 1920×1080 SDR screen.
+pub fn calibration_templates(
+    id: &str,
+) -> (
+    exile_app::omni::TemplateCache,
+    exile_core::detect::CaptureContext,
+) {
+    use exile_app::calibration_store::Template;
+    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
+    use exile_core::state::RectJson;
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let entry = CalibrationEntry {
+        id: id.into(),
+        rect: RectJson {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        },
+        context: context.clone(),
+        saved_at: String::new(),
+    };
+    let image = Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap();
+    let templates = exile_app::omni::cache_templates(
+        [(id.to_owned(), vec![Ok(Template { entry, image })])].into(),
+    );
+    (templates, context)
+}

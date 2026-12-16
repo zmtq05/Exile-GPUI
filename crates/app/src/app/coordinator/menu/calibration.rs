@@ -8,7 +8,8 @@ use exile_platform::{game, window};
 use gpui::AsyncApp;
 
 use super::super::calibration::{
-    SettingsCalibration, SettingsCalibrationStage, SettingsCaptureContext,
+    CalibrationTest, SettingsCalibration, SettingsCalibrationStage, SettingsCaptureContext,
+    SettingsHandoff,
 };
 use super::Coordinator;
 use crate::{
@@ -19,11 +20,14 @@ use crate::{
             finish_calibration_capture, reset_wheel, start_calibration,
         },
     },
-    capture_worker::{CaptureResult, current_context},
+    capture_worker::{CaptureJob, CaptureResult, DetectTarget, current_context},
     omni,
     overlay::request_place,
     session::NoticeLevel,
-    ui::calibrate::{CalibrateEvent, validate_context},
+    ui::{
+        calibrate::{CalibrateEvent, validate_context},
+        settings_window::CalibrationTestResult,
+    },
 };
 
 const NO_GAME: &str = "게임에 연결된 뒤 보정할 수 있습니다";
@@ -80,6 +84,103 @@ impl Coordinator {
         Ok(())
     }
 
+    /// 저장된 보정 이미지가 지금 게임 화면에 있는지 한 번 감지한다.
+    fn begin_calibration_test(
+        &mut self,
+        target: omni::CalibrationTarget,
+    ) -> Result<(), crate::session::UiNotice> {
+        let current = self
+            .calibration_game()
+            .map_err(|reason| calibration_notice(reason, NoticeLevel::Error))?;
+        let context = attached_context(current)
+            .map_err(|error| calibration_notice(error, NoticeLevel::Error))?;
+        let template = self
+            .templates
+            .get_for(&target.id, &context)
+            .ok_or_else(|| {
+                calibration_notice(
+                    format!("{}: 지금 해상도에 맞는 보정이 없습니다", target.name),
+                    NoticeLevel::Error,
+                )
+            })?;
+        let detect = DetectTarget {
+            list_id: target.id.clone(),
+            rect: template.entry.rect.clone().into(),
+            template: Arc::clone(&template.image),
+        };
+        self.menu_state.invalidate(&mut self.paste_state);
+        let current = self.attached.as_ref().expect("검사한 게임 연결");
+        reset_wheel(current.hook.as_deref());
+        let client_size = context.client_size;
+        let id = self.menu_state.capture.begin(
+            omni::CaptureKind::Detect(context),
+            self.foreground_epoch.current(),
+        );
+        current
+            .capture
+            .as_ref()
+            .expect("연결된 캡처 작업자")
+            .submit(
+                id,
+                CaptureJob::Detect {
+                    targets: vec![detect],
+                    client_size,
+                    tolerance: self.settings.capture.tolerance.min(255) as u8,
+                    save_failed: None,
+                },
+            );
+        self.calibration.test = Some(CalibrationTest {
+            id,
+            list_id: target.id,
+            name: target.name,
+        });
+        Ok(())
+    }
+
+    pub(super) fn handle_calibration_test(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: u64,
+        result: CaptureResult,
+    ) {
+        if self.expire_settings_calibration(cx) {
+            return;
+        }
+        let Some(test) = self.calibration.test.take_if(|test| test.id == id) else {
+            return;
+        };
+        self.menu_state
+            .capture
+            .finish(id, self.foreground_epoch.current());
+        let (outcome, notice) = match result {
+            CaptureResult::Detected { .. } => (
+                CalibrationTestResult::Found,
+                calibration_notice(
+                    format!("{}: 화면에서 찾았습니다", test.name),
+                    NoticeLevel::Info,
+                ),
+            ),
+            CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
+                CalibrationTestResult::NotFound,
+                calibration_notice(
+                    format!("{}: 화면에서 찾지 못했습니다", test.name),
+                    NoticeLevel::Error,
+                ),
+            ),
+            CaptureResult::Error(error) => (
+                CalibrationTestResult::Failed,
+                calibration_notice(format!("화면 캡처 실패: {error}"), NoticeLevel::Error),
+            ),
+        };
+        self.windows.notices.push(notice);
+        if let Some((_, settings)) = self.settings_door.open.as_ref() {
+            let _ = settings.handle().update(cx, |view, _, cx| {
+                view.set_calibration_test(test.list_id, outcome, cx);
+            });
+        }
+        self.restore_calibration_settings();
+    }
+
     fn abort_calibration(&mut self, cx: &mut AsyncApp, reason: &str) {
         self.menu_state.capture.clear();
         self.calibration.cancel(cx);
@@ -111,7 +212,12 @@ impl Coordinator {
             .calibration
             .pending
             .as_ref()
-            .is_some_and(|request| !valid(&request.target.id));
+            .is_some_and(|request| !valid(&request.target.id))
+            || self
+                .calibration
+                .test
+                .as_ref()
+                .is_some_and(|test| !valid(&test.list_id));
         let open = self.calibration.context.is_some()
             && self.calibration.view.read_with(cx, |view, _| {
                 view.state
@@ -129,6 +235,7 @@ impl Coordinator {
         cx: &mut AsyncApp,
         id: u64,
         list_id: &str,
+        handoff: SettingsHandoff,
     ) {
         if self.calibration.is_active()
             || self.calibration.save.is_some()
@@ -183,6 +290,7 @@ impl Coordinator {
             window_id: id,
             stage: SettingsCalibrationStage::Foreground {
                 target,
+                handoff,
                 deadline: Instant::now() + Duration::from_secs(2),
             },
         });
@@ -206,8 +314,13 @@ impl Coordinator {
                         deadline: Instant::now() + Duration::from_secs(5),
                     },
                 );
-                if let SettingsCalibrationStage::Foreground { target, .. } = stage
-                    && let Err(notice) = self.begin_calibration(target)
+                if let SettingsCalibrationStage::Foreground {
+                    target, handoff, ..
+                } = stage
+                    && let Err(notice) = match handoff {
+                        SettingsHandoff::Calibrate => self.begin_calibration(target),
+                        SettingsHandoff::Test => self.begin_calibration_test(target),
+                    }
                 {
                     self.windows.notices.push(notice);
                     self.restore_calibration_settings();

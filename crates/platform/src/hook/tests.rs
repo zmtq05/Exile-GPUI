@@ -705,6 +705,36 @@ fn escape_as_the_game_tree_key_is_only_observed_in_tree_mode() {
     assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
 }
 
+#[test]
+fn menu_widget_key_replaces_the_escape_long_press() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    settings.hotkeys.menu_widget = Some(exile_core::settings::Hotkey::parse("F7").unwrap());
+    with_state(|s| {
+        s.dispatcher = Dispatcher::new(
+            build_tables(&settings, crate::keys::resolve).unwrap(),
+            1000,
+            200,
+            200,
+        );
+    });
+    assert!(!key_input(ESC_SCAN, true, 100));
+    with_state(|s| emit_deadlines(s, 400));
+    assert!(!key_input(ESC_SCAN, false, 410));
+    assert!(rx.try_recv().is_err());
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+
+    let f7 = crate::keys::resolve(&exile_core::settings::Hotkey::parse("F7").unwrap()).unwrap();
+    assert!(key_input(f7.index(), true, 500));
+    expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Press);
+    assert!(key_input(f7.index(), false, 510));
+    expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Release);
+
+    controls.escape_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 600));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+}
+
 #[track_caller]
 fn expect_action(rx: &async_channel::Receiver<HookEvent>, key: ActionKey, phase: ActionPhase) {
     let Ok(HookEvent::Action { action, .. }) = rx.try_recv() else {

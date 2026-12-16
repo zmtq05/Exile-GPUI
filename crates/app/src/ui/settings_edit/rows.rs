@@ -587,6 +587,7 @@ impl SettingsWindow {
                 | ToggleGuide
                 | ToggleGuideSelect
                 | ToggleSettings
+                | MenuWidget
                 | ToggleDebug
                 | ToggleCheatSheet
                 | ToggleNotepad
@@ -1054,6 +1055,9 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         }
         ZoneLayout => {
             "그림 힌트와 같은 키를 지정하면 함께 표시합니다. 해제하면 단축키로 열리지 않습니다."
+        }
+        MenuWidget => {
+            "비워 두면 ESC를 길게 눌러 엽니다. 키를 정하면 ESC 길게 누르기는 쓰지 않습니다."
         }
         OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
         ForceRedraw => {

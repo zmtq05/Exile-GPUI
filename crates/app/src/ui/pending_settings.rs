@@ -300,6 +300,7 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (ToggleGuide, Hotkey(key)) => pending.hotkeys.toggle_guide = key,
         (ToggleGuideSelect, Hotkey(key)) => pending.hotkeys.toggle_guide_select = key,
         (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
+        (MenuWidget, Hotkey(key)) => pending.hotkeys.menu_widget = key,
         (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
         (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
         (ToggleAnoints, Hotkey(key)) => pending.hotkeys.toggle_anoints = key,

@@ -142,6 +142,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_guide" => "가이드 표시",
         "toggle_guide_select" => "가이드 선택",
         "toggle_settings" => "설정 창",
+        "menu_widget" => "빠른 메뉴 열기",
         "toggle_debug" => "디버그 패널",
         "toggle_cheatsheet" => "치트시트 열기",
         "toggle_notepad" => "고정 메모 표시 전환",

@@ -201,6 +201,14 @@ impl RuntimeAppState {
                     }
                     continue;
                 }
+                if action.key == ActionKey::MenuWidget {
+                    if action.phase == ActionPhase::Press {
+                        return Some(MenuInput::ToggleMenuWidget {
+                            generation: *generation,
+                        });
+                    }
+                    continue;
+                }
                 if action.key == ActionKey::ToggleAnoints {
                     if action.phase == ActionPhase::Press {
                         return Some(MenuInput::ToggleAnoints);
@@ -497,6 +505,9 @@ enum MenuInput {
         event: crate::ui::map_info::MapInfoEvent,
     },
     ToggleAnoints,
+    ToggleMenuWidget {
+        generation: u64,
+    },
     ToggleNotepad,
     ToggleAlarm,
     CloseAlarm(WindowId),
@@ -576,6 +587,8 @@ enum MenuInput {
     SettingsCalibrate {
         id: u64,
         list_id: String,
+        /// 보정 대신 저장된 보정이 지금 화면에서 감지되는지 확인한다.
+        test: bool,
     },
     RestartStarted,
 }

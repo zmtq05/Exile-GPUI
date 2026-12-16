@@ -417,7 +417,7 @@ impl Coordinator {
                     event: HookEvent::EscapeLongPress,
                     generation,
                 } => {
-                    self.handle_escape_long_press(cx, generation);
+                    self.open_menu_widget(cx, generation);
                     continue;
                 }
                 MenuInput::Hook {
@@ -517,6 +517,14 @@ impl Coordinator {
                         && let Some(popup) = self.overlays.gem_links.as_mut()
                     {
                         popup.step_set(cx, if up { -1 } else { 1 });
+                    }
+                    continue;
+                }
+                MenuInput::ToggleMenuWidget { generation } => {
+                    if let Some(popup) = self.overlays.menu_widget.take() {
+                        popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                    } else {
+                        self.open_menu_widget(cx, generation);
                     }
                     continue;
                 }

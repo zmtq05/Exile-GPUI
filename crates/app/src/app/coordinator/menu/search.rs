@@ -2,6 +2,7 @@ use exile_core::geometry::PhysicalRect;
 use exile_platform::hook::{CalibrationKey, EndedMode, HookEvent, MouseEvent, tick_ms};
 use gpui::AsyncApp;
 
+use super::super::calibration::SettingsHandoff;
 use super::Coordinator;
 use crate::{
     app::{
@@ -26,8 +27,13 @@ impl Coordinator {
         guide_client_changed: &mut bool,
     ) -> Option<MenuEffect> {
         match event {
-            MenuInput::SettingsCalibrate { id, list_id } => {
-                self.request_settings_calibration(cx, id, &list_id);
+            MenuInput::SettingsCalibrate { id, list_id, test } => {
+                let handoff = if test {
+                    SettingsHandoff::Test
+                } else {
+                    SettingsHandoff::Calibrate
+                };
+                self.request_settings_calibration(cx, id, &list_id, handoff);
                 None
             }
             reload @ (MenuInput::SearchReloaded(_) | MenuInput::GuideReloadFailed) => {
@@ -294,6 +300,15 @@ impl Coordinator {
                     .is_some_and(|pending| pending.id == id)
                 {
                     self.handle_calibration_capture(cx, id, result, guide_client_changed);
+                    return None;
+                }
+                if self
+                    .calibration
+                    .test
+                    .as_ref()
+                    .is_some_and(|test| test.id == id)
+                {
+                    self.handle_calibration_test(cx, id, result);
                     return None;
                 }
                 if !self.attached.as_ref().is_some_and(Attached::in_foreground) {

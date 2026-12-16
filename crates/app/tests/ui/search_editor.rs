@@ -1565,7 +1565,11 @@ fn calibration_requires_connection_and_saved_enabled_list() {
     let record = events.clone();
     let _subscription = editor.cx.update(|_, cx| {
         cx.subscribe(&editor.view, move |_, event: &SettingsEvent, _| {
-            if let SettingsEvent::Calibrate { list_id } = event {
+            if let SettingsEvent::Calibrate {
+                list_id,
+                test: false,
+            } = event
+            {
                 record.borrow_mut().push(list_id.clone());
             }
         })
@@ -1596,6 +1600,90 @@ fn calibration_requires_connection_and_saved_enabled_list() {
     editor.click("search-add-list-submit");
     editor.click("search-calibrate-editor");
     assert_eq!(*events.borrow(), ["vendor"]);
+}
+
+#[test]
+fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
+    use exile_app::{
+        calibration_store::Template,
+        omni::{TemplateCache, cache_templates},
+        ui::settings_window::CalibrationTestResult,
+    };
+    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
+    use exile_core::geometry::PhysicalRect;
+
+    let mut editor = Editor::open(Some(SOURCE));
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let templates = cache_templates(
+        [(
+            "vendor".into(),
+            vec![Ok(Template {
+                entry: CalibrationEntry {
+                    id: "vendor".into(),
+                    rect: PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 8,
+                    }
+                    .into(),
+                    saved_at: String::new(),
+                    context: context.clone(),
+                },
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+            })],
+        )]
+        .into(),
+    );
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let record = events.clone();
+    let _subscription = editor.cx.update(|_, cx| {
+        cx.subscribe(&editor.view, move |_, event: &SettingsEvent, _| {
+            if let SettingsEvent::Calibrate { list_id, test } = event {
+                record.borrow_mut().push((list_id.clone(), *test));
+            }
+        })
+    });
+    let saved = editor.parsed_disk();
+    let view = editor.view.clone();
+    let update = |editor: &mut Editor, templates: &TemplateCache| {
+        view.update(editor.cx, |view, cx| {
+            view.update_search_calibration(&saved, templates, true, true, Some(&context), cx)
+        });
+        editor.cx.run_until_parked();
+    };
+    update(&mut editor, &TemplateCache::default());
+    editor.click("search-list-0");
+    assert!(!editor.shows("search-calibration-test"));
+
+    update(&mut editor, &templates);
+    editor.click("search-calibration-test");
+    assert_eq!(*events.borrow(), [("vendor".to_owned(), true)]);
+
+    for (result, selector) in [
+        (
+            CalibrationTestResult::Found,
+            "search-calibration-test-Found",
+        ),
+        (
+            CalibrationTestResult::NotFound,
+            "search-calibration-test-NotFound",
+        ),
+    ] {
+        view.update(editor.cx, |view, cx| {
+            view.set_calibration_test("vendor".into(), result, cx)
+        });
+        editor.cx.run_until_parked();
+        assert!(editor.shows(selector));
+    }
+
+    update(&mut editor, &TemplateCache::default());
+    assert!(!editor.shows("search-calibration-test-NotFound"));
 }
 
 const CONDITIONS: &str = r#"

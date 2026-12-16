@@ -145,6 +145,7 @@ impl Default for Hotkeys {
             toggle_guide: None,
             toggle_guide_select: None,
             toggle_settings: None,
+            menu_widget: None,
             toggle_debug: None,
             toggle_cheatsheet: None,
             toggle_anoints: None,

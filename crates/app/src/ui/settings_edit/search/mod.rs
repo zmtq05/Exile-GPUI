@@ -19,7 +19,9 @@ use gpui::{
     prelude::*,
 };
 
-use super::super::{SearchSaveResult, SettingsWindow, TextInput, TextInputEvent};
+use super::super::{
+    CalibrationTestResult, SearchSaveResult, SettingsWindow, TextInput, TextInputEvent,
+};
 use crate::omni::{CalibrationNeed, TemplateCache};
 
 pub(in crate::ui::settings_window) struct SearchEdits {
@@ -34,6 +36,8 @@ pub(in crate::ui::settings_window) struct SearchEdits {
         HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
     game_connected: bool,
     calibration_hook_ready: bool,
+    /// 마지막 보정 테스트의 목록 ID와 결과. 보정 상태가 바뀌면 지운다.
+    calibration_test: Option<(String, CalibrationTestResult)>,
     issues_scroll: ScrollHandle,
     path: Option<PathBuf>,
     state: LoadState,
@@ -625,6 +629,7 @@ enum Action {
     MoveEntry(usize, usize, usize),
     ToggleEnabled,
     Calibrate(usize),
+    TestCalibration(usize),
     DuplicateList,
     ConfirmEntryDelete(bool),
     AddForm(bool),
@@ -709,6 +714,7 @@ impl SearchEdits {
             calibration: HashMap::new(),
             game_connected: false,
             calibration_hook_ready: false,
+            calibration_test: None,
             issues_scroll: ScrollHandle::new(),
             path: None,
             state: LoadState::Idle,
@@ -960,9 +966,22 @@ impl SettingsWindow {
             self.search.calibration_loaded = true;
             self.search.calibration_hook_ready = keyboard_ready;
             self.search.game_connected = connected;
+            if self.search.calibration != statuses {
+                self.search.calibration_test = None;
+            }
             self.search.calibration = statuses;
             cx.notify();
         }
+    }
+
+    pub fn set_calibration_test(
+        &mut self,
+        list_id: String,
+        result: CalibrationTestResult,
+        cx: &mut Context<Self>,
+    ) {
+        self.search.calibration_test = Some((list_id, result));
+        cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn update_search_focus(
@@ -1100,6 +1119,18 @@ impl SettingsWindow {
     ) {
         self.search_action(Action::Picker(Some(group)), window, cx);
         self.search_action(Action::PickerAct(act), window, cx);
+    }
+
+    /// Show the editor of the list at `index` instead of one of its entries.
+    pub fn select_search_list(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let LoadState::Ready(ready) = &mut self.search.state
+            && index < ready.draft.lists.len()
+        {
+            ready.selected_list = Some(index);
+            ready.selected_entry = None;
+            ready.selected_string = None;
+            cx.notify();
+        }
     }
 
     /// Close an open area picker; returns whether one was open.

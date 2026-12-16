@@ -9,6 +9,7 @@ pub enum ActionKey {
     ToggleGuide,
     ToggleGuideSelect,
     ToggleSettings,
+    MenuWidget,
     ToggleDebug,
     ToggleCheatSheet,
     ToggleAnoints,

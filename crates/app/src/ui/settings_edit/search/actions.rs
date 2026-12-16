@@ -76,16 +76,22 @@ impl SettingsWindow {
             }
         }
         match action {
-            Action::Calibrate(index) => {
+            Action::Calibrate(index) | Action::TestCalibration(index) => {
+                let test = matches!(action, Action::TestCalibration(_));
                 if let LoadState::Ready(ready) = &self.search.state
                     && let Some(list) = ready.draft.lists.get(index)
                     && self.search.game_connected
                     && self.search.calibration_hook_ready
                     && list.enabled
-                    && self.search.calibration.contains_key(&list.id)
+                    && self
+                        .search
+                        .calibration
+                        .get(&list.id)
+                        .is_some_and(|(need, _)| !test || *need == CalibrationNeed::Ready)
                 {
                     cx.emit(SettingsEvent::Calibrate {
                         list_id: list.id.clone(),
+                        test,
                     });
                 }
                 return;
@@ -593,6 +599,7 @@ impl SettingsWindow {
                 Some(Field::ListName)
             }
             Action::Calibrate(_)
+            | Action::TestCalibration(_)
             | Action::CopyExpression
             | Action::Save
             | Action::Reload
