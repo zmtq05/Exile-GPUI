@@ -280,6 +280,7 @@ impl Coordinator {
                         for notice in self.template_revision.apply(update, &mut self.templates) {
                             self.windows.notices.push(notice);
                         }
+                        self.clear_settings_calibration_test(cx);
                     }
                     Err(error) => self.windows.notices.push(calibration_notice(
                         format!("보정 저장 실패: {error}"),

@@ -411,6 +411,7 @@ impl Coordinator {
                     for notice in self.template_revision.apply(update, &mut self.templates) {
                         self.windows.notices.push(notice);
                     }
+                    self.clear_settings_calibration_test(cx);
                     continue;
                 }
                 MenuInput::Hook {

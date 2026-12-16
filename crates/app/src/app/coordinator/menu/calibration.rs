@@ -149,9 +149,24 @@ impl Coordinator {
         let Some(test) = self.calibration.test.take_if(|test| test.id == id) else {
             return;
         };
-        self.menu_state
+        if self
+            .menu_state
             .capture
-            .finish(id, self.foreground_epoch.current());
+            .finish(id, self.foreground_epoch.current())
+            .is_none()
+        {
+            // The user left the game mid-test: drop the stale result and keep their focus.
+            if let Some(handoff) = self.calibration.settings_handoff.take()
+                && let Some((_, settings)) = self
+                    .settings_door
+                    .open
+                    .as_ref()
+                    .filter(|(open, _)| *open == handoff.window_id)
+            {
+                window::show_settings_window_inactive(settings.hwnd());
+            }
+            return;
+        }
         let (outcome, notice) = match result {
             CaptureResult::Detected { .. } => (
                 CalibrationTestResult::Found,
@@ -179,6 +194,15 @@ impl Coordinator {
             });
         }
         self.restore_calibration_settings();
+    }
+
+    /// A new or reloaded calibration image makes an earlier test result stale.
+    pub(super) fn clear_settings_calibration_test(&mut self, cx: &mut AsyncApp) {
+        if let Some((_, settings)) = self.settings_door.open.as_ref() {
+            let _ = settings.handle().update(cx, |view, _, cx| {
+                view.clear_calibration_test(cx);
+            });
+        }
     }
 
     fn abort_calibration(&mut self, cx: &mut AsyncApp, reason: &str) {

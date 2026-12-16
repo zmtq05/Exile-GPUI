@@ -984,6 +984,13 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// The calibration images changed, so the last test no longer describes them.
+    pub fn clear_calibration_test(&mut self, cx: &mut Context<Self>) {
+        if self.search.calibration_test.take().is_some() {
+            cx.notify();
+        }
+    }
+
     pub(in crate::ui::settings_window) fn update_search_focus(
         &mut self,
         window: &Window,

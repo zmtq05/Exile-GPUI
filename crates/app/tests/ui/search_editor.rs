@@ -1681,7 +1681,14 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
         editor.cx.run_until_parked();
         assert!(editor.shows(selector));
     }
+    view.update(editor.cx, |view, cx| view.clear_calibration_test(cx));
+    editor.cx.run_until_parked();
+    assert!(!editor.shows("search-calibration-test-NotFound"));
 
+    view.update(editor.cx, |view, cx| {
+        view.set_calibration_test("vendor".into(), CalibrationTestResult::NotFound, cx)
+    });
+    editor.cx.run_until_parked();
     update(&mut editor, &TemplateCache::default());
     assert!(!editor.shows("search-calibration-test-NotFound"));
 }
