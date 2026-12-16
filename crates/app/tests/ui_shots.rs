@@ -459,6 +459,21 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "cheatsheets-ranked", (760, 540), |_, _| {
+                    use exile_core::cheatsheets::{RewardRank, RewardRanks};
+                    CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                        .with_betrayal_ranks(Some(RewardRanks::from([
+                            ("Gravicius/transportation".into(), RewardRank::First),
+                            ("Tora/research".into(), RewardRank::First),
+                            ("Tora/transportation".into(), RewardRank::Third),
+                            ("Vorici/fortification".into(), RewardRank::Second),
+                            ("Hillock/research".into(), RewardRank::Second),
+                            ("Rin/transportation".into(), RewardRank::Third),
+                            ("Vagan/research".into(), RewardRank::Second),
+                        ])))
+                })
+                .await;
+            gallery
                 .shot(cx, "cheatsheets-image", (760, 540), |_, cx| {
                     let mut view =
                         CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)

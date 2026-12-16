@@ -1118,6 +1118,49 @@ fn map_mod_dangers_are_set_per_character_and_reset_to_global() {
 }
 
 #[test]
+fn betrayal_ranks_start_from_defaults_per_character_and_reset() {
+    use exile_core::cheatsheets::{RewardRank, default_reward_ranks};
+    let mut session = reward_test_session();
+    assert_eq!(session.active_state().betrayal_ranks, None);
+    // Re-ranking a default to the same rank changes nothing and keeps the defaults implicit.
+    let default_key = default_reward_ranks().into_keys().next().unwrap();
+    assert_eq!(
+        session.set_betrayal_rank(default_key.clone(), Some(RewardRank::First)),
+        Ok(false)
+    );
+    assert_eq!(session.active_state().betrayal_ranks, None);
+
+    assert_eq!(
+        session.set_betrayal_rank("Vorici/intervention".into(), Some(RewardRank::Second)),
+        Ok(true)
+    );
+    let ranks = session.active_state().betrayal_ranks.clone().unwrap();
+    assert_eq!(ranks.get("Vorici/intervention"), Some(&RewardRank::Second));
+    assert_eq!(ranks.get(&default_key), Some(&RewardRank::First));
+
+    assert_eq!(
+        session.set_betrayal_rank(default_key.clone(), None),
+        Ok(true)
+    );
+    assert_eq!(
+        session.set_betrayal_rank(default_key.clone(), None),
+        Ok(false)
+    );
+    assert!(
+        !session
+            .active_state()
+            .betrayal_ranks
+            .as_ref()
+            .unwrap()
+            .contains_key(&default_key)
+    );
+
+    assert_eq!(session.reset_betrayal_ranks(), Ok(true));
+    assert_eq!(session.reset_betrayal_ranks(), Ok(false));
+    assert_eq!(session.active_state().betrayal_ranks, None);
+}
+
+#[test]
 fn exclusive_rewards_replace_previous_choices_and_loss_targets_only_its_bonus() {
     let mut session = reward_test_session();
     session.set_permanent_bonus("charm-slot", true).unwrap();
