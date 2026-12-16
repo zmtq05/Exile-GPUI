@@ -408,9 +408,29 @@ impl PictureHold {
 
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .is_some_and(|popup| popup.digits != 0)
+        {
+            self.publish_cheatsheet_digits(0);
+        }
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+    }
+
+    /// 치트시트가 빌린 숫자 키 수를 훅에 알린다. 0이면 성유 창이 쓰던 키를 되살린다.
+    pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            hook.set_acquire_digits(count, crate::ui::cheatsheets::CHEATSHEET_DIGITS);
+        }
+        if count == 0
+            && let Some(acquire) = &self.overlays.acquire
+        {
+            acquire.restore_digits();
         }
     }
 

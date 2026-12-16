@@ -102,10 +102,13 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
-        let sheets = scan_user_sheets(&self.dirs.game_home.join("cheatsheets"));
+        let sheet_dir = self.dirs.game_home.join("cheatsheets");
+        let sheets = scan_user_sheets(&sheet_dir);
         match CheatSheetWindow::open(
             cx,
-            CheatSheetView::new(game, self.last_cheatsheet_tab).with_user_sheets(sheets),
+            CheatSheetView::new(game, self.last_cheatsheet_tab)
+                .with_user_sheets(sheets)
+                .with_user_dir(sheet_dir),
             current.rect,
             current.scale,
             generation,
