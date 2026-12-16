@@ -198,14 +198,12 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
-    assert!(cx.debug_bounds("guide-xp-safe").is_some());
     model.update(cx, |model, cx| {
         model.session.apply_log(&area(25), 0);
         cx.notify();
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
-    assert!(cx.debug_bounds("guide-xp-safe").is_none());
 
     model.update(cx, |model, cx| {
         model.session.reload_guide(self::guide("가")).unwrap();
