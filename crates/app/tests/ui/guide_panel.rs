@@ -5,7 +5,9 @@ use exile_app::{
     session::Session,
     slots::SlotBank,
     ui::{
-        DebugState, GuidePanel, SessionModel, guide_panel::GuidePanelEvent, icon_set::IconSet,
+        DebugState, GuidePanel, SessionModel,
+        guide_panel::{GuidePanelEvent, RESET_CONFIRM},
+        icon_set::IconSet,
         theme::Theme,
     },
 };
@@ -628,7 +630,7 @@ fn drag_handle_reports_where_it_was_drawn() {
     let scale = cx.update(|window, _| window.scale_factor());
     assert_inside(areas.grip.get().unwrap(), drawn, scale);
     // 타이머가 꺼져 있으면 버튼이 없다.
-    assert!(cx.debug_bounds("guide-timer-button").is_none());
+    assert!(cx.debug_bounds("guide-timer-button:false").is_none());
     assert_eq!(areas.timer.get(), None);
 }
 
@@ -647,7 +649,7 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
         GuidePanel::new(model.clone(), cx)
     });
     cx.run_until_parked();
-    let drawn = cx.debug_bounds("guide-timer-button").unwrap();
+    let drawn = cx.debug_bounds("guide-timer-button:false").unwrap();
     let text = cx.debug_bounds("guide-campaign-timer").unwrap();
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
@@ -658,12 +660,27 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     assert!(events.borrow().is_empty());
     cx.simulate_click(drawn.center(), Default::default());
     assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
-    cx.simulate_mouse_down(drawn.center(), MouseButton::Right, Default::default());
-    cx.simulate_mouse_up(drawn.center(), MouseButton::Right, Default::default());
-    assert_eq!(
-        *events.borrow(),
-        [GuidePanelEvent::ToggleTimer, GuidePanelEvent::ResetTimer]
-    );
+    events.borrow_mut().clear();
+
+    // 우클릭 한 번은 버튼만 붉게 바꾸고, 시간이 지나면 돌아온다.
+    let right_click = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_down(drawn.center(), MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(drawn.center(), MouseButton::Right, Default::default());
+        cx.run_until_parked();
+    };
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
+    cx.executor().advance_clock(RESET_CONFIRM);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+
+    // 붉은 동안 한 번 더 누르면 초기화한다.
+    right_click(cx);
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
 
     // 설정에서 타이머를 끄면 클릭 영역도 사라진다.
     model.update(cx, |model, cx| {
