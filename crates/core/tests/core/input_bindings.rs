@@ -437,3 +437,23 @@ fn exact_modifier_masks_preserve_guide_machine_kinds() {
         }
     }
 }
+
+#[test]
+fn map_info_recall_binds_only_for_poe1_with_map_info_enabled() {
+    let mut settings = Settings::default();
+    settings.hotkeys.map_info_recall = Some(Hotkey::parse("F2").unwrap());
+    let recall = |settings: &Settings| {
+        build_tables(settings, fake).unwrap()[Mode::Default as usize]
+            .get(0x3C, 0)
+            .map(|binding| (binding.action, binding.kind))
+    };
+    assert_eq!(
+        recall(&settings),
+        Some((ActionKey::MapInfoRecall, BindingKind::PressRelease))
+    );
+    settings.game = exile_core::game::Game::Poe2;
+    assert_eq!(recall(&settings), None, "PoE2에는 지도 보고서가 없다");
+    settings.game = exile_core::game::Game::Poe1;
+    settings.map_info.enabled = false;
+    assert_eq!(recall(&settings), None);
+}

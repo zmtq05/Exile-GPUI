@@ -230,7 +230,8 @@ pub(crate) fn build_tables_focused(
         ),
         (
             "map_info_recall",
-            settings.map_info.enabled,
+            // 지도 보고서는 PoE1에서만 만든다.
+            settings.map_info.enabled && game == Game::Poe1,
             settings.hotkeys.map_info_recall.as_ref(),
             ActionKey::MapInfoRecall,
             BindingKind::PressRelease,
