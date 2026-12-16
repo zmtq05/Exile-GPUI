@@ -270,7 +270,7 @@ impl Coordinator {
                 .overlays
                 .cheatsheet
                 .as_ref()
-                .and_then(|popup| popup.rank_hover())
+                .and_then(|popup| popup.rank_target(cx))
                 .and_then(RankCell::key)
         {
             self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, Some(rank)));

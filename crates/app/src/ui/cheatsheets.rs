@@ -166,9 +166,10 @@ impl CheatSheetView {
         }
     }
 
-    /// The reward under the cursor that the 1~3 keys would rank, if any.
+    /// The reward under the cursor that the 1~3 keys would rank, checked against what the
+    /// sheet shows now so a digit queued before a filter change cannot revive a hidden reward.
     pub fn rank_target(&self) -> Option<RankCell> {
-        self.cell_hover
+        self.cell_hover.filter(|&cell| self.shows_rank_cell(cell))
     }
 
     fn shows_rank_cell(&self, cell: RankCell) -> bool {
@@ -906,8 +907,14 @@ impl CheatSheetWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn rank_hover(&self) -> Option<RankCell> {
-        self.rank_hover
+    /// The armed reward, re-read from the view when a digit arrives.
+    pub(crate) fn rank_target(&self, cx: &mut AsyncApp) -> Option<RankCell> {
+        self.rank_hover?;
+        self.window
+            .handle()
+            .read_with(&*cx, |view, _| view.rank_target())
+            .ok()
+            .flatten()
     }
 
     /// Only a hovered reward takes the 1~3 keys from the game.
