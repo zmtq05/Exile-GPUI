@@ -159,7 +159,8 @@ fn timer_button(running: bool, theme: &Theme, scale: f32) -> gpui::Div {
         // 손잡이와 같이 대문자 높이의 가운데에 맞춘다.
         .pt(theme.px(4., scale))
         .pb(theme.px(2., scale))
-        .child(glyph)
+        // 두 모양의 폭을 같게 두어 누를 때 옆 글자가 움직이지 않게 한다.
+        .child(div().flex().w(theme.px(7., scale)).child(glyph))
 }
 
 impl Render for GuidePanel {

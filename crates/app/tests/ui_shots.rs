@@ -122,6 +122,11 @@ fn capture_ui() -> Result<()> {
             Ok((name, model))
         })
         .collect::<Result<Vec<_>>>()?;
+    let timer_model = {
+        let mut settings = base.clone();
+        settings.guide.campaign_timer = true;
+        fixtures::session(&fixtures, &settings)?
+    };
     #[cfg(windows)]
     let work = {
         exile_platform::dpi::enable_per_monitor_v2()?;
@@ -384,6 +389,12 @@ fn capture_ui() -> Result<()> {
                     .shot(cx, name, (440, 232), |_, cx| GuidePanel::new(xp_model, cx))
                     .await;
             }
+            let timer_model = cx.new(|_| timer_model);
+            gallery
+                .shot(cx, "guide-panel-timer", (440, 232), |_, cx| {
+                    GuidePanel::new(timer_model, cx)
+                })
+                .await;
             gallery
                 .shot(cx, "pob-notes", (440, 300), |_, cx| {
                     let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
