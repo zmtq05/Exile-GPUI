@@ -15,6 +15,7 @@ fn report() -> MapReport {
         quantity: Some(72),
         rarity: Some(-5),
         pack_size: Some(24),
+        waystone: None,
         atlas_loot: Some(15),
         unidentified: false,
         corrupted: true,
@@ -74,6 +75,7 @@ fn modifiers() -> [MatchedMod; 4] {
 fn map_roll_thresholds_cover_equal_negative_and_missing_values() {
     let report = MapReport {
         pack_size: None,
+        waystone: None,
         ..report()
     };
     for enabled in [false, true] {

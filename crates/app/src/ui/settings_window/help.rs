@@ -16,6 +16,11 @@ pub(super) fn section_help(
             "결과 창의 모드 줄에서 1~4 키로 그 캐릭터의 위험도를 바꿉니다.",
             "모드 줄을 우클릭하면 이 페이지의 기준으로 돌아갑니다.",
         ],
+        SettingsSection::MapInfo => &[
+            "경로석 위에서 Omni 키를 누르면 위험 모드를 표시합니다.",
+            "결과 창의 모드 줄에서 1~4 키로 그 캐릭터의 위험도를 바꿉니다.",
+            "모드 줄을 우클릭하면 이 페이지의 기준으로 돌아갑니다.",
+        ],
         SettingsSection::MapTracker => &[
             "게임 로그로 맵 입장 시간과 완료 기록을 남깁니다.",
             "진행 중인 맵 아래에 같은 맵의 최근 최고 시간을 보여 줍니다.",
@@ -52,7 +57,7 @@ pub(super) fn section_help(
             "알람 열기 키로 게임 위의 알람 창을 열고 닫습니다.",
             "알람 프리셋은 1~720분 사이로 정합니다.",
         ],
-        SettingsSection::General | SettingsSection::Advanced | SettingsSection::MapInfo => {
+        SettingsSection::General | SettingsSection::Advanced => {
             return None;
         }
     })
@@ -67,9 +72,6 @@ mod tests {
         let (_, features) = SettingsSection::GROUPS[1];
         for poe1 in [true, false] {
             for &section in features {
-                if !poe1 && section == SettingsSection::MapInfo {
-                    continue;
-                }
                 let lines = section_help(section, poe1).expect("기능 페이지 도움말");
                 assert!((2..=4).contains(&lines.len()), "{section:?}");
                 for line in lines {
@@ -78,7 +80,6 @@ mod tests {
                 }
             }
         }
-        assert!(section_help(SettingsSection::MapInfo, false).is_none());
         assert!(section_help(SettingsSection::General, true).is_none());
     }
 }

@@ -1,7 +1,7 @@
 use exile_core::{
     game::Game,
     input::ResolvedKey,
-    map_info::{ModDanger, all_rules, effective_danger},
+    map_info::{ModDanger, effective_danger, find_rule, rules},
     settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, changed_count},
 };
 
@@ -84,10 +84,14 @@ impl PendingSettings {
         trial.hotkey_conflict(self.game, key, &self.resolve)
     }
 
+    pub fn game(&self) -> Game {
+        self.game
+    }
+
     pub fn cycle_map_mod_danger(&mut self, rule_id: &str) {
         use ModDanger::{Critical, Info, Safe, Warn};
 
-        let Some(rule) = all_rules().iter().find(|rule| rule.id == rule_id) else {
+        let Some(rule) = find_rule(rule_id) else {
             return;
         };
         let settings = &mut self.pending.map_info;
@@ -122,11 +126,17 @@ impl PendingSettings {
         self.revalidate(None);
     }
 
+    /// 설정 파일을 함께 쓰는 다른 게임의 위험도는 남긴다.
     pub fn reset_map_mod_overrides(&mut self) {
+        let game = self.game;
         let settings = &mut self.pending.map_info;
-        settings.critical.clear();
-        settings.warn.clear();
-        settings.ignored.clear();
+        for list in [
+            &mut settings.critical,
+            &mut settings.warn,
+            &mut settings.ignored,
+        ] {
+            list.retain(|id| other_game_rule(game, id));
+        }
         self.revalidate(None);
     }
 
@@ -331,6 +341,11 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (MapInfoMinPackSize, Number(value)) => pending.map_info.min_pack_size = value,
         _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
     }
+}
+
+/// `id`가 `game`이 아닌 다른 게임의 지도 모드 규칙인지. 초기화가 남기는 항목이다.
+pub fn other_game_rule(game: Game, id: &str) -> bool {
+    find_rule(id).is_some_and(|rule| !rules(game).contains(rule))
 }
 
 #[cfg(test)]

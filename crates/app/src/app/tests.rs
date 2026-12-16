@@ -1039,6 +1039,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
         atlas_loot: None,
         rarity: None,
         pack_size: None,
+        waystone: None,
         unidentified: false,
         corrupted: false,
         explicit_lines: 0,

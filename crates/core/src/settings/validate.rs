@@ -6,7 +6,7 @@ use serde::de::{self, Deserializer};
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
 use crate::input::bindings::{BindingError, BindingScope, ResolvedKey, build_tables_focused};
-use crate::map_info::{MapInfoSettings, all_rules};
+use crate::map_info::{MapInfoSettings, find_rule, rules};
 use crate::map_tracker::LeagueMechanic;
 
 use super::{
@@ -210,7 +210,9 @@ pub(super) fn check_game_executables(settings: &Settings) -> Result<(), Settings
     }
 }
 
-pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
+/// `game`이 `Some`이면 다른 게임의 규칙 ID는 건너뛴다. 설정 파일은 두 게임이 같이 쓰지만
+/// 위험도 화면은 지금 게임의 규칙만 보여 주므로, 거기서 고칠 수 없는 항목이 저장을 막지 않게 한다.
+pub(super) fn map_info_errors(settings: &MapInfoSettings, game: Option<Game>) -> Vec<FieldError> {
     use SettingKey::*;
 
     let lists = [
@@ -221,7 +223,13 @@ pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
     let mut errors = Vec::new();
     for (key, _, ids) in lists {
         for id in ids {
-            let message = if !all_rules().iter().any(|rule| rule.id == id) {
+            let rule = find_rule(id);
+            if let (Some(game), Some(rule)) = (game, rule)
+                && !rules(game).contains(rule)
+            {
+                continue;
+            }
+            let message = if rule.is_none() {
                 format!("알 수 없는 지도 모드 규칙 ID: {id}")
             } else if let Some((_, other, _)) = lists
                 .iter()
@@ -319,10 +327,7 @@ fn validate_for_game(
 ) -> Vec<FieldError> {
     use SettingKey::*;
 
-    let mut errors = match game {
-        Game::Poe1 => map_info_errors(&pending.map_info),
-        Game::Poe2 => Vec::new(),
-    };
+    let mut errors = map_info_errors(&pending.map_info, Some(game));
     for (key, value) in [
         (LayoutScale, pending.guide.layout_scale),
         (HintScale, pending.guide.hint_scale),

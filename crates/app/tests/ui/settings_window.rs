@@ -3184,7 +3184,7 @@ fn poe2_fast_travel_marks_and_explains_that_only_guild_appears_in_the_menu() {
 }
 
 #[test]
-fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
+fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_info() {
     let source = concat!(
         "[debug]\npanel = false\n\n",
         "[map_info]\nenabled = true # 맵 설정\n",
@@ -3194,7 +3194,8 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, source).unwrap();
 
-    for (game, visible) in [(Game::Poe1, true), (Game::Poe2, false)] {
+    for game in [Game::Poe1, Game::Poe2] {
+        let poe1 = game == Game::Poe1;
         let mut base = Settings::parse(&path, source).unwrap();
         base.game = game;
         let settings = SettingsStore::new(
@@ -3204,13 +3205,15 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
             |_| Ok(()),
         );
         let mut opened = open_configured_for_game(settings, SettingsSection::MapInfo, game);
-        assert_eq!(opened.shows("settings-section-지도 정보"), visible);
-        assert_eq!(opened.shows("settings-map_info-enabled"), visible);
-        assert_eq!(opened.shows(MAP_MOD_SEARCH), visible);
-        assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), visible);
+        assert!(opened.shows("settings-section-지도 정보"));
+        assert!(opened.shows("settings-map_info-enabled"));
+        assert!(opened.shows(MAP_MOD_SEARCH));
+        assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), poe1);
+        assert_eq!(opened.shows("map-mod-chip-poe2_max_res-badge:치명"), !poe1);
         assert!(!opened.shows("settings-apply-band"));
 
         if game == Game::Poe2 {
+            opened.click("settings-section-일반");
             assert!(opened.shows("settings-font-select"));
             assert!(!opened.shows("settings-font-input"));
             opened.click("settings-section-고급");
@@ -3227,6 +3230,42 @@ fn map_mod_controls_are_poe1_only_and_poe2_saves_preserve_map_info() {
             );
         }
     }
+}
+
+#[test]
+fn poe2_applies_unrelated_edits_and_preserves_poe1_map_overrides() {
+    let source = concat!(
+        "[timing]\r\ncopy_wait_ms = 100 # 대기\r\n\r\n",
+        "[map_info]\r\nenabled = true # 맵 설정\r\n",
+        "critical = [\r\n  'crit', # 치명\r\n]\r\nwarn = [\"max_res\"] # 주의\r\n",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    let mut base = Settings::parse(&path, source).unwrap();
+    base.game = Game::Poe2;
+    let settings = SettingsStore::new(
+        base,
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(settings, SettingsSection::Advanced, Game::Poe2);
+    assert!(!opened.shows("settings-apply-band"));
+
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.shows("settings-apply"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        source.replace("copy_wait_ms = 100", "copy_wait_ms = 110")
+    );
 }
 
 #[test]

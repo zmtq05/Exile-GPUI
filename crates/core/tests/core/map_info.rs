@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
+use exile_core::game::Game;
 use exile_core::item_text::{ItemText, Rarity};
 use exile_core::map_info::{
-    MapInfoSettings, MapModOverrides, ModCategory, ModDanger, all_rules, effective_danger,
-    global_danger, parse_map,
+    MapInfoSettings, MapModOverrides, ModCategory, ModDanger, WaystoneRolls, effective_danger,
+    find_rule, global_danger, parse_map, parse_waystone, rules,
 };
 
 fn map() -> ItemText {
@@ -237,10 +238,7 @@ Maps can only be used once.";
 
 #[test]
 fn effective_danger_resolves_default_warn_critical_and_ignored() {
-    let rule = all_rules()
-        .iter()
-        .find(|rule| rule.id == "ground_effects")
-        .unwrap();
+    let rule = find_rule("ground_effects").unwrap();
     let mut settings = MapInfoSettings::default();
     assert_eq!(effective_danger(rule, &settings), ModDanger::Info);
     settings.warn.push(rule.id.into());
@@ -361,7 +359,7 @@ fn every_rule_is_unique_and_matches_in_both_languages() {
         "area_ktash_evocator",
         "area_ghorr_evocator",
     ];
-    let rules = all_rules();
+    let rules = rules(Game::Poe1);
     assert!(rules.len() >= 25);
     let mut ids = HashSet::new();
     let settings = MapInfoSettings::default();
@@ -519,4 +517,216 @@ fn korean_330_area_content_mods_need_the_area_sentence_frame() {
         !matched.iter().any(|id| id.starts_with("area_")),
         "{matched:?}"
     );
+}
+
+fn waystone() -> ItemText {
+    ItemText {
+        name: "견본 경로석".into(),
+        base: Some("경로석 (15등급)".into()),
+        item_level: Some(79),
+        ..map()
+    }
+}
+
+// [미검증] 카카오 1.0 `Ctrl+C` 표본이 아니라 게임 표 ClientStrings의 머리말 이름과
+// poe2db kr 경로석 모드 문구로 만든 글이다.
+const WAYSTONE_CLIP: &str = "아이템 종류: 경로석
+아이템 희귀도: 희귀
+견본 경로석
+경로석 (15등급)
+--------
+경로석 등급: 15
+부활 횟수: 3
+아이템 희귀도: +41% (augmented)
+무리 규모: +16% (augmented)
+몬스터 희귀도: +46% (augmented)
+몬스터 효율: +29% (augmented)
+경로석 출현 확률: +170% (augmented)
+--------
+아이템 레벨: 79
+--------
+해당 지역 플레이어에게 나타나는 환영의 강도 15% (enchant)
+--------
+몬스터가 피해의 22%를 추가 화염 피해로 줌
+지역에서 발견하는 경로석 15% 증폭
+플레이어 저항 최대치 -8%
+지역이 시간의 사슬 저주에 걸림
+새로운 경로석 속성
+--------
+타락
+--------
+지도 장치에서 사용하면 지도 안으로 이동할 수 있습니다. 경로석은 한 번만 사용할 수 있습니다.";
+
+#[test]
+fn parses_korean_waystone_header_and_mods() {
+    for clip in [
+        WAYSTONE_CLIP.to_owned(),
+        WAYSTONE_CLIP.replace('\n', "\r\n"),
+    ] {
+        let report = parse_waystone(&waystone(), &clip, &MapInfoSettings::default()).unwrap();
+        assert_eq!(report.title, "견본 경로석");
+        assert_eq!(report.tier, Some(15));
+        assert_eq!(report.quantity, None);
+        assert_eq!(report.rarity, Some(41));
+        assert_eq!(report.pack_size, Some(16));
+        assert_eq!(
+            report.waystone,
+            Some(WaystoneRolls {
+                monster_rarity: Some(46),
+                monster_effectiveness: Some(29),
+                waystone_chance: Some(170),
+                revives: Some(3),
+            })
+        );
+        assert!(report.corrupted);
+        assert_eq!(report.explicit_lines, 4);
+        assert_eq!(report.unknown_mods, ["새로운 경로석 속성"]);
+        assert_eq!(
+            report
+                .mods
+                .iter()
+                .map(|modifier| modifier.id)
+                .collect::<Vec<_>>(),
+            [
+                "poe2_max_res",
+                "poe2_temp_chains",
+                "poe2_extra_dmg",
+                "poe2_delirious"
+            ]
+        );
+    }
+}
+
+#[test]
+fn parses_english_waystone_header() {
+    let clip = "Item Class: Waystones
+Rarity: Magic
+Waystone (Tier 15)
+--------
+Waystone Tier: 15
+Revives Available: 0
+Item Rarity: +14% (augmented)
+Pack Size: +9% (augmented)
+Waystone Drop Chance: +25% (augmented)
+--------
+Item Level: 79
+--------
+Players are periodically Cursed with Enfeeble
+25% increased Waystones found in Area
+--------
+Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.";
+    let report = parse_waystone(&waystone(), clip, &MapInfoSettings::default()).unwrap();
+    assert_eq!(report.tier, Some(15));
+    assert_eq!(report.rarity, Some(14));
+    assert_eq!(report.pack_size, Some(9));
+    let rolls = report.waystone.unwrap();
+    assert_eq!(rolls.waystone_chance, Some(25));
+    assert_eq!(rolls.revives, Some(0));
+    assert_eq!(rolls.monster_rarity, None);
+    assert!(report.unknown_mods.is_empty());
+    assert_eq!(report.explicit_lines, 1);
+    assert_eq!(report.mods[0].id, "poe2_enfeeble");
+}
+
+#[test]
+fn poe1_maps_have_no_waystone_rolls_and_ignore_poe2_rules() {
+    let report = parse_map(
+        &map(),
+        "플레이어 저항 최대치 -8%\n지역에서 발견하는 경로석 15% 증폭",
+        &MapInfoSettings::default(),
+    )
+    .unwrap();
+    assert_eq!(report.waystone, None);
+    assert!(report.mods.is_empty());
+    assert_eq!(report.unknown_mods.len(), 2);
+}
+
+#[test]
+fn every_poe2_rule_matches_and_ids_differ_from_poe1() {
+    // 탐험 공허 훼손(심연) 모드는 영어 문구를 확인하지 못했다.
+    const KOREAN_ONLY: [&str; 7] = [
+        "poe2_no_damage_window",
+        "poe2_skill_slow",
+        "poe2_death_mark",
+        "poe2_greed_vine",
+        "poe2_soul_eater",
+        "poe2_mana_siphon",
+        "poe2_abyss",
+    ];
+    let mut ids: HashSet<_> = rules(Game::Poe1).iter().map(|rule| rule.id).collect();
+    let settings = MapInfoSettings::default();
+    for rule in rules(Game::Poe2) {
+        assert!(ids.insert(rule.id), "{}", rule.id);
+        assert!(rule.id.starts_with("poe2_"), "{}", rule.id);
+        assert_eq!(find_rule(rule.id), Some(rule));
+        for english in [true, false] {
+            let mut count = 0;
+            for pattern in rule
+                .patterns
+                .iter()
+                .filter(|pattern| pattern.is_ascii() == english)
+            {
+                let line = pattern.replace('#', "137");
+                let report = parse_waystone(&waystone(), &line, &settings).unwrap();
+                assert!(
+                    report.mods.iter().any(|modifier| modifier.id == rule.id),
+                    "{}: {line}",
+                    rule.id
+                );
+                count += 1;
+            }
+            assert_eq!(
+                count > 0,
+                !english || !KOREAN_ONLY.contains(&rule.id),
+                "{}: english={english}",
+                rule.id
+            );
+        }
+    }
+}
+
+#[test]
+fn poe2_mod_lines_from_poe2db_do_not_cross_match() {
+    // 서로 비슷한 문구가 다른 규칙에 걸리지 않는지 본다.
+    for (line, id) in [
+        ("몬스터 피해 12% 증가", "poe2_monster_damage"),
+        ("몬스터 피해가 12%의 원소 저항 관통", "poe2_ele_pen"),
+        ("몬스터의 원소 저항 +30%", "poe2_monster_res"),
+        ("몬스터의 원소 상태 이상 적용 90% 증가", "poe2_ele_ailment"),
+        (
+            "몬스터가 최대 생명력의 20%를 추가 에너지 보호막 최대치로 획득",
+            "poe2_extra_es",
+        ),
+        ("몬스터의 생명력 22% 증폭", "poe2_monster_life"),
+        ("희귀 몬스터가 속성 부여 1개 추가 보유", "poe2_rare_mods"),
+    ] {
+        let report = parse_waystone(&waystone(), line, &MapInfoSettings::default()).unwrap();
+        assert_eq!(
+            report
+                .mods
+                .iter()
+                .map(|modifier| modifier.id)
+                .collect::<Vec<_>>(),
+            [id],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn waystone_reward_lines_are_not_unknown_mods() {
+    for line in [
+        "지역에서 발견하는 경로석 15% 증폭",
+        "이 지역에서 발견하는 아이템의 희귀도 14% 증폭",
+        "무리 규모 8% 증폭",
+        "몬스터의 효율 16% 증폭",
+        "마법 및 희귀 몬스터 25% 증폭",
+        "희귀 몬스터 25% 증가",
+        "희귀 몬스터가 몬스터 속성을 보유할 확률 23% 증폭",
+    ] {
+        let report = parse_waystone(&waystone(), line, &MapInfoSettings::default()).unwrap();
+        assert!(report.mods.is_empty(), "{line}");
+        assert!(report.unknown_mods.is_empty(), "{line}");
+        assert_eq!(report.explicit_lines, 0, "{line}");
+    }
 }

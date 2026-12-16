@@ -1418,11 +1418,13 @@ fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
 
     let errors = validate(&pending, None, resolve);
     assert_eq!(pending.validate_for_game(Game::Poe1, None, resolve), errors);
-    assert!(
-        pending
-            .validate_for_game(Game::Poe2, None, resolve)
-            .is_empty()
+    let poe2 = pending.validate_for_game(Game::Poe2, None, resolve);
+    assert_eq!(
+        poe2.len(),
+        1,
+        "PoE2 화면에서 고칠 수 없는 PoE1 중복은 막지 않는다"
     );
+    assert!(poe2[0].message.contains("unknown_rule"));
     assert_eq!(errors.len(), 3);
     for (key, id) in [
         (SettingKey::MapInfoCritical, "crit"),
@@ -1440,7 +1442,12 @@ fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
 
     pending.game = Game::Poe2;
+    pending.map_info.ignored.clear();
     assert!(validate(&pending, None, resolve).is_empty());
+    pending.map_info.critical.push("poe2_max_res".into());
+    pending.map_info.warn.push("poe2_max_res".into());
+    assert_eq!(validate(&pending, None, resolve).len(), 2);
+    pending.map_info.warn.pop();
     pending.timing.long_press_ms = 0;
     let errors = pending.validate_for_game(Game::Poe2, None, resolve);
     assert_eq!(errors.len(), 1);
@@ -2249,7 +2256,9 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
 
 #[test]
 fn validate_names_the_other_map_mod_list_in_korean() {
-    let id = exile_core::map_info::all_rules()[0].id.to_owned();
+    let id = exile_core::map_info::rules(exile_core::game::Game::Poe1)[0]
+        .id
+        .to_owned();
     let mut pending = Settings::default();
     pending.map_info.critical = vec![id.clone()];
     pending.map_info.warn = vec![id.clone()];
@@ -2521,5 +2530,25 @@ fn poe1_only_recall_key_conflicts_are_checked_when_saving_from_poe2() {
     assert!(matches!(
         save_settings(&path, &base, &pending, resolve),
         Err(SettingsSaveError::Binding(BindingError::Conflict { .. }))
+    ));
+}
+
+#[test]
+fn map_override_save_keeps_existing_other_game_conflicts() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[map_info]\ncritical = ['crit']\nwarn = ['crit']\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.map_info.ignored.push("poe2_max_res".into());
+    let saved = save_edits(&file, &changed_edits(&base, &pending)).unwrap();
+    assert_eq!(saved.map_info.ignored, ["poe2_max_res"]);
+
+    let mut pending = saved.clone();
+    pending.map_info.warn.push("poe2_max_res".into());
+    assert!(matches!(
+        save_edits(&file, &changed_edits(&saved, &pending)),
+        Err(SettingsSaveError::InvalidMapInfoOverride(_))
     ));
 }

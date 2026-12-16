@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use aho_corasick::AhoCorasick;
 
+use crate::game::Game;
 use crate::item_text::{ItemText, Rarity};
 
 #[derive(
@@ -63,11 +64,22 @@ pub struct MapReport {
     pub atlas_loot: Option<i32>,
     pub rarity: Option<i32>,
     pub pack_size: Option<i32>,
+    /// PoE2 경로석일 때만 `Some`이다.
+    pub waystone: Option<WaystoneRolls>,
     pub unidentified: bool,
     pub corrupted: bool,
     pub explicit_lines: usize,
     pub mods: Vec<MatchedMod>,
     pub unknown_mods: Vec<String>,
+}
+
+/// PoE2 경로석 머리말의 몬스터, 보상 배율과 부활 횟수.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaystoneRolls {
+    pub monster_rarity: Option<i32>,
+    pub monster_effectiveness: Option<i32>,
+    pub waystone_chance: Option<i32>,
+    pub revives: Option<i32>,
 }
 
 impl MapReport {
@@ -174,7 +186,7 @@ const fn rule(
 use ModCategory::{Area, Bosses, Monsters, Player};
 use ModDanger::{Critical, Info, Warn};
 
-static RULES: &[MapModRule] = &[
+static POE1_RULES: &[MapModRule] = &[
     rule(
         "reflect_phys",
         "물리 피해 반사",
@@ -655,17 +667,374 @@ static RULES: &[MapModRule] = &[
     ),
 ];
 
-pub fn all_rules() -> &'static [MapModRule] {
-    RULES
+// PoE2 1.0 경로석 모드. 한국어는 poe2db kr 경로석 모드 목록(1.0), 영어는 상류
+// Exile-UI `map-info 2.txt`에서 옮겼다. 카카오 `Ctrl+C` 표본과 대조하지 않았다.
+static POE2_RULES: &[MapModRule] = &[
+    rule(
+        "poe2_max_res",
+        "최대 저항 감소",
+        Player,
+        Critical,
+        &["플레이어 저항 최대치", "maximum Player Resistances"],
+    ),
+    rule(
+        "poe2_less_recovery",
+        "회복 속도 감폭",
+        Player,
+        Critical,
+        &[
+            "생명력 및 에너지 보호막 회복 속도",
+            "less Recovery Rate of Life and Energy Shield",
+        ],
+    ),
+    rule(
+        "poe2_no_damage_window",
+        "주기적으로 피해 불가",
+        Player,
+        Critical,
+        &["초 동안 피해를 주지 않음"],
+    ),
+    rule(
+        "poe2_less_cdr",
+        "재사용 대기시간 회복 감폭",
+        Player,
+        Warn,
+        &[
+            "플레이어의 재사용 대기시간 회복 속도",
+            "less Cooldown Recovery Rate",
+        ],
+    ),
+    rule(
+        "poe2_flask_charges",
+        "플라스크 충전량 감소",
+        Player,
+        Warn,
+        &["플레이어의 플라스크 충전량", "reduced Flask Charges"],
+    ),
+    rule(
+        "poe2_temp_chains",
+        "시간의 사슬 저주",
+        Player,
+        Warn,
+        &["시간의 사슬 저주에 걸림", "Cursed with Temporal Chains"],
+    ),
+    rule(
+        "poe2_ele_weakness",
+        "원소 약화 저주",
+        Player,
+        Warn,
+        &["원소 약화 저주에 걸림", "Cursed with Elemental Weakness"],
+    ),
+    rule(
+        "poe2_enfeeble",
+        "쇠약화 저주",
+        Player,
+        Warn,
+        &["쇠약화 저주에 걸림", "Cursed with Enfeeble"],
+    ),
+    rule(
+        "poe2_skill_slow",
+        "스킬 사용 시 감속",
+        Player,
+        Warn,
+        &["스킬을 사용한 횟수"],
+    ),
+    rule(
+        "poe2_death_mark",
+        "죽음의 징표",
+        Player,
+        Warn,
+        &["죽음의 징표"],
+    ),
+    rule(
+        "poe2_less_curse",
+        "몬스터 저주 효과 감폭",
+        Player,
+        Info,
+        &[
+            "몬스터에게 적용되는 저주 효과",
+            "less effect of Curses on Monsters",
+        ],
+    ),
+    rule(
+        "poe2_ele_pen",
+        "몬스터 원소 저항 관통",
+        Monsters,
+        Warn,
+        &["원소 저항 관통", "Penetrates # Elemental Resistances"],
+    ),
+    rule(
+        "poe2_extra_dmg",
+        "몬스터 추가 속성 피해",
+        Monsters,
+        Warn,
+        &[
+            "추가 화염 피해로 줌",
+            "추가 냉기 피해로 줌",
+            "추가 번개 피해로 줌",
+            "추가 카오스 피해로 줌",
+            "of Damage as Extra Fire",
+            "of Damage as Extra Cold",
+            "of Damage as Extra Lightning",
+            "of Damage as Extra Chaos",
+        ],
+    ),
+    rule(
+        "poe2_crit",
+        "몬스터 치명타 강화",
+        Monsters,
+        Warn,
+        &[
+            "몬스터의 치명타 명중 확률",
+            "몬스터의 치명타 피해 보너스",
+            "increased Critical Hit Chance",
+            "Critical Damage Bonus",
+        ],
+    ),
+    rule(
+        "poe2_extra_proj",
+        "추가 투사체",
+        Monsters,
+        Warn,
+        &["투사체 #개 추가 발사", "additional Projectiles"],
+    ),
+    rule(
+        "poe2_ele_ailment",
+        "원소 상태 이상 적용 증가",
+        Monsters,
+        Warn,
+        &[
+            "몬스터의 원소 상태 이상 적용",
+            "increased Elemental Ailment Application",
+        ],
+    ),
+    rule(
+        "poe2_armour_break",
+        "방어구 파괴",
+        Monsters,
+        Info,
+        &["와 동일한 방어구 파괴", "Monsters Break Armour"],
+    ),
+    rule(
+        "poe2_monster_damage",
+        "몬스터 피해 증가",
+        Monsters,
+        Info,
+        &["몬스터 피해 #% 증가", "increased Monster Damage"],
+    ),
+    rule(
+        "poe2_monster_speed",
+        "몬스터 속도 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 공격, 시전 및 이동 속도",
+            "increased Attack, Cast and Movement Speed",
+        ],
+    ),
+    rule(
+        "poe2_monster_life",
+        "몬스터 생명력 증폭",
+        Monsters,
+        Info,
+        &["몬스터의 생명력", "more Monster Life"],
+    ),
+    rule(
+        "poe2_monster_res",
+        "몬스터 원소 저항",
+        Monsters,
+        Info,
+        &["몬스터의 원소 저항", "Monster Elemental Resistances"],
+    ),
+    rule(
+        "poe2_armoured",
+        "장갑 몬스터",
+        Monsters,
+        Info,
+        &["장갑을 두른 몬스터", "Monsters are Armoured"],
+    ),
+    rule(
+        "poe2_evasive",
+        "회피 몬스터",
+        Monsters,
+        Info,
+        &["회피하는 몬스터", "Monsters are Evasive"],
+    ),
+    rule(
+        "poe2_extra_es",
+        "생명력을 에너지 보호막으로 추가",
+        Monsters,
+        Info,
+        &[
+            "추가 에너지 보호막 최대치로 획득",
+            "Maximum Life as Extra Maximum Energy Shield",
+        ],
+    ),
+    rule(
+        "poe2_poison_bleed",
+        "명중 시 중독, 출혈",
+        Monsters,
+        Info,
+        &[
+            "확률로 중독 유발",
+            "확률로 출혈 유발",
+            "chance to Poison on Hit",
+            "chance to inflict Bleeding on Hit",
+        ],
+    ),
+    rule(
+        "poe2_thresholds",
+        "상태 이상, 기절 한계치 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 상태 이상 한계치",
+            "몬스터의 기절 한계치",
+            "increased Ailment Threshold",
+            "increased Stun Threshold",
+        ],
+    ),
+    rule(
+        "poe2_accuracy",
+        "몬스터 정확도 증가",
+        Monsters,
+        Info,
+        &["몬스터의 정확도", "increased Accuracy Rating"],
+    ),
+    rule(
+        "poe2_stun_buildup",
+        "몬스터 기절 축적 증가",
+        Monsters,
+        Info,
+        &["몬스터의 기절 축적", "increased Stun Buildup"],
+    ),
+    rule(
+        "poe2_aoe",
+        "몬스터 효과 범위 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 효과 범위",
+            "Monsters have # increased Area of Effect",
+        ],
+    ),
+    rule(
+        "poe2_crit_res",
+        "치명타 추가 피해 감소",
+        Monsters,
+        Info,
+        &[
+            "치명타 명중으로 받는 추가 피해",
+            "reduced Extra Damage from Critical Hits",
+        ],
+    ),
+    rule(
+        "poe2_rare_mods",
+        "희귀 몬스터 속성 추가",
+        Monsters,
+        Info,
+        &[
+            "희귀 몬스터가 속성 부여 #개 추가 보유",
+            "Rare Monsters have # additional Modifier",
+        ],
+    ),
+    rule(
+        "poe2_greed_vine",
+        "탐욕스러운 덩굴",
+        Monsters,
+        Info,
+        &["탐욕스러운 덩굴"],
+    ),
+    rule(
+        "poe2_soul_eater",
+        "희귀 몬스터 영혼 포식",
+        Monsters,
+        Info,
+        &["몬스터의 영혼 포식"],
+    ),
+    rule(
+        "poe2_ground",
+        "지대 효과",
+        Area,
+        Info,
+        &[
+            "점화 지대 존재",
+            "얼음 지대 존재",
+            "감전 지대 존재",
+            "patches of Ignited Ground",
+            "patches of Chilled Ground",
+            "patches of Shocked Ground",
+        ],
+    ),
+    rule(
+        "poe2_mana_siphon",
+        "마나 착취 지대",
+        Area,
+        Warn,
+        &["마나 착취 지대"],
+    ),
+    rule(
+        "poe2_delirious",
+        "환영",
+        Area,
+        Info,
+        &["환영의 강도", "Players in Area are # Delirious"],
+    ),
+    rule(
+        "poe2_abyss",
+        "심연 콘텐츠",
+        Area,
+        Info,
+        &[
+            "지역에 심연",
+            "심연 몬스터가 주는 경험치",
+            "심연에서 생성되는 몬스터",
+            "심연에 추가 희귀 몬스터",
+            "심연이 심연",
+            "부화기 여왕",
+            "심연 구덩이",
+            "닫은 구덩이의 수",
+            "추가 심연 속성",
+        ],
+    ),
+];
+
+/// 경로석 모드 줄 중 보상 배율만 적힌 줄. 머리말 수치로 이미 보이므로 위험도 판정에서 뺀다.
+/// 끝의 "증가"나 "증폭"을 떼고 정규화한 줄 전체와 비교한다.
+const POE2_REWARD_LINES: &[&str] = &[
+    "지역에서 발견하는 경로석",
+    "이 지역에서 발견하는 아이템의 희귀도",
+    "무리 규모",
+    "몬스터의 효율",
+    "마법 및 희귀 몬스터",
+    "희귀 몬스터",
+    "희귀 몬스터가 몬스터 속성을 보유할 확률",
+    "increased Waystones found in Area",
+    "increased Rarity of Items found in this Area",
+    "increased Pack size",
+    "increased Magic Monsters",
+    "increased number of Rare Monsters",
+];
+
+pub fn rules(game: Game) -> &'static [MapModRule] {
+    match game {
+        Game::Poe1 => POE1_RULES,
+        Game::Poe2 => POE2_RULES,
+    }
+}
+
+/// 설정 파일은 두 게임이 함께 쓰므로 어느 게임의 규칙이든 찾는다.
+pub fn find_rule(id: &str) -> Option<&'static MapModRule> {
+    Game::ALL
+        .into_iter()
+        .flat_map(rules)
+        .find(|rule| rule.id == id)
 }
 
 pub type MapModOverrides = BTreeMap<String, ModDanger>;
 
 pub fn global_danger(id: &str, settings: &MapInfoSettings) -> Option<ModDanger> {
-    RULES
-        .iter()
-        .find(|rule| rule.id == id)
-        .map(|rule| effective_danger(rule, settings))
+    find_rule(id).map(|rule| effective_danger(rule, settings))
 }
 
 fn normalize(text: &str, normalized: &mut String) {
@@ -713,11 +1082,11 @@ struct CompiledPatterns {
     pattern_to_rule: Vec<usize>,
 }
 
-static PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| {
+fn compile(rules: &[MapModRule]) -> CompiledPatterns {
     let mut normalized = String::new();
     let mut patterns = Vec::new();
     let mut pattern_to_rule = Vec::new();
-    for (index, rule) in RULES.iter().enumerate() {
+    for (index, rule) in rules.iter().enumerate() {
         for pattern in rule.patterns {
             normalize(pattern, &mut normalized);
             patterns.push(normalized.clone());
@@ -728,7 +1097,29 @@ static PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| {
         matcher: AhoCorasick::new(patterns).expect("map mod literals fit in one matcher"),
         pattern_to_rule,
     }
+}
+
+static POE1_PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| compile(POE1_RULES));
+static POE2_PATTERNS: LazyLock<CompiledPatterns> = LazyLock::new(|| compile(POE2_RULES));
+
+static POE2_REWARDS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    POE2_REWARD_LINES
+        .iter()
+        .map(|line| {
+            let mut normalized = String::new();
+            normalize(line, &mut normalized);
+            normalized
+        })
+        .collect()
 });
+
+fn is_reward_line(normalized: &str) -> bool {
+    let stem = ["증가", "증폭"]
+        .iter()
+        .find_map(|suffix| normalized.strip_suffix(suffix))
+        .unwrap_or(normalized);
+    POE2_REWARDS.iter().any(|reward| reward == stem)
+}
 
 pub fn effective_danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
     let contains = |ids: &[String]| ids.iter().any(|id| id == rule.id);
@@ -757,6 +1148,8 @@ fn is_usage(line: &str) -> bool {
         "maps can only be used once",
         "while viewing your atlas",
         "right-click this item to pinpoint",
+        "can be used in a map device",
+        "지도 장치에서 사용하면",
         "지도를 지도 장치에",
         "개인 지도 장치",
         "전용 지도 장치에서",
@@ -789,10 +1182,28 @@ fn is_stash_note(line: &str) -> bool {
         .is_some_and(|(label, _)| label == "메모" || label.eq_ignore_ascii_case("note"))
 }
 
+/// PoE1 지도.
 pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
+    parse(Game::Poe1, item, clip, settings)
+}
+
+/// PoE2 경로석. 아이템 종류 ID는 PoE1 지도와 같은 `Map`이다.
+pub fn parse_waystone(
+    item: &ItemText,
+    clip: &str,
+    settings: &MapInfoSettings,
+) -> Option<MapReport> {
+    parse(Game::Poe2, item, clip, settings)
+}
+
+fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
     if !settings.enabled || item.class.as_str() != "Map" {
         return None;
     }
+    let (rules, patterns) = match game {
+        Game::Poe1 => (POE1_RULES, &*POE1_PATTERNS),
+        Game::Poe2 => (POE2_RULES, &*POE2_PATTERNS),
+    };
 
     let mut report = MapReport {
         title: item.name.clone(),
@@ -802,6 +1213,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         atlas_loot: None,
         rarity: None,
         pack_size: None,
+        waystone: (game == Game::Poe2).then(WaystoneRolls::default),
         unidentified: item.unidentified.unwrap_or(false),
         corrupted: false,
         explicit_lines: 0,
@@ -829,7 +1241,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
         blocks.next();
     }
 
-    let mut matched = vec![None; RULES.len()];
+    let mut matched = vec![None; rules.len()];
     let mut seen_explicit = false;
     let mut normalized = String::new();
     while let Some(block) = blocks.next() {
@@ -867,8 +1279,31 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
             let (label, value) = line.split_once(':').unwrap_or_default();
             let label = label.trim_end();
             let is_label = |english, korean| label.eq_ignore_ascii_case(english) || label == korean;
+            if let Some(rolls) = report.waystone.as_mut() {
+                let slot = match label {
+                    _ if is_label("monster rarity", "몬스터 희귀도") => {
+                        Some(&mut rolls.monster_rarity)
+                    }
+                    _ if is_label("monster effectiveness", "몬스터 효율") => {
+                        Some(&mut rolls.monster_effectiveness)
+                    }
+                    _ if is_label("waystone drop chance", "경로석 출현 확률") => {
+                        Some(&mut rolls.waystone_chance)
+                    }
+                    _ if is_label("revives available", "부활 횟수") => Some(&mut rolls.revives),
+                    _ => None,
+                };
+                if let Some(slot) = slot {
+                    *slot = leading_integer(value);
+                    continue;
+                }
+            }
             match label {
-                _ if is_label("map tier", "지도 등급") => report.tier = leading_integer(value),
+                _ if is_label("map tier", "지도 등급")
+                    || is_label("waystone tier", "경로석 등급") =>
+                {
+                    report.tier = leading_integer(value)
+                }
                 _ if is_label("item quantity", "아이템 수량") => {
                     report.quantity = leading_integer(value)
                 }
@@ -878,7 +1313,8 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                 _ if is_label("item rarity", "아이템 희귀도") => {
                     report.rarity = leading_integer(value)
                 }
-                _ if is_label("monster pack size", "몬스터 무리 규모") || label == "무리 규모" =>
+                _ if is_label("monster pack size", "몬스터 무리 규모")
+                    || is_label("pack size", "무리 규모") =>
                 {
                     report.pack_size = leading_integer(value);
                 }
@@ -917,16 +1353,23 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                     {
                         continue;
                     }
+                    let suffix = line.rsplit_once('(').map(|(_, suffix)| suffix);
+                    normalize(line, &mut normalized);
+                    if game == Game::Poe2 && is_reward_line(&normalized) {
+                        continue;
+                    }
                     let explicit = !in_implicit_header
-                        && !line.rsplit_once('(').is_some_and(|(_, suffix)| {
-                            suffix.eq_ignore_ascii_case("implicit)") || suffix == "고정)"
+                        && !suffix.is_some_and(|suffix| {
+                            ["implicit)", "enchant)"]
+                                .iter()
+                                .any(|tag| suffix.eq_ignore_ascii_case(tag))
+                                || suffix == "고정)"
+                                || suffix == "인챈트)"
                         });
                     if explicit {
                         seen_explicit = true;
                         report.explicit_lines += 1;
                     }
-                    normalize(line, &mut normalized);
-                    let patterns = &*PATTERNS;
                     let mut matches = patterns
                         .matcher
                         .find_overlapping_iter(&normalized)
@@ -938,7 +1381,7 @@ pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Opt
                     }
                     for found in matches {
                         let index = patterns.pattern_to_rule[found.pattern().as_usize()];
-                        let rule = &RULES[index];
+                        let rule = &rules[index];
                         matched[index].get_or_insert_with(|| MatchedMod {
                             id: rule.id,
                             label: rule.label,
