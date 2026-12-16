@@ -124,12 +124,21 @@ pub fn map_summary(report: &MapReport) -> String {
         title.push_str(&format!(" T{tier}"));
     }
     let mut lines = vec![title];
-    let stats = [
-        ("수량", report.quantity),
-        ("희귀도", report.rarity),
-        ("무리", report.pack_size),
-        ("아틀라스 획득물", report.atlas_loot),
-    ]
+    let stats = match &report.waystone {
+        None => vec![
+            ("수량", report.quantity),
+            ("희귀도", report.rarity),
+            ("무리", report.pack_size),
+            ("아틀라스 획득물", report.atlas_loot),
+        ],
+        Some(rolls) => vec![
+            ("희귀도", report.rarity),
+            ("무리", report.pack_size),
+            ("경로석", rolls.waystone_chance),
+            ("몬스터 희귀도", rolls.monster_rarity),
+            ("몬스터 효율", rolls.monster_effectiveness),
+        ],
+    }
     .into_iter()
     .filter_map(|(label, value)| value.map(|v| format!("{label} {v:+}%")))
     .collect::<Vec<_>>();
@@ -305,27 +314,45 @@ impl Render for MapInfoView {
         let report = &self.report;
         let critical = report.critical_count();
         let warn = report.warn_count();
-        let metric_values = [
-            (
-                "수량",
-                "아이템 수량",
-                report.quantity,
-                self.thresholds.min_quantity,
-            ),
-            (
-                "희귀도",
-                "아이템 희귀도",
-                report.rarity,
-                self.thresholds.min_rarity,
-            ),
-            (
-                "무리 규모",
-                "몬스터 무리 규모",
-                report.pack_size,
-                self.thresholds.min_pack_size,
-            ),
-            ("아틀라스 획득물", "아틀라스 획득물", report.atlas_loot, 0),
-        ];
+        let rarity_cell = (
+            "희귀도",
+            "아이템 희귀도",
+            report.rarity,
+            self.thresholds.min_rarity,
+        );
+        let pack_cell = (
+            "무리 규모",
+            "몬스터 무리 규모",
+            report.pack_size,
+            self.thresholds.min_pack_size,
+        );
+        let metric_values: Vec<(&'static str, &'static str, Option<i32>, u32)> =
+            match &report.waystone {
+                None => [
+                    (
+                        "수량",
+                        "아이템 수량",
+                        report.quantity,
+                        self.thresholds.min_quantity,
+                    ),
+                    rarity_cell,
+                    pack_cell,
+                ]
+                .into_iter()
+                .chain(
+                    report
+                        .atlas_loot
+                        .map(|loot| ("아틀라스 획득물", "아틀라스 획득물", Some(loot), 0)),
+                )
+                .collect(),
+                Some(rolls) => vec![
+                    (rarity_cell.0, "희귀도", rarity_cell.2, rarity_cell.3),
+                    (pack_cell.0, "무리", pack_cell.2, pack_cell.3),
+                    ("경로석 출현", "경로석", rolls.waystone_chance, 0),
+                    ("몬스터 희귀도", "몬스터 희귀", rolls.monster_rarity, 0),
+                    ("몬스터 효율", "몬스터 효율", rolls.monster_effectiveness, 0),
+                ],
+            };
 
         let has_danger = critical > 0 || warn > 0;
         let can_filter_mods = has_danger && critical + warn < report.mods.len();
@@ -408,13 +435,19 @@ impl Render for MapInfoView {
                 scale,
             ));
 
-        let rarity = match report.item_rarity.as_ref() {
-            Some(Rarity::Rare) => Some("희귀 지도"),
-            Some(Rarity::Magic) => Some("마법 지도"),
-            Some(Rarity::Normal) => Some("일반 지도"),
-            Some(Rarity::Unique) => Some("고유 지도"),
+        let waystone = report.waystone.is_some();
+        let rarity = match (report.item_rarity.as_ref(), waystone) {
+            (Some(Rarity::Rare), false) => Some("희귀 지도"),
+            (Some(Rarity::Magic), false) => Some("마법 지도"),
+            (Some(Rarity::Normal), false) => Some("일반 지도"),
+            (Some(Rarity::Unique), false) => Some("고유 지도"),
+            (Some(Rarity::Rare), true) => Some("희귀 경로석"),
+            (Some(Rarity::Magic), true) => Some("마법 경로석"),
+            (Some(Rarity::Normal), true) => Some("일반 경로석"),
+            (Some(Rarity::Unique), true) => Some("고유 경로석"),
             _ => None,
         };
+        let revives = report.waystone.as_ref().and_then(|rolls| rolls.revives);
         let lines = (!report.unidentified || report.explicit_lines > 0)
             .then(|| format!("속성 {}줄", report.explicit_lines));
         let subtitle = rarity
@@ -448,6 +481,18 @@ impl Render for MapInfoView {
                     .when_some(report.tier, |row, tier| {
                         row.child(tag(format!("T{tier}"), theme::BONE, theme, scale))
                     })
+                    .when_some(revives, |row, revives| {
+                        row.child(tag(
+                            format!("부활 {revives}"),
+                            if revives == 0 {
+                                theme::WARNING
+                            } else {
+                                theme::BONE
+                            },
+                            theme,
+                            scale,
+                        ))
+                    })
                     .when(report.corrupted, |row| {
                         row.child(tag("타락", theme::DANGER, theme, scale))
                     })
@@ -464,26 +509,24 @@ impl Render for MapInfoView {
                         .child(subtitle),
                 )
             })
-            .child(
-                div().flex().flex_shrink_0().children(
-                    metric_values
-                        .into_iter()
-                        .take(if report.atlas_loot.is_some() { 4 } else { 3 })
-                        .enumerate()
-                        .map(|(idx, (label, short, value, threshold))| {
-                            stat_cell(label, short, value, threshold, idx == 0, theme, scale)
-                        }),
+            .child(div().flex().flex_shrink_0().children(
+                metric_values.into_iter().enumerate().map(
+                    |(idx, (label, short, value, threshold))| {
+                        stat_cell(label, short, value, threshold, idx == 0, theme, scale)
+                    },
                 ),
-            )
+            ))
             .child(risk)
             .when(uncertain, |body| {
                 body.child(
                     widgets::warning_banner(theme, scale)
                         .debug_selector(|| "map-info-uncertain".into())
                         .when(report.unidentified, |warning| {
-                            warning.child(div().child(
-                                "미확인 지도: 모드가 보이지 않아 위험도를 판정할 수 없습니다",
-                            ))
+                            warning.child(div().child(if waystone {
+                                "미확인 경로석: 모드가 보이지 않아 위험도를 판정할 수 없습니다"
+                            } else {
+                                "미확인 지도: 모드가 보이지 않아 위험도를 판정할 수 없습니다"
+                            }))
                         })
                         .when(!report.unknown_mods.is_empty(), |warning| {
                             warning.child(div().child(format!(

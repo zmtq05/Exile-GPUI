@@ -1,6 +1,6 @@
 use crate::ui::settings_window::{ButtonPress, InputPress};
 use exile_core::{
-    map_info::{ModDanger, all_rules, effective_danger},
+    map_info::{ModDanger, effective_danger, rules},
     settings::SettingKey::*,
 };
 use gpui::{Context, Div, SharedString, TextRun, container_query, div, prelude::*};
@@ -22,6 +22,8 @@ impl SettingsWindow {
             "기준치 단위는 %입니다. 0(끔)을 입력하면 이 조건을 검사하지 않습니다.";
         let theme = cx.global::<Theme>();
         let settings = &self.edits.pending.pending().map_info;
+        let game = self.edits.pending.game();
+        let game_rules = rules(game);
         let ready = !self.edits.is_saving();
         div()
             .flex()
@@ -33,30 +35,41 @@ impl SettingsWindow {
                 widgets::settings_card_rows(
                     [widgets::settings_card_row(theme, scale).child(
                         div().flex().flex_wrap().gap(theme.px(8., scale)).children(
-                            super::MAP_THRESHOLDS.iter().map(|field| {
-                                let issues = self
-                                    .edits
-                                    .pending
-                                    .errors()
-                                    .iter()
-                                    .filter(|error| error.key == Some(field.key));
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .items_center()
-                                    .gap(theme.px(4., scale))
-                                    .child(widgets::settings_secondary(theme, scale).child(
-                                        self.setting_label(
-                                            field.label,
-                                            Some(THRESHOLD_HELP),
-                                            theme,
+                            super::MAP_THRESHOLDS
+                                .iter()
+                                .filter(|field| {
+                                    game == exile_core::game::Game::Poe1
+                                        || field.key != MapInfoMinQuantity
+                                })
+                                .map(|field| {
+                                    let issues = self
+                                        .edits
+                                        .pending
+                                        .errors()
+                                        .iter()
+                                        .filter(|error| error.key == Some(field.key));
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .items_center()
+                                        .gap(theme.px(4., scale))
+                                        .child(widgets::settings_secondary(theme, scale).child(
+                                            self.setting_label(
+                                                field.label,
+                                                Some(THRESHOLD_HELP),
+                                                theme,
+                                                scale,
+                                            ),
+                                        ))
+                                        .child(self.number_control(
+                                            field,
+                                            settings.enabled,
                                             scale,
-                                        ),
-                                    ))
-                                    .child(self.number_control(field, settings.enabled, scale, cx))
-                                    .children(issues.map(field_issue))
-                            }),
+                                            cx,
+                                        ))
+                                        .children(issues.map(field_issue))
+                                }),
                         ),
                     )],
                     theme,
@@ -90,16 +103,17 @@ impl SettingsWindow {
                 .when(!settings.enabled, |group| group.opacity(0.55)),
             )
             .child({
-                let customized = all_rules()
+                let customized = game_rules
                     .iter()
                     .filter(|rule| effective_danger(rule, settings) != rule.default_danger)
                     .count();
                 let count: SharedString = format!("변경한 위험도 {customized}개").into();
                 let count_label = count.clone();
                 let can_reset = ready
-                    && (!settings.critical.is_empty()
-                        || !settings.warn.is_empty()
-                        || !settings.ignored.is_empty());
+                    && [&settings.critical, &settings.warn, &settings.ignored]
+                        .into_iter()
+                        .flatten()
+                        .any(|id| game_rules.iter().any(|rule| rule.id == id));
                 let reset = Self::bind_button(
                     widgets::settings_control(
                         action::RESTORE_DEFAULTS,
@@ -151,22 +165,28 @@ impl SettingsWindow {
                     );
 
                 let query = self.map_mod_query.as_str();
-                static SEARCH_FIELDS: std::sync::LazyLock<Vec<Vec<String>>> =
+                static SEARCH_FIELDS: std::sync::LazyLock<[Vec<Vec<String>>; 2]> =
                     std::sync::LazyLock::new(|| {
-                        all_rules()
-                            .iter()
-                            .map(|rule| {
-                                [rule.label, rule.id]
-                                    .into_iter()
-                                    .chain(rule.patterns.iter().copied())
-                                    .map(str::to_lowercase)
-                                    .collect()
-                            })
-                            .collect()
+                        exile_core::game::Game::ALL.map(|game| {
+                            rules(game)
+                                .iter()
+                                .map(|rule| {
+                                    [rule.label, rule.id]
+                                        .into_iter()
+                                        .chain(rule.patterns.iter().copied())
+                                        .map(str::to_lowercase)
+                                        .collect()
+                                })
+                                .collect()
+                        })
                     });
-                let rules = all_rules()
+                let search_fields = &SEARCH_FIELDS[exile_core::game::Game::ALL
                     .iter()
-                    .zip(SEARCH_FIELDS.iter())
+                    .position(|&g| g == game)
+                    .unwrap_or(0)];
+                let rules = game_rules
+                    .iter()
+                    .zip(search_fields.iter())
                     .filter(|(_, fields)| {
                         query.is_empty() || fields.iter().any(|text| text.contains(query))
                     })

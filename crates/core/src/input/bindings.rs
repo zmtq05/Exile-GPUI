@@ -116,9 +116,9 @@ pub(crate) fn build_tables_focused(
     scope: BindingScope<'_>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    let (include_map_info, focus) = match scope {
-        BindingScope::Runtime => (game == Game::Poe1, None),
-        BindingScope::SharedFile { focus } => (true, focus),
+    let focus = match scope {
+        BindingScope::Runtime => None,
+        BindingScope::SharedFile { focus } => focus,
     };
     const COMMON_BINDINGS: usize = 18;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
@@ -237,7 +237,7 @@ pub(crate) fn build_tables_focused(
         ),
         (
             "map_info_recall",
-            settings.map_info.enabled && include_map_info,
+            settings.map_info.enabled,
             settings.hotkeys.map_info_recall.as_ref(),
             ActionKey::MapInfoRecall,
             BindingKind::PressRelease,

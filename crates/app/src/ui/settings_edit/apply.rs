@@ -43,7 +43,7 @@ impl SettingsWindow {
                 let section = key_section(key);
                 let shown = match key {
                     VendorAlert | VendorAlertMaxLevel => !self.poe1,
-                    _ => self.poe1 || section != SettingsSection::MapInfo,
+                    _ => true,
                 };
                 Some((key, error.message.as_str(), shown.then_some(section)))
             })

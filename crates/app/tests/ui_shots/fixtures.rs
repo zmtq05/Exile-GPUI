@@ -212,6 +212,7 @@ pub fn map_report() -> MapReport {
         quantity: Some(72),
         rarity: Some(15),
         pack_size: Some(24),
+        waystone: None,
         atlas_loot: Some(15),
         unidentified: false,
         corrupted: true,
@@ -219,6 +220,52 @@ pub fn map_report() -> MapReport {
         mods: mods.to_vec(),
         unknown_mods: Vec::new(),
     }
+}
+
+/// [미검증] 카카오 표본이 아니라 게임 표 문구로 만든 PoE2 경로석 글이다.
+pub fn waystone_report() -> MapReport {
+    let item = exile_core::item_text::ItemText {
+        class: "Map".into(),
+        rarity: Some(exile_core::item_text::Rarity::Rare),
+        name: "견본 경로석".into(),
+        gem: None,
+        base: Some("경로석 (15등급)".into()),
+        unidentified: Some(false),
+        required_level: None,
+        item_level: Some(79),
+        sockets: 0,
+        map_reward: None,
+        unique_modifier: false,
+    };
+    let clip = "아이템 종류: 경로석
+아이템 희귀도: 희귀
+견본 경로석
+경로석 (15등급)
+--------
+경로석 등급: 15
+부활 횟수: 0
+아이템 희귀도: +41% (augmented)
+무리 규모: +16% (augmented)
+몬스터 희귀도: +46% (augmented)
+몬스터 효율: +29% (augmented)
+경로석 출현 확률: +170% (augmented)
+--------
+아이템 레벨: 79
+--------
+몬스터가 피해의 22%를 추가 화염 피해로 줌
+플레이어 저항 최대치 -8%
+지역이 시간의 사슬 저주에 걸림
+몬스터 피해가 12%의 원소 저항 관통
+몬스터의 정확도 35% 증가
+몬스터의 생명력 22% 증폭
+--------
+지도 장치에서 사용하면 지도 안으로 이동할 수 있습니다. 경로석은 한 번만 사용할 수 있습니다.";
+    exile_core::map_info::parse_waystone(
+        &item,
+        clip,
+        &exile_core::map_info::MapInfoSettings::default(),
+    )
+    .expect("견본 경로석")
 }
 
 pub fn map_tracker() -> MapTrackerSnapshot {

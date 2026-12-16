@@ -340,9 +340,6 @@ impl Render for SettingsWindow {
                     .debug_selector(move || format!("settings-group-{label}")),
             );
             for &section in sections {
-                if section == SettingsSection::MapInfo && !self.poe1 {
-                    continue;
-                }
                 let selected = section == selected_section;
                 let off = self.feature_is_off(section);
                 let no_hotkey =

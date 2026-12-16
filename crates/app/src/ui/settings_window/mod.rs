@@ -391,11 +391,6 @@ impl SettingsWindow {
         let live = settings.read(cx).live().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let section = if !poe1 && section == SettingsSection::MapInfo {
-            SettingsSection::General
-        } else {
-            section
-        };
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
         let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
         let size_input =

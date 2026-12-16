@@ -410,6 +410,11 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "map-info-waystone", (520, 430), |_, _| {
+                    MapInfoView::new(fixtures::waystone_report(), true)
+                })
+                .await;
+            gallery
                 .shot(cx, "map-tracker", (432, 430), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
                 })

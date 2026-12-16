@@ -679,6 +679,43 @@ fn korean_poe1_map_copy_opens_map_info_with_item_links() {
 }
 
 #[test]
+fn poe2_waystone_copy_opens_map_info() {
+    let mut pack = PACK.clone();
+    pack.meta.game = Game::Poe2;
+    // 견본 팩의 `Map` 종류 이름은 PoE1의 "지도"다. 실제 PoE2 팩에서는 "경로석"이다.
+    let clip = "아이템 종류: 지도
+아이템 희귀도: 희귀
+견본 경로석
+경로석 (15등급)
+--------
+경로석 등급: 15
+경로석 출현 확률: +170% (augmented)
+--------
+플레이어 저항 최대치 -8%
+";
+    let request = join(OmniProfile::Immediate, Some(clip), stash(), Hold::Short);
+    let decision = decide_by(
+        Game::Poe2,
+        &request,
+        |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack)),
+        &MapInfoSettings::default(),
+        true,
+        AnointsOmni {
+            enabled: true,
+            open: false,
+        },
+        Fallback::Search,
+        |_| (),
+    );
+    let Decision::MapInfo { report, .. } = decision else {
+        panic!("PoE2 경로석 복사에서 위험도 보고서를 열어야 합니다");
+    };
+    assert_eq!(report.tier, Some(15));
+    assert_eq!(report.waystone.unwrap().waystone_chance, Some(170));
+    assert_eq!(report.mods[0].id, "poe2_max_res");
+}
+
+#[test]
 fn disabled_map_info_keeps_the_poe1_item_menu() {
     let mut menu = MenuState::with_map_info_settings(
         Game::Poe1,

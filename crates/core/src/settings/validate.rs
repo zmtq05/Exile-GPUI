@@ -6,7 +6,7 @@ use serde::de::{self, Deserializer};
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
 use crate::input::bindings::{BindingError, BindingScope, ResolvedKey, build_tables_focused};
-use crate::map_info::{MapInfoSettings, all_rules};
+use crate::map_info::{MapInfoSettings, find_rule};
 use crate::map_tracker::LeagueMechanic;
 
 use super::{
@@ -221,7 +221,7 @@ pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
     let mut errors = Vec::new();
     for (key, _, ids) in lists {
         for id in ids {
-            let message = if !all_rules().iter().any(|rule| rule.id == id) {
+            let message = if find_rule(id).is_none() {
                 format!("알 수 없는 지도 모드 규칙 ID: {id}")
             } else if let Some((_, other, _)) = lists
                 .iter()
@@ -319,10 +319,7 @@ fn validate_for_game(
 ) -> Vec<FieldError> {
     use SettingKey::*;
 
-    let mut errors = match game {
-        Game::Poe1 => map_info_errors(&pending.map_info),
-        Game::Poe2 => Vec::new(),
-    };
+    let mut errors = map_info_errors(&pending.map_info);
     for (key, value) in [
         (LayoutScale, pending.guide.layout_scale),
         (HintScale, pending.guide.hint_scale),

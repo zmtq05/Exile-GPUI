@@ -10,7 +10,7 @@ use exile_core::{
     input::{ActionPhase, OmniProfile, elapsed_ticks},
     item_menu::{self, ItemMenu},
     item_text::{GemItem, ItemText, NotParsed},
-    map_info::{MapInfoSettings, MapReport, parse_map},
+    map_info::{MapInfoSettings, MapReport, parse_map, parse_waystone},
     pob::{Pob, milestones::title_level},
     search_strings::{PASSIVE_TREE_ID, SearchStrings},
 };
@@ -134,10 +134,11 @@ pub(super) fn decide_by<'p, C>(
                         Decision::OpenAnoints
                     };
                 }
-                if game == Game::Poe1
-                    && item.class.as_str() == "Map"
-                    && let Some(report) = parse_map(&item, clip, map_info_settings)
-                {
+                let parse_map_item = match game {
+                    Game::Poe1 => parse_map,
+                    Game::Poe2 => parse_waystone,
+                };
+                if let Some(report) = parse_map_item(&item, clip, map_info_settings) {
                     return Decision::MapInfo {
                         report,
                         links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
