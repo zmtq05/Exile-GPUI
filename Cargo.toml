@@ -32,7 +32,7 @@ env_logger = "0.11"
 async-channel = "2.5"
 futures = "0.3"
 notify = "8"
-tray-icon = "0.25"
+tray-icon = { version = "0.25", default-features = false }
 ureq = "3"
 clap = "4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
