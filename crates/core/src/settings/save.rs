@@ -10,11 +10,11 @@ use std::{
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
 use crate::chat_macros::normalize_command;
-use crate::input::bindings::{ResolvedKey, build_tables};
+use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::fields::changed_values;
-use super::validate::{check_game_executables, map_info_errors};
+use super::validate::{build_shared_tables, check_game_executables, map_info_errors};
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
     OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, changed_edits,
@@ -544,7 +544,7 @@ pub fn save_settings(
             return Err(SettingsSaveError::Mismatch);
         }
         check_game_executables(parsed)?;
-        build_tables(parsed, &resolve).map_err(SettingsSaveError::Binding)?;
+        build_shared_tables(parsed, parsed.game, &resolve).map_err(SettingsSaveError::Binding)?;
         Ok(())
     })
 }

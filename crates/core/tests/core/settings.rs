@@ -2477,3 +2477,25 @@ fn guide_live_and_restart_edits_preserve_each_other_in_both_orders() {
         );
     }
 }
+
+#[test]
+fn poe1_only_recall_key_conflicts_are_checked_when_saving_from_poe2() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, "[hotkeys]\nmap_info_recall = 'F2'\n").unwrap();
+    let mut base = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    base.game = Game::Poe2;
+    let mut pending = base.clone();
+    pending.hotkeys.universal = pending.hotkeys.map_info_recall;
+
+    let errors = validate(&pending, Some(SettingKey::Universal), resolve);
+    assert_eq!(
+        errors.iter().map(|error| error.key).collect::<Vec<_>>(),
+        [Some(SettingKey::Universal)],
+        "PoE1로 돌아가면 충돌하는 키다"
+    );
+    assert!(matches!(
+        save_settings(&path, &base, &pending, resolve),
+        Err(SettingsSaveError::Binding(BindingError::Conflict { .. }))
+    ));
+}
