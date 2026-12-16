@@ -247,7 +247,7 @@ mod tests {
         // 버튼 옆 타이머 글자 위는 게임으로 통과한다.
         let poll = mover.poll(Some(GUIDE), CLIENT, at(767, 1054), false);
         assert_eq!(poll.set_interactive, Some(false));
-        // 타이머가 꺼지거나 끝나 버튼이 없으면 그 자리도 게임으로 통과한다.
+        // 타이머가 꺼져 버튼이 없으면 그 자리도 게임으로 통과한다.
         mover.areas.timer.set(None);
         let poll = mover.poll(Some(GUIDE), CLIENT, at(800, 1045), false);
         assert_eq!(poll.set_interactive, None);

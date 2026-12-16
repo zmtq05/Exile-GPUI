@@ -180,7 +180,8 @@ pub(super) fn start(
                     GuidePanelEvent::ContentSize(size) => MenuInput::GuideSize(size),
                     GuidePanelEvent::DragStart(point) => MenuInput::GuideDragStart(point),
                     GuidePanelEvent::ResetPosition => MenuInput::GuideResetPosition,
-                    GuidePanelEvent::ToggleTimer => MenuInput::GuideToggleTimer,
+                    GuidePanelEvent::ToggleTimer => MenuInput::GuideTimer { reset: false },
+                    GuidePanelEvent::ResetTimer => MenuInput::GuideTimer { reset: true },
                 });
             },
         ));
