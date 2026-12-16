@@ -907,14 +907,16 @@ impl CheatSheetWindow {
         self.window.handle().window_id()
     }
 
-    /// The armed reward, re-read from the view when a digit arrives.
+    /// The armed reward when a digit arrives. The view must still show it and point at the
+    /// same reward: a digit queued over one reward never ranks the next one the pointer reached.
     pub(crate) fn rank_target(&self, cx: &mut AsyncApp) -> Option<RankCell> {
-        self.rank_hover?;
+        let armed = self.rank_hover?;
         self.window
             .handle()
             .read_with(&*cx, |view, _| view.rank_target())
             .ok()
             .flatten()
+            .filter(|&current| current == armed)
     }
 
     /// Only a hovered reward takes the 1~3 keys from the game.
