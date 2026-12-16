@@ -1013,7 +1013,7 @@ fn record_button(label: &'static str, theme: &Theme, scale: f32) -> Div {
         .text_size(theme.px(theme::TEXT_MD, scale))
 }
 
-fn bind_edit_button(
+pub(super) fn bind_edit_button(
     base: Div,
     id: String,
     enabled: bool,

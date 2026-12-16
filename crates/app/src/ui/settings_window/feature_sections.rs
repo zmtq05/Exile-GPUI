@@ -90,6 +90,40 @@ impl SettingsWindow {
         );
     }
 
+    /// 클립보드 그림을 치트시트 폴더에 저장하고 목록을 다시 읽는다.
+    fn paste_user_sheet(&mut self, cx: &mut Context<Self>) {
+        const LABEL: &str = "그림 붙여넣기";
+        if self.shortcut_task.is_some() {
+            return;
+        }
+        let section = self.section.get();
+        let dir = match self.game_home(cx) {
+            Ok(home) => home.join("cheatsheets"),
+            Err(error) => {
+                self.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+                return;
+            }
+        };
+        self.shortcut_error = None;
+        let save = cx.background_executor().spawn(async move {
+            use crate::ui::cheatsheets::{paste_user_sheet, read_clipboard_image};
+            paste_user_sheet(&dir, read_clipboard_image)
+        });
+        self.shortcut_task = Some(cx.spawn(async move |view, cx| {
+            let result = save.await;
+            let _ = view.update(cx, |view, cx| {
+                view.shortcut_task = None;
+                view.refresh_user_sheets(cx);
+                if let Err(error) = result
+                    && view.section.get() == section
+                {
+                    view.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
@@ -171,6 +205,11 @@ impl SettingsWindow {
                 this.run_shortcut("이미지 폴더 열기", open, cx);
             },
         );
+        let paste = user_sheet_button(
+            "클립보드 그림 붙여넣기",
+            "settings-paste-user-sheet",
+            Self::paste_user_sheet,
+        );
         let refresh = user_sheet_button(
             "다시 읽기",
             "settings-refresh-user-sheets",
@@ -217,17 +256,19 @@ impl SettingsWindow {
                         [
                             theme::settings_card_row(theme, scale)
                                 .flex_row()
+                                .flex_wrap()
                                 .justify_start()
                                 .items_center()
                                 .gap(theme.px(theme::SETTINGS_GAP, scale))
                                 .child(open.self_start())
+                                .child(paste)
                                 .child(refresh),
                             theme::settings_card_row(theme, scale).child(
                                 theme::settings_secondary(theme, scale)
                                     .flex()
                                     .flex_col()
                                     .when(self.user_sheets.is_empty(), |list| {
-                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣으면 치트시트 탭에 표시됩니다")
+                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다")
                                     })
                                     .children(self.user_sheets.iter().map(|sheet| {
                                         let name = sheet

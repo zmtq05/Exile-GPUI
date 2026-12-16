@@ -162,6 +162,7 @@ impl HookThread {
             calibration: Default::default(),
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
+            digits_rect: Default::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -221,6 +222,11 @@ impl HookHandle {
 
     pub fn set_acquire_digits(&self, count: u8, generation: u64) {
         self.controls.publish_digits(count, generation);
+    }
+
+    /// 숫자 키를 커서가 이 영역 안에 있을 때만 가로챈다. `None`이면 어디서나 가로챈다.
+    pub fn set_acquire_digits_rect(&self, rect: Option<PhysicalRect>) {
+        self.controls.set_digits_rect(rect);
     }
 
     pub fn set_acquire_rect(&self, popup: Option<(PhysicalRect, bool)>) {

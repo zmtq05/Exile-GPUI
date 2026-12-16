@@ -204,7 +204,15 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
         if (2..=10).contains(&event.index) && event.pressed {
-            let (count, generation) = state.controls.acquire_digits();
+            let (mut count, generation) = state.controls.acquire_digits();
+            // 렌더와 메뉴 큐를 거친 영역 해제보다 키가 먼저 올 수 있으니 누르는 순간의 커서로 다시 본다.
+            if count != 0
+                && !state
+                    .controls
+                    .digits_cursor_allowed(crate::mouse_pos::cursor_physical)
+            {
+                count = 0;
+            }
             state.dispatcher.set_acquire_digits(count, generation);
         }
         let (menu_id, escape_menu_id) = if event.index == ESC_SCAN {

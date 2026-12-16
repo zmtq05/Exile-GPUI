@@ -81,17 +81,42 @@ pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
     Ok(trimmed)
 }
 
+const FAST_TRAVEL_SHORT: &str = "hideout";
+
 pub fn fast_travel_short() -> &'static str {
     "/hideout"
+}
+
+/// PoE2의 길게 누름 메뉴에는 길드 은신처만 나온다.
+pub fn fast_travel_available(destination: &str, game: Game) -> bool {
+    match game {
+        Game::Poe1 => true,
+        Game::Poe2 => destination == "guild",
+    }
 }
 
 pub fn fast_travel_menu(settings: &ChatMacros, game: Game) -> Vec<String> {
     settings
         .fast_travel
         .iter()
-        .filter(|destination| game == Game::Poe1 || destination.as_str() == "guild")
+        .filter(|destination| fast_travel_available(destination, game))
         .map(|destination| format!("/{destination}"))
         .collect()
+}
+
+/// `game` 데이터 팩에 아이콘이 있는 목적지: 짧게 누름의 은신처와 그 게임에서 갈 수 있는 목적지.
+pub fn fast_travel_icon_destinations(game: Game) -> impl Iterator<Item = &'static str> {
+    std::iter::once(FAST_TRAVEL_SHORT).chain(
+        FAST_TRAVEL_DESTINATIONS
+            .into_iter()
+            .filter(move |destination| fast_travel_available(destination, game)),
+    )
+}
+
+/// 목적지(`kingsmarch`, `/kingsmarch` 모두 받는다) 아이콘의 데이터 팩 안 경로.
+pub fn fast_travel_icon_path(destination: &str) -> String {
+    let destination = destination.strip_prefix('/').unwrap_or(destination);
+    format!("icons/travel_{destination}.png")
 }
 
 pub fn custom_short(settings: &ChatMacros) -> Option<&str> {

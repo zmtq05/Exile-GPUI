@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collectIconAssets, parseIconSpec } from "./icon_spec.ts";
+import { collectIconAssets, iconsForGame, parseIconSpec } from "./icon_spec.ts";
 
 const patch = "3.99.1";
 const minimapPath = "art/2dart/minimap/player.dds";
@@ -53,4 +53,14 @@ test("missing sprite sheet fails extraction with its patch and game path", async
 test("missing minimap sheet fails extraction with its patch and game path", async () => {
   const spec = parseIconSpec("[quest]\nminimap = [0, 5]\n");
   await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path: minimapPath });
+});
+
+test("an icon marked for one game is extracted only for that game", () => {
+  const spec = parseIconSpec('[travel_guild]\nsprite = "InGame/Guild"\n\n[travel_delve]\nsprite = "InGame/Delve"\ngame = "poe1"\n');
+  assert.deepEqual(iconsForGame(spec, "poe1").map((icon) => icon.kind), ["travel_guild", "travel_delve"]);
+  assert.deepEqual(iconsForGame(spec, "poe2").map((icon) => icon.kind), ["travel_guild"]);
+});
+
+test("an unknown game in icons.toml is rejected", () => {
+  assert.throws(() => parseIconSpec('[travel_delve]\nsprite = "InGame/Delve"\ngame = "poe3"\n'), /icons.toml:3/);
 });

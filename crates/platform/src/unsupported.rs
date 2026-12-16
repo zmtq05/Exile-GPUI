@@ -326,6 +326,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn set_acquire_digits_rect(&self, _rect: Option<PhysicalRect>) {
+            match self.never {}
+        }
+
         pub fn set_acquire_rect(&self, _popup: Option<(PhysicalRect, bool)>) {
             match self.never {}
         }

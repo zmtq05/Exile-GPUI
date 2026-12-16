@@ -408,9 +408,46 @@ impl PictureHold {
 
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
+        if self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .is_some_and(|popup| popup.digits != 0)
+        {
+            self.publish_cheatsheet_digits(0);
+        }
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+    }
+
+    /// 치트시트가 빌린 숫자 키 수를 훅에 알린다. 0이면 성유 창이 쓰던 키를 되살린다.
+    /// 훅은 키를 누르는 순간 커서가 창 영역 안에 있는지 다시 확인한다.
+    pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
+        use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
+        let rect = self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .and_then(|popup| popup.placed());
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            match rect.filter(|_| count != 0) {
+                // 영역을 먼저 정해야 개수를 올린 순간에도 창 밖의 숫자 키가 게임으로 간다.
+                Some(rect) => {
+                    hook.set_acquire_digits_rect(Some(rect));
+                    hook.set_acquire_digits(count, CHEATSHEET_DIGITS);
+                }
+                None => {
+                    hook.set_acquire_digits(0, CHEATSHEET_DIGITS);
+                    hook.set_acquire_digits_rect(None);
+                }
+            }
+        }
+        if count == 0
+            && let Some(acquire) = &self.overlays.acquire
+        {
+            acquire.restore_digits();
         }
     }
 

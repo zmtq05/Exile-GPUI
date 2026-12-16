@@ -1,7 +1,10 @@
 use std::path::Path;
 
 use exile_core::{
-    chat_macros::{custom_menu, custom_short, fast_travel_menu, fast_travel_short},
+    chat_macros::{
+        custom_menu, custom_short, fast_travel_icon_destinations, fast_travel_icon_path,
+        fast_travel_menu, fast_travel_short,
+    },
     game::Game,
     settings::Settings,
 };
@@ -69,4 +72,30 @@ fn nul_is_rejected_in_any_part_of_a_command() {
         let error = Settings::parse(Path::new("settings.toml"), &text).expect_err("NUL is invalid");
         assert!(error.message.contains("NUL"), "step={step}");
     }
+}
+
+#[test]
+fn fast_travel_icons_cover_the_short_press_and_each_game_menu() {
+    assert_eq!(
+        fast_travel_icon_destinations(Game::Poe1).collect::<Vec<_>>(),
+        [
+            "hideout",
+            "kingsmarch",
+            "monastery",
+            "menagerie",
+            "heist",
+            "sanctum",
+            "delve",
+            "guild"
+        ]
+    );
+    assert_eq!(
+        fast_travel_icon_destinations(Game::Poe2).collect::<Vec<_>>(),
+        ["hideout", "guild"]
+    );
+    assert_eq!(
+        fast_travel_icon_path("/hideout"),
+        "icons/travel_hideout.png"
+    );
+    assert_eq!(fast_travel_icon_path("delve"), "icons/travel_delve.png");
 }

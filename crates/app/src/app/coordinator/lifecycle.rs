@@ -415,6 +415,7 @@ impl Coordinator {
                 self.refresh_calibration_targets(cx);
             }
             self.sync_lab(cx);
+            guide_client_changed |= self.poll_guide_mover(cx);
             let (next_fade_check, item_menu_waiting) = self.sync_panels(
                 cx,
                 prev_select_size,

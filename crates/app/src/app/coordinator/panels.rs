@@ -1,13 +1,22 @@
 use std::time::{Duration, Instant};
 
-use exile_core::{geometry::PhysicalSize, input::Mode};
-use exile_platform::{game, hook::tick_ms, window};
+use exile_core::{
+    geometry::{PhysicalRect, PhysicalSize},
+    input::Mode,
+};
+use exile_platform::{
+    game,
+    hook::tick_ms,
+    window::{self, WindowMode},
+};
 use gpui::AsyncApp;
 
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{
-        MenuInput, hook_inbox_drained,
+        MenuInput,
+        guide_mover::MoveStep,
+        hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
             PANEL_GUIDE, PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH,
@@ -102,10 +111,13 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
-        let sheets = scan_user_sheets(&self.dirs.game_home.join("cheatsheets"));
+        let sheet_dir = self.dirs.game_home.join("cheatsheets");
+        let sheets = scan_user_sheets(&sheet_dir);
         match CheatSheetWindow::open(
             cx,
-            CheatSheetView::new(game, self.last_cheatsheet_tab).with_user_sheets(sheets),
+            CheatSheetView::new(game, self.last_cheatsheet_tab)
+                .with_user_sheets(sheets)
+                .with_user_dir(sheet_dir),
             current.rect,
             current.scale,
             generation,
@@ -121,6 +133,66 @@ impl Coordinator {
             Err(_) => {
                 log::warn!("치트시트 창 열기 실패");
                 self.windows.notices.push(overlay_open_failed("치트시트"));
+            }
+        }
+    }
+
+    /// 가이드 창 이동 손잡이를 확인한다. 위치가 바뀌었으면 true.
+    pub(super) fn poll_guide_mover(&mut self, cx: &mut AsyncApp) -> bool {
+        let current = self
+            .attached
+            .as_ref()
+            .filter(|current| self.shown.guide && current.in_foreground());
+        let guide = current.and(self.windows.guide_placement);
+        // Without a visible guide the mover ignores the client rectangle.
+        let client = current.map_or(
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            |current| current.rect,
+        );
+        let (cursor, down) = if guide.is_some() {
+            (
+                exile_platform::mouse_pos::cursor_physical(),
+                exile_platform::mouse_pos::primary_button_down(),
+            )
+        } else {
+            (None, false)
+        };
+        let poll = self.guide_mover.poll(guide, client, cursor, down);
+        if let Some(interactive) = poll.set_interactive {
+            let mode = if interactive {
+                WindowMode::Interactive
+            } else {
+                WindowMode::Passive
+            };
+            if let Err(error) = window::set_mode(self.windows.hwnds[PANEL_GUIDE], mode) {
+                log::warn!("가이드 창 입력 모드를 바꾸지 못했습니다: {error}");
+                self.guide_mover.mode_failed(interactive);
+            }
+        }
+        match poll.step {
+            // 끄기가 놓기 없이 끝났으면(가이드가 숨음, 제자리 놓기) 저장한 위치로 돌아간다.
+            MoveStep::Idle => {
+                !self.guide_mover.dragging() && self.windows.guide_preview.take().is_some()
+            }
+            MoveStep::Moved(rect) => {
+                self.windows.guide_preview = Some(rect);
+                true
+            }
+            MoveStep::Released(rect) => {
+                self.windows.guide_preview = None;
+                let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+                self.placement_save = self.app_state.save_guide_rect(
+                    Some(rect),
+                    active_slot,
+                    &self.app_file,
+                    self.queue.borrow().as_ref(),
+                );
+                true
             }
         }
     }
@@ -190,6 +262,7 @@ impl Coordinator {
                     || self.overlays.map_tracker.is_open()
                     || self.overlays.menu_widget.is_some()
                     || notes_open
+                    || self.guide_mover.dragging()
                     || self.overlays.guide_hint.holds_guide(self.shown.guide)
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
@@ -405,9 +478,16 @@ impl Coordinator {
                 });
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                let before = popup.placed();
                 cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
+                if popup.digits != 0
+                    && popup.placed() != before
+                    && let Some(hook) = &current.hook
+                {
+                    hook.set_acquire_digits_rect(popup.placed());
+                }
             }
         } else {
             self.overlays.close_map_info(cx);
@@ -626,6 +706,12 @@ impl Coordinator {
                 .is_some_and(AcquireWindow::dragging)
         {
             delay = delay.min(Duration::from_millis(12));
+        }
+        if self.guide_mover.dragging() {
+            delay = delay.min(Duration::from_millis(12));
+        } else if self.guide_mover.wants_fast_poll() {
+            // 손잡이에 올린 커서를 놓치지 않을 만큼만 자주 본다.
+            delay = delay.min(Duration::from_millis(30));
         }
         if let Some(drag_delay) = self.overlays.tree.drag_delay() {
             delay = delay.min(drag_delay);
