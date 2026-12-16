@@ -61,20 +61,27 @@ impl GuidePanel {
 }
 
 /// 점 여섯 개(2열×3행)로 그린 이동 손잡이. 글꼴에 기대지 않는다.
+/// 점 묶음 높이를 바닥줄 글자의 대문자 높이(글꼴 크기의 약 0.64)에 맞추고,
+/// 누르기 쉽게 둔 좌우 여백은 음수 바깥 여백으로 상쇄해 글자 사이 간격과 같게 보이게 한다.
 fn grip(theme: &Theme, scale: f32) -> gpui::Div {
     let dot = theme.px(2., scale);
+    let row_gap = theme.px(1.5, scale);
+    let pad_x = theme.px(5., scale);
     let column = || {
         div()
             .flex()
             .flex_col()
-            .gap(dot)
+            .gap(row_gap)
             .children((0..3).map(|_| div().size(dot).bg(theme::DIM_TEXT)))
     };
     div()
         .flex()
         .gap(dot)
-        .px(theme.px(5., scale))
-        .py(theme.px(3., scale))
+        .px(pad_x)
+        .ml(-pad_x)
+        // 글자 대문자 높이의 가운데는 줄 상자 가운데보다 조금 아래라 점 묶음을 1px 내린다.
+        .pt(theme.px(4., scale))
+        .pb(theme.px(2., scale))
         .child(column())
         .child(column())
 }
@@ -234,19 +241,24 @@ impl Render for GuidePanel {
         }
         if let Some(status) = xp {
             use exile_core::xp::XpStatus;
-            // 정상: "최소 | 현재 | 최대" 지역 레벨. 벗어나면 배율 %와 안전 구간까지 (±N).
-            let (color, selector) = match status {
-                XpStatus::Safe { .. } => (theme::MUTED_TEXT, "guide-xp-safe"),
-                XpStatus::Penalty { .. } => (theme::WARNING_TEXT, "guide-xp-badge"),
-                XpStatus::UnderleveledNextHigher { .. } => {
-                    (theme::XP_NEXT_HIGHER_TEXT, "guide-xp-badge-next-higher")
+            let shown = match status {
+                XpStatus::Safe { .. } => None,
+                XpStatus::Penalty { safezone_diff, .. } => {
+                    Some((theme::WARNING_TEXT, "guide-xp-badge", safezone_diff))
                 }
+                XpStatus::UnderleveledNextHigher { safezone_diff, .. } => Some((
+                    theme::XP_NEXT_HIGHER_TEXT,
+                    "guide-xp-badge-next-higher",
+                    safezone_diff,
+                )),
             };
-            footer = footer.child(
-                small(color)
-                    .debug_selector(|| selector.into())
-                    .child(status.to_string()),
-            );
+            if let Some((color, selector, diff)) = shown.filter(|&(_, _, diff)| diff != 0) {
+                footer = footer.child(
+                    small(color)
+                        .debug_selector(|| selector.into())
+                        .child(format!("{diff:+}")),
+                );
+            }
         }
         if let Some(level) = next_pob {
             footer = footer.child(

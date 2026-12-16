@@ -247,10 +247,8 @@ impl Session {
         changed
     }
 
-    /// 마을·은신처에서는 None이다. 계산이 캐릭터 레벨을 지역 레벨로 쓰므로 그 값을
-    /// "현재 지역"으로 보이면 오해를 산다.
     pub fn xp_status(&self) -> Option<XpStatus> {
-        if !self.guide_xp_penalty_enabled || self.current_area_safe {
+        if !self.guide_xp_penalty_enabled {
             return None;
         }
         let next_area_level = self
