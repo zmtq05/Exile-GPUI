@@ -245,6 +245,18 @@ impl Theme {
         }
     }
 
+    /// The overlay background with `amount` of [`ACCENT`] mixed in, keeping the
+    /// overlay opacity so a tinted control never shows the game through it.
+    pub fn accent_fill(&self, amount: f32) -> Rgba {
+        let background = self.background();
+        Rgba {
+            r: background.r + (ACCENT.r - background.r) * amount,
+            g: background.g + (ACCENT.g - background.g) * amount,
+            b: background.b + (ACCENT.b - background.b) * amount,
+            a: background.a,
+        }
+    }
+
     pub fn px(&self, base: f32, scale: f32) -> Pixels {
         px(base * f32::from(self.font_size) / FONT_SIZE, scale)
     }
@@ -746,12 +758,7 @@ impl ButtonKind {
         match self {
             Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG),
             Self::Primary => (BONE, BONE, INK, color(0xFFFFFF)),
-            Self::On => (
-                ACCENT_BG,
-                ACCENT_BORDER,
-                ACCENT_TEXT,
-                Rgba { a: 0.22, ..ACCENT },
-            ),
+            Self::On => (ACCENT_BG, ACCENT_BORDER, ACCENT_TEXT, ACCENT_BG),
             Self::Quiet => (clear, clear, MUTED_TEXT, FILL_STRONG),
             Self::Danger => (clear, clear, DANGER_TEXT, DANGER_BG),
             Self::DangerConfirm => (
@@ -767,7 +774,22 @@ impl ButtonKind {
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    let (bg, border, text, hover) = kind.colors(FILL, SETTINGS_DISABLED);
+    let (bg, border, text, hover) = match kind {
+        // 켜진 토글은 오버레이 위에 놓이므로 배경·호버 모두 설정한 불투명도를 따른다.
+        ButtonKind::On => (
+            theme.accent_fill(0.12),
+            ACCENT_BORDER,
+            ACCENT_TEXT,
+            theme.accent_fill(0.22),
+        ),
+        ButtonKind::Normal
+        | ButtonKind::Primary
+        | ButtonKind::Quiet
+        | ButtonKind::Danger
+        | ButtonKind::DangerConfirm
+        | ButtonKind::Disabled
+        | ButtonKind::Inert => kind.colors(FILL, SETTINGS_DISABLED),
+    };
     let el = div()
         .flex()
         .items_center()
@@ -1077,6 +1099,22 @@ pub(super) fn rich_line(
 #[cfg(test)]
 mod tests {
     use super::{Theme, direction_glyph, icon_word_end};
+
+    #[test]
+    fn accent_fill_keeps_overlay_opacity() {
+        for overlay_opacity in [20, 65, 100] {
+            let theme = Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity,
+            };
+            for amount in [0.12, 0.22] {
+                let fill = theme.accent_fill(amount);
+                assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
+                assert!(fill.g > theme.background().g);
+            }
+        }
+    }
 
     #[test]
     fn direction_glyph_preserves_all_eight_headings() {

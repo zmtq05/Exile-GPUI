@@ -140,17 +140,6 @@ impl WidgetActive {
     }
 }
 
-/// 오버레이 배경(검정)에 초록을 `amount`만큼 섞은 색. 투명도는 오버레이 설정을 따른다.
-fn accent_fill(theme: &Theme, amount: f32) -> gpui::Rgba {
-    let background = theme.background();
-    gpui::Rgba {
-        r: background.r + (theme::ACCENT.r - background.r) * amount,
-        g: background.g + (theme::ACCENT.g - background.g) * amount,
-        b: background.b + (theme::ACCENT.b - background.b) * amount,
-        a: background.a,
-    }
-}
-
 #[derive(Default)]
 pub struct MenuWidget {
     hold: Option<Task<()>>,
@@ -310,7 +299,6 @@ impl Render for MenuWidget {
                     });
                     let button = if on {
                         theme::button(label, ButtonKind::On, theme, scale)
-                            .bg(accent_fill(theme, 0.12))
                     } else {
                         theme::button(label, ButtonKind::Normal, theme, scale)
                             .bg(theme.background())

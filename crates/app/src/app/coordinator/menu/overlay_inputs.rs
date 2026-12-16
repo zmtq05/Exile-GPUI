@@ -42,7 +42,11 @@ impl Coordinator {
                 campaign_timer: timer_running,
                 cheatsheets: self.overlays.cheatsheet.is_open(),
                 anoints: self.overlays.anoints.is_open(),
-                notepad: self.notepad_visible,
+                notepad: self.notepad_visible
+                    && self
+                        .settings_wiring
+                        .qol
+                        .read_with(cx, |data, _| data.notes.has_pinned_tab()),
                 alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
                 map_tracker: self.overlays.map_tracker.is_open(),
             };
