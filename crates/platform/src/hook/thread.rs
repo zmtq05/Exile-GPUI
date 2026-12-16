@@ -162,6 +162,8 @@ impl HookThread {
             calibration: Default::default(),
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
+            guide_click_active: Default::default(),
+            guide_click: Default::default(),
             digits_rect: Default::default(),
         });
         let thread_controls = Arc::clone(&controls);
@@ -236,6 +238,14 @@ impl HookHandle {
     /// 다중 세트 젬 링크의 창 영역과 본문 스크롤 여부. 켜고 끌 때 마우스 훅을 맞춘다.
     pub fn set_links_wheel(&self, watch: Option<(PhysicalRect, bool)>) {
         if self.controls.set_links_wheel(watch) {
+            self.post(WM_SYNC_MENUS, WPARAM(0));
+        }
+    }
+
+    /// 가이드 캠페인 타이머의 화면 영역. 이 안의 왼쪽 클릭을 게임에 넘기지 않고
+    /// 타이머 클릭으로 알린다. 켜고 끌 때 마우스 훅을 맞춘다.
+    pub fn set_guide_click(&self, rect: Option<PhysicalRect>) {
+        if self.controls.set_guide_click(rect) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
@@ -445,6 +455,7 @@ fn initialize(
         wheel_throttle_ms,
         popup: None,
         links_wheel_cache: None,
+        guide_click_held: false,
     };
     STATE.with(|slot| {
         let mut slot = slot.borrow_mut();

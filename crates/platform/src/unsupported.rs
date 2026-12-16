@@ -338,6 +338,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn set_guide_click(&self, _rect: Option<PhysicalRect>) {
+            match self.never {}
+        }
+
         pub fn prepare_item_menu(&self, _id: u64) {
             match self.never {}
         }

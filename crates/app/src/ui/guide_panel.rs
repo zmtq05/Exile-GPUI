@@ -24,24 +24,17 @@ pub enum GuidePanelEvent {
     DragStart(PhysicalPoint),
     /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
     ResetPosition,
-    /// 캠페인 타이머를 왼쪽 버튼으로 눌렀다. 타이머를 시작하거나 멈춘다.
-    ToggleTimer,
 }
 
-/// 가이드 창에서 클릭을 받는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
-/// 게임으로 통과하므로 조정자가 커서가 이 영역 중 하나에 올라올 때만 창이 클릭을 받게 바꾼다.
+/// 가이드 창에서 누를 수 있는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
+/// 게임으로 통과한다.
 #[derive(Debug, Default)]
 pub struct HitAreas {
-    /// 이동 손잡이.
+    /// 이동 손잡이. 조정자가 커서가 이 위에 올라올 때만 창이 클릭을 받게 바꾼다.
     pub grip: Cell<Option<PhysicalRect>>,
-    /// 캠페인 타이머. 타이머가 꺼져 있으면 None.
+    /// 캠페인 타이머. 창은 계속 클릭을 통과시키고, 입력 훅이 이 위의 왼쪽 클릭만
+    /// 가로채 우클릭·가운데 클릭은 게임에 간다. 타이머가 꺼졌거나 끝났으면 None.
     pub timer: Cell<Option<PhysicalRect>>,
-}
-
-impl HitAreas {
-    pub fn iter(&self) -> impl Iterator<Item = PhysicalRect> {
-        [self.grip.get(), self.timer.get()].into_iter().flatten()
-    }
 }
 
 pub type GuideHitAreas = Rc<HitAreas>;
@@ -248,15 +241,9 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Completed => theme::BONE,
                 TimerStatus::Stopped => theme::MUTED_TEXT,
             };
-            let timer_tx = cx.weak_entity();
             footer = footer.child(
                 small(color)
                     .debug_selector(|| "guide-campaign-timer".into())
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        let _ = timer_tx.update(cx, |_, cx| {
-                            cx.emit(GuidePanelEvent::ToggleTimer);
-                        });
-                    })
                     .child(format!(
                         "{} {} | {}",
                         timer.act,
@@ -324,7 +311,10 @@ impl Render for GuidePanel {
             );
         }
         let areas = Rc::clone(&self.areas);
-        let timer_shown = timer.is_some();
+        // 끝난 타이머는 다시 시작할 수 없으니 기록만 보이고 클릭을 가로채지 않는다.
+        let timer_clickable = timer
+            .as_ref()
+            .is_some_and(|timer| timer.status != TimerStatus::Completed);
         let grip_tx = cx.weak_entity();
         let reset_tx = cx.weak_entity();
         footer = footer
@@ -347,7 +337,7 @@ impl Render for GuidePanel {
             .on_children_prepainted(move |bounds, window, _| {
                 let scale = window.scale_factor();
                 // 타이머는 바닥줄 첫 칸, 손잡이는 마지막 칸이다.
-                let timer = bounds.first().filter(|_| timer_shown);
+                let timer = bounds.first().filter(|_| timer_clickable);
                 areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
                 areas
                     .grip

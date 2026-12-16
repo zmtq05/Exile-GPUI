@@ -13,7 +13,7 @@ use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PACKET, VK_RCONTROL, VK_RMENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSLLHOOKSTRUCT, SetTimer, UnhookWindowsHookEx,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
@@ -69,6 +69,8 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
+                guide_click_active: Default::default(),
+                guide_click: Default::default(),
                 digits_rect: Default::default(),
             }),
             seen_wheel_epoch: 0,
@@ -81,6 +83,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             wheel_throttle_ms: 300,
             popup: None,
             links_wheel_cache: None,
+            guide_click_held: false,
         },
         rx,
     )
@@ -2490,4 +2493,84 @@ fn live_picture_timing_changes_only_the_next_hold() {
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
     assert!(key_input(0x0f, false, 426));
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+}
+
+const GUIDE_TIMER: PhysicalRect = PhysicalRect {
+    x: 750,
+    y: 1040,
+    width: 120,
+    height: 15,
+};
+
+fn guide_click_state() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    assert!(state.controls.set_guide_click(Some(GUIDE_TIMER)));
+    assert!(!state.controls.set_guide_click(Some(GUIDE_TIMER)));
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    (controls, rx)
+}
+
+#[test]
+fn left_click_on_the_guide_timer_is_taken_with_its_release() {
+    let (_, rx) = guide_click_state();
+    assert!(mouse_input(WM_LBUTTONDOWN, 750, 1040));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Mouse(MouseEvent::GuideClick)));
+    // 밖으로 끌고 떼도 짝이 되는 뗌은 게임에 가지 않는다.
+    assert!(mouse_input(WM_LBUTTONUP, 0, 0));
+    assert!(!mouse_input(WM_LBUTTONUP, 0, 0));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn other_clicks_on_the_guide_timer_reach_the_game() {
+    let (_, rx) = guide_click_state();
+    for (down, up) in [
+        (WM_RBUTTONDOWN, WM_RBUTTONUP),
+        (WM_MBUTTONDOWN, WM_MBUTTONUP),
+    ] {
+        assert!(!mouse_input(down, 800, 1045));
+        assert!(!mouse_input(up, 800, 1045));
+    }
+    // 영역 끝 바로 바깥의 왼쪽 클릭도 게임에 간다.
+    assert!(!mouse_input(WM_LBUTTONDOWN, 870, 1045));
+    assert!(!mouse_input(WM_LBUTTONUP, 870, 1045));
+    assert!(!mouse_input(WM_LBUTTONDOWN, 800, 1055));
+    assert!(!mouse_input(WM_LBUTTONUP, 800, 1055));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn guide_timer_click_is_ignored_while_another_app_is_in_front() {
+    let (_, rx) = guide_click_state();
+    // Alt+Tab 직후처럼 감시가 아직 켜져 있어도 누르는 순간의 전경을 따른다.
+    with_state(|s| s.foreground_pid = || Some(2));
+    assert!(!mouse_input(WM_LBUTTONDOWN, 800, 1045));
+    assert!(!mouse_input(WM_LBUTTONUP, 800, 1045));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn clearing_the_guide_timer_removes_the_mouse_hook() {
+    let (controls, rx) = guide_click_state();
+    with_state(|s| {
+        sync_mode_at(s, tick_ms(), || panic!("hook is already installed"));
+        assert!(s.mouse_hook.is_some());
+    });
+    assert!(controls.set_guide_click(None));
+    with_state(|s| {
+        sync_mode_at(s, tick_ms(), || panic!("guide timer is off"));
+        assert!(s.mouse_hook.is_none());
+    });
+    assert!(!mouse_input(WM_LBUTTONDOWN, 800, 1045));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
 }

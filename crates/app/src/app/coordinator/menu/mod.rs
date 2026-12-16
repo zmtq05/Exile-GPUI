@@ -332,13 +332,6 @@ impl Coordinator {
                     self.guide_mover.start(point, placed.flatten());
                     continue;
                 }
-                MenuInput::GuideToggleTimer => {
-                    // 타이머는 가이드가 게임 위에 보일 때만 누를 수 있다.
-                    if self.shown.guide {
-                        self.change_campaign_timer(cx, false);
-                    }
-                    continue;
-                }
                 MenuInput::GuideResetPosition => {
                     self.guide_mover.cancel();
                     if self.windows.guide_preview.take().is_some() {
@@ -552,6 +545,16 @@ impl Coordinator {
                     generation,
                 } => {
                     self.handle_tree_wheel(cx, kind, up, generation);
+                    continue;
+                }
+                MenuInput::Hook {
+                    event: HookEvent::Mouse(MouseEvent::GuideClick),
+                    generation,
+                } => {
+                    // 훅이 누른 순간 게임이 전경인지 확인했다.
+                    if self.foreground_epoch.accepts(generation) && self.shown.guide {
+                        self.change_campaign_timer(cx, false);
+                    }
                     continue;
                 }
                 MenuInput::Hook {

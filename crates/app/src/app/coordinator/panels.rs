@@ -163,6 +163,9 @@ impl Coordinator {
             (None, false)
         };
         let poll = self.guide_mover.poll(guide, client, cursor, down);
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+            hook.set_guide_click(self.guide_mover.timer_target(guide));
+        }
         if let Some(interactive) = poll.set_interactive {
             let mode = if interactive {
                 WindowMode::Interactive

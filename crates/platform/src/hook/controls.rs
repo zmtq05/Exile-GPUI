@@ -21,6 +21,10 @@ pub(super) struct Controls {
     pub(super) links_wheel: RwLock<Option<(PhysicalRect, bool)>>,
     /// 숫자 키를 빌린 창 영역. 있으면 커서가 이 안에 있을 때만 숫자 키를 가로챈다.
     pub(super) digits_rect: RwLock<Option<PhysicalRect>>,
+    /// 가이드 캠페인 타이머 위 왼쪽 클릭을 가로채는 동안 켠다. 모드 동기화가 잠금 없이 읽는다.
+    pub(super) guide_click_active: AtomicBool,
+    /// 가이드 캠페인 타이머의 화면 영역.
+    pub(super) guide_click: RwLock<Option<PhysicalRect>>,
 }
 
 impl Controls {
@@ -104,6 +108,28 @@ impl Controls {
         *cache = *watch;
         // The callback may have read the active flag before close cleared it.
         cache.is_none_or(|(rect, scrollable)| scrollable && rect.contains(point))
+    }
+
+    /// 가이드 타이머 감시를 갱신하고 켜짐/꺼짐이 바뀌었는지 돌려준다.
+    pub(super) fn set_guide_click(&self, rect: Option<PhysicalRect>) -> bool {
+        if *self.guide_click.read().expect("guide click") != rect {
+            *self.guide_click.write().expect("guide click") = rect;
+        }
+        self.guide_click_active
+            .swap(rect.is_some(), Ordering::AcqRel)
+            != rect.is_some()
+    }
+
+    pub(super) fn guide_click_active(&self) -> bool {
+        self.guide_click_active.load(Ordering::Acquire)
+    }
+
+    /// 왼쪽 클릭이 가이드 타이머 위인지. 감시를 바꾸는 중이라 잠금을 얻지 못하면
+    /// 클릭을 게임에 넘기도록 false다.
+    pub(super) fn guide_click_hit(&self, point: PhysicalPoint) -> bool {
+        self.guide_click
+            .try_read()
+            .is_ok_and(|rect| rect.is_some_and(|rect| rect.contains(point)))
     }
 
     pub(super) fn menus(&self) -> [&MenuWatch; 2] {

@@ -1,7 +1,7 @@
 //! 가이드 창 끌어 옮기기.
 //!
-//! 가이드 창은 평소 클릭이 게임으로 통과한다(Passive). 커서가 이동 손잡이나 캠페인 타이머
-//! 위에 있을 때만 창이 클릭을 받게(Interactive) 바꾸고, 손잡이를 누른 뒤에는 버튼을 뗄 때까지 커서를
+//! 가이드 창은 평소 클릭이 게임으로 통과한다(Passive). 커서가 이동 손잡이 위에 있을 때만
+//! 창이 클릭을 받게(Interactive) 바꾸고, 손잡이를 누른 뒤에는 버튼을 뗄 때까지 커서를
 //! 따라 옮긴다. 창 밖으로 빠르게 끌어도 놓치지 않도록 이동은 창 이벤트가 아니라 커서 위치와
 //! 버튼 상태를 매 틱 읽어 정한다.
 
@@ -140,7 +140,7 @@ impl GuideMover {
         }
         self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
         let hovering = cursor.is_some_and(|cursor| {
-            self.areas.iter().any(|area| {
+            self.areas.grip.get().is_some_and(|area| {
                 contains(
                     PhysicalRect {
                         x: guide.x.saturating_add(area.x),
@@ -155,6 +155,18 @@ impl GuideMover {
             })
         });
         self.want(self.drag.is_some() || hovering, step)
+    }
+
+    /// 입력 훅이 왼쪽 클릭을 가로챌 캠페인 타이머의 화면 영역. 커서가 가이드 창
+    /// 가까이 있을 때만 돌려줘 그 밖에서는 마우스 훅을 켜 두지 않는다.
+    pub(crate) fn timer_target(&self, guide: Option<PhysicalRect>) -> Option<PhysicalRect> {
+        let guide = guide.filter(|_| self.near && self.drag.is_none())?;
+        let timer = self.areas.timer.get()?;
+        Some(PhysicalRect {
+            x: guide.x.saturating_add(timer.x),
+            y: guide.y.saturating_add(timer.y),
+            ..timer
+        })
     }
 
     fn want(&mut self, interactive: bool, step: MoveStep) -> MovePoll {
@@ -235,21 +247,26 @@ mod tests {
     }
 
     #[test]
-    fn the_timer_takes_clicks_only_while_shown() {
+    fn the_timer_is_watched_by_the_hook_without_taking_window_clicks() {
         let mut mover = mover();
-        // 타이머는 화면 (750, 1040)부터 120×15다.
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(749, 1045), false);
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(750, 1040), false);
-        assert_eq!(poll.set_interactive, Some(true));
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(869, 1054), false);
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(870, 1054), false);
-        assert_eq!(poll.set_interactive, Some(false));
-        // 타이머를 끄면 그 자리는 다시 게임으로 통과한다.
-        mover.areas.timer.set(None);
+        let timer = PhysicalRect {
+            x: 750,
+            y: 1040,
+            width: 120,
+            height: 15,
+        };
+        // 타이머 위에서도 창은 클릭을 통과시킨다. 우클릭·가운데 클릭이 게임에 가야 한다.
         let poll = mover.poll(Some(GUIDE), CLIENT, at(800, 1045), false);
         assert_eq!(poll.set_interactive, None);
+        assert_eq!(mover.timer_target(Some(GUIDE)), Some(timer));
+        // 가이드에서 멀어지면 훅이 볼 필요가 없다.
+        mover.poll(Some(GUIDE), CLIENT, at(100, 100), false);
+        assert_eq!(mover.timer_target(Some(GUIDE)), None);
+        mover.poll(Some(GUIDE), CLIENT, at(800, 1045), false);
+        assert_eq!(mover.timer_target(None), None);
+        // 타이머가 꺼졌거나 끝나면 영역이 없다.
+        mover.areas.timer.set(None);
+        assert_eq!(mover.timer_target(Some(GUIDE)), None);
     }
 
     #[test]

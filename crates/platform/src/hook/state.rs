@@ -47,6 +47,8 @@ pub(super) struct State {
     pub(super) wheel_throttle_ms: u32,
     pub(super) popup: Option<(PhysicalRect, bool)>,
     pub(super) links_wheel_cache: Option<(PhysicalRect, bool)>,
+    /// 가이드 타이머 위에서 가로챈 왼쪽 버튼이 아직 눌려 있다. 짝이 되는 뗌도 가로챈다.
+    pub(super) guide_click_held: bool,
 }
 
 const PICTURES: [ActionKey; 2] = [ActionKey::GuideHint, ActionKey::ZoneLayout];
