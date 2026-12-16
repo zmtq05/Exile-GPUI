@@ -644,7 +644,7 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
     if app {
         static BORDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
             regex::Regex::new(
-                r"\b(?:BORDER_WIDTH\s*\*\s*scale|scale\s*\*\s*(?:\w+\s*::\s*)*BORDER_WIDTH)\b",
+                r"\bBORDER_WIDTH\s*\*\s*(?:\w+\s*\.\s*)*scale(?:_factor)?\b|\bscale(?:_factor\s*\(\s*\))?\s*\*\s*(?:\w+\s*::\s*)*BORDER_WIDTH\b",
             )
             .unwrap()
         });
@@ -767,14 +767,16 @@ fn border_scale_scanner() {
     let src = r#"// BORDER_WIDTH * scale
         #[cfg(test)] mod examples { fn f() { BORDER_WIDTH * scale; } }
         ("BORDER_WIDTH * scale", theme::px(theme::BORDER_WIDTH, scale));
-        (MY_BORDER_WIDTH * scale, BORDER_WIDTH * scale_factor);
+        (MY_BORDER_WIDTH * scale, BORDER_WIDTH * scales, 2. * BORDER_WIDTH);
         theme::BORDER_WIDTH *
             scale;
         scale*theme :: BORDER_WIDTH;
         scale * BORDER_WIDTH;
+        BORDER_WIDTH * window.scale_factor();
+        window.scale_factor() * theme::BORDER_WIDTH;
     "#;
     assert_eq!(
         ui_hits("crates/app/src/ui/menu.rs", src),
-        [5, 7, 8].map(|line| format!("{line}: theme::px(theme::BORDER_WIDTH, scale) 사용"))
+        [5, 7, 8, 9, 10].map(|line| format!("{line}: theme::px(theme::BORDER_WIDTH, scale) 사용"))
     );
 }
