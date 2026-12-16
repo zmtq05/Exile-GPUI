@@ -1,0 +1,340 @@
+//! `Ctrl+C` 아이템 글의 속성 칸에서 무기 피해·방어 수치를 읽어 DPS 같은 요약 줄을 만든다.
+
+use crate::datapack::DataPack;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DamageRange {
+    pub min: f32,
+    pub max: f32,
+}
+
+impl DamageRange {
+    pub fn average(self) -> f32 {
+        (self.min + self.max) / 2.
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemStats {
+    pub quality: Option<u32>,
+    pub physical: Option<DamageRange>,
+    pub elemental: Vec<DamageRange>,
+    pub chaos: Option<DamageRange>,
+    pub critical_chance: Option<f32>,
+    pub attacks_per_second: Option<f32>,
+    pub block: Option<u32>,
+    pub armour: Option<u32>,
+    pub evasion: Option<u32>,
+    pub energy_shield: Option<u32>,
+    pub ward: Option<u32>,
+}
+
+impl ItemStats {
+    fn dps(&self, ranges: impl IntoIterator<Item = DamageRange>) -> Option<f32> {
+        let aps = self.attacks_per_second?;
+        let mut ranges = ranges.into_iter().peekable();
+        ranges.peek()?;
+        Some(ranges.map(DamageRange::average).sum::<f32>() * aps)
+    }
+
+    pub fn physical_dps(&self) -> Option<f32> {
+        self.dps(self.physical)
+    }
+
+    pub fn elemental_dps(&self) -> Option<f32> {
+        self.dps(self.elemental.iter().copied())
+    }
+
+    pub fn chaos_dps(&self) -> Option<f32> {
+        self.dps(self.chaos)
+    }
+
+    pub fn total_dps(&self) -> Option<f32> {
+        self.dps(
+            self.physical
+                .into_iter()
+                .chain(self.elemental.iter().copied())
+                .chain(self.chaos),
+        )
+    }
+
+    fn is_empty(&self) -> bool {
+        let Self {
+            quality: _,
+            physical,
+            elemental,
+            chaos,
+            critical_chance: _,
+            attacks_per_second,
+            block,
+            armour,
+            evasion,
+            energy_shield,
+            ward,
+        } = self;
+        physical.is_none()
+            && elemental.is_empty()
+            && chaos.is_none()
+            && attacks_per_second.is_none()
+            && block.is_none()
+            && armour.is_none()
+            && evasion.is_none()
+            && energy_shield.is_none()
+            && ward.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatLine {
+    pub label: String,
+    pub value: String,
+    /// 가장 중요한 줄(무기의 전체 DPS)이다.
+    pub emphasis: bool,
+}
+
+impl StatLine {
+    fn new(label: &str, value: String) -> Self {
+        Self {
+            label: label.to_owned(),
+            value,
+            emphasis: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    Quality,
+    Physical,
+    Elemental,
+    Chaos,
+    Critical,
+    AttacksPerSecond,
+    Block,
+    Armour,
+    Evasion,
+    EnergyShield,
+    Ward,
+}
+
+/// 속성 이름표. 팩의 `ClientStrings` 값을 먼저 쓰고, 팩이 그 값을 싣기 전에도 읽도록 한국어·영어 문구를 함께 둔다.
+/// 고정 문구는 PoE1 3.29·PoE2 1.0 원본 표의 `Korean`/`English` 값이다.
+const FIELDS: [(Field, &str, &[&str]); 14] = [
+    (Field::Quality, "Quality", &["퀄리티", "Quality"]),
+    (
+        Field::Physical,
+        "ItemDisplayWeaponPhysicalDamage",
+        &["물리 피해", "Physical Damage"],
+    ),
+    (
+        Field::Elemental,
+        "ItemDisplayWeaponElementalDamage",
+        &["원소 피해", "Elemental Damage"],
+    ),
+    (
+        Field::Elemental,
+        "ItemDisplayWeaponFireDamage",
+        &["화염 피해", "Fire Damage"],
+    ),
+    (
+        Field::Elemental,
+        "ItemDisplayWeaponColdDamage",
+        &["냉기 피해", "Cold Damage"],
+    ),
+    (
+        Field::Elemental,
+        "ItemDisplayWeaponLightningDamage",
+        &["번개 피해", "Lightning Damage"],
+    ),
+    (
+        Field::Chaos,
+        "ItemDisplayWeaponChaosDamage",
+        &["카오스 피해", "Chaos Damage"],
+    ),
+    (
+        Field::Critical,
+        "ItemDisplayWeaponCriticalStrikeChance",
+        &[
+            "치명타 확률",
+            "치명타 명중 확률",
+            "Critical Strike Chance",
+            "Critical Hit Chance",
+        ],
+    ),
+    (
+        Field::AttacksPerSecond,
+        "ItemDisplayWeaponAttacksPerSecond",
+        &["초당 공격 횟수", "Attacks per Second"],
+    ),
+    (
+        Field::Block,
+        "ItemDisplayShieldBlockChance",
+        &["막기 확률", "Chance to Block", "Block chance"],
+    ),
+    (
+        Field::Armour,
+        "ItemDisplayArmourArmour",
+        &["방어도", "Armour"],
+    ),
+    (
+        Field::Evasion,
+        "ItemDisplayArmourEvasionRating",
+        &["회피", "Evasion Rating"],
+    ),
+    (
+        Field::EnergyShield,
+        "ItemDisplayArmourEnergyShield",
+        &["에너지 보호막", "Energy Shield"],
+    ),
+    (
+        Field::Ward,
+        "ItemDisplayArmourWard",
+        &["수호", "룬 수호", "Ward", "Runic Ward"],
+    ),
+];
+
+/// PoE2 원본 표의 `[Physical|물리] 피해` 같은 표시 서식을 보이는 글자만 남긴다.
+pub fn strip_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('[') {
+        out.push_str(&rest[..start]);
+        let inner = &rest[start + 1..];
+        match inner.find(']') {
+            Some(end) if !inner[..end].contains('[') => {
+                let tag = &inner[..end];
+                out.push_str(tag.rsplit_once('|').map_or(tag, |(_, shown)| shown));
+                rest = &inner[end + 1..];
+            }
+            _ => {
+                out.push('[');
+                rest = inner;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn field_for(name: &str, pack: &DataPack) -> Option<Field> {
+    FIELDS.iter().find_map(|&(field, id, fallback)| {
+        let from_pack = pack
+            .names
+            .client_strings
+            .get(id)
+            .into_iter()
+            .flat_map(|entry| [strip_markup(&entry.ko), strip_markup(&entry.en)]);
+        let mut labels = from_pack.chain(fallback.iter().map(|&label| label.to_owned()));
+        labels.any(|label| label == name).then_some(field)
+    })
+}
+
+fn number(text: &str) -> Option<f32> {
+    let digits: String = text
+        .trim()
+        .trim_start_matches('+')
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
+        .filter(|&c| c != ',')
+        .collect();
+    digits.parse().ok()
+}
+
+fn whole(text: &str) -> Option<u32> {
+    number(text).map(|value| value.round() as u32)
+}
+
+fn damage_ranges(value: &str) -> Vec<DamageRange> {
+    value
+        .split(", ")
+        .filter_map(|part| {
+            let range = part.split_whitespace().next()?;
+            let (min, max) = range.split_once('-')?;
+            Some(DamageRange {
+                min: number(min)?,
+                max: number(max)?,
+            })
+        })
+        .collect()
+}
+
+/// 이름 줄 다음 칸(속성 칸)만 읽는다. 옵션 줄의 `물리 피해 N% 증가` 같은 글을 속성으로 읽지 않기 위해서다.
+pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
+    let mut stats = ItemStats::default();
+    let properties = clip
+        .lines()
+        .map(str::trim)
+        .skip_while(|&line| line != "--------")
+        .skip(1)
+        .take_while(|&line| line != "--------");
+    for line in properties {
+        let Some((name, value)) = line.split_once(": ") else {
+            continue;
+        };
+        match field_for(name, pack) {
+            Some(Field::Quality) => stats.quality = whole(value),
+            Some(Field::Physical) => stats.physical = damage_ranges(value).into_iter().next(),
+            Some(Field::Elemental) => stats.elemental.extend(damage_ranges(value)),
+            Some(Field::Chaos) => stats.chaos = damage_ranges(value).into_iter().next(),
+            Some(Field::Critical) => stats.critical_chance = number(value),
+            Some(Field::AttacksPerSecond) => stats.attacks_per_second = number(value),
+            Some(Field::Block) => stats.block = whole(value),
+            Some(Field::Armour) => stats.armour = whole(value),
+            Some(Field::Evasion) => stats.evasion = whole(value),
+            Some(Field::EnergyShield) => stats.energy_shield = whole(value),
+            Some(Field::Ward) => stats.ward = whole(value),
+            None => {}
+        }
+    }
+    (!stats.is_empty()).then_some(stats)
+}
+
+fn one_decimal(value: f32) -> String {
+    format!("{value:.1}")
+}
+
+/// 툴팁에 보일 요약 줄. 게임 툴팁에 이미 있는 값보다 계산해야 아는 값을 앞에 둔다.
+pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
+    let mut lines = Vec::new();
+    if let Some(total) = stats.total_dps() {
+        let kinds: Vec<(&str, f32)> = [
+            ("물리 DPS", stats.physical_dps()),
+            ("원소 DPS", stats.elemental_dps()),
+            ("카오스 DPS", stats.chaos_dps()),
+        ]
+        .into_iter()
+        .filter_map(|(label, dps)| Some((label, dps.filter(|&dps| dps > 0.)?)))
+        .collect();
+        // 피해 유형이 하나뿐이면 합계 줄의 이름으로 유형을 알린다.
+        let total_label = match kinds.as_slice() {
+            [(label, _)] => label,
+            _ => "DPS",
+        };
+        lines.push(StatLine {
+            emphasis: true,
+            ..StatLine::new(total_label, one_decimal(total))
+        });
+        if kinds.len() > 1 {
+            for (label, dps) in kinds {
+                lines.push(StatLine::new(label, one_decimal(dps)));
+            }
+        }
+    }
+    for (label, value, suffix) in [
+        ("막기 확률", stats.block, "%"),
+        ("방어도", stats.armour, ""),
+        ("회피", stats.evasion, ""),
+        ("에너지 보호막", stats.energy_shield, ""),
+        ("수호", stats.ward, ""),
+    ] {
+        if let Some(value) = value.filter(|&value| value > 0) {
+            lines.push(StatLine::new(label, format!("{value}{suffix}")));
+        }
+    }
+    if !lines.is_empty()
+        && let Some(level) = item_level
+    {
+        lines.push(StatLine::new("아이템 레벨", level.to_string()));
+    }
+    lines
+}

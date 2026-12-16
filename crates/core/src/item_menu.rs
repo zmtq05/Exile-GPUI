@@ -6,6 +6,7 @@ use percent_encoding::utf8_percent_encode;
 
 use crate::datapack::{BaseEntry, DataPack};
 use crate::game::Game;
+use crate::item_info::{self, StatLine};
 pub use crate::item_text::POE2_AUGMENT_CLASS;
 use crate::item_text::{ItemText, Rarity};
 use crate::url_encoding::ENCODE_SET;
@@ -95,6 +96,8 @@ pub const POE2_EQUIPMENT_CLASSES: [(&str, bool); 35] = [
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemMenu {
+    /// 무기 DPS·방어 수치 같은 아이템 정보 요약.
+    pub stats: Vec<StatLine>,
     pub entries: Vec<MenuEntry>,
     pub notes: Vec<String>,
 }
@@ -475,6 +478,16 @@ pub fn build_with_options(
     pack: &DataPack,
     essence_tooltip: bool,
 ) -> ItemMenu {
+    let stats = item_info::parse(clip, pack)
+        .map(|stats| item_info::lines(&stats, item.item_level))
+        .unwrap_or_default();
+    ItemMenu {
+        stats,
+        ..build_links(item, clip, pack, essence_tooltip)
+    }
+}
+
+fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bool) -> ItemMenu {
     if pack.meta.game == Game::Poe2 {
         let mut menu = build_poe2(item, pack);
         if essence_tooltip {
