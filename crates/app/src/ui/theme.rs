@@ -233,6 +233,18 @@ impl Theme {
         }
     }
 
+    /// The overlay background with `amount` of [`ACCENT`] mixed in, keeping the
+    /// overlay opacity so a tinted control never shows the game through it.
+    pub fn accent_fill(&self, amount: f32) -> Rgba {
+        let background = self.background();
+        Rgba {
+            r: background.r + (ACCENT.r - background.r) * amount,
+            g: background.g + (ACCENT.g - background.g) * amount,
+            b: background.b + (ACCENT.b - background.b) * amount,
+            a: background.a,
+        }
+    }
+
     pub fn px(&self, base: f32, scale: f32) -> Pixels {
         px(base * f32::from(self.font_size) / FONT_SIZE, scale)
     }
@@ -265,6 +277,22 @@ pub fn span_color(kind: SpanKind) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::Theme;
+
+    #[test]
+    fn accent_fill_keeps_overlay_opacity() {
+        for overlay_opacity in [20, 65, 100] {
+            let theme = Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity,
+            };
+            for amount in [0.12, 0.22] {
+                let fill = theme.accent_fill(amount);
+                assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
+                assert!(fill.g > theme.background().g);
+            }
+        }
+    }
 
     #[test]
     fn serif_fallbacks_follow_selected_family() {

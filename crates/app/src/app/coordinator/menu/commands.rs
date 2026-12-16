@@ -116,6 +116,32 @@ impl Coordinator {
         }
     }
 
+    /// 캠페인 타이머를 시작·멈추거나(`reset`이 false) 처음으로 되돌린다.
+    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: bool) {
+        if !self.settings.guide.enabled {
+            return;
+        }
+        let result = self.model.update(cx, |model, cx| {
+            let result = if reset {
+                model.session.reset_campaign_timer()
+            } else {
+                sample_campaign_timer(model, model.debug.game_foreground);
+                let result = model
+                    .session
+                    .toggle_campaign_timer(|| saved_at(SystemTime::now()));
+                sample_campaign_timer(model, model.debug.game_foreground);
+                result
+            };
+            if matches!(result, Ok(true)) {
+                cx.notify();
+            }
+            result
+        });
+        if let Err(notice) = result {
+            self.windows.notices.push(notice);
+        }
+    }
+
     pub(super) fn handle_widget_command(
         &mut self,
         cx: &mut AsyncApp,
@@ -153,26 +179,12 @@ impl Coordinator {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
-            WidgetCommand::ToggleTimer | WidgetCommand::ResetTimer => {
-                let result = self.model.update(cx, |model, cx| {
-                    let result = if matches!(command, WidgetCommand::ToggleTimer) {
-                        sample_campaign_timer(model, model.debug.game_foreground);
-                        let result = model
-                            .session
-                            .toggle_campaign_timer(|| saved_at(SystemTime::now()));
-                        sample_campaign_timer(model, model.debug.game_foreground);
-                        result
-                    } else {
-                        model.session.reset_campaign_timer()
-                    };
-                    if matches!(result, Ok(true)) {
-                        cx.notify();
-                    }
-                    result
-                });
-                if let Err(notice) = result {
-                    self.windows.notices.push(notice);
-                }
+            WidgetCommand::ToggleTimer => {
+                self.change_campaign_timer(cx, false);
+                return false;
+            }
+            WidgetCommand::ResetTimer => {
+                self.change_campaign_timer(cx, true);
                 return false;
             }
             WidgetCommand::Restart => return self.handle_manual_restart(cx),

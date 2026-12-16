@@ -32,7 +32,7 @@ use crate::{
         windows::reset_wheel,
     },
     session::NoticeAction,
-    ui::{cheatsheets::CheatSheetEvent, toast::PublishedNotice, tree_view::TreeOverlay},
+    ui::{toast::PublishedNotice, tree_view::TreeOverlay},
     watch,
 };
 
@@ -332,6 +332,19 @@ impl Coordinator {
                     self.guide_mover.start(point, placed.flatten());
                     continue;
                 }
+                MenuInput::GuideTimer { reset } => {
+                    // 타이머는 가이드가 게임 위에 보일 때만 누를 수 있다. Alt+Tab 직후 아직
+                    // 클릭을 받던 가이드에 다른 앱으로 갈 클릭이 오면 무시한다.
+                    if self.shown.guide
+                        && self
+                            .attached
+                            .as_ref()
+                            .is_some_and(crate::app::windows::Attached::in_foreground)
+                    {
+                        self.change_campaign_timer(cx, reset);
+                    }
+                    continue;
+                }
                 MenuInput::GuideResetPosition => {
                     self.guide_mover.cancel();
                     if self.windows.guide_preview.take().is_some() {
@@ -604,17 +617,9 @@ impl Coordinator {
                 MenuInput::CheatSheet {
                     window_id,
                     generation,
-                    event: CheatSheetEvent::Close,
+                    event,
                 } => {
-                    self.handle_cheatsheet_close(cx, window_id, generation);
-                    continue;
-                }
-                MenuInput::CheatSheet {
-                    window_id,
-                    generation,
-                    event: CheatSheetEvent::DigitKeys(count),
-                } => {
-                    self.handle_cheatsheet_digits(window_id, generation, count);
+                    self.handle_cheatsheet_event(cx, window_id, generation, event);
                     continue;
                 }
                 MenuInput::CheatSheetDigit { index, generation } => {
@@ -666,6 +671,14 @@ impl Coordinator {
                 }
                 MenuInput::MapRankDigit { index, generation } => {
                     self.handle_map_rank_digit(cx, index, generation);
+                    continue;
+                }
+                MenuInput::BetrayalRankDigit {
+                    cell,
+                    index,
+                    generation,
+                } => {
+                    self.handle_betrayal_rank_digit(cx, cell, index, generation);
                     continue;
                 }
                 event => {

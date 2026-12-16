@@ -1,4 +1,7 @@
-use exile_core::input::{ActionPhase, Mode};
+use exile_core::{
+    cheatsheets::RewardRank,
+    input::{ActionPhase, Mode},
+};
 use exile_platform::{game, hook::HookEvent};
 use gpui::{AsyncApp, WindowId};
 
@@ -9,11 +12,12 @@ use crate::{
         windows::{Attached, reset_wheel, submit_search},
     },
     omni::{self, MenuEffect},
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     ui::{
         acquire_popup::Input as AcquireInput,
+        cheatsheets::{CheatSheetEvent, RankCell},
         map_info::{MapInfoEvent, RANK_KEYS},
-        menu_widget::{WidgetCommand, WidgetModules},
+        menu_widget::{WidgetActive, WidgetCommand, WidgetModules},
     },
 };
 
@@ -31,9 +35,25 @@ impl Coordinator {
                         .is_some_and(|hook| hook.mode() == Mode::Default)
             })
         {
-            let campaign_timer = self
-                .model
-                .read_with(cx, |m, _| m.session.campaign_timer_enabled());
+            let (campaign_timer, timer_running) = self.model.read_with(cx, |m, _| {
+                (
+                    m.session.campaign_timer_enabled(),
+                    m.session.campaign_timer_running(),
+                )
+            });
+            let active = WidgetActive {
+                guide: self.app_state.guide_open,
+                campaign_timer: timer_running,
+                cheatsheets: self.overlays.cheatsheet.is_open(),
+                anoints: self.overlays.anoints.is_open(),
+                notepad: self.notepad_visible
+                    && self
+                        .settings_wiring
+                        .qol
+                        .read_with(cx, |data, _| data.notes.has_pinned_tab()),
+                alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
+                map_tracker: self.overlays.map_tracker.is_open(),
+            };
             match OpenMenuWidget::open(
                 cx,
                 current,
@@ -47,6 +67,7 @@ impl Coordinator {
                     alarm: self.settings.qol.alarm_enabled,
                     map_tracker: self.settings.map_tracker.enabled,
                 },
+                active,
                 self.menu_tx.clone(),
             ) {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),
@@ -240,20 +261,86 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_cheatsheet_close(
+    pub(super) fn handle_cheatsheet_event(
         &mut self,
         cx: &mut AsyncApp,
         window_id: WindowId,
         generation: u64,
+        event: CheatSheetEvent,
     ) {
-        if self.foreground_epoch.accepts(generation)
+        if !(self.foreground_epoch.accepts(generation)
             && self
                 .overlays
                 .cheatsheet
                 .as_ref()
-                .is_some_and(|popup| popup.id() == window_id)
+                .is_some_and(|popup| popup.id() == window_id))
         {
-            self.close_cheatsheet(cx);
+            return;
+        }
+        match event {
+            CheatSheetEvent::Close => self.close_cheatsheet(cx),
+            CheatSheetEvent::DigitKeys(count) => {
+                self.handle_cheatsheet_digits(window_id, generation, count);
+            }
+            CheatSheetEvent::Hover(cell) => {
+                if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                    popup.hover_rank(cell);
+                }
+                self.publish_shared_digits();
+            }
+            CheatSheetEvent::Rank(cell, rank) => {
+                if let Some(key) = cell.key() {
+                    self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, rank));
+                }
+            }
+            CheatSheetEvent::ResetRanks => {
+                self.edit_betrayal_ranks(cx, Session::reset_betrayal_ranks);
+            }
+        }
+    }
+
+    fn edit_betrayal_ranks(
+        &mut self,
+        cx: &mut AsyncApp,
+        edit: impl FnOnce(&mut Session) -> Result<bool, UiNotice>,
+    ) {
+        let result = self.model.update(cx, |model, cx| {
+            let result = edit(&mut model.session);
+            if matches!(result, Ok(true)) {
+                cx.notify();
+            }
+            result.map(|_| model.session.active_state().betrayal_ranks.clone())
+        });
+        match result {
+            Ok(ranks) => {
+                if let Some(popup) = self.overlays.cheatsheet.as_ref() {
+                    popup.set_ranks(cx, ranks);
+                }
+            }
+            Err(notice) => self.windows.notices.push(notice),
+        }
+    }
+
+    pub(super) fn handle_betrayal_rank_digit(
+        &mut self,
+        cx: &mut AsyncApp,
+        cell: RankCell,
+        index: usize,
+        generation: u64,
+    ) {
+        // `cell` is the reward armed when the key went down. It must still be the shown reward
+        // under the pointer: a digit racing a pointer move in either order is dropped, not
+        // applied to the other reward.
+        if self.foreground_epoch.accepts(generation)
+            && let Some(&rank) = RewardRank::ALL.get(index)
+            && self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .is_some_and(|popup| popup.still_targets(cx, cell))
+            && let Some(key) = cell.key()
+        {
+            self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, Some(rank)));
         }
     }
 

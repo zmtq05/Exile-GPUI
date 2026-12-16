@@ -534,39 +534,43 @@ impl PictureHold {
 
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        if self
+        let held_digits = self
             .overlays
             .cheatsheet
             .as_ref()
-            .is_some_and(|popup| popup.digits != 0)
-        {
-            self.publish_cheatsheet_digits(0);
-        }
+            .is_some_and(|popup| popup.digits != 0 || popup.rank_hover().is_some());
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+        if held_digits {
+            // 다른 창(지도 위험도, 배치도, 획득 창)이 지금 가져야 할 키를 다시 정한다.
+            self.publish_shared_digits();
         }
     }
 
     /// 치트시트가 빌린 숫자 키 수를 훅에 알린다. 0이면 성유 창이 쓰던 키를 되살린다.
     /// 훅은 키를 누르는 순간 커서가 창 영역 안에 있는지 다시 확인한다.
+    /// 배신 보상 칸 위에서는 이미지 고르기 대신 그 칸의 순위 키(1~3)를 건다.
     pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
         use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
+        use exile_core::cheatsheets::RewardRank;
         if self.overlays.guide_hint.digits != 0 {
             // 배치도가 보이는 동안은 배치도가 키를 가진다. 닫힐 때 다시 나눈다.
             return;
         }
-        let rect = self
-            .overlays
-            .cheatsheet
-            .as_ref()
-            .and_then(|popup| popup.placed());
+        let popup = self.overlays.cheatsheet.as_ref();
+        let rect = popup.and_then(|popup| popup.placed());
+        let (count, id) = match popup.and_then(|popup| popup.rank_hover()) {
+            Some(cell) => (RewardRank::ALL.len() as u8, cell.digit_id()),
+            None => (count, CHEATSHEET_DIGITS),
+        };
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             match rect.filter(|_| count != 0) {
                 // 영역을 먼저 정해야 개수를 올린 순간에도 창 밖의 숫자 키가 게임으로 간다.
                 Some(rect) => {
                     hook.set_acquire_digits_rect(Some(rect));
-                    hook.set_acquire_digits(count, CHEATSHEET_DIGITS);
+                    hook.set_acquire_digits(count, id);
                 }
                 None => {
                     hook.set_acquire_digits(0, CHEATSHEET_DIGITS);
@@ -621,7 +625,12 @@ impl Coordinator {
             .cheatsheet
             .as_ref()
             .map_or(0, |popup| popup.digits);
-        match digits_owner(layouts != 0, map_rank, cheatsheet != 0) {
+        let cheatsheet_ranks = self
+            .overlays
+            .cheatsheet
+            .as_ref()
+            .is_some_and(|popup| popup.rank_hover().is_some());
+        match digits_owner(layouts != 0, map_rank, cheatsheet != 0 || cheatsheet_ranks) {
             DigitsOwner::Layouts => {
                 // 치트시트가 남긴 창 영역 제한을 풀어야 배치도 위가 아니어도 키를 받는다.
                 hook.set_acquire_digits_rect(None);

@@ -31,7 +31,7 @@ use exile_app::{
         item_menu::ItemMenuWindow,
         map_info::MapInfoView,
         map_tracker::MapTrackerView,
-        menu_widget::{MenuWidget, WidgetModules},
+        menu_widget::{MenuWidget, WidgetActive, WidgetModules},
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
         settings_window::{SettingsSection, SettingsStore, SettingsWindow},
@@ -122,6 +122,11 @@ fn capture_ui() -> Result<()> {
             Ok((name, model))
         })
         .collect::<Result<Vec<_>>>()?;
+    let timer_model = {
+        let mut settings = base.clone();
+        settings.guide.campaign_timer = true;
+        fixtures::session(&fixtures, &settings)?
+    };
     #[cfg(windows)]
     let work = {
         exile_platform::dpi::enable_per_monitor_v2()?;
@@ -183,6 +188,10 @@ fn capture_ui() -> Result<()> {
                     campaign_timer: true,
                     cheatsheets: true,
                     anoints: true,
+                    map_tracker: true,
+                    ..Default::default()
+                }, WidgetActive {
+                    guide: true,
                     map_tracker: true,
                     ..Default::default()
                 })
@@ -384,6 +393,12 @@ fn capture_ui() -> Result<()> {
                     .shot(cx, name, (440, 232), |_, cx| GuidePanel::new(xp_model, cx))
                     .await;
             }
+            let timer_model = cx.new(|_| timer_model);
+            gallery
+                .shot(cx, "guide-panel-timer", (440, 232), |_, cx| {
+                    GuidePanel::new(timer_model, cx)
+                })
+                .await;
             gallery
                 .shot(cx, "pob-notes", (440, 300), |_, cx| {
                     let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
@@ -456,6 +471,21 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "cheatsheets", (760, 540), |_, _| {
                     CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                })
+                .await;
+            gallery
+                .shot(cx, "cheatsheets-ranked", (760, 540), |_, _| {
+                    use exile_core::cheatsheets::{RewardRank, RewardRanks};
+                    CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                        .with_betrayal_ranks(Some(RewardRanks::from([
+                            ("Gravicius/transportation".into(), RewardRank::First),
+                            ("Tora/research".into(), RewardRank::First),
+                            ("Tora/transportation".into(), RewardRank::Third),
+                            ("Vorici/fortification".into(), RewardRank::Second),
+                            ("Hillock/research".into(), RewardRank::Second),
+                            ("Rin/transportation".into(), RewardRank::Third),
+                            ("Vagan/research".into(), RewardRank::Second),
+                        ])))
                 })
                 .await;
             gallery

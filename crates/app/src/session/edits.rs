@@ -290,6 +290,43 @@ impl Session {
         Ok(changed)
     }
 
+    /// The first edit starts from the built-in recommendations, so ranking one reward keeps
+    /// the rest of the defaults visible.
+    pub(crate) fn set_betrayal_rank(
+        &mut self,
+        key: String,
+        rank: Option<exile_core::cheatsheets::RewardRank>,
+    ) -> Result<bool, UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        let mut ranks = runtime
+            .state
+            .betrayal_ranks
+            .clone()
+            .unwrap_or_else(exile_core::cheatsheets::default_reward_ranks);
+        let changed = match rank {
+            Some(rank) => ranks.insert(key, rank) != Some(rank),
+            None => ranks.remove(&key).is_some(),
+        };
+        if changed {
+            runtime.state.betrayal_ranks = Some(ranks);
+            runtime.dirty = true;
+        }
+        Ok(changed)
+    }
+
+    pub(crate) fn reset_betrayal_ranks(&mut self) -> Result<bool, UiNotice> {
+        let runtime = self.bank.current_mut();
+        if !runtime.writable {
+            return Err(read_only());
+        }
+        let changed = runtime.state.betrayal_ranks.take().is_some();
+        runtime.dirty |= changed;
+        Ok(changed)
+    }
+
     /// A read-only slot can still use the filter in the open panel.
     pub(crate) fn set_gem_cut_only_eligible(&mut self, only_eligible: bool) -> bool {
         let runtime = self.bank.current_mut();

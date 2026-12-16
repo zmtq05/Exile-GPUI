@@ -107,18 +107,54 @@ pub struct WidgetModules {
     pub map_tracker: bool,
 }
 
+/// 메뉴를 연 순간 켜져 있는 기능. 켜진 버튼은 초록으로 채운다.
+#[derive(Default)]
+pub struct WidgetActive {
+    pub guide: bool,
+    pub campaign_timer: bool,
+    pub cheatsheets: bool,
+    pub anoints: bool,
+    pub notepad: bool,
+    pub alarm: bool,
+    pub map_tracker: bool,
+}
+
+impl WidgetActive {
+    /// 켜고 끄는 버튼이면 지금 켜져 있는지, 한 번 실행하고 끝나는 버튼이면 `None`.
+    fn state(&self, command: WidgetCommand) -> Option<bool> {
+        use WidgetCommand as Command;
+        match command {
+            Command::Guide => Some(self.guide),
+            Command::ToggleTimer => Some(self.campaign_timer),
+            Command::CheatSheet => Some(self.cheatsheets),
+            Command::Anoints => Some(self.anoints),
+            Command::Notepad => Some(self.notepad),
+            Command::Alarm => Some(self.alarm),
+            Command::MapTracker => Some(self.map_tracker),
+            Command::Settings
+            | Command::Calibrate
+            | Command::Restart
+            | Command::Quit
+            | Command::GuideSelect
+            | Command::ResetTimer => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct MenuWidget {
     hold: Option<Task<()>>,
     submenu: Option<SubmenuState>,
     finished: bool,
     modules: WidgetModules,
+    active: WidgetActive,
 }
 
 impl MenuWidget {
-    pub fn new(modules: WidgetModules) -> Self {
+    pub fn new(modules: WidgetModules, active: WidgetActive) -> Self {
         Self {
             modules,
+            active,
             ..Self::default()
         }
     }
@@ -258,13 +294,23 @@ impl Render for MenuWidget {
                     let Some((label, command)) = *cell else {
                         return slot;
                     };
-                    let button = widgets::button(label, ButtonKind::Normal, theme, scale)
-                        .size_full()
-                        .px(theme.px(4., scale))
-                        .bg(theme.background())
-                        .border_color(theme::LINE_STRONG)
-                        .id(label)
-                        .debug_selector(move || label.into());
+                    let on = command
+                        .and_then(|command| self.active.state(command))
+                        .unwrap_or(false);
+                    let slot = slot.when(on, |slot| {
+                        slot.debug_selector(move || format!("menu-on-{label}"))
+                    });
+                    let button = if on {
+                        widgets::button(label, ButtonKind::On, theme, scale)
+                    } else {
+                        widgets::button(label, ButtonKind::Normal, theme, scale)
+                            .bg(theme.background())
+                            .border_color(theme::LINE_STRONG)
+                    }
+                    .size_full()
+                    .px(theme.px(4., scale))
+                    .id(label)
+                    .debug_selector(move || label.into());
                     slot.child(match command {
                         Some(command) if self.selecting_submenu() => button.on_mouse_up(
                             MouseButton::Left,
@@ -390,7 +436,9 @@ mod tests {
     #[test]
     fn left_click_runs_primary_immediately() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+        let (view, cx) = app.add_window_view(|_, _| {
+            MenuWidget::new(WidgetModules::default(), WidgetActive::default())
+        });
         for label in ["가이드", "타이머", "치트시트", "맵핑 트래커"] {
             assert!(cx.debug_bounds(label).is_none(), "{label}");
         }
@@ -404,9 +452,49 @@ mod tests {
     }
 
     #[test]
+    fn only_active_toggles_are_marked_on() {
+        let mut app = test_app();
+        let modules = WidgetModules {
+            guide: true,
+            campaign_timer: true,
+            cheatsheets: true,
+            anoints: true,
+            notepad: true,
+            alarm: true,
+            map_tracker: true,
+        };
+        let active = WidgetActive {
+            guide: true,
+            map_tracker: true,
+            notepad: true,
+            ..WidgetActive::default()
+        };
+        let (_view, cx) = app.add_window_view(|_, _| MenuWidget::new(modules, active));
+        for selector in ["menu-on-가이드", "menu-on-맵핑 트래커"] {
+            assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        }
+        for selector in [
+            "menu-on-타이머",
+            "menu-on-치트시트",
+            "menu-on-성유 / 감정",
+            "menu-on-설정",
+            "menu-on-화면 보정",
+        ] {
+            assert!(cx.debug_bounds(selector).is_none(), "{selector}");
+        }
+        click(cx, "설정", MouseButton::Right);
+        assert!(cx.debug_bounds("menu-on-고정 메모").is_some());
+        for selector in ["menu-on-알람", "menu-on-재시작", "menu-on-종료"] {
+            assert!(cx.debug_bounds(selector).is_none(), "{selector}");
+        }
+    }
+
+    #[test]
     fn right_click_pins_submenu_and_left_click_runs_its_command() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+        let (view, cx) = app.add_window_view(|_, _| {
+            MenuWidget::new(WidgetModules::default(), WidgetActive::default())
+        });
         let (commands, _subscription) = track_commands(&view, cx);
         click(cx, "설정", MouseButton::Right);
         assert!(commands.borrow().is_empty());
@@ -421,7 +509,9 @@ mod tests {
     #[test]
     fn either_button_on_pinned_parent_returns_to_main_grid() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+        let (view, cx) = app.add_window_view(|_, _| {
+            MenuWidget::new(WidgetModules::default(), WidgetActive::default())
+        });
         let (commands, _subscription) = track_commands(&view, cx);
         for button in [MouseButton::Right, MouseButton::Left] {
             click(cx, "설정", MouseButton::Right);
@@ -437,7 +527,9 @@ mod tests {
     fn left_hold_release_picks_a_submenu_command_or_dismisses() {
         for pick in [true, false] {
             let mut app = test_app();
-            let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
+            let (view, cx) = app.add_window_view(|_, _| {
+                MenuWidget::new(WidgetModules::default(), WidgetActive::default())
+            });
             let (commands, _subscription) = track_commands(&view, cx);
             let center = cx.debug_bounds("설정").unwrap().center();
             let mods = Modifiers::default();

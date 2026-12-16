@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 use crate::game::Game;
 
@@ -94,6 +94,87 @@ pub enum Highlight {
     Muted,
 }
 
+/// 사용자가 매기는 배신 보상 순위. 1순위가 가장 높다.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "u8", into = "u8")]
+pub enum RewardRank {
+    First,
+    Second,
+    Third,
+}
+
+impl RewardRank {
+    pub const ALL: [Self; 3] = [Self::First, Self::Second, Self::Third];
+
+    pub fn number(self) -> u8 {
+        match self {
+            Self::First => 1,
+            Self::Second => 2,
+            Self::Third => 3,
+        }
+    }
+}
+
+impl From<RewardRank> for u8 {
+    fn from(rank: RewardRank) -> Self {
+        rank.number()
+    }
+}
+
+impl TryFrom<u8> for RewardRank {
+    type Error = String;
+
+    fn try_from(number: u8) -> Result<Self, Self::Error> {
+        Self::ALL
+            .into_iter()
+            .find(|rank| rank.number() == number)
+            .ok_or_else(|| format!("배신 보상 순위는 1~3이어야 합니다: {number}"))
+    }
+}
+
+/// 캐릭터별 배신 보상 순위. 키는 [`reward_key`]이며 없는 칸은 순위가 없다.
+pub type RewardRanks = BTreeMap<String, RewardRank>;
+
+/// 대원 영문 이름과 부서로 만든 저장 키. 한국어 번역이 바뀌어도 유지된다.
+pub fn reward_key(row: &SheetRow, cell: &SheetColumn) -> String {
+    let division = match cell.header {
+        "수송" => "transportation",
+        "방어" => "fortification",
+        "연구" => "research",
+        "개입" => "intervention",
+        other => other,
+    };
+    format!("{}/{division}", row.subtitle)
+}
+
+/// 기본 추천(3.30 강조 칸)을 1순위로 옮긴 순위표. 사용자가 처음 순위를 바꿀 때 출발점이 된다.
+pub fn default_reward_ranks() -> RewardRanks {
+    BETRAYAL
+        .rows
+        .iter()
+        .flat_map(|row| {
+            row.cells
+                .iter()
+                .filter(|cell| cell.highlight == Highlight::High)
+                .map(move |cell| (reward_key(row, cell), RewardRank::First))
+        })
+        .collect()
+}
+
+/// `ranks`가 없으면 데이터의 기본 추천을 1순위로 본다.
+pub fn cell_rank(
+    ranks: Option<&RewardRanks>,
+    row: &SheetRow,
+    cell: &SheetColumn,
+) -> Option<RewardRank> {
+    match ranks {
+        Some(ranks) => ranks.get(&reward_key(row, cell)).copied(),
+        None => (cell.highlight == Highlight::High).then_some(RewardRank::First),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SheetColumn {
     pub header: &'static str,
@@ -177,11 +258,15 @@ fn normalized_row_fields(tab: SheetTab) -> &'static [Vec<String>] {
     })
 }
 
+/// `ranks`는 배신 탭의 사용자 순위다. 다른 탭에서는 무시하고 데이터의 강조를 쓴다.
 pub fn filter_tab_rows(
     tab: SheetTab,
     high_only: bool,
     category_query: Option<&str>,
+    ranks: Option<&RewardRanks>,
 ) -> Vec<&'static SheetRow> {
+    let ranks = ranks.filter(|_| tab == SheetTab::Betrayal);
+    let ranked = |row: &SheetRow, cell: &SheetColumn| cell_rank(ranks, row, cell).is_some();
     let focus = tab.focused_header(category_query);
     // 엔드게임 콘텐츠 칩은 본문(예: 심연의 "균열을 닫으면")이 아니라 행 이름만 고른다.
     let row_name = (tab == SheetTab::EndgameMechanics)
@@ -201,23 +286,15 @@ pub fn filter_tab_rows(
         .filter(|(index, row)| {
             if let Some(name) = row_name {
                 return row.name == name
-                    && (!high_only
-                        || row
-                            .cells
-                            .iter()
-                            .any(|cell| cell.highlight == Highlight::High));
+                    && (!high_only || row.cells.iter().any(|cell| ranked(row, cell)));
             }
             if let Some(header) = focus {
-                return row.cells.iter().any(|cell| {
-                    cell.header == header && (!high_only || cell.highlight == Highlight::High)
-                });
-            }
-            if high_only
-                && !row
+                return row
                     .cells
                     .iter()
-                    .any(|cell| cell.highlight == Highlight::High)
-            {
+                    .any(|cell| cell.header == header && (!high_only || ranked(row, cell)));
+            }
+            if high_only && !row.cells.iter().any(|cell| ranked(row, cell)) {
                 return false;
             }
             text_filter.is_none_or(|(query, fields)| {
@@ -294,7 +371,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::Betrayal,
     title: "불멸자 연합",
-    summary: "3.30 안전가옥 보상. 강조된 부서는 대원별 추천 배치이며, 보상은 대원 등급에 따라 달라집니다.",
+    summary: "3.30 안전가옥 보상. 색은 캐릭터별 배치 순위이고, 칸 위에서 1~3 키로 바꿉니다. 보상은 대원 등급에 따라 달라집니다.",
     rows: &[
         member!(
             "그라비시우스",

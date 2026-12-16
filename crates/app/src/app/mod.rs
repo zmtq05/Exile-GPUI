@@ -498,6 +498,10 @@ enum MenuInput {
     GuideSize(PhysicalSize),
     GuideDragStart(PhysicalPoint),
     GuideResetPosition,
+    /// 가이드의 타이머 버튼을 눌렀다. `reset`이면 초기화, 아니면 시작·정지다.
+    GuideTimer {
+        reset: bool,
+    },
     NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         layout: bool,
@@ -585,6 +589,11 @@ enum MenuInput {
         generation: u64,
     },
     CheatSheetDigit {
+        index: usize,
+        generation: u64,
+    },
+    BetrayalRankDigit {
+        cell: crate::ui::cheatsheets::RankCell,
         index: usize,
         generation: u64,
     },

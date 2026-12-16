@@ -1,13 +1,13 @@
 //! 가이드 창 끌어 옮기기.
 //!
-//! 가이드 창은 평소 클릭이 게임으로 통과한다(Passive). 커서가 이동 손잡이 위에 있을 때만
-//! 창이 클릭을 받게(Interactive) 바꾸고, 손잡이를 누른 뒤에는 버튼을 뗄 때까지 커서를
+//! 가이드 창은 평소 클릭이 게임으로 통과한다(Passive). 커서가 이동 손잡이나 타이머 버튼
+//! 위에 있을 때만 창이 클릭을 받게(Interactive) 바꾸고, 손잡이를 누른 뒤에는 버튼을 뗄 때까지 커서를
 //! 따라 옮긴다. 창 밖으로 빠르게 끌어도 놓치지 않도록 이동은 창 이벤트가 아니라 커서 위치와
 //! 버튼 상태를 매 틱 읽어 정한다.
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
 
-use crate::ui::guide_panel::DragHandle;
+use crate::ui::guide_panel::GuideHitAreas;
 
 /// 커서가 가이드 창에서 이만큼 안쪽이면 손잡이 확인을 자주 한다.
 const NEAR_MARGIN: i64 = 48;
@@ -55,7 +55,7 @@ pub(crate) struct MovePoll {
 
 #[derive(Default)]
 pub(crate) struct GuideMover {
-    handle: DragHandle,
+    areas: GuideHitAreas,
     interactive: bool,
     drag: Option<Drag>,
     near: bool,
@@ -70,9 +70,9 @@ fn contains(rect: PhysicalRect, margin: i64, point: PhysicalPoint) -> bool {
 }
 
 impl GuideMover {
-    pub(crate) fn new(handle: DragHandle) -> Self {
+    pub(crate) fn new(areas: GuideHitAreas) -> Self {
         Self {
-            handle,
+            areas,
             ..Self::default()
         }
     }
@@ -140,14 +140,14 @@ impl GuideMover {
         }
         self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
         let hovering = cursor.is_some_and(|cursor| {
-            self.handle.get().is_some_and(|handle| {
+            self.areas.iter().any(|area| {
                 contains(
                     PhysicalRect {
-                        x: guide.x.saturating_add(handle.x),
-                        y: guide.y.saturating_add(handle.y),
-                        ..handle
+                        x: guide.x.saturating_add(area.x),
+                        y: guide.y.saturating_add(area.y),
+                        ..area
                     },
-                    // 클릭을 받는 범위가 GPUI가 누름을 받는 손잡이 영역과 같아야 한다.
+                    // 클릭을 받는 범위가 GPUI가 누름을 받는 영역과 같아야 한다.
                     // 더 넓으면 그 여백을 누를 때 게임도 가이드도 클릭을 받지 못한다.
                     0,
                     cursor,
@@ -185,15 +185,22 @@ mod tests {
     };
 
     fn mover() -> GuideMover {
-        let handle = DragHandle::default();
+        let areas = GuideHitAreas::default();
         // 손잡이는 창 오른쪽 아래, 창 기준 (400, 180)부터 12×14.
-        handle.set(Some(PhysicalRect {
+        areas.grip.set(Some(PhysicalRect {
             x: 400,
             y: 180,
             width: 12,
             height: 14,
         }));
-        GuideMover::new(handle)
+        // 타이머 버튼은 창 왼쪽 아래, 창 기준 (10, 180)부터 17×15.
+        areas.timer.set(Some(PhysicalRect {
+            x: 10,
+            y: 180,
+            width: 17,
+            height: 15,
+        }));
+        GuideMover::new(areas)
     }
 
     fn at(x: i32, y: i32) -> Option<PhysicalPoint> {
@@ -225,6 +232,25 @@ mod tests {
         assert_eq!(poll.set_interactive, Some(true));
         let poll = mover.poll(Some(GUIDE), CLIENT, at(1152, 1045), false);
         assert_eq!(poll.set_interactive, Some(false));
+    }
+
+    #[test]
+    fn the_timer_takes_clicks_only_while_shown() {
+        let mut mover = mover();
+        // 타이머 버튼은 화면 (750, 1040)부터 17×15다.
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(749, 1045), false);
+        assert_eq!(poll.set_interactive, None);
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(750, 1040), false);
+        assert_eq!(poll.set_interactive, Some(true));
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(766, 1054), false);
+        assert_eq!(poll.set_interactive, None);
+        // 버튼 옆 타이머 글자 위는 게임으로 통과한다.
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(767, 1054), false);
+        assert_eq!(poll.set_interactive, Some(false));
+        // 타이머가 꺼져 버튼이 없으면 그 자리도 게임으로 통과한다.
+        mover.areas.timer.set(None);
+        let poll = mover.poll(Some(GUIDE), CLIENT, at(800, 1045), false);
+        assert_eq!(poll.set_interactive, None);
     }
 
     #[test]

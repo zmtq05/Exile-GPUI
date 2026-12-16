@@ -5,7 +5,9 @@ use exile_app::{
     session::Session,
     slots::SlotBank,
     ui::{
-        DebugState, GuidePanel, SessionModel, guide_panel::GuidePanelEvent, icon_set::IconSet,
+        DebugState, GuidePanel, SessionModel,
+        guide_panel::{GuidePanelEvent, RESET_CONFIRM},
+        icon_set::IconSet,
         theme::Theme,
     },
 };
@@ -16,7 +18,7 @@ use exile_core::{
     log::LogEvent,
     settings::Settings,
 };
-use gpui::{AppContext, TestAppContext, px, size};
+use gpui::{AppContext, MouseButton, TestAppContext, px, size};
 
 fn content(width: u32, height: u32) -> PhysicalSize {
     PhysicalSize { width, height }
@@ -580,13 +582,18 @@ fn footer_shows_the_next_pob_milestone_level() {
     assert!(cx.debug_bounds("guide-next-pob").is_none());
 }
 
-#[test]
-fn drag_handle_reports_where_it_was_drawn() {
+fn clickable_session(campaign_timer: bool) -> Session {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
     let guide = guide("가");
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.campaign_timer = campaign_timer;
+    Session::new(pack, guide, bank, &settings).unwrap()
+}
+
+fn clickable_app(session: Session) -> (TestAppContext, gpui::Entity<SessionModel>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let mut app = TestAppContext::single();
     app.update(|cx| {
         cx.set_global(Theme {
@@ -601,18 +608,123 @@ fn drag_handle_reports_where_it_was_drawn() {
         debug: DebugState::default(),
         force_redraw: false,
     });
+    (app, model)
+}
+
+/// 클릭을 받는 영역은 그려진 영역을 넘지 않는다.
+fn assert_inside(area: PhysicalRect, drawn: gpui::Bounds<gpui::Pixels>, scale: f32) {
+    assert_eq!(area.x, (f32::from(drawn.left()) * scale).ceil() as i32);
+    assert_eq!(area.y, (f32::from(drawn.top()) * scale).ceil() as i32);
+    assert!(area.x as f32 + area.width as f32 <= f32::from(drawn.right()) * scale);
+    assert!(area.y as f32 + area.height as f32 <= f32::from(drawn.bottom()) * scale);
+    assert!(area.width > 0 && area.height > 0);
+}
+
+#[test]
+fn drag_handle_reports_where_it_was_drawn() {
+    let (mut app, model) = clickable_app(clickable_session(false));
     let (panel, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
-    let handle = panel
-        .read_with(cx, |panel, _| panel.drag_handle())
-        .get()
-        .unwrap();
+    let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
-    assert_eq!(handle.x, (f32::from(drawn.left()) * scale).ceil() as i32);
-    assert_eq!(handle.y, (f32::from(drawn.top()) * scale).ceil() as i32);
-    // 클릭 투과를 끄는 영역은 손잡이가 그려진 영역을 넘지 않는다.
-    assert!(handle.x as f32 + handle.width as f32 <= f32::from(drawn.right()) * scale);
-    assert!(handle.y as f32 + handle.height as f32 <= f32::from(drawn.bottom()) * scale);
-    assert!(handle.width > 0 && handle.height > 0);
+    assert_inside(areas.grip.get().unwrap(), drawn, scale);
+    // 타이머가 꺼져 있으면 버튼이 없다.
+    assert!(cx.debug_bounds("guide-timer-button:false").is_none());
+    assert_eq!(areas.timer.get(), None);
+}
+
+#[test]
+fn clicking_the_timer_button_asks_to_toggle_it() {
+    let (mut app, model) = clickable_app(clickable_session(true));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let (panel, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if !matches!(event, GuidePanelEvent::ContentSize(_)) {
+                seen.borrow_mut().push(*event);
+            }
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    cx.run_until_parked();
+    let drawn = cx.debug_bounds("guide-timer-button:false").unwrap();
+    let text = cx.debug_bounds("guide-campaign-timer").unwrap();
+    let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert_inside(areas.timer.get().unwrap(), drawn, scale);
+    // 버튼은 타이머 글자 왼쪽에 따로 있고 글자를 덮지 않는다.
+    assert!(drawn.right() <= text.left());
+    cx.simulate_click(text.center(), Default::default());
+    assert!(events.borrow().is_empty());
+    cx.simulate_click(drawn.center(), Default::default());
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
+    events.borrow_mut().clear();
+
+    // 우클릭 한 번은 버튼만 붉게 바꾸고, 시간이 지나면 돌아온다.
+    let right_click = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_down(drawn.center(), MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(drawn.center(), MouseButton::Right, Default::default());
+        cx.run_until_parked();
+    };
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
+    cx.executor().advance_clock(RESET_CONFIRM);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+
+    // 붉은 동안 평소처럼 왼쪽 클릭하면 확인을 거두고 시작·정지만 한다.
+    cx.simulate_click(drawn.center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    events.borrow_mut().clear();
+
+    // 붉은 동안 같은 우클릭을 한 번 더 하면 초기화한다.
+    right_click(cx);
+    right_click(cx);
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    events.borrow_mut().clear();
+
+    // 다른 슬롯으로 바꾸면 앞 슬롯의 확인은 쓰지 않는다.
+    let first = model.read_with(cx, |model, _| model.session.active_slot());
+    right_click(cx);
+    model.update(cx, |model, cx| {
+        let slot = model.session.add_slot().unwrap();
+        model.session.select_slot(slot).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
+
+    // 앞 슬롯으로 돌아와도 그 슬롯의 이전 확인은 되살아나지 않는다.
+    let back = |cx: &mut gpui::VisualTestContext, slot| {
+        model.update(cx, |model, cx| {
+            model.session.select_slot(slot).unwrap();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let second = model.read_with(cx, |model, _| model.session.active_slot());
+    back(cx, first);
+    back(cx, second);
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+
+    // 설정에서 타이머를 끄면 클릭 영역도 사라진다.
+    model.update(cx, |model, cx| {
+        model.session = clickable_session(false);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(areas.timer.get(), None);
 }

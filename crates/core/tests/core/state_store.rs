@@ -55,6 +55,37 @@ fn slot_map_mod_dangers_round_trip_and_are_omitted_when_empty() {
     assert_eq!(saved["map_mod_dangers"]["no_regen"], "critical");
     assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
 }
+#[test]
+fn slot_betrayal_ranks_round_trip_as_numbers_and_are_omitted_until_set() {
+    use exile_core::cheatsheets::RewardRank;
+    let default = SlotState::default();
+    assert!(
+        serde_json::to_value(&default)
+            .unwrap()
+            .get("betrayal_ranks")
+            .is_none()
+    );
+    let mut slot = default;
+    slot.betrayal_ranks = Some(BTreeMap::from([
+        ("Tora/research".into(), RewardRank::First),
+        ("Vorici/fortification".into(), RewardRank::Third),
+    ]));
+    let saved = serde_json::to_value(&slot).unwrap();
+    assert_eq!(saved["betrayal_ranks"]["Tora/research"], 1);
+    assert_eq!(saved["betrayal_ranks"]["Vorici/fortification"], 3);
+    assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
+
+    // An emptied ranking is still the user's choice, not the built-in default.
+    slot.betrayal_ranks = Some(BTreeMap::new());
+    let saved = serde_json::to_value(&slot).unwrap();
+    assert_eq!(saved["betrayal_ranks"], serde_json::json!({}));
+    assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
+
+    let mut invalid = serde_json::to_value(&slot).unwrap();
+    invalid["betrayal_ranks"] = serde_json::json!({ "Tora/research": 4 });
+    assert!(serde_json::from_value::<SlotState>(invalid).is_err());
+}
+
 impl TestDir {
     fn new() -> Self {
         Self(tempfile::tempdir().unwrap())
