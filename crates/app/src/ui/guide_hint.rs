@@ -6,8 +6,6 @@ use std::{
     time::SystemTime,
 };
 
-use std::rc::Rc;
-
 use exile_core::{
     geometry::PhysicalRect,
     layouts::{LayoutView, Orientation, ZoneFile},
@@ -174,7 +172,8 @@ pub struct GuideHintPictures {
     layouts: bool,
     factor: f32,
     gap: f32,
-    on_action: Option<Rc<dyn Fn(LayoutAction)>>,
+    // 그림은 배경 스레드에서 읽어 넘기므로 `Send`여야 한다.
+    on_action: Option<Arc<dyn Fn(LayoutAction) + Send + Sync>>,
 }
 
 /// 돌리고 뒤집은 그림을 새로 만든다. 원본은 그림 캐시에 그대로 둔다.
@@ -290,11 +289,11 @@ impl GuideHintPictures {
         mut self,
         factor: f32,
         gap: f32,
-        on_action: impl Fn(LayoutAction) + 'static,
+        on_action: impl Fn(LayoutAction) + Send + Sync + 'static,
     ) -> Self {
         self.factor = factor;
         self.gap = gap;
-        self.on_action = Some(Rc::new(on_action));
+        self.on_action = Some(Arc::new(on_action));
         self
     }
 
@@ -510,6 +509,12 @@ impl Render for GuideHintPictures {
     }
 }
 
+// 배경 스레드에서 읽은 그림을 채널로 넘긴다. Windows 밖에서도 빌드할 때 잡히게 둔다.
+const _: fn() = || {
+    fn send<T: Send>() {}
+    send::<LoadedHints>();
+};
+
 pub(crate) struct LoadedHints {
     pub(crate) layouts: Option<GuideHintPictures>,
     pub(crate) hint: Option<GuideHintPictures>,
@@ -570,14 +575,14 @@ impl GuideHintWindow {
         target: HintTarget,
         scale: f32,
         foreground: impl FnOnce() -> bool,
-        on_layout_action: impl Fn(LayoutAction) + 'static,
+        on_layout_action: impl Fn(LayoutAction) + Send + Sync + 'static,
     ) -> anyhow::Result<Option<Self>> {
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
         let keys = pictures.key_count();
         let files = std::mem::take(&mut pictures.files);
         if layouts {
-            pictures.on_action = Some(Rc::new(on_layout_action));
+            pictures.on_action = Some(Arc::new(on_layout_action));
         }
         let Some(plan) = Self::plan(&sizes, layouts, target) else {
             return Ok(None);
