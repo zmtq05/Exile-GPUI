@@ -49,14 +49,18 @@ pub fn guide_rect(
         .filter(|&anchor| anchor > top)
         .unwrap_or(bottom - (i64::from(client.height) + 25) / 50)
         .min(bottom);
-    let height = content_height.min((anchor - top) as u32);
+    // 내용 높이를 게임 창 안에서 먼저 확보한다. 저장한 아래쪽이 높아 위가 모자라면
+    // 아래쪽 기준을 버리고 창을 내려서, 긴 페이지가 잘려 바닥줄(손잡이)이 가려지지 않게 한다.
+    let height = content_height.min(client.height);
     PhysicalRect {
         x: x.clamp(
             i64::from(client.x),
             i64::from(client.x) + i64::from(client.width - width),
         )
         .min(i64::from(i32::MAX)) as i32,
-        y: (anchor - i64::from(height)).min(i64::from(i32::MAX)) as i32,
+        y: (anchor - i64::from(height))
+            .max(top)
+            .min(i64::from(i32::MAX)) as i32,
         width,
         height,
     }

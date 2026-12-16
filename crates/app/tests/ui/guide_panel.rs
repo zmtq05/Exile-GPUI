@@ -83,14 +83,38 @@ fn saved_guide_keeps_its_outer_edge_and_grows_up_to_client_top() {
             height: 200,
         }
     );
+    // 위쪽 공간보다 긴 내용은 자르지 않고 창 맨 위에 붙여 아래로 늘린다.
     assert_eq!(
         guide_rect(client, Some(saved), content(700, 900), 14),
         PhysicalRect {
             y: 100,
-            height: 400,
+            height: 900,
             ..saved
         }
     );
+}
+
+#[test]
+fn a_short_guide_saved_at_the_top_shows_a_longer_page_in_full() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    // 짧은 페이지를 게임 창 맨 위로 끌어다 놓은 위치.
+    let short = guide_rect(client, None, content(440, 120), 14);
+    let saved = PhysicalRect {
+        y: client.y,
+        ..short
+    };
+    let long = guide_rect(client, Some(saved), content(440, 400), 14);
+    assert_eq!(long.height, 400);
+    assert_eq!(long.y, client.y);
+    assert_eq!(long.x, saved.x);
+    // 게임 창보다 긴 내용만 게임 창 높이로 자른다.
+    let huge = guide_rect(client, Some(saved), content(440, 5000), 14);
+    assert_eq!((huge.y, huge.height), (client.y, client.height));
 }
 
 #[test]
