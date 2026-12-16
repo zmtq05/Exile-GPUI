@@ -24,17 +24,24 @@ pub enum GuidePanelEvent {
     DragStart(PhysicalPoint),
     /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
     ResetPosition,
+    /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
+    ToggleTimer,
 }
 
-/// 가이드 창에서 누를 수 있는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
-/// 게임으로 통과한다.
+/// 가이드 창에서 클릭을 받는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
+/// 게임으로 통과하므로 조정자가 커서가 이 영역 중 하나에 올라올 때만 창이 클릭을 받게 바꾼다.
 #[derive(Debug, Default)]
 pub struct HitAreas {
-    /// 이동 손잡이. 조정자가 커서가 이 위에 올라올 때만 창이 클릭을 받게 바꾼다.
+    /// 이동 손잡이.
     pub grip: Cell<Option<PhysicalRect>>,
-    /// 캠페인 타이머. 창은 계속 클릭을 통과시키고, 입력 훅이 이 위의 왼쪽 클릭만
-    /// 가로채 우클릭·가운데 클릭은 게임에 간다. 타이머가 꺼졌거나 끝났으면 None.
+    /// 타이머 시작·정지 버튼. 타이머가 꺼졌거나 끝났으면 None.
     pub timer: Cell<Option<PhysicalRect>>,
+}
+
+impl HitAreas {
+    pub fn iter(&self) -> impl Iterator<Item = PhysicalRect> {
+        [self.grip.get(), self.timer.get()].into_iter().flatten()
+    }
 }
 
 pub type GuideHitAreas = Rc<HitAreas>;
@@ -107,6 +114,52 @@ fn grip(theme: &Theme, scale: f32) -> gpui::Div {
         .pb(theme.px(2., scale))
         .child(column())
         .child(column())
+}
+
+/// 타이머 시작·정지 버튼. 멈춰 있으면 재생 삼각형, 도는 중이면 일시정지 막대 두 개를
+/// 그린다. 글꼴에 기대지 않는다. 크기와 여백은 이동 손잡이와 같게 맞춰
+/// 기호 높이가 바닥줄 글자의 대문자 높이와 같다.
+fn timer_button(running: bool, theme: &Theme, scale: f32) -> gpui::Div {
+    let height = theme.px(9., scale);
+    let pad_x = theme.px(5., scale);
+    let glyph = if running {
+        let bar = || div().w(theme.px(2.5, scale)).h(height).bg(theme::DIM_TEXT);
+        div()
+            .flex()
+            .gap(theme.px(2., scale))
+            .child(bar())
+            .child(bar())
+            .into_any_element()
+    } else {
+        gpui::canvas(
+            |_, _, _| (),
+            |bounds, _, window, _| {
+                let mut path = gpui::PathBuilder::fill();
+                path.move_to(bounds.origin);
+                path.line_to(bounds.bottom_left());
+                path.line_to(gpui::point(
+                    bounds.right(),
+                    bounds.top() + bounds.size.height / 2.,
+                ));
+                path.close();
+                match path.build() {
+                    Ok(path) => window.paint_path(path, theme::DIM_TEXT),
+                    Err(error) => log::warn!("타이머 버튼을 그리지 못했습니다: {error}"),
+                }
+            },
+        )
+        .w(theme.px(7., scale))
+        .h(height)
+        .into_any_element()
+    };
+    div()
+        .flex()
+        .px(pad_x)
+        .mx(-pad_x)
+        // 손잡이와 같이 대문자 높이의 가운데에 맞춘다.
+        .pt(theme.px(4., scale))
+        .pb(theme.px(2., scale))
+        .child(glyph)
 }
 
 impl Render for GuidePanel {
@@ -241,6 +294,19 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Completed => theme::BONE,
                 TimerStatus::Stopped => theme::MUTED_TEXT,
             };
+            // 끝난 타이머는 다시 시작할 수 없으니 버튼 없이 기록만 보인다.
+            if timer.status != TimerStatus::Completed {
+                let timer_tx = cx.weak_entity();
+                footer = footer.child(
+                    timer_button(timer.status == TimerStatus::Running, theme, scale)
+                        .debug_selector(|| "guide-timer-button".into())
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            let _ = timer_tx.update(cx, |_, cx| {
+                                cx.emit(GuidePanelEvent::ToggleTimer);
+                            });
+                        }),
+                );
+            }
             footer = footer.child(
                 small(color)
                     .debug_selector(|| "guide-campaign-timer".into())
@@ -311,8 +377,7 @@ impl Render for GuidePanel {
             );
         }
         let areas = Rc::clone(&self.areas);
-        // 끝난 타이머는 다시 시작할 수 없으니 기록만 보이고 클릭을 가로채지 않는다.
-        let timer_clickable = timer
+        let timer_button_shown = timer
             .as_ref()
             .is_some_and(|timer| timer.status != TimerStatus::Completed);
         let grip_tx = cx.weak_entity();
@@ -336,8 +401,8 @@ impl Render for GuidePanel {
             )
             .on_children_prepainted(move |bounds, window, _| {
                 let scale = window.scale_factor();
-                // 타이머는 바닥줄 첫 칸, 손잡이는 마지막 칸이다.
-                let timer = bounds.first().filter(|_| timer_clickable);
+                // 타이머 버튼은 바닥줄 첫 칸, 손잡이는 마지막 칸이다.
+                let timer = bounds.first().filter(|_| timer_button_shown);
                 areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
                 areas
                     .grip

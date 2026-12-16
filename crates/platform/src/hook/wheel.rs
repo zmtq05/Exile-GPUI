@@ -39,8 +39,6 @@ pub enum MouseEvent {
     LinksWheel {
         up: bool,
     },
-    /// 가이드 캠페인 타이머를 왼쪽 버튼으로 눌렀다.
-    GuideClick,
     Button {
         button: MouseButton,
         down: bool,

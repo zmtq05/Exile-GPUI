@@ -8,8 +8,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
+    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::HookEvent;
@@ -31,15 +31,12 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
 }
 
 /// 게임이 전경이고 다중 세트 젬 링크가 보이면 기본 모드에서도 휠을 본다.
-/// 가이드 타이머가 보이거나 그 위에서 누른 버튼을 아직 떼지 않았으면 클릭을 본다.
-pub(super) fn overlay_needs_mouse(s: &State) -> bool {
-    s.guide_click_held
-        || (s.game_foreground
-            && (s.controls.links_wheel_active() || s.controls.guide_click_active()))
+pub(super) fn links_wheel_needs_mouse(s: &State) -> bool {
+    s.game_foreground && s.controls.links_wheel_active()
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
-    if !s.tree_mouse.needs_hook(Mode::Default) && !overlay_needs_mouse(s) {
+    if !s.tree_mouse.needs_hook(Mode::Default) && !links_wheel_needs_mouse(s) {
         uninstall_mouse_hook(s);
     }
     publish_mouse_state(s);
@@ -47,8 +44,6 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
 
 pub(super) fn uninstall_mouse_hook(s: &mut State) {
     if let Some(hook) = s.mouse_hook.take() {
-        // 훅이 없으면 짝이 되는 뗌을 볼 수 없다.
-        s.guide_click_held = false;
         s.controls.clear_menu_ready();
         (s.unhook_mouse)(hook);
     }
@@ -114,13 +109,8 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         };
         if message != WM_MOUSEMOVE
             && !refresh_foreground(s)
-            && !matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP)
+            && !matches!(message, WM_RBUTTONUP | WM_MBUTTONUP)
         {
-            return;
-        }
-        if message == WM_LBUTTONUP && s.guide_click_held {
-            s.guide_click_held = false;
-            consumed = true;
             return;
         }
         if message == WM_LBUTTONDOWN
@@ -136,20 +126,6 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             && let Some(id) = s.controls.escape_menu.outside(point)
         {
             s.emit(HookEvent::DismissEscapeMenu { id });
-        }
-        if message == WM_LBUTTONDOWN {
-            // 뗌을 놓쳤으면 다음 누름에서 잊는다.
-            s.guide_click_held = false;
-            if s.game_foreground && s.controls.guide_click_hit(point) {
-                consumed = s
-                    .event_retry
-                    .accepts_input(&s.tx, &s.stats, s.game_foreground);
-                if consumed {
-                    s.guide_click_held = true;
-                    s.emit(HookEvent::Mouse(MouseEvent::GuideClick));
-                }
-                return;
-            }
         }
         let token = s.observe_mode();
         let mode = mode_from_token(token);
