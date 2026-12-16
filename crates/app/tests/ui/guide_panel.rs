@@ -582,7 +582,10 @@ fn drag_handle_reports_where_it_was_drawn() {
     let (panel, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
-    let handle = panel.read_with(cx, |panel, _| panel.drag_handle()).get().unwrap();
+    let handle = panel
+        .read_with(cx, |panel, _| panel.drag_handle())
+        .get()
+        .unwrap();
     let scale = cx.update(|window, _| window.scale_factor());
     assert_eq!(handle.x, (f32::from(drawn.left()) * scale).floor() as i32);
     assert_eq!(handle.y, (f32::from(drawn.top()) * scale).floor() as i32);
