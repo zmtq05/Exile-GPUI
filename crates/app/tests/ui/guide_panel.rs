@@ -174,12 +174,14 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
+    assert!(cx.debug_bounds("guide-xp-safe").is_some());
     model.update(cx, |model, cx| {
         model.session.apply_log(&area(25), 0);
         cx.notify();
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
+    assert!(cx.debug_bounds("guide-xp-safe").is_none());
 
     model.update(cx, |model, cx| {
         model.session.reload_guide(self::guide("가")).unwrap();
@@ -214,8 +216,9 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
     let sink = sizes.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentSize(size) = *event;
-            sink.borrow_mut().push(size.width);
+            if let GuidePanelEvent::ContentSize(size) = *event {
+                sink.borrow_mut().push(size.width);
+            }
         })
         .detach();
         GuidePanel::new(model.clone(), cx)
@@ -337,8 +340,9 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let sink = heights.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
-            let GuidePanelEvent::ContentSize(PhysicalSize { height, .. }) = *event;
-            sink.borrow_mut().push(height);
+            if let GuidePanelEvent::ContentSize(PhysicalSize { height, .. }) = *event {
+                sink.borrow_mut().push(height);
+            }
         })
         .detach();
         GuidePanel::new(model.clone(), cx)
@@ -552,4 +556,35 @@ fn footer_shows_the_next_pob_milestone_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
+}
+
+#[test]
+fn drag_handle_reports_where_it_was_drawn() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let guide = guide("가");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&dir));
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (panel, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
+    let handle = panel.read_with(cx, |panel, _| panel.drag_handle()).get().unwrap();
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert_eq!(handle.x, (f32::from(drawn.left()) * scale).floor() as i32);
+    assert_eq!(handle.y, (f32::from(drawn.top()) * scale).floor() as i32);
+    assert!(handle.width > 0 && handle.height > 0);
 }

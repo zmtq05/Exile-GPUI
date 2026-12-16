@@ -1,4 +1,5 @@
 mod coordinator;
+mod guide_mover;
 mod item_menu;
 mod lab_import;
 mod menu_widget;
@@ -289,6 +290,29 @@ impl RuntimeAppState {
             .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
     }
 
+    /// `None`이면 저장한 위치를 지워 기본 위치(하단 중앙)로 돌린다.
+    fn save_guide_rect(
+        &mut self,
+        rect: Option<PhysicalRect>,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        let rects = &mut self.saved.value.window_rects;
+        match rect {
+            Some(rect) => {
+                rects.insert("guide".into(), rect.into());
+            }
+            None => {
+                rects.remove("guide")?;
+            }
+        }
+        self.saved.value.active_slot = active_slot;
+        queue
+            .filter(|_| self.saved.writable)
+            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+
     fn save_tree_opacity(
         &mut self,
         opacity: u8,
@@ -464,6 +488,8 @@ enum MenuInput {
     StartPatch(Option<String>),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideSize(PhysicalSize),
+    GuideDragStart(PhysicalPoint),
+    GuideResetPosition,
     NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         layout: bool,
