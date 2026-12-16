@@ -12,6 +12,7 @@ use serde::{
 
 use super::{StoreError, Versioned};
 use crate::{
+    cheatsheets::RewardRanks,
     guide::Conditions,
     ids::{AreaId, GemId, StepId},
     map_info::MapModOverrides,
@@ -63,6 +64,8 @@ pub struct SlotState {
     pub tree_stage: u32,
     pub campaign_timer: CampaignTimer,
     pub map_mod_dangers: MapModOverrides,
+    /// `None` until the user ranks a Betrayal reward; the built-in recommendations apply.
+    pub betrayal_ranks: Option<RewardRanks>,
 }
 
 impl Default for SlotState {
@@ -85,6 +88,7 @@ impl Default for SlotState {
             tree_stage: 0,
             campaign_timer: CampaignTimer::default(),
             map_mod_dangers: MapModOverrides::new(),
+            betrayal_ranks: None,
         }
     }
 }
@@ -115,6 +119,8 @@ struct StoredSlot {
     campaign_timer: CampaignTimer,
     #[serde(default)]
     map_mod_dangers: MapModOverrides,
+    #[serde(default)]
+    betrayal_ranks: Option<RewardRanks>,
 }
 
 fn read_tree_selection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<bool>>, D::Error> {
@@ -142,6 +148,7 @@ impl<'de> Deserialize<'de> for SlotState {
             tree_stage: s.tree_stage,
             campaign_timer: s.campaign_timer,
             map_mod_dangers: s.map_mod_dangers,
+            betrayal_ranks: s.betrayal_ranks,
         })
     }
 }
@@ -155,7 +162,8 @@ impl Serialize for SlotState {
                 + usize::from(self.last_level.is_some())
                 + usize::from(self.gem_cut_only_eligible)
                 + usize::from(!self.permanent_bonuses.is_empty())
-                + usize::from(!self.map_mod_dangers.is_empty()),
+                + usize::from(!self.map_mod_dangers.is_empty())
+                + usize::from(self.betrayal_ranks.is_some()),
         )?;
         slot.serialize_field("format_version", &self.format_version)?;
         slot.serialize_field("character_name", &self.character_name)?;
@@ -184,6 +192,9 @@ impl Serialize for SlotState {
         }
         if !self.map_mod_dangers.is_empty() {
             slot.serialize_field("map_mod_dangers", &self.map_mod_dangers)?;
+        }
+        if let Some(ranks) = &self.betrayal_ranks {
+            slot.serialize_field("betrayal_ranks", ranks)?;
         }
         slot.end()
     }

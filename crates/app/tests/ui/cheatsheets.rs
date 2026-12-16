@@ -1,10 +1,13 @@
 use std::{cell::RefCell, fs, rc::Rc};
 
 use exile_app::ui::{
-    cheatsheets::{CheatSheetEvent, CheatSheetView, UserSheetEntry, scan_user_sheets},
+    cheatsheets::{CheatSheetEvent, CheatSheetView, RankCell, UserSheetEntry, scan_user_sheets},
     theme::{self, Theme},
 };
-use exile_core::{cheatsheets::SheetTab, game::Game};
+use exile_core::{
+    cheatsheets::{RewardRank, RewardRanks, SheetTab},
+    game::Game,
+};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 fn open(
@@ -520,4 +523,94 @@ fn betrayal_columns_align_and_legend_stays_below_the_table() {
     }
     assert!(legend.top() > header.bottom());
     assert!(cx.debug_bounds("cheatsheet-data-3.30").is_some());
+}
+
+fn open_ranked(
+    app: &mut TestAppContext,
+    ranks: Option<RewardRanks>,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_betrayal_ranks(ranks)
+    });
+    cx.simulate_resize(size(px(760.), px(540.)));
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[test]
+fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
+    let mut app = TestAppContext::single();
+    let ranks = RewardRanks::from([
+        ("Aisling/intervention".into(), RewardRank::Third),
+        ("Tora/research".into(), RewardRank::Second),
+    ]);
+    let (view, cx) = open_ranked(&mut app, Some(ranks));
+    assert!(cx.debug_bounds("cheatsheet-rank-아이슬링-개입-3").is_some());
+    assert!(cx.debug_bounds("cheatsheet-rank-토라-연구-2").is_some());
+    // A built-in recommendation the user did not keep loses its mark.
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-그라비시우스-수송-1")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("cheatsheet-rank-hint").is_some());
+
+    // 추천만 follows the user's ranking.
+    let high = cx.debug_bounds("cheatsheet-filter-high").unwrap().center();
+    cx.simulate_click(high, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_none());
+    assert!(cx.debug_bounds("cheat-sheet-row-아이슬링").is_some());
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
+    cx.simulate_click(reset, Modifiers::default());
+    assert_eq!(*events.borrow(), [CheatSheetEvent::ResetRanks]);
+
+    cx.update(|_, app| view.update(app, |view, cx| view.set_betrayal_ranks(None, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheatsheet-rank-reset").is_none());
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-그라비시우스-수송-1")
+            .is_some()
+    );
+}
+
+// The hover half (`CheatSheetEvent::Hover`) needs `Window::is_window_hovered`, which the GPUI
+// test platform always reports as false, so only the click half is checked here.
+#[test]
+fn right_clicking_a_betrayal_reward_clears_its_rank() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_ranked(&mut app, None);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+    });
+    let gravicius_transport = RankCell { row: 0, col: 0 };
+    assert_eq!(
+        gravicius_transport.key().as_deref(),
+        Some("Gravicius/transportation")
+    );
+    let cell = cx
+        .debug_bounds("cheatsheet-cell-그라비시우스-수송")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(cell, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(cell, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        *events.borrow(),
+        [CheatSheetEvent::Rank(gravicius_transport, None)]
+    );
 }

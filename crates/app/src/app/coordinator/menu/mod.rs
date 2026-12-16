@@ -32,7 +32,7 @@ use crate::{
         windows::reset_wheel,
     },
     session::NoticeAction,
-    ui::{cheatsheets::CheatSheetEvent, toast::PublishedNotice, tree_view::TreeOverlay},
+    ui::{toast::PublishedNotice, tree_view::TreeOverlay},
     watch,
 };
 
@@ -558,9 +558,9 @@ impl Coordinator {
                 MenuInput::CheatSheet {
                     window_id,
                     generation,
-                    event: CheatSheetEvent::Close,
+                    event,
                 } => {
-                    self.handle_cheatsheet_close(cx, window_id, generation);
+                    self.handle_cheatsheet_event(cx, window_id, generation, event);
                     continue;
                 }
                 MenuInput::ToggleMapTracker => {
@@ -608,6 +608,10 @@ impl Coordinator {
                 }
                 MenuInput::MapRankDigit { index, generation } => {
                     self.handle_map_rank_digit(cx, index, generation);
+                    continue;
+                }
+                MenuInput::BetrayalRankDigit { index, generation } => {
+                    self.handle_betrayal_rank_digit(cx, index, generation);
                     continue;
                 }
                 event => {

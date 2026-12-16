@@ -1,4 +1,4 @@
-use exile_core::input::Mode;
+use exile_core::{cheatsheets::RewardRank, input::Mode};
 use exile_platform::{game, hook::HookEvent};
 use gpui::{AsyncApp, WindowId};
 
@@ -9,9 +9,10 @@ use crate::{
         windows::{Attached, reset_wheel, submit_search},
     },
     omni::{self, MenuEffect},
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     ui::{
         acquire_popup::Input as AcquireInput,
+        cheatsheets::{CheatSheetEvent, RankCell},
         map_info::{MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetCommand, WidgetModules},
     },
@@ -196,20 +197,83 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_cheatsheet_close(
+    pub(super) fn handle_cheatsheet_event(
         &mut self,
         cx: &mut AsyncApp,
         window_id: WindowId,
         generation: u64,
+        event: CheatSheetEvent,
     ) {
-        if self.foreground_epoch.accepts(generation)
+        if !(self.foreground_epoch.accepts(generation)
             && self
                 .overlays
                 .cheatsheet
                 .as_ref()
-                .is_some_and(|popup| popup.id() == window_id)
+                .is_some_and(|popup| popup.id() == window_id))
         {
-            self.close_cheatsheet(cx);
+            return;
+        }
+        match event {
+            CheatSheetEvent::Close => self.close_cheatsheet(cx),
+            CheatSheetEvent::Hover(cell) => {
+                if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                    popup.hover_rank(cell);
+                }
+                if cell.is_none()
+                    && let Some(acquire) = &self.overlays.acquire
+                {
+                    acquire.restore_digits();
+                }
+            }
+            CheatSheetEvent::Rank(cell, rank) => {
+                if let Some(key) = cell.key() {
+                    self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, rank));
+                }
+            }
+            CheatSheetEvent::ResetRanks => {
+                self.edit_betrayal_ranks(cx, Session::reset_betrayal_ranks);
+            }
+        }
+    }
+
+    fn edit_betrayal_ranks(
+        &mut self,
+        cx: &mut AsyncApp,
+        edit: impl FnOnce(&mut Session) -> Result<bool, UiNotice>,
+    ) {
+        let result = self.model.update(cx, |model, cx| {
+            let result = edit(&mut model.session);
+            if matches!(result, Ok(true)) {
+                cx.notify();
+            }
+            result.map(|_| model.session.active_state().betrayal_ranks.clone())
+        });
+        match result {
+            Ok(ranks) => {
+                if let Some(popup) = self.overlays.cheatsheet.as_ref() {
+                    popup.set_ranks(cx, ranks);
+                }
+            }
+            Err(notice) => self.windows.notices.push(notice),
+        }
+    }
+
+    pub(super) fn handle_betrayal_rank_digit(
+        &mut self,
+        cx: &mut AsyncApp,
+        index: usize,
+        generation: u64,
+    ) {
+        if self.foreground_epoch.accepts(generation)
+            && let Some(&rank) = RewardRank::ALL.get(index)
+            && let Some(key) = self
+                .overlays
+                .cheatsheet
+                .as_ref()
+                .and_then(|popup| popup.rank_hover())
+                .and_then(RankCell::key)
+        {
+            self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, Some(rank)));
         }
     }
 

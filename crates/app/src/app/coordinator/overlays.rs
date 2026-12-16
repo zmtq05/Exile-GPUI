@@ -219,6 +219,9 @@ impl TransientOverlays {
         let popup = self.cheatsheet.take_open()?;
         let tab = popup.active_tab(cx);
         popup.close(cx);
+        if let Some(acquire) = &self.acquire {
+            acquire.restore_digits();
+        }
         tab
     }
 

@@ -101,14 +101,22 @@ impl Coordinator {
         self.overlays.cheatsheet.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
-        let game = self.model.read_with(cx, |model, _| model.session.game());
+        let (game, ranks) = self.model.read_with(cx, |model, _| {
+            (
+                model.session.game(),
+                model.session.active_state().betrayal_ranks.clone(),
+            )
+        });
         let sheets = scan_user_sheets(&self.dirs.game_home.join("cheatsheets"));
         match CheatSheetWindow::open(
             cx,
-            CheatSheetView::new(game, self.last_cheatsheet_tab).with_user_sheets(sheets),
+            CheatSheetView::new(game, self.last_cheatsheet_tab)
+                .with_user_sheets(sheets)
+                .with_betrayal_ranks(ranks),
             current.rect,
             current.scale,
             generation,
+            current.hook.clone(),
             move |window_id, event| {
                 let _ = tx.try_send(MenuInput::CheatSheet {
                     window_id,

@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use exile_core::cheatsheets::{Highlight, SheetTab, filter_tab_rows, quick_filters, sheet};
+use exile_core::cheatsheets::{
+    Highlight, RewardRank, RewardRanks, SheetTab, cell_rank, default_reward_ranks, filter_tab_rows,
+    quick_filters, reward_key, sheet,
+};
 
 #[test]
 fn all_tabs_expose_complete_tables_in_tab_order() {
@@ -58,28 +61,28 @@ fn betrayal_recommends_at_least_one_of_four_divisions_per_member() {
 fn filter_matches_names_subtitles_headers_and_cell_text_ignoring_case_and_space() {
     let tab = SheetTab::Betrayal;
     assert_eq!(
-        filter_tab_rows(tab, false, Some(" 그라 비시 우스 "))[0].name,
+        filter_tab_rows(tab, false, Some(" 그라 비시 우스 "), None)[0].name,
         "그라비시우스"
     );
     assert_eq!(
-        filter_tab_rows(tab, false, Some(" GrAv ICIuS "))[0].name,
+        filter_tab_rows(tab, false, Some(" GrAv ICIuS "), None)[0].name,
         "그라비시우스"
     );
     let rows = &sheet(tab).rows;
     assert_eq!(
-        filter_tab_rows(tab, false, Some(" 연 구 ")).as_slice(),
+        filter_tab_rows(tab, false, Some(" 연 구 "), None).as_slice(),
         rows.iter().collect::<Vec<_>>()
     );
     assert_eq!(
-        filter_tab_rows(tab, false, Some(" 완성\t세트 "))[0].name,
+        filter_tab_rows(tab, false, Some(" 완성\t세트 "), None)[0].name,
         "그라비시우스"
     );
     assert_eq!(
-        filter_tab_rows(tab, false, Some("\n\t \u{3000}")).as_slice(),
+        filter_tab_rows(tab, false, Some("\n\t \u{3000}"), None).as_slice(),
         rows.iter().collect::<Vec<_>>()
     );
-    assert!(filter_tab_rows(tab, false, Some("unexpected entry")).is_empty());
-    assert!(filter_tab_rows(SheetTab::VendorRecipes, false, Some("Gravicius")).is_empty());
+    assert!(filter_tab_rows(tab, false, Some("unexpected entry"), None).is_empty());
+    assert!(filter_tab_rows(SheetTab::VendorRecipes, false, Some("Gravicius"), None).is_empty());
 }
 
 #[test]
@@ -87,19 +90,19 @@ fn text_filters_keep_fields_and_tabs_separate() {
     let trials = SheetTab::AscendancyTrials;
     let campaign = SheetTab::CampaignRewards;
     let query = Some(" BrAn DeD\u{3000} BalBaLAKh ");
-    let trial_match = filter_tab_rows(trials, true, query);
+    let trial_match = filter_tab_rows(trials, true, query, None);
     assert_eq!(trial_match.len(), 1);
     assert_eq!(trial_match[0].name, "명예 회복 금지");
-    assert!(filter_tab_rows(campaign, false, query).is_empty());
+    assert!(filter_tab_rows(campaign, false, query, None).is_empty());
 
     // A cell header plus the start of its description is not a single searchable field.
-    assert!(filter_tab_rows(trials, false, Some("위험 시련 도중")).is_empty());
-    assert_eq!(filter_tab_rows(trials, false, query), trial_match);
+    assert!(filter_tab_rows(trials, false, Some("위험 시련 도중"), None).is_empty());
+    assert_eq!(filter_tab_rows(trials, false, query, None), trial_match);
     assert_eq!(
-        filter_tab_rows(campaign, false, Some(" 클리어 펠 "))[0].name,
+        filter_tab_rows(campaign, false, Some(" 클리어 펠 "), None)[0].name,
         "초반 고정 보상"
     );
-    assert!(filter_tab_rows(campaign, true, Some("클리어펠")).is_empty());
+    assert!(filter_tab_rows(campaign, true, Some("클리어펠"), None).is_empty());
 }
 
 #[test]
@@ -113,7 +116,7 @@ fn quick_filters_match_rows_in_each_tab() {
         assert_eq!(quick_filters(tab), expected);
         for category in expected {
             assert!(
-                !filter_tab_rows(tab, false, Some(category)).is_empty(),
+                !filter_tab_rows(tab, false, Some(category), None).is_empty(),
                 "{tab:?} {category}"
             );
         }
@@ -123,7 +126,7 @@ fn quick_filters_match_rows_in_each_tab() {
 #[test]
 fn recommended_filter_uses_the_selected_betrayal_division() {
     let tab = SheetTab::Betrayal;
-    let research = filter_tab_rows(tab, true, Some(" 연 구 "));
+    let research = filter_tab_rows(tab, true, Some(" 연 구 "), None);
     assert!(!research.is_empty());
     assert!(research.len() < sheet(tab).rows.len());
     assert_eq!(
@@ -153,19 +156,22 @@ fn socket_recommendations_must_match_the_selected_equipment_slot() {
         ("셉터", &["영장류 우상"]),
         ("마법봉, 지팡이", &["철 룬"]),
     ] {
-        let rows = filter_tab_rows(tab, true, Some(query));
+        let rows = filter_tab_rows(tab, true, Some(query), None);
         assert_eq!(
             rows.iter().map(|row| row.name).collect::<Vec<_>>(),
             expected,
             "{query}"
         );
     }
-    assert_eq!(filter_tab_rows(tab, false, Some("무기")).len(), 4);
-    assert_eq!(filter_tab_rows(tab, false, Some("투구")).len(), 2);
-    assert_eq!(filter_tab_rows(tab, false, Some("셉터")).len(), 3);
-    assert_eq!(filter_tab_rows(tab, false, Some("마법봉, 지팡이")).len(), 3);
+    assert_eq!(filter_tab_rows(tab, false, Some("무기"), None).len(), 4);
+    assert_eq!(filter_tab_rows(tab, false, Some("투구"), None).len(), 2);
+    assert_eq!(filter_tab_rows(tab, false, Some("셉터"), None).len(), 3);
     assert_eq!(
-        filter_tab_rows(tab, false, Some("회생 효과"))[0].name,
+        filter_tab_rows(tab, false, Some("마법봉, 지팡이"), None).len(),
+        3
+    );
+    assert_eq!(
+        filter_tab_rows(tab, false, Some("회생 효과"), None)[0].name,
         "에스타준티의 요양의 영혼 핵"
     );
 }
@@ -173,22 +179,25 @@ fn socket_recommendations_must_match_the_selected_equipment_slot() {
 #[test]
 fn recommended_filter_combines_with_non_division_queries() {
     let tab = SheetTab::HeistExpedition;
-    let high_rows = filter_tab_rows(tab, true, None);
+    let high_rows = filter_tab_rows(tab, true, None, None);
     assert!(high_rows.len() < sheet(tab).rows.len());
     assert!(high_rows.iter().all(|row| {
         row.cells
             .iter()
             .any(|cell| cell.highlight == Highlight::High)
     }));
-    let exploration = filter_tab_rows(tab, true, Some("탐험"));
+    let exploration = filter_tab_rows(tab, true, Some("탐험"), None);
     assert!(!exploration.is_empty());
     assert!(
         exploration
             .iter()
             .all(|row| high_rows.contains(row) && row.subtitle.contains("탐험"))
     );
-    assert_eq!(filter_tab_rows(tab, true, Some("검은 낫"))[0].name, "투젠");
-    assert!(filter_tab_rows(tab, true, Some("Gwennen")).is_empty());
+    assert_eq!(
+        filter_tab_rows(tab, true, Some("검은 낫"), None)[0].name,
+        "투젠"
+    );
+    assert!(filter_tab_rows(tab, true, Some("Gwennen"), None).is_empty());
 }
 
 #[test]
@@ -223,7 +232,7 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
     ] {
         assert_eq!(quick_filters(tab), filters);
         for query in filters {
-            let filtered = filter_tab_rows(tab, false, Some(query));
+            let filtered = filter_tab_rows(tab, false, Some(query), None);
             assert!(
                 !filtered.is_empty() && filtered.len() < sheet(tab).rows.len(),
                 "{tab:?} {query}"
@@ -231,19 +240,19 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
         }
     }
     for name in quick_filters(*endgame) {
-        let rows: Vec<_> = filter_tab_rows(*endgame, false, Some(name))
+        let rows: Vec<_> = filter_tab_rows(*endgame, false, Some(name), None)
             .iter()
             .map(|row| row.name)
             .collect();
         assert_eq!(rows, [*name]);
     }
-    let act5: Vec<_> = filter_tab_rows(*campaign, false, Some("5막"))
+    let act5: Vec<_> = filter_tab_rows(*campaign, false, Some("5막"), None)
         .iter()
         .map(|row| row.name)
         .collect();
     assert_eq!(act5, ["수수께끼의 시약", "젬껍질 해골"]);
-    assert!(!filter_tab_rows(*campaign, false, Some("변경 가능")).is_empty());
-    assert!(!filter_tab_rows(*campaign, false, Some("변경 불가")).is_empty());
+    assert!(!filter_tab_rows(*campaign, false, Some("변경 가능"), None).is_empty());
+    assert!(!filter_tab_rows(*campaign, false, Some("변경 불가"), None).is_empty());
 }
 
 #[test]
@@ -265,5 +274,78 @@ fn matrix_columns_and_versions_match_all_tabs() {
             (tab == SheetTab::EndgameMechanics).then(|| vec!["진행", "모으는 것", "정점"]);
         assert_eq!(sheet(tab).matrix_headers(), headers, "{tab:?}");
         assert_eq!(sheet(tab).data_version, "1.0", "{tab:?}");
+    }
+}
+
+#[test]
+fn betrayal_reward_keys_are_unique_and_survive_korean_renames() {
+    let table = sheet(SheetTab::Betrayal);
+    let keys: HashSet<_> = table
+        .rows
+        .iter()
+        .flat_map(|row| row.cells.iter().map(move |cell| reward_key(row, cell)))
+        .collect();
+    assert_eq!(keys.len(), table.rows.len() * 4);
+    let tora = table
+        .rows
+        .iter()
+        .find(|row| row.subtitle == "Tora")
+        .unwrap();
+    assert_eq!(reward_key(tora, &tora.cells[2]), "Tora/research");
+    assert!(keys.iter().all(|key| key.is_ascii()));
+}
+
+#[test]
+fn default_ranking_puts_every_built_in_recommendation_first() {
+    let defaults = default_reward_ranks();
+    for row in sheet(SheetTab::Betrayal).rows {
+        for cell in row.cells {
+            let expected = (cell.highlight == Highlight::High).then_some(RewardRank::First);
+            assert_eq!(cell_rank(None, row, cell), expected);
+            assert_eq!(cell_rank(Some(&defaults), row, cell), expected);
+        }
+    }
+}
+
+#[test]
+fn user_ranking_replaces_built_in_recommendations_in_the_ranked_filter() {
+    let tab = SheetTab::Betrayal;
+    let table = sheet(tab);
+    let vorici = table
+        .rows
+        .iter()
+        .find(|row| row.subtitle == "Vorici")
+        .unwrap();
+    let ranks = RewardRanks::from([(reward_key(vorici, &vorici.cells[3]), RewardRank::Third)]);
+
+    let ranked: Vec<_> = filter_tab_rows(tab, true, None, Some(&ranks))
+        .iter()
+        .map(|row| row.subtitle)
+        .collect();
+    assert_eq!(ranked, ["Vorici"]);
+    // A division chip shows only members ranked in that division.
+    assert_eq!(
+        filter_tab_rows(tab, true, Some("개입"), Some(&ranks)).len(),
+        1
+    );
+    assert!(filter_tab_rows(tab, true, Some("방어"), Some(&ranks)).is_empty());
+    // Clearing every rank is a real choice, not a fallback to the defaults.
+    assert!(filter_tab_rows(tab, true, None, Some(&RewardRanks::new())).is_empty());
+    assert_eq!(
+        filter_tab_rows(tab, true, None, None),
+        filter_tab_rows(tab, true, None, Some(&default_reward_ranks()))
+    );
+    // Other tabs keep their own highlights.
+    assert_eq!(
+        filter_tab_rows(SheetTab::Incursion, true, None, Some(&RewardRanks::new())),
+        filter_tab_rows(SheetTab::Incursion, true, None, None)
+    );
+}
+
+#[test]
+fn reward_rank_numbers_are_one_to_three() {
+    assert_eq!(RewardRank::ALL.map(RewardRank::number), [1, 2, 3]);
+    for bad in [0, 4] {
+        assert!(RewardRank::try_from(bad).is_err());
     }
 }

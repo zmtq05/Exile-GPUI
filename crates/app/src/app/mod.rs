@@ -546,6 +546,10 @@ enum MenuInput {
         index: usize,
         generation: u64,
     },
+    BetrayalRankDigit {
+        index: usize,
+        generation: u64,
+    },
     Calibration {
         event: CalibrateEvent,
         generation: u64,
