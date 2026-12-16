@@ -67,13 +67,22 @@ const MAX_WIDTH: f32 = 640.;
 /// 타이머 버튼을 우클릭해 붉게 바뀐 뒤 이 시간 안에 한 번 더 눌러야 초기화한다.
 pub const RESET_CONFIRM: Duration = Duration::from_secs(3);
 
+/// 초기화 확인을 띄운 입력. 같은 버튼으로, 같은 슬롯의 같은 타이머 상태에서 다시
+/// 눌러야만 초기화한다.
+struct ResetArm {
+    button: MouseButton,
+    slot: u8,
+    completed: bool,
+    _expire: Task<()>,
+}
+
 pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
     areas: GuideHitAreas,
-    /// 초기화를 기다리는 동안 살아 있다. 시간이 지나면 스스로 지운다.
-    reset_armed: Option<Task<()>>,
+    /// 초기화를 기다리는 동안 있다. 시간이 지나면 스스로 지운다.
+    reset_armed: Option<ResetArm>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
 }
@@ -99,10 +108,23 @@ impl GuidePanel {
 
     /// 타이머 버튼을 눌렀다. 초기화는 타이머와 가이드 진도를 함께 지우므로 우클릭(끝난
     /// 타이머는 아무 클릭)으로 먼저 버튼을 붉게 바꾸고, 정해진 시간 안에 한 번 더 눌러야 한다.
+    /// 지금 슬롯·타이머 상태에서 초기화 확인이 떠 있는지.
+    fn armed_for(&self, slot: u8, completed: bool) -> Option<MouseButton> {
+        self.reset_armed
+            .as_ref()
+            .filter(|arm| arm.slot == slot && arm.completed == completed)
+            .map(|arm| arm.button)
+    }
+
     fn press_timer(&mut self, button: MouseButton, completed: bool, cx: &mut Context<Self>) {
+        let slot = self.session.read(cx).session.active_slot();
+        let confirmed = self.armed_for(slot, completed) == Some(button);
+        // 다른 버튼이나 다른 슬롯·상태의 누름은 확인을 거두고 평소대로 처리한다.
         if self.reset_armed.take().is_some() {
-            cx.emit(GuidePanelEvent::ResetTimer);
             cx.notify();
+        }
+        if confirmed {
+            cx.emit(GuidePanelEvent::ResetTimer);
             return;
         }
         if button == MouseButton::Left && !completed {
@@ -110,13 +132,18 @@ impl GuidePanel {
             return;
         }
         let timer = cx.background_executor().timer(RESET_CONFIRM);
-        self.reset_armed = Some(cx.spawn(async move |panel, cx| {
-            timer.await;
-            let _ = panel.update(cx, |panel, cx| {
-                panel.reset_armed = None;
-                cx.notify();
-            });
-        }));
+        self.reset_armed = Some(ResetArm {
+            button,
+            slot,
+            completed,
+            _expire: cx.spawn(async move |panel, cx| {
+                timer.await;
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.reset_armed = None;
+                    cx.notify();
+                });
+            }),
+        });
         cx.notify();
     }
 }
@@ -238,7 +265,6 @@ impl Render for GuidePanel {
                 }
             }
         }
-        let reset_armed = self.reset_armed.is_some();
         let model = self.session.read(cx);
         let step = model.session.displayed();
         let xp = model.session.xp_status();
@@ -345,6 +371,9 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
             };
+            let reset_armed = self
+                .armed_for(model.session.active_slot(), completed)
+                .is_some();
             let mut button = timer_button(timer.status, reset_armed, theme, scale)
                 .debug_selector(move || format!("guide-timer-button:{reset_armed}"));
             for mouse in [MouseButton::Left, MouseButton::Right] {

@@ -677,10 +677,32 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     right_click(cx);
     assert!(events.borrow().is_empty());
 
-    // 붉은 동안 한 번 더 누르면 초기화한다.
+    // 붉은 동안 평소처럼 왼쪽 클릭하면 확인을 거두고 시작·정지만 한다.
+    cx.simulate_click(drawn.center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    events.borrow_mut().clear();
+
+    // 붉은 동안 같은 우클릭을 한 번 더 하면 초기화한다.
+    right_click(cx);
     right_click(cx);
     assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
     assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    events.borrow_mut().clear();
+
+    // 다른 슬롯으로 바꾸면 앞 슬롯의 확인은 쓰지 않는다.
+    right_click(cx);
+    model.update(cx, |model, cx| {
+        let slot = model.session.add_slot().unwrap();
+        model.session.select_slot(slot).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    right_click(cx);
+    assert!(events.borrow().is_empty());
+    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
 
     // 설정에서 타이머를 끄면 클릭 영역도 사라진다.
     model.update(cx, |model, cx| {
