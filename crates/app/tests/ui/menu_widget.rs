@@ -1,5 +1,5 @@
 use exile_app::ui::{
-    menu_widget::{MenuWidget, WidgetModules},
+    menu_widget::{MenuWidget, WidgetActive, WidgetModules},
     theme::Theme,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext};
@@ -15,15 +15,18 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
         })
     });
     let (_, cx) = app.add_window_view(|_, _| {
-        MenuWidget::new(WidgetModules {
-            guide: true,
-            campaign_timer: true,
-            cheatsheets: true,
-            anoints: true,
-            notepad: true,
-            alarm: true,
-            map_tracker: true,
-        })
+        MenuWidget::new(
+            WidgetModules {
+                guide: true,
+                campaign_timer: true,
+                cheatsheets: true,
+                anoints: true,
+                notepad: true,
+                alarm: true,
+                map_tracker: true,
+            },
+            WidgetActive::default(),
+        )
     });
     let check = |cx: &mut gpui::VisualTestContext, label, marker, expected| {
         assert!(cx.debug_bounds(label).is_some(), "{label}");
