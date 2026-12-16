@@ -509,10 +509,12 @@ impl Coordinator {
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
         if let Some(rx) = &self.map_history_rx {
             match rx.try_recv() {
-                Ok(runs) => {
+                Ok((runs, stats)) => {
                     self.map_history_rx = None;
                     self.map_history_task = None;
-                    if self.map_tracker.seed_history(runs)
+                    let recent = self.map_tracker.seed_history(runs);
+                    let stats = self.map_tracker.seed_history_stats(stats);
+                    if (recent || stats)
                         && let Some(popup) = self.overlays.map_tracker.as_ref()
                     {
                         popup.sync_snapshot(cx, self.map_tracker.snapshot());

@@ -415,6 +415,15 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .prepared_shot(
+                    cx,
+                    "map-tracker-stats",
+                    (432, 430),
+                    |_, _| MapTrackerView::new(fixtures::map_tracker()),
+                    |view, _, cx| view.update(cx, |view, cx| view.show_map_stats(cx)),
+                )
+                .await;
+            gallery
                 .shot(
                     cx,
                     "item-menu",
