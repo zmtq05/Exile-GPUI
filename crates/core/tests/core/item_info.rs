@@ -136,3 +136,18 @@ fn markup_keeps_the_shown_text() {
     assert_eq!(strip_markup("[Armour]"), "Armour");
     assert_eq!(strip_markup("a [b"), "a [b");
 }
+
+#[test]
+fn single_damage_type_names_the_total_row() {
+    let clip = |damage: &str| {
+        format!(
+            "아이템 종류: 활\n아이템 희귀도: 일반\n뼈 활\n--------\n{damage}\n초당 공격 횟수: 2.00\n--------\n"
+        )
+    };
+    let physical = parse(&clip("물리 피해: 10-20"), &pack()).unwrap();
+    assert_eq!(shown(&lines(&physical, None)), [("물리 DPS", "30.0")]);
+    let chaos = parse(&clip("카오스 피해: 5-15"), &pack()).unwrap();
+    let chaos = lines(&chaos, None);
+    assert_eq!(shown(&chaos), [("카오스 DPS", "20.0")]);
+    assert!(chaos[0].emphasis);
+}

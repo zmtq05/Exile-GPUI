@@ -297,16 +297,25 @@ fn one_decimal(value: f32) -> String {
 pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
     let mut lines = Vec::new();
     if let Some(total) = stats.total_dps() {
-        lines.push(StatLine {
-            emphasis: true,
-            ..StatLine::new("DPS", one_decimal(total))
-        });
-        for (label, dps) in [
+        let kinds: Vec<(&str, f32)> = [
             ("물리 DPS", stats.physical_dps()),
             ("원소 DPS", stats.elemental_dps()),
             ("카오스 DPS", stats.chaos_dps()),
-        ] {
-            if let Some(dps) = dps.filter(|&dps| dps > 0. && dps < total) {
+        ]
+        .into_iter()
+        .filter_map(|(label, dps)| Some((label, dps.filter(|&dps| dps > 0.)?)))
+        .collect();
+        // 피해 유형이 하나뿐이면 합계 줄의 이름으로 유형을 알린다.
+        let total_label = match kinds.as_slice() {
+            [(label, _)] => label,
+            _ => "DPS",
+        };
+        lines.push(StatLine {
+            emphasis: true,
+            ..StatLine::new(total_label, one_decimal(total))
+        });
+        if kinds.len() > 1 {
+            for (label, dps) in kinds {
                 lines.push(StatLine::new(label, one_decimal(dps)));
             }
         }
