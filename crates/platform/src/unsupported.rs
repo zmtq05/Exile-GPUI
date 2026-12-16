@@ -326,6 +326,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn set_acquire_digits_rect(&self, _rect: Option<PhysicalRect>) {
+            match self.never {}
+        }
+
         pub fn set_acquire_rect(&self, _popup: Option<(PhysicalRect, bool)>) {
             match self.never {}
         }
@@ -662,6 +666,8 @@ pub mod window {
     pub fn show_settings_window(_hwnd: Hwnd) -> io::Result<()> {
         Err(super::unsupported())
     }
+
+    pub fn show_settings_window_inactive(_hwnd: Hwnd) {}
 
     pub fn activate_game_after_settings(_hwnd: Hwnd, _expected_pid: u32) -> bool {
         false

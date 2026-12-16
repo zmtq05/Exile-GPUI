@@ -43,6 +43,7 @@ fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
         | ActionKey::GuideHint
         | ActionKey::ZoneLayout => settings.guide.enabled,
         ActionKey::ToggleMapTracker => settings.map_tracker.enabled,
+        ActionKey::MapInfoRecall => settings.map_info.enabled,
         ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
         ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
         ActionKey::ToggleAnoints => settings.anoints.enabled,
@@ -132,6 +133,10 @@ impl Coordinator {
             } = &event
             {
                 if !module_action_enabled(&self.settings, action.key) {
+                    continue;
+                }
+                if action.key == ActionKey::MapInfoRecall {
+                    self.recall_map_info(cx, action.phase, *generation, refresh_targets);
                     continue;
                 }
                 if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
@@ -322,6 +327,34 @@ impl Coordinator {
                     self.windows.guide_size = size;
                     continue;
                 }
+                MenuInput::GuideDragStart(point) => {
+                    let placed = self.shown.guide.then_some(self.windows.guide_placement);
+                    self.guide_mover.start(point, placed.flatten());
+                    continue;
+                }
+                MenuInput::GuideResetPosition => {
+                    self.guide_mover.cancel();
+                    if self.windows.guide_preview.take().is_some() {
+                        *guide_client_changed = true;
+                    }
+                    let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+                    if self
+                        .app_state
+                        .saved
+                        .value
+                        .window_rects
+                        .contains_key("guide")
+                    {
+                        self.placement_save = self.app_state.save_guide_rect(
+                            None,
+                            active_slot,
+                            &self.app_file,
+                            self.queue.borrow().as_ref(),
+                        );
+                        *guide_client_changed = true;
+                    }
+                    continue;
+                }
                 MenuInput::NotesSize(size) => {
                     self.windows.notes_size = size;
                     continue;
@@ -331,7 +364,7 @@ impl Coordinator {
                     request,
                     result,
                 } => {
-                    self.overlays.guide_hint.loaded(layout, request, result);
+                    self.overlays.guide_hint.loaded(cx, layout, request, result);
                     continue;
                 }
                 MenuInput::LabLoaded { token, assets } => {
@@ -344,6 +377,10 @@ impl Coordinator {
                 }
                 MenuInput::LabAction { window, action } => {
                     self.handle_lab_action(cx, window, action);
+                    continue;
+                }
+                MenuInput::LayoutAction(action) => {
+                    self.handle_layout_action(cx, action);
                     continue;
                 }
                 MenuInput::DebugHeight(height) => {
@@ -411,13 +448,14 @@ impl Coordinator {
                     for notice in self.template_revision.apply(update, &mut self.templates) {
                         self.windows.notices.push(notice);
                     }
+                    self.clear_settings_calibration_test(cx);
                     continue;
                 }
                 MenuInput::Hook {
                     event: HookEvent::EscapeLongPress,
                     generation,
                 } => {
-                    self.handle_escape_long_press(cx, generation);
+                    self.open_menu_widget(cx, generation);
                     continue;
                 }
                 MenuInput::Hook {
@@ -520,6 +558,14 @@ impl Coordinator {
                     }
                     continue;
                 }
+                MenuInput::ToggleMenuWidget { generation } => {
+                    if let Some(popup) = self.overlays.menu_widget.take() {
+                        popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                    } else {
+                        self.open_menu_widget(cx, generation);
+                    }
+                    continue;
+                }
                 MenuInput::ToggleNotepad => {
                     self.toggle_notepad(cx);
                     continue;
@@ -561,6 +607,10 @@ impl Coordinator {
                     event,
                 } => {
                     self.handle_cheatsheet_event(cx, window_id, generation, event);
+                    continue;
+                }
+                MenuInput::CheatSheetDigit { index, generation } => {
+                    self.handle_cheatsheet_digit(cx, index, generation);
                     continue;
                 }
                 MenuInput::ToggleMapTracker => {

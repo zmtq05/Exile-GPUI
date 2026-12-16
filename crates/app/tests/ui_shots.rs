@@ -25,6 +25,7 @@ use exile_app::{
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
         gem_links::GemLinksView,
+        guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
         item_menu::ItemMenuWindow,
@@ -41,6 +42,8 @@ use exile_app::{
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
+    layouts::{LayoutPick, ZoneFile, zone_files},
+    log::LogEvent,
     settings::{Hotkey, SettingKey, Settings},
 };
 #[cfg(windows)]
@@ -89,13 +92,36 @@ fn capture_ui() -> Result<()> {
     let search_list = home.path().join("search_strings.toml");
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
     let condition_list = home.path().join("search_conditions.toml");
+    let layouts = layout_fixture(home.path())?;
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
+    let condition_list_path = condition_list.clone();
+    let user_sheets = home.path().join("cheatsheets");
+    std::fs::create_dir_all(&user_sheets)?;
+    sample_sheet_picture().save(user_sheets.join("붙여넣기 01.png"))?;
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 40, 40, 255]))
+        .save(user_sheets.join("유물 시세.png"))?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
     base.chat_macros.fast_travel.truncate(2);
     base.chat_macros.custom.truncate(1);
     let model = fixtures::session(&fixtures, &base)?;
+    // The fixture character is level 8: a level 8 area is inside the XP safe zone, 15 is not.
+    let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
+        .into_iter()
+        .map(|(name, level)| {
+            let mut model = fixtures::session(&fixtures, &base)?;
+            model.session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: "SyntheticCombatArea".into(),
+                    level,
+                    seed: None,
+                },
+                0,
+            );
+            Ok((name, model))
+        })
+        .collect::<Result<Vec<_>>>()?;
     #[cfg(windows)]
     let work = {
         exile_platform::dpi::enable_per_monitor_v2()?;
@@ -215,6 +241,48 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            // A list calibrated for the current screen, after its [테스트] found the image.
+            let saved = exile_core::search_strings::SearchStrings::parse(
+                &condition_list_path,
+                fixtures::SEARCH_CONDITIONS,
+            )
+            .expect("검색 조건 고정 자료");
+            gallery
+                .prepared_shot(
+                    cx,
+                    "settings-search-calibration-test",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            condition_settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::SearchStrings,
+                            window,
+                            cx,
+                        )
+                    },
+                    move |view, _, cx| {
+                        let (templates, context) = fixtures::calibration_templates("vendor");
+                        view.update(cx, |view, cx| {
+                            view.select_search_list(0, cx);
+                            view.update_search_calibration(
+                                &saved,
+                                &templates,
+                                true,
+                                true,
+                                Some(&context),
+                                cx,
+                            );
+                            view.set_calibration_test(
+                                "vendor".into(),
+                                exile_app::ui::settings_window::CalibrationTestResult::Found,
+                                cx,
+                            );
+                        });
+                    },
+                )
+                .await;
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .shot(cx, name, settings_size, |window, cx| {
@@ -284,11 +352,38 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            let mut pick = LayoutPick::default();
+            for (name, pick) in [("guide-layouts", pick.clone()), ("guide-layouts-picked", {
+                pick.press(&layouts, 1);
+                pick.turn("1_1", |turn| turn.rotated(true));
+                pick
+            })] {
+                let request = LayoutRequest {
+                    view: pick.view(&layouts),
+                    files: layouts.clone(),
+                };
+                match GuideHintPictures::layouts(&request) {
+                    Ok(pictures) => {
+                        gallery
+                            .shot(cx, name, (300, 882), |_, _| {
+                                pictures.preview(0.5, 5., |_| {})
+                            })
+                            .await;
+                    }
+                    Err(error) => gallery.report(name, Err(error)),
+                }
+            }
             gallery
                 .shot(cx, "guide-panel", (440, 232), |_, cx| {
                     GuidePanel::new(model.clone(), cx)
                 })
                 .await;
+            for (name, xp_model) in xp_models {
+                let xp_model = cx.new(|_| xp_model);
+                gallery
+                    .shot(cx, name, (440, 232), |_, cx| GuidePanel::new(xp_model, cx))
+                    .await;
+            }
             gallery
                 .shot(cx, "pob-notes", (440, 300), |_, cx| {
                     let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
@@ -376,6 +471,18 @@ fn capture_ui() -> Result<()> {
                             ("Rin/transportation".into(), RewardRank::Third),
                             ("Vagan/research".into(), RewardRank::Second),
                         ])))
+                })
+                .await;
+            gallery
+                .shot(cx, "cheatsheets-image", (760, 540), |_, cx| {
+                    let mut view =
+                        CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                            .with_user_sheets(exile_app::ui::cheatsheets::scan_user_sheets(
+                                &user_sheets,
+                            ))
+                            .with_user_dir(user_sheets.clone());
+                    view.select_user_digit(0, cx);
+                    view
                 })
                 .await;
             gallery
@@ -563,6 +670,74 @@ fn capture_ui() -> Result<()> {
         .context("GPUI exited before capture completed")?;
     ensure!(failed == 0, "{failed} UI screenshot(s) failed");
     Ok(())
+}
+
+/// Line drawings in place of the Exile-UI layout pictures, which stay out of the repository.
+/// Clue `n` and its full layout `n_1` share an outline; the full layout adds the rest of the map.
+fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
+    let dir = home.join("layouts");
+    std::fs::create_dir_all(&dir)?;
+    let line = |picture: &mut image::RgbImage, from: (f32, f32), to: (f32, f32), color| {
+        let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1.) as u32;
+        for step in 0..=steps {
+            let t = step as f32 / steps as f32;
+            let (x, y) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (x, y) = (x as u32 + dx, y as u32 + dy);
+                if x < 600 && y < 600 {
+                    picture.put_pixel(x, y, color);
+                }
+            }
+        }
+    };
+    let white = image::Rgb([230, 230, 230]);
+    let green = image::Rgb([80, 220, 80]);
+    let draw = |name: &str, clue: u32, full: bool, extra: bool| -> Result<()> {
+        let mut picture = image::RgbImage::new(600, 600);
+        let turn = clue as f32 * 0.9;
+        let at = |radius: f32, angle: f32| {
+            (
+                300. + radius * (angle + turn).cos(),
+                300. + radius * (angle + turn).sin(),
+            )
+        };
+        if extra {
+            for (from, to) in [((150., 300.), (450., 300.)), ((300., 150.), (300., 450.))] {
+                line(&mut picture, from, to, green);
+            }
+        } else {
+            let points: Vec<_> = (0..=8)
+                .map(|i| at(if i % 2 == 0 { 220. } else { 120. }, i as f32 * 0.55))
+                .collect();
+            for pair in points.windows(2) {
+                line(&mut picture, pair[0], pair[1], white);
+            }
+            if full {
+                let rest: Vec<_> = (8..=13)
+                    .map(|i| at(if i % 2 == 0 { 230. } else { 150. }, i as f32 * 0.55))
+                    .collect();
+                for pair in rest.windows(2) {
+                    line(&mut picture, pair[0], pair[1], white);
+                }
+                line(&mut picture, points[2], rest[3], green);
+            }
+            let (x, y) = points[0];
+            for dx in 0..24 {
+                for dy in 0..24 {
+                    let (px, py) = ((x as u32 + dx).min(599), (y as u32 + dy).min(599));
+                    picture.put_pixel(px, py, image::Rgb([90, 40, 110]));
+                }
+            }
+        }
+        picture.save(dir.join(format!("g9_1 {name}.jpg")))?;
+        Ok(())
+    };
+    for clue in 1..=4 {
+        draw(&clue.to_string(), clue, false, false)?;
+        draw(&format!("{clue}_1"), clue, true, false)?;
+    }
+    draw("x", 0, false, true)?;
+    Ok(zone_files(&dir, "g9_1"))
 }
 
 /// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.
@@ -802,4 +977,23 @@ fn search_rows() -> Vec<MenuRow> {
         .collect();
     rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
     rows
+}
+
+/// A table-like stand-in for a pasted community cheat sheet.
+fn sample_sheet_picture() -> image::RgbaImage {
+    let (width, height) = (640u32, 300u32);
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let header = y < 40;
+        let grid = x % 160 == 0 || y % 40 == 0 || x == width - 1 || y == height - 1;
+        let pixel = if grid {
+            [90, 84, 70, 255]
+        } else if header {
+            [58, 48, 32, 255]
+        } else if (y / 40) % 2 == 0 {
+            [26, 26, 30, 255]
+        } else {
+            [34, 34, 38, 255]
+        };
+        image::Rgba(pixel)
+    })
 }

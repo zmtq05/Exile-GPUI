@@ -1,4 +1,5 @@
 mod coordinator;
+mod guide_mover;
 mod item_menu;
 mod lab_import;
 mod menu_widget;
@@ -201,6 +202,14 @@ impl RuntimeAppState {
                     }
                     continue;
                 }
+                if action.key == ActionKey::MenuWidget {
+                    if action.phase == ActionPhase::Press {
+                        return Some(MenuInput::ToggleMenuWidget {
+                            generation: *generation,
+                        });
+                    }
+                    continue;
+                }
                 if action.key == ActionKey::ToggleAnoints {
                     if action.phase == ActionPhase::Press {
                         return Some(MenuInput::ToggleAnoints);
@@ -283,6 +292,29 @@ impl RuntimeAppState {
             .window_rects
             .insert("tree".into(), rect.into());
         self.saved.value.tree_scale = scale;
+        self.saved.value.active_slot = active_slot;
+        queue
+            .filter(|_| self.saved.writable)
+            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
+    }
+
+    /// `None`이면 저장한 위치를 지워 기본 위치(하단 중앙)로 돌린다.
+    fn save_guide_rect(
+        &mut self,
+        rect: Option<PhysicalRect>,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        let rects = &mut self.saved.value.window_rects;
+        match rect {
+            Some(rect) => {
+                rects.insert("guide".into(), rect.into());
+            }
+            None => {
+                rects.remove("guide")?;
+            }
+        }
         self.saved.value.active_slot = active_slot;
         queue
             .filter(|_| self.saved.writable)
@@ -464,6 +496,8 @@ enum MenuInput {
     StartPatch(Option<String>),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideSize(PhysicalSize),
+    GuideDragStart(PhysicalPoint),
+    GuideResetPosition,
     NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         layout: bool,
@@ -482,6 +516,7 @@ enum MenuInput {
         window: WindowId,
         action: crate::ui::lab::Action,
     },
+    LayoutAction(crate::ui::guide_hint::LayoutAction),
     DebugHeight(u32),
     Capture {
         id: u64,
@@ -497,6 +532,9 @@ enum MenuInput {
         event: crate::ui::map_info::MapInfoEvent,
     },
     ToggleAnoints,
+    ToggleMenuWidget {
+        generation: u64,
+    },
     ToggleNotepad,
     ToggleAlarm,
     CloseAlarm(WindowId),
@@ -546,6 +584,10 @@ enum MenuInput {
         index: usize,
         generation: u64,
     },
+    CheatSheetDigit {
+        index: usize,
+        generation: u64,
+    },
     BetrayalRankDigit {
         cell: crate::ui::cheatsheets::RankCell,
         index: usize,
@@ -581,6 +623,8 @@ enum MenuInput {
     SettingsCalibrate {
         id: u64,
         list_id: String,
+        /// 보정 대신 저장된 보정이 지금 화면에서 감지되는지 확인한다.
+        test: bool,
     },
     RestartStarted,
 }

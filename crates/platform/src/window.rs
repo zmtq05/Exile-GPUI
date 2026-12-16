@@ -385,6 +385,14 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     }
 }
 
+/// 숨긴 설정 창을 활성화하지 않고 다시 보인다. 사용자가 다른 창으로 옮긴 뒤에는 전경을 빼앗지 않는다.
+pub fn show_settings_window_inactive(hwnd: Hwnd) {
+    let h = to_hwnd(hwnd);
+    square_frame(h);
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
+    let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
+}
+
 /// 설정을 닫거나 설정에서 보정을 시작할 때 연결된 게임으로 전경을 돌려준다.
 /// 앱 대여 밖에서 호출한다. 전경 잠금을 우회하거나 다른 창을 대신 활성화하지 않는다.
 #[expect(

@@ -5,10 +5,9 @@ use serde::de::{self, Deserializer};
 
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
-use crate::input::bindings::{
-    BindingError, ResolvedKey, build_tables_focused, build_tables_for_game,
-};
+use crate::input::bindings::{BindingError, ResolvedKey, build_tables_focused};
 use crate::map_info::{MapInfoSettings, all_rules};
+use crate::map_tracker::LeagueMechanic;
 
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError,
@@ -130,6 +129,17 @@ pub(super) fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, 
     }
 }
 
+pub(super) fn league_mechanics<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let ids = Vec::<String>::deserialize(d)?;
+    if let Some(unknown) = ids.iter().find(|id| LeagueMechanic::from_id(id).is_none()) {
+        let known = LeagueMechanic::ALL.map(LeagueMechanic::id).join(", ");
+        return Err(de::Error::custom(format!(
+            "알 수 없는 콘텐츠 `{unknown}`입니다. 쓸 수 있는 이름: {known}"
+        )));
+    }
+    Ok(ids)
+}
+
 pub fn binding_label(name: &'static str) -> &'static str {
     match name {
         "guide_prev" => "이전 단계",
@@ -142,12 +152,14 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_guide" => "가이드 표시",
         "toggle_guide_select" => "가이드 선택",
         "toggle_settings" => "설정 창",
+        "menu_widget" => "빠른 메뉴 열기",
         "toggle_debug" => "디버그 패널",
         "toggle_cheatsheet" => "치트시트 열기",
         "toggle_notepad" => "고정 메모 표시 전환",
         "toggle_alarm" => "알람 열기",
         "toggle_anoints" => "성유 / 감정 열기",
         "toggle_map_tracker" => "맵핑 트래커 열기",
+        "map_info_recall" => "지도 정보 다시 보기",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",
@@ -258,7 +270,7 @@ impl Settings {
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Option<HotkeyConflict> {
         let Err(BindingError::Conflict { first, second }) =
-            build_tables_focused(self, game, Some(key.name()), resolve)
+            build_tables_focused(self, game, true, Some(key.name()), resolve)
         else {
             return None;
         };
@@ -281,6 +293,17 @@ impl Settings {
 pub struct HotkeyConflict {
     pub label: &'static str,
     pub particle: &'static str,
+}
+
+/// 설정 파일은 두 게임이 함께 쓴다. PoE1 전용 키(지도 정보 다시 보기)와의 충돌은
+/// PoE2에서 저장할 때도 막아야 PoE1로 돌아갔을 때 키보드 훅이 실패하지 않는다.
+/// PoE1 트리 화면 키는 PoE2에서 써도 되므로 검사하지 않는다.
+pub(super) fn build_shared_tables(
+    settings: &Settings,
+    game: Game,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Result<(), BindingError> {
+    build_tables_focused(settings, game, true, None, resolve).map(|_| ())
 }
 
 fn validate_for_game(
@@ -376,7 +399,7 @@ fn validate_for_game(
             warning: false,
         });
     }
-    match build_tables_for_game(pending, game, resolve) {
+    match build_shared_tables(pending, game, resolve) {
         Err(error @ BindingError::Resolve { setting, .. }) => {
             let key = binding_key(setting);
             errors.push(FieldError {

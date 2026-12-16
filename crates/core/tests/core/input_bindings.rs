@@ -252,6 +252,31 @@ fn hotkey_on_tree_key_conflicts() {
 }
 
 #[test]
+fn menu_widget_key_is_bound_only_in_the_default_mode() {
+    let [default, tree, wheel] = configured_tables("[hotkeys]\nmenu_widget = 'Q'\n").unwrap();
+    assert_eq!(
+        default.get(0x10, 0),
+        Some(Binding {
+            action: ActionKey::MenuWidget,
+            consume: true,
+            kind: BindingKind::PressRelease,
+        })
+    );
+    assert_eq!(
+        tree.get(0x10, 0).map(|b| b.action),
+        Some(ActionKey::TreePrev)
+    );
+    assert_eq!(wheel.get(0x10, 0), None);
+    assert_eq!(
+        configured_tables("[hotkeys]\nmenu_widget = 'F4'\n").err(),
+        Some(BindingError::Conflict {
+            first: "guide_next",
+            second: "menu_widget",
+        })
+    );
+}
+
+#[test]
 fn modified_tree_keys_are_not_bound() {
     for text in ["", "[hotkeys]\ntoggle_debug = 'Ctrl+Q'\n"] {
         let [default, tree, _] = configured_tables(text).unwrap();
@@ -436,4 +461,24 @@ fn exact_modifier_masks_preserve_guide_machine_kinds() {
             }
         }
     }
+}
+
+#[test]
+fn map_info_recall_binds_only_for_poe1_with_map_info_enabled() {
+    let mut settings = Settings::default();
+    settings.hotkeys.map_info_recall = Some(Hotkey::parse("F2").unwrap());
+    let recall = |settings: &Settings| {
+        build_tables(settings, fake).unwrap()[Mode::Default as usize]
+            .get(0x3C, 0)
+            .map(|binding| (binding.action, binding.kind))
+    };
+    assert_eq!(
+        recall(&settings),
+        Some((ActionKey::MapInfoRecall, BindingKind::PressRelease))
+    );
+    settings.game = exile_core::game::Game::Poe2;
+    assert_eq!(recall(&settings), None, "PoE2에는 지도 보고서가 없다");
+    settings.game = exile_core::game::Game::Poe1;
+    settings.map_info.enabled = false;
+    assert_eq!(recall(&settings), None);
 }

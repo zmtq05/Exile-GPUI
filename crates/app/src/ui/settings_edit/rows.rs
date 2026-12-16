@@ -527,6 +527,7 @@ impl SettingsWindow {
         let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
         let ready = !self.edits.is_saving()
             && (key != ToggleAnoints || self.edits.pending.pending().anoints.enabled)
+            && (key != MapInfoRecall || self.edits.pending.pending().map_info.enabled)
             && (key != ToggleNotepad || self.edits.pending.pending().qol.notepad_enabled)
             && (key != ToggleAlarm || self.edits.pending.pending().qol.alarm_enabled);
         let control = theme::settings_key(label.as_deref(), ready, theme, scale)
@@ -587,12 +588,14 @@ impl SettingsWindow {
                 | ToggleGuide
                 | ToggleGuideSelect
                 | ToggleSettings
+                | MenuWidget
                 | ToggleDebug
                 | ToggleCheatSheet
                 | ToggleNotepad
                 | ToggleAlarm
                 | ToggleAnoints
                 | ToggleMapTracker
+                | MapInfoRecall
                 | FastTravel
                 | CustomMacros
         );
@@ -928,7 +931,7 @@ impl SettingsWindow {
             )
     }
 
-    pub(super) fn field_row(
+    pub(in crate::ui) fn field_row(
         &self,
         key: SettingKey,
         label: Option<&'static str>,
@@ -945,7 +948,10 @@ impl SettingsWindow {
             .filter(|error| error.key == Some(key));
         let control = if matches!(
             key,
-            FastTravelDestinations | CustomMacroCommands | GameExeNames
+            FastTravelDestinations
+                | CustomMacroCommands
+                | GameExeNames
+                | MapTrackerUntrackedMechanics
         ) {
             div()
                 .flex()
@@ -1055,12 +1061,21 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         ZoneLayout => {
             "그림 힌트와 같은 키를 지정하면 함께 표시합니다. 해제하면 단축키로 열리지 않습니다."
         }
+        MenuWidget => {
+            "비워 두면 ESC를 길게 눌러 엽니다. 키를 정하면 ESC 길게 누르기는 쓰지 않습니다."
+        }
         OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
         ForceRedraw => {
             "입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
         }
         FastTravelDestinations => {
             "짧게 누르면 /hideout, 길게 누르면 이 순서의 메뉴. PoE2는 guild만 사용"
+        }
+        MapInfoRecall => {
+            "마지막으로 Omni 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
+        }
+        MapTrackerUntrackedMechanics => {
+            "끈 콘텐츠는 맵 기록과 복귀 리마인더에 남기지 않습니다. 이미 기록한 판은 그대로 둡니다."
         }
         CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",

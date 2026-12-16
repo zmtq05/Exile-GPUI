@@ -170,10 +170,11 @@ pub(super) fn settings_events(
         SettingsEvent::Changed(live) => {
             settings.update(cx, |settings, cx| settings.apply_live(live.clone(), cx));
         }
-        SettingsEvent::Calibrate { list_id } => {
+        SettingsEvent::Calibrate { list_id, test } => {
             let _ = tx.try_send(MenuInput::SettingsCalibrate {
                 id,
                 list_id: list_id.clone(),
+                test: *test,
             });
         }
         SettingsEvent::Close => {

@@ -33,7 +33,7 @@ pub enum LeagueMechanic {
 }
 
 impl LeagueMechanic {
-    const ALL: [Self; 10] = [
+    pub const ALL: [Self; 10] = [
         Self::Blight,
         Self::Delirium,
         Self::Expedition,
@@ -59,6 +59,26 @@ impl LeagueMechanic {
             Self::Maven => "메이븐",
             Self::Harvest => "수확",
         }
+    }
+
+    /// 설정 파일에 적는 이름.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Blight => "blight",
+            Self::Delirium => "delirium",
+            Self::Expedition => "expedition",
+            Self::Incursion => "incursion",
+            Self::Bestiary => "bestiary",
+            Self::Betrayal => "betrayal",
+            Self::Delve => "delve",
+            Self::Ultimatum => "ultimatum",
+            Self::Maven => "maven",
+            Self::Harvest => "harvest",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mechanic| mechanic.id() == id)
     }
 
     pub fn from_label(label: &str) -> Option<Self> {
@@ -453,7 +473,7 @@ struct ActiveMap {
 pub struct MapTracker {
     game: Game,
     track_side_areas: bool,
-    track_league_mechanics: bool,
+    untracked_mechanics: Vec<LeagueMechanic>,
     portal_reminder: bool,
     reminded_generation: Option<u64>,
     pending_reminder: Option<Vec<LeagueMechanic>>,
@@ -473,7 +493,7 @@ impl Default for MapTracker {
         Self {
             game: Game::default(),
             track_side_areas: true,
-            track_league_mechanics: true,
+            untracked_mechanics: Vec::new(),
             portal_reminder: false,
             reminded_generation: None,
             pending_reminder: None,
@@ -509,8 +529,9 @@ impl MapTracker {
         }
     }
 
-    pub fn set_track_league_mechanics(&mut self, enabled: bool) {
-        self.track_league_mechanics = enabled;
+    /// 감지하지 않을 콘텐츠. 이미 기록한 콘텐츠는 지우지 않는다.
+    pub fn set_untracked_mechanics(&mut self, untracked: Vec<LeagueMechanic>) {
+        self.untracked_mechanics = untracked;
     }
 
     pub fn set_portal_reminder(&mut self, enabled: bool) {
@@ -715,7 +736,7 @@ impl MapTracker {
                 active.deaths = previous.saturating_add(1);
                 active.deaths != previous
             }
-            LogEvent::NpcDialogue { speaker } if self.track_league_mechanics => {
+            LogEvent::NpcDialogue { speaker } => {
                 let Some(active) = self.active.as_mut().filter(|active| {
                     active.location == Location::InMap && !is_league_area(&active.area_id)
                 }) else {
@@ -724,14 +745,15 @@ impl MapTracker {
                 let Some(mechanic) = league_mechanic(names, speaker) else {
                     return false;
                 };
-                if active.mechanics.contains(&mechanic) {
+                if active.mechanics.contains(&mechanic)
+                    || self.untracked_mechanics.contains(&mechanic)
+                {
                     return false;
                 }
                 active.mechanics.push(mechanic);
                 true
             }
-            LogEvent::NpcDialogue { .. }
-            | LogEvent::PermanentReward { .. }
+            LogEvent::PermanentReward { .. }
             | LogEvent::LevelUp { .. }
             | LogEvent::WebRoot { .. } => false,
         }

@@ -69,6 +69,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
+                digits_rect: Default::default(),
             }),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
@@ -196,6 +197,25 @@ fn menu_watch_updates_the_active_hit_test_rect() {
     );
     assert_eq!(menu.outside(old_point), Some(41));
     assert_eq!(menu.outside(new_point), None);
+}
+
+#[test]
+fn digit_rect_lets_digits_through_once_the_cursor_leaves() {
+    let (state, _rx) = wheel_state();
+    let controls = &state.controls;
+    let inside = PhysicalPoint { x: -190, y: 60 };
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    assert!(controls.digits_cursor_allowed(|| None));
+    controls.set_digits_rect(Some(ITEM_RECT));
+    assert!(ITEM_RECT.contains(inside) && !ITEM_RECT.contains(outside));
+    assert!(controls.digits_cursor_allowed(|| Some(inside)));
+    assert!(!controls.digits_cursor_allowed(|| Some(outside)));
+    assert!(!controls.digits_cursor_allowed(|| None));
+    let held = controls.digits_rect.write().unwrap();
+    assert!(!controls.digits_cursor_allowed(|| Some(inside)));
+    drop(held);
+    controls.set_digits_rect(None);
+    assert!(controls.digits_cursor_allowed(|| Some(outside)));
 }
 
 #[test]
@@ -703,6 +723,36 @@ fn escape_as_the_game_tree_key_is_only_observed_in_tree_mode() {
     assert!(key_input(ESC_SCAN, true, 102));
     with_state(|s| emit_deadlines(s, 352));
     assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+}
+
+#[test]
+fn menu_widget_key_replaces_the_escape_long_press() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    settings.hotkeys.menu_widget = Some(exile_core::settings::Hotkey::parse("F7").unwrap());
+    with_state(|s| {
+        s.dispatcher = Dispatcher::new(
+            build_tables(&settings, crate::keys::resolve).unwrap(),
+            1000,
+            200,
+            200,
+        );
+    });
+    assert!(!key_input(ESC_SCAN, true, 100));
+    with_state(|s| emit_deadlines(s, 400));
+    assert!(!key_input(ESC_SCAN, false, 410));
+    assert!(rx.try_recv().is_err());
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+
+    let f7 = crate::keys::resolve(&exile_core::settings::Hotkey::parse("F7").unwrap()).unwrap();
+    assert!(key_input(f7.index(), true, 500));
+    expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Press);
+    assert!(key_input(f7.index(), false, 510));
+    expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Release);
+
+    controls.escape_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 600));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
 }
 
 #[track_caller]

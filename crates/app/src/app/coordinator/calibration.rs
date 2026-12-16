@@ -13,6 +13,8 @@ pub(super) struct Calibration {
     pub(super) settings_handoff: Option<SettingsCalibration>,
     pub(super) settings_context: Option<SettingsCaptureContext>,
     pub(super) pending: Option<CalibrationCapture>,
+    /// 설정의 [테스트]가 보낸 감지 캡처.
+    pub(super) test: Option<CalibrationTest>,
     pub(super) context: Option<Result<CaptureContext, String>>,
     pub(super) id: u64,
     pub(super) save: Option<Task<()>>,
@@ -20,14 +22,28 @@ pub(super) struct Calibration {
 
 impl Calibration {
     pub(super) fn is_active(&self) -> bool {
-        self.pending.is_some() || self.context.is_some()
+        self.pending.is_some() || self.test.is_some() || self.context.is_some()
     }
 
     pub(super) fn cancel(&mut self, cx: &mut AsyncApp) {
         self.pending = None;
+        self.test = None;
         self.context = None;
         self.view.update(cx, |view, cx| view.clear(cx));
     }
+}
+
+pub(super) struct CalibrationTest {
+    pub id: u64,
+    pub list_id: String,
+    pub name: String,
+}
+
+/// 설정에서 게임으로 전경을 넘긴 뒤 할 일.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingsHandoff {
+    Calibrate,
+    Test,
 }
 
 pub(super) struct SettingsCalibration {
@@ -38,6 +54,7 @@ pub(super) struct SettingsCalibration {
 pub(super) enum SettingsCalibrationStage {
     Foreground {
         target: CalibrationTarget,
+        handoff: SettingsHandoff,
         deadline: Instant,
     },
     Capture {
@@ -79,6 +96,7 @@ mod tests {
                 id: "vendor".into(),
                 name: "상인".into(),
             },
+            handoff: SettingsHandoff::Calibrate,
             deadline,
         };
         assert!(stage.expired(deadline - Duration::from_millis(1)).is_none());

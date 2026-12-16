@@ -28,8 +28,12 @@ use crate::{
     paste::PasteWorker,
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
-        DebugState, LastLogLineChanged, SessionModel, acquire_popup::Input as AcquireInput,
-        cheatsheets::RankCell, map_info::MAP_RANK_DIGITS, settings_window::SettingsStore,
+        DebugState, LastLogLineChanged, SessionModel,
+        acquire_popup::Input as AcquireInput,
+        cheatsheets::{CHEATSHEET_DIGITS, RankCell},
+        guide_hint::{LAYOUT_DIGITS, LayoutAction},
+        map_info::MAP_RANK_DIGITS,
+        settings_window::SettingsStore,
         toast::PublishedNotice,
     },
     watch::WatchResult,
@@ -459,6 +463,10 @@ pub(super) fn hook_pump(
                             let generation = foreground_epoch.current();
                             let _ = menu_tx.try_send(if id == MAP_RANK_DIGITS {
                                 MenuInput::MapRankDigit { index, generation }
+                            } else if id == LAYOUT_DIGITS {
+                                MenuInput::LayoutAction(LayoutAction::Key(row))
+                            } else if id == CHEATSHEET_DIGITS {
+                                MenuInput::CheatSheetDigit { index, generation }
                             } else if let Some(cell) = RankCell::from_digit_id(id) {
                                 MenuInput::BetrayalRankDigit {
                                     cell,

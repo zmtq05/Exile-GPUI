@@ -1,11 +1,13 @@
 use std::{borrow::Cow, cell::Cell, rc::Rc, time::Duration};
 
 use exile_core::{
-    geometry::PhysicalSize,
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
     guide::Icon,
     timer::{TimerStatus, format_time},
 };
-use gpui::{Context, Entity, EventEmitter, Pixels, Subscription, Task, Window, div, prelude::*};
+use gpui::{
+    Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div, prelude::*,
+};
 
 use crate::session::VendorBadgeUpdate;
 
@@ -18,7 +20,15 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuidePanelEvent {
     ContentSize(PhysicalSize),
+    /// 손잡이를 왼쪽 버튼으로 눌렀다. 화면 물리 좌표다.
+    DragStart(PhysicalPoint),
+    /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
+    ResetPosition,
 }
+
+/// 이동 손잡이의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이 게임으로 통과하므로
+/// 조정자가 커서가 이 영역에 올라올 때만 창이 클릭을 받게 바꾼다.
+pub type DragHandle = Rc<Cell<Option<PhysicalRect>>>;
 
 const MAX_WIDTH: f32 = 640.;
 
@@ -26,6 +36,7 @@ pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
+    handle: DragHandle,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
 }
@@ -40,8 +51,39 @@ impl GuidePanel {
             session,
             content_size: PhysicalSize::default(),
             vendor_wake: None,
+            handle: DragHandle::default(),
         }
     }
+
+    pub fn drag_handle(&self) -> DragHandle {
+        Rc::clone(&self.handle)
+    }
+}
+
+/// 점 여섯 개(2열×3행)로 그린 이동 손잡이. 글꼴에 기대지 않는다.
+/// 점 묶음 높이를 바닥줄 글자의 대문자 높이(글꼴 크기의 약 0.64)에 맞추고,
+/// 누르기 쉽게 둔 좌우 여백은 음수 바깥 여백으로 상쇄해 글자 사이 간격과 같게 보이게 한다.
+fn grip(theme: &Theme, scale: f32) -> gpui::Div {
+    let dot = theme.px(2., scale);
+    let row_gap = theme.px(1.5, scale);
+    let pad_x = theme.px(5., scale);
+    let column = || {
+        div()
+            .flex()
+            .flex_col()
+            .gap(row_gap)
+            .children((0..3).map(|_| div().size(dot).bg(theme::DIM_TEXT)))
+    };
+    div()
+        .flex()
+        .gap(dot)
+        .px(pad_x)
+        .ml(-pad_x)
+        // 글자 대문자 높이의 가운데는 줄 상자 가운데보다 조금 아래라 점 묶음을 1px 내린다.
+        .pt(theme.px(4., scale))
+        .pb(theme.px(2., scale))
+        .child(column())
+        .child(column())
 }
 
 impl Render for GuidePanel {
@@ -241,6 +283,42 @@ impl Render for GuidePanel {
                     .child(badge.level.to_string()),
             );
         }
+        let handle = Rc::clone(&self.handle);
+        let grip_tx = cx.weak_entity();
+        let reset_tx = cx.weak_entity();
+        footer = footer
+            .child(
+                grip(theme, scale)
+                    .debug_selector(|| "guide-drag-handle".into())
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        if let Some(point) = exile_platform::mouse_pos::cursor_physical() {
+                            let _ = grip_tx.update(cx, |_, cx| {
+                                cx.emit(GuidePanelEvent::DragStart(point));
+                            });
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                        let _ = reset_tx.update(cx, |_, cx| {
+                            cx.emit(GuidePanelEvent::ResetPosition);
+                        });
+                    }),
+            )
+            .on_children_prepainted(move |bounds, window, _| {
+                let scale = window.scale_factor();
+                // 안쪽으로 반올림해 GPUI가 누름을 받는 영역을 넘지 않게 한다.
+                handle.set(bounds.last().map(|b| {
+                    let left = (f32::from(b.left()) * scale).ceil();
+                    let top = (f32::from(b.top()) * scale).ceil();
+                    let right = (f32::from(b.right()) * scale).floor();
+                    let bottom = (f32::from(b.bottom()) * scale).floor();
+                    PhysicalRect {
+                        x: left as i32,
+                        y: top as i32,
+                        width: (right - left).max(0.) as u32,
+                        height: (bottom - top).max(0.) as u32,
+                    }
+                }));
+            });
         body = body
             .child(
                 div()

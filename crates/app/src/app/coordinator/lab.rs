@@ -66,6 +66,14 @@ impl LabState {
         }
     }
 
+    /// 지역이 마지막으로 만들어질 때의 시드. 다른 지역이거나 시드가 없으면 `None`이다.
+    pub(super) fn area_seed(&self, area: &str) -> Option<u64> {
+        self.generated_area
+            .as_ref()
+            .filter(|(generated, _)| generated.as_str() == area)
+            .and_then(|(_, seed)| *seed)
+    }
+
     fn next_token(&mut self) -> u64 {
         self.token += 1;
         self.token

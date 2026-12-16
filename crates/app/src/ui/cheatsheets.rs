@@ -1,7 +1,7 @@
 use std::{
     fs,
+    io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
-    rc::Rc,
     sync::Arc,
 };
 
@@ -14,13 +14,15 @@ use exile_core::{
     geometry::PhysicalRect,
 };
 use exile_platform::{
-    hook::HookHandle,
+    clipboard::ClipboardImage,
     window::{self, WindowMode},
 };
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
-    Rgba, ScrollHandle, Subscription, Task, Window, WindowId, div, img, point, prelude::*, px,
+    Rgba, ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Task, Window, WindowId, div, img,
+    point, prelude::*, px,
 };
+use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
 use super::{
     guide_hint::{DecodedPicture, load_picture},
@@ -38,6 +40,14 @@ pub struct UserSheetEntry {
     pub path: PathBuf,
 }
 
+/// 치트시트 탭에 보이는 사용자 이미지 수. 더 많으면 이름순으로 앞의 것만 읽는다.
+pub const MAX_USER_SHEETS: usize = 16;
+const USER_SHEET_MAX_SIDE: u32 = 4096;
+const USER_SHEET_MAX_BYTES: u64 = 16 * 1024 * 1024;
+const PASTE_PREFIX: &str = "붙여넣기";
+pub const NO_CLIPBOARD_IMAGE: &str =
+    "클립보드에 그림이 없습니다. Win+Shift+S로 캡처하거나 그림을 복사하세요";
+
 pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -51,7 +61,7 @@ pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
                     .iter()
                     .any(|allowed| ext.eq_ignore_ascii_case(allowed))
             }) && fs::symlink_metadata(path)
-                .is_ok_and(|meta| meta.file_type().is_file() && meta.len() <= 16 * 1024 * 1024)
+                .is_ok_and(|meta| meta.file_type().is_file() && meta.len() <= USER_SHEET_MAX_BYTES)
         })
         .collect();
     paths.sort_unstable_by(|a, b| {
@@ -61,7 +71,7 @@ pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
     });
     paths
         .into_iter()
-        .take(16)
+        .take(MAX_USER_SHEETS)
         .map(|path| UserSheetEntry {
             name: path
                 .file_stem()
@@ -73,10 +83,89 @@ pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
         .collect()
 }
 
+/// 붙여넣을 그림을 읽는다. 앱은 Windows 클립보드를, 테스트는 고정 그림을 쓴다.
+pub type ClipboardReader = fn() -> Result<Option<ClipboardImage>, String>;
+
+pub fn read_clipboard_image() -> Result<Option<ClipboardImage>, String> {
+    exile_platform::clipboard::try_read_image()
+        .map(|(_, image)| image)
+        .map_err(|error| error.to_string())
+}
+
+/// `read`가 준 그림을 `dir`에 새 PNG로 저장한다. 같은 이름의 파일은 덮어쓰지 않는다.
+pub fn paste_user_sheet(dir: &Path, read: ClipboardReader) -> Result<PathBuf, String> {
+    let image = read()?.ok_or_else(|| NO_CLIPBOARD_IMAGE.to_owned())?;
+    save_user_sheet(dir, image.width, image.height, image.rgba)
+}
+
+/// RGBA 픽셀을 `dir`의 "붙여넣기 NN.png"로 저장하고 그 경로를 반환한다.
+pub fn save_user_sheet(
+    dir: &Path,
+    width: u32,
+    height: u32,
+    mut rgba: Vec<u8>,
+) -> Result<PathBuf, String> {
+    if width == 0 || height == 0 {
+        return Err(NO_CLIPBOARD_IMAGE.to_owned());
+    }
+    if width > USER_SHEET_MAX_SIDE || height > USER_SHEET_MAX_SIDE {
+        return Err(format!(
+            "그림이 너무 큽니다({width}×{height}). {USER_SHEET_MAX_SIDE}×{USER_SHEET_MAX_SIDE} 이하로 캡처하세요"
+        ));
+    }
+    if scan_user_sheets(dir).len() >= MAX_USER_SHEETS {
+        return Err(format!(
+            "이미지는 {MAX_USER_SHEETS}개까지 표시됩니다. 폴더에서 안 쓰는 그림을 지우세요"
+        ));
+    }
+    // 알파 채널을 0으로 채워 보내는 프로그램이 있다. 모두 투명하면 불투명으로 본다.
+    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+    }
+    let image = RgbaImage::from_raw(width, height, rgba)
+        .ok_or_else(|| "그림의 픽셀 수가 크기와 맞지 않습니다".to_owned())?;
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(&image, width, height, image::ExtendedColorType::Rgba8)
+        .map_err(|error| format!("PNG로 바꾸지 못했습니다: {error}"))?;
+    if png.len() as u64 > USER_SHEET_MAX_BYTES {
+        return Err("그림 파일이 16MB를 넘습니다. 더 작게 캡처하세요".to_owned());
+    }
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    for n in 1..=99 {
+        let stem = format!("{PASTE_PREFIX} {n:02}");
+        if ["png", "jpg", "jpeg"]
+            .iter()
+            .any(|ext| dir.join(format!("{stem}.{ext}")).exists())
+        {
+            continue;
+        }
+        let path = dir.join(format!("{stem}.png"));
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        if let Err(error) = file.write_all(&png).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error.to_string());
+        }
+        return Ok(path);
+    }
+    Err("붙여넣기 이름을 모두 썼습니다. 폴더의 그림 이름을 바꾸세요".to_owned())
+}
+
 fn user_sheet_limits() -> image::Limits {
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
+    limits.max_image_width = Some(USER_SHEET_MAX_SIDE);
+    limits.max_image_height = Some(USER_SHEET_MAX_SIDE);
     limits.max_alloc = Some(64 * 1024 * 1024);
     limits
 }
@@ -119,7 +208,15 @@ pub enum CheatSheetEvent {
     Hover(Option<RankCell>),
     Rank(RankCell, Option<RewardRank>),
     ResetRanks,
+    /// 커서가 창 위에 있는 동안 숫자 키 `1`부터 몇 개를 이미지 고르기에 쓸지. 0이면 돌려준다.
+    DigitKeys(u8),
 }
+
+/// 치트시트가 숫자 키를 빌렸을 때 훅이 돌려주는 세대 값. 다른 창의 세대와 겹치지 않는다.
+pub const CHEATSHEET_DIGITS: u64 = (u64::MAX >> 4) - 0x10;
+
+/// 터치패드처럼 픽셀 단위로 오는 휠을 줄 수로 바꿀 때 한 줄의 높이.
+const WHEEL_LINE_PX: f32 = 40.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
@@ -141,6 +238,12 @@ pub struct CheatSheetView {
     ranks: Option<RewardRanks>,
     cell_hover: Option<RankCell>,
     ranked: Option<RankCell>,
+    user_dir: Option<PathBuf>,
+    clipboard: ClipboardReader,
+    paste_task: Option<Task<()>>,
+    paste_error: Option<String>,
+    claimed_digits: u8,
+    wheel_lines: f32,
 }
 
 impl CheatSheetView {
@@ -164,6 +267,12 @@ impl CheatSheetView {
             ranks: None,
             cell_hover: None,
             ranked: None,
+            user_dir: None,
+            clipboard: read_clipboard_image,
+            paste_task: None,
+            paste_error: None,
+            claimed_digits: 0,
+            wheel_lines: 0.,
         }
     }
 
@@ -247,6 +356,128 @@ impl CheatSheetView {
         self
     }
 
+    /// 붙여넣은 그림을 저장할 폴더. 없으면 붙여넣기 버튼을 숨긴다.
+    pub fn with_user_dir(mut self, dir: PathBuf) -> Self {
+        self.user_dir = Some(dir);
+        self
+    }
+
+    /// 붙여넣기가 읽을 그림. 기본은 Windows 클립보드다.
+    pub fn with_clipboard(mut self, read: ClipboardReader) -> Self {
+        self.clipboard = read;
+        self
+    }
+
+    /// 숫자 키로 고른 `index`번째 사용자 이미지를 보여 준다.
+    pub fn select_user_digit(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.user_sheets.len() {
+            self.select_user_sheet(index, cx);
+        }
+    }
+
+    pub fn paste_error(&self) -> Option<&str> {
+        self.paste_error.as_deref()
+    }
+
+    fn tab_order(&self) -> impl Iterator<Item = ActiveTab> + '_ {
+        SheetTab::for_game(self.game)
+            .iter()
+            .map(|&tab| ActiveTab::Builtin(tab))
+            .chain((0..self.user_sheets.len()).map(ActiveTab::User))
+    }
+
+    fn select(&mut self, tab: ActiveTab, cx: &mut Context<Self>) {
+        match tab {
+            ActiveTab::Builtin(tab) => self.select_tab(tab, cx),
+            ActiveTab::User(index) => self.select_user_sheet(index, cx),
+        }
+    }
+
+    /// 탭 줄에서 휠을 굴리면 앞뒤 탭으로 넘긴다. 끝에서는 멈춘다.
+    fn on_tabs_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        // 한 칸은 보통 여러 줄로 오므로 한 줄 이상 모이면 한 탭만 넘기고 나머지는 버린다.
+        self.wheel_lines += match event.delta {
+            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
+        };
+        let steps: isize = if self.wheel_lines >= 1. {
+            -1
+        } else if self.wheel_lines <= -1. {
+            1
+        } else {
+            0
+        };
+        if steps != 0 {
+            self.wheel_lines = 0.;
+        }
+        if steps == 0 {
+            return;
+        }
+        let order: Vec<_> = self.tab_order().collect();
+        let Some(current) = order.iter().position(|&tab| tab == self.active_tab) else {
+            return;
+        };
+        let next = current
+            .saturating_add_signed(steps)
+            .min(order.len().saturating_sub(1));
+        if next != current {
+            self.select(order[next], cx);
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.user_dir.clone() else {
+            return;
+        };
+        if self.paste_task.is_some() {
+            return;
+        }
+        self.paste_error = None;
+        let read = self.clipboard;
+        let save = cx.background_executor().spawn(async move {
+            let saved = paste_user_sheet(&dir, read)?;
+            Ok::<_, String>((saved, scan_user_sheets(&dir)))
+        });
+        self.paste_task = Some(cx.spawn(async move |view, cx| {
+            let result = save.await;
+            let _ = view.update(cx, |view, cx| {
+                view.paste_task = None;
+                match result {
+                    Ok((saved, sheets)) => view.show_pasted(&saved, sheets, cx),
+                    Err(error) => view.paste_error = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn show_pasted(&mut self, saved: &Path, sheets: Vec<UserSheetEntry>, cx: &mut Context<Self>) {
+        let index = sheets.iter().position(|sheet| sheet.path == saved);
+        self.user_sheets = sheets;
+        // 목록이 바뀌면 같은 번호가 다른 그림일 수 있으니 다시 고른다.
+        self.active_tab = ActiveTab::Builtin(self.last_builtin);
+        match index {
+            Some(index) => self.select_user_sheet(index, cx),
+            None => {
+                self.picture_task = None;
+                self.picture = None;
+            }
+        }
+    }
+
+    fn sync_digits(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let wanted = if window.is_window_hovered() {
+            self.user_sheets.len().min(9) as u8
+        } else {
+            0
+        };
+        if self.claimed_digits != wanted {
+            self.claimed_digits = wanted;
+            cx.emit(CheatSheetEvent::DigitKeys(wanted));
+        }
+    }
+
     pub fn active_tab(&self) -> SheetTab {
         self.last_builtin
     }
@@ -260,6 +491,7 @@ impl CheatSheetView {
             self.picture_task = None;
             self.picture = None;
             self.selected_filter = None;
+            self.paste_error = None;
             self.reset_scroll();
             cx.notify();
         }
@@ -273,6 +505,7 @@ impl CheatSheetView {
         self.active_tab = tab;
         self.picture_task = None;
         self.picture = None;
+        self.paste_error = None;
         self.reset_scroll();
 
         let path = self.user_sheets[index].path.clone();
@@ -339,7 +572,31 @@ impl CheatSheetView {
             .px(padding)
             .py(theme.px(10., scale))
             .gap(theme.px(8., scale))
-            .child(div().truncate().text_color(theme::DIM_TEXT).child(filename))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(10., scale))
+                    .text_color(theme::DIM_TEXT)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .debug_selector({
+                                let filename = filename.clone();
+                                move || format!("cheatsheet-user-file:{filename}")
+                            })
+                            .child(filename),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .debug_selector(|| "cheatsheet-user-hint".into())
+                            .child(user_sheet_hint(self.user_sheets.len())),
+                    ),
+            )
             .child(
                 div()
                     .relative()
@@ -371,6 +628,14 @@ impl CheatSheetView {
 }
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
+
+/// 이미지 탭에서 넘기는 방법을 알린다. 숫자 키는 앞의 9개만 받는다.
+fn user_sheet_hint(count: usize) -> String {
+    match count.min(9) {
+        0 | 1 => "탭 줄에서 휠로 넘기기".to_owned(),
+        n => format!("1~{n} 키로 고르기 | 탭 줄에서 휠로 넘기기"),
+    }
+}
 
 pub fn rank_color(rank: RewardRank) -> Rgba {
     match rank {
@@ -555,10 +820,16 @@ impl Render for CheatSheetView {
         // or tab change can hide the hovered reward without a hover-out event.
         self.drop_hidden_hover(cx);
         self.sync_ranked(window, cx);
+        self.sync_digits(window, cx);
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let tab = self.active_tab();
+        let pasting = self.paste_task.is_some();
         let tabs = div()
+            .id("cheat-sheet-tabs")
+            .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
+                view.on_tabs_wheel(event, cx);
+            }))
             .flex()
             .when(self.user_sheets.is_empty(), |tabs| tabs.flex_shrink_0())
             .when(!self.user_sheets.is_empty(), |tabs| tabs.flex_1().min_w_0())
@@ -599,7 +870,31 @@ impl Render for CheatSheetView {
                         view.select_user_sheet(index, cx);
                     }
                 }))
-            }));
+            }))
+            .when(self.user_dir.is_some(), |tabs| {
+                tabs.child(
+                    theme::ledger_tab(
+                        if pasting {
+                            "붙이는 중…"
+                        } else {
+                            "+ 붙여넣기"
+                        },
+                        false,
+                        theme,
+                        scale,
+                    )
+                    .when(pasting, |button| button.opacity(0.55))
+                    .id("cheat-sheet-paste")
+                    .debug_selector(|| "cheat-sheet-paste".into())
+                    .on_click(cx.listener(
+                        |view, event: &ClickEvent, _, cx| {
+                            if is_left_click(event) {
+                                view.paste(cx);
+                            }
+                        },
+                    )),
+                )
+            });
         let header = theme::overlay_header("치트시트", None, theme, scale)
             .when(self.user_sheets.is_empty(), |header| {
                 header.child(div().flex_1())
@@ -625,7 +920,19 @@ impl Render for CheatSheetView {
             .gap_0()
             .size_full()
             .overflow_hidden()
-            .child(header);
+            .child(header)
+            .when_some(self.paste_error.clone(), |frame, error| {
+                frame.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(theme.px(14., scale))
+                        .pt(theme.px(8., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .text_color(theme::DANGER_TEXT)
+                        .debug_selector(|| "cheatsheet-paste-error".into())
+                        .child(error),
+                )
+            });
         if let ActiveTab::User(index) = self.active_tab {
             return frame.child(self.user_sheet_body(index, window, theme));
         }
@@ -861,11 +1168,14 @@ impl Render for CheatSheetView {
 
 pub(crate) struct CheatSheetWindow {
     window: OverlayWindow<CheatSheetView>,
-    hook: Option<Rc<HookHandle>>,
+    /// The Betrayal reward under the cursor; while set, the 1~3 keys rank it instead of
+    /// picking image tabs.
     rank_hover: Option<RankCell>,
     _subscription: Subscription,
     pub(crate) generation: u64,
     placed: Option<PhysicalRect>,
+    /// 훅에 빌려 둔 숫자 키 수. 창을 닫을 때 돌려주는 데 쓴다.
+    pub(crate) digits: u8,
 }
 
 fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -888,7 +1198,6 @@ impl CheatSheetWindow {
         client: PhysicalRect,
         scale: f32,
         generation: u64,
-        hook: Option<Rc<HookHandle>>,
         mut on_event: impl FnMut(WindowId, CheatSheetEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let mut subscription = None;
@@ -909,11 +1218,11 @@ impl CheatSheetWindow {
         }
         Ok(Self {
             window: opened,
-            hook,
             rank_hover: None,
             _subscription: subscription.expect("치트시트 창 이벤트 구독"),
             generation,
             placed: None,
+            digits: 0,
         })
     }
 
@@ -930,16 +1239,13 @@ impl CheatSheetWindow {
             .unwrap_or(false)
     }
 
-    /// Only a hovered reward takes the 1~3 keys from the game.
+    pub(crate) fn rank_hover(&self) -> Option<RankCell> {
+        self.rank_hover
+    }
+
+    /// The coordinator publishes the hook's digit keys after this changes.
     pub(crate) fn hover_rank(&mut self, cell: Option<RankCell>) {
-        let was = std::mem::replace(&mut self.rank_hover, cell);
-        if let Some(hook) = &self.hook {
-            if let Some(cell) = cell {
-                hook.set_acquire_digits(RewardRank::ALL.len() as u8, cell.digit_id());
-            } else if was.is_some() {
-                hook.set_acquire_digits(0, 0);
-            }
-        }
+        self.rank_hover = cell;
     }
 
     pub(crate) fn set_ranks(&self, cx: &mut AsyncApp, ranks: Option<RewardRanks>) {
@@ -953,6 +1259,17 @@ impl CheatSheetWindow {
             .handle()
             .update(cx, |view, _, _| view.active_tab())
             .ok()
+    }
+
+    /// 화면에 놓인 창 영역. 숫자 키는 커서가 이 안에 있을 때만 가로챈다.
+    pub(crate) fn placed(&self) -> Option<PhysicalRect> {
+        self.placed
+    }
+
+    pub fn select_user_digit(&self, cx: &mut AsyncApp, index: usize) {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.select_user_digit(index, cx);
+        });
     }
 
     pub fn place(
@@ -987,8 +1304,7 @@ impl CheatSheetWindow {
         true
     }
 
-    pub fn close(mut self, cx: &mut AsyncApp) {
-        self.hover_rank(None);
+    pub fn close(self, cx: &mut AsyncApp) {
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }

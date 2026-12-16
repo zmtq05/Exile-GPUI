@@ -137,9 +137,10 @@ const OTHER_NUMBERS: [NumberField; 5] = {
 };
 
 type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);
-const COMMON_HOTKEYS: [HotkeyField; 2] = [
+const COMMON_HOTKEYS: [HotkeyField; 3] = [
     (Omni, |keys| Some(keys.omni)),
     (ToggleSettings, |keys| keys.toggle_settings),
+    (MenuWidget, |keys| keys.menu_widget),
 ];
 const GUIDE_HOTKEYS: [HotkeyField; 7] = [
     (GuidePrev, |keys| Some(keys.guide_prev)),

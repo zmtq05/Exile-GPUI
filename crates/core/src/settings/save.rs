@@ -10,11 +10,11 @@ use std::{
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
 use crate::chat_macros::normalize_command;
-use crate::input::bindings::{ResolvedKey, build_tables};
+use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::fields::changed_values;
-use super::validate::{check_game_executables, map_info_errors};
+use super::validate::{build_shared_tables, check_game_executables, map_info_errors};
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
     OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, changed_edits,
@@ -42,12 +42,14 @@ universal = ""           # 범용 목록 키. 비우면 끈다
 toggle_guide = ""
 toggle_guide_select = ""
 toggle_settings = ""
+menu_widget = ""         # 빠른 메뉴 키. 비우면 ESC 길게 누르기로 연다
 toggle_debug = ""
 toggle_cheatsheet = ""
 toggle_anoints = ""
 toggle_notepad = ""
 toggle_alarm = ""
 toggle_map_tracker = ""
+map_info_recall = ""
 fast_travel = ""
 custom_macros = ""
 
@@ -74,12 +76,13 @@ ignored = []
 min_quantity = 0
 min_rarity = 0
 min_pack_size = 0
+recall_hold = true
 
 [map_tracker]
 enabled = true
 hide_when_paused = false
 track_side_areas = true
-track_league_mechanics = true
+untracked_mechanics = []
 portal_reminder = false
 
 [qol]
@@ -542,7 +545,7 @@ pub fn save_settings(
             return Err(SettingsSaveError::Mismatch);
         }
         check_game_executables(parsed)?;
-        build_tables(parsed, &resolve).map_err(SettingsSaveError::Binding)?;
+        build_shared_tables(parsed, parsed.game, &resolve).map_err(SettingsSaveError::Binding)?;
         Ok(())
     })
 }
