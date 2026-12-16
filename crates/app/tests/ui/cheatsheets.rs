@@ -614,3 +614,34 @@ fn right_clicking_a_betrayal_reward_clears_its_rank() {
         [CheatSheetEvent::Rank(gravicius_transport, None)]
     );
 }
+
+#[test]
+fn a_reward_hidden_by_its_rank_being_cleared_stops_taking_the_rank_keys() {
+    let mut app = TestAppContext::single();
+    let tora_research = RankCell { row: 2, col: 2 };
+    let ranks = RewardRanks::from([("Tora/research".into(), RewardRank::First)]);
+    let (view, cx) = open_ranked(&mut app, Some(ranks));
+    let high = cx.debug_bounds("cheatsheet-filter-high").unwrap().center();
+    cx.simulate_click(high, Modifiers::default());
+    cx.run_until_parked();
+    let cell = cx
+        .debug_bounds("cheatsheet-cell-토라-연구")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_move(cell, None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.rank_target()),
+        Some(tora_research)
+    );
+
+    // Right-click cleared the only rank, so 추천만 hides the row under the cursor.
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_betrayal_ranks(Some(RewardRanks::new()), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheat-sheet-row-토라").is_none());
+    assert_eq!(view.read_with(cx, |view, _| view.rank_target()), None);
+}

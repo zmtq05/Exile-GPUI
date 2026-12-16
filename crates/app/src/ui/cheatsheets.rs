@@ -160,7 +160,48 @@ impl CheatSheetView {
     pub fn set_betrayal_ranks(&mut self, ranks: Option<RewardRanks>, cx: &mut Context<Self>) {
         if self.ranks != ranks {
             self.ranks = ranks;
+            // Release the keys now, before a digit can reach a reward that just left the list.
+            self.drop_hidden_hover(cx);
             cx.notify();
+        }
+    }
+
+    /// The reward under the cursor that the 1~3 keys would rank, if any.
+    pub fn rank_target(&self) -> Option<RankCell> {
+        self.cell_hover
+    }
+
+    fn shows_rank_cell(&self, cell: RankCell) -> bool {
+        let tab = SheetTab::Betrayal;
+        let Some(row) = sheet(tab).rows.get(cell.row) else {
+            return false;
+        };
+        let Some(column) = row.cells.get(cell.col) else {
+            return false;
+        };
+        self.active_tab == ActiveTab::Builtin(tab)
+            && tab
+                .focused_header(self.selected_filter)
+                .is_none_or(|header| column.header == header)
+            && filter_tab_rows(
+                tab,
+                self.high_only,
+                self.selected_filter,
+                self.ranks.as_ref(),
+            )
+            .into_iter()
+            .any(|shown| std::ptr::eq(shown, row))
+    }
+
+    fn drop_hidden_hover(&mut self, cx: &mut Context<Self>) {
+        if self
+            .cell_hover
+            .is_some_and(|cell| !self.shows_rank_cell(cell))
+        {
+            self.cell_hover = None;
+            if self.ranked.take().is_some() {
+                cx.emit(CheatSheetEvent::Hover(None));
+            }
         }
     }
 
@@ -495,7 +536,9 @@ fn legend_mark(
 
 impl Render for CheatSheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Leaving the window refreshes it, so this also releases the rank keys then.
+        // Leaving the window refreshes it, so this also releases the rank keys then. A filter
+        // or tab change can hide the hovered reward without a hover-out event.
+        self.drop_hidden_hover(cx);
         self.sync_ranked(window, cx);
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
