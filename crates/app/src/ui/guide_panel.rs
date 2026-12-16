@@ -24,11 +24,41 @@ pub enum GuidePanelEvent {
     DragStart(PhysicalPoint),
     /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
     ResetPosition,
+    /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
+    ToggleTimer,
 }
 
-/// 이동 손잡이의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이 게임으로 통과하므로
-/// 조정자가 커서가 이 영역에 올라올 때만 창이 클릭을 받게 바꾼다.
-pub type DragHandle = Rc<Cell<Option<PhysicalRect>>>;
+/// 가이드 창에서 클릭을 받는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
+/// 게임으로 통과하므로 조정자가 커서가 이 영역 중 하나에 올라올 때만 창이 클릭을 받게 바꾼다.
+#[derive(Debug, Default)]
+pub struct HitAreas {
+    /// 이동 손잡이.
+    pub grip: Cell<Option<PhysicalRect>>,
+    /// 타이머 시작·정지 버튼. 타이머가 꺼졌거나 끝났으면 None.
+    pub timer: Cell<Option<PhysicalRect>>,
+}
+
+impl HitAreas {
+    pub fn iter(&self) -> impl Iterator<Item = PhysicalRect> {
+        [self.grip.get(), self.timer.get()].into_iter().flatten()
+    }
+}
+
+pub type GuideHitAreas = Rc<HitAreas>;
+
+/// GPUI 영역을 물리 픽셀로 바꾼다. 안쪽으로 반올림해 GPUI가 누름을 받는 영역을 넘지 않게 한다.
+fn inner_physical(bounds: gpui::Bounds<Pixels>, scale: f32) -> PhysicalRect {
+    let left = (f32::from(bounds.left()) * scale).ceil();
+    let top = (f32::from(bounds.top()) * scale).ceil();
+    let right = (f32::from(bounds.right()) * scale).floor();
+    let bottom = (f32::from(bounds.bottom()) * scale).floor();
+    PhysicalRect {
+        x: left as i32,
+        y: top as i32,
+        width: (right - left).max(0.) as u32,
+        height: (bottom - top).max(0.) as u32,
+    }
+}
 
 const MAX_WIDTH: f32 = 640.;
 
@@ -36,7 +66,7 @@ pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
-    handle: DragHandle,
+    areas: GuideHitAreas,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
 }
@@ -51,12 +81,12 @@ impl GuidePanel {
             session,
             content_size: PhysicalSize::default(),
             vendor_wake: None,
-            handle: DragHandle::default(),
+            areas: GuideHitAreas::default(),
         }
     }
 
-    pub fn drag_handle(&self) -> DragHandle {
-        Rc::clone(&self.handle)
+    pub fn hit_areas(&self) -> GuideHitAreas {
+        Rc::clone(&self.areas)
     }
 }
 
@@ -84,6 +114,53 @@ fn grip(theme: &Theme, scale: f32) -> gpui::Div {
         .pb(theme.px(2., scale))
         .child(column())
         .child(column())
+}
+
+/// 타이머 시작·정지 버튼. 멈춰 있으면 재생 삼각형, 도는 중이면 일시정지 막대 두 개를
+/// 그린다. 글꼴에 기대지 않는다. 크기와 여백은 이동 손잡이와 같게 맞춰
+/// 기호 높이가 바닥줄 글자의 대문자 높이와 같다.
+fn timer_button(running: bool, theme: &Theme, scale: f32) -> gpui::Div {
+    let height = theme.px(9., scale);
+    let pad_x = theme.px(5., scale);
+    let glyph = if running {
+        let bar = || div().w(theme.px(2.5, scale)).h(height).bg(theme::DIM_TEXT);
+        div()
+            .flex()
+            .gap(theme.px(2., scale))
+            .child(bar())
+            .child(bar())
+            .into_any_element()
+    } else {
+        gpui::canvas(
+            |_, _, _| (),
+            |bounds, _, window, _| {
+                let mut path = gpui::PathBuilder::fill();
+                path.move_to(bounds.origin);
+                path.line_to(bounds.bottom_left());
+                path.line_to(gpui::point(
+                    bounds.right(),
+                    bounds.top() + bounds.size.height / 2.,
+                ));
+                path.close();
+                match path.build() {
+                    Ok(path) => window.paint_path(path, theme::DIM_TEXT),
+                    Err(error) => log::warn!("타이머 버튼을 그리지 못했습니다: {error}"),
+                }
+            },
+        )
+        .w(theme.px(7., scale))
+        .h(height)
+        .into_any_element()
+    };
+    div()
+        .flex()
+        .px(pad_x)
+        .mx(-pad_x)
+        // 손잡이와 같이 대문자 높이의 가운데에 맞춘다.
+        .pt(theme.px(4., scale))
+        .pb(theme.px(2., scale))
+        // 두 모양의 폭을 같게 두어 누를 때 옆 글자가 움직이지 않게 한다.
+        .child(div().flex().w(theme.px(7., scale)).child(glyph))
 }
 
 impl Render for GuidePanel {
@@ -218,12 +295,29 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Completed => theme::BONE,
                 TimerStatus::Stopped => theme::MUTED_TEXT,
             };
-            footer = footer.child(small(color).child(format!(
-                "{} {} | {}",
-                timer.act,
-                format_time(timer.current),
-                format_time(timer.total),
-            )));
+            // 끝난 타이머는 다시 시작할 수 없으니 버튼 없이 기록만 보인다.
+            if timer.status != TimerStatus::Completed {
+                let timer_tx = cx.weak_entity();
+                footer = footer.child(
+                    timer_button(timer.status == TimerStatus::Running, theme, scale)
+                        .debug_selector(|| "guide-timer-button".into())
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            let _ = timer_tx.update(cx, |_, cx| {
+                                cx.emit(GuidePanelEvent::ToggleTimer);
+                            });
+                        }),
+                );
+            }
+            footer = footer.child(
+                small(color)
+                    .debug_selector(|| "guide-campaign-timer".into())
+                    .child(format!(
+                        "{} {} | {}",
+                        timer.act,
+                        format_time(timer.current),
+                        format_time(timer.total),
+                    )),
+            );
             if let Some(target) = model.session.campaign_target() {
                 let behind = timer.total > target;
                 footer = footer.child(
@@ -283,7 +377,10 @@ impl Render for GuidePanel {
                     .child(badge.level.to_string()),
             );
         }
-        let handle = Rc::clone(&self.handle);
+        let areas = Rc::clone(&self.areas);
+        let timer_button_shown = timer
+            .as_ref()
+            .is_some_and(|timer| timer.status != TimerStatus::Completed);
         let grip_tx = cx.weak_entity();
         let reset_tx = cx.weak_entity();
         footer = footer
@@ -305,19 +402,12 @@ impl Render for GuidePanel {
             )
             .on_children_prepainted(move |bounds, window, _| {
                 let scale = window.scale_factor();
-                // 안쪽으로 반올림해 GPUI가 누름을 받는 영역을 넘지 않게 한다.
-                handle.set(bounds.last().map(|b| {
-                    let left = (f32::from(b.left()) * scale).ceil();
-                    let top = (f32::from(b.top()) * scale).ceil();
-                    let right = (f32::from(b.right()) * scale).floor();
-                    let bottom = (f32::from(b.bottom()) * scale).floor();
-                    PhysicalRect {
-                        x: left as i32,
-                        y: top as i32,
-                        width: (right - left).max(0.) as u32,
-                        height: (bottom - top).max(0.) as u32,
-                    }
-                }));
+                // 타이머 버튼은 바닥줄 첫 칸, 손잡이는 마지막 칸이다.
+                let timer = bounds.first().filter(|_| timer_button_shown);
+                areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
+                areas
+                    .grip
+                    .set(bounds.last().map(|&b| inner_physical(b, scale)));
             });
         body = body
             .child(

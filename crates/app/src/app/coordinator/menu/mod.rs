@@ -332,6 +332,19 @@ impl Coordinator {
                     self.guide_mover.start(point, placed.flatten());
                     continue;
                 }
+                MenuInput::GuideToggleTimer => {
+                    // 타이머는 가이드가 게임 위에 보일 때만 누를 수 있다. Alt+Tab 직후 아직
+                    // 클릭을 받던 가이드에 다른 앱으로 갈 클릭이 오면 무시한다.
+                    if self.shown.guide
+                        && self
+                            .attached
+                            .as_ref()
+                            .is_some_and(crate::app::windows::Attached::in_foreground)
+                    {
+                        self.change_campaign_timer(cx, false);
+                    }
+                    continue;
+                }
                 MenuInput::GuideResetPosition => {
                     self.guide_mover.cancel();
                     if self.windows.guide_preview.take().is_some() {

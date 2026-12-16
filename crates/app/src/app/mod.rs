@@ -498,6 +498,7 @@ enum MenuInput {
     GuideSize(PhysicalSize),
     GuideDragStart(PhysicalPoint),
     GuideResetPosition,
+    GuideToggleTimer,
     NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         layout: bool,
