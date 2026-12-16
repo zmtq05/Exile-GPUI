@@ -228,9 +228,6 @@ impl TransientOverlays {
         let popup = self.cheatsheet.take_open()?;
         let tab = popup.active_tab(cx);
         popup.close(cx);
-        if let Some(acquire) = &self.acquire {
-            acquire.restore_digits();
-        }
         tab
     }
 
@@ -537,18 +534,18 @@ impl PictureHold {
 
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self
+        let held_digits = self
             .overlays
             .cheatsheet
-            .as_mut()
-            .filter(|popup| popup.digits != 0 || popup.rank_hover().is_some())
-        {
-            popup.hover_rank(None);
-            self.publish_cheatsheet_digits(0);
-        }
+            .as_ref()
+            .is_some_and(|popup| popup.digits != 0 || popup.rank_hover().is_some());
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
+        }
+        if held_digits {
+            // 다른 창(지도 위험도, 배치도, 획득 창)이 지금 가져야 할 키를 다시 정한다.
+            self.publish_shared_digits();
         }
     }
 
