@@ -275,6 +275,7 @@ pub(super) struct OmniPress {
 enum ScreenState {
     Normal,
     Captured(CaptureContext),
+    CaptureFailed(CaptureContext),
     NoTargets,
     HdrUnknown,
 }
@@ -393,9 +394,11 @@ impl MenuState {
         let Some(CaptureKind::Detect(request)) = self.capture.finish(id, generation) else {
             return false;
         };
-        if !matches!(result, CaptureResult::Error(_)) {
-            press.screen = ScreenState::Captured(request);
-        }
+        press.screen = if matches!(result, CaptureResult::Error(_)) {
+            ScreenState::CaptureFailed(request)
+        } else {
+            ScreenState::Captured(request)
+        };
         press.join.capture = Some(result);
         true
     }
@@ -483,13 +486,21 @@ impl MenuState {
             return MenuEffect::None;
         }
 
-        if matches!(
-            decision,
-            Decision::Tree | Decision::Purchase | Decision::Search(()) | Decision::GuideSelect
-        ) && let ScreenState::Captured(request) = &press.screen
+        let capture_failed = matches!(press.screen, ScreenState::CaptureFailed(_));
+        // 검색에 표시할 캡처 오류만 다시 확인하고, 구매·가이드 동작은 그대로 둔다.
+        if let ScreenState::Captured(request) | ScreenState::CaptureFailed(request) = &press.screen
+            && (matches!(decision, Decision::Search(()))
+                || (!capture_failed
+                    && matches!(
+                        decision,
+                        Decision::Tree | Decision::Purchase | Decision::GuideSelect
+                    )))
         {
             let live = current();
-            let valid = live.as_ref().is_ok_and(|current| current == request);
+            // 현재 맥락을 읽지 못한 것만으로 캡처 오류를 무효화하지 않는다.
+            let valid = live
+                .as_ref()
+                .map_or(capture_failed, |current| current == request);
             if let Ok(current) = live {
                 if !valid {
                     let invalid: Vec<_> = detection_lists(self.game, search)
@@ -562,7 +573,9 @@ impl MenuState {
                 }
                 effect
             }
-            ScreenState::Captured(_) => unreachable!("검사하지 않은 검색 결과"),
+            ScreenState::Captured(_) | ScreenState::CaptureFailed(_) => {
+                unreachable!("검사하지 않은 검색 결과")
+            }
         }
     }
 

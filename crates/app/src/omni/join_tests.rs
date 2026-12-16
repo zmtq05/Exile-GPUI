@@ -896,6 +896,83 @@ fn capture_error_is_search_error() {
 }
 
 #[test]
+fn capture_failure_is_silenced_only_for_a_known_stale_context() {
+    let request = CaptureContext {
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.0,
+        method: CaptureMethod::GraphicsCapture,
+    };
+    let resized = CaptureContext {
+        client_size: (1280, 720),
+        ..request.clone()
+    };
+    let search = SearchStrings { lists: Vec::new() };
+    let templates = TemplateCache::default();
+
+    for (live, stale) in [
+        (Ok(resized.clone()), true),
+        (Ok(request), false),
+        (Err("현재 화면 정보를 읽을 수 없습니다".into()), false),
+    ] {
+        let mut menu = MenuState::default();
+        let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+        pending_capture(&mut menu, id);
+        assert!(menu.complete_capture(id, 1, CaptureResult::Error("캡처 오류".into())));
+        assert!(menu.omni_copy(id, 1, None));
+        let effect = menu.omni_effect(Default::default(), 1, item, &search, || live, &templates);
+
+        if stale {
+            assert!(matches!(effect, MenuEffect::None));
+            assert_eq!(menu.last_context, Some(resized.clone()));
+            assert_eq!(menu.take_detect_outcome(), None);
+        } else {
+            assert!(
+                matches!(effect, MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 캡처 오류")
+            );
+            assert_eq!(
+                menu.take_detect_outcome(),
+                Some(DetectOutcome::CaptureError)
+            );
+        }
+        assert!(menu.open.is_none());
+        assert!(!menu.complete_capture(id, 1, CaptureResult::NoMatch));
+    }
+}
+
+#[test]
+fn capture_error_does_not_gate_purchase_or_guide_fallback() {
+    let search = SearchStrings { lists: Vec::new() };
+    let templates = TemplateCache::default();
+    for (profile, fallback) in [
+        (OmniProfile::ShortLong, Fallback::Search),
+        (OmniProfile::Immediate, Fallback::GuideSelect),
+    ] {
+        let mut menu = MenuState::default();
+        let id = menu.begin_omni(1, profile, 100, fallback, None);
+        pending_capture(&mut menu, id);
+        assert!(menu.complete_capture(id, 1, CaptureResult::Error("캡처 오류".into())));
+        assert!(menu.omni_copy(id, 1, None));
+        if profile == OmniProfile::ShortLong {
+            assert!(menu.omni_hold(1, ActionPhase::Long, 300, 200));
+        }
+        let effect = menu.omni_effect(
+            Default::default(),
+            1,
+            item,
+            &search,
+            || panic!("구매와 가이드 폴백에는 캡처 오류를 표시하지 않는다"),
+            &templates,
+        );
+        assert!(matches!(
+            (profile, effect),
+            (OmniProfile::ShortLong, MenuEffect::Purchase)
+                | (OmniProfile::Immediate, MenuEffect::GuideSelect)
+        ));
+    }
+}
+
+#[test]
 fn hold_after_boundaries() {
     assert_eq!(hold_after(1000, 1199, false, 200), Hold::Down);
     assert_eq!(hold_after(1000, 1200, false, 200), Hold::Long);
