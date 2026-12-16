@@ -1,4 +1,4 @@
-use exile_core::input::Mode;
+use exile_core::input::{ActionPhase, Mode};
 use exile_platform::{game, hook::HookEvent};
 use gpui::{AsyncApp, WindowId};
 
@@ -177,6 +177,50 @@ impl Coordinator {
             popup.hide();
         }
         reset_wheel(hook);
+    }
+
+    /// 마지막으로 확인한 지도의 정보를 다시 연다. 화면 검사는 하지 않는다.
+    pub(super) fn recall_map_info(
+        &mut self,
+        cx: &mut AsyncApp,
+        phase: ActionPhase,
+        generation: u64,
+        refresh_targets: &mut bool,
+    ) {
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        let hold = self.settings.map_info.recall_hold;
+        let recalled = self.overlays.map_info_recalled && self.overlays.map_info.is_some();
+        match phase {
+            ActionPhase::Press if recalled && !hold => {
+                self.overlays.close_map_info(cx);
+            }
+            ActionPhase::Press => {
+                let Some((report, links)) = self.overlays.last_map_info.clone() else {
+                    self.windows.notices.push(UiNotice::new(
+                        "map-info-recall",
+                        "다시 볼 지도가 없습니다. 지도에 Omni 키를 눌러 먼저 확인하세요.",
+                        NoticeLevel::Info,
+                    ));
+                    return;
+                };
+                self.apply_menu_effect(
+                    cx,
+                    MenuEffect::MapInfo { report, links },
+                    None,
+                    refresh_targets,
+                );
+                self.overlays.map_info_recalled = self.overlays.map_info.is_some();
+            }
+            ActionPhase::Release if recalled && hold => {
+                self.overlays.close_map_info(cx);
+            }
+            ActionPhase::Release
+            | ActionPhase::Pending
+            | ActionPhase::Short
+            | ActionPhase::Long => {}
+        }
     }
 
     pub(super) fn handle_map_info_dismissal(

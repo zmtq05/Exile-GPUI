@@ -136,6 +136,8 @@ pub struct MapInfoSettings {
         deserialize_with = "crate::settings::validate::map_roll_threshold"
     )]
     pub min_pack_size: u32,
+    /// 다시 보기 키를 누르는 동안만 보여 준다. 끄면 누를 때마다 열고 닫는다.
+    pub recall_hold: bool,
 }
 
 impl Default for MapInfoSettings {
@@ -148,6 +150,7 @@ impl Default for MapInfoSettings {
             min_quantity: 0,
             min_rarity: 0,
             min_pack_size: 0,
+            recall_hold: true,
         }
     }
 }

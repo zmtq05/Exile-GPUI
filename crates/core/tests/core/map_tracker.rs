@@ -907,9 +907,6 @@ fn league_mechanics_require_exact_known_names_in_an_ordinary_map() {
         assert!(!log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
     }
     assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
-    tracker.set_track_league_mechanics(false);
-    assert!(!log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
-    tracker.set_track_league_mechanics(true);
     for speaker in [
         "Fixture Hunter Extra",
         "fixture hunter",
@@ -931,6 +928,34 @@ fn league_mechanics_require_exact_known_names_in_an_ordinary_map() {
         tracker.snapshot().current.unwrap().mechanics,
         vec![Bestiary, Betrayal, Delirium]
     );
+}
+
+#[test]
+fn untracked_mechanics_are_skipped_while_others_are_still_recorded() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let mut tracker = MapTracker::default();
+    let now = Instant::now();
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
+    tracker.set_untracked_mechanics(vec![Bestiary]);
+    assert!(!log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
+    assert!(log(&mut tracker, &names, now, dialogue("Fixture Agent")));
+    tracker.set_untracked_mechanics(Vec::new());
+    assert!(log(&mut tracker, &names, now, dialogue("Fixture Hunter")));
+    tracker.set_untracked_mechanics(vec![Bestiary, Betrayal]);
+    assert_eq!(
+        tracker.snapshot().current.unwrap().mechanics,
+        vec![Betrayal, Bestiary],
+        "끈 콘텐츠도 이미 기록한 것은 남는다"
+    );
+}
+
+#[test]
+fn league_mechanic_ids_round_trip() {
+    for mechanic in LeagueMechanic::ALL {
+        assert_eq!(LeagueMechanic::from_id(mechanic.id()), Some(mechanic));
+    }
+    assert_eq!(LeagueMechanic::from_id("Blight"), None);
 }
 
 #[test]

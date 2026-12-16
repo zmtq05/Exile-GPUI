@@ -23,7 +23,7 @@ use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
-    map_tracker::{MapRunRecord, MapTracker, parse_map_runs_csv},
+    map_tracker::{LeagueMechanic, MapRunRecord, MapTracker, parse_map_runs_csv},
     search_strings::SearchStrings,
     settings::Settings,
     timer::best_run,
@@ -510,7 +510,14 @@ pub(super) fn start(
         .set_essence_tooltip(settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip);
     let mut map_tracker = MapTracker::for_game(game);
     map_tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
-    map_tracker.set_track_league_mechanics(settings.map_tracker.track_league_mechanics);
+    map_tracker.set_untracked_mechanics(
+        settings
+            .map_tracker
+            .untracked_mechanics
+            .iter()
+            .filter_map(|id| LeagueMechanic::from_id(id))
+            .collect(),
+    );
     map_tracker.set_portal_reminder(settings.map_tracker.portal_reminder);
     let build_coordinator = move |hwnds: [Hwnd; 7], tray| Coordinator {
         pob_notes,
@@ -582,6 +589,8 @@ pub(super) fn start(
             gem_cut: None,
             item_menu: None,
             map_info: None,
+            last_map_info: None,
+            map_info_recalled: false,
             cheatsheet: Default::default(),
             anoints: Default::default(),
             alarm: Default::default(),

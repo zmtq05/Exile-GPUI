@@ -258,7 +258,7 @@ impl SettingsEdits {
         }
     }
 
-    pub(super) fn edit_string_list(
+    pub(in crate::ui) fn edit_string_list(
         &mut self,
         key: SettingKey,
         edit: impl FnOnce(&mut Vec<String>),

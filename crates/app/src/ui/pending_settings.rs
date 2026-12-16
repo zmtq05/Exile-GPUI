@@ -155,6 +155,9 @@ impl PendingSettings {
             SettingKey::GameExeNames => &mut self.pending.paths.game_exe_names,
             SettingKey::FastTravelDestinations => &mut self.pending.chat_macros.fast_travel,
             SettingKey::CustomMacroCommands => &mut self.pending.chat_macros.custom,
+            SettingKey::MapTrackerUntrackedMechanics => {
+                &mut self.pending.map_tracker.untracked_mechanics
+            }
             _ => unreachable!("문자열 목록이 아닙니다"),
         });
         self.revalidate(Some(key));
@@ -285,9 +288,6 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (MapTrackerEnabled, Bool(value)) => pending.map_tracker.enabled = value,
         (MapTrackerHideWhenPaused, Bool(value)) => pending.map_tracker.hide_when_paused = value,
         (MapTrackerTrackSideAreas, Bool(value)) => pending.map_tracker.track_side_areas = value,
-        (MapTrackerTrackLeagueMechanics, Bool(value)) => {
-            pending.map_tracker.track_league_mechanics = value
-        }
         (MapTrackerPortalReminder, Bool(value)) => pending.map_tracker.portal_reminder = value,
         (CheatSheetsEnabled, Bool(value)) => pending.cheatsheets.enabled = value,
         (CheatSheetsEssenceTooltip, Bool(value)) => pending.cheatsheets.essence_tooltip = value,
@@ -310,6 +310,8 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (AlarmEnabled, Bool(value)) => pending.qol.alarm_enabled = value,
         (AnointsEnabled, Bool(value)) => pending.anoints.enabled = value,
         (ToggleMapTracker, Hotkey(key)) => pending.hotkeys.toggle_map_tracker = key,
+        (MapInfoRecall, Hotkey(key)) => pending.hotkeys.map_info_recall = key,
+        (MapInfoRecallHold, Bool(value)) => pending.map_info.recall_hold = value,
         (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
         (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
         (GuideHintHoldMs, Number(value)) => pending.timing.guide_hint_hold_ms = value,

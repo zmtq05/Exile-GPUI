@@ -43,6 +43,7 @@ fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
         | ActionKey::GuideHint
         | ActionKey::ZoneLayout => settings.guide.enabled,
         ActionKey::ToggleMapTracker => settings.map_tracker.enabled,
+        ActionKey::MapInfoRecall => settings.map_info.enabled,
         ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
         ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
         ActionKey::ToggleAnoints => settings.anoints.enabled,
@@ -132,6 +133,10 @@ impl Coordinator {
             } = &event
             {
                 if !module_action_enabled(&self.settings, action.key) {
+                    continue;
+                }
+                if action.key == ActionKey::MapInfoRecall {
+                    self.recall_map_info(cx, action.phase, *generation, refresh_targets);
                     continue;
                 }
                 if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {

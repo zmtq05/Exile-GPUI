@@ -152,6 +152,7 @@ impl Default for Hotkeys {
             toggle_notepad: None,
             toggle_alarm: None,
             toggle_map_tracker: None,
+            map_info_recall: None,
             fast_travel: None,
             custom_macros: None,
         }
