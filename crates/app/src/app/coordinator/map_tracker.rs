@@ -262,13 +262,14 @@ impl Coordinator {
         }
     }
 
+    /// Holds finished rows until the saved history is read, so no row is counted twice.
     pub(super) fn flush_map_runs(&mut self) {
         if let Some(queue) = self.queue.borrow().as_ref() {
             enqueue_map_runs(
                 &mut self.map_tracker,
                 &self.map_runs_file,
                 queue,
-                self.settings.map_tracker.enabled,
+                self.settings.map_tracker.enabled && self.map_history_rx.is_none(),
             );
         }
     }
@@ -717,6 +718,44 @@ mod tests {
         );
         assert!(slot.take_queued(|| true));
         assert!(!slot.take_queued(|| panic!("request already consumed")));
+    }
+
+    #[test]
+    fn rows_held_while_history_loads_are_counted_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        std::fs::write(&path, "stamp,MapSyntheticSaved,Saved,80,30,1,1\n").unwrap();
+        let (done_tx, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done_tx);
+        let names = Names::default();
+        let now = Instant::now();
+        let mut tracker = MapTracker::new();
+        for area in ["MapSyntheticLive", "MapSyntheticNext"] {
+            apply_tracker_log(
+                &mut tracker,
+                &names,
+                &LogEvent::AreaGenerated {
+                    level: 80,
+                    area: area.into(),
+                    seed: None,
+                },
+                now,
+                true,
+                Some(Duration::ZERO),
+            );
+        }
+        enqueue_map_runs(&mut tracker, &path, &queue, false);
+
+        let (_, saved) = super::super::read_map_runs_tail(&path, 1024).unwrap();
+        assert!(tracker.seed_history_stats(saved));
+        enqueue_map_runs(&mut tracker, &path, &queue, true);
+        queue.shutdown();
+        assert_eq!(done_rx.try_recv().unwrap().result, Ok(()));
+
+        let history = tracker.snapshot().history;
+        assert_eq!(history.total().runs, 2);
+        let (_, reread) = super::super::read_map_runs_tail(&path, 1024).unwrap();
+        assert_eq!(reread, history);
     }
 
     #[test]

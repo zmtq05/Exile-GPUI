@@ -514,6 +514,7 @@ impl Coordinator {
                     self.map_history_task = None;
                     let recent = self.map_tracker.seed_history(runs);
                     let stats = self.map_tracker.seed_history_stats(stats);
+                    self.flush_map_runs();
                     if (recent || stats)
                         && let Some(popup) = self.overlays.map_tracker.as_ref()
                     {
@@ -523,6 +524,7 @@ impl Coordinator {
                 Err(async_channel::TryRecvError::Closed) => {
                     self.map_history_rx = None;
                     self.map_history_task = None;
+                    self.flush_map_runs();
                 }
                 Err(async_channel::TryRecvError::Empty) => {}
             }
