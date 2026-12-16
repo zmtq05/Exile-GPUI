@@ -15,6 +15,7 @@ pub enum ActionKey {
     ToggleNotepad,
     ToggleAlarm,
     ToggleMapTracker,
+    MapInfoRecall,
     FastTravel,
     CustomMacros,
     TreePrev,
