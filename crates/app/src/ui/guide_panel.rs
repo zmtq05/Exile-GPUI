@@ -26,6 +26,9 @@ pub enum GuidePanelEvent {
     ResetPosition,
     /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
     ToggleTimer,
+    /// 타이머 버튼을 오른쪽 버튼으로, 또는 끝난 타이머의 버튼을 눌렀다. 캠페인 타이머를
+    /// 처음으로 되돌린다.
+    ResetTimer,
 }
 
 /// 가이드 창에서 클릭을 받는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
@@ -34,7 +37,7 @@ pub enum GuidePanelEvent {
 pub struct HitAreas {
     /// 이동 손잡이.
     pub grip: Cell<Option<PhysicalRect>>,
-    /// 타이머 시작·정지 버튼. 타이머가 꺼졌거나 끝났으면 None.
+    /// 타이머 버튼. 타이머가 꺼져 있으면 None.
     pub timer: Cell<Option<PhysicalRect>>,
 }
 
@@ -116,22 +119,29 @@ fn grip(theme: &Theme, scale: f32) -> gpui::Div {
         .child(column())
 }
 
-/// 타이머 시작·정지 버튼. 멈춰 있으면 재생 삼각형, 도는 중이면 일시정지 막대 두 개를
-/// 그린다. 글꼴에 기대지 않는다. 크기와 여백은 이동 손잡이와 같게 맞춰
+/// 타이머 버튼. 멈춰 있으면 재생 삼각형, 도는 중이면 일시정지 막대 두 개, 끝났으면
+/// 정지 사각형을 그린다. 글꼴에 기대지 않는다. 크기와 여백은 이동 손잡이와 같게 맞춰
 /// 기호 높이가 바닥줄 글자의 대문자 높이와 같다.
-fn timer_button(running: bool, theme: &Theme, scale: f32) -> gpui::Div {
+fn timer_button(status: TimerStatus, theme: &Theme, scale: f32) -> gpui::Div {
     let height = theme.px(9., scale);
     let pad_x = theme.px(5., scale);
-    let glyph = if running {
-        let bar = || div().w(theme.px(2.5, scale)).h(height).bg(theme::DIM_TEXT);
-        div()
+    let glyph = match status {
+        TimerStatus::Running => {
+            let bar = || div().w(theme.px(2.5, scale)).h(height).bg(theme::DIM_TEXT);
+            div()
+                .flex()
+                .gap(theme.px(2., scale))
+                .child(bar())
+                .child(bar())
+                .into_any_element()
+        }
+        TimerStatus::Completed => div()
             .flex()
-            .gap(theme.px(2., scale))
-            .child(bar())
-            .child(bar())
-            .into_any_element()
-    } else {
-        gpui::canvas(
+            .items_center()
+            .h(height)
+            .child(div().size(theme.px(7., scale)).bg(theme::DIM_TEXT))
+            .into_any_element(),
+        TimerStatus::Stopped => gpui::canvas(
             |_, _, _| (),
             |bounds, _, window, _| {
                 let mut path = gpui::PathBuilder::fill();
@@ -150,7 +160,7 @@ fn timer_button(running: bool, theme: &Theme, scale: f32) -> gpui::Div {
         )
         .w(theme.px(7., scale))
         .h(height)
-        .into_any_element()
+        .into_any_element(),
     };
     div()
         .flex()
@@ -295,19 +305,25 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Completed => theme::BONE,
                 TimerStatus::Stopped => theme::MUTED_TEXT,
             };
-            // 끝난 타이머는 다시 시작할 수 없으니 버튼 없이 기록만 보인다.
-            if timer.status != TimerStatus::Completed {
-                let timer_tx = cx.weak_entity();
-                footer = footer.child(
-                    timer_button(timer.status == TimerStatus::Running, theme, scale)
-                        .debug_selector(|| "guide-timer-button".into())
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            let _ = timer_tx.update(cx, |_, cx| {
-                                cx.emit(GuidePanelEvent::ToggleTimer);
-                            });
-                        }),
-                );
-            }
+            // 끝난 타이머는 다시 시작할 수 없으니 왼쪽 클릭도 초기화다.
+            let left = match timer.status {
+                TimerStatus::Running | TimerStatus::Stopped => GuidePanelEvent::ToggleTimer,
+                TimerStatus::Completed => GuidePanelEvent::ResetTimer,
+            };
+            let left_tx = cx.weak_entity();
+            let right_tx = cx.weak_entity();
+            footer = footer.child(
+                timer_button(timer.status, theme, scale)
+                    .debug_selector(|| "guide-timer-button".into())
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        let _ = left_tx.update(cx, |_, cx| cx.emit(left));
+                    })
+                    .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                        let _ = right_tx.update(cx, |_, cx| {
+                            cx.emit(GuidePanelEvent::ResetTimer);
+                        });
+                    }),
+            );
             footer = footer.child(
                 small(color)
                     .debug_selector(|| "guide-campaign-timer".into())
@@ -378,9 +394,7 @@ impl Render for GuidePanel {
             );
         }
         let areas = Rc::clone(&self.areas);
-        let timer_button_shown = timer
-            .as_ref()
-            .is_some_and(|timer| timer.status != TimerStatus::Completed);
+        let timer_button_shown = timer.is_some();
         let grip_tx = cx.weak_entity();
         let reset_tx = cx.weak_entity();
         footer = footer

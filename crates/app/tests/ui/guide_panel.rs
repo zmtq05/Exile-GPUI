@@ -16,7 +16,7 @@ use exile_core::{
     log::LogEvent,
     settings::Settings,
 };
-use gpui::{AppContext, TestAppContext, px, size};
+use gpui::{AppContext, MouseButton, TestAppContext, px, size};
 
 fn content(width: u32, height: u32) -> PhysicalSize {
     PhysicalSize { width, height }
@@ -658,6 +658,12 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     assert!(events.borrow().is_empty());
     cx.simulate_click(drawn.center(), Default::default());
     assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
+    cx.simulate_mouse_down(drawn.center(), MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(drawn.center(), MouseButton::Right, Default::default());
+    assert_eq!(
+        *events.borrow(),
+        [GuidePanelEvent::ToggleTimer, GuidePanelEvent::ResetTimer]
+    );
 
     // 설정에서 타이머를 끄면 클릭 영역도 사라진다.
     model.update(cx, |model, cx| {

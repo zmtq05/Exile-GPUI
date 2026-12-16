@@ -498,7 +498,10 @@ enum MenuInput {
     GuideSize(PhysicalSize),
     GuideDragStart(PhysicalPoint),
     GuideResetPosition,
-    GuideToggleTimer,
+    /// 가이드의 타이머 버튼을 눌렀다. `reset`이면 초기화, 아니면 시작·정지다.
+    GuideTimer {
+        reset: bool,
+    },
     NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         layout: bool,
