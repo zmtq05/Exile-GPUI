@@ -408,9 +408,16 @@ impl Coordinator {
                 });
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+                let before = popup.placed();
                 cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
+                if popup.digits != 0
+                    && popup.placed() != before
+                    && let Some(hook) = &current.hook
+                {
+                    hook.set_acquire_digits_rect(popup.placed());
+                }
             }
         } else {
             self.overlays.close_map_info(cx);

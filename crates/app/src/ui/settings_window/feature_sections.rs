@@ -105,9 +105,10 @@ impl SettingsWindow {
             }
         };
         self.shortcut_error = None;
-        let save = cx
-            .background_executor()
-            .spawn(async move { crate::ui::cheatsheets::paste_user_sheet(&dir) });
+        let save = cx.background_executor().spawn(async move {
+            use crate::ui::cheatsheets::{paste_user_sheet, read_clipboard_image};
+            paste_user_sheet(&dir, read_clipboard_image)
+        });
         self.shortcut_task = Some(cx.spawn(async move |view, cx| {
             let result = save.await;
             let _ = view.update(cx, |view, cx| {
@@ -255,6 +256,7 @@ impl SettingsWindow {
                         [
                             theme::settings_card_row(theme, scale)
                                 .flex_row()
+                                .flex_wrap()
                                 .justify_start()
                                 .items_center()
                                 .gap(theme.px(theme::SETTINGS_GAP, scale))

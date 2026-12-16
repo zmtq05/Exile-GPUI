@@ -231,6 +231,8 @@ impl Coordinator {
         else {
             return;
         };
+        // 아직 화면에 놓이지 않은 창은 영역이 없어 숫자 키를 빌리지 않는다.
+        let count = if popup.placed().is_some() { count } else { 0 };
         popup.digits = count;
         self.publish_cheatsheet_digits(count);
     }

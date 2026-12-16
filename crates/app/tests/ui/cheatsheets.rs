@@ -2,12 +2,13 @@ use std::{cell::RefCell, fs, rc::Rc};
 
 use exile_app::ui::{
     cheatsheets::{
-        CheatSheetEvent, CheatSheetView, MAX_USER_SHEETS, UserSheetEntry, save_user_sheet,
-        scan_user_sheets,
+        CheatSheetEvent, CheatSheetView, ClipboardReader, MAX_USER_SHEETS, NO_CLIPBOARD_IMAGE,
+        UserSheetEntry, save_user_sheet, scan_user_sheets,
     },
     theme::{self, Theme},
 };
 use exile_core::{cheatsheets::SheetTab, game::Game};
+use exile_platform::clipboard::ClipboardImage;
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px, size,
@@ -619,15 +620,11 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
     assert_eq!(cx.read(|cx| view.read(cx).active_tab()), last_builtin);
 }
 
-#[test]
-fn paste_button_appears_only_with_a_folder_and_reports_failures_inline() {
-    let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
-    assert!(cx.debug_bounds("cheat-sheet-paste").is_none());
-
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path().join("cheatsheets");
-    let mut app = TestAppContext::single();
+fn open_with_clipboard(
+    app: &mut TestAppContext,
+    dir: std::path::PathBuf,
+    read: ClipboardReader,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
@@ -636,20 +633,81 @@ fn paste_button_appears_only_with_a_folder_and_reports_failures_inline() {
         })
     });
     let (view, cx) = app.add_window_view(|_, _| {
-        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_user_dir(dir.clone())
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_user_dir(dir)
+            .with_clipboard(read)
     });
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked();
+    (view, cx)
+}
+
+fn click_paste(cx: &mut VisualTestContext) {
     let center = cx.debug_bounds("cheat-sheet-paste").unwrap().center();
     cx.simulate_click(center, Modifiers::default());
     cx.run_until_parked();
-    // 테스트 환경의 클립보드는 비었거나 열리지 않는다. 그림이 있으면 새 탭이 골라진다.
-    let pasted = scan_user_sheets(&dir);
-    if pasted.is_empty() {
+}
+
+#[test]
+fn paste_button_saves_the_clipboard_picture_and_opens_its_tab() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    assert!(cx.debug_bounds("cheat-sheet-paste").is_none());
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("cheatsheets");
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_with_clipboard(&mut app, dir.clone(), || {
+        Ok(Some(ClipboardImage {
+            width: 40,
+            height: 20,
+            rgba: [200, 100, 50, 255].repeat(800),
+        }))
+    });
+    click_paste(cx);
+    let saved = scan_user_sheets(&dir);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].path, dir.join("붙여넣기 01.png"));
+    assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
+    assert!(
+        cx.debug_bounds("cheatsheet-user-file:붙여넣기 01.png")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
+    assert!(cx.read(|cx| view.read(cx).paste_error().is_none()));
+    // 두 번째 붙여넣기는 새 이름으로 저장하고 그 탭을 연다.
+    click_paste(cx);
+    assert_eq!(scan_user_sheets(&dir).len(), 2);
+    assert!(
+        cx.debug_bounds("cheatsheet-user-file:붙여넣기 02.png")
+            .is_some()
+    );
+}
+
+#[test]
+fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
+    for (read, expected) in [
+        ((|| Ok(None)) as ClipboardReader, NO_CLIPBOARD_IMAGE),
+        (
+            || Err("클립보드를 열 수 없습니다".to_owned()),
+            "클립보드를 열 수 없습니다",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("cheatsheets");
+        let mut app = TestAppContext::single();
+        let (view, cx) = open_with_clipboard(&mut app, dir.clone(), read);
+        click_paste(cx);
         assert!(cx.debug_bounds("cheatsheet-paste-error").is_some());
-        assert!(cx.read(|cx| view.read(cx).paste_error().is_some()));
-    } else {
-        assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
+        assert_eq!(
+            cx.read(|cx| view.read(cx).paste_error().map(str::to_owned)),
+            Some(expected.to_owned())
+        );
+        assert!(scan_user_sheets(&dir).is_empty());
+        // 탭을 바꾸면 오류를 지운다.
+        let tab = cx.debug_bounds("cheat-sheet-tab-침공").unwrap().center();
+        cx.simulate_click(tab, Modifiers::default());
+        cx.run_until_parked();
         assert!(cx.debug_bounds("cheatsheet-paste-error").is_none());
     }
 }

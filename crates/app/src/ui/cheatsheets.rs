@@ -12,7 +12,10 @@ use exile_core::{
     game::Game,
     geometry::PhysicalRect,
 };
-use exile_platform::window::{self, WindowMode};
+use exile_platform::{
+    clipboard::ClipboardImage,
+    window::{self, WindowMode},
+};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollDelta, ScrollEvent,
     ScrollHandle, Subscription, Task, Window, WindowId, div, img, point, prelude::*, px,
@@ -78,11 +81,18 @@ pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
         .collect()
 }
 
-/// 클립보드 그림을 `dir`에 새 PNG로 저장한다. 같은 이름의 파일은 덮어쓰지 않는다.
-pub fn paste_user_sheet(dir: &Path) -> Result<PathBuf, String> {
-    let (_, image) =
-        exile_platform::clipboard::try_read_image().map_err(|error| error.to_string())?;
-    let image = image.ok_or_else(|| NO_CLIPBOARD_IMAGE.to_owned())?;
+/// 붙여넣을 그림을 읽는다. 앱은 Windows 클립보드를, 테스트는 고정 그림을 쓴다.
+pub type ClipboardReader = fn() -> Result<Option<ClipboardImage>, String>;
+
+pub fn read_clipboard_image() -> Result<Option<ClipboardImage>, String> {
+    exile_platform::clipboard::try_read_image()
+        .map(|(_, image)| image)
+        .map_err(|error| error.to_string())
+}
+
+/// `read`가 준 그림을 `dir`에 새 PNG로 저장한다. 같은 이름의 파일은 덮어쓰지 않는다.
+pub fn paste_user_sheet(dir: &Path, read: ClipboardReader) -> Result<PathBuf, String> {
+    let image = read()?.ok_or_else(|| NO_CLIPBOARD_IMAGE.to_owned())?;
     save_user_sheet(dir, image.width, image.height, image.rgba)
 }
 
@@ -188,6 +198,7 @@ pub struct CheatSheetView {
     selected_filter: Option<&'static str>,
     scroll: ScrollHandle,
     user_dir: Option<PathBuf>,
+    clipboard: ClipboardReader,
     paste_task: Option<Task<()>>,
     paste_error: Option<String>,
     claimed_digits: u8,
@@ -213,6 +224,7 @@ impl CheatSheetView {
             selected_filter: None,
             scroll: ScrollHandle::new(),
             user_dir: None,
+            clipboard: read_clipboard_image,
             paste_task: None,
             paste_error: None,
             claimed_digits: 0,
@@ -228,6 +240,12 @@ impl CheatSheetView {
     /// 붙여넣은 그림을 저장할 폴더. 없으면 붙여넣기 버튼을 숨긴다.
     pub fn with_user_dir(mut self, dir: PathBuf) -> Self {
         self.user_dir = Some(dir);
+        self
+    }
+
+    /// 붙여넣기가 읽을 그림. 기본은 Windows 클립보드다.
+    pub fn with_clipboard(mut self, read: ClipboardReader) -> Self {
+        self.clipboard = read;
         self
     }
 
@@ -296,8 +314,9 @@ impl CheatSheetView {
             return;
         }
         self.paste_error = None;
+        let read = self.clipboard;
         let save = cx.background_executor().spawn(async move {
-            let saved = paste_user_sheet(&dir)?;
+            let saved = paste_user_sheet(&dir, read)?;
             Ok::<_, String>((saved, scan_user_sheets(&dir)))
         });
         self.paste_task = Some(cx.spawn(async move |view, cx| {
@@ -979,6 +998,11 @@ impl CheatSheetWindow {
             .handle()
             .update(cx, |view, _, _| view.active_tab())
             .ok()
+    }
+
+    /// 화면에 놓인 창 영역. 숫자 키는 커서가 이 안에 있을 때만 가로챈다.
+    pub(crate) fn placed(&self) -> Option<PhysicalRect> {
+        self.placed
     }
 
     pub fn select_user_digit(&self, cx: &mut AsyncApp, index: usize) {
