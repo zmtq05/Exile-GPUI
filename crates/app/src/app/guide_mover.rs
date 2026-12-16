@@ -252,6 +252,9 @@ mod tests {
         let poll = mover.poll(Some(moved), CLIENT, at(645, 545), false);
         assert_eq!(poll.step, MoveStep::Released(moved));
         assert!(!mover.dragging());
+        // 놓은 자리에서도 커서가 옮겨진 손잡이 위에 있으므로 클릭을 계속 받는다.
+        assert_eq!(poll.set_interactive, None);
+        let poll = mover.poll(Some(moved), CLIENT, at(100, 100), false);
         assert_eq!(poll.set_interactive, Some(false));
     }
 
