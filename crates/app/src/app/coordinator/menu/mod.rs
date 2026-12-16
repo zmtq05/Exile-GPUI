@@ -332,6 +332,13 @@ impl Coordinator {
                     self.guide_mover.start(point, placed.flatten());
                     continue;
                 }
+                MenuInput::GuideToggleTimer => {
+                    // 타이머는 가이드가 게임 위에 보일 때만 누를 수 있다.
+                    if self.shown.guide {
+                        self.change_campaign_timer(cx, false);
+                    }
+                    continue;
+                }
                 MenuInput::GuideResetPosition => {
                     self.guide_mover.cancel();
                     if self.windows.guide_preview.take().is_some() {

@@ -170,7 +170,7 @@ pub(super) fn start(
     let (menu_tx, menu_rx) = async_channel::unbounded();
     let guide_tx = menu_tx.clone();
     let mut guide_subscription = None;
-    let mut guide_handle = None;
+    let mut guide_areas = None;
     let guide = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         // Subscribe before open_window's first layout.
         guide_subscription = Some(cx.subscribe(
@@ -180,14 +180,15 @@ pub(super) fn start(
                     GuidePanelEvent::ContentSize(size) => MenuInput::GuideSize(size),
                     GuidePanelEvent::DragStart(point) => MenuInput::GuideDragStart(point),
                     GuidePanelEvent::ResetPosition => MenuInput::GuideResetPosition,
+                    GuidePanelEvent::ToggleTimer => MenuInput::GuideToggleTimer,
                 });
             },
         ));
         let panel = GuidePanel::new(model.clone(), cx);
-        guide_handle = Some(panel.drag_handle());
+        guide_areas = Some(panel.hit_areas());
         panel
     })?;
-    let guide_mover = GuideMover::new(guide_handle.expect("가이드 이동 손잡이"));
+    let guide_mover = GuideMover::new(guide_areas.expect("가이드 클릭 영역"));
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
     let debug = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
