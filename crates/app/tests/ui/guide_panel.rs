@@ -692,6 +692,7 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     events.borrow_mut().clear();
 
     // 다른 슬롯으로 바꾸면 앞 슬롯의 확인은 쓰지 않는다.
+    let first = model.read_with(cx, |model, _| model.session.active_slot());
     right_click(cx);
     model.update(cx, |model, cx| {
         let slot = model.session.add_slot().unwrap();
@@ -703,6 +704,21 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     right_click(cx);
     assert!(events.borrow().is_empty());
     assert!(cx.debug_bounds("guide-timer-button:true").is_some());
+
+    // 앞 슬롯으로 돌아와도 그 슬롯의 이전 확인은 되살아나지 않는다.
+    let back = |cx: &mut gpui::VisualTestContext, slot| {
+        model.update(cx, |model, cx| {
+            model.session.select_slot(slot).unwrap();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let second = model.read_with(cx, |model, _| model.session.active_slot());
+    back(cx, first);
+    back(cx, second);
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+    right_click(cx);
+    assert!(events.borrow().is_empty());
 
     // 설정에서 타이머를 끄면 클릭 영역도 사라진다.
     model.update(cx, |model, cx| {

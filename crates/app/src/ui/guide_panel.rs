@@ -92,7 +92,19 @@ impl EventEmitter<GuidePanelEvent> for GuidePanel {}
 impl GuidePanel {
     pub fn new(session: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
         Self {
-            _session_subscription: cx.observe(&session, |_, _, cx| cx.notify()),
+            _session_subscription: cx.observe(&session, |panel: &mut Self, session, cx| {
+                // 슬롯을 바꾸거나 타이머가 끝나면 확인을 거둔다. 돌아와도 되살아나지 않는다.
+                let model = session.read(cx);
+                let slot = model.session.active_slot();
+                let completed = model
+                    .session
+                    .campaign_timer_display()
+                    .is_some_and(|timer| timer.status == TimerStatus::Completed);
+                if panel.armed_for(slot, completed).is_none() {
+                    panel.reset_armed = None;
+                }
+                cx.notify();
+            }),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             session,
             content_size: PhysicalSize::default(),
