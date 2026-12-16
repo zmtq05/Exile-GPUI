@@ -22,6 +22,7 @@ use gpui::{AsyncApp, Entity};
 
 use super::SessionModel;
 use crate::{
+    copy::notice,
     overlay::{
         tree_anchor_screen, tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size,
         tree_window_size,
@@ -68,7 +69,7 @@ fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, Tr
     }
     let pob = session
         .active_pob()
-        .ok_or_else(|| tree_notice("PoB가 없습니다"))?;
+        .ok_or_else(|| tree_notice(notice::NO_POB))?;
     let state = session.active_state();
     validate_tree_selection(&state.tree_selection, pob)
         .map_err(|_| tree_notice("트리 선택이 PoB와 맞지 않습니다"))?;

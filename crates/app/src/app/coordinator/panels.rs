@@ -24,6 +24,7 @@ use crate::{
         },
     },
     capture_worker::CaptureResult,
+    copy::feature,
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
     ui::{
@@ -86,7 +87,7 @@ impl Coordinator {
                 log::warn!("성유 / 감정 창 열기 실패: {error}");
                 self.windows
                     .notices
-                    .push(overlay_open_failed("성유 / 감정"));
+                    .push(overlay_open_failed(feature::ANOINTS));
             }
         }
     }
@@ -132,7 +133,9 @@ impl Coordinator {
             Ok(popup) => self.overlays.cheatsheet.set_open(popup),
             Err(_) => {
                 log::warn!("치트시트 창 열기 실패");
-                self.windows.notices.push(overlay_open_failed("치트시트"));
+                self.windows
+                    .notices
+                    .push(overlay_open_failed(feature::CHEAT_SHEETS));
             }
         }
     }

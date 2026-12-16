@@ -9,6 +9,7 @@ use super::{
     map_info::is_left_click,
     theme::{self, ButtonKind, Theme},
 };
+use crate::copy::{action, feature};
 
 const HOLD_TIME: Duration = Duration::from_millis(250);
 const CELL_WIDTH: u32 = 88;
@@ -195,37 +196,39 @@ impl Render for MenuWidget {
                 None,
                 self.modules
                     .guide
-                    .then_some(("가이드", Some(Command::Guide))),
-                Some(("설정", Some(Command::Settings))),
-                Some(("화면 보정", Some(Command::Calibrate))),
+                    .then_some((feature::GUIDE, Some(Command::Guide))),
+                Some((feature::SETTINGS, Some(Command::Settings))),
+                Some((feature::CALIBRATION, Some(Command::Calibrate))),
                 self.modules
                     .anoints
-                    .then_some(("성유 / 감정", Some(Command::Anoints))),
+                    .then_some((feature::ANOINTS, Some(Command::Anoints))),
                 self.modules
                     .cheatsheets
-                    .then_some(("치트시트", Some(Command::CheatSheet))),
+                    .then_some((feature::CHEAT_SHEETS, Some(Command::CheatSheet))),
                 self.modules
                     .map_tracker
-                    .then_some(("맵 기록", Some(Command::MapTracker))),
+                    .then_some((feature::MAP_TRACKER, Some(Command::MapTracker))),
             ],
             Some(Submenu::Settings) => [
                 None,
-                Some(("재시작", Some(Command::Restart))),
+                Some((action::RESTART, Some(Command::Restart))),
                 self.modules
                     .notepad
-                    .then_some(("고정 메모", Some(Command::Notepad))),
-                self.modules.alarm.then_some(("알람", Some(Command::Alarm))),
-                Some(("설정", None)),
+                    .then_some((feature::NOTEPAD, Some(Command::Notepad))),
+                self.modules
+                    .alarm
+                    .then_some((feature::ALARM, Some(Command::Alarm))),
+                Some((feature::SETTINGS, None)),
                 None,
                 None,
-                Some(("종료", Some(Command::Quit))),
+                Some((action::QUIT, Some(Command::Quit))),
                 None,
             ],
             Some(Submenu::Guide) => [
-                Some(("가이드 선택", Some(Command::GuideSelect))),
+                Some((feature::GUIDE_SELECT, Some(Command::GuideSelect))),
                 None,
                 None,
-                Some(("가이드", None)),
+                Some((feature::GUIDE, None)),
                 None,
                 None,
                 None,
@@ -237,7 +240,7 @@ impl Render for MenuWidget {
                 Some(("타이머", None)),
                 None,
                 None,
-                Some(("초기화", Some(Command::ResetTimer))),
+                Some((action::RESET, Some(Command::ResetTimer))),
                 None,
                 None,
                 None,
@@ -388,7 +391,7 @@ mod tests {
     fn left_click_runs_primary_immediately() {
         let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| MenuWidget::new(WidgetModules::default()));
-        for label in ["가이드", "타이머", "치트시트", "맵 기록"] {
+        for label in ["가이드", "타이머", "치트시트", "맵핑 트래커"] {
             assert!(cx.debug_bounds(label).is_none(), "{label}");
         }
         assert!(cx.debug_bounds("화면 보정").is_some());

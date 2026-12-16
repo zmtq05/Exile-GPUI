@@ -26,6 +26,7 @@ use exile_core::{
 use exile_platform::log_reader::LogStatus;
 
 use crate::{
+    copy::{notice, status},
     slots::{RuntimeSlot, build_plan},
     watch::diagnostics_text,
 };
@@ -108,7 +109,7 @@ impl Session {
             {
                 return Err(UiNotice::new(
                     "guide-reload",
-                    "현재 조건에 보이는 가이드 단계가 없습니다",
+                    notice::NO_VISIBLE_STEP,
                     NoticeLevel::Error,
                 ));
             }
@@ -707,12 +708,12 @@ impl Session {
 
     pub fn log_status_label(&self) -> &'static str {
         match self.log_status {
-            LogStatus::Healthy => "정상",
+            LogStatus::Healthy => status::OK,
             LogStatus::Unreadable {
                 kind: std::io::ErrorKind::NotFound,
                 ..
-            } => "파일 없음",
-            LogStatus::Unreadable { .. } => "읽기 오류",
+            } => status::FILE_MISSING,
+            LogStatus::Unreadable { .. } => status::READ_ERROR,
             LogStatus::Stale { .. } => "오래된 파일",
         }
     }

@@ -19,6 +19,7 @@ use crate::{
         MenuInput,
         lab_import::{ImportJob, ImportUpdate, LabAssets, LabFiles, POELAB},
     },
+    copy::notice,
     session::{NoticeLevel, UiNotice},
     ui::lab::{Action, Snapshot},
 };
@@ -285,7 +286,7 @@ impl Coordinator {
                         log::warn!("Poelab 열기 실패: {error}");
                         self.windows.notices.push(UiNotice::new(
                             "lab-import",
-                            "주소를 열지 못했습니다",
+                            notice::OPEN_URL_FAILED,
                             NoticeLevel::Error,
                         ));
                     }

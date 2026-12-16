@@ -10,6 +10,7 @@ use crate::{
         pumps::apply_search_reload,
         windows::{Attached, calibration_notice, reset_wheel, submit_search},
     },
+    copy::notice,
     omni::{self, MenuEffect},
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
@@ -183,7 +184,7 @@ impl Coordinator {
                 if self.attached.is_none() {
                     self.menu_state.invalidate(&mut self.paste_state);
                     self.windows.notices.push(calibration_notice(
-                        "게임에 연결된 뒤 보정할 수 있습니다",
+                        notice::CALIBRATION_NEEDS_GAME,
                         NoticeLevel::Error,
                     ));
                     return None;
@@ -336,7 +337,7 @@ impl Coordinator {
             PasteOutcome::WriteFailed { .. } => {
                 self.windows.notices.push(UiNotice::new(
                     "copy",
-                    "클립보드에 복사하지 못했습니다",
+                    notice::COPY_FAILED,
                     NoticeLevel::Error,
                 ));
                 None

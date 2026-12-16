@@ -19,6 +19,7 @@ use super::{
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, StatTone, Theme},
 };
+use crate::copy::{action, feature, status};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -135,7 +136,10 @@ pub fn map_summary(report: &MapReport) -> String {
     if !stats.is_empty() {
         lines.push(stats.join(" | "));
     }
-    for (danger, label) in [(ModDanger::Critical, "치명"), (ModDanger::Warn, "주의")] {
+    for (danger, label) in [
+        (ModDanger::Critical, status::RISK_CRITICAL),
+        (ModDanger::Warn, status::RISK_WARN),
+    ] {
         let mods = report
             .mods
             .iter()
@@ -222,10 +226,10 @@ fn stat_cell(
 fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
     let (rail, sev_label, sev_color) = match danger {
-        ModDanger::Critical => (theme::DANGER, "치명", theme::DANGER),
-        ModDanger::Warn => (theme::WARNING, "주의", theme::WARNING),
-        ModDanger::Info => (theme::INFO, "참고", theme::INFO),
-        ModDanger::Safe => (theme::DIM_TEXT, "무해", theme::DIM_TEXT),
+        ModDanger::Critical => (theme::DANGER, status::RISK_CRITICAL, theme::DANGER),
+        ModDanger::Warn => (theme::WARNING, status::RISK_WARN, theme::WARNING),
+        ModDanger::Info => (theme::INFO, status::RISK_INFO, theme::INFO),
+        ModDanger::Safe => (theme::DIM_TEXT, status::RISK_SAFE, theme::DIM_TEXT),
     };
     let id = modifier.id;
     let cat_label = modifier.category.label();
@@ -344,9 +348,9 @@ impl Render for MapInfoView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .children(
                         [
-                            ("치명", critical, theme::DANGER),
-                            ("주의", warn, theme::WARNING),
-                            ("무해", report.safe_count(), theme::BONE),
+                            (status::RISK_CRITICAL, critical, theme::DANGER),
+                            (status::RISK_WARN, warn, theme::WARNING),
+                            (status::RISK_SAFE, report.safe_count(), theme::BONE),
                         ]
                         .into_iter()
                         .map(|(label, count, color)| {
@@ -395,7 +399,7 @@ impl Render for MapInfoView {
                 )
             });
 
-        let header = theme::overlay_header("지도 정보", None, theme, scale)
+        let header = theme::overlay_header(feature::MAP_INFO, None, theme, scale)
             .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)
@@ -605,7 +609,7 @@ impl Render for MapInfoView {
                             .child("모드 위 1 무해 | 2 참고 | 3 주의 | 4 치명 | 우클릭 기본값"),
                     )
                     .child(
-                        theme::button("복사", ButtonKind::Normal, theme, scale)
+                        theme::button(action::COPY, ButtonKind::Normal, theme, scale)
                             .px(theme.px(8., scale))
                             .text_size(theme.px(theme::TEXT_MD, scale))
                             .id("map-info-copy")

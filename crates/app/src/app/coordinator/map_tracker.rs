@@ -15,6 +15,7 @@ use gpui::{AsyncApp, WindowId};
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{MenuInput, saved_at, windows::Attached},
+    copy::feature,
     save_queue::SaveQueue,
     session::{NoticeLevel, UiNotice},
     ui::map_tracker::{MapTrackerEvent, MapTrackerWindow, session_summary},
@@ -223,7 +224,7 @@ impl Coordinator {
                 log::warn!("맵핑 트래커 창 열기 실패");
                 self.windows
                     .notices
-                    .push(overlay_open_failed("맵핑 트래커"));
+                    .push(overlay_open_failed(feature::MAP_TRACKER));
             }
         }
     }

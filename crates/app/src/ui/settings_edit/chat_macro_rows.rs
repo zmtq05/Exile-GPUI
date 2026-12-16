@@ -12,6 +12,7 @@ use super::{
     reorder::DraggedRow,
     rows::{bind_edit_button, edit_button},
 };
+use crate::copy::action;
 use crate::ui::{
     icon_set::IconSet,
     theme::{self, Theme},
@@ -252,7 +253,7 @@ impl SettingsWindow {
                     .gap(theme.px(4., scale))
                     .child(self.text_field(CustomMacroCommands, Some("/명령"), scale, cx))
                     .child(edit_button(
-                        "추가",
+                        action::ADD,
                         if enabled {
                             "settings-custom-add"
                         } else {

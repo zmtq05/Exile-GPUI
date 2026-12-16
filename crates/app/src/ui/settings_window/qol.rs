@@ -5,6 +5,7 @@ use exile_core::{
 use gpui::{prelude::*, *};
 
 use super::{SettingsWindow, TextInput};
+use crate::copy::action;
 use crate::ui::{
     map_info::is_left_click,
     text_input::TextInputEvent,
@@ -315,7 +316,7 @@ impl SettingsWindow {
                                 ))
                                 .child(self.qol_button_kind(
                                     format!("qol-delete-line-{index}"),
-                                    "삭제",
+                                    action::DELETE,
                                     ButtonKind::Danger.enabled(notepad),
                                     scale,
                                     cx,
@@ -390,7 +391,7 @@ impl SettingsWindow {
                     ))
                     .child(self.qol_button(
                         "qol-add-preset",
-                        "추가",
+                        action::ADD,
                         alarm,
                         scale,
                         cx,
@@ -398,7 +399,7 @@ impl SettingsWindow {
                     ))
                     .child(self.qol_button(
                         "qol-reset-presets",
-                        "기본값으로 복원",
+                        action::RESTORE_DEFAULTS,
                         alarm,
                         scale,
                         cx,

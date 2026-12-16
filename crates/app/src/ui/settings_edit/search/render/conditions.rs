@@ -11,6 +11,7 @@ use super::super::{
     ordered_areas,
 };
 use super::SearchSection;
+use crate::copy::action;
 use crate::ui::theme::{self, ButtonKind};
 
 const LABEL_WIDTH: f32 = 56.;
@@ -480,7 +481,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.button(
                             "search-area-picker-close",
-                            "닫기",
+                            action::CLOSE,
                             ButtonKind::Quiet,
                             true,
                             Action::Picker(None),

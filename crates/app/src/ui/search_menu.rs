@@ -2,6 +2,7 @@ use super::{
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
 };
+use crate::copy::feature;
 use crate::omni::{MenuRequest, calibration_targets};
 use exile_core::search_strings::SearchStrings;
 use gpui::{
@@ -304,12 +305,12 @@ impl Render for SearchMenu {
                 )
                 .into_any_element(),
             MenuRow::GuideSelect => row_base(index, "도구")
-                .child(label(index, "가이드 선택"))
+                .child(label(index, feature::GUIDE_SELECT))
                 .children(enter(index))
                 .on_click(on_pick(SearchMenuEvent::GuideSelect))
                 .into_any_element(),
             MenuRow::Calibrate => row_base(index, "도구")
-                .child(label(index, "화면 보정"))
+                .child(label(index, feature::CALIBRATION))
                 .children(enter(index))
                 .on_click(on_pick(SearchMenuEvent::Calibrate))
                 .into_any_element(),

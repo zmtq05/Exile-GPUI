@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::{
+    copy::{feature, status},
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
 };
@@ -137,13 +138,13 @@ impl SettingsSection {
             Self::General => "일반",
             Self::Advanced => "고급",
             Self::Guide => "액트 가이드",
-            Self::MapInfo => "지도 정보",
-            Self::MapTracker => "맵핑 트래커",
-            Self::CheatSheets => "치트시트",
-            Self::Anoints => "성유 / 감정",
+            Self::MapInfo => feature::MAP_INFO,
+            Self::MapTracker => feature::MAP_TRACKER,
+            Self::CheatSheets => feature::CHEAT_SHEETS,
+            Self::Anoints => feature::ANOINTS,
             Self::Qol => "편의 도구",
             Self::ChatMacros => "채팅 매크로",
-            Self::SearchStrings => "검색 목록",
+            Self::SearchStrings => feature::SEARCH_LISTS,
         }
     }
 }
@@ -585,9 +586,9 @@ impl SettingsWindow {
         let debug = &model.debug;
         let game = model.session.game().token();
         let log_reader = match model.session.log_status_label() {
-            "파일 없음" => "missing",
-            "읽기 오류" => "error",
-            "정상" if debug.last_log_line.is_some() => "reading",
+            status::FILE_MISSING => "missing",
+            status::READ_ERROR => "error",
+            status::OK if debug.last_log_line.is_some() => "reading",
             _ => "waiting",
         };
         let input_hook = if debug

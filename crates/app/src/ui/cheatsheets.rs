@@ -29,6 +29,7 @@ use super::{
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, Theme},
 };
+use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -701,7 +702,7 @@ impl Render for CheatSheetView {
                     )),
                 )
             });
-        let header = theme::overlay_header("치트시트", None, theme, scale)
+        let header = theme::overlay_header(feature::CHEAT_SHEETS, None, theme, scale)
             .when(self.user_sheets.is_empty(), |header| {
                 header.child(div().flex_1())
             })

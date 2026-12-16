@@ -18,6 +18,7 @@ use gpui::{App, AsyncApp, Task};
 use super::pumps::HookFeedback;
 use crate::{
     capture_worker::{CaptureJob, CaptureWorker, current_context},
+    copy::notice,
     omni::{self, CaptureKind, MenuState},
     overlay::{place_overlay_and_measure, request_place},
     paste::{PasteRequest, PasteWorker},
@@ -552,9 +553,8 @@ pub(super) fn start_calibration(
 ) -> Result<CalibrationCapture, UiNotice> {
     menu.capture.clear();
     menu.open = None;
-    let current = attached.ok_or_else(|| {
-        calibration_notice("게임에 연결된 뒤 보정할 수 있습니다", NoticeLevel::Error)
-    })?;
+    let current = attached
+        .ok_or_else(|| calibration_notice(notice::CALIBRATION_NEEDS_GAME, NoticeLevel::Error))?;
     let context = attached_context(current);
     let id = menu.capture.begin(CaptureKind::FullClient, generation);
     current

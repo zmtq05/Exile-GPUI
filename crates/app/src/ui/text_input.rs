@@ -16,9 +16,10 @@ use gpui::{
 };
 
 use super::theme;
+use crate::copy::notice;
 
 const CLIPBOARD_QUEUE_CAPACITY: usize = 8;
-pub(super) const COPY_ERROR: &str = "클립보드에 복사하지 못했습니다";
+pub(super) const COPY_ERROR: &str = notice::COPY_FAILED;
 
 pub struct TextInputClipboard {
     jobs: Sender<ClipboardJob>,

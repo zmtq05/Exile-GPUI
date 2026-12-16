@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::theme::{self, ButtonKind, Theme};
+use crate::copy::action;
 use crate::omni::CalibrationTarget;
 
 const MASK_ALPHA: f32 = 0.55;
@@ -497,7 +498,7 @@ impl Render for CalibrateView {
                 })
                 .child(
                     theme::button(
-                        "저장",
+                        action::SAVE,
                         if can_save {
                             ButtonKind::Primary
                         } else {

@@ -1,3 +1,4 @@
+use crate::copy::{action, notice};
 use crate::omni::CalibrationNeed;
 use crate::ui::settings_window::CalibrationTestResult;
 use exile_core::search_strings::{
@@ -61,7 +62,7 @@ impl SettingsWindow {
                 )
                 .child(ui.row().child(ui.button(
                     "search-reload",
-                    "다시 읽기",
+                    action::RELOAD,
                     ButtonKind::Normal,
                     true,
                     Action::Reload,
@@ -450,7 +451,7 @@ impl SearchSection<'_, '_> {
         let keyboard_ready = view.search.calibration_hook_ready;
         let unavailable = match (connected, keyboard_ready, saved) {
             (false, _, _) => Some("게임 연결 필요"),
-            (_, false, _) => Some("키 입력 감시를 쓸 수 없음"),
+            (_, false, _) => Some(notice::INPUT_HOOK_UNAVAILABLE),
             (_, _, false) => Some("저장 후 보정"),
             _ => None,
         };
@@ -521,7 +522,7 @@ impl SearchSection<'_, '_> {
             .child(div().flex_1())
             .child(self.button(
                 "search-cancel-list-delete",
-                "취소",
+                action::CANCEL,
                 ButtonKind::Quiet,
                 true,
                 cancel,
@@ -901,7 +902,7 @@ impl SearchSection<'_, '_> {
             })
             .child(self.button(
                 "search-reload",
-                "다시 읽기",
+                action::RELOAD,
                 if stale {
                     ButtonKind::Primary
                 } else {

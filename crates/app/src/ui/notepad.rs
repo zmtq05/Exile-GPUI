@@ -12,6 +12,7 @@ use exile_platform::{window, window::WindowMode};
 use gpui::{prelude::*, *};
 
 use super::theme::{self, ButtonKind, Theme};
+use crate::copy::{action, feature};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -207,7 +208,7 @@ impl Render for AlarmView {
                         .child(format_remaining(secs)),
                 )
                 .child(
-                    theme::button("취소", ButtonKind::Normal, theme, scale)
+                    theme::button(action::CANCEL, ButtonKind::Normal, theme, scale)
                         .id(("alarm-cancel", id as usize))
                         .debug_selector(move || format!("alarm-cancel-{id}"))
                         .when_else(
@@ -245,7 +246,7 @@ impl Render for AlarmView {
             format!("진행 중 {active}/{MAX_ACTIVE_ALARMS}")
         };
         let has_presets = !data.notes.alarm_presets_mins.is_empty();
-        let header = theme::overlay_header("알람", None, theme, scale)
+        let header = theme::overlay_header(feature::ALARM, None, theme, scale)
             .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)

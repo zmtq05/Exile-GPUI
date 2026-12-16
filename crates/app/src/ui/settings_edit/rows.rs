@@ -12,6 +12,7 @@ use super::{
     reorder::{self, DraggedRow},
     state::Recording,
 };
+use crate::copy::{action, feature, status};
 use crate::ui::{
     hotkey_record::{allows_esc, cancel_hint},
     map_info::is_left_click,
@@ -88,7 +89,11 @@ impl SettingsWindow {
         let enabled = ready && mode != VendorAlertMode::Off;
         let choices = div().flex().gap(theme.px(4., scale)).children(
             [
-                (VendorAlertMode::Off, "끔", "settings-vendor-alert-off"),
+                (
+                    VendorAlertMode::Off,
+                    status::OFF,
+                    "settings-vendor-alert-off",
+                ),
                 (VendorAlertMode::Town, "마을", "settings-vendor-alert-town"),
                 (
                     VendorAlertMode::LevelUp,
@@ -215,7 +220,7 @@ impl SettingsWindow {
         let enabled = !self.edits.is_saving();
         bind_edit_button(
             theme::settings_control(
-                "삭제",
+                action::DELETE,
                 theme::ButtonKind::Danger.enabled(enabled),
                 theme,
                 scale,
@@ -376,7 +381,7 @@ impl SettingsWindow {
                     .gap(theme.px(4., scale))
                     .child(self.text_field(GameExeNames, Some("파일 이름"), scale, cx))
                     .child(edit_button(
-                        "추가",
+                        action::ADD,
                         if can_add {
                             "settings-game_exe_names-add"
                         } else {
@@ -546,7 +551,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-{}", key.name()))
             .child(control);
         let label = if key == FastTravel {
-            "빠른 이동"
+            feature::FAST_TRAVEL
         } else {
             binding_label(key.name())
         };
@@ -601,12 +606,12 @@ impl SettingsWindow {
         );
 
         let title = if key == FastTravel {
-            "빠른 이동"
+            feature::FAST_TRAVEL
         } else {
             binding_label(key.name())
         };
         let esc_cancels = !allows_esc(key);
-        let cancel = record_button("취소", theme, scale)
+        let cancel = record_button(action::CANCEL, theme, scale)
             .gap(theme.px(5., scale))
             .when(esc_cancels, |button| {
                 button.child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
@@ -640,7 +645,7 @@ impl SettingsWindow {
             ));
         let current = match recording.current.as_deref() {
             Some(label) => record_keycap(label, theme, scale),
-            None => record_keycap("없음", theme, scale)
+            None => record_keycap(status::NONE, theme, scale)
                 .text_color(theme::DIM_TEXT)
                 .font_weight(gpui::FontWeight::NORMAL),
         };

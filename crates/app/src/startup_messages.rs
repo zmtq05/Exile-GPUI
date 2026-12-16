@@ -56,7 +56,7 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
         }
         Save(_) => "settings.toml: 설정 파일을 저장하지 못했습니다".into(),
         InvalidMapInfoOverride(_) => {
-            "settings.toml: 맵 모드 위험도 설정이 올바르지 않습니다".into()
+            "settings.toml: 지도 모드 위험도 설정이 올바르지 않습니다".into()
         }
         InvalidFontSize(_) => "settings.toml: 글자 크기가 허용 범위를 벗어났습니다".into(),
         InvalidOverlayOpacity(_) | InvalidAutoCloseMinutes(_) => error.to_string(),

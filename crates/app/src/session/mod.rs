@@ -18,6 +18,7 @@ use exile_core::{
 };
 use exile_platform::log_reader::LogStatus;
 
+use crate::copy::{action, feature, notice};
 use crate::slots::{
     ImportTarget, ImportToken, ImportedPob, RuntimeSlot, SlotBank, SlotRemoval, SlotSnapshot,
     read_only,
@@ -90,10 +91,10 @@ impl NoticeAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::GuideCopy(action) => action.label(),
-            Self::RestartDatapack => "지금 다시 시작",
+            Self::RestartDatapack => action::RESTART_NOW,
             Self::DismissDatapack => "나중에",
-            Self::OpenGuideSelect => "가이드 선택",
-            Self::DismissMissingPob => "닫기",
+            Self::OpenGuideSelect => feature::GUIDE_SELECT,
+            Self::DismissMissingPob => action::CLOSE,
         }
     }
 }
@@ -133,7 +134,7 @@ impl UiNotice {
     }
 
     pub(crate) fn missing_gem_pob(guide_enabled: bool) -> Self {
-        let mut notice = Self::new(GEM_POB_PROMPT_KEY, "PoB가 없습니다", NoticeLevel::Info);
+        let mut notice = Self::new(GEM_POB_PROMPT_KEY, notice::NO_POB, NoticeLevel::Info);
         if guide_enabled {
             notice.actions = vec![
                 NoticeAction::OpenGuideSelect,
@@ -150,7 +151,7 @@ impl UiNotice {
     pub(crate) fn empty_acquisition_view() -> Self {
         Self::new(
             "acquire-update",
-            "현재 조건에 보이는 가이드 단계가 없습니다",
+            notice::NO_VISIBLE_STEP,
             NoticeLevel::Error,
         )
     }
@@ -285,7 +286,7 @@ impl Session {
             {
                 return Err(UiNotice::new(
                     "empty-guide",
-                    "현재 조건에 보이는 가이드 단계가 없습니다",
+                    notice::NO_VISIBLE_STEP,
                     NoticeLevel::Error,
                 ));
             }
@@ -512,7 +513,7 @@ impl Session {
         if !self.bank.entries.contains_key(&slot) {
             return Err(UiNotice::new(
                 "slot-missing",
-                "가이드가 없습니다",
+                notice::NO_GUIDE,
                 NoticeLevel::Error,
             ));
         }

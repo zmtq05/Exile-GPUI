@@ -13,6 +13,7 @@ use exile_core::{
     },
 };
 
+use crate::copy::notice;
 use crate::session::{NoticeLevel, UiNotice};
 
 pub struct RuntimeSlot {
@@ -285,9 +286,10 @@ impl SlotBank {
         guide: &Guide,
         guide_enabled: bool,
     ) -> Result<(), UiNotice> {
-        let runtime = self.entries.get(&slot).ok_or_else(|| {
-            UiNotice::new("slot-missing", "가이드가 없습니다", NoticeLevel::Error)
-        })?;
+        let runtime = self
+            .entries
+            .get(&slot)
+            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_GUIDE, NoticeLevel::Error))?;
         if !runtime.writable {
             return Err(read_only());
         }
@@ -392,7 +394,7 @@ impl RuntimeSlot {
             && (state.progress.is_none()
                 || !Self::has_acquired_guide_offer(&state, guide, build.as_ref()))
         {
-            return Err("현재 조건에 보이는 가이드 단계가 없습니다".into());
+            return Err(notice::NO_VISIBLE_STEP.into());
         }
         let mut progress = match &state.progress {
             Some(saved) => Progress {

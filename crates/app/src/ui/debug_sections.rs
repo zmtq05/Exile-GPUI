@@ -4,6 +4,7 @@ use exile_core::log::LogTime;
 use exile_platform::hook::StatsSnapshot;
 
 use super::{InputRecordRing, theme::glyph};
+use crate::copy::status;
 use crate::omni::{DetectOutcome, LastDetect};
 
 pub const RECENT_INPUTS: usize = 20;
@@ -148,7 +149,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
                     "기본"
                 },
                 if stats.mouse_hook_installed {
-                    "연결됨"
+                    status::CONNECTED
                 } else {
                     "꺼짐"
                 }
@@ -181,7 +182,11 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             } else {
                 "읽는 중"
             },
-            if inputs.force_redraw { "켬" } else { "끔" }
+            if inputs.force_redraw {
+                status::ON
+            } else {
+                status::OFF
+            }
         ),
     );
     vec![watch, missed, mode, omni, foreground, log]

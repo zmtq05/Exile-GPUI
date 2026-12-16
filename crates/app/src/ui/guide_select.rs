@@ -3,6 +3,7 @@ use gpui::{
     point, prelude::*, px,
 };
 
+use crate::copy::feature;
 use crate::session::Session;
 
 use super::{
@@ -153,7 +154,7 @@ impl Render for GuideSelect {
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
         }
-        let header = theme::overlay_header("가이드 선택", None, theme, scale)
+        let header = theme::overlay_header(feature::GUIDE_SELECT, None, theme, scale)
             .child(div().flex_1())
             .child(
                 theme::header_close(theme, scale)

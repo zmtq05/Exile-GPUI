@@ -24,6 +24,7 @@ use super::{
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
 };
+use crate::copy::{action, feature};
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -527,7 +528,7 @@ impl Render for MapTrackerView {
         {
             ("정말 초기화", ButtonKind::DangerConfirm)
         } else {
-            ("초기화", ButtonKind::Danger)
+            (action::RESET, ButtonKind::Danger)
         };
         let reset = theme::button(reset_label, reset_kind, theme, scale)
             .text_size(theme.px(theme::TEXT_SM, scale))
@@ -567,7 +568,7 @@ impl Render for MapTrackerView {
                     cx.emit(MapTrackerEvent::Close);
                 }
             }));
-        let copy = theme::button("복사", ButtonKind::Normal, theme, scale)
+        let copy = theme::button(action::COPY, ButtonKind::Normal, theme, scale)
             .id("map-tracker-copy")
             .debug_selector(|| "map-tracker-copy".into())
             .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
@@ -617,7 +618,7 @@ impl Render for MapTrackerView {
                 })
                 .child(status)
         };
-        let header = theme::overlay_header("맵핑 트래커", None, theme, scale)
+        let header = theme::overlay_header(feature::MAP_TRACKER, None, theme, scale)
             .child(div().flex_1())
             .child(live_badge)
             .child(close);

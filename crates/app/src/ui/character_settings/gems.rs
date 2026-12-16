@@ -4,6 +4,7 @@ use super::super::{
     icon_set::IconSet,
     theme::{self, Theme},
 };
+use crate::copy::{feature, status};
 use crate::session::Session;
 use exile_core::{
     acquire::{Availability, GemPlan, Source},
@@ -27,7 +28,7 @@ impl CharacterSettings {
         let theme = cx.global::<Theme>();
         column()
             .debug_selector(|| "character-gems".into())
-            .child(theme::section_rule("젬 계획", theme, scale))
+            .child(theme::section_rule(feature::GEM_PLAN, theme, scale))
             .child(filters(
                 self.unacquired_only,
                 scale,
@@ -88,7 +89,7 @@ pub(crate) fn list(
         return list
             .text_color(theme::MUTED_TEXT)
             .debug_selector(|| "character-gems-unacquired-empty".into())
-            .child("없음");
+            .child(status::NONE);
     }
     list.children(visible.map(|gem| gem_row(session, gem, writable, scale, cx, &bind)))
 }

@@ -1,4 +1,5 @@
 use super::{CharacterModal, SettingsWindow};
+use crate::copy::{action, feature};
 use crate::ui::{
     character_settings::{CharacterEvent, gem_plan_counts, gems, is_action_click},
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
@@ -65,7 +66,7 @@ impl SettingsWindow {
             .px(padding)
             .py(theme.px(10., scale))
             .child(
-                theme::settings_control("닫기", ButtonKind::Normal, theme, scale)
+                theme::settings_control(action::CLOSE, ButtonKind::Normal, theme, scale)
                     .gap(theme.px(5., scale))
                     .child(theme::keycap_sm("Esc", theme, scale).text_color(theme::DIM_TEXT))
                     .id("character-modal-close")
@@ -132,7 +133,7 @@ impl SettingsWindow {
                                     .text_size(theme.px(theme::TEXT_LG, scale))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme::BONE)
-                                    .child("젬 계획"),
+                                    .child(feature::GEM_PLAN),
                             )
                             .child(
                                 div()
@@ -217,7 +218,7 @@ impl SettingsWindow {
                     .text_size(theme.px(theme::TEXT_LG, scale))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::BONE)
-                    .child("캠페인 영구 보너스")
+                    .child(feature::CAMPAIGN_BONUSES)
                     .child(
                         div()
                             .debug_selector(move || {

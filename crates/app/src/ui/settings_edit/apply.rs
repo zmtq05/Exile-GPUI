@@ -5,6 +5,7 @@ use super::{
     super::{GuideTab, SettingsSection, SettingsWindow},
     button_kind, issue,
 };
+use crate::copy::{action, status};
 use crate::ui::{
     map_info::is_left_click,
     theme::{self, Theme},
@@ -97,9 +98,9 @@ impl SettingsWindow {
         let changed = self.edits.changed;
         let control = theme::settings_control(
             if saving {
-                "다시 시작하는 중…"
+                status::RESTARTING
             } else {
-                "다시 시작해서 적용"
+                action::RESTART_TO_APPLY
             },
             button_kind(enabled, true),
             theme,

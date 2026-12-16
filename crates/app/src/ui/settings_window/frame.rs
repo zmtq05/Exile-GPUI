@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
+use crate::copy::status;
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     map_info::is_left_click,
@@ -420,7 +421,7 @@ impl Render for SettingsWindow {
                                         let state = if no_hotkey { "no-hotkey" } else { "off" };
                                         format!("settings-section-{}-{state}", section.token())
                                     })
-                                    .child(if no_hotkey { "키 없음" } else { "끔" }),
+                                    .child(if no_hotkey { "키 없음" } else { status::OFF }),
                             )
                         }),
                 );
@@ -534,7 +535,7 @@ impl Render for SettingsWindow {
                 frame.child(
                     theme::settings_notice(true, theme, scale)
                         .debug_selector(|| "settings-restart-blocked".into())
-                        .child("설정 편집을 마친 뒤 다시 시작하세요."),
+                        .child("설정 편집을 마친 뒤 재시작하세요."),
                 )
             })
             .child(

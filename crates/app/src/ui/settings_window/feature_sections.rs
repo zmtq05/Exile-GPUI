@@ -3,6 +3,7 @@ use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
 
 use super::SettingsWindow;
+use crate::copy::action;
 use crate::ui::{
     map_info::is_left_click,
     theme::{self, ButtonKind, Theme},
@@ -66,7 +67,7 @@ impl SettingsWindow {
                             cx,
                         ),
                         theme::settings_card_row(theme, scale).child(self.shortcut(
-                            "맵 기록 폴더 열기",
+                            action::OPEN_MAP_RUNS_FOLDER,
                             "settings-open-map-runs",
                             |this, cx| {
                                 let home = this.game_home(cx)?;
@@ -256,7 +257,7 @@ impl SettingsWindow {
             Self::paste_user_sheet,
         );
         let refresh = user_sheet_button(
-            "다시 읽기",
+            action::RELOAD,
             "settings-refresh-user-sheets",
             |this, cx| this.refresh_user_sheets(cx),
         );

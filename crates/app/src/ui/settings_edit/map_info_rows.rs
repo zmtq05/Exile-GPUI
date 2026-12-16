@@ -5,6 +5,7 @@ use exile_core::{
 use gpui::{Context, Div, Focusable as _, SharedString, TextRun, container_query, div, prelude::*};
 
 use super::{super::SettingsWindow, button_kind, rows::field_issue};
+use crate::copy::{action, status};
 use crate::ui::{
     map_info::is_left_click,
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
@@ -100,7 +101,7 @@ impl SettingsWindow {
                         || !settings.warn.is_empty()
                         || !settings.ignored.is_empty());
                 let reset = theme::settings_control(
-                    "기본값으로 복원",
+                    action::RESTORE_DEFAULTS,
                     button_kind(can_reset, false),
                     theme,
                     scale,
@@ -180,10 +181,10 @@ impl SettingsWindow {
                     let label = rule.label;
                     let danger = effective_danger(rule, settings);
                     let (badge, text) = match danger {
-                        ModDanger::Critical => ("치명", theme::SETTINGS_CRITICAL),
-                        ModDanger::Warn => ("주의", theme::SETTINGS_CAUTION),
-                        ModDanger::Info => ("참고", theme::SETTINGS_INFO),
-                        ModDanger::Safe => ("무해", theme::SETTINGS_SAFE),
+                        ModDanger::Critical => (status::RISK_CRITICAL, theme::SETTINGS_CRITICAL),
+                        ModDanger::Warn => (status::RISK_WARN, theme::SETTINGS_CAUTION),
+                        ModDanger::Info => (status::RISK_INFO, theme::SETTINGS_INFO),
+                        ModDanger::Safe => (status::RISK_SAFE, theme::SETTINGS_SAFE),
                     };
                     div()
                         .relative()

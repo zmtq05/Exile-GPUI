@@ -10,6 +10,7 @@ use tray_icon::{
     menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
 };
 
+use crate::copy::{action, feature, overlay_toggle, status};
 use crate::ui::icons::tray_rgba;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,18 +30,6 @@ pub enum TrayCommand {
     Quit,
 }
 
-const ANOINTS_LABELS: [&str; 3] = [
-    "성유 / 감정",
-    "성유 / 감정 (열기 취소)",
-    "성유 / 감정 (닫기)",
-];
-const CHEATSHEET_LABELS: [&str; 3] = ["치트시트", "치트시트 (열기 취소)", "치트시트 (닫기)"];
-const ALARM_LABELS: [&str; 3] = ["알람 열기", "알람 열기 취소", "알람 닫기"];
-const MAP_TRACKER_LABELS: [&str; 3] = [
-    "맵핑 트래커",
-    "맵핑 트래커 (열기 취소)",
-    "맵핑 트래커 (닫기)",
-];
 const STATUS_ID: &str = "connection-status";
 const TOOLTIP_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -59,8 +48,8 @@ pub(crate) enum TrayStatus {
 impl TrayStatus {
     pub(crate) fn text(self) -> &'static str {
         match self {
-            Self::HookDead => "단축키 입력이 멈췄습니다. 앱을 다시 시작하세요",
-            Self::RestartFailed => "게임 전환 재시작에 실패했습니다. 앱을 직접 다시 시작하세요",
+            Self::HookDead => "단축키 입력이 멈췄습니다. 앱을 재시작하세요",
+            Self::RestartFailed => "게임 전환 재시작에 실패했습니다. 앱을 직접 재시작하세요",
             Self::Waiting => "대기 중: 게임 실행 시 자동 감지",
             Self::Elevated => "게임이 관리자 권한입니다. Exile-GPUI도 관리자 권한으로 실행하세요",
             Self::HookFailed => "단축키 입력 감시를 시작하지 못했습니다. 단축키 설정을 확인하세요",
@@ -68,7 +57,7 @@ impl TrayStatus {
                 "게임 로그를 읽지 못했습니다. 설정의 로그 파일 경로를 확인하세요"
             }
             Self::LogPaused => "로그 멈춤 중입니다. 가이드와 맵 기록이 진행되지 않습니다",
-            Self::Connected => "연결됨",
+            Self::Connected => status::CONNECTED,
         }
     }
 
@@ -121,36 +110,35 @@ pub(crate) enum OverlayMenuState {
 }
 
 impl OverlayMenuState {
-    fn label(self, [idle, queued, open]: [&'static str; 3]) -> &'static str {
+    fn label(self, feature: &'static str) -> Cow<'static, str> {
         match self {
-            Self::Idle => idle,
-            Self::Queued => queued,
-            Self::Open => open,
+            Self::Idle => feature.into(),
+            Self::Queued => overlay_toggle::cancel_open(feature).into(),
+            Self::Open => overlay_toggle::close(feature).into(),
         }
     }
 }
 
 struct OverlayMenuItem {
     item: MenuItem,
-    labels: [&'static str; 3],
-    last_label: &'static str,
+    feature: &'static str,
+    state: OverlayMenuState,
 }
 
 impl OverlayMenuItem {
-    fn new(labels: [&'static str; 3]) -> Self {
-        let last_label = OverlayMenuState::Idle.label(labels);
+    fn new(feature: &'static str) -> Self {
+        let state = OverlayMenuState::Idle;
         Self {
-            item: MenuItem::new(last_label, false, None),
-            labels,
-            last_label,
+            item: MenuItem::new(state.label(feature), false, None),
+            feature,
+            state,
         }
     }
 
     fn sync(&mut self, state: OverlayMenuState) {
-        let label = state.label(self.labels);
-        if label != self.last_label {
-            self.item.set_text(label);
-            self.last_label = label;
+        if state != self.state {
+            self.item.set_text(state.label(self.feature));
+            self.state = state;
         }
     }
 }
@@ -230,23 +218,23 @@ impl Tray {
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
         let status_item = MenuItem::with_id(STATUS_ID, TrayStatus::Waiting.text(), false, None);
         let status_separator = PredefinedMenuItem::separator();
-        let settings = MenuItem::new("설정", true, None);
-        let open_settings = MenuItem::new("설정 폴더 열기", true, None);
-        let calibrate = MenuItem::new("화면 보정", false, None);
-        let toggle_cheatsheet = OverlayMenuItem::new(CHEATSHEET_LABELS);
-        let toggle_notepad = CheckMenuItem::new("고정 메모", false, false, None);
-        let toggle_alarm = OverlayMenuItem::new(ALARM_LABELS);
-        let toggle_anoints = OverlayMenuItem::new(ANOINTS_LABELS);
-        let toggle_map_tracker = OverlayMenuItem::new(MAP_TRACKER_LABELS);
-        let open_map_runs_folder = MenuItem::new("맵 기록 폴더 열기", true, None);
-        let toggle_debug = CheckMenuItem::new("디버그", true, false, None);
+        let settings = MenuItem::new(feature::SETTINGS, true, None);
+        let open_settings = MenuItem::new(action::OPEN_SETTINGS_FOLDER, true, None);
+        let calibrate = MenuItem::new(feature::CALIBRATION, false, None);
+        let toggle_cheatsheet = OverlayMenuItem::new(feature::CHEAT_SHEETS);
+        let toggle_notepad = CheckMenuItem::new(feature::NOTEPAD, false, false, None);
+        let toggle_alarm = OverlayMenuItem::new(feature::ALARM);
+        let toggle_anoints = OverlayMenuItem::new(feature::ANOINTS);
+        let toggle_map_tracker = OverlayMenuItem::new(feature::MAP_TRACKER);
+        let open_map_runs_folder = MenuItem::new(action::OPEN_MAP_RUNS_FOLDER, true, None);
+        let toggle_debug = CheckMenuItem::new(feature::DEBUG, true, false, None);
         let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
         let folders_separator = PredefinedMenuItem::separator();
         let overlays_separator = PredefinedMenuItem::separator();
         let tools_separator = PredefinedMenuItem::separator();
         let separator = PredefinedMenuItem::separator();
-        let restart = MenuItem::new("다시 시작", true, None);
-        let quit = MenuItem::new("종료", true, None);
+        let restart = MenuItem::new(action::RESTART, true, None);
+        let quit = MenuItem::new(action::QUIT, true, None);
         let ids = MenuIds {
             settings: settings.id().clone(),
             open_settings: open_settings.id().clone(),
@@ -314,9 +302,9 @@ impl Tray {
 
     pub(crate) fn set_dev_update_ready(&mut self, ready: bool) {
         self.restart.set_text(if ready {
-            "새 빌드로 다시 시작"
+            action::RESTART_NEW_BUILD
         } else {
-            "다시 시작"
+            action::RESTART
         });
     }
 
@@ -618,28 +606,23 @@ mod tests {
     #[test]
     fn overlay_labels_preserve_base_names_and_show_the_next_action() {
         for (state, cheatsheet, tracker, alarm) in [
-            (
-                OverlayMenuState::Idle,
-                "치트시트",
-                "맵핑 트래커",
-                "알람 열기",
-            ),
+            (OverlayMenuState::Idle, "치트시트", "맵핑 트래커", "알람"),
             (
                 OverlayMenuState::Queued,
                 "치트시트 (열기 취소)",
                 "맵핑 트래커 (열기 취소)",
-                "알람 열기 취소",
+                "알람 (열기 취소)",
             ),
             (
                 OverlayMenuState::Open,
                 "치트시트 (닫기)",
                 "맵핑 트래커 (닫기)",
-                "알람 닫기",
+                "알람 (닫기)",
             ),
         ] {
-            assert_eq!(state.label(CHEATSHEET_LABELS), cheatsheet);
-            assert_eq!(state.label(MAP_TRACKER_LABELS), tracker);
-            assert_eq!(state.label(ALARM_LABELS), alarm);
+            assert_eq!(state.label(feature::CHEAT_SHEETS), cheatsheet);
+            assert_eq!(state.label(feature::MAP_TRACKER), tracker);
+            assert_eq!(state.label(feature::ALARM), alarm);
         }
     }
 

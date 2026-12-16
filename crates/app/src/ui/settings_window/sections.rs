@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
+use crate::copy::{action, feature, status};
 use crate::ui::{
     character_settings::CharacterViewMode,
     keep_all::keep_all,
@@ -142,17 +143,22 @@ impl SettingsWindow {
                         .child(summary),
                 )
                 .child(
-                    theme::settings_control("검색 목록", ButtonKind::Normal, theme, scale)
-                        .id("settings-open-search-calibration")
-                        .debug_selector(|| "settings-open-search-calibration".into())
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                        .on_click(cx.listener(|this, click, window, cx| {
-                            if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                                && !this.any_composing(cx)
-                            {
-                                this.select_section(SettingsSection::SearchStrings, window, cx);
-                            }
-                        })),
+                    theme::settings_control(
+                        feature::SEARCH_LISTS,
+                        ButtonKind::Normal,
+                        theme,
+                        scale,
+                    )
+                    .id("settings-open-search-calibration")
+                    .debug_selector(|| "settings-open-search-calibration".into())
+                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                    .on_click(cx.listener(|this, click, window, cx| {
+                        if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
+                            && !this.any_composing(cx)
+                        {
+                            this.select_section(SettingsSection::SearchStrings, window, cx);
+                        }
+                    })),
                 ),
         )
     }
@@ -463,7 +469,7 @@ impl SettingsWindow {
                     )
                     .child(
                         theme::settings_control(
-                            "적용",
+                            action::APPLY,
                             if composing {
                                 ButtonKind::Disabled
                             } else {
@@ -617,7 +623,7 @@ impl SettingsWindow {
                         ))
                         .child(
                             theme::settings_stepper_value(theme, scale).child(if minutes == 0 {
-                                "끔".into()
+                                status::OFF.into()
                             } else {
                                 format!("{minutes}분")
                             }),
@@ -643,7 +649,7 @@ impl SettingsWindow {
             .child(self.common_hotkeys(scale, cx))
             .child(theme::settings_card_rows(
                 [theme::settings_card_row(theme, scale).child(self.shortcut(
-                    "설정 폴더 열기",
+                    action::OPEN_SETTINGS_FOLDER,
                     "settings-open-folder",
                     |this, cx| {
                         let dir = this
@@ -764,7 +770,7 @@ impl SettingsWindow {
                     div()
                         .text_color(theme::MUTED_TEXT)
                         .debug_selector(|| "settings-copy-diagnostics-done".into())
-                        .child("복사했습니다")
+                        .child(status::COPIED)
                 } else {
                     theme::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-copy-diagnostics-error".into())
@@ -922,7 +928,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let seconds = self.live.guide.guide_fade_seconds;
         let fade_label = if seconds == 0 {
-            "끔".to_owned()
+            status::OFF.to_owned()
         } else {
             format!("{seconds}초")
         };

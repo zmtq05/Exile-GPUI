@@ -225,12 +225,12 @@ pub(super) fn map_info_errors(settings: &MapInfoSettings) -> Vec<FieldError> {
     for (key, _, ids) in lists {
         for id in ids {
             let message = if !all_rules().iter().any(|rule| rule.id == id) {
-                format!("알 수 없는 맵 모드 규칙 ID: {id}")
+                format!("알 수 없는 지도 모드 규칙 ID: {id}")
             } else if let Some((_, other, _)) = lists
                 .iter()
                 .find(|(other, _, other_ids)| *other != key && other_ids.contains(id))
             {
-                format!("맵 모드 규칙 ID {id}이(가) {other} 목록에도 있습니다")
+                format!("지도 모드 규칙 ID {id}이(가) {other} 목록에도 있습니다")
             } else {
                 continue;
             };

@@ -1,5 +1,6 @@
 //! The strings tree of the search-strings settings and its row editor.
 
+use crate::copy::{action, status};
 use crate::omni::CalibrationNeed;
 use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
 use gpui::{Div, FontWeight, div, prelude::*};
@@ -63,7 +64,7 @@ impl SearchSection<'_, '_> {
                         )
                         .children(dot(index, None))
                         .when(!list.enabled, |row| {
-                            row.child(self.caption("끔", theme::DIM_TEXT))
+                            row.child(self.caption(status::OFF, theme::DIM_TEXT))
                         })
                         .child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT)),
                     selected,
@@ -148,7 +149,7 @@ impl SearchSection<'_, '_> {
             for (entry_index, entry) in list.entries.iter().enumerate() {
                 let selected = selected_list && ready.selected_entry == Some(entry_index);
                 let badge = match &entry.body {
-                    _ if !entry.enabled() => "끔".into(),
+                    _ if !entry.enabled() => status::OFF.into(),
                     EntryBody::Strings(strings) => strings.len().to_string(),
                     EntryBody::Template { .. } => "숫자".into(),
                 };
@@ -323,14 +324,14 @@ impl SearchSection<'_, '_> {
                         .justify_end()
                         .child(self.button(
                             "search-add-list-cancel",
-                            "취소",
+                            action::CANCEL,
                             ButtonKind::Quiet,
                             true,
                             Action::AddForm(false),
                         ))
                         .child(self.button(
                             "search-add-list-submit",
-                            "추가",
+                            action::ADD,
                             ButtonKind::Primary,
                             error.is_none() || self.composing,
                             Action::AddList,
@@ -373,7 +374,7 @@ impl SearchSection<'_, '_> {
                         .justify_center()
                         .text_color(theme::POSITIVE_TEXT)
                         .debug_selector(|| "search-copy-expression-copied".into())
-                        .child("복사됨"),
+                        .child(status::COPIED),
                 )
             });
             return panel
@@ -447,7 +448,11 @@ impl SearchSection<'_, '_> {
                                 .gap(self.px(4.))
                                 .cursor_pointer()
                                 .child(self.caption(
-                                    if list.enabled { "켬" } else { "끔" },
+                                    if list.enabled {
+                                        status::ON
+                                    } else {
+                                        status::OFF
+                                    },
                                     theme::MUTED_TEXT,
                                 ))
                                 .child(theme::settings_toggle(

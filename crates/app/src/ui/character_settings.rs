@@ -6,6 +6,7 @@ use super::{
     theme::{self, ButtonKind, Theme},
 };
 use crate::{
+    copy::{action, feature},
     session::{NoticeLevel, Session, SlotSummary},
     slots::ImportTarget,
 };
@@ -451,8 +452,10 @@ impl CharacterSettings {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let (label, id): (_, gpui::ElementId) = match target {
-            HoldTarget::Delete(number) => ("삭제", ("delete", usize::from(number - 1)).into()),
-            HoldTarget::Reset => ("초기화", "reset-progress".into()),
+            HoldTarget::Delete(number) => {
+                (action::DELETE, ("delete", usize::from(number - 1)).into())
+            }
+            HoldTarget::Reset => (action::RESET, "reset-progress".into()),
         };
         let bounds = self.bounds.clone();
         let button =
@@ -695,7 +698,7 @@ impl CharacterSettings {
                     .debug_selector(|| "character-rename".into())
                     .child(div().flex().flex_1().min_w_0().child(input.clone()))
                     .child(
-                        theme::settings_control("저장", ButtonKind::Primary, theme, scale)
+                        theme::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
                             .id("rename-save")
                             .debug_selector(|| "character-rename-save".into())
                             .on_click(cx.listener(|this, click, _, cx| {
@@ -705,7 +708,7 @@ impl CharacterSettings {
                             })),
                     )
                     .child(
-                        theme::settings_control("취소", ButtonKind::Quiet, theme, scale)
+                        theme::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
                             .id("rename-cancel")
                             .debug_selector(|| "character-rename-cancel".into())
                             .on_click(cx.listener(|this, click, _, cx| {
@@ -808,7 +811,7 @@ impl CharacterSettings {
                 let muted = div().text_color(theme::MUTED_TEXT);
                 if session.active_pob().is_none() {
                     return card.child(
-                        line.child("젬 계획").child(
+                        line.child(feature::GEM_PLAN).child(
                             muted
                                 .debug_selector(|| "character-gems-empty-pob".into())
                                 .child("PoB를 가져오면 표시됩니다"),
@@ -817,7 +820,7 @@ impl CharacterSettings {
                 }
                 let Some((acquired, total)) = gem_plan_counts(session) else {
                     return card.child(
-                        line.child("젬 계획").child(
+                        line.child(feature::GEM_PLAN).child(
                             muted
                                 .debug_selector(|| "character-gems-empty".into())
                                 .child("획득할 젬 없음"),
@@ -826,7 +829,7 @@ impl CharacterSettings {
                 };
                 card.child(
                     line.child(
-                        row(theme, scale).child("젬 계획").child(
+                        row(theme, scale).child(feature::GEM_PLAN).child(
                             muted
                                 .debug_selector(move || {
                                     format!("character-gems-summary:{acquired}/{total}")
@@ -858,7 +861,7 @@ impl CharacterSettings {
                     row(theme, scale)
                         .justify_between()
                         .child(
-                            row(theme, scale).child("캠페인 영구 보너스").child(
+                            row(theme, scale).child(feature::CAMPAIGN_BONUSES).child(
                                 div()
                                     .text_color(theme::MUTED_TEXT)
                                     .debug_selector(move || {
@@ -1007,22 +1010,34 @@ impl CharacterSettings {
                 .child(
                     ruled_row(theme, scale)
                         .child(Self::action(
-                            theme::settings_control("적용", ButtonKind::Primary, theme, scale),
+                            theme::settings_control(
+                                action::APPLY,
+                                ButtonKind::Primary,
+                                theme,
+                                scale,
+                            ),
                             CharacterEvent::ConfirmConditions(draft),
                             generation,
                             writable,
                             cx,
                         ))
                         .child(
-                            theme::settings_control("취소", ButtonKind::Quiet, theme, scale)
-                                .id("cancel-conditions")
-                                .debug_selector(|| "character-conditions-cancel".into())
-                                .on_click(cx.listener(|this, click, _, cx| {
+                            theme::settings_control(
+                                action::CANCEL,
+                                ButtonKind::Quiet,
+                                theme,
+                                scale,
+                            )
+                            .id("cancel-conditions")
+                            .debug_selector(|| "character-conditions-cancel".into())
+                            .on_click(cx.listener(
+                                |this, click, _, cx| {
                                     if is_action_click(click) {
                                         this.draft = None;
                                         cx.notify();
                                     }
-                                })),
+                                },
+                            )),
                         ),
                 );
         }

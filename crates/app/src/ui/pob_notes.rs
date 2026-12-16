@@ -20,6 +20,7 @@ use super::{
     scrollbar::vertical_scrollbar_in_gutter,
     theme::{self, ButtonKind, Theme},
 };
+use crate::copy::feature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PobNotesEvent {
@@ -213,7 +214,7 @@ impl Render for PobNotesView {
                 .child(
                     // 닫기는 창을 숨기지 않고 접힌 "PoB 노트" 버튼으로 되돌린다.
                     // 노트 창은 가이드가 열려 있는 동안 늘 떠 있어서, 다시 펼칠 자리가 그 버튼뿐이다.
-                    theme::overlay_header("PoB 노트", None, theme, scale)
+                    theme::overlay_header(feature::POB_NOTES, None, theme, scale)
                         .child(div().flex_1())
                         .child(
                             theme::header_close(theme, scale)
@@ -245,7 +246,7 @@ impl Render for PobNotesView {
                 )
         } else {
             div().flex_shrink_0().child(
-                theme::button("PoB 노트", ButtonKind::Normal, theme, scale)
+                theme::button(feature::POB_NOTES, ButtonKind::Normal, theme, scale)
                     .px(theme.px(8., scale))
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .id("pob-notes-toggle")

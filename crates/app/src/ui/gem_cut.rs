@@ -26,6 +26,7 @@ use super::{
     scrollbar::{TRACK_WIDTH, vertical_scrollbar},
     theme::{self, Theme},
 };
+use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, adopt_overlay, gem_cut_rect, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -469,7 +470,7 @@ impl Render for GemCutView {
                             .flex_1()
                             .min_w_0()
                             .font_weight(FontWeight::BOLD)
-                            .child("젬 세공"),
+                            .child(feature::GEM_CUT),
                     ),
             )
             .when_some(

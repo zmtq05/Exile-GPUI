@@ -16,6 +16,7 @@ use super::{
     map_info::is_left_click,
     theme::{self, ButtonKind, Theme},
 };
+use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
 };
@@ -466,7 +467,7 @@ impl Render for AnointsView {
             .size_full()
             .overflow_hidden()
             .child(
-                theme::overlay_header("성유 / 감정", None, theme, scale)
+                theme::overlay_header(feature::ANOINTS, None, theme, scale)
                     .child(div().flex_1())
                     .child(
                         theme::header_close(theme, scale)
