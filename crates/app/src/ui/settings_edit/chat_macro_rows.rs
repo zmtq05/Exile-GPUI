@@ -1,14 +1,21 @@
 use exile_core::{
-    chat_macros::{FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, normalize_command},
+    chat_macros::{
+        FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, fast_travel_short, normalize_command,
+    },
     settings::{SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
 use super::{
-    super::SettingsWindow, CUSTOM_MACRO_LABEL, FAST_TRAVEL_LABEL, issue, reorder::DraggedRow,
-    rows::edit_button,
+    super::SettingsWindow,
+    CUSTOM_MACRO_LABEL, FAST_TRAVEL_LABEL, issue,
+    reorder::DraggedRow,
+    rows::{bind_edit_button, edit_button},
 };
-use crate::ui::theme::{self, Theme};
+use crate::ui::{
+    icon_set::IconSet,
+    theme::{self, Theme},
+};
 
 impl SettingsWindow {
     /// The module is on, but neither chat macro hotkey is bound, so nothing can run it.
@@ -68,6 +75,7 @@ impl SettingsWindow {
 
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        let icons = cx.try_global::<IconSet>();
         let list = &self.edits.pending.pending().chat_macros.fast_travel;
         let ready = !self.edits.is_saving();
         let column = div()
@@ -85,6 +93,7 @@ impl SettingsWindow {
                             .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
                             .child("짧게 누름"),
                     )
+                    .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
                     .child("/hideout (고정)"),
             )
             .children(list.iter().enumerate().map(|(i, dest)| {
@@ -113,6 +122,7 @@ impl SettingsWindow {
                                 .child("메뉴"),
                         )
                     })
+                    .children(travel_icon(icons, dest, in_menu, theme, scale))
                     .child(
                         div()
                             .flex_1()
@@ -130,12 +140,18 @@ impl SettingsWindow {
                         .into_iter()
                         .filter(|dest| !list.iter().any(|item| item == dest))
                         .map(|dest| {
-                            edit_button(
-                                format!("+ /{dest}"),
+                            bind_edit_button(
+                                theme::settings_control(
+                                    "+",
+                                    super::button_kind(ready, false),
+                                    theme,
+                                    scale,
+                                )
+                                .gap(theme.px(4., scale))
+                                .children(travel_icon(icons, dest, ready, theme, scale))
+                                .child(format!("/{dest}")),
                                 format!("settings-fast_travel-add-{dest}"),
                                 ready,
-                                theme,
-                                scale,
                                 cx,
                                 move |this, cx| {
                                     this.edits.edit_string_list(FastTravelDestinations, |list| {
@@ -334,4 +350,18 @@ impl SettingsWindow {
             .reset(String::new(), cx);
         cx.notify();
     }
+}
+
+/// 목적지 이름 앞의 지도 핀 그림. 데이터 팩에 없으면 글자만 둔다. 메뉴에 나오지 않는 목적지는
+/// 글자처럼 흐리게 둔다.
+fn travel_icon(
+    icons: Option<&IconSet>,
+    destination: &str,
+    active: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Option<gpui::Img> {
+    icons?
+        .travel(destination, theme.px(18., scale))
+        .map(|icon| icon.when(!active, |icon| icon.opacity(0.45)))
 }

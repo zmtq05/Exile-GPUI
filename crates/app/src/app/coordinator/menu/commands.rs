@@ -26,7 +26,12 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
-    ui::menu_widget::WidgetCommand,
+    ui::{
+        icon_set::IconSet,
+        item_menu::{ItemMenuWindow, icon_row_fits},
+        menu_widget::WidgetCommand,
+        theme::Theme,
+    },
 };
 
 fn finish_slot_import(
@@ -248,14 +253,17 @@ impl Coordinator {
             }
             return;
         }
-        let (title, commands) = match (action.key, action.phase) {
+        let (title, commands, travel) = match (action.key, action.phase) {
             (ActionKey::FastTravel, ActionPhase::Long) => (
                 "빠른 이동",
                 chat_macros::fast_travel_menu(settings, self.settings.game),
+                true,
             ),
-            (ActionKey::CustomMacros, ActionPhase::Long) => {
-                ("사용자 명령", chat_macros::custom_menu(settings).to_vec())
-            }
+            (ActionKey::CustomMacros, ActionPhase::Long) => (
+                "사용자 명령",
+                chat_macros::custom_menu(settings).to_vec(),
+                false,
+            ),
             _ => return,
         };
         if commands.is_empty() {
@@ -272,9 +280,30 @@ impl Coordinator {
             popup.close(cx, hook);
         }
         self.menu_state.close_search();
+        let window = ItemMenuWindow::new(
+            commands
+                .iter()
+                .map(|command| command.as_str().into())
+                .collect(),
+        )
+        .with_title(title);
+        // 팩에 모든 목적지 그림이 있고 한 줄이 게임 창에 들어갈 때만 글자 없는 그림 줄로 보인다.
+        let icon_row = travel
+            && cx.update(|cx| {
+                let font_size = cx.global::<Theme>().font_size;
+                icon_row_fits(commands.len(), font_size, current.rect.width)
+                    && cx.try_global::<IconSet>().is_some_and(|icons| {
+                        commands.iter().all(|command| icons.has_travel(command))
+                    })
+            });
+        let window = if icon_row {
+            window.with_icon_row()
+        } else {
+            window
+        };
         match OpenItemMenu::open_commands(
             cx,
-            title,
+            window,
             commands,
             current,
             generation,

@@ -329,6 +329,14 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .shot(
+                    cx,
+                    "item-menu-fast-travel",
+                    fast_travel_menu().physical_size(FONT_SIZE, 640),
+                    move |_, _| fast_travel_menu(),
+                )
+                .await;
             let rows = search_rows();
             let size = (
                 search_menu::menu_width(FONT_SIZE, 640),
@@ -753,6 +761,17 @@ impl Gallery {
         }
         Ok(())
     }
+}
+
+/// 게임 안 빠른 이동 메뉴. 갤러리 팩에는 그림이 없어 글자 첫머리가 대신 나온다.
+fn fast_travel_menu() -> ItemMenuWindow {
+    ItemMenuWindow::new(
+        exile_core::chat_macros::FAST_TRAVEL_DESTINATIONS
+            .map(|dest| format!("/{dest}").into())
+            .into(),
+    )
+    .with_title("빠른 이동")
+    .with_icon_row()
 }
 
 fn search_rows() -> Vec<MenuRow> {
