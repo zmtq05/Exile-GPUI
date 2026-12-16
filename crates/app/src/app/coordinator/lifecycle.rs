@@ -597,6 +597,8 @@ impl Coordinator {
                     gem_cut,
                     item_menu,
                     map_info,
+                    last_map_info: _,
+                    map_info_recalled: _,
                     cheatsheet,
                     anoints,
                     alarm,
