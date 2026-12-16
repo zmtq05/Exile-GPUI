@@ -507,6 +507,10 @@ impl SearchSection<'_, '_> {
                     panel.child(
                         self.row()
                             .child(self.calibration_button(view, list, list_index, false))
+                            .when(list.enabled && need == CalibrationNeed::Ready, |row| {
+                                row.child(self.calibration_test_button(view, list_index))
+                                    .children(self.calibration_test_caption(view, &list.id))
+                            })
                             .when(list.enabled && need != CalibrationNeed::Ready, |row| {
                                 row.child(
                                     self.caption(

@@ -94,6 +94,7 @@ fn capture_ui() -> Result<()> {
     let condition_list = home.path().join("search_conditions.toml");
     let layouts = layout_fixture(home.path())?;
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
+    let condition_list_path = condition_list.clone();
     let user_sheets = home.path().join("cheatsheets");
     std::fs::create_dir_all(&user_sheets)?;
     sample_sheet_picture().save(user_sheets.join("붙여넣기 01.png"))?;
@@ -240,6 +241,48 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            // A list calibrated for the current screen, after its [테스트] found the image.
+            let saved = exile_core::search_strings::SearchStrings::parse(
+                &condition_list_path,
+                fixtures::SEARCH_CONDITIONS,
+            )
+            .expect("검색 조건 고정 자료");
+            gallery
+                .prepared_shot(
+                    cx,
+                    "settings-search-calibration-test",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            condition_settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::SearchStrings,
+                            window,
+                            cx,
+                        )
+                    },
+                    move |view, _, cx| {
+                        let (templates, context) = fixtures::calibration_templates("vendor");
+                        view.update(cx, |view, cx| {
+                            view.select_search_list(0, cx);
+                            view.update_search_calibration(
+                                &saved,
+                                &templates,
+                                true,
+                                true,
+                                Some(&context),
+                                cx,
+                            );
+                            view.set_calibration_test(
+                                "vendor".into(),
+                                exile_app::ui::settings_window::CalibrationTestResult::Found,
+                                cx,
+                            );
+                        });
+                    },
+                )
+                .await;
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .shot(cx, name, settings_size, |window, cx| {

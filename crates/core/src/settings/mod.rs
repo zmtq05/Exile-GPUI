@@ -117,6 +117,9 @@ pub struct Hotkeys {
     pub toggle_guide_select: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_settings: Option<Hotkey>,
+    /// 비우면 ESC 길게 누르기로 메뉴 위젯을 연다. 키를 정하면 ESC 길게 누르기는 끈다.
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub menu_widget: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_debug: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
@@ -570,7 +573,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 61] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 62] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -619,6 +622,7 @@ setting_keys! {
         ToggleGuide => toggle_guide: OptionalHotkey,
         ToggleGuideSelect => toggle_guide_select: OptionalHotkey,
         ToggleSettings => toggle_settings: OptionalHotkey,
+        MenuWidget => menu_widget: OptionalHotkey,
         ToggleDebug => toggle_debug: OptionalHotkey,
         ToggleCheatSheet => toggle_cheatsheet: OptionalHotkey,
         ToggleAnoints => toggle_anoints: OptionalHotkey,

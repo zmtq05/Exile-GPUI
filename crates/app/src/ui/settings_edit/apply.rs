@@ -254,7 +254,7 @@ impl SettingsWindow {
 
 fn key_section(key: SettingKey) -> SettingsSection {
     match key {
-        Omni | ToggleSettings => SettingsSection::General,
+        Omni | ToggleSettings | MenuWidget => SettingsSection::General,
         GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | LongPressMs
         | OmniLongPressMs | GuideHintHoldMs | CopyWaitMs | PasteDelayMs | WheelThrottleMs
         | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {

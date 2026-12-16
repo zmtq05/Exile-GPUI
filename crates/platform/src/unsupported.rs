@@ -667,6 +667,8 @@ pub mod window {
         Err(super::unsupported())
     }
 
+    pub fn show_settings_window_inactive(_hwnd: Hwnd) {}
+
     pub fn activate_game_after_settings(_hwnd: Hwnd, _expected_pid: u32) -> bool {
         false
     }

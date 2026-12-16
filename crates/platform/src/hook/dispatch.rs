@@ -381,6 +381,8 @@ pub struct Dispatcher {
     tables: [Bindings; 3],
     acquire_digits: (u8, u64),
     escape_hold: Option<EscapeHold>,
+    /// 메뉴 위젯 키가 없을 때만 ESC 길게 누르기로 위젯을 연다.
+    escape_opens_widget: bool,
     omni_machine: KeyMachine,
     machines: Vec<(ActionKey, KeyMachine)>,
     sides: [u8; 4],
@@ -419,11 +421,19 @@ impl Dispatcher {
                 }
             }
         }
+        let escape_opens_widget = !(0..KEYS as u16).any(|index| {
+            (0..MODIFIER_SETS as u8).any(|modifiers| {
+                tables[Mode::Default as usize]
+                    .get(index, modifiers)
+                    .is_some_and(|b| b.action == ActionKey::MenuWidget)
+            })
+        });
         Dispatcher {
             guide_hint_hold_ms: Arc::new(AtomicU32::new(guide_hint_hold_ms)),
             tables,
             acquire_digits: (0, 0),
             escape_hold: None,
+            escape_opens_widget,
             omni_machine: KeyMachine::new(ActionKey::Omni, omni_long_press_ms),
             machines,
             sides: [0; 4],
@@ -532,7 +542,8 @@ impl Dispatcher {
         accepts_input: impl FnOnce() -> bool,
     ) -> Option<(Verdict, EscapeEffect)> {
         let slot = usize::from(ESC_SCAN);
-        let can_open = game && default_without_item_menu && !widget_open;
+        let can_open =
+            game && default_without_item_menu && !widget_open && self.escape_opens_widget;
         let mut replay_tap = None;
         let effect = if !ev.pressed {
             let hold = self.escape_hold.take()?;

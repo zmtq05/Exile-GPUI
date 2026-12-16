@@ -539,6 +539,7 @@ pub(super) fn start(
             settings_handoff: None,
             settings_context: None,
             pending: None,
+            test: None,
             context: None,
             id: 0,
             save: None,

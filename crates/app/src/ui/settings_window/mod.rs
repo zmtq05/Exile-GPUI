@@ -36,9 +36,21 @@ mod sections;
 
 use editing::{PendingInputFocus, SearchEdits, SettingsEdits, issue};
 
+/// 설정의 보정 [테스트]가 지금 게임 화면에서 감지한 결과.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalibrationTestResult {
+    Found,
+    NotFound,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsEvent {
-    Calibrate { list_id: String },
+    /// `test`면 보정 화면 대신 저장된 보정을 지금 화면에서 한 번 감지한다.
+    Calibrate {
+        list_id: String,
+        test: bool,
+    },
     Changed(LiveSettings),
     Close,
 }

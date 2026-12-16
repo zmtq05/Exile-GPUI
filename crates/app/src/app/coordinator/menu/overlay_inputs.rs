@@ -18,7 +18,7 @@ use crate::{
 };
 
 impl Coordinator {
-    pub(super) fn handle_escape_long_press(&mut self, cx: &mut AsyncApp, generation: u64) {
+    pub(super) fn open_menu_widget(&mut self, cx: &mut AsyncApp, generation: u64) {
         if self.overlays.menu_widget.is_none()
             && self.overlays.item_menu.is_none()
             && self.overlays.gem_cut.is_none()

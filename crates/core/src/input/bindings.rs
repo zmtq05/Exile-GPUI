@@ -255,7 +255,7 @@ pub(crate) fn build_tables_focused(
             BindingKind::ShortLong,
         ),
     ];
-    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 5];
+    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 6];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
@@ -328,6 +328,17 @@ pub(crate) fn build_tables_focused(
     )?;
 
     let mut tree = default.clone();
+    // The menu widget opens only in the default mode, so tree keys like Q stay free for it.
+    if let Some(hotkey) = &settings.hotkeys.menu_widget {
+        insert(
+            &mut default,
+            Mode::Default,
+            "menu_widget",
+            resolve_setting("menu_widget", hotkey)?,
+            ActionKey::MenuWidget,
+            BindingKind::PressRelease,
+        )?;
+    }
     if game == Game::Poe2 {
         return Ok([default, tree, wheel]);
     }

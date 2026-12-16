@@ -252,6 +252,31 @@ fn hotkey_on_tree_key_conflicts() {
 }
 
 #[test]
+fn menu_widget_key_is_bound_only_in_the_default_mode() {
+    let [default, tree, wheel] = configured_tables("[hotkeys]\nmenu_widget = 'Q'\n").unwrap();
+    assert_eq!(
+        default.get(0x10, 0),
+        Some(Binding {
+            action: ActionKey::MenuWidget,
+            consume: true,
+            kind: BindingKind::PressRelease,
+        })
+    );
+    assert_eq!(
+        tree.get(0x10, 0).map(|b| b.action),
+        Some(ActionKey::TreePrev)
+    );
+    assert_eq!(wheel.get(0x10, 0), None);
+    assert_eq!(
+        configured_tables("[hotkeys]\nmenu_widget = 'F4'\n").err(),
+        Some(BindingError::Conflict {
+            first: "guide_next",
+            second: "menu_widget",
+        })
+    );
+}
+
+#[test]
 fn modified_tree_keys_are_not_bound() {
     for text in ["", "[hotkeys]\ntoggle_debug = 'Ctrl+Q'\n"] {
         let [default, tree, _] = configured_tables(text).unwrap();
