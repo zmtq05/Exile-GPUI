@@ -570,6 +570,9 @@ pub mod send {
         TapOutcome::NotSent { blocked: true }
     }
 
+    pub fn escape_held() -> bool {
+        false
+    }
     pub fn alt_held() -> bool {
         false
     }

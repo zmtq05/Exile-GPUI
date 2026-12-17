@@ -47,6 +47,12 @@ fn calibration_target_valid(
     id: &str,
 ) -> bool {
     (id == exile_core::search_strings::PASSIVE_TREE_ID && game == exile_core::game::Game::Poe1)
+        || (game == exile_core::game::Game::Poe2
+            && matches!(
+                id,
+                exile_core::rune_ninja::RUNESHAPING_ID
+                    | exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID
+            ))
         || search.detect_lists().any(|list| list.id == id)
 }
 
@@ -178,7 +184,7 @@ impl Coordinator {
                     NoticeLevel::Info,
                 ),
             ),
-            CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
+            CaptureResult::NoMatch | CaptureResult::Region(_) | CaptureResult::FullClient(_) => (
                 CalibrationTestResult::NotFound,
                 calibration_notice(
                     format!("{}: 화면에서 찾지 못했습니다", test.name),

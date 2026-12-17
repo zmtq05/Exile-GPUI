@@ -31,12 +31,14 @@ pub enum CaptureJob {
         tolerance: u8,
         save_failed: Option<PathBuf>,
     },
+    Region(PhysicalRect),
     FullClient,
 }
 #[derive(Debug)]
 pub enum CaptureResult {
     Detected { list_id: String },
     NoMatch,
+    Region(Image),
     FullClient(Image),
     Error(String),
 }
@@ -195,6 +197,15 @@ fn perform(
     stop: &AtomicBool,
 ) -> Option<CaptureResult> {
     match job {
+        CaptureJob::Region(region) => {
+            if stop.load(Ordering::Acquire) {
+                return None;
+            }
+            Some(match source.capture(region) {
+                Ok(image) => CaptureResult::Region(image),
+                Err(e) => CaptureResult::Error(e),
+            })
+        }
         CaptureJob::FullClient => {
             let result = source.client_size().and_then(|(width, height)| {
                 source.capture(PhysicalRect {
@@ -308,3 +319,41 @@ fn covering_rect(a: PhysicalRect, b: PhysicalRect) -> PhysicalRect {
 
 #[cfg(test)]
 mod bench;
+
+#[test]
+fn rune_ninja_region() {
+    struct Source(PhysicalRect);
+    impl CaptureSource for Source {
+        fn client_size(&mut self) -> Result<(u32, u32), String> {
+            unreachable!()
+        }
+        fn capture(&mut self, rect: PhysicalRect) -> Result<Image, String> {
+            assert_eq!(rect, self.0);
+            Ok(Image {
+                width: 1,
+                height: 1,
+                bgra: vec![0; 4],
+            })
+        }
+    }
+    let rect = PhysicalRect {
+        x: 9,
+        y: 8,
+        width: 1,
+        height: 1,
+    };
+    assert!(
+        perform(
+            &mut Source(rect),
+            CaptureJob::Region(rect),
+            &AtomicBool::new(true)
+        )
+        .is_none()
+    );
+    let (worker, results) = CaptureWorker::start_with(move || Source(rect));
+    worker.submit(17, CaptureJob::Region(rect));
+    assert!(matches!(
+        results.recv_blocking(),
+        Ok((17, CaptureResult::Region(_)))
+    ));
+}

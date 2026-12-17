@@ -121,6 +121,15 @@ pub fn release_lcontrol() {
     }
 }
 
+pub fn escape_held() -> bool {
+    // SAFETY: Reads only the current key state.
+    unsafe {
+        GetAsyncKeyState(i32::from(
+            windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0,
+        )) < 0
+    }
+}
+
 pub fn alt_held() -> bool {
     // SAFETY: 물리 키의 현재 상태만 읽는다.
     unsafe {

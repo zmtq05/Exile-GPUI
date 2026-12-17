@@ -1427,7 +1427,15 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
         true,
         &|id| id == "stash",
     );
-    assert_eq!(target_ids(&poe2), [("vendor", false), ("stash", true)]);
+    assert_eq!(
+        target_ids(&poe2),
+        [
+            ("vendor", false),
+            ("stash", true),
+            ("runeshaping", false),
+            ("runeshaping_controller", false)
+        ]
+    );
 }
 
 #[test]
@@ -1497,16 +1505,26 @@ fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
 }
 
 #[test]
-fn universal_only_search_has_no_calibration_targets_in_poe2() {
+fn universal_only_search_keeps_game_specific_calibration_targets() {
     let data = search(&["a"]);
     let mut poe2 = MenuState::new(Game::Poe2);
     poe2.open = Some(MenuRequest::All);
     poe2.capture.begin(omni::CaptureKind::FullClient, 0);
-    let MenuEffect::Notice(notice) = omni::open_calibration_targets(&mut poe2, &data) else {
-        panic!("PoE2의 범용 목록은 보정 대상이 아니다");
+    let MenuEffect::Open(request) = omni::open_calibration_targets(&mut poe2, &data) else {
+        panic!("PoE2 룬형성 보정 목록")
     };
-    assert_eq!(notice.text, "보정할 화면 감지 대상이 없습니다");
-    assert!(poe2.open.is_none());
+    assert_eq!(request, MenuRequest::CalibrationTargets(Game::Poe2));
+    assert_eq!(poe2.open.as_ref(), Some(&request));
+    assert_eq!(
+        target_ids(&rows_for(
+            Default::default(),
+            &request,
+            &data,
+            true,
+            &|_| false
+        )),
+        [("runeshaping", false), ("runeshaping_controller", false)]
+    );
     assert!(poe2.capture.pending_id().is_none());
 
     let mut poe1 = MenuState::new(Game::Poe1);
@@ -2134,5 +2152,9 @@ fn disabled_lists_are_excluded_from_every_search_menu_and_calibration() {
                 .any(|row| matches!(row, MenuRow::Item { .. }))
         );
     }
-    assert!(exile_app::omni::calibration_targets(&data, exile_core::game::Game::Poe2).is_empty());
+    let targets = omni::calibration_targets(&data, Game::Poe2);
+    assert_eq!(
+        targets.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["룬형성", "룬형성 (컨트롤러)"]
+    );
 }

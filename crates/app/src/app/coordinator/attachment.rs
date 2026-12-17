@@ -232,6 +232,7 @@ impl Coordinator {
                 if let Ok(rect) = game::client_rect(current.game.hwnd) {
                     let scale = game::dpi_scale(current.game.hwnd);
                     if rect != current.rect || scale != current.scale {
+                        self.rune_ninja.cancel(cx);
                         self.menu_state.close_search();
                         if self.calibration.context.is_some() {
                             let captured_size = self.calibration.view.read_with(cx, |view, _| {
@@ -312,6 +313,7 @@ impl Coordinator {
     }
 
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
+        self.rune_ninja.close_all(cx);
         let current = self.attached.take().expect("attached");
         self.game_elevated = false;
         self.game_exclusive_fullscreen = false;
@@ -616,6 +618,9 @@ impl Coordinator {
             if current.log.is_some() { "started" } else { "unavailable" }
         );
         self.attached = Some(current);
+        if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
+            self.load_rune_cache(cx);
+        }
         self.game_restart_failed =
             restart_failure_after_attachment(self.game_restart_failed, detected_game, active_game);
         self.next_check = now + Duration::from_millis(250);

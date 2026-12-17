@@ -10,6 +10,7 @@
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
 pub(crate) mod feature {
+    pub const RUNE_NINJA: &str = "룬 닌자";
     pub const SETTINGS: &str = "설정";
     pub const GUIDE: &str = "가이드";
     pub const GUIDE_SELECT: &str = "빌드 선택";
