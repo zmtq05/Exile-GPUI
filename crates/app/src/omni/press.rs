@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use exile_core::{
-    anoints::{AnointDatabase, anoint_note, anointed_amulet},
+    anoints::{AnointDatabase, anoint_notes, anointed_amulet},
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::CaptureContext,
     game::Game,
@@ -149,11 +149,10 @@ pub(super) fn decide_by<'p, C>(
                 }
                 let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
                 if anoints.enabled
-                    && let Some(recipe) = anoints
-                        .recipes
-                        .and_then(|db| anointed_amulet(&item, clip, pack, db))
+                    && let Some(db) = anoints.recipes
                 {
-                    menu.notes.insert(0, anoint_note(recipe, pack));
+                    let recipes = anointed_amulet(&item, clip, pack, db);
+                    menu.notes.splice(0..0, anoint_notes(&recipes, pack));
                 }
                 return if menu.entries.is_empty() && menu.notes.is_empty() && menu.stats.is_empty()
                 {

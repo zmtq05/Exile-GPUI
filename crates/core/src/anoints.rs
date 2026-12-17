@@ -552,65 +552,87 @@ pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, u32)> {
 /// Wrapper words around the notable name on an anointed amulet line (`멸망의 속삭임 할당 (enchant)`).
 const ALLOCATES: [&str; 2] = ["할당", "allocates"];
 
-/// The recipe of the notable an amulet is anointed with, read from its enchant line
-/// (`{notable} 할당 (enchant)`, or `Allocates {notable} (enchant)` in English). The notable is
-/// matched by the pack's client name or its English name, and the rest of the line must be the
-/// `할당` wrapper alone, so a longer notable that is not in the recipes never matches a shorter one.
+/// The recipes of the notables an amulet is anointed with, one per enchant line
+/// (`{notable} 할당 (enchant)`, or `Allocates {notable} (enchant)` in English), in line order.
+/// Some uniques allocate several notables. A notable is matched by the pack's client name or its
+/// English name, and the rest of the line must be the `할당` wrapper alone, so a longer notable that
+/// is not in the recipes never matches a shorter one.
 pub fn anointed_amulet<'db>(
     item: &crate::item_text::ItemText,
     clip: &str,
     pack: &DataPack,
     db: &'db AnointDatabase,
-) -> Option<&'db AnointRecipe> {
+) -> Vec<&'db AnointRecipe> {
     if item.class.as_str() != "Amulet" {
-        return None;
+        return Vec::new();
     }
-    clip.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            line.strip_suffix("(enchant)")
-                .or_else(|| line.strip_suffix("(인챈트)"))
-                .map(str::trim)
-        })
-        .find_map(|line| {
-            db.amulets.iter().find(|recipe| {
-                let Some(en) = recipe.name.as_deref() else {
-                    return false;
-                };
-                pack.passive_names
-                    .get(en)
-                    .map(String::as_str)
-                    .into_iter()
-                    .chain([en])
-                    .filter(|name| !name.is_empty())
-                    .any(|name| {
-                        line.split_once(name).is_some_and(|(before, after)| {
-                            let rest = format!("{}{}", before.trim(), after.trim());
-                            ALLOCATES.iter().any(|word| rest.eq_ignore_ascii_case(word))
-                        })
+    let mut found: Vec<&AnointRecipe> = Vec::new();
+    let lines = clip.lines().filter_map(|line| {
+        let line = line.trim();
+        line.strip_suffix("(enchant)")
+            .or_else(|| line.strip_suffix("(인챈트)"))
+            .map(str::trim)
+    });
+    for line in lines {
+        let recipe = db.amulets.iter().find(|recipe| {
+            let Some(en) = recipe.name.as_deref() else {
+                return false;
+            };
+            pack.passive_names
+                .get(en)
+                .map(String::as_str)
+                .into_iter()
+                .chain([en])
+                .filter(|name| !name.is_empty())
+                .any(|name| {
+                    line.split_once(name).is_some_and(|(before, after)| {
+                        let rest = format!("{}{}", before.trim(), after.trim());
+                        ALLOCATES.iter().any(|word| rest.eq_ignore_ascii_case(word))
                     })
-            })
-        })
+                })
+        });
+        if let Some(recipe) = recipe
+            && !found.iter().any(|seen| std::ptr::eq(*seen, recipe))
+        {
+            found.push(recipe);
+        }
+    }
+    found
 }
 
-/// Item menu note for an anointed amulet: `성유: 황금, 황금, 황금` (PoE1) or
-/// `감정: 진노, 죄책감, 탐욕` (PoE2), in the recipe's oil order.
-pub fn anoint_note(recipe: &AnointRecipe, pack: &DataPack) -> String {
+/// Item menu notes for an anointed amulet, in the recipes' oil order. One notable reads
+/// `성유: 황금, 황금, 황금` (PoE2 `감정: 진노, 죄책감, 탐욕`); several notables each lead with the
+/// notable's client name instead (`멸망의 속삭임: 황금, 황금, 황금`), so a missing one shows.
+pub fn anoint_notes(recipes: &[&AnointRecipe], pack: &DataPack) -> Vec<String> {
     let game = pack.meta.game;
     let names = tier_names(pack, game);
-    let oils = recipe
-        .oils
-        .iter()
-        .filter_map(|&tier| names.get(usize::from(tier).checked_sub(1)?))
-        .map(|name| match name.strip_suffix(" 성유") {
-            Some(short) if !short.is_empty() => short,
-            _ => name.as_str(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     let label = match game {
         Game::Poe1 => "성유",
         Game::Poe2 => "감정",
     };
-    format!("{label}: {oils}")
+    recipes
+        .iter()
+        .map(|recipe| {
+            let oils = recipe
+                .oils
+                .iter()
+                .filter_map(|&tier| names.get(usize::from(tier).checked_sub(1)?))
+                .map(|name| match name.strip_suffix(" 성유") {
+                    Some(short) if !short.is_empty() => short,
+                    _ => name.as_str(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let title = match (recipes.len(), recipe.name.as_deref()) {
+                (1, _) | (_, None) => label,
+                (_, Some(en)) => pack
+                    .passive_names
+                    .get(en)
+                    .map(String::as_str)
+                    .filter(|ko| !ko.is_empty())
+                    .unwrap_or(en),
+            };
+            format!("{title}: {oils}")
+        })
+        .collect()
 }

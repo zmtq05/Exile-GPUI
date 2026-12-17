@@ -804,7 +804,7 @@ fn uncut_rank_prefers_explicit_labels_then_title_and_skips_requirements() {
 
 #[test]
 fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
-    use exile_core::anoints::{AnointDatabase, anoint_note, anointed_amulet};
+    use exile_core::anoints::{AnointDatabase, anoint_notes, anointed_amulet};
 
     let mut pack = pack_with_bases();
     pack.passive_names
@@ -829,7 +829,9 @@ fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
     };
     let recipe = |clip: &str| {
         let item = parse(clip, &pack).unwrap();
-        anointed_amulet(&item, clip, &pack, &db).map(|recipe| recipe.name.clone().unwrap())
+        let found = anointed_amulet(&item, clip, &pack, &db);
+        assert!(found.len() <= 1, "one enchant line");
+        found.first().map(|recipe| recipe.name.clone().unwrap())
     };
 
     for (enchant, notable) in [
@@ -858,21 +860,40 @@ fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
 
     let clip = amulet("멸망의 속삭임 할당 (enchant)");
     let item = parse(&clip, &pack).unwrap();
-    let whispers = anointed_amulet(&item, &clip, &pack, &db).unwrap();
+    let whispers = anointed_amulet(&item, &clip, &pack, &db);
     assert_eq!(
-        anoint_note(whispers, &pack),
-        "성유: Golden, Golden, 합성 오일",
+        anoint_notes(&whispers, &pack),
+        ["성유: Golden, Golden, 합성 오일"],
         "oil order follows the recipe and unnamed tiers keep the English word"
+    );
+
+    // 노터블을 여러 개 부여하는 고유 목걸이는 줄마다 노터블 이름을 붙여 모두 보인다.
+    let clip = amulet(
+        "멸망의 속삭임 할당 (enchant)\nAllocates Acrimony (enchant)\n멸망 할당 (enchant)\n멸망 할당 (enchant)",
+    );
+    let item = parse(&clip, &pack).unwrap();
+    let several = anointed_amulet(&item, &clip, &pack, &db);
+    assert_eq!(
+        anoint_notes(&several, &pack),
+        [
+            "멸망의 속삭임: Golden, Golden, 합성 오일",
+            "신랄함: 합성 오일, Sepia, 합성 오일",
+            "멸망: Sepia, Sepia, Sepia",
+        ],
+        "line order, client names, and a repeated line shows once"
     );
 }
 
 #[test]
 fn poe2_anoint_note_names_emotions() {
-    use exile_core::anoints::{AnointDatabase, anoint_note};
+    use exile_core::anoints::{AnointDatabase, anoint_notes};
 
     let mut pack = pack_with_bases();
     pack.meta.game = Game::Poe2;
     let db =
         AnointDatabase::parse(Game::Poe2, r#"{"Ward":{"recipe":"1, 5, 13","stats":[]}}"#).unwrap();
-    assert_eq!(anoint_note(&db.amulets[0], &pack), "감정: 진노, 선망, 경멸");
+    assert_eq!(
+        anoint_notes(&[&db.amulets[0]], &pack),
+        ["감정: 진노, 선망, 경멸"]
+    );
 }
