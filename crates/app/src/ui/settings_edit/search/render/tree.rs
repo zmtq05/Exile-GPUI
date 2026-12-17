@@ -1,10 +1,10 @@
-use crate::copy::{action, status};
+use crate::copy::{action, menu, status};
 use crate::omni::CalibrationNeed;
 use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
-use gpui::{Div, FontWeight, div, prelude::*};
+use gpui::{Div, FontWeight, MouseButton, MouseDownEvent, div, prelude::*};
 
 use super::super::super::reorder::{self, DraggedRow};
-use super::super::{Action, Field, ReadyState, RowAction, RowGroup, SettingsWindow};
+use super::super::{Action, Field, ReadyState, RowGroup, SearchTarget, SettingsWindow};
 use super::SearchSection;
 use crate::ui::theme::{self};
 use crate::ui::widgets::{self, ButtonKind, single_line};
@@ -105,6 +105,17 @@ impl SearchSection<'_, '_> {
                     .px_0(),
                 )
                 .child(choice)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    self.cx
+                        .listener(move |view, event: &MouseDownEvent, window, cx| {
+                            view.search_button_action(
+                                Action::OpenMenu(SearchTarget::List(index), event.position),
+                                window,
+                                cx,
+                            );
+                        }),
+                )
                 .when(calibratable, |row| {
                     row.child(
                         div()
@@ -203,7 +214,24 @@ impl SearchSection<'_, '_> {
                             self.cx.listener(SettingsWindow::block_composing_press),
                         ),
                     )
-                    .child(choice);
+                    .child(choice)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        self.cx
+                            .listener(move |view, event: &MouseDownEvent, window, cx| {
+                                view.search_button_action(
+                                    Action::OpenMenu(
+                                        SearchTarget::Entry {
+                                            list: index,
+                                            entry: entry_index,
+                                        },
+                                        event.position,
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    );
                 rows = rows.child(reorder::drop_target(
                     row,
                     group.clone(),
@@ -251,6 +279,10 @@ impl SearchSection<'_, '_> {
                         )
                         .h(self.px(24.)),
                     ),
+            )
+            .child(
+                self.caption(menu::HINT_OPEN, theme::MUTED_TEXT)
+                    .px(self.px(6.)),
             )
             .child(
                 self.row().px(self.px(6.)).child(
@@ -340,7 +372,7 @@ impl SearchSection<'_, '_> {
         let Some((list_index, list)) = ready.selected_list.zip(ready.list()) else {
             return panel;
         };
-        if let Some((index, entry)) = ready.selected_entry.zip(ready.entry()) {
+        if let Some(entry) = ready.entry() {
             let (kind, copy) = match &entry.body {
                 EntryBody::Strings(strings) if strings.len() > 1 => (
                     "문자열 항목",
@@ -381,37 +413,12 @@ impl SearchSection<'_, '_> {
                     theme::MUTED_TEXT,
                 ))
                 .child(self.field(view, Field::EntryName, None).flex_initial())
-                .child(if ready.confirm_delete_entry {
-                    self.confirm_delete(
-                        "이 항목을 삭제할까요?",
-                        Action::ConfirmEntryDelete(false),
-                        Action::Entry(RowAction::Delete(index)),
-                    )
-                } else {
-                    self.row()
-                        .flex_wrap()
-                        .child(self.bind_button(
-                            copy_button,
-                            "search-copy-expression".into(),
-                            copy_enabled,
-                            Action::CopyExpression,
-                        ))
-                        .child(self.button(
-                            "search-duplicate-entry",
-                            "복제",
-                            ButtonKind::Quiet,
-                            true,
-                            Action::DuplicateEntry,
-                        ))
-                        .child(div().flex_1())
-                        .child(self.button(
-                            format!("search-entry-{index}-delete"),
-                            "항목 삭제",
-                            ButtonKind::Danger,
-                            true,
-                            Action::ConfirmEntryDelete(true),
-                        ))
-                })
+                .child(self.row().child(self.bind_button(
+                    copy_button,
+                    "search-copy-expression".into(),
+                    copy_enabled,
+                    Action::CopyExpression,
+                )))
                 .child(match &entry.body {
                     EntryBody::Strings(strings) => self.strings(view, ready, strings),
                     EntryBody::Template { template, n } => self.template(view, ready, template, n),
@@ -459,19 +466,13 @@ impl SearchSection<'_, '_> {
                                     self.scale,
                                 )),
                             "search-list-enabled".into(),
-                            self.button_enabled(true, &Action::ToggleEnabled),
-                            Action::ToggleEnabled,
+                            self.button_enabled(true, &Action::ToggleEnabled(list_index)),
+                            Action::ToggleEnabled(list_index),
                         ),
                     ),
             )
             .child(self.field(view, Field::ListName, None).flex_initial())
-            .child(if ready.confirm_delete_list {
-                self.confirm_delete(
-                    "이 목록을 삭제할까요?",
-                    Action::ConfirmListDelete(false),
-                    Action::List(RowAction::Delete(list_index)),
-                )
-            } else {
+            .child(
                 self.row()
                     .flex_wrap()
                     .child(self.button(
@@ -487,47 +488,29 @@ impl SearchSection<'_, '_> {
                         ButtonKind::Normal,
                         true,
                         Action::AddEntry(true),
-                    ))
-                    .child(self.button(
-                        "search-duplicate-list",
-                        "목록 복제",
-                        ButtonKind::Quiet,
-                        true,
-                        Action::DuplicateList,
-                    ))
-                    .child(div().flex_1())
-                    .child(self.button(
-                        "search-list-delete",
-                        "목록 삭제",
-                        ButtonKind::Danger,
-                        true,
-                        Action::ConfirmListDelete(true),
-                    ))
-            })
-            .when(
-                list.id != UNIVERSAL_ID && !ready.confirm_delete_list,
-                |panel| {
-                    panel.child(
-                        self.row()
-                            .child(self.calibration_button(view, list, list_index, false))
-                            .when(list.enabled && need == CalibrationNeed::Ready, |row| {
-                                row.child(self.calibration_test_button(view, list_index))
-                                    .children(self.calibration_test_caption(view, &list.id))
-                            })
-                            .when(list.enabled && need != CalibrationNeed::Ready, |row| {
-                                row.child(
-                                    self.caption(
-                                        "게임에서 이 목록의 창을 연 채 [보정]을 누르세요",
-                                        theme::MUTED_TEXT,
-                                    )
-                                    .flex_1()
-                                    .min_w_0()
-                                    .whitespace_normal(),
-                                )
-                            }),
-                    )
-                },
+                    )),
             )
+            .when(list.id != UNIVERSAL_ID, |panel| {
+                panel.child(
+                    self.row()
+                        .child(self.calibration_button(view, list, list_index, false))
+                        .when(list.enabled && need == CalibrationNeed::Ready, |row| {
+                            row.child(self.calibration_test_button(view, list_index))
+                                .children(self.calibration_test_caption(view, &list.id))
+                        })
+                        .when(list.enabled && need != CalibrationNeed::Ready, |row| {
+                            row.child(
+                                self.caption(
+                                    "게임에서 이 목록의 창을 연 채 [보정]을 누르세요",
+                                    theme::MUTED_TEXT,
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal(),
+                            )
+                        }),
+                )
+            })
             .child(self.preview(if list.enabled {
                 format!(
                     "빠른 검색에서는 ‘{}’ 아래에 켜진 항목 {enabled}개가 이 순서로 나옵니다.",

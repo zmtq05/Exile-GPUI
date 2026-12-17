@@ -23,7 +23,7 @@ fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
         let mut model = QolModel::default();
         model.notes.rename_tab("목표");
         model.notes.edit_line(0, "저항 확인");
-        model.notes.toggle_pin();
+        model.notes.toggle_pin(model.notes.active_tab);
         model.notes.add_tab();
         model.notes.rename_tab("개인 메모");
         model

@@ -282,7 +282,7 @@ fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
     assert!(o.shows("character-bonuses-count:1/29"));
     o.session.update(o.cx, |m, cx| {
         let generation = m.session.view_generation();
-        m.session.reset_progress().unwrap();
+        m.session.reset_progress(m.session.active_slot()).unwrap();
         assert_ne!(generation, m.session.view_generation());
         cx.notify();
     });
@@ -2028,6 +2028,104 @@ fn gems_modal_read_only_rows_emit_nothing() {
 }
 
 #[test]
+fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    let session = opened.session.clone();
+    let _sub = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
+            if let CharacterEvent::Delete(slot) = event {
+                session.update(cx, |model, cx| {
+                    model.session.delete_slot(*slot).unwrap();
+                    cx.notify();
+                });
+            }
+        })
+    });
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+    hold_open_menu(&mut opened, "settings-menu-delete-disabled", 500);
+    assert!(opened.shows("settings-menu"));
+    close_menu(&mut opened);
+
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "Synthetic guide").unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
+    hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
+    assert!(!opened.shows("settings-menu"));
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+}
+
+#[test]
+fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delete() {
+    use exile_app::{
+        slots::{ImportTarget, ImportedPob},
+        ui::character_settings::CharacterEvent,
+    };
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    let _sub = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, |_, event: &CharacterEvent, _| {
+            assert!(!matches!(event, CharacterEvent::Delete(_)));
+        })
+    });
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+    let imported = ImportedPob {
+        raw: raw.into(),
+        pob: exile_core::pob::parse(raw, &pack).unwrap(),
+    };
+    let (token, generation) = opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "Synthetic guide").unwrap();
+        let token = model.session.begin_import(ImportTarget::New).unwrap();
+        cx.notify();
+        (token, model.session.view_generation())
+    });
+    opened.cx.run_until_parked();
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
+    let selector = "settings-menu-delete-hold";
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    let modifiers = Modifiers::default();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Left, modifiers);
+    assert!(opened.shows("settings-menu-delete-fill"));
+    opened.session.update(opened.cx, |model, cx| {
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
+        assert_eq!(model.session.view_generation(), generation);
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-menu-delete-fill"));
+    assert!(opened.shows("settings-menu-delete-hold:삭제 (길게 누르기)"));
+    advance(&mut opened, 500);
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    assert!(opened.shows("settings-menu"));
+}
+
+#[test]
 fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     use exile_app::slots::{ImportTarget, ImportedPob};
 
@@ -2067,7 +2165,6 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(!opened.shows("settings-guide-tab-gems"));
     let card = opened.cx.debug_bounds("character-active-guide").unwrap();
     let add = opened.cx.debug_bounds("character-add-guide").unwrap();
-    let rename = opened.cx.debug_bounds("character-rename-start").unwrap();
     assert!(
         opened.cx.debug_bounds("character-slot-1").unwrap().bottom() <= card.top()
             && card.contains(
@@ -2080,27 +2177,24 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
             && add.bottom() <= opened.cx.debug_bounds("character-slot-1").unwrap().top()
     );
     assert!(add.right() <= gpui::px(780.));
-    let buttons = [
-        "character-import-pob",
+    assert!(opened.shows("character-menu-hint"));
+    for selector in [
         "character-duplicate-guide",
         "character-copy-pob",
         "character-reset-progress",
-    ]
-    .map(|button| opened.cx.debug_bounds(button).unwrap());
-    assert!(
-        buttons
-            .windows(2)
-            .all(|pair| { pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left() })
-    );
-    for button in buttons.into_iter().chain([rename]) {
-        assert!(
-            button.left() >= card.left()
-                && button.right() <= card.right()
-                && button.top() >= card.top()
-                && button.bottom() <= card.bottom()
-        );
-        assert!(button.right() <= gpui::px(780.));
+        "character-rename-start",
+        "character-delete-1",
+    ] {
+        assert!(!opened.shows(selector), "{selector}");
     }
+    let import = opened.cx.debug_bounds("character-import-pob").unwrap();
+    assert!(
+        import.left() >= card.left()
+            && import.right() <= card.right()
+            && import.top() >= card.top()
+            && import.bottom() <= card.bottom()
+            && import.right() <= gpui::px(780.)
+    );
     assert!(!opened.shows("character-controls-scrollbar"));
 
     opened
@@ -2109,18 +2203,6 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     opened.cx.run_until_parked();
     opened.click("character-condition-알리라");
     assert!(opened.shows("character-conditions-cancel"));
-    #[allow(clippy::disallowed_methods)]
-    opened.cx.update(|window, _| window.activate_window());
-    opened.cx.run_until_parked();
-    let delete = opened
-        .cx
-        .debug_bounds("character-delete-1")
-        .unwrap()
-        .center();
-    opened
-        .cx
-        .simulate_mouse_down(delete, MouseButton::Left, Modifiers::default());
-    assert!(opened.shows("character-delete-hold-1"));
     opened.click("character-open-gems");
     assert!(opened.shows("character-gems-modal"));
     assert!(opened.shows("character-gems-count:1/40"));
@@ -2143,33 +2225,9 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(opened.shows("settings-guide-fade-plus"));
     opened.click("settings-guide-tab-character");
     assert!(opened.shows("character-conditions-cancel"));
-    assert!(!opened.shows("character-delete-hold-1"));
-    assert!(opened.shows("character-delete-1"));
-    let reset = opened
-        .cx
-        .debug_bounds("character-reset-progress")
-        .unwrap()
-        .center();
-    for button in [delete, reset] {
-        opened.cx.simulate_click(button, Modifiers::default());
-        assert!(opened.shows("character-conditions-cancel"));
-        opened
-            .cx
-            .simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
-        advance(&mut opened, 499);
-        opened
-            .cx
-            .simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
-        assert!(opened.shows("character-conditions-cancel"));
-    }
-    opened
-        .cx
-        .simulate_mouse_down(reset, MouseButton::Left, Modifiers::default());
-    assert!(opened.shows("character-reset-hold"));
     opened.click("character-open-gems");
     opened.click("character-modal-close");
     assert!(!opened.shows("character-gems-modal"));
-    assert!(!opened.shows("character-reset-hold"));
     assert!(opened.shows("character-conditions-cancel"));
     opened.click("character-open-gems");
     assert!(!opened.shows(acquired));
@@ -2392,15 +2450,17 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     opened.click("qol-add-line");
     opened.click("qol-line-1");
     opened.cx.simulate_input("장비 확인");
-    opened.click("qol-pin");
-    assert!(opened.shows("qol-pinned"));
+    right_click(&mut opened, "qol-tab-1");
+    opened.cx.run_until_parked();
+    opened.click("settings-menu-pin");
+    assert!(opened.shows("qol-tab-1-pinned"));
     opened.click("qol-tab-0");
     assert!(!opened.shows("qol-line-1"));
     opened.click("qol-tab-1");
     assert!(opened.shows("qol-line-1"));
     assert!(opened.shows("qol-tab-title:준비"));
     assert!(opened.shows("qol-line-value:장비 확인"));
-    assert!(opened.shows("qol-pinned"));
+    assert!(opened.shows("qol-tab-1-pinned"));
 
     opened.click("qol-preset-input");
     opened.cx.simulate_input("7");
@@ -2419,8 +2479,12 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(!opened.shows("settings-recording"));
     opened.click("qol-add-tab");
     assert!(!opened.shows("qol-tab-2"));
-    opened.click("qol-pin");
-    assert!(opened.shows("qol-pinned"));
+    right_click(&mut opened, "qol-tab-1");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-menu-pin-disabled"));
+    assert!(opened.shows("settings-menu-delete-disabled"));
+    close_menu(&mut opened);
+    assert!(opened.shows("qol-tab-1-pinned"));
     opened.click("qol-line-1");
     opened.cx.simulate_input("차단");
     assert!(opened.shows("qol-line-value:장비 확인"));
@@ -2435,7 +2499,11 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(!opened.shows("settings-section-qol-off"));
     opened.click("qol-delete-line-1");
     assert!(!opened.shows("qol-line-1"));
-    opened.click("qol-delete-tab");
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    right_click(&mut opened, "qol-tab-1");
+    opened.cx.run_until_parked();
+    hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("qol-tab-1"));
 }
 
@@ -2746,7 +2814,6 @@ const CHAT_MACRO_SETTINGS: &str = "[chat_macros]\nfast_travel = ['guild', 'heist
 const HOTKEY_RESET: &str = "settings-hotkeys-reset";
 const EXE_ADD: &str = "settings-game_exe_names-add";
 const EXE_ADD_DISABLED: &str = "settings-game_exe_names-add-disabled";
-const EXE_REMOVE_FIRST: &str = "settings-game_exe_names-0-remove";
 const CUSTOM_TIMING_AND_MACROS: &str = concat!(
     "[timing]\ncopy_wait_ms = 170 # custom timing\n",
     "[chat_macros]\nfast_travel = ['guild', 'heist']\n",
@@ -2863,7 +2930,7 @@ fn enter_in_the_executable_input_adds_it_like_the_add_button() {
 fn deleting_the_last_executable_disables_apply_and_revert_clears_the_add_input() {
     let source = "[paths]\ngame_exe_names = ['first.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
-    opened.click(EXE_REMOVE_FIRST);
+    list_row_menu_click(&mut opened, "settings-game_exe_names-0", "delete");
     assert!(!opened.shows("settings-game_exe_names-0"));
     assert!(opened.shows("settings-game_exe_names-error:실행 파일 이름이 하나 이상 있어야 합니다"));
     opened.click("settings-apply-disabled");
@@ -2889,11 +2956,9 @@ fn executable_list_ignores_non_left_clicks_and_active_composition() {
     opened.cx.simulate_input("draft.exe");
     let input = settings_edit_input(&mut opened, SettingKey::GameExeNames);
 
-    for selector in [EXE_ADD, EXE_REMOVE_FIRST] {
-        assert_settings_button_guards(&mut opened, selector, &input, |opened| {
-            assert!(!opened.shows("settings-apply-band"));
-        });
-    }
+    assert_settings_button_guards(&mut opened, EXE_ADD, &input, |opened| {
+        assert!(!opened.shows("settings-apply-band"));
+    });
     opened.cx.update(|window, cx| {
         window.focus(&input.read(cx).focus_handle(cx), cx);
         input.update(cx, |input, cx| {
@@ -2902,6 +2967,8 @@ fn executable_list_ignores_non_left_clicks_and_active_composition() {
     });
     opened.cx.run_until_parked();
     assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    right_click(&mut opened, "settings-game_exe_names-0");
+    assert!(!opened.shows("settings-menu"));
     opened.drag(
         "settings-game_exe_names-1-handle",
         "settings-game_exe_names-0",
@@ -3048,7 +3115,7 @@ fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
 fn removing_a_fast_travel_destination_exposes_a_chip_that_appends_it() {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(!opened.shows("settings-fast_travel-add-guild"));
-    opened.click("settings-fast_travel-0-remove");
+    list_row_menu_click(&mut opened, "settings-fast_travel-0:guild", "delete");
     assert!(!opened.shows("settings-fast_travel-0:guild"));
     assert!(opened.shows("settings-fast_travel-0:heist"));
 
@@ -3343,6 +3410,63 @@ fn right_click(opened: &mut Opened, selector: &'static str) {
         .simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
 }
 
+fn preset_chip(kind: &str, id: &str) -> &'static str {
+    match (kind, id) {
+        ("map", "default") => "settings-preset-map-chip-default",
+        ("map", "p1") => "settings-preset-map-chip-p1",
+        ("map", "p2") => "settings-preset-map-chip-p2",
+        ("betrayal", "default") => "settings-preset-betrayal-chip-default",
+        ("betrayal", "p1") => "settings-preset-betrayal-chip-p1",
+        ("betrayal", "p2") => "settings-preset-betrayal-chip-p2",
+        _ => panic!("unknown preset chip {kind}/{id}"),
+    }
+}
+
+fn open_preset_menu(opened: &mut Opened, kind: &str, id: &str) {
+    right_click(opened, preset_chip(kind, id));
+    opened.cx.run_until_parked();
+}
+
+fn menu_click(opened: &mut Opened, kind: &str, id: &str, slug: &str) {
+    open_preset_menu(opened, kind, id);
+    opened.click(match slug {
+        "duplicate" => "settings-menu-duplicate",
+        "rename" => "settings-menu-rename",
+        "delete" => "settings-menu-delete",
+        _ => panic!("unknown menu action {slug}"),
+    });
+}
+
+fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    open_preset_menu(opened, kind, id);
+    let selector = match slug {
+        "reset" => "settings-menu-reset-hold",
+        "delete" => "settings-menu-delete-hold",
+        _ => panic!("unknown hold action {slug}"),
+    };
+    hold_open_menu(opened, selector, ms);
+}
+
+fn hold_open_menu(opened: &mut Opened, selector: &'static str, ms: u64) {
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    let modifiers = Modifiers::default();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Left, modifiers);
+    advance(opened, ms);
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    opened.cx.run_until_parked();
+}
+
+fn close_menu(opened: &mut Opened) {
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-menu"));
+}
+
 fn open_map_overrides() -> (Opened, TempDir, PathBuf) {
     let (mut opened, dir, path) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     for chip in [
@@ -3361,7 +3485,6 @@ const MAP_SETTINGS: &str = concat!(
     "[timing]\ncopy_wait_ms = 123 # 보존\n\n",
     "[map_info]\nenabled = true\n",
 );
-const MAP_MOD_RESET: &str = "settings-preset-map-reset";
 const MAP_MOD_COUNT_3: &str = "settings-map_info-override-count:변경한 위험도 3개";
 const MAP_MOD_COUNT_0: &str = "settings-map_info-override-count:변경한 위험도 0개";
 const MAP_MOD_SEARCH: &str = "settings-map_info-search";
@@ -3495,7 +3618,6 @@ fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
         assert!(!opened.shows(MAP_MOD_ELE), "{query}");
         assert!(!opened.shows(MAP_MOD_SEARCH_EMPTY));
         assert!(opened.shows(MAP_MOD_COUNT_3));
-        assert!(opened.shows(MAP_MOD_RESET));
         assert!(!opened.shows("settings-apply-band"));
     }
 
@@ -3504,7 +3626,6 @@ fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
     assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
     assert!(!opened.shows(MAP_MOD_PHYS));
     assert!(opened.shows(MAP_MOD_COUNT_3));
-    assert!(opened.shows(MAP_MOD_RESET));
     assert!(!opened.shows("settings-apply-band"));
     assert!(opened.outcomes.borrow().is_empty());
     assert!(opened.changes().is_empty());
@@ -3529,7 +3650,11 @@ fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
         "reflect_"
     );
     let modifiers = Modifiers::default();
-    for selector in [MAP_MOD_PHYS, MAP_MOD_RESET, "settings-map_info-enabled"] {
+    for selector in [
+        MAP_MOD_PHYS,
+        "settings-preset-map-chip-default",
+        "settings-map_info-enabled",
+    ] {
         let position = opened.cx.debug_bounds(selector).unwrap().center();
         let down = MouseDownEvent {
             position,
@@ -3606,9 +3731,12 @@ fn map_mod_reset_updates_the_preset_without_applying_settings() {
         assert!(opened.shows(badge));
     }
 
-    opened.click(MAP_MOD_RESET);
+    menu_hold(&mut opened, "map", "default", "reset", 500);
+    assert!(!opened.shows("settings-menu"));
     assert!(opened.shows(MAP_MOD_COUNT_0));
-    assert!(opened.shows("settings-preset-map-reset-disabled"));
+    open_preset_menu(&mut opened, "map", "default");
+    assert!(opened.shows("settings-menu-reset-disabled"));
+    close_menu(&mut opened);
     for badge in [
         "map-mod-chip-less_leech_cap-badge:주의",
         "map-mod-chip-reflect_ele-badge:치명",
@@ -3627,7 +3755,10 @@ fn map_mod_reset_and_chips_ignore_non_left_clicks_and_composition() {
     let (mut opened, _dir, _) = open_map_overrides();
     let modifiers = Modifiers::default();
     for (selector, buttons) in [
-        (MAP_MOD_RESET, [MouseButton::Right, MouseButton::Middle]),
+        (
+            "settings-preset-map-chip-default",
+            [MouseButton::Middle, MouseButton::Middle],
+        ),
         (
             "map-mod-chip-reflect_phys",
             [MouseButton::Middle, MouseButton::Middle],
@@ -3858,26 +3989,155 @@ fn close_ignores_mixed_buttons_and_active_composition() {
 }
 
 fn open_search() -> (Opened, TempDir, PathBuf) {
+    open_search_with("")
+}
+
+fn open_search_with(extra: &str) -> (Opened, TempDir, PathBuf) {
     let (mut opened, dir, settings_path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
     let path = settings_path.with_file_name("search_strings.toml");
     std::fs::write(
         &path,
-        r#"
+        format!(
+            r#"
 [[list]]
 id = "vendor"
 name = "Original"
 
 [[list.entry]]
 name = "Tier"
-template = "tier:{n}"
-n = { start = 2, min = 1, max = 10 }
-"#,
+template = "tier:{{n}}"
+n = {{ start = 2, min = 1, max = 10 }}
+{extra}
+"#
+        ),
     )
     .unwrap();
     opened.click("settings-section-검색 목록");
     opened.cx.run_until_parked();
     (opened, dir, path)
+}
+
+#[test]
+fn context_regression_delete_child_preserves_the_list_editor() {
+    let (mut opened, _dir, _) = open_search_with(
+        r#"
+[[list.entry]]
+name = "Survivor"
+strings = ["keep"]
+"#,
+    );
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.click("search-list-0");
+    edit_search(&mut opened, "search-list-name", "List draft");
+    right_click(&mut opened, "search-entry-0");
+    hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
+    assert!(!opened.shows("search-entry-1"));
+    assert!(opened.shows("search-list-name"));
+    assert!(!opened.shows("search-entry-name"));
+    search_input(&mut opened, "search-list-name")
+        .read_with(opened.cx, |input, _| assert_eq!(input.text(), "List draft"));
+}
+
+#[test]
+fn context_regression_duplicate_inactive_list_preserves_the_active_entry() {
+    let (mut opened, _dir, _) = open_search_with(
+        r#"
+[[list]]
+id = "second"
+name = "Second"
+
+[[list.entry]]
+name = "Active entry"
+strings = ["first string", "active string"]
+"#,
+    );
+    opened.click("search-list-1");
+    opened.click("search-entry-0");
+    opened.click("search-string-1");
+    let active_string = search_input(&mut opened, "search-string-input-1");
+    let active_bounds = opened.cx.debug_bounds("search-value").unwrap();
+    edit_search(&mut opened, "search-entry-name", "Active draft");
+    right_click(&mut opened, "search-list-0");
+    opened.click("settings-menu-duplicate");
+    opened.click("search-add-list-submit");
+    assert!(opened.shows("search-list-2"));
+    assert!(opened.shows("search-entry-editor"));
+    search_input(&mut opened, "search-entry-name").read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "Active draft")
+    });
+    assert_eq!(
+        search_input(&mut opened, "search-string-input-1"),
+        active_string
+    );
+    assert_eq!(opened.cx.debug_bounds("search-value"), Some(active_bounds));
+    right_click(&mut opened, "search-list-1");
+    assert!(opened.shows("settings-menu-title:Original 사본"));
+}
+
+#[test]
+fn context_regression_add_list_draft_disables_duplicate() {
+    let (mut opened, _dir, _) = open_search();
+    opened.click("search-add-list");
+    edit_search(&mut opened, "search-new-id", "custom");
+    edit_search(&mut opened, "search-new-name", "Custom draft");
+    right_click(&mut opened, "search-list-0");
+    assert!(opened.shows("settings-menu-duplicate-disabled"));
+    opened.click("settings-menu-duplicate-disabled");
+    for (field, expected) in [
+        ("search-new-id", "custom"),
+        ("search-new-name", "Custom draft"),
+    ] {
+        search_input(&mut opened, field)
+            .read_with(opened.cx, |input, _| assert_eq!(input.text(), expected));
+    }
+}
+
+#[test]
+fn context_regression_preset_draft_allows_chat_macro_menu() {
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    menu_click(&mut opened, "map", "default", "rename");
+    assert!(opened.shows("settings-preset-map-name"));
+    opened.click("settings-section-채팅 매크로");
+    right_click(&mut opened, "settings-fast_travel-0:kingsmarch");
+    assert!(opened.shows("settings-menu-delete"));
+}
+
+#[test]
+fn context_regression_deactivation_cancels_a_deferred_search_menu() {
+    let (mut opened, _dir, _) = open_search();
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.click("search-list-0");
+    opened.click("search-list-name");
+    let input = search_input(&mut opened, "search-list-name");
+    let position = opened.cx.debug_bounds("search-list-0").unwrap().center();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "draft", None, window, cx);
+            assert!(input.is_composing());
+        });
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: MouseButton::Right,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        input.update(cx, |input, cx| input.unmark_text(window, cx));
+    });
+    opened.cx.deactivate_window();
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    advance(&mut opened, 100);
+    advance(&mut opened, 100);
+    assert!(!opened.shows("settings-menu"));
+    right_click(&mut opened, "search-list-0");
+    assert!(opened.shows("settings-menu"));
 }
 
 #[gpui::test]
@@ -3929,11 +4189,11 @@ fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
 fn search_lists_stay_reachable_at_max_font_size_on_a_small_screen() {
     let (mut opened, _dir, _path) = open_search();
     let size = cramp(&mut opened);
-    let delete = opened.cx.debug_bounds("search-entry-0-delete").unwrap();
+    let copy = opened.cx.debug_bounds("search-copy-expression").unwrap();
     let editor = opened.cx.debug_bounds("search-entry-editor").unwrap();
-    assert!(delete.right() <= editor.right(), "{delete:?} {editor:?}");
+    assert!(copy.right() <= editor.right(), "{copy:?} {editor:?}");
     let entries = opened.cx.debug_bounds("search-entries").unwrap();
-    assert!(entries.size.height >= delete.size.height, "{entries:?}");
+    assert!(entries.size.height >= copy.size.height, "{entries:?}");
 
     scroll_page(&mut opened, size);
     let footer = opened.cx.debug_bounds("search-save").unwrap();
@@ -4015,12 +4275,13 @@ fn dirty_search_reload_keeps_edits_until_confirmed_and_other_actions_disarm_it()
     assert!(opened.shows("search-reload-warning"));
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
 
-    opened.click("search-list-delete");
+    right_click(&mut opened, "search-list-0");
+    opened.cx.run_until_parked();
     assert!(!opened.shows("search-reload-warning"));
-    assert!(opened.shows("search-confirm-list-delete"));
+    assert!(opened.shows("settings-menu-delete-hold"));
+    close_menu(&mut opened);
     opened.click("search-reload");
     assert!(opened.shows("search-reload-warning"));
-    assert!(!opened.shows("search-confirm-list-delete"));
 
     edit_search(&mut opened, "search-list-name", "New draft");
     assert!(!opened.shows("search-reload-warning"));
@@ -4057,8 +4318,10 @@ fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close()
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
 
-    opened.click("search-list-delete");
+    right_click(&mut opened, "search-list-0");
+    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-close-warning"));
+    close_menu(&mut opened);
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
@@ -4634,10 +4897,6 @@ fn font_size_steps_never_push_the_window_off_the_work_area() {
     assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", 48)));
 }
 
-fn click_id(opened: &mut Opened, selector: String) {
-    opened.click(Box::leak(selector.into_boxed_str()));
-}
-
 fn preset_name_text(opened: &mut Opened) -> String {
     opened.cx.run_until_parked();
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -4657,7 +4916,11 @@ fn type_preset_name(opened: &mut Opened, name: &str) {
 }
 
 fn add_preset(opened: &mut Opened, kind: &str, name: &str) {
-    click_id(opened, format!("settings-preset-{kind}-new"));
+    opened.click(match kind {
+        "map" => "settings-preset-map-new",
+        "betrayal" => "settings-preset-betrayal-new",
+        _ => panic!("unknown preset kind {kind}"),
+    });
     type_preset_name(opened, name);
 }
 
@@ -4666,40 +4929,46 @@ fn map_presets_are_added_duplicated_renamed_and_deleted_without_touching_the_set
     let (mut opened, _dir, path) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     assert!(opened.shows("settings-preset-map-title"));
     assert!(opened.shows("settings-preset-map-chip-default"));
-    assert!(opened.shows("settings-preset-map-delete-disabled"));
-    assert!(opened.shows("settings-preset-map-reset-disabled"));
+    open_preset_menu(&mut opened, "map", "default");
+    assert!(opened.shows("settings-menu-delete-disabled"));
+    assert!(opened.shows("settings-menu-reset-disabled"));
+    close_menu(&mut opened);
 
     add_preset(&mut opened, "map", "두 번째");
     assert!(opened.shows("settings-preset-map-chip-p1"));
     assert!(!opened.shows("settings-preset-map-name"));
-    assert!(opened.shows("settings-preset-map-delete"));
     opened.click(MAP_MOD_PHYS);
     assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
-    assert!(opened.shows("settings-preset-map-reset"));
+    open_preset_menu(&mut opened, "map", "p1");
+    assert!(opened.shows("settings-menu-delete-hold"));
+    assert!(opened.shows("settings-menu-reset-hold"));
+    close_menu(&mut opened);
     opened.click("settings-preset-map-chip-default");
     assert!(opened.shows("map-mod-chip-reflect_phys-badge:치명"));
     opened.click("settings-preset-map-chip-p1");
     assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
 
-    opened.click("settings-preset-map-duplicate");
+    menu_click(&mut opened, "map", "p1", "duplicate");
     assert_eq!(preset_name_text(&mut opened), "두 번째 복사");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-preset-map-chip-p2"));
     assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
 
-    opened.click("settings-preset-map-rename");
+    menu_click(&mut opened, "map", "p2", "rename");
     assert_eq!(preset_name_text(&mut opened), "두 번째 복사");
     type_preset_name(&mut opened, "이름 바꿈");
     assert!(!opened.shows("settings-preset-map-name"));
-    opened.click("settings-preset-map-rename");
+    menu_click(&mut opened, "map", "p2", "rename");
     assert_eq!(preset_name_text(&mut opened), "이름 바꿈");
     opened.click("settings-preset-map-cancel");
 
-    opened.click("settings-preset-map-delete");
+    menu_hold(&mut opened, "map", "p2", "delete", 500);
     assert!(!opened.shows("settings-preset-map-chip-p2"));
     assert!(opened.shows("settings-preset-map-chip-p1"));
-    assert!(opened.shows("settings-preset-map-delete-disabled"));
+    open_preset_menu(&mut opened, "map", "default");
+    assert!(opened.shows("settings-menu-delete-disabled"));
+    close_menu(&mut opened);
     assert!(opened.shows("map-mod-chip-reflect_phys-badge:치명"));
     assert!(!opened.shows("settings-apply-band"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), MAP_SETTINGS);
@@ -4723,15 +4992,17 @@ fn preset_name_errors_stay_in_the_card_and_a_full_book_disables_new_and_duplicat
         add_preset(&mut opened, "map", &format!("프리셋 {index}"));
     }
     assert!(opened.shows("settings-preset-map-new-disabled"));
-    assert!(opened.shows("settings-preset-map-duplicate-disabled"));
-    assert!(opened.shows("settings-preset-map-rename"));
-    assert!(opened.shows("settings-preset-map-delete"));
+    open_preset_menu(&mut opened, "map", "p1");
+    assert!(opened.shows("settings-menu-duplicate-disabled"));
+    assert!(opened.shows("settings-menu-rename"));
+    assert!(opened.shows("settings-menu-delete-hold"));
+    close_menu(&mut opened);
 }
 
 #[test]
 fn an_open_preset_name_draft_counts_as_unsaved_until_saved_cancelled_or_discarded() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
-    opened.click("settings-preset-map-rename");
+    menu_click(&mut opened, "map", "default", "rename");
     assert!(opened.shows("settings-preset-map-name"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
@@ -4742,7 +5013,7 @@ fn an_open_preset_name_draft_counts_as_unsaved_until_saved_cancelled_or_discarde
 
     opened.click("settings-preset-map-cancel");
     assert!(!opened.shows("settings-preset-map-name"));
-    opened.click("settings-preset-map-rename");
+    menu_click(&mut opened, "map", "default", "rename");
     opened.click("settings-preset-map-save");
     assert!(!opened.shows("settings-preset-map-name"));
     opened.click("settings-close");
@@ -4777,15 +5048,96 @@ fn betrayal_presets_are_managed_only_for_poe1_and_share_the_map_preset_controls(
             continue;
         }
         assert!(opened.shows("settings-preset-betrayal-title"));
-        assert!(opened.shows("settings-preset-betrayal-delete-disabled"));
+        open_preset_menu(&mut opened, "betrayal", "default");
+        assert!(opened.shows("settings-menu-delete-disabled"));
+        close_menu(&mut opened);
         add_preset(&mut opened, "betrayal", "순위 2");
         assert!(opened.shows("settings-preset-betrayal-chip-p1"));
-        opened.click("settings-preset-betrayal-duplicate");
+        menu_click(&mut opened, "betrayal", "p1", "duplicate");
         type_preset_name(&mut opened, "순위 3");
         assert!(opened.shows("settings-preset-betrayal-chip-p2"));
-        opened.click("settings-preset-betrayal-delete");
+        menu_hold(&mut opened, "betrayal", "p2", "delete", 500);
         assert!(!opened.shows("settings-preset-betrayal-chip-p2"));
         assert!(!opened.shows("settings-preset-map-card"));
         assert!(!opened.shows("settings-apply-band"));
     }
+}
+
+#[test]
+fn inactive_notepad_tab_menu_keeps_the_active_editor() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.click("qol-add-tab");
+    opened.click("qol-add-line");
+    opened.click("qol-line-1");
+    opened.cx.simulate_input("Active text");
+    opened.cx.run_until_parked();
+
+    right_click(&mut opened, "qol-tab-0");
+    opened.cx.run_until_parked();
+    opened.click("settings-menu-pin");
+    assert!(opened.shows("qol-tab-0-pinned"));
+    assert!(opened.shows("qol-line-value:Active text"));
+
+    right_click(&mut opened, "qol-tab-0");
+    opened.cx.run_until_parked();
+    hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
+    assert!(!opened.shows("qol-tab-1"));
+    assert!(!opened.shows("qol-tab-0-pinned"));
+    assert!(opened.shows("qol-line-value:Active text"));
+}
+
+#[test]
+fn pending_list_row_menus_move_and_delete_items() {
+    let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
+    let (mut exe, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    right_click(&mut exe, "settings-game_exe_names-0");
+    exe.cx.run_until_parked();
+    assert!(exe.shows("settings-menu-title:first.exe"));
+    assert!(exe.shows("settings-menu-move-up-disabled"));
+    exe.click("settings-menu-move-down");
+    right_click(&mut exe, "settings-game_exe_names-1");
+    exe.cx.run_until_parked();
+    assert!(exe.shows("settings-menu-title:first.exe"));
+    assert!(exe.shows("settings-menu-move-down-disabled"));
+    exe.click("settings-menu-move-up");
+    right_click(&mut exe, "settings-game_exe_names-1");
+    exe.cx.run_until_parked();
+    exe.click("settings-menu-delete");
+    exe.click("settings-apply");
+    let applied = std::fs::read_to_string(path).unwrap();
+    assert!(applied.contains("first.exe"));
+    assert!(!applied.contains("second.exe"));
+
+    let (mut macros, _dir, _) =
+        open_pending_on(CUSTOM_TIMING_AND_MACROS, SettingsSection::ChatMacros);
+    right_click(&mut macros, "settings-fast_travel-1:heist");
+    macros.cx.run_until_parked();
+    macros.click("settings-menu-move-up");
+    assert!(macros.shows("settings-fast_travel-0:heist"));
+    right_click(&mut macros, "settings-custom-0:/afk test");
+    macros.cx.run_until_parked();
+    macros.click("settings-menu-move-down");
+    assert!(macros.shows("settings-custom-1:/afk test"));
+    right_click(&mut macros, "settings-custom-1:/afk test");
+    macros.cx.run_until_parked();
+    macros.click("settings-menu-delete");
+    assert!(!macros.shows("settings-custom-1:/afk test"));
+    macros.click("settings-custom-undo");
+    assert!(macros.shows("settings-custom-1:/afk test"));
+}
+
+fn list_row_menu_click(opened: &mut Opened, row: &'static str, slug: &str) {
+    right_click(opened, row);
+    opened.cx.run_until_parked();
+    opened.click(match slug {
+        "duplicate" => "settings-menu-duplicate",
+        "rename" => "settings-menu-rename",
+        "delete" => "settings-menu-delete",
+        _ => panic!("unknown menu action {slug}"),
+    });
 }

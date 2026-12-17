@@ -36,6 +36,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         self.close_character_modal(cx);
+        self.close_menu(cx);
         self.character.update(cx, |view, _| view.reset());
         self.edits.cancel_recording();
         self.cancel_search_button_action();
@@ -68,6 +69,15 @@ impl SettingsWindow {
         }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
+        if self.context_menu.is_some()
+            && let LocalKey::Down { keystroke, .. } = key
+        {
+            self.close_menu(cx);
+            if keystroke.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if self.character_modal.is_some()
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
             && !self.any_composing(cx)
@@ -287,11 +297,21 @@ impl Render for SettingsWindow {
         if self.edits.recording_key().is_some() {
             self.close_character_modal(cx);
         }
+        let scale = window.scale_factor();
+        self.cancel_scrolled_menu_hold();
+        let context_menu = self.render_context_menu(window, scale, cx);
+        if context_menu.is_none() && self.context_menu.is_some() {
+            self.close_menu(cx);
+        }
+        if self.context_menu.is_some()
+            && self.menu_hold.is_animating(cx.background_executor().now())
+        {
+            window.request_animation_frame();
+        }
         self.update_search_focus(window, cx);
         let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
-        let scale = window.scale_factor();
         let selected_section = self.section.get();
         let help = section_help(selected_section, self.poe1);
         let theme = cx.global::<Theme>();
@@ -663,6 +683,7 @@ impl Render for SettingsWindow {
             })
             .children(self.character_modal(window, scale, cx))
             .children(self.recording_modal(scale, cx))
+            .children(context_menu)
     }
 }
 

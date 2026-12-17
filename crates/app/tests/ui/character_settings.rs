@@ -1,8 +1,4 @@
-use exile_app::session::SlotDeleteAction;
-use exile_app::ui::{
-    character_settings::HoldTarget,
-    widgets::{HoldConfirm, HoldRelease},
-};
+use exile_app::ui::widgets::{HoldConfirm, HoldRelease};
 use gpui::{Bounds, point, px, size};
 use std::time::{Duration, Instant};
 
@@ -12,11 +8,7 @@ fn hold_release_distinguishes_short_presses_from_cancellations() {
     let start = Instant::now();
     let inside = bounds.center();
     let outside = point(px(19.), inside.y);
-    for target in [
-        HoldTarget::Delete(3, SlotDeleteAction::Delete),
-        HoldTarget::Delete(3, SlotDeleteAction::Clear),
-        HoldTarget::Reset,
-    ] {
+    for target in [3usize, 0] {
         for (position, active, generation, duration, expected) in [
             (outside, true, 1, 499, HoldRelease::Canceled),
             (inside, false, 1, 499, HoldRelease::Canceled),
@@ -126,7 +118,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    let (view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
@@ -135,7 +127,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
             assert!(!matches!(
                 event,
-                CharacterEvent::ResetProgress | CharacterEvent::Delete(_)
+                CharacterEvent::ResetProgress(_) | CharacterEvent::Delete(_)
             ));
             if let CharacterEvent::Select(slot) = *event {
                 sink.borrow_mut().push(slot);
@@ -145,6 +137,16 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
                 });
             }
         })
+    });
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let request_sink = requests.clone();
+    let _requests = cx.update(|_, cx| {
+        cx.subscribe(
+            &view,
+            move |_, request: &exile_app::ui::character_settings::CharacterMenuRequest, _| {
+                request_sink.borrow_mut().push(request.slot);
+            },
+        )
     });
     cx.run_until_parked();
 
@@ -163,7 +165,6 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     for selector in [
         "character-active-guide-name:1. 새 가이드",
         "character-active-guide-status:2막",
-        "character-rename-start",
     ] {
         assert!(card.contains(&cx.debug_bounds(selector).unwrap().center()));
     }
@@ -200,8 +201,12 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.simulate_mouse_up(second_row, up, modifiers);
         assert!(events.borrow().is_empty(), "{down:?} down, {up:?} up");
     }
-    let delete = cx.debug_bounds("character-delete-1").unwrap();
-    cx.simulate_click(point(delete.center().x, second_row.y), modifiers);
+    assert_eq!(
+        &*requests.borrow(),
+        &[2],
+        "only the right press asks for a menu"
+    );
+    cx.simulate_click(second_row, modifiers);
     assert_eq!(&*events.borrow(), &[2]);
     cx.run_until_parked();
     assert!(cx.debug_bounds("character-slot-rail-1").is_none());
@@ -216,17 +221,6 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     assert!(cx.debug_bounds("character-slot-rail-2").is_some());
     assert!(cx.debug_bounds(first_status).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
-    #[allow(clippy::disallowed_methods)]
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    let reset = cx
-        .debug_bounds("character-reset-progress")
-        .unwrap()
-        .center();
-    cx.simulate_mouse_down(reset, MouseButton::Left, modifiers);
-    assert!(cx.debug_bounds("character-reset-hold").is_none());
-    cx.simulate_mouse_up(reset, MouseButton::Left, modifiers);
-
     model.update(cx, |model, cx| {
         model.session.reload_guide(Guide::new(Vec::new())).unwrap();
         cx.notify();
@@ -238,349 +232,6 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
             .is_some()
     );
     assert!(cx.debug_bounds("character-slot-rail-2").is_some());
-}
-
-#[test]
-fn copy_pob_uses_saved_raw_data_and_rejects_invalid_clicks() {
-    use exile_app::{
-        session::Session,
-        slots::SlotBank,
-        ui::{
-            SessionModel,
-            character_settings::{CharacterEvent, CharacterSettings},
-            icon_set::IconSet,
-            theme::Theme,
-        },
-    };
-    use exile_core::{
-        datapack::DataPack,
-        game::Game,
-        guide::{guide_files_in, read_guide_files},
-        settings::Settings,
-        state::{Loaded, PobRaw, SlotState},
-    };
-    use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext};
-    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    let invalid = "  synthetic invalid PoB export\n";
-    let valid = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
-    let loaded = [
-        (1, None, true),
-        (2, Some(invalid), false),
-        (3, Some(valid), true),
-    ]
-    .into_iter()
-    .map(|(slot, raw, writable)| {
-        (
-            slot,
-            Loaded {
-                value: SlotState {
-                    pob: raw.map(|raw| PobRaw {
-                        raw: raw.into(),
-                        imported_at: "synthetic".into(),
-                    }),
-                    ..Default::default()
-                },
-                writable,
-                notices: Vec::new(),
-            },
-        )
-    })
-    .collect();
-    let bank = SlotBank::new(loaded, 1, &pack, &guide).unwrap();
-    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    assert_eq!(session.selected_raw_pob(), None);
-
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-        });
-        cx.set_global(IconSet::load(&root.join("datapack-mini")));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: Default::default(),
-        force_redraw: false,
-    });
-    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
-    cx.simulate_resize(size(px(280.), px(820.)));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let sink = Rc::clone(&events);
-    let _subscription = cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &CharacterEvent, _| {
-            sink.borrow_mut().push(event.clone());
-        })
-    });
-    cx.run_until_parked();
-
-    assert!(
-        cx.debug_bounds("character-reset-progress").unwrap().right()
-            <= cx.debug_bounds("character-guide-actions").unwrap().right()
-    );
-    let copy = "character-copy-pob";
-    let modifiers = Modifiers::default();
-    let position = cx.debug_bounds(copy).unwrap().center();
-    cx.simulate_click(position, modifiers);
-    assert!(events.borrow().is_empty());
-
-    let generation = model.update(cx, |model, cx| {
-        model.session.select_slot(2).unwrap();
-        assert!(model.session.active_pob().is_none());
-        assert_eq!(model.session.selected_raw_pob(), Some(invalid));
-        cx.notify();
-        model.session.view_generation()
-    });
-    cx.run_until_parked();
-    for width in [200., 280.] {
-        cx.simulate_resize(size(px(width), px(820.)));
-        cx.run_until_parked();
-        let row = cx.debug_bounds("character-guide-actions").unwrap();
-        let reset = cx.debug_bounds("character-reset-progress").unwrap();
-        let button = cx.debug_bounds(copy).unwrap();
-        let import = cx.debug_bounds("character-import-pob").unwrap();
-        if width == 200. {
-            assert!(reset.top() >= import.bottom());
-        }
-        assert!(reset.right() <= row.right());
-        assert!(button.right() <= row.right());
-    }
-    let position = cx.debug_bounds(copy).unwrap().center();
-    for (down, up) in [
-        (MouseButton::Right, MouseButton::Right),
-        (MouseButton::Left, MouseButton::Right),
-        (MouseButton::Right, MouseButton::Left),
-    ] {
-        cx.simulate_mouse_down(position, down, modifiers);
-        cx.simulate_mouse_up(position, up, modifiers);
-        assert!(events.borrow().is_empty(), "{down:?} down, {up:?} up");
-    }
-    cx.simulate_click(position, modifiers);
-    assert!(matches!(
-        events.borrow_mut().pop(),
-        Some(CharacterEvent::CopyPob { generation: emitted }) if emitted == generation
-    ));
-    assert!(events.borrow().is_empty());
-
-    cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
-    let next_generation = model.update(cx, |model, _| {
-        model.session.select_slot(3).unwrap();
-        assert!(model.session.active_pob().is_some());
-        assert_eq!(model.session.selected_raw_pob(), Some(valid));
-        model.session.view_generation()
-    });
-    cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
-    assert!(events.borrow().is_empty());
-
-    model.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
-    let position = cx.debug_bounds(copy).unwrap().center();
-    cx.simulate_click(position, modifiers);
-    assert!(matches!(
-        events.borrow().as_slice(),
-        [CharacterEvent::CopyPob { generation }] if *generation == next_generation
-    ));
-}
-
-#[test]
-fn delete_and_reset_require_a_matched_left_hold() {
-    use exile_app::{
-        session::Session,
-        slots::SlotBank,
-        ui::{
-            SessionModel,
-            character_settings::{CharacterEvent, CharacterSettings},
-            icon_set::IconSet,
-            theme::Theme,
-        },
-    };
-    use exile_core::{
-        datapack::DataPack,
-        game::Game,
-        guide::{guide_files_in, read_guide_files},
-        progress::StepPos,
-        settings::Settings,
-        state::{Loaded, SlotProgress, SlotState},
-    };
-    use gpui::{AppContext as _, Modifiers, MouseButton};
-    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    let progress = SlotProgress {
-        max: StepPos {
-            act: 2,
-            step: "a2-001".into(),
-        },
-        display: StepPos {
-            act: 1,
-            step: "a1-001".into(),
-        },
-        last_area: None,
-    };
-    let loaded = Loaded {
-        value: SlotState {
-            progress: Some(progress.clone()),
-            ..SlotState::default()
-        },
-        writable: true,
-        notices: Vec::new(),
-    };
-    let bank = SlotBank::new([(1, loaded.clone()), (2, loaded)].into(), 1, &pack, &guide).unwrap();
-    let mut app = gpui::TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-        });
-        cx.set_global(IconSet::load(&root.join("datapack-mini")));
-    });
-    let model = app.new(|_| SessionModel {
-        session: Session::new(pack, guide, bank, &Settings::default()).unwrap(),
-        debug: Default::default(),
-        force_redraw: false,
-    });
-    let (view, cx) =
-        app.add_window_view(|window, cx| CharacterSettings::new(model.clone(), window, cx));
-    cx.simulate_resize(size(px(1060.), px(820.)));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let edits = model.clone();
-    let sink = events.clone();
-    let _subscription = cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &CharacterEvent, cx| {
-            if matches!(event, CharacterEvent::ResetProgress) {
-                edits.update(cx, |model, cx| {
-                    model.session.reset_progress().unwrap();
-                    cx.notify();
-                });
-            }
-            sink.borrow_mut().push(event.clone());
-        })
-    });
-    cx.run_until_parked();
-
-    #[allow(clippy::disallowed_methods)]
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    let position = cx
-        .debug_bounds("character-reset-progress")
-        .unwrap()
-        .center();
-    let fill = "character-reset-hold";
-    let modifiers = Modifiers::default();
-    for (down, up) in [
-        (MouseButton::Right, MouseButton::Left),
-        (MouseButton::Right, MouseButton::Right),
-        (MouseButton::Left, MouseButton::Right),
-    ] {
-        cx.simulate_mouse_down(position, down, modifiers);
-        if down != MouseButton::Left {
-            assert!(cx.debug_bounds(fill).is_none());
-        }
-        cx.simulate_mouse_up(position, up, modifiers);
-        assert!(cx.debug_bounds(fill).is_none());
-    }
-    let delete = cx.debug_bounds("character-delete-2").unwrap().center();
-    for (from, to, bar) in [
-        (position, delete, fill),
-        (delete, position, "character-delete-hold-2"),
-    ] {
-        for move_first in [true, false] {
-            cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
-            assert!(cx.debug_bounds(bar).is_some());
-            if move_first {
-                cx.simulate_mouse_move(to, Some(MouseButton::Left), modifiers);
-                assert!(cx.debug_bounds(bar).is_none());
-            }
-            cx.executor().advance_clock(Duration::from_millis(500));
-            cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
-            assert!(cx.debug_bounds(bar).is_none());
-            assert!(events.borrow().is_empty());
-        }
-    }
-    let hold = |cx: &mut gpui::VisualTestContext, button, ms| {
-        cx.simulate_mouse_down(button, MouseButton::Left, modifiers);
-        cx.executor().advance_clock(Duration::from_millis(ms));
-        cx.simulate_mouse_up(button, MouseButton::Left, modifiers);
-    };
-    for button in [position, delete] {
-        cx.simulate_click(button, modifiers);
-        assert!(events.borrow().is_empty());
-        hold(cx, button, 499);
-        assert!(events.borrow().is_empty());
-    }
-    model.read_with(cx, |model, _| {
-        assert_eq!(
-            model.session.active_state().progress.as_ref(),
-            Some(&progress)
-        )
-    });
-    hold(cx, position, 500);
-    assert!(matches!(
-        events.borrow().as_slice(),
-        [CharacterEvent::ResetProgress]
-    ));
-    model.read_with(cx, |model, _| {
-        assert!(model.session.active_state().progress.is_none())
-    });
-    let delete = cx.debug_bounds("character-delete-2").unwrap().center();
-    hold(cx, delete, 500);
-    assert!(matches!(
-        events.borrow().as_slice(),
-        [CharacterEvent::ResetProgress, CharacterEvent::Delete(2)]
-    ));
-    events.borrow_mut().clear();
-    model.update(cx, |model, cx| {
-        model.session.delete_slot(2).unwrap();
-        model.session.rename_slot("guide").unwrap();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    for font_size in [48, 14] {
-        cx.update(|window, cx| {
-            cx.global_mut::<Theme>().font_size = font_size;
-            window.refresh();
-        });
-        cx.run_until_parked();
-        let button = cx.debug_bounds("character-delete-1").unwrap();
-        let label = cx.debug_bounds("character-delete-1:비우기").unwrap();
-        assert!(
-            label.left() >= button.left() && label.right() <= button.right(),
-            "{label:?} {button:?}"
-        );
-    }
-    let button = cx.debug_bounds("character-delete-1").unwrap();
-    hold(cx, button.center(), 500);
-    assert!(matches!(
-        events.borrow().as_slice(),
-        [CharacterEvent::Delete(1)]
-    ));
-    model.update(cx, |model, cx| {
-        model.session.delete_slot(1).unwrap();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("character-delete-1").is_none());
-    events.borrow_mut().clear();
-    let rename = cx.debug_bounds("character-rename-start").unwrap().center();
-    cx.simulate_click(rename, modifiers);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("character-rename").is_some());
-    let import = cx.debug_bounds("character-import-pob").unwrap().center();
-    cx.simulate_click(import, modifiers);
-    let reset = cx
-        .debug_bounds("character-reset-progress")
-        .unwrap()
-        .center();
-    hold(cx, reset, 500);
-    assert!(events.borrow().is_empty());
 }
 
 #[test]
@@ -624,7 +275,7 @@ fn poe2_hides_bandit_library_and_gem_plan_controls() {
             debug: Default::default(),
             force_redraw: false,
         });
-        let (_view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+        let (_view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
         cx.simulate_resize(size(px(1060.), px(820.)));
         cx.run_until_parked();
         shown.push(
@@ -697,7 +348,7 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    let (view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(1060.), px(1040.)));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -800,15 +451,6 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         "the filter is local to the view"
     );
 
-    #[allow(clippy::disallowed_methods)]
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    let reset_pos = cx
-        .debug_bounds("character-reset-progress")
-        .unwrap()
-        .center();
-    cx.simulate_click(reset_pos, Modifiers::default());
-    assert!(events.borrow().is_empty());
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
         window.refresh();
@@ -878,7 +520,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|w, cx| CharacterSettings::new(model.clone(), w, cx));
+    let (view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
     let edits = model.clone();
     let _subscription = cx.update(|_, cx| {
@@ -886,8 +528,12 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
             edits.update(cx, |model, cx| {
                 match event {
                     CharacterEvent::Add => drop(model.session.add_slot().unwrap()),
-                    CharacterEvent::Duplicate => drop(model.session.duplicate_slot().unwrap()),
-                    CharacterEvent::Rename(name) => model.session.rename_slot(name).unwrap(),
+                    CharacterEvent::Duplicate(source) => {
+                        model.session.duplicate_slot(*source).unwrap();
+                    }
+                    CharacterEvent::Rename { slot, name } => {
+                        model.session.rename_slot(*slot, name).unwrap()
+                    }
                     _ => {}
                 }
                 cx.notify();
@@ -903,10 +549,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         cx.run_until_parked();
     };
 
-    assert!(cx.debug_bounds("character-delete-1").is_none());
     click(cx, "character-add-guide");
-    assert!(cx.debug_bounds("character-delete-1:삭제").is_some());
-    assert!(cx.debug_bounds("character-delete-2:삭제").is_some());
     assert!(
         cx.debug_bounds("character-slot-name-2:2. 새 가이드")
             .is_some()
@@ -916,8 +559,16 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         2
     );
 
-    click(cx, "character-rename-start");
-    assert!(cx.debug_bounds("character-guide-actions").is_some());
+    let start_rename = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.start_rename(2, window, cx)));
+        cx.run_until_parked();
+    };
+    start_rename(cx);
+    assert!(cx.debug_bounds("character-rename").is_some());
+    assert!(
+        cx.debug_bounds("character-slot-name-2:2. 새 가이드")
+            .is_none()
+    );
     cx.simulate_input("리그 시작");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -927,7 +578,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
             .is_some()
     );
 
-    click(cx, "character-rename-start");
+    start_rename(cx);
     cx.simulate_input(" 바꿈");
     click(cx, "character-rename-cancel");
     assert!(
@@ -953,117 +604,4 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
     model.read_with(cx, |model, _| {
         assert_eq!(model.session.active_state().guide_name, "리그 시작");
     });
-
-    click(cx, "character-duplicate-guide");
-    assert!(
-        cx.debug_bounds("character-slot-name-3:3. 리그 시작")
-            .is_some()
-    );
-    assert_eq!(
-        model.read_with(cx, |model, _| model.session.active_slot()),
-        3
-    );
-    for _ in 4..=9 {
-        click(cx, "character-duplicate-guide");
-    }
-    assert_eq!(
-        model.read_with(cx, |model, _| model.session.active_slot()),
-        9
-    );
-    // Every slot is used, so the button stays inert instead of reporting the full error.
-    click(cx, "character-duplicate-guide");
-    assert_eq!(
-        model.read_with(cx, |model, _| model.session.active_slot()),
-        9
-    );
-}
-
-#[test]
-fn new_import_cancels_clear_hold_when_it_becomes_delete() {
-    use exile_app::{
-        session::Session,
-        slots::{ImportTarget, ImportedPob, SlotBank},
-        ui::{
-            SessionModel,
-            character_settings::{CharacterEvent, CharacterSettings},
-            icon_set::IconSet,
-            theme::Theme,
-        },
-    };
-    use exile_core::{
-        datapack::DataPack,
-        game::Game,
-        guide::{guide_files_in, read_guide_files},
-        pob,
-        settings::Settings,
-    };
-    use gpui::{AppContext as _, Modifiers, MouseButton};
-    use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-    let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
-    let imported = ImportedPob {
-        raw: raw.into(),
-        pob: pob::parse(raw, &pack).unwrap(),
-    };
-    let mut app = gpui::TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-        });
-        cx.set_global(IconSet::load(&root.join("datapack-mini")));
-    });
-    let model = app.new(|_| SessionModel {
-        session: Session::new(pack, guide, bank, &Settings::default()).unwrap(),
-        debug: Default::default(),
-        force_redraw: false,
-    });
-    let (view, cx) =
-        app.add_window_view(|window, cx| CharacterSettings::new(model.clone(), window, cx));
-    cx.simulate_resize(size(px(1060.), px(820.)));
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let sink = events.clone();
-    let _subscription = cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &CharacterEvent, _| {
-            sink.borrow_mut().push(event.clone());
-        })
-    });
-    #[allow(clippy::disallowed_methods)]
-    cx.update(|window, _| window.activate_window());
-    model.update(cx, |model, cx| {
-        model.session.rename_slot("guide").unwrap();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("character-delete-1:비우기").is_some());
-    let (token, generation) = model.update(cx, |model, cx| {
-        let token = model.session.begin_import(ImportTarget::New).unwrap();
-        cx.notify();
-        (token, model.session.view_generation())
-    });
-    cx.run_until_parked();
-    let button = cx.debug_bounds("character-delete-1").unwrap().center();
-    cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
-    assert!(cx.debug_bounds("character-delete-hold-1").is_some());
-    model.update(cx, |model, cx| {
-        assert!(
-            model
-                .session
-                .finish_import(token, Ok(imported), "synthetic")
-        );
-        assert_eq!(model.session.view_generation(), generation);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("character-delete-hold-1").is_none());
-    assert!(cx.debug_bounds("character-delete-1:삭제").is_some());
-    cx.executor().advance_clock(Duration::from_millis(500));
-    let button = cx.debug_bounds("character-delete-1").unwrap().center();
-    cx.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
-    assert!(events.borrow().is_empty());
 }

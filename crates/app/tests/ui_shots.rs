@@ -535,7 +535,7 @@ fn capture_ui() -> Result<()> {
                         model.notes.edit_line(0, "저항 확인");
                         model.notes.add_line();
                         model.notes.edit_line(1, "보상 젬 받기");
-                        model.notes.toggle_pin();
+                        model.notes.toggle_pin(model.notes.active_tab);
                         model
                     });
                     PinnedNotepadView::new(model, cx)

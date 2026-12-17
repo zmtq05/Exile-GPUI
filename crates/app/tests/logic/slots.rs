@@ -680,7 +680,7 @@ fn blank_slot_actions_survive_reload_and_renumbering() {
 fn lone_slot_content_can_be_cleared_once() {
     let mut s = session(BTreeMap::new(), 1);
     let changes: &[fn(&mut Session)] = &[
-        |s| s.rename_slot("guide").unwrap(),
+        |s| s.rename_slot(s.active_slot(), "guide").unwrap(),
         next,
         |s| {
             let mut c = Conditions::default();

@@ -1529,7 +1529,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
     let generation = s.view_generation();
     let token = s.begin_import(ImportTarget::Current).unwrap();
 
-    s.reset_progress().unwrap();
+    s.reset_progress(s.active_slot()).unwrap();
 
     let state = s.slot_state(1).unwrap();
     assert!(state.permanent_bonuses.is_empty());
@@ -1581,7 +1581,7 @@ fn reset_progress_rejects_read_only_slot() {
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     let generation = s.view_generation();
 
-    assert!(s.reset_progress().is_err());
+    assert!(s.reset_progress(s.active_slot()).is_err());
 
     let state = s.slot_state(1).unwrap();
     assert!(state.permanent_bonuses.contains("doryani"));
@@ -1620,7 +1620,7 @@ fn duplicate_slot_copies_the_build_into_a_fresh_run() {
     s.take_slot_saves();
     let original = s.slot_state(1).unwrap().clone();
 
-    assert_eq!(s.duplicate_slot().unwrap(), 2);
+    assert_eq!(s.duplicate_slot(s.active_slot()).unwrap(), 2);
 
     assert_eq!(s.active_slot(), 2);
     assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
@@ -1651,10 +1651,10 @@ fn duplicate_slot_copies_the_build_into_a_fresh_run() {
     assert!(saves.iter().any(|save| save.slot == 2));
 
     for expected in 3..=9 {
-        assert_eq!(s.duplicate_slot().unwrap(), expected);
+        assert_eq!(s.duplicate_slot(s.active_slot()).unwrap(), expected);
     }
     assert_eq!(
-        s.duplicate_slot().unwrap_err().text,
+        s.duplicate_slot(s.active_slot()).unwrap_err().text,
         "가이드 9개가 모두 저장되어 있습니다"
     );
     assert_eq!(s.active_slot(), 9);
@@ -1665,7 +1665,7 @@ fn duplicate_slot_rejects_a_read_only_slot() {
     let (pack, guide, slot) = acquisition_fixture();
     let mut s = new_session(pack, guide, slot, false, &Settings::default()).unwrap();
 
-    assert!(s.duplicate_slot().is_err());
+    assert!(s.duplicate_slot(s.active_slot()).is_err());
 
     assert_eq!(s.active_slot(), 1);
     assert!(s.slot_state(2).is_none());

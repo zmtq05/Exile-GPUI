@@ -181,6 +181,12 @@ impl SlotBank {
             .expect("active slot exists")
     }
 
+    pub(crate) fn slot_mut(&mut self, slot: u8) -> Result<&mut RuntimeSlot, UiNotice> {
+        self.entries
+            .get_mut(&slot)
+            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_GUIDE, NoticeLevel::Error))
+    }
+
     pub(crate) fn epoch(&self, slot: u8) -> Option<u64> {
         self.lifetimes
             .get(usize::from(slot).checked_sub(1)?)
@@ -223,16 +229,20 @@ impl SlotBank {
         Ok(slot)
     }
 
-    /// Copies the active slot's build into a free slot with a fresh run: no character, no
+    /// Copies `source`'s build into a free slot with a fresh run: no character, no
     /// progress, no acquired gems. The build choices (PoB, selections, gem choices, conditions)
     /// and the guide name carry over.
     pub(crate) fn duplicate(
         &mut self,
+        source: u8,
         pack: &DataPack,
         guide: &Guide,
         guide_enabled: bool,
     ) -> Result<u8, UiNotice> {
-        let current = self.current();
+        let current = self
+            .entries
+            .get(&source)
+            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_GUIDE, NoticeLevel::Error))?;
         if !current.writable {
             return Err(read_only());
         }

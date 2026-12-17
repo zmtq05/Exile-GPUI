@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     SessionModel,
-    character_settings::{CharacterModal, CharacterSettings},
+    character_settings::{CharacterMenuRequest, CharacterModal, CharacterSettings},
     hotkey_record::gpui_key_name,
     text_input::{TextInput, TextInputEvent},
 };
@@ -28,6 +28,7 @@ use super::{
 #[cfg(test)]
 use super::text_input::TextInputClipboard;
 mod character_modal;
+mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
 mod feature_sections;
@@ -295,6 +296,10 @@ pub struct SettingsWindow {
     pub(crate) character: Entity<CharacterSettings>,
     live: LiveSettings,
     character_modal: Option<CharacterModal>,
+    context_menu: Option<context_menu::ContextMenu>,
+    menu_hold: super::widgets::HoldConfirm<context_menu::MenuHoldTarget>,
+    menu_hold_scroll_y: Pixels,
+    menu_scroll: ScrollHandle,
     modal_scroll: ScrollHandle,
     modal_active_slot: u8,
     poe1: bool,
@@ -398,7 +403,7 @@ impl SettingsWindow {
         let live = settings.read(cx).live().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let character = cx.new(|cx| CharacterSettings::new(session.clone(), window, cx));
+        let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
         let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
         let size_input =
             cx.new(|cx| TextInput::new(live.ui.font_size.to_string(), cx).with_stepper_style(true));
@@ -476,7 +481,19 @@ impl SettingsWindow {
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)
             }),
+            cx.subscribe_in(
+                &character,
+                window,
+                |this, _, request: &CharacterMenuRequest, window, cx| {
+                    let target = context_menu::MenuTarget::Slot {
+                        number: request.slot,
+                        generation: request.generation,
+                    };
+                    this.open_menu(target, request.position, window, cx);
+                },
+            ),
             cx.observe(&session, |this, model, cx| {
+                this.slot_menu_session_changed(cx);
                 if this.character_modal.is_some() {
                     if model.read(cx).session.active_slot() != this.modal_active_slot {
                         this.close_character_modal(cx);
@@ -487,6 +504,7 @@ impl SettingsWindow {
             }),
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
                 this.disarm_close(cx);
+                this.close_menu(cx);
                 this.edits.apply_finished(&model, result, cx);
                 cx.notify();
             }),
@@ -496,6 +514,8 @@ impl SettingsWindow {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.close_menu(cx);
+                    this.cancel_search_button_action();
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -533,6 +553,10 @@ impl SettingsWindow {
             pending_input_focus: None,
             character,
             character_modal: None,
+            context_menu: None,
+            menu_scroll: ScrollHandle::new(),
+            menu_hold: Default::default(),
+            menu_hold_scroll_y: gpui::px(0.),
             modal_scroll: ScrollHandle::new(),
             modal_active_slot: session.read(cx).session.active_slot(),
             settings,

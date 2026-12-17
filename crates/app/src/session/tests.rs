@@ -484,7 +484,9 @@ fn renaming_saves_the_guide_name_and_keeps_the_character_binding() {
 
     let mut session = make_session(true);
     session.take_slot_saves();
-    session.rename_slot("  리그   시작\n빌드 ").unwrap();
+    session
+        .rename_slot(session.active_slot(), "  리그   시작\n빌드 ")
+        .unwrap();
     let saves = session.take_slot_saves();
     assert_eq!(saves.len(), 1);
     let saved: SlotState = serde_json::from_slice(&saves[0].bytes).unwrap();
@@ -492,18 +494,23 @@ fn renaming_saves_the_guide_name_and_keeps_the_character_binding() {
     assert_eq!(saved.character_name, "Bound");
     assert_eq!(session.slot_summaries()[0].label, "리그 시작 빌드");
 
+    let active = session.active_slot();
     session
-        .rename_slot(&"가".repeat(GUIDE_NAME_MAX_CHARS + 5))
+        .rename_slot(active, &"가".repeat(GUIDE_NAME_MAX_CHARS + 5))
         .unwrap();
     assert_eq!(
         session.active_state().guide_name.chars().count(),
         GUIDE_NAME_MAX_CHARS
     );
-    session.rename_slot("").unwrap();
+    session.rename_slot(session.active_slot(), "").unwrap();
     assert_eq!(session.slot_summaries()[0].label, "Bound");
 
     let mut read_only = make_session(false);
-    assert!(read_only.rename_slot("이름").is_err());
+    assert!(
+        read_only
+            .rename_slot(read_only.active_slot(), "이름")
+            .is_err()
+    );
     assert!(read_only.active_state().guide_name.is_empty());
 }
 
@@ -933,7 +940,7 @@ fn gem_cut_preference_only_saves_the_writable_active_slot() {
 fn reset_progress_clears_the_previous_character_level() {
     let mut session = reward_test_session();
     assert_eq!(session.active_state().last_level, Some(12));
-    session.reset_progress().unwrap();
+    session.reset_progress(session.active_slot()).unwrap();
     assert_eq!(session.active_state().last_level, None);
     assert_eq!(session.active_state().tree_stage, 0);
     assert!(session.active_state().character_name.is_empty());
@@ -1305,7 +1312,9 @@ fn campaign_start_rebinds_after_a_mule_but_town_and_party_do_not() {
 #[test]
 fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
     let mut session = reward_test_session();
-    session.rename_slot("FixtureGuide").unwrap();
+    session
+        .rename_slot(session.active_slot(), "FixtureGuide")
+        .unwrap();
     session.set_tree_stage(3).unwrap();
     session.take_slot_saves();
     session.unbind_character();
@@ -1448,7 +1457,7 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
         assert_eq!(session.guide_slot_summaries()[0].league, None);
         session.apply_start_patch(Some(patch));
         session.apply_log(&level_up("FixtureCharacter", 13), 0);
-        session.reset_progress().unwrap();
+        session.reset_progress(session.active_slot()).unwrap();
         assert_eq!(session.active_state().last_league, None, "reset");
 
         // A new character on an unknown patch must not inherit the previous league.
@@ -1589,6 +1598,48 @@ fn a_new_character_on_a_bound_slot_offers_to_restart_the_build() {
     assert_eq!(session.active_state().last_level, Some(3));
     assert_eq!(session.pending_new_run_token(), None);
     assert!(session.start_new_run(token).is_err(), "used once");
+}
+
+#[test]
+fn inactive_slot_edits_leave_the_active_slot_timer_and_waiting_character_alone() {
+    let mut session = new_character_session();
+    start_character(&mut session, "FixtureOld", 2);
+    let second = session.add_slot().unwrap();
+    start_character(&mut session, "FixtureThird", 2);
+    session.select_slot(1).unwrap();
+    start_character(&mut session, "FixtureNew", 2);
+    let offer = session.pending_new_run_token().unwrap();
+    let running = session.campaign_timer_running();
+    let view = session.view_generation();
+
+    let copy = session.duplicate_slot(second).unwrap();
+    assert_eq!(session.active_slot(), 1);
+    assert_eq!(session.slot_state(copy).unwrap().guide_name, "");
+    session.rename_slot(second, "Renamed").unwrap();
+    assert_eq!(session.slot_state(second).unwrap().guide_name, "Renamed");
+    assert!(session.active_state().guide_name.is_empty());
+    session.reset_progress(second).unwrap();
+    assert!(
+        session
+            .slot_state(second)
+            .unwrap()
+            .character_name
+            .is_empty()
+    );
+    assert_eq!(session.active_state().character_name, "FixtureOld");
+    assert_eq!(session.active_slot(), 1);
+    assert_eq!(session.campaign_timer_running(), running);
+    assert_eq!(session.pending_new_run_token(), Some(offer));
+    assert!(session.view_generation() > view);
+    assert!(session.rename_slot(9, "없음").is_err());
+    assert!(session.reset_progress(9).is_err());
+    assert!(session.duplicate_slot(9).is_err());
+
+    session.reset_progress(1).unwrap();
+    assert_eq!(session.pending_new_run_token(), None);
+
+    let copy = session.duplicate_slot(1).unwrap();
+    assert_eq!(session.active_slot(), copy);
 }
 
 #[test]

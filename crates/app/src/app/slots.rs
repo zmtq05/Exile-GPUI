@@ -327,12 +327,12 @@ pub(super) fn apply_slot_event(
         CharacterEvent::Add => {
             session.add_slot()?;
         }
-        CharacterEvent::Duplicate => {
-            session.duplicate_slot()?;
+        CharacterEvent::Duplicate(source) => {
+            session.duplicate_slot(*source)?;
         }
-        CharacterEvent::Rename(name) => session.rename_slot(name)?,
+        CharacterEvent::Rename { slot, name } => session.rename_slot(*slot, name)?,
         CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
-        CharacterEvent::ResetProgress => session.reset_progress()?,
+        CharacterEvent::ResetProgress(slot) => session.reset_progress(*slot)?,
         CharacterEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,
         CharacterEvent::SkillSet(index, selected) => {
             session.set_skill_selected(*index, *selected)?
@@ -343,12 +343,12 @@ pub(super) fn apply_slot_event(
         CharacterEvent::Choice(gem, choice) => session.set_gem_choice(gem, *choice)?,
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
         CharacterEvent::PermanentBonus(id, gained) => session.set_permanent_bonus(id, *gained)?,
-        CharacterEvent::CopyPob { generation } => {
+        CharacterEvent::CopyPob { slot, generation } => {
             let generation = *generation;
             if session.view_generation() != generation {
                 return Ok(());
             }
-            let Some(raw) = session.selected_raw_pob().map(str::to_owned) else {
+            let Some(raw) = session.raw_pob(*slot).map(str::to_owned) else {
                 return Ok(());
             };
             let (copies, ticket) = slots.submit_pob_copy();
