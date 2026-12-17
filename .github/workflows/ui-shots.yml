@@ -7,7 +7,7 @@ name: UI shots
 # ui-shots-cleanup.yml이 지운다(닫힐 때 바로, 놓친 것은 매일 한 번 훑어서).
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'crates/**'
       - Cargo.lock
@@ -42,6 +42,7 @@ env:
 
 jobs:
   linux:
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
