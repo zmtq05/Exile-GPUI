@@ -139,6 +139,8 @@ struct Coordinator {
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
     game_elevated: bool,
+    /// 지금 게임이 창 모드라고 알렸는지. 테두리 없는 전체 화면으로 돌아오면 지운다.
+    game_windowed: bool,
     game_restart_failed: bool,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
@@ -629,6 +631,7 @@ pub(super) fn start(
         datapack_auto_restart: Default::default(),
         paused: false,
         game_elevated: false,
+        game_windowed: false,
         game_restart_failed: false,
         hook_restarts: Vec::new(),
         hook_reconnect_blocked: false,

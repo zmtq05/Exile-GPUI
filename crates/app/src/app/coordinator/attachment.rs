@@ -6,7 +6,10 @@ use std::{
 };
 
 use exile_core::{
-    game::Game as GameKind, geometry::PhysicalRect, input::build_tables, paths,
+    game::Game as GameKind,
+    geometry::{PhysicalRect, fills_monitor},
+    input::build_tables,
+    paths,
     state::store::save_atomic_bytes,
 };
 use exile_platform::{
@@ -15,7 +18,7 @@ use exile_platform::{
     hook::{GameTarget, HookEvent, HookHandle, HookThread},
     keys::last_input_age,
     log_reader::{LogReader, LogStatus},
-    process,
+    process, window,
 };
 use gpui::AsyncApp;
 
@@ -45,6 +48,20 @@ fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
         UiNotice::new(
             "restart",
             "게임 전환을 위해 재시작하지 못했습니다",
+            NoticeLevel::Error,
+        )
+    })
+}
+
+const WINDOW_MODE_NOTICE: &str = "window-mode";
+
+/// 게임이 창 모드로 바뀐 순간에만 알린다. 같은 모드에서 위치나 크기만 바뀌면 다시 알리지 않는다.
+fn window_mode_notice(windowed_shown: &mut bool, windowed: bool) -> Option<UiNotice> {
+    let was = std::mem::replace(windowed_shown, windowed);
+    (windowed && !was).then(|| {
+        UiNotice::new(
+            WINDOW_MODE_NOTICE,
+            crate::copy::notice::GAME_WINDOWED,
             NoticeLevel::Error,
         )
     })
@@ -202,6 +219,8 @@ impl Coordinator {
                         current.rect = rect;
                         current.scale = scale;
                         log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
+                        let hwnd = current.game.hwnd;
+                        self.check_window_mode(hwnd, rect);
                     }
                 }
             }
@@ -220,9 +239,25 @@ impl Coordinator {
         (refresh_targets, guide_client_changed)
     }
 
+    fn check_window_mode(&mut self, hwnd: exile_platform::Hwnd, client: PhysicalRect) {
+        let Ok(monitor) = window::monitor_rect(hwnd) else {
+            return;
+        };
+        let Some(fills) = fills_monitor(client, monitor) else {
+            return;
+        };
+        if !fills {
+            log::info!(target: LOG_TARGET, "game is windowed client={client:?} monitor={monitor:?}");
+        }
+        if let Some(notice) = window_mode_notice(&mut self.game_windowed, !fills) {
+            self.windows.notices.push(notice);
+        }
+    }
+
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
         self.game_elevated = false;
+        self.game_windowed = false;
         let detached_id = current.attachment_id;
         let closed_at = Instant::now();
         let input_age = last_input_age();
@@ -375,6 +410,7 @@ impl Coordinator {
                 ));
             }
         }
+        self.check_window_mode(game.hwnd, rect);
         self.next_attachment_id += 1;
         let attachment_id = self.next_attachment_id;
         let mut current = Attached {
@@ -593,4 +629,18 @@ mod hook_restart_tests {
             first + Duration::from_secs(300)
         ));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn window_mode_notice_fires_once_per_switch_to_windowed() {
+    let mut shown = false;
+    assert_eq!(window_mode_notice(&mut shown, false), None);
+    let notice = window_mode_notice(&mut shown, true).expect("windowed");
+    assert_eq!(notice.key, WINDOW_MODE_NOTICE);
+    assert_eq!(notice.level, NoticeLevel::Error);
+    assert_eq!(window_mode_notice(&mut shown, true), None, "moved window");
+    assert_eq!(window_mode_notice(&mut shown, false), None);
+    assert!(!shown);
+    assert!(window_mode_notice(&mut shown, true).is_some());
 }

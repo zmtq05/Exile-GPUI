@@ -79,6 +79,7 @@ pub(crate) mod notice {
     pub const CALIBRATION_NEEDS_GAME: &str = "게임에 연결된 뒤 보정할 수 있습니다";
     pub const INPUT_HOOK_UNAVAILABLE: &str = "키 입력 감시를 쓸 수 없음";
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
+    pub const GAME_WINDOWED: &str = "게임이 창 모드라 오버레이가 어긋나거나 가려질 수 있습니다. 게임 화면 설정에서 테두리 없는 전체 화면으로 바꾸세요";
 }
 
 pub(crate) mod overlay_toggle {
