@@ -50,6 +50,7 @@ toggle_notepad = ""
 toggle_alarm = ""
 toggle_map_tracker = ""
 map_info_recall = ""
+portal_reminder = ""     # 게임에서 포털을 여는 키. 맵 안에서 누르면 감지한 콘텐츠를 알린다
 fast_travel = ""
 custom_macros = ""
 
@@ -83,7 +84,6 @@ enabled = true
 hide_when_paused = false
 track_side_areas = true
 untracked_mechanics = []
-portal_reminder = false
 
 [qol]
 notepad_enabled = true

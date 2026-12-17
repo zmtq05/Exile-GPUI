@@ -528,7 +528,6 @@ pub(super) fn start(
             .filter_map(|id| LeagueMechanic::from_id(id))
             .collect(),
     );
-    map_tracker.set_portal_reminder(settings.map_tracker.portal_reminder);
     let build_coordinator = move |hwnds: [Hwnd; 7], tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,

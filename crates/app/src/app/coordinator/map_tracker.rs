@@ -7,7 +7,7 @@ use std::{
 use exile_core::{
     datapack::Names,
     log::LogEvent,
-    map_tracker::{MapTracker, sanitize_map_note},
+    map_tracker::{LeagueMechanic, MapTracker, sanitize_map_note},
 };
 use exile_platform::keys::last_input_age;
 use gpui::{AsyncApp, WindowId};
@@ -175,6 +175,19 @@ fn apply_tracker_action(
     }
 }
 
+fn portal_reminder_notice(mechanics: &[LeagueMechanic]) -> UiNotice {
+    let labels = mechanics
+        .iter()
+        .map(|mechanic| mechanic.label())
+        .collect::<Vec<_>>()
+        .join(", ");
+    UiNotice::new(
+        "map-tracker-portal-reminder",
+        format!("맵에서 {labels} 콘텐츠를 감지했습니다. 떠나기 전에 확인하세요"),
+        NoticeLevel::Info,
+    )
+}
+
 impl Coordinator {
     pub(super) fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
         if !self.settings.map_tracker.enabled {
@@ -184,6 +197,18 @@ impl Coordinator {
             self.close_map_tracker(cx);
         } else {
             self.open_map_tracker(cx);
+        }
+    }
+
+    /// 맵 안에서 게임 포털 키를 누르면 아직 남은 리그 콘텐츠를 알린다. 키는 게임에도 전달된다.
+    pub(super) fn remind_portal(&mut self) {
+        if !self.settings.map_tracker.enabled {
+            return;
+        }
+        if let Some(mechanics) = self.map_tracker.portal_key_pressed() {
+            self.windows
+                .notices
+                .push(portal_reminder_notice(&mechanics));
         }
     }
 
@@ -302,18 +327,6 @@ impl Coordinator {
             foreground,
             input_age,
         );
-        if let Some(mechanics) = self.map_tracker.take_portal_reminder() {
-            let labels = mechanics
-                .iter()
-                .map(|mechanic| mechanic.label())
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.windows.notices.push(UiNotice::new(
-                "map-tracker-portal-reminder",
-                format!("맵에서 감지한 콘텐츠: {labels}"),
-                NoticeLevel::Info,
-            ));
-        }
         self.flush_map_runs();
         if changed {
             self.sync_map_tracker_view(cx);

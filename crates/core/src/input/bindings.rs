@@ -120,7 +120,7 @@ pub(crate) fn build_tables_focused(
         BindingScope::Runtime => None,
         BindingScope::SharedFile { focus } => focus,
     };
-    const COMMON_BINDINGS: usize = 18;
+    const COMMON_BINDINGS: usize = 19;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -241,6 +241,13 @@ pub(crate) fn build_tables_focused(
             settings.hotkeys.map_info_recall.as_ref(),
             ActionKey::MapInfoRecall,
             BindingKind::PressRelease,
+        ),
+        (
+            "portal_reminder",
+            settings.map_tracker.enabled,
+            settings.hotkeys.portal_reminder.as_ref(),
+            ActionKey::PortalReminder,
+            BindingKind::Observe,
         ),
         (
             "fast_travel",

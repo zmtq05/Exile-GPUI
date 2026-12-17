@@ -972,52 +972,61 @@ fn league_mechanic_ids_round_trip() {
 }
 
 #[test]
-fn portal_reminder_filters_mechanics_and_fires_once_per_run() {
+fn portal_key_reminds_inside_the_map_and_again_only_for_new_mechanics() {
     use LeagueMechanic::*;
     let names = league_names();
     let hideout = "HideoutSynthetic";
     let mut tracker = MapTracker::for_game(exile_core::game::Game::Poe2);
     let now = Instant::now();
-    log(&mut tracker, &names, now, area(MAP, Some(1)));
-    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
-    log(&mut tracker, &names, now, area(hideout, None));
-    assert_eq!(tracker.take_portal_reminder(), None);
-    tracker.set_portal_reminder(true);
-    log(&mut tracker, &names, now, area(MAP, Some(1)));
-    log(&mut tracker, &names, now, area("G_SyntheticOther", None));
-    assert_eq!(tracker.take_portal_reminder(), None);
+    assert_eq!(tracker.portal_key_pressed(), None, "맵 밖");
 
-    log(&mut tracker, &names, now, area(MAP, Some(2)));
+    log(&mut tracker, &names, now, area(MAP, Some(1)));
+    assert_eq!(tracker.portal_key_pressed(), None, "감지한 콘텐츠 없음");
     for speaker in ["Fixture Witness", "Fixture Gardner", "Strange Voice"] {
         log(&mut tracker, &names, now, dialogue(speaker));
     }
-    log(&mut tracker, &names, now, area(TOWN, None));
-    assert_eq!(tracker.take_portal_reminder(), None);
-    log(&mut tracker, &names, now, area(MAP, Some(2)));
-    for speaker in ["Fixture Agent", "Fixture Hunter"] {
-        log(&mut tracker, &names, now, dialogue(speaker));
-    }
+    assert_eq!(
+        tracker.portal_key_pressed(),
+        None,
+        "메이븐·수확·환영은 리마인더에서 뺀다"
+    );
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Bestiary]));
+    assert_eq!(tracker.portal_key_pressed(), None, "같은 목록은 한 번만");
+
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
     tracker.set_track_side_areas(false);
     log(&mut tracker, &names, now, area(SIDE, None));
-    log(&mut tracker, &names, now, area(hideout, None));
     assert_eq!(
-        tracker.take_portal_reminder(),
-        Some(vec![Betrayal, Bestiary])
+        tracker.portal_key_pressed(),
+        Some(vec![Bestiary, Betrayal]),
+        "새 콘텐츠가 늘면 곁가지 지역에서도 다시 알린다"
     );
+
+    log(&mut tracker, &names, now, area(hideout, None));
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
+    assert_eq!(
+        tracker.portal_key_pressed(),
+        None,
+        "은신처에서는 알리지 않는다"
+    );
+    log(&mut tracker, &names, now, area(MAP, Some(1)));
+    assert_eq!(
+        tracker.portal_key_pressed(),
+        None,
+        "같은 판에 다시 들어와도 같은 목록"
+    );
+
     log(&mut tracker, &names, now, area(MAP, Some(2)));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    assert_eq!(
+        tracker.portal_key_pressed(),
+        Some(vec![Bestiary]),
+        "새 판은 처음부터 다시 알린다"
+    );
     log(&mut tracker, &names, now, area(TOWN, None));
-    assert_eq!(tracker.take_portal_reminder(), None);
-    for (seed, reset) in [(3, false), (4, true)] {
-        log(&mut tracker, &names, now, area(MAP, Some(seed)));
-        log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
-        log(&mut tracker, &names, now, area(hideout, None));
-        if reset {
-            tracker.reset_session(now, true, INPUT);
-        } else {
-            assert!(tracker.finish_active(now, true, INPUT));
-        }
-        assert_eq!(tracker.take_portal_reminder(), None);
-    }
+    assert!(tracker.finish_active(now, true, INPUT));
+    assert_eq!(tracker.portal_key_pressed(), None, "완료한 판");
 }
 
 #[test]

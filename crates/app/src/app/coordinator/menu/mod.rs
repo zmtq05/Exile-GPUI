@@ -42,7 +42,7 @@ fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
         | ActionKey::ToggleGuideSelect
         | ActionKey::GuideHint
         | ActionKey::ZoneLayout => settings.guide.enabled,
-        ActionKey::ToggleMapTracker => settings.map_tracker.enabled,
+        ActionKey::ToggleMapTracker | ActionKey::PortalReminder => settings.map_tracker.enabled,
         ActionKey::MapInfoRecall => settings.map_info.enabled,
         ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
         ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
@@ -626,6 +626,10 @@ impl Coordinator {
                 }
                 MenuInput::ToggleMapTracker => {
                     self.toggle_map_tracker(cx);
+                    continue;
+                }
+                MenuInput::PortalReminder => {
+                    self.remind_portal();
                     continue;
                 }
                 MenuInput::MapTracker {

@@ -17,6 +17,7 @@ pub enum ActionKey {
     ToggleAlarm,
     ToggleMapTracker,
     MapInfoRecall,
+    PortalReminder,
     FastTravel,
     CustomMacros,
     TreePrev,

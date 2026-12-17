@@ -521,6 +521,7 @@ impl SettingsWindow {
         let ready = !self.edits.is_saving()
             && (key != ToggleAnoints || self.edits.pending.pending().anoints.enabled)
             && (key != MapInfoRecall || self.edits.pending.pending().map_info.enabled)
+            && (key != PortalReminder || self.edits.pending.pending().map_tracker.enabled)
             && (key != ToggleNotepad || self.edits.pending.pending().qol.notepad_enabled)
             && (key != ToggleAlarm || self.edits.pending.pending().qol.alarm_enabled);
         let control = widgets::settings_key(label.as_deref(), ready, theme, scale)
@@ -588,6 +589,7 @@ impl SettingsWindow {
                 | ToggleAnoints
                 | ToggleMapTracker
                 | MapInfoRecall
+                | PortalReminder
                 | FastTravel
                 | CustomMacros
         );
@@ -995,7 +997,10 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
             "마지막으로 Omni 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
         }
         MapTrackerUntrackedMechanics => {
-            "끈 콘텐츠는 맵 기록과 복귀 리마인더에 남기지 않습니다. 이미 기록한 판은 그대로 둡니다."
+            "끈 콘텐츠는 맵 기록과 포털 리마인더에 남기지 않습니다. 이미 기록한 판은 그대로 둡니다."
+        }
+        PortalReminder => {
+            "게임에서 포털을 여는 키와 같게 지정하면, 맵 안에서 누를 때 감지한 리그 콘텐츠를 알려 줍니다. 키는 게임에도 그대로 전달됩니다."
         }
         CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",

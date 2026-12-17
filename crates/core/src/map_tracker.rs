@@ -599,9 +599,8 @@ pub struct MapTracker {
     game: Game,
     track_side_areas: bool,
     untracked_mechanics: Vec<LeagueMechanic>,
-    portal_reminder: bool,
-    reminded_generation: Option<u64>,
-    pending_reminder: Option<Vec<LeagueMechanic>>,
+    /// 이 판에서 마지막으로 알린 콘텐츠. 새 콘텐츠가 늘어야 다시 알린다.
+    reminded: Option<(u64, Vec<LeagueMechanic>)>,
     active: Option<ActiveMap>,
     finished_seeded_instances: VecDeque<(String, u64)>,
     awaiting_name_generation: Option<u64>,
@@ -621,9 +620,7 @@ impl Default for MapTracker {
             game: Game::default(),
             track_side_areas: true,
             untracked_mechanics: Vec::new(),
-            portal_reminder: false,
-            reminded_generation: None,
-            pending_reminder: None,
+            reminded: None,
             active: None,
             finished_seeded_instances: VecDeque::new(),
             awaiting_name_generation: None,
@@ -663,15 +660,26 @@ impl MapTracker {
         self.untracked_mechanics = untracked;
     }
 
-    pub fn set_portal_reminder(&mut self, enabled: bool) {
-        self.portal_reminder = enabled;
-        if !enabled {
-            self.pending_reminder = None;
+    /// 게임 포털 키를 눌렀을 때 알릴 콘텐츠. 맵(또는 그 곁가지 지역) 안에서만 돌려주고,
+    /// 같은 판에서 이미 알린 목록과 같으면 다시 알리지 않는다.
+    pub fn portal_key_pressed(&mut self) -> Option<Vec<LeagueMechanic>> {
+        let active = self
+            .active
+            .as_ref()
+            .filter(|active| active.location != Location::Outside)?;
+        let mechanics: Vec<_> = active
+            .mechanics
+            .iter()
+            .copied()
+            .filter(|mechanic| mechanic.is_reminder_eligible())
+            .collect();
+        if mechanics.is_empty()
+            || self.reminded.as_ref() == Some(&(active.run_generation, mechanics.clone()))
+        {
+            return None;
         }
-    }
-
-    pub fn take_portal_reminder(&mut self) -> Option<Vec<LeagueMechanic>> {
-        self.pending_reminder.take()
+        self.reminded = Some((active.run_generation, mechanics.clone()));
+        Some(mechanics)
     }
 
     pub fn set_active_note(&mut self, generation: u64, raw: &str) -> bool {
@@ -814,22 +822,6 @@ impl MapTracker {
                     AreaKind::Hideout | AreaKind::Town | AreaKind::Other => {
                         self.awaiting_name_generation = None;
                         if let Some(active) = &mut self.active {
-                            if was_ticking
-                                && matches!(kind, AreaKind::Hideout | AreaKind::Town)
-                                && self.portal_reminder
-                                && self.reminded_generation != Some(active.run_generation)
-                            {
-                                let mechanics: Vec<_> = active
-                                    .mechanics
-                                    .iter()
-                                    .copied()
-                                    .filter(|mechanic| mechanic.is_reminder_eligible())
-                                    .collect();
-                                if !mechanics.is_empty() {
-                                    self.reminded_generation = Some(active.run_generation);
-                                    self.pending_reminder = Some(mechanics);
-                                }
-                            }
                             active.location = Location::Outside;
                         }
                         self.clock.stop();
@@ -957,7 +949,6 @@ impl MapTracker {
     }
 
     fn finalize_active(&mut self) -> bool {
-        self.pending_reminder = None;
         let Some(active) = self.active.take() else {
             return false;
         };
@@ -1007,7 +998,6 @@ impl MapTracker {
     }
 
     pub fn reset_session(&mut self, now: Instant, foreground: bool, input_age: Option<Duration>) {
-        self.pending_reminder = None;
         if !self.is_ticking()
             && let Some(active) = &self.active
         {

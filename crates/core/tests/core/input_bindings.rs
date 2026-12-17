@@ -12,6 +12,7 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Tab => 0x0F,
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'P') => 0x19,
+        KeyName::Letter(b'T') => 0x14,
         _ => return Err("no".into()),
     };
     Ok(ResolvedKey {
@@ -484,4 +485,22 @@ fn map_info_recall_binds_for_both_games_with_map_info_enabled() {
     );
     settings.map_info.enabled = false;
     assert_eq!(recall(&settings), None);
+}
+
+#[test]
+fn portal_reminder_observes_the_game_portal_key_without_eating_it() {
+    let mut settings = Settings::default();
+    settings.hotkeys.portal_reminder = Some(Hotkey::parse("T").unwrap());
+    let portal = |settings: &Settings| {
+        let tables = build_tables(settings, fake).unwrap();
+        [Mode::Default, Mode::Wheel].map(|mode| tables[mode as usize].get(0x14, 0))
+    };
+    let observed = Some(Binding {
+        action: ActionKey::PortalReminder,
+        consume: false,
+        kind: BindingKind::Observe,
+    });
+    assert_eq!(portal(&settings), [observed; 2]);
+    settings.map_tracker.enabled = false;
+    assert_eq!(portal(&settings), [None; 2]);
 }

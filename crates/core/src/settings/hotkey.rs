@@ -153,6 +153,7 @@ impl Default for Hotkeys {
             toggle_alarm: None,
             toggle_map_tracker: None,
             map_info_recall: None,
+            portal_reminder: None,
             fast_travel: None,
             custom_macros: None,
         }

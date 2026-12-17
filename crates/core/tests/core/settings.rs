@@ -1188,7 +1188,6 @@ fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
     assert!(!base.map_tracker.hide_when_paused);
     assert!(base.map_tracker.track_side_areas);
     assert!(base.map_tracker.untracked_mechanics.is_empty());
-    assert!(!base.map_tracker.portal_reminder);
 
     let mut pending = base.clone();
     pending.map_info.min_quantity = 999;
@@ -1197,8 +1196,7 @@ fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
     pending.map_tracker.hide_when_paused = true;
     pending.map_tracker.track_side_areas = false;
     pending.map_tracker.untracked_mechanics = vec!["harvest".into(), "blight".into()];
-    pending.map_tracker.portal_reminder = true;
-    assert_eq!(changed_count(&base, &pending), 7);
+    assert_eq!(changed_count(&base, &pending), 6);
     assert_eq!(
         save_settings(&path, &base, &pending, resolve).unwrap(),
         pending

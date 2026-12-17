@@ -228,6 +228,12 @@ impl RuntimeAppState {
                     }
                     continue;
                 }
+                if action.key == ActionKey::PortalReminder {
+                    if action.phase == ActionPhase::Press {
+                        return Some(MenuInput::PortalReminder);
+                    }
+                    continue;
+                }
                 if action.key == ActionKey::ToggleGuide {
                     if action.phase == ActionPhase::Press {
                         self.guide_open = !self.guide_open;
@@ -551,6 +557,8 @@ enum MenuInput {
         event: crate::ui::cheatsheets::CheatSheetEvent,
     },
     ToggleMapTracker,
+    /// 게임 포털 키. 키는 게임에도 그대로 전달된다.
+    PortalReminder,
     MapTracker {
         window_id: WindowId,
         generation: u64,
