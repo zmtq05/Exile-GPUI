@@ -743,14 +743,15 @@ fn quit_after_background_save_prevents_restart() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
     let dispatcher = TestDispatcher::new(0);
     let mut app = TestAppContext::build(dispatcher.clone(), None);
-    let (path, settings, _) = setup(&mut app, "before-restart", |_| {
+    let (path, settings, session) = setup(&mut app, "before-restart", |_| {
         STARTS.fetch_add(1, Ordering::Relaxed);
         Ok(())
     });
     settings.update(&mut app, |settings, cx| {
         let mut pending = settings.base.clone();
         pending.timing.copy_wait_ms = 110;
-        settings.submit_apply(&pending, SettingsSection::Advanced, cx);
+        let pack = session.read(cx).session.pack().clone();
+        settings.submit_apply(&pending, pack, SettingsSection::Advanced, cx);
     });
 
     while dispatcher.tick(true) {}
