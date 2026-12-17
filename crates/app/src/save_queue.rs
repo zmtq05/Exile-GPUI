@@ -12,7 +12,7 @@ use exile_core::{
     state::store::{StoreError, save_atomic_bytes},
     timer::CampaignCsv,
 };
-use exile_platform::file_id::{identity, open_shared};
+use exile_platform::file_id::identity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveDone {
@@ -34,17 +34,10 @@ struct PartialCsvWrite {
 }
 
 impl PartialCsvWrite {
-    fn can_resume(&self, path: &Path, current: &CsvPosition) -> io::Result<bool> {
-        let id = self.start.identity;
-        if current.identity != id || current.len != self.start.len + self.written as u64 {
-            return Ok(false);
-        }
-        let mut file = match open_shared(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
-        if identity(&file)? != id || file.metadata()?.len() != current.len {
+    fn can_resume(&self, file: &mut fs::File, current: &CsvPosition) -> io::Result<bool> {
+        if current.identity != self.start.identity
+            || current.len != self.start.len + self.written as u64
+        {
             return Ok(false);
         }
         let mut bytes = vec![0; self.written];
@@ -75,6 +68,40 @@ impl CsvBatch {
         debug_assert!(newer.partial.is_none());
         self.rows.push_str(&newer.rows);
     }
+
+    fn pending_write(&mut self, file: &mut fs::File) -> io::Result<PartialCsvWrite> {
+        let position = CsvPosition {
+            identity: identity(file)?,
+            len: file.metadata()?.len(),
+        };
+        if let Some(partial) = &self.partial
+            && !partial.can_resume(file, &position)?
+        {
+            self.partial = None;
+        }
+        if let Some(partial) = self.partial.take() {
+            return Ok(partial);
+        }
+
+        let mut payload = Vec::new();
+        if position.len == 0 {
+            payload.extend_from_slice("\u{FEFF}".as_bytes());
+            payload.extend_from_slice(self.header.as_bytes());
+        } else {
+            file.seek(SeekFrom::Start(position.len - 1))?;
+            let mut last = [0];
+            file.read_exact(&mut last)?;
+            if last != *b"\n" {
+                payload.push(b'\n');
+            }
+        }
+        Ok(PartialCsvWrite {
+            start: position,
+            payload,
+            written: 0,
+            rows_len: 0,
+        })
+    }
 }
 
 enum Operation {
@@ -85,22 +112,9 @@ enum Operation {
 
 fn write_csv_batch(
     writer: &mut impl Write,
-    position: CsvPosition,
+    mut pending: PartialCsvWrite,
     batch: &mut CsvBatch,
 ) -> io::Result<()> {
-    let mut pending = batch.partial.take().unwrap_or_else(|| {
-        let mut payload = Vec::new();
-        if position.len == 0 {
-            payload.extend_from_slice("\u{FEFF}".as_bytes());
-            payload.extend_from_slice(batch.header.as_bytes());
-        }
-        PartialCsvWrite {
-            start: position,
-            payload,
-            written: 0,
-            rows_len: 0,
-        }
-    });
     pending
         .payload
         .extend_from_slice(&batch.rows.as_bytes()[pending.rows_len..]);
@@ -127,19 +141,12 @@ fn write_csv_batch(
 
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
         .open(path)?;
-    let position = CsvPosition {
-        identity: identity(&file)?,
-        len: file.metadata()?.len(),
-    };
-    if let Some(partial) = &batch.partial
-        && !partial.can_resume(path, &position)?
-    {
-        batch.partial = None;
-    }
-    write_csv_batch(&mut file, position, batch)
+    let pending = batch.pending_write(&mut file)?;
+    write_csv_batch(&mut file, pending, batch)
 }
 
 #[derive(Default)]
@@ -503,29 +510,90 @@ mod tests {
     }
 
     #[test]
-    fn csv_partial_utf8_write_resumes_only_when_written_bytes_match() {
-        use std::os::windows::fs::OpenOptionsExt;
+    fn queued_csv_append_keeps_the_previous_map_row_and_its_line_ending() {
+        use exile_core::map_tracker::{MAP_RUNS_CSV_HEADER, parse_all_map_runs_csv};
 
-        struct ShortWriter {
-            file: fs::File,
-            remaining: usize,
+        let dir = TempDir::new();
+        let path = dir.0.join("map-runs.csv");
+        let first = format!("\u{feff}{MAP_RUNS_CSV_HEADER}first,MapTest,지도,80,21,0,1");
+        let second = "second,MapTest,지도,80,23,0,1\n";
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        for (ending, expected) in [("\n", "\n"), ("\r\n", "\r\n"), ("", "\n"), ("\r", "\r\n")] {
+            fs::write(&path, format!("{first}{ending}")).unwrap();
+            queue.append_csv(
+                path.clone(),
+                CampaignCsv {
+                    header: MAP_RUNS_CSV_HEADER.into(),
+                    row: second.into(),
+                },
+            );
+            assert!(rx.recv_blocking().unwrap().result.is_ok());
+            let contents = fs::read_to_string(&path).unwrap();
+            let times: Vec<_> = parse_all_map_runs_csv(&contents)
+                .iter()
+                .map(|run| run.elapsed_secs)
+                .collect();
+            assert_eq!(times, [23, 21], "line ending: {ending:?}");
+            assert_eq!(contents, format!("{first}{expected}{second}"));
         }
-        impl Write for ShortWriter {
-            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-                if self.remaining == 0 {
-                    return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
-                }
-                let written = self.file.write(&data[..self.remaining.min(data.len())])?;
-                self.remaining -= written;
-                Ok(written)
+    }
+
+    struct ShortWriter {
+        file: fs::File,
+        remaining: usize,
+    }
+    impl Write for ShortWriter {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.remaining == 0 {
+                return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
             }
-            fn flush(&mut self) -> io::Result<()> {
-                self.file.flush()
-            }
+            let written = self.file.write(&data[..self.remaining.min(data.len())])?;
+            self.remaining -= written;
+            Ok(written)
         }
+        fn flush(&mut self) -> io::Result<()> {
+            self.file.flush()
+        }
+    }
+
+    #[test]
+    fn csv_retry_resumes_after_writing_only_the_missing_line_ending() {
+        let dir = TempDir::new();
+        let path = dir.0.join("runs.csv");
+        fs::write(&path, "date,total\nold,1:00").unwrap();
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let mut batch = CsvBatch::from_csv(campaign_csv("new,2:00\n"));
+        let pending = batch.pending_write(&mut file).unwrap();
+        let mut writer = ShortWriter { file, remaining: 1 };
+        assert_eq!(
+            write_csv_batch(&mut writer, pending, &mut batch)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull,
+        );
+        drop(writer);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "date,total\nold,1:00\n");
+        batch.append_newer(CsvBatch::from_csv(campaign_csv("later,3:00\n")));
+        append_csv(&path, &mut batch).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "date,total\nold,1:00\nnew,2:00\nlater,3:00\n"
+        );
+    }
+
+    #[test]
+    fn csv_partial_utf8_write_resumes_only_when_written_bytes_match() {
+        #[cfg(windows)]
+        use std::os::windows::fs::OpenOptionsExt;
 
         enum Retry {
             Unchanged,
+            #[cfg(windows)]
             ReadSharingDenied,
             Replacement,
             Rewrite,
@@ -533,6 +601,7 @@ mod tests {
         let header = "\u{FEFF}date,total\n";
         for retry in [
             Retry::Unchanged,
+            #[cfg(windows)]
             Retry::ReadSharingDenied,
             Retry::Replacement,
             Retry::Rewrite,
@@ -540,23 +609,25 @@ mod tests {
             let dir = TempDir::new();
             let path = dir.0.join("runs.csv");
             fs::write(&path, header).unwrap();
-            let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            let mut file = fs::OpenOptions::new()
+                .read(true)
+                .append(true)
+                .open(&path)
+                .unwrap();
             let original_id = identity(&file).unwrap();
-            let position = CsvPosition {
-                identity: original_id,
-                len: header.len() as u64,
-            };
+            let mut batch = CsvBatch::from_csv(campaign_csv("0,첫째\n"));
+            let pending = batch.pending_write(&mut file).unwrap();
             let mut writer = ShortWriter {
                 file,
                 remaining: "0,".len() + 1,
             };
-            let mut batch = CsvBatch::from_csv(campaign_csv("0,첫째\n"));
-            assert!(write_csv_batch(&mut writer, position, &mut batch).is_err());
+            assert!(write_csv_batch(&mut writer, pending, &mut batch).is_err());
             drop(writer);
             let damaged = fs::read(&path).unwrap();
             assert!(std::str::from_utf8(&damaged).is_err());
             let existing_row = match retry {
                 Retry::Unchanged => "",
+                #[cfg(windows)]
                 Retry::ReadSharingDenied => {
                     let locked = fs::OpenOptions::new()
                         .append(true)
@@ -564,7 +635,8 @@ mod tests {
                         .open(&path)
                         .unwrap();
                     assert!(fs::OpenOptions::new().append(true).open(&path).is_ok());
-                    let verification_error = open_shared(&path).unwrap_err();
+                    let verification_error =
+                        exile_platform::file_id::open_shared(&path).unwrap_err();
                     let error = append_csv(&path, &mut batch).unwrap_err();
                     assert_eq!(error.raw_os_error(), verification_error.raw_os_error());
                     assert_eq!(
