@@ -477,6 +477,14 @@ struct Startup {
 }
 
 enum MenuInput {
+    RuneNinjaScanned(
+        u64,
+        Result<crate::rune_ninja::scan::RuneNinjaScanOutput, String>,
+    ),
+    RuneNinjaPricesLoaded(u64, Result<exile_core::rune_ninja::PriceSnapshot, String>),
+    RuneNinjaLeaguesLoaded(u64, Vec<exile_core::rune_ninja::NinjaLeague>),
+    RuneNinjaDisk(u64, crate::rune_ninja::economy::EconomyCache),
+    RuneNinjaDebugClose(u64),
     PresetsChanged,
     DatapackReady {
         patch: String,

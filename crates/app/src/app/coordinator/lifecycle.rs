@@ -505,6 +505,7 @@ impl Coordinator {
     }
 
     pub(super) fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
+        self.rune_ninja.release_hold(cx);
         self.close_cheatsheet(cx);
         self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
@@ -612,7 +613,8 @@ impl Coordinator {
         }
     }
 
-    async fn graceful_quit(self, cx: &mut AsyncApp) {
+    async fn graceful_quit(mut self, cx: &mut AsyncApp) {
+        self.rune_ninja.close_all(cx);
         let closed_at = Instant::now();
         let input_age = last_input_age();
         let Self {

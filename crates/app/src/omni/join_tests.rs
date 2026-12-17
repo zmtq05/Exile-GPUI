@@ -67,7 +67,9 @@ fn decide_for_test<'p>(
             },
             CaptureResult::NoMatch => CaptureResult::NoMatch,
             CaptureResult::Error(error) => CaptureResult::Error(error.clone()),
-            CaptureResult::FullClient(_) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
+            CaptureResult::FullClient(_) | CaptureResult::Region(_) => {
+                unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
+            }
         },
     )
 }
@@ -1209,4 +1211,52 @@ Allocates Doom (enchant)
         !matches!(&off, Decision::ItemMenu(menu) if menu.notes.iter().any(|note| note.starts_with("성유"))),
         "성유 / 감정 기능을 끄면 조합을 적지 않습니다"
     );
+}
+
+#[test]
+fn rune_ninja_routing() {
+    use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
+    let search = SearchStrings { lists: vec![] };
+    for (controller, id) in [(false, RUNESHAPING_ID), (true, RUNESHAPING_CONTROLLER_ID)] {
+        for (game, enabled, active) in [
+            (Game::Poe2, true, true),
+            (Game::Poe2, false, false),
+            (Game::Poe1, true, false),
+        ] {
+            let mut menu = MenuState::new(game);
+            menu.set_rune_ninja(enabled, controller);
+            assert_eq!(
+                super::search::detection_lists(game, &search, menu.rune_target)
+                    .any(|(key, _)| key == id),
+                active
+            );
+            if !enabled {
+                continue;
+            }
+            let request = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+            pending_capture(&mut menu, request);
+            assert!(menu.complete_capture(
+                request,
+                1,
+                CaptureResult::Detected { list_id: id.into() }
+            ));
+            assert!(menu.omni_copy(request, 1, None));
+            let effect = menu.omni_effect(
+                Default::default(),
+                1,
+                item,
+                &search,
+                || {
+                    Ok(CaptureContext {
+                        hdr: false,
+                        client_size: (1920, 1080),
+                        scale: 1.,
+                        method: CaptureMethod::GraphicsCapture,
+                    })
+                },
+                &TemplateCache::default(),
+            );
+            assert_eq!(matches!(effect, MenuEffect::RuneNinja), active);
+        }
+    }
 }
