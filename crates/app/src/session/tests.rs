@@ -1375,7 +1375,12 @@ fn campaign_start_rebinds_after_a_mule_but_town_and_party_do_not() {
         session.apply_log(&area(start), 3);
         assert_eq!(session.active_state().character_name, "FixtureMule");
         session.take_slot_saves();
+        // A new start on a bound slot waits for the player's answer before it rebinds.
         session.apply_log(&level("FixtureMain", 2), 4);
+        assert_eq!(session.active_state().character_name, "FixtureMule");
+        assert!(session.take_slot_saves().is_empty());
+        let token = session.pending_new_run_token().unwrap();
+        session.start_new_run(token).unwrap();
         assert_eq!(session.active_state().character_name, "FixtureMain");
         assert_eq!(session.take_slot_saves().len(), 1);
         session.apply_log(&level("FixtureParty", 2), 5);
