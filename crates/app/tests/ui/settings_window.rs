@@ -2103,6 +2103,147 @@ fn guide_rename_survives_a_settings_section_change() {
 }
 
 #[test]
+fn guide_rename_survives_switching_between_slots() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "First guide").unwrap();
+        assert_eq!(model.session.add_slot().unwrap(), 2);
+        model.session.rename_slot(2, "Second guide").unwrap();
+        model.session.select_slot(1).unwrap();
+        cx.notify();
+    });
+    let session = opened.session.downgrade();
+    let _subscription = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
+            session
+                .update(cx, |model, cx| {
+                    match event {
+                        CharacterEvent::Select(slot) => model.session.select_slot(*slot).unwrap(),
+                        CharacterEvent::Rename { slot, name } => {
+                            model.session.rename_slot(*slot, name).unwrap();
+                        }
+                        _ => return,
+                    }
+                    cx.notify();
+                })
+                .unwrap();
+        })
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    assert!(opened.shows("character-rename-save"));
+    assert!(opened.shows("character-rename-cancel"));
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Edited first guide");
+    opened.click("character-slot-2");
+    assert!(opened.shows("character-slot-rail-2"));
+    assert!(
+        opened.shows("character-rename-save"),
+        "selecting another guide must keep the edited name"
+    );
+    assert!(opened.shows("character-rename-cancel"));
+    right_click(&mut opened, "character-slot-2");
+    assert!(!opened.shows("settings-menu-rename"));
+
+    opened.click("character-slot-1");
+    opened.click("character-rename-input");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-name-1:1. Edited first guide"));
+
+    right_click(&mut opened, "character-slot-2");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input(" cancelled");
+    opened.click("character-rename-cancel");
+    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-name-2:2. Second guide"));
+
+    right_click(&mut opened, "character-slot-2");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Edited second guide");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-name-2:2. Edited second guide"));
+}
+
+#[test]
+fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(opened.cx, |model, cx| {
+        assert_eq!(model.session.add_slot().unwrap(), 2);
+        cx.notify();
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Old draft");
+    opened.click("settings-section-고급");
+
+    opened.session.update(opened.cx, |model, cx| {
+        let epoch = model.session.slot_epoch(1);
+        model.session.delete_slot(1).unwrap();
+        assert_eq!(model.session.add_slot().unwrap(), 1);
+        model.session.rename_slot(1, "Replacement guide").unwrap();
+        model.session.select_slot(2).unwrap();
+        assert_ne!(model.session.slot_epoch(1), epoch);
+        cx.notify();
+    });
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-character");
+    assert!(
+        !opened.shows("character-rename"),
+        "a replacement guide must not get the deleted guide's draft"
+    );
+    assert!(opened.shows("character-slot-name-1:1. Replacement guide"));
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn guide_rename_survives_a_pob_import_into_the_same_slot() {
+    use exile_app::slots::{ImportTarget, ImportedPob};
+    use exile_core::guide::Bandit;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+    let mut pob = exile_core::pob::parse(raw, &pack).unwrap();
+    pob.bandit = Bandit::Alira;
+    let token = opened.session.update(opened.cx, |model, _| {
+        assert_ne!(model.session.active_state().conditions.bandit, pob.bandit);
+        model.session.begin_import(ImportTarget::Current).unwrap()
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Edited guide");
+
+    opened.session.update(opened.cx, |model, cx| {
+        assert!(model.session.finish_import(
+            token,
+            Ok(ImportedPob {
+                raw: raw.into(),
+                pob
+            }),
+            "synthetic"
+        ));
+        assert_eq!(model.session.slot_epoch(1), Some(token.epoch));
+        cx.notify();
+    });
+    opened.click("settings-close");
+    assert!(
+        opened.shows("settings-close-warning"),
+        "a PoB import into the same guide must keep the edited name"
+    );
+}
+
+#[test]
 fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     use exile_app::ui::character_settings::CharacterEvent;
 

@@ -88,10 +88,18 @@ pub struct CharacterSettings {
 
 struct SlotRename {
     slot: u8,
+    epoch: u64,
     initial_name: String,
     input: Entity<TextInput>,
     _submit: Subscription,
 }
+
+impl SlotRename {
+    fn is_current(&self, session: &Session) -> bool {
+        session.slot_epoch(self.slot) == Some(self.epoch)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharacterModal {
     PermanentBonuses,
@@ -142,8 +150,7 @@ impl CharacterSettings {
                 let current_slot = session.active_slot();
                 let current_conditions = session.active_state().conditions;
                 if slot != current_slot || conditions != current_conditions {
-                    this.draft = None;
-                    this.rename = None;
+                    this.reset_view_drafts(cx);
                     slot = current_slot;
                     conditions = current_conditions;
                 }
@@ -152,7 +159,7 @@ impl CharacterSettings {
             if this
                 .rename
                 .as_ref()
-                .is_some_and(|rename| session.slot_state(rename.slot).is_none())
+                .is_some_and(|rename| !rename.is_current(session))
             {
                 this.rename = None;
             }
@@ -174,7 +181,7 @@ impl CharacterSettings {
         cx.notify();
     }
 
-    pub(crate) fn leave_section(&mut self, cx: &App) {
+    pub(crate) fn reset_view_drafts(&mut self, cx: &App) {
         self.draft = None;
         if !self.has_unsaved_guide_name(cx) {
             self.rename = None;
@@ -192,9 +199,13 @@ impl CharacterSettings {
     }
 
     pub fn start_rename(&mut self, slot: u8, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.model.read(cx).session.slot_state(slot) else {
+        let session = &self.model.read(cx).session;
+        let Some(state) = session.slot_state(slot) else {
             return;
         };
+        let epoch = session
+            .slot_epoch(slot)
+            .expect("occupied slot has an epoch");
         let name = if state.guide_name.is_empty() {
             state.character_name.clone()
         } else {
@@ -207,6 +218,7 @@ impl CharacterSettings {
         });
         self.rename = Some(SlotRename {
             slot,
+            epoch,
             initial_name: input.read(cx).text().to_owned(),
             input,
             _submit: submit,
@@ -215,13 +227,16 @@ impl CharacterSettings {
     }
 
     fn commit_rename(&mut self, cx: &mut Context<Self>) {
-        if let Some(rename) = self.rename.take() {
+        let Some(rename) = self.rename.take() else {
+            return;
+        };
+        if rename.is_current(&self.model.read(cx).session) {
             cx.emit(CharacterEvent::Rename {
                 slot: rename.slot,
                 name: rename.input.read(cx).text().to_owned(),
             });
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn cancel_rename(&mut self, cx: &mut Context<Self>) {
@@ -284,10 +299,11 @@ impl CharacterSettings {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let number = row.number;
-        if let Some(rename) = self.rename.as_ref().filter(|rename| rename.slot == number) {
+        let selected = number == active;
+        let rename = self.rename.as_ref().filter(|rename| rename.slot == number);
+        if selected && let Some(rename) = rename {
             return self.rename_row(rename, scale, cx);
         }
-        let selected = number == active;
         let status = slot_status(&row);
         let label = guide_row_label(number, &row.label);
         let pick = div()
@@ -336,7 +352,8 @@ impl CharacterSettings {
                         ),
                 )
             });
-        widgets::settings_control_hover(widgets::settings_choice(false, theme, scale), selected)
+        let base = widgets::settings_choice(false, theme, scale);
+        let choice = widgets::settings_control_hover(base, selected)
             .pl_0()
             .pr_0()
             .w_full()
@@ -366,7 +383,15 @@ impl CharacterSettings {
                 generation,
                 true,
                 cx,
-            ))
+            ));
+        if let Some(rename) = rename {
+            column()
+                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                .child(choice)
+                .child(self.rename_row(rename, scale, cx))
+        } else {
+            choice
+        }
     }
 
     fn rename_row(&self, rename: &SlotRename, scale: f32, cx: &Context<Self>) -> Div {
@@ -376,7 +401,14 @@ impl CharacterSettings {
             .px(theme.px(8., scale))
             .py(theme.px(4., scale))
             .debug_selector(|| "character-rename".into())
-            .child(div().flex().flex_1().min_w_0().child(rename.input.clone()))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .debug_selector(|| "character-rename-input".into())
+                    .child(rename.input.clone()),
+            )
             .child(
                 widgets::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
                     .id("rename-save")
