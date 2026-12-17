@@ -611,8 +611,11 @@ impl Session {
         self.bank.current().pob.as_ref()
     }
 
-    pub fn selected_raw_pob(&self) -> Option<&str> {
-        self.active_state()
+    pub fn raw_pob(&self, slot: u8) -> Option<&str> {
+        self.bank
+            .entries
+            .get(&slot)?
+            .state
             .pob
             .as_ref()
             .map(|pob| pob.raw.as_str())
@@ -711,18 +714,21 @@ impl Session {
         Ok(slot)
     }
 
-    /// Copies the active guide's build into a free slot with a fresh run and switches to it.
-    pub fn duplicate_slot(&mut self) -> Result<u8, UiNotice> {
+    /// Copies `source`'s build into a free slot with a fresh run. Only copying the active
+    /// guide switches to the copy.
+    pub fn duplicate_slot(&mut self, source: u8) -> Result<u8, UiNotice> {
         let slot = self
             .bank
-            .duplicate(&self.pack, &self.guide, self.guide_enabled)?;
-        self.select_slot(slot)?;
+            .duplicate(source, &self.pack, &self.guide, self.guide_enabled)?;
+        if source == self.bank.active {
+            self.select_slot(slot)?;
+        }
         Ok(slot)
     }
 
-    /// Names the active guide. An empty name falls back to the character name.
-    pub fn rename_slot(&mut self, name: &str) -> Result<(), UiNotice> {
-        let runtime = self.bank.current_mut();
+    /// Names a guide. An empty name falls back to the character name.
+    pub fn rename_slot(&mut self, slot: u8, name: &str) -> Result<(), UiNotice> {
+        let runtime = self.bank.slot_mut(slot)?;
         if !runtime.writable {
             return Err(read_only());
         }

@@ -49,7 +49,7 @@ fn presets_are_separate_from_slots() {
         Err(PresetError::EmptyName)
     );
     assert_eq!(
-        book.duplicate_active(&"가".repeat(25)),
+        book.duplicate(DEFAULT_PRESET_ID, &"가".repeat(25)),
         Err(PresetError::NameTooLong)
     );
     assert_eq!(
@@ -64,14 +64,14 @@ fn presets_are_separate_from_slots() {
         book.set_active_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe)),
         Ok(true)
     );
-    let id = book.duplicate_active(" 복사 ").unwrap();
+    let id = book.duplicate(DEFAULT_PRESET_ID, " 복사 ").unwrap();
     assert_eq!(book.active_id(), id);
     assert_eq!(book.select(&id), Ok(false));
     assert_eq!(book.select("missing"), Err(PresetError::NotFound));
     assert_eq!(book.select(DEFAULT_PRESET_ID), Ok(true));
     assert_eq!(book.select(&id), Ok(true));
     assert_eq!(book.rename(&id, "복사"), Ok(false));
-    assert!(book.reset_active());
+    assert_eq!(book.reset(&id), Ok(true));
     book.delete(&id).unwrap();
     assert_eq!(book.active_id(), DEFAULT_PRESET_ID);
     assert_eq!(book.active().data.len(), 1);
@@ -85,15 +85,49 @@ fn presets_are_separate_from_slots() {
     assert!(book.active().data.is_empty());
     assert_eq!(book.set_active_danger("reflect_phys", None), Ok(false));
     while book.can_add() {
-        book.duplicate_active("추가").unwrap();
+        book.duplicate(DEFAULT_PRESET_ID, "추가").unwrap();
     }
     assert_eq!(book.presets().len(), 9);
-    assert_eq!(book.duplicate_active("초과"), Err(PresetError::Full));
+    assert_eq!(
+        book.duplicate(DEFAULT_PRESET_ID, "초과"),
+        Err(PresetError::Full)
+    );
+}
+
+#[test]
+fn duplicate_keeps_active_unless_source_is_active() {
+    use exile_core::state::*;
+    let mut book = MapModPresets::default();
+    let other = book.add("다른", Default::default()).unwrap();
+    book.select(DEFAULT_PRESET_ID).unwrap();
+    book.duplicate(&other, "복사").unwrap();
+    assert_eq!(book.active_id(), DEFAULT_PRESET_ID);
+    let copy = book.duplicate(DEFAULT_PRESET_ID, "활성 복사").unwrap();
+    assert_eq!(book.active_id(), copy);
+    assert_eq!(book.duplicate("missing", "x"), Err(PresetError::NotFound));
+}
+
+#[test]
+fn reset_and_can_reset_target_inactive_presets() {
+    use exile_core::state::*;
+    let mut book = MapModPresets::default();
+    book.set_active_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
+        .unwrap();
+    let dirty = book.active_id().to_owned();
+    book.add("비어 있음", Default::default()).unwrap();
+    let clean = book.active_id().to_owned();
+    assert!(book.can_reset(&dirty) && !book.can_reset(&clean));
+    assert!(!book.can_reset("missing"));
+    assert_eq!(book.reset(&clean), Ok(false));
+    assert_eq!(book.reset("missing"), Err(PresetError::NotFound));
+    assert_eq!(book.reset(&dirty), Ok(true));
+    assert!(!book.can_reset(&dirty));
+    assert_eq!(book.active_id(), clean);
 }
 
 #[test]
 fn explicit_empty_ranks_survive_reload() {
-    use exile_core::state::BetrayalPresets;
+    use exile_core::state::{BetrayalPresets, DEFAULT_PRESET_ID};
     let mut book = BetrayalPresets::default();
     assert_eq!(book.active().data, None);
     for key in exile_core::cheatsheets::default_reward_ranks().into_keys() {
@@ -102,9 +136,9 @@ fn explicit_empty_ranks_survive_reload() {
     let mut restored: BetrayalPresets =
         serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
     assert_eq!(restored.active().data, Some(BTreeMap::new()));
-    assert!(restored.reset_active_ranks());
+    assert_eq!(restored.reset(DEFAULT_PRESET_ID), Ok(true));
     assert_eq!(restored.active().data, None);
-    assert!(!restored.reset_active_ranks());
+    assert_eq!(restored.reset(DEFAULT_PRESET_ID), Ok(false));
 }
 
 impl TestDir {

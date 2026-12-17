@@ -248,12 +248,20 @@ impl PresetModel {
             .edit(|book| Ok(book.set_active_rank(key, rank)))
     }
 
-    pub fn reset_active_map_mods(&mut self) -> Result<bool, UiNotice> {
-        self.map_mods.edit(|book| Ok(book.reset_active()))
+    pub fn reset_map_mod_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
+        self.map_mods.edit(|book| book.reset(id))
     }
 
-    pub fn reset_active_betrayal_ranks(&mut self) -> Result<bool, UiNotice> {
-        self.betrayal.edit(|book| Ok(book.reset_active_ranks()))
+    pub fn can_reset_map_mod_preset(&self, id: &str) -> bool {
+        self.map_mods.book.can_reset(id)
+    }
+
+    pub fn reset_betrayal_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
+        self.betrayal.edit(|book| book.reset(id))
+    }
+
+    pub fn can_reset_betrayal_preset(&self, id: &str) -> bool {
+        self.betrayal.book.can_reset(id)
     }
 
     pub fn map_mod_book(&self) -> &MapModPresets {
@@ -344,6 +352,7 @@ impl PresetModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::state::DEFAULT_PRESET_ID;
 
     #[test]
     fn betrayal_round_trip_invalidates_digits_but_keeps_the_duplicate_source() {
@@ -360,10 +369,42 @@ mod tests {
         assert!(model.betrayal_revision() > revision);
         model.select_betrayal_preset(&other).unwrap();
         model.duplicate_betrayal_preset(&source, "copy").unwrap();
+        assert_eq!(model.betrayal_book().active_id(), other);
+        let copy = model.betrayal_book().presets().last().unwrap().id.clone();
+        model.select_betrayal_preset(&copy).unwrap();
         assert_eq!(
             model.active_betrayal_ranks().unwrap()["cell"],
             RewardRank::First
         );
+    }
+
+    #[test]
+    fn inactive_preset_duplicate_and_reset_keep_the_active_preset() {
+        let mut model = PresetModel::default();
+        model.add_map_mod_preset("other").unwrap();
+        let other = model.map_mod_book().active_id().to_owned();
+        model
+            .set_active_map_mod_danger("reflect_phys", Some(ModDanger::Safe))
+            .unwrap();
+        model.select_map_mod_preset(DEFAULT_PRESET_ID).unwrap();
+        assert!(model.can_reset_map_mod_preset(&other));
+        assert!(!model.can_reset_map_mod_preset(DEFAULT_PRESET_ID));
+        model.duplicate_map_mod_preset(&other, "copy").unwrap();
+        assert_eq!(model.map_mod_book().active_id(), DEFAULT_PRESET_ID);
+        assert_eq!(model.reset_map_mod_preset(&other), Ok(true));
+        assert!(!model.can_reset_map_mod_preset(&other));
+        assert_eq!(model.map_mod_book().active_id(), DEFAULT_PRESET_ID);
+        model
+            .duplicate_map_mod_preset(DEFAULT_PRESET_ID, "mine")
+            .unwrap();
+        assert_ne!(model.map_mod_book().active_id(), DEFAULT_PRESET_ID);
+
+        model
+            .set_active_betrayal_rank("cell".into(), Some(RewardRank::First))
+            .unwrap();
+        assert!(model.can_reset_betrayal_preset(DEFAULT_PRESET_ID));
+        assert_eq!(model.reset_betrayal_preset(DEFAULT_PRESET_ID), Ok(true));
+        assert!(!model.can_reset_betrayal_preset(DEFAULT_PRESET_ID));
     }
 
     #[test]

@@ -1,9 +1,9 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::{ButtonPress, InputPress, context_menu::MenuTarget};
 use exile_core::settings::{
     FieldError, Hotkey, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey, SettingKey::*,
     VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
 };
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 
 use super::{
     super::SettingsWindow,
@@ -13,7 +13,7 @@ use super::{
     reorder::{self, DraggedRow},
     state::Recording,
 };
-use crate::copy::{action, feature, status};
+use crate::copy::{action, feature, menu, status};
 use crate::ui::{
     hotkey_record::{allows_esc, cancel_hint},
     pending_settings::PendingValue,
@@ -204,35 +204,6 @@ impl SettingsWindow {
             .map(move |&(key, value)| self.key_row(key, value(keys), scale, cx))
     }
 
-    pub(super) fn remove_button(
-        &self,
-        key: SettingKey,
-        prefix: &str,
-        i: usize,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let theme = cx.global::<Theme>();
-        let enabled = !self.edits.is_saving();
-        bind_edit_button(
-            widgets::settings_control(
-                action::DELETE,
-                widgets::ButtonKind::Danger.enabled(enabled),
-                theme,
-                scale,
-            ),
-            format!("{prefix}-remove"),
-            enabled,
-            cx,
-            move |this, cx| {
-                this.edits.remove_list_item(key, i);
-                cx.notify();
-            },
-        )
-        .h(theme.px(26., scale))
-        .px(theme.px(7., scale))
-    }
-
     pub(super) fn reorder_row(
         &self,
         row: Div,
@@ -245,8 +216,7 @@ impl SettingsWindow {
         let group = dragged.group();
         let index = dragged.index();
         let row = dragged.measure(row.flex_1().min_w_0());
-        let grip = reorder::grip(dragged, !self.edits.is_saving(), false, theme, scale)
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press));
+        let grip = reorder::grip(dragged, !self.edits.is_saving(), false, theme, scale);
         reorder::drop_target(
             div()
                 .flex()
@@ -254,7 +224,19 @@ impl SettingsWindow {
                 .w_full()
                 .gap(theme.px(4., scale))
                 .child(grip)
-                .child(row),
+                .child(row)
+                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.open_menu(
+                            MenuTarget::ListRow { key, index },
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
             group,
             index,
             true,
@@ -344,6 +326,7 @@ impl SettingsWindow {
             .flex_col()
             .w_full()
             .gap(theme.px(3., scale))
+            .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
             .children(names.iter().enumerate().map(|(index, name)| {
                 let prefix = format!("settings-game_exe_names-{index}");
                 let dragged = DraggedRow::new("settings-game_exe_names", index, single_line(name));
@@ -360,8 +343,7 @@ impl SettingsWindow {
                             .truncate()
                             .debug_selector(|| prefix.clone())
                             .child(single_line(name)),
-                    )
-                    .child(self.remove_button(GameExeNames, &prefix, index, scale, cx));
+                    );
                 self.reorder_row(row, dragged, GameExeNames, scale, cx)
             }))
             .child(

@@ -11,7 +11,6 @@ use gpui::{Context, Div, FontWeight, Window, div, point, prelude::*, px};
 impl SettingsWindow {
     pub(super) fn open_character_modal(&mut self, modal: CharacterModal, cx: &mut Context<Self>) {
         self.edits.cancel_recording();
-        self.character.update(cx, |v, _| v.cancel_hold());
         self.character_modal = Some(modal);
         self.modal_active_slot = self.session.read(cx).session.active_slot();
         self.modal_scroll.set_offset(point(px(0.), px(0.)));

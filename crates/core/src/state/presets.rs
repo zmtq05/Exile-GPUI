@@ -164,18 +164,18 @@ impl<T> PresetBook<T> {
         self.active.clone_from(&id);
         Ok(id)
     }
-    pub fn duplicate_active(&mut self, name: &str) -> Result<String, PresetError>
-    where
-        T: Clone,
-    {
-        self.duplicate(&self.active.clone(), name)
-    }
+    /// 원본이 활성 프리셋일 때만 복사본을 활성으로 바꾼다.
     pub fn duplicate(&mut self, source_id: &str, name: &str) -> Result<String, PresetError>
     where
         T: Clone,
     {
         let source = &self.presets[self.index(source_id)?];
-        self.add(name, source.data.clone())
+        let previous = (source_id != self.active).then(|| self.active.clone());
+        let id = self.add(name, source.data.clone())?;
+        if let Some(previous) = previous {
+            self.active = previous;
+        }
+        Ok(id)
     }
     pub fn rename(&mut self, id: &str, name: &str) -> Result<bool, PresetError> {
         let name = checked_name(name)?;
@@ -198,17 +198,25 @@ impl<T> PresetBook<T> {
         }
         Ok(())
     }
-    pub fn reset_active(&mut self) -> bool
+    pub fn can_reset(&self, id: &str) -> bool
     where
         T: Default + PartialEq,
     {
-        let data = &mut self.active_mut().data;
+        self.index(id)
+            .is_ok_and(|i| self.presets[i].data != T::default())
+    }
+    pub fn reset(&mut self, id: &str) -> Result<bool, PresetError>
+    where
+        T: Default + PartialEq,
+    {
+        let i = self.index(id)?;
+        let data = &mut self.presets[i].data;
         let default = T::default();
         if *data == default {
-            return false;
+            return Ok(false);
         }
         *data = default;
-        true
+        Ok(true)
     }
 }
 
@@ -250,8 +258,5 @@ impl BetrayalPresets {
             Some(value) => ranks.insert(key, value) != Some(value),
             None => ranks.remove(&key).is_some(),
         }
-    }
-    pub fn reset_active_ranks(&mut self) -> bool {
-        self.active_mut().data.take().is_some()
     }
 }

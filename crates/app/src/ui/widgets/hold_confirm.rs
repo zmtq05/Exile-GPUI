@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, ElementId, FontWeight, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, canvas, div, prelude::*, relative,
+    MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, relative,
 };
 
 use super::super::theme::*;
@@ -186,7 +186,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                             );
                             match release {
                                 HoldRelease::Confirmed(target) => {
-                                    (owner.confirmed)(view, target, cx);
+                                    (owner.confirmed)(view, target, window, cx);
                                 }
                                 HoldRelease::TooShort | HoldRelease::Canceled => {}
                             }
@@ -226,7 +226,7 @@ pub(crate) struct HoldButton<T> {
 pub(crate) struct HoldOwner<V, T: 'static> {
     pub(crate) hold: fn(&mut V) -> &mut HoldConfirm<T>,
     pub(crate) generation: fn(&V, &App) -> u64,
-    pub(crate) confirmed: fn(&mut V, T, &mut Context<V>),
+    pub(crate) confirmed: fn(&mut V, T, &mut Window, &mut Context<V>),
 }
 
 impl<V, T> Clone for HoldOwner<V, T> {

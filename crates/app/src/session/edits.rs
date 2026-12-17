@@ -78,13 +78,13 @@ impl Session {
         self.other_characters.clear();
     }
 
-    /// Reset the current slot's progress, permanent bonuses, acquired gems, tree stage, and character name,
+    /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, and character name,
     /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
-    pub fn reset_progress(&mut self) -> Result<(), UiNotice> {
-        if !self.bank.current().writable {
+    pub fn reset_progress(&mut self, slot: u8) -> Result<(), UiNotice> {
+        let runtime = self.bank.slot_mut(slot)?;
+        if !runtime.writable {
             return Err(read_only());
         }
-        let runtime = self.bank.current_mut();
         let old_acquired = std::mem::take(&mut runtime.state.acquired);
         let mut notices = Vec::new();
         let build = build_plan(
@@ -112,10 +112,14 @@ impl Session {
         runtime.progress = Progress::start(&view);
         runtime.build = build;
         runtime.dirty = true;
-        self.pending_character = None;
+        self.pending_character
+            .take_if(|pending| pending.slot == slot);
         self.notices.extend(notices);
-        self.refresh_guide_page_warning();
-        self.confirm_edit();
+        if slot == self.bank.active {
+            self.refresh_guide_page_warning();
+        }
+        self.bank.invalidate_import(slot);
+        self.advance_view();
         Ok(())
     }
 
@@ -133,7 +137,7 @@ impl Session {
                 NoticeLevel::Info,
             ));
         };
-        if let Err(error) = self.reset_progress() {
+        if let Err(error) = self.reset_progress(active) {
             self.pending_character = Some(pending);
             return Err(error);
         }

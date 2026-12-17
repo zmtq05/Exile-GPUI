@@ -150,8 +150,8 @@ impl NotepadStore {
         }
     }
 
-    pub fn toggle_pin(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+    pub fn toggle_pin(&mut self, index: usize) {
+        if let Some(tab) = self.tabs.get_mut(index) {
             tab.pinned = !tab.pinned;
         }
     }
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(notes.active_tab, MAX_NOTE_TABS - 1);
         notes.select_tab(1);
         notes.rename_tab("준\n비");
-        notes.toggle_pin();
+        notes.toggle_pin(notes.active_tab);
         for _ in 0..MAX_NOTE_LINES {
             notes.add_line();
         }

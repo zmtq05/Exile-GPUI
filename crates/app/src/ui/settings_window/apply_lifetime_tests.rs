@@ -449,7 +449,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     let close = cx.debug_bounds("settings-close").unwrap();
     for selector in [
         "settings-game_exe_names-0-handle",
-        "settings-game_exe_names-0-remove",
+        "settings-game_exe_names-0",
         "settings-game_exe_names-add-disabled",
     ] {
         let control = cx.debug_bounds(selector).unwrap();
@@ -786,14 +786,14 @@ fn reopening_during_apply_shows_the_saving_band() {
         cx.debug_bounds("settings-preset-map-new-disabled")
             .is_some()
     );
+    right_click(cx, map_chip("default"));
     assert!(
-        cx.debug_bounds("settings-preset-map-duplicate-disabled")
+        cx.debug_bounds("settings-menu-duplicate-disabled")
             .is_some()
     );
-    assert!(
-        cx.debug_bounds("settings-preset-map-rename-disabled")
-            .is_some()
-    );
+    assert!(cx.debug_bounds("settings-menu-rename-disabled").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("settings-menu").is_none());
 
     drop(gate);
     cx.run_until_parked();
@@ -1023,6 +1023,38 @@ fn open_guide_with_key_conflict(
     (path, handle)
 }
 
+fn right_click(cx: &mut VisualTestContext, id: &'static str) {
+    let center = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} is not rendered"))
+        .center();
+    cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn map_chip(id: &str) -> &'static str {
+    match id {
+        "default" => "settings-preset-map-chip-default",
+        "p1" => "settings-preset-map-chip-p1",
+        "p2" => "settings-preset-map-chip-p2",
+        _ => panic!("unknown map preset {id}"),
+    }
+}
+
+/// 프리셋 칩을 우클릭해 메뉴를 열고 항목을 클릭한다.
+fn preset_menu_click(cx: &mut VisualTestContext, chip: &str, slug: &str) {
+    right_click(cx, map_chip(chip));
+    click(
+        cx,
+        match slug {
+            "rename" => "settings-menu-rename",
+            "duplicate" => "settings-menu-duplicate",
+            _ => panic!("unknown preset action {slug}"),
+        },
+    );
+}
+
 fn click(cx: &mut VisualTestContext, id: &'static str) {
     let center = cx
         .debug_bounds(id)
@@ -1212,7 +1244,8 @@ fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
     let before = list(cx);
     assert!(before.len() >= 2);
 
-    click(cx, "settings-fast_travel-0-remove");
+    right_click(cx, "settings-fast_travel-0:kingsmarch");
+    click(cx, "settings-menu-delete");
     assert_eq!(list(cx), before[1..]);
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
     assert!(cx.debug_bounds("settings-custom-deleted").is_none());
@@ -1220,8 +1253,10 @@ fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
     assert_eq!(list(cx), before);
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
 
-    click(cx, "settings-fast_travel-0-remove");
-    click(cx, "settings-fast_travel-0-remove");
+    right_click(cx, "settings-fast_travel-0:kingsmarch");
+    click(cx, "settings-menu-delete");
+    right_click(cx, "settings-fast_travel-0:monastery");
+    click(cx, "settings-menu-delete");
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
     click(cx, "settings-revert");
     assert_eq!(list(cx), before);
@@ -1391,7 +1426,7 @@ fn preset_draft_blocks_apply_until_cancel_or_save() {
     click(cx, "settings-map_info-enabled");
     assert!(cx.debug_bounds("settings-apply").is_some());
     for action in ["settings-preset-map-cancel", "settings-preset-map-save"] {
-        click(cx, "settings-preset-map-rename");
+        preset_menu_click(cx, "default", "rename");
         assert!(cx.debug_bounds("settings-apply-disabled").is_some());
         assert!(cx.debug_bounds("settings-apply-preset-dirty").is_some());
         click(cx, "settings-apply-disabled");
@@ -1415,13 +1450,9 @@ fn preset_draft_survives_escape_and_cannot_be_replaced_in_another_section() {
     click(cx, "settings-section-치트시트");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    for id in [
-        "settings-preset-betrayal-new-disabled",
-        "settings-preset-betrayal-duplicate-disabled",
-        "settings-preset-betrayal-rename-disabled",
-    ] {
-        click(cx, id);
-    }
+    click(cx, "settings-preset-betrayal-new-disabled");
+    right_click(cx, "settings-preset-betrayal-chip-default");
+    assert!(cx.debug_bounds("settings-menu").is_none());
     click(cx, "settings-section-지도 정보");
     click(cx, "settings-preset-map-save");
     handle
@@ -1450,7 +1481,7 @@ fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
         cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
             .is_some()
     );
-    click(cx, "settings-preset-map-duplicate");
+    preset_menu_click(cx, "p1", "duplicate");
     presets.update(cx, |model, cx| {
         model.select_map_mod_preset("default").unwrap();
         cx.notify();
@@ -1460,9 +1491,15 @@ fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
     assert!(cx.debug_bounds("settings-preset-map-chip-p2").is_some());
     assert!(
         cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_none(),
+        "copying an inactive preset keeps the active one"
+    );
+    click(cx, "settings-preset-map-chip-p2");
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
             .is_some()
     );
-    click(cx, "settings-preset-map-duplicate");
+    preset_menu_click(cx, "p2", "duplicate");
     presets.update(cx, |model, cx| {
         model.delete_map_mod_preset("p2").unwrap();
         cx.notify();
@@ -1496,7 +1533,7 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
             .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
             .unwrap()
     );
-    click(cx, "settings-preset-map-rename");
+    preset_menu_click(cx, "default", "rename");
     assert!(
         !handle
             .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
@@ -1510,4 +1547,861 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
             .unwrap()
     );
     std::fs::remove_file(path).unwrap();
+}
+
+fn hold(cx: &mut VisualTestContext, id: &'static str, ms: u64) {
+    let center = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} is not rendered"))
+        .center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+struct MenuFixture {
+    path: PathBuf,
+    handle: WindowHandle<SettingsWindow>,
+    presets: Entity<crate::presets::PresetModel>,
+}
+
+/// 지도 모드 구역에 기본 프리셋과 위험도를 바꾼 `p1`, 바꾸지 않은 `p2`가 있고 기본이 활성인 창.
+fn menu_fixture(app: &mut TestAppContext, case: &str) -> MenuFixture {
+    let (path, handle) = open_section(app, case, SettingsSection::MapInfo);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    activate(cx);
+    let presets = handle
+        .read_with(cx, |view, _| view.presets.clone())
+        .unwrap();
+    presets.update(cx, |model, cx| {
+        model.add_map_mod_preset("one").unwrap();
+        model
+            .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
+            .unwrap();
+        model.add_map_mod_preset("two").unwrap();
+        model.select_map_mod_preset("default").unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    MenuFixture {
+        path,
+        handle,
+        presets,
+    }
+}
+
+impl MenuFixture {
+    fn book(&self, cx: &VisualTestContext) -> (String, Vec<(String, String)>, bool) {
+        self.presets.read_with(cx, |model, _| {
+            let book = model.map_mod_book();
+            (
+                book.active_id().to_owned(),
+                book.presets()
+                    .iter()
+                    .map(|p| (p.id.clone(), p.name.clone()))
+                    .collect(),
+                model.can_reset_map_mod_preset("p1"),
+            )
+        })
+    }
+}
+
+#[test]
+fn menu_acts_on_inactive_presets_and_only_duplicating_the_active_one_switches() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "menu-inactive");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+
+    preset_menu_click(cx, "p1", "rename");
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input("renamed");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (active, presets, _) = fixture.book(cx);
+    assert_eq!(active, "default");
+    assert!(presets.contains(&("p1".into(), "renamed".into())));
+
+    preset_menu_click(cx, "p1", "duplicate");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (active, presets, _) = fixture.book(cx);
+    assert_eq!((active.as_str(), presets.len()), ("default", 4));
+
+    right_click(cx, map_chip("p1"));
+    hold(cx, "settings-menu-reset-hold", 499);
+    assert!(cx.debug_bounds("settings-menu").is_some());
+    assert!(fixture.book(cx).2, "499ms hold must not reset");
+    hold(cx, "settings-menu-reset-hold", 500);
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    let (active, _, can_reset) = fixture.book(cx);
+    assert_eq!((active.as_str(), can_reset), ("default", false));
+
+    right_click(cx, map_chip("p2"));
+    hold(cx, "settings-menu-delete-hold", 500);
+    let (active, presets, _) = fixture.book(cx);
+    assert_eq!(active, "default");
+    assert!(!presets.iter().any(|(id, _)| id == "p2"));
+
+    click(cx, map_chip("p1"));
+    assert_eq!(fixture.book(cx).0, "p1");
+    preset_menu_click(cx, "p1", "duplicate");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (active, _, _) = fixture.book(cx);
+    assert!(!["default", "p1"].contains(&active.as_str()), "{active}");
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn escape_closes_only_the_menu_and_other_keys_close_it_too() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "menu-escape");
+    let closed = Rc::new(Cell::new(0));
+    let counter = closed.clone();
+    let _subscription = fixture
+        .handle
+        .update(&mut app, |_, _, cx| {
+            cx.subscribe_self(move |_, event: &super::SettingsEvent, _| {
+                if matches!(event, super::SettingsEvent::Close) {
+                    counter.set(counter.get() + 1);
+                }
+            })
+        })
+        .unwrap();
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    right_click(cx, map_chip("p1"));
+    assert!(cx.debug_bounds("settings-menu").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    assert_eq!(closed.get(), 0);
+    right_click(cx, map_chip("p1"));
+    cx.simulate_keystrokes("x");
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn outside_clicks_close_the_menu_without_reaching_the_chip_underneath() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "menu-outside");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let chip = "map-mod-chip-reflect_phys";
+    let overridden = |fixture: &MenuFixture, cx: &VisualTestContext| {
+        fixture
+            .presets
+            .read_with(cx, |model, _| !model.active_map_mod_overrides().is_empty())
+    };
+    fixture.presets.update(cx, |model, cx| {
+        model
+            .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
+            .unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    right_click(cx, map_chip("p1"));
+    click(cx, chip);
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    assert!(
+        overridden(&fixture, cx),
+        "left click must not cycle the chip"
+    );
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_some()
+    );
+
+    right_click(cx, map_chip("p1"));
+    right_click(cx, chip);
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    assert!(
+        overridden(&fixture, cx),
+        "right click must not reset the chip"
+    );
+
+    cx.simulate_resize(size(px(850.), px(420.)));
+    cx.run_until_parked();
+    right_click(cx, map_chip("p1"));
+    let before = cx.debug_bounds(chip).unwrap();
+    cx.simulate_event(ScrollEvent {
+        position: before.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds(chip).unwrap(),
+        before,
+        "scroll must not pass through"
+    );
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn right_clicking_a_map_mod_chip_still_resets_it_directly() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "menu-chip-right");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    fixture.presets.update(cx, |model, cx| {
+        model
+            .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
+            .unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_some()
+    );
+    right_click(cx, "map-mod-chip-reflect_phys");
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_none()
+    );
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn the_menu_stays_inside_the_window_near_the_bottom_right_corner() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "menu-corner");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    cx.simulate_scale_factor_change(1.);
+    let viewport = cx.update(|window, _| window.viewport_size());
+    fixture
+        .handle
+        .update(cx, |view, window, cx| {
+            cx.global_mut::<Theme>().font_size = 16;
+            let target = super::context_menu::MenuTarget::Preset {
+                kind: super::PresetKind::MapMods,
+                id: "p1".into(),
+            };
+            view.open_menu(
+                target,
+                point(viewport.width - px(2.), viewport.height - px(2.)),
+                window,
+                cx,
+            );
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("settings-menu").unwrap();
+    assert!(menu.left() >= px(0.) && menu.top() >= px(0.), "{menu:?}");
+    assert!(
+        menu.right() <= viewport.width && menu.bottom() <= viewport.height,
+        "{menu:?} in {viewport:?}"
+    );
+    let margin = cx.update(|window, cx| {
+        cx.global::<Theme>()
+            .px(crate::ui::theme::MENU_EDGE_MARGIN, window.scale_factor())
+    });
+    assert!(menu.size.height < viewport.height - margin * 2., "{menu:?}");
+    let scroll = cx.debug_bounds("settings-menu-scroll").unwrap();
+    let last_row = cx.debug_bounds("settings-menu-delete-hold").unwrap();
+    assert!(last_row.bottom() <= scroll.bottom());
+    assert!(scroll.bottom() - last_row.bottom() <= px(1.), "{scroll:?}");
+    let max_offset = fixture
+        .handle
+        .read_with(cx, |view, _| view.menu_scroll.max_offset())
+        .unwrap();
+    assert!(max_offset.y <= px(0.), "{max_offset:?}");
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn deactivating_the_window_cancels_a_menu_hold() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "menu-deactivate");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    right_click(cx, map_chip("p1"));
+    let center = cx
+        .debug_bounds("settings-menu-reset-hold")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    assert!(cx.debug_bounds("settings-menu-reset-fill").is_some());
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    activate(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        fixture.book(cx).2,
+        "the canceled hold must not reset the preset"
+    );
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn menu_hold_is_canceled_by_a_mismatched_release() {
+    assert_reset_hold_canceled("menu-hold-release", |cx, center| {
+        cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    });
+}
+
+#[test]
+fn menu_hold_stays_canceled_after_the_pointer_returns() {
+    assert_reset_hold_canceled("menu-hold-pointer", |cx, center| {
+        let outside = point(gpui::px(0.), gpui::px(0.));
+        cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
+        assert!(cx.debug_bounds("settings-menu-reset-fill").is_none());
+        cx.simulate_mouse_move(center, MouseButton::Left, Modifiers::default());
+    });
+}
+
+fn assert_reset_hold_canceled(
+    case: &str,
+    cancel: impl FnOnce(&mut VisualTestContext, gpui::Point<gpui::Pixels>),
+) {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, case);
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    right_click(cx, map_chip("p1"));
+    let center = cx
+        .debug_bounds("settings-menu-reset-hold")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    assert!(cx.debug_bounds("settings-menu-reset-fill").is_some());
+    cancel(cx, center);
+    assert!(cx.debug_bounds("settings-menu-reset-fill").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    assert!(fixture.book(cx).2);
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+struct SlotFixture {
+    path: PathBuf,
+    handle: WindowHandle<SettingsWindow>,
+    session: Entity<SessionModel>,
+    events: Rc<std::cell::RefCell<Vec<crate::ui::character_settings::CharacterEvent>>>,
+    _wire: gpui::Subscription,
+}
+
+fn start_character(session: &mut crate::session::Session, character: &str) {
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_1".into(),
+            level: 1,
+            seed: None,
+        },
+        0,
+    );
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: character.into(),
+            level: 2,
+        },
+        0,
+    );
+}
+
+/// 슬롯 1(쓰기 가능, 캐릭터 연결)이 활성이고 2(읽기 전용, PoB 있음)와 3(쓰기 가능)이 있으며,
+/// 새 캐릭터 제안이 대기 중이고 캠페인 타이머가 도는 캐릭터 탭 창.
+/// 코디네이터 대신 `CharacterEvent`를 세션 메서드로 바로 옮긴다.
+fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
+    use crate::{session::Session, slots::SlotBank, ui::character_settings::CharacterEvent};
+    use exile_core::state::{Loaded, PobRaw, SlotState};
+
+    let (path, settings, _) = setup(app, case, |_| Ok(()));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = Arc::new(
+        exile_core::datapack::DataPack::load(
+            &root.join("datapack-mini"),
+            exile_core::game::Game::Poe1,
+        )
+        .unwrap(),
+    );
+    let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+        &root.join("guide/valid"),
+    ))
+    .unwrap();
+    let raw = std::fs::read_to_string(root.join("pob/fixed_build.xml")).unwrap();
+    let loaded = |value, writable| Loaded {
+        value,
+        writable,
+        notices: Vec::new(),
+    };
+    let with_pob = SlotState {
+        pob: Some(PobRaw {
+            raw,
+            imported_at: "synthetic".into(),
+        }),
+        ..Default::default()
+    };
+    let bank = SlotBank::new(
+        [
+            (1, loaded(SlotState::default(), true)),
+            (2, loaded(with_pob, false)),
+            (3, loaded(SlotState::default(), true)),
+        ]
+        .into(),
+        3,
+        &pack,
+        &guide,
+    )
+    .unwrap();
+    let session = app.new(|_| SessionModel {
+        session: Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let handle = app.add_window({
+        let session = session.clone();
+        move |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Guide,
+                window,
+                cx,
+            )
+        }
+    });
+    let character = handle
+        .read_with(app, |view, _| view.character.clone())
+        .unwrap();
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(850.), px(900.)));
+    activate(cx);
+    session.update(cx, |model, cx| {
+        let session = &mut model.session;
+        start_character(session, "FixtureThird");
+        session.select_slot(1).unwrap();
+        start_character(session, "FixtureOld");
+        start_character(session, "FixtureNew");
+        assert!(session.pending_new_run_token().is_some());
+        session.set_campaign_timer_enabled(true);
+        assert!(
+            session
+                .toggle_campaign_timer(|| "synthetic".into())
+                .unwrap()
+        );
+        cx.notify();
+    });
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    let weak = session.downgrade();
+    let wire = cx.update(|_, cx| {
+        cx.subscribe(&character, move |_, event: &CharacterEvent, cx| {
+            sink.borrow_mut().push(event.clone());
+            weak.update(cx, |model, cx| {
+                let session = &mut model.session;
+                match event {
+                    CharacterEvent::Duplicate(slot) => drop(session.duplicate_slot(*slot).unwrap()),
+                    CharacterEvent::Rename { slot, name } => {
+                        session.rename_slot(*slot, name).unwrap()
+                    }
+                    CharacterEvent::Delete(slot) => session.delete_slot(*slot).unwrap(),
+                    CharacterEvent::ResetProgress(slot) => session.reset_progress(*slot).unwrap(),
+                    CharacterEvent::Select(slot) => session.select_slot(*slot).unwrap(),
+                    CharacterEvent::CopyPob { .. } => {}
+                    CharacterEvent::PermanentBonus(..)
+                    | CharacterEvent::Add
+                    | CharacterEvent::Import(_)
+                    | CharacterEvent::ConfirmConditions(_)
+                    | CharacterEvent::SkillSet(..)
+                    | CharacterEvent::SkillSetsAll(_)
+                    | CharacterEvent::Tree(..)
+                    | CharacterEvent::TreesAll(_)
+                    | CharacterEvent::Choice(..)
+                    | CharacterEvent::Acquired(..) => panic!("{event:?}"),
+                }
+                cx.notify();
+            })
+            .unwrap();
+        })
+    });
+    click(cx, "settings-guide-tab-character");
+    SlotFixture {
+        path,
+        handle,
+        session,
+        events,
+        _wire: wire,
+    }
+}
+
+fn slot_row(number: u8) -> &'static str {
+    match number {
+        1 => "character-slot-1",
+        2 => "character-slot-2",
+        3 => "character-slot-3",
+        4 => "character-slot-4",
+        _ => panic!("unknown character slot {number}"),
+    }
+}
+
+impl SlotFixture {
+    /// 활성 슬롯, 캠페인 타이머 작동 여부, 대기 중인 새 캐릭터 제안.
+    fn untouched(&self, cx: &VisualTestContext) -> (u8, bool, Option<u64>) {
+        self.session.read_with(cx, |model, _| {
+            let session = &model.session;
+            (
+                session.active_slot(),
+                session.campaign_timer_running(),
+                session.pending_new_run_token(),
+            )
+        })
+    }
+}
+
+#[gpui::test]
+fn large_slot_menu_scrolls_to_the_delete_hold(app: &mut TestAppContext) {
+    let fixture = slot_fixture(app, "slot-menu-large");
+    let cx = VisualTestContext::from_window(*fixture.handle, app).into_mut();
+    let delete = scroll_large_slot_menu_to_delete(&fixture, cx);
+    hold(cx, delete, 500);
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    fixture.session.read_with(cx, |model, _| {
+        assert!(model.session.slot_state(3).is_none());
+    });
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[gpui::test]
+fn scrolling_away_and_back_cancels_the_slot_delete_hold(app: &mut TestAppContext) {
+    let fixture = slot_fixture(app, "slot-menu-hold-scroll");
+    let cx = VisualTestContext::from_window(*fixture.handle, app).into_mut();
+    let delete = scroll_large_slot_menu_to_delete(&fixture, cx);
+    let row = cx.debug_bounds(delete).unwrap();
+    let center = row.center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+
+    let held = |cx: &VisualTestContext| {
+        fixture
+            .handle
+            .read_with(cx, |view, _| view.menu_hold.target().is_some())
+            .unwrap()
+    };
+    assert!(held(cx));
+    cx.simulate_event(ScrollEvent {
+        position: center,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-540.))),
+        ..Default::default()
+    });
+    assert!(held(cx), "scrolling at the bottom must preserve the hold");
+    assert_eq!(cx.debug_bounds(delete).unwrap(), row);
+
+    for delta in [540., -540.] {
+        let scroll = ScrollEvent {
+            position: center,
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ..Default::default()
+        };
+        cx.update_window(*fixture.handle, |view, window, cx| {
+            window.dispatch_event(PlatformInput::Scroll(scroll), cx);
+            assert!(
+                view.downcast::<SettingsWindow>()
+                    .unwrap()
+                    .read(cx)
+                    .menu_hold
+                    .target()
+                    .is_none(),
+                "the hold must already be canceled when wheel dispatch finishes"
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds(delete).unwrap().contains(&center),
+            delta < 0.
+        );
+    }
+    assert_eq!(cx.debug_bounds(delete).unwrap(), row);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(501));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    fixture.session.read_with(cx, |model, _| {
+        assert!(
+            model.session.slot_state(3).is_some(),
+            "scrolling must cancel deletion"
+        );
+    });
+    assert!(cx.debug_bounds("settings-menu").is_some());
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+fn scroll_large_slot_menu_to_delete(
+    fixture: &SlotFixture,
+    cx: &mut VisualTestContext,
+) -> &'static str {
+    let viewport = size(px(800.), px(540.));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(viewport);
+    let margin = fixture
+        .handle
+        .update(cx, |view, window, cx| {
+            cx.global_mut::<Theme>().font_size = 48;
+            assert_eq!(window.viewport_size(), viewport);
+            assert_eq!(window.scale_factor(), 1.);
+            let generation = view.session.read(cx).session.view_generation();
+            view.open_menu(
+                super::context_menu::MenuTarget::Slot {
+                    number: 3,
+                    generation,
+                },
+                point(viewport.width - px(2.), viewport.height - px(2.)),
+                window,
+                cx,
+            );
+            cx.global::<Theme>()
+                .px(crate::ui::theme::MENU_EDGE_MARGIN, window.scale_factor())
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let panel = cx.debug_bounds("settings-menu").unwrap();
+    assert!(panel.left() >= px(0.) && panel.top() >= px(0.), "{panel:?}");
+    assert!(
+        panel.right() <= viewport.width && panel.bottom() <= viewport.height,
+        "{panel:?} in {viewport:?}"
+    );
+    assert!(
+        panel.size.width <= viewport.width - margin * 2.,
+        "{panel:?}"
+    );
+    assert!(
+        panel.size.height <= viewport.height - margin * 2.,
+        "{panel:?}"
+    );
+
+    let delete = "settings-menu-delete-hold";
+    assert!(cx.debug_bounds(delete).unwrap().bottom() > panel.bottom());
+    let name = cx
+        .debug_bounds("settings-menu-title:3. FixtureThird")
+        .unwrap();
+    let scroll = cx.debug_bounds("settings-menu-scroll").unwrap();
+    cx.simulate_event(ScrollEvent {
+        position: scroll.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), -viewport.height)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let row = cx.debug_bounds(delete).unwrap();
+    let scrollbar = cx.debug_bounds("settings-menu-scrollbar").unwrap();
+    assert!(row.left() >= scroll.left() && row.right() <= scrollbar.left());
+    assert!(row.top() >= scroll.top() && row.bottom() <= scroll.bottom());
+    assert_eq!(
+        cx.debug_bounds("settings-menu-title:3. FixtureThird")
+            .unwrap(),
+        name
+    );
+
+    delete
+}
+
+#[test]
+fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
+    let mut app = TestAppContext::single();
+    let fixture = slot_fixture(&mut app, "slot-menu-inactive");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let before = fixture.untouched(cx);
+    assert_eq!(before.0, 1);
+    assert!(before.1 && before.2.is_some());
+
+    right_click(cx, slot_row(3));
+    assert!(
+        cx.debug_bounds("settings-menu-title:3. FixtureThird")
+            .is_some()
+    );
+    hold(cx, "settings-menu-new-character-hold", 499);
+    assert!(cx.debug_bounds("settings-menu").is_some());
+    hold(cx, "settings-menu-new-character-hold", 500);
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    let third = |cx: &VisualTestContext| {
+        fixture.session.read_with(cx, |model, _| {
+            model.session.slot_state(3).unwrap().character_name.clone()
+        })
+    };
+    assert!(third(cx).is_empty());
+    assert_eq!(fixture.untouched(cx), before);
+
+    right_click(cx, slot_row(3));
+    click(cx, "settings-menu-duplicate");
+    assert_eq!(fixture.untouched(cx), before);
+    assert!(cx.debug_bounds("character-slot-4").is_some());
+
+    right_click(cx, slot_row(3));
+    click(cx, "settings-menu-rename");
+    assert!(cx.debug_bounds("character-rename").is_some());
+    cx.simulate_input("보조");
+    right_click(cx, slot_row(1));
+    assert!(
+        cx.debug_bounds("settings-menu").is_none(),
+        "no menu while a rename input is open"
+    );
+    click(cx, "character-rename-save");
+    fixture.session.read_with(cx, |model, _| {
+        assert_eq!(model.session.slot_state(3).unwrap().guide_name, "보조");
+        assert!(model.session.active_state().guide_name.is_empty());
+    });
+    assert_eq!(fixture.untouched(cx), before);
+
+    right_click(cx, slot_row(4));
+    hold(cx, "settings-menu-delete-hold", 500);
+    assert!(cx.debug_bounds("character-slot-4").is_none());
+    assert_eq!(fixture.untouched(cx), before);
+
+    right_click(cx, slot_row(1));
+    click(cx, "settings-menu-duplicate");
+    assert_ne!(
+        fixture.untouched(cx).0,
+        1,
+        "copying the active slot switches"
+    );
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn slot_menu_gates_items_and_resetting_the_active_slot_drops_the_condition_draft() {
+    let mut app = TestAppContext::single();
+    let fixture = slot_fixture(&mut app, "slot-menu-gates");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+
+    right_click(cx, slot_row(2));
+    for slug in [
+        "settings-menu-rename-disabled",
+        "settings-menu-duplicate-disabled",
+        "settings-menu-new-character-disabled",
+        "settings-menu-delete-disabled",
+        "settings-menu-copy-pob",
+    ] {
+        assert!(cx.debug_bounds(slug).is_some(), "{slug}");
+    }
+    click(cx, "settings-menu-copy-pob");
+    assert!(matches!(
+        fixture.events.borrow().as_slice(),
+        [crate::ui::character_settings::CharacterEvent::CopyPob { slot: 2, .. }]
+    ));
+    right_click(cx, slot_row(1));
+    assert!(cx.debug_bounds("settings-menu-copy-pob-disabled").is_some());
+    cx.simulate_keystrokes("escape");
+
+    click(cx, "character-condition-알리라");
+    assert!(cx.debug_bounds("character-conditions-cancel").is_some());
+    right_click(cx, slot_row(3));
+    hold(cx, "settings-menu-new-character-hold", 500);
+    assert!(
+        cx.debug_bounds("character-conditions-cancel").is_some(),
+        "an inactive slot reset keeps the draft"
+    );
+    right_click(cx, slot_row(1));
+    hold(cx, "settings-menu-new-character-hold", 500);
+    assert!(cx.debug_bounds("character-conditions-cancel").is_none());
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[test]
+fn a_view_generation_change_closes_the_slot_menu_and_cancels_its_hold() {
+    let mut app = TestAppContext::single();
+    let fixture = slot_fixture(&mut app, "slot-menu-stale");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    right_click(cx, slot_row(3));
+    let center = cx
+        .debug_bounds("settings-menu-delete-hold")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    assert!(cx.debug_bounds("settings-menu-delete-fill").is_some());
+    fixture.session.update(cx, |model, cx| {
+        model.session.select_slot(2).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    fixture.session.read_with(cx, |model, _| {
+        assert!(model.session.slot_state(3).is_some());
+    });
+
+    right_click(cx, slot_row(3));
+    assert!(cx.debug_bounds("settings-menu").is_some());
+    fixture.session.update(cx, |model, cx| {
+        model.session.select_slot(1).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-menu").is_none());
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+/// 고정 GPUI 테스트 창은 처음에 비활성이라 길게 누르기가 시작되지 않는다.
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)]
+fn activate(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.activate_window());
+}
+
+#[test]
+fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-inactive-menu");
+    handle
+        .update(&mut app, |view, _, cx| {
+            view.qol.update(cx, |model, _| model.notes.add_tab());
+            view.rebuild_note_inputs(cx);
+        })
+        .unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    activate(cx);
+    cx.run_until_parked();
+    click(cx, "qol-line-0");
+    cx.simulate_input("Pending text");
+    cx.run_until_parked();
+    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+
+    right_click(cx, "qol-tab-0");
+    click(cx, "settings-menu-pin");
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(view.qol.read(cx).notes.active_tab, 1);
+            assert!(view.qol.read(cx).notes.tabs[0].pinned);
+            assert_eq!(
+                view.note_drafts.get(&1).map(String::as_str),
+                Some("Pending text")
+            );
+        })
+        .unwrap();
+
+    right_click(cx, "qol-tab-0");
+    let position = cx
+        .debug_bounds("settings-menu-delete-hold")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    handle
+        .read_with(cx, |view, cx| {
+            let notes = &view.qol.read(cx).notes;
+            assert_eq!(notes.active_tab, 0);
+            assert_eq!(notes.tabs.len(), 1);
+            assert_eq!(notes.tabs[0].title, "새 메모");
+            assert!(notes.tabs[0].lines[0].is_empty());
+            assert_eq!(
+                view.note_drafts.get(&1).map(String::as_str),
+                Some("Pending text")
+            );
+            assert_eq!(view.note_inputs[1].read(cx).text(), "Pending text");
+        })
+        .unwrap();
 }

@@ -28,14 +28,12 @@ VARIABLES
     csv_resurrected,    \* TRUE if stale failed AppendCsv re-inserted past barrier
     \* SearchEdits::ReadyState panel selection & confirmation modals
     selected_kind,      \* "list" | "entry" (render.rs:725-860 shows entry OR list panel)
-    confirm_del_list,   \* ready.confirm_delete_list
-    confirm_del_entry,  \* ready.confirm_delete_entry
     confirm_reload,     \* ready.confirm_reload (footer button visible in both panels)
     confirm_overwrite   \* ready.confirm_overwrite (footer button visible when stale)
 
 persistenceVars == <<applying, apply_task, search_saving, quitting,
           csv_gen, csv_inflight_gen, csv_barrier_gen, csv_resurrected,
-          selected_kind, confirm_del_list, confirm_del_entry, confirm_reload, confirm_overwrite>>
+          selected_kind, confirm_reload, confirm_overwrite>>
 
 TypeOK ==
     /\ applying \in BOOLEAN
@@ -47,8 +45,6 @@ TypeOK ==
     /\ csv_barrier_gen \in 0..2
     /\ csv_resurrected \in BOOLEAN
     /\ selected_kind \in {"list", "entry"}
-    /\ confirm_del_list \in BOOLEAN
-    /\ confirm_del_entry \in BOOLEAN
     /\ confirm_reload \in BOOLEAN
     /\ confirm_overwrite \in BOOLEAN
 
@@ -62,8 +58,6 @@ PersistenceInit ==
     /\ csv_barrier_gen = 0
     /\ csv_resurrected = FALSE
     /\ selected_kind = "entry"
-    /\ confirm_del_list = FALSE
-    /\ confirm_del_entry = FALSE
     /\ confirm_reload = FALSE
     /\ confirm_overwrite = FALSE
 
@@ -78,8 +72,7 @@ SubmitApply ==
     /\ applying' = TRUE
     /\ apply_task' = TRUE
     /\ UNCHANGED <<search_saving, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 FinishApplyRestart ==
     /\ life.phase = "off"
@@ -89,8 +82,7 @@ FinishApplyRestart ==
     /\ apply_task' = FALSE
     /\ applying' = TRUE   \* persistence.rs:225 keeps applying=TRUE on RestartStarted
     /\ UNCHANGED <<search_saving, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 FinishApplyFailed ==
     /\ life.phase = "off"
@@ -99,8 +91,7 @@ FinishApplyFailed ==
     /\ apply_task' = FALSE
     /\ applying' = FALSE
     /\ UNCHANGED <<search_saving, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 SubmitSearchSave ==
     /\ life.phase = "off"
@@ -110,8 +101,7 @@ SubmitSearchSave ==
     /\ ~applying
     /\ search_saving' = TRUE
     /\ UNCHANGED <<applying, apply_task, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 FinishSearchSave ==
     /\ life.phase = "off"
@@ -119,8 +109,7 @@ FinishSearchSave ==
     /\ search_saving
     /\ search_saving' = FALSE
     /\ UNCHANGED <<applying, apply_task, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 BeginQuit ==
     /\ life.phase = "off"
@@ -128,8 +117,7 @@ BeginQuit ==
     /\ ~quitting
     /\ quitting' = TRUE
     /\ UNCHANGED <<applying, apply_task, search_saving, csv_gen, csv_inflight_gen, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 \* --- SaveQueue AppendCsv vs Remove barrier (save_queue.rs:237-263) ---
 
@@ -141,8 +129,7 @@ StartCsvAppend ==
     /\ csv_gen' = csv_gen + 1
     /\ csv_inflight_gen' = csv_gen + 1
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_barrier_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 EnqueueSupersedingRemove ==
     /\ life.phase = "off"
@@ -151,8 +138,7 @@ EnqueueSupersedingRemove ==
     /\ csv_gen' = csv_gen + 1
     /\ csv_barrier_gen' = csv_gen + 1
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_inflight_gen,
-                   csv_resurrected, selected_kind, confirm_del_list, confirm_del_entry,
-                   confirm_reload, confirm_overwrite>>
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
 FailCsvAppend ==
     /\ life.phase = "off"
@@ -161,7 +147,7 @@ FailCsvAppend ==
     /\ csv_inflight_gen' = 0
     /\ csv_resurrected' = IF (csv_barrier_gen > csv_inflight_gen) THEN FALSE ELSE csv_resurrected
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_barrier_gen,
-                   selected_kind, confirm_del_list, confirm_del_entry, confirm_reload, confirm_overwrite>>
+                   selected_kind, confirm_reload, confirm_overwrite>>
 
 \* --- SearchEdits::ReadyState confirmation modals (search/actions.rs) ---
 
@@ -170,61 +156,27 @@ SwitchSelection ==
     /\ life.phase = "off"
     /\ UNCHANGED life
     /\ selected_kind' = IF selected_kind = "entry" THEN "list" ELSE "entry"
-    /\ confirm_del_list' = FALSE
-    /\ confirm_del_entry' = FALSE
     /\ confirm_reload' = FALSE
     /\ confirm_overwrite' = FALSE
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_inflight_gen,
                    csv_barrier_gen, csv_resurrected>>
 
-\* Entry panel "항목 삭제" button (render/tree.rs -> actions.rs:220-222)
-ArmDeleteEntry ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ selected_kind = "entry"
-    /\ ~confirm_del_entry
-    /\ confirm_del_entry' = TRUE
-    /\ confirm_del_list' = FALSE
-    /\ confirm_reload' = FALSE
-    /\ confirm_overwrite' = FALSE
-    /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_inflight_gen,
-                   csv_barrier_gen, csv_resurrected, selected_kind>>
-
-\* List panel "목록 삭제" button (render/tree.rs -> actions.rs:330-332)
-ArmDeleteList ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ selected_kind = "list"
-    /\ ~confirm_del_list
-    /\ confirm_del_list' = TRUE
-    /\ confirm_del_entry' = FALSE
-    /\ confirm_reload' = FALSE
-    /\ confirm_overwrite' = FALSE
-    /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_inflight_gen,
-                   csv_barrier_gen, csv_resurrected, selected_kind>>
-
 \* Footer "다시 불러오기" button (render.rs -> actions.rs:72-74):
-\* Clears both confirm_delete_list and confirm_delete_entry.
 ArmReload ==
     /\ life.phase = "off"
     /\ UNCHANGED life
     /\ ~confirm_reload
     /\ confirm_reload' = TRUE
-    /\ confirm_del_list' = FALSE
-    /\ confirm_del_entry' = FALSE
     /\ confirm_overwrite' = FALSE
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_inflight_gen,
                    csv_barrier_gen, csv_resurrected, selected_kind>>
 
 \* Footer "덮어쓰기" button (render.rs -> actions.rs:99-101):
-\* Clears both confirm_delete_list and confirm_delete_entry.
 ArmOverwrite ==
     /\ life.phase = "off"
     /\ UNCHANGED life
     /\ ~confirm_overwrite
     /\ confirm_overwrite' = TRUE
-    /\ confirm_del_list' = FALSE
-    /\ confirm_del_entry' = FALSE
     /\ confirm_reload' = FALSE
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_inflight_gen,
                    csv_barrier_gen, csv_resurrected, selected_kind>>
@@ -232,9 +184,7 @@ ArmOverwrite ==
 ClearModals ==
     /\ life.phase = "off"
     /\ UNCHANGED life
-    /\ (confirm_del_list \/ confirm_del_entry \/ confirm_reload \/ confirm_overwrite)
-    /\ confirm_del_list' = FALSE
-    /\ confirm_del_entry' = FALSE
+    /\ (confirm_reload \/ confirm_overwrite)
     /\ confirm_reload' = FALSE
     /\ confirm_overwrite' = FALSE
     /\ UNCHANGED <<applying, apply_task, search_saving, quitting, csv_gen, csv_inflight_gen,
@@ -248,7 +198,7 @@ Done ==
 
 vars == <<applying, apply_task, search_saving, quitting,
           csv_gen, csv_inflight_gen, csv_barrier_gen, csv_resurrected,
-          selected_kind, confirm_del_list, confirm_del_entry, confirm_reload, confirm_overwrite,
+          selected_kind, confirm_reload, confirm_overwrite,
           life>>
 
 \* --- Invariants ---
@@ -263,9 +213,7 @@ NoCsvResurrection ==
     ~csv_resurrected
 
 ModalCount ==
-    (IF confirm_del_list THEN 1 ELSE 0)
-    + (IF confirm_del_entry THEN 1 ELSE 0)
-    + (IF confirm_reload THEN 1 ELSE 0)
+    (IF confirm_reload THEN 1 ELSE 0)
     + (IF confirm_overwrite THEN 1 ELSE 0)
 
 AtMostOneSearchModal ==
@@ -469,8 +417,6 @@ Next ==
     \/ EnqueueSupersedingRemove
     \/ FailCsvAppend
     \/ SwitchSelection
-    \/ ArmDeleteEntry
-    \/ ArmDeleteList
     \/ ArmReload
     \/ ArmOverwrite
     \/ ClearModals

@@ -869,17 +869,15 @@ impl SettingsWindow {
                                     return;
                                 }
                                 this.close_character_modal(cx);
+                                this.close_menu(cx);
                                 this.section.guide_tab = tab;
                                 this.edits.cancel_recording();
                                 this.content_scroll
                                     .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                                this.character.update(cx, |view, cx| {
-                                    view.cancel_hold();
-                                    match tab {
-                                        GuideTab::General => {}
-                                        GuideTab::Character => {
-                                            view.set_mode(CharacterViewMode::Character, cx)
-                                        }
+                                this.character.update(cx, |view, cx| match tab {
+                                    GuideTab::General => {}
+                                    GuideTab::Character => {
+                                        view.set_mode(CharacterViewMode::Character, cx)
                                     }
                                 });
                                 cx.notify();

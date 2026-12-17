@@ -5,8 +5,8 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
 };
 use crate::{
-    copy::{action, feature},
-    session::{NoticeLevel, Session, SlotDeleteAction, SlotSummary},
+    copy::{action, feature, menu},
+    session::{NoticeLevel, Session, SlotSummary},
     slots::ImportTarget,
 };
 use exile_core::{
@@ -17,8 +17,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window, div,
-    prelude::*,
+    Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollHandle, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -45,12 +45,12 @@ pub enum CharacterEvent {
     PermanentBonus(&'static str, bool),
     Select(u8),
     Add,
-    Duplicate,
-    Rename(String),
+    Duplicate(u8),
+    Rename { slot: u8, name: String },
     Delete(u8),
-    ResetProgress,
+    ResetProgress(u8),
     Import(ImportTarget),
-    CopyPob { generation: u64 },
+    CopyPob { slot: u8, generation: u64 },
     ConfirmConditions(Conditions),
     SkillSet(usize, bool),
     SkillSetsAll(bool),
@@ -60,10 +60,12 @@ pub enum CharacterEvent {
     Acquired(GemId, bool),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HoldTarget {
-    Delete(u8, SlotDeleteAction),
-    Reset,
+/// 슬롯 행을 우클릭했다. 메뉴는 설정 창이 연다.
+#[derive(Clone, Copy, Debug)]
+pub struct CharacterMenuRequest {
+    pub slot: u8,
+    pub generation: u64,
+    pub position: Point<Pixels>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,15 +77,19 @@ pub enum CharacterViewMode {
 
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
-    hold: widgets::HoldConfirm<HoldTarget>,
-    rename: Option<Entity<TextInput>>,
+    rename: Option<SlotRename>,
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
     mode: CharacterViewMode,
     standalone_scroll: ScrollHandle,
-    _subscriptions: [Subscription; 2],
-    _rename_submit: Option<Subscription>,
+    _model_observer: Subscription,
+}
+
+struct SlotRename {
+    slot: u8,
+    input: Entity<TextInput>,
+    _submit: Subscription,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CharacterModal {
@@ -93,6 +99,7 @@ pub enum CharacterModal {
 
 impl EventEmitter<CharacterModal> for CharacterSettings {}
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
+impl EventEmitter<CharacterMenuRequest> for CharacterSettings {}
 
 impl CharacterSettings {
     pub(crate) fn emit_action(
@@ -101,7 +108,13 @@ impl CharacterSettings {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.model.read(cx).session.view_generation() == generation {
+        let session = &self.model.read(cx).session;
+        if session.view_generation() == generation {
+            if let CharacterEvent::ResetProgress(slot) = event
+                && slot == session.active_slot()
+            {
+                self.draft = None;
+            }
             cx.emit(event);
         }
     }
@@ -116,50 +129,42 @@ impl CharacterSettings {
     }
 }
 impl CharacterSettings {
-    pub fn new(model: Entity<SessionModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
         let session = &model.read(cx).session;
         let mut generation = session.view_generation();
         let mut slot = session.active_slot();
         let mut conditions = session.active_state().conditions;
-        let subscriptions = [
-            cx.observe(&model, move |this, model, cx| {
-                let session = &model.read(cx).session;
-                let current = session.view_generation();
-                if generation != current {
-                    this.cancel_hold();
-                    let current_slot = session.active_slot();
-                    let current_conditions = session.active_state().conditions;
-                    if slot != current_slot || conditions != current_conditions {
-                        this.reset();
-                        slot = current_slot;
-                        conditions = current_conditions;
-                    }
-                    generation = current;
-                } else if let Some(HoldTarget::Delete(held_slot, held_action)) = this.hold.target()
-                    && session.slot_delete_action(held_slot) != Some(held_action)
-                {
-                    this.cancel_hold();
+        let observer = cx.observe(&model, move |this, model, cx| {
+            let session = &model.read(cx).session;
+            let current = session.view_generation();
+            if generation != current {
+                let current_slot = session.active_slot();
+                let current_conditions = session.active_state().conditions;
+                if slot != current_slot || conditions != current_conditions {
+                    this.reset();
+                    slot = current_slot;
+                    conditions = current_conditions;
                 }
-                cx.notify();
-            }),
-            cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() && this.hold.clear() {
-                    cx.notify();
-                }
-            }),
-        ];
+                generation = current;
+            }
+            if this
+                .rename
+                .as_ref()
+                .is_some_and(|rename| session.slot_state(rename.slot).is_none())
+            {
+                this.rename = None;
+            }
+            cx.notify();
+        });
         Self {
             model,
-            hold: Default::default(),
-
             rename: None,
             unacquired_only: false,
             draft: None,
             error: None,
             mode: CharacterViewMode::default(),
             standalone_scroll: ScrollHandle::new(),
-            _subscriptions: subscriptions,
-            _rename_submit: None,
+            _model_observer: observer,
         }
     }
     pub(crate) fn set_mode(&mut self, mode: CharacterViewMode, cx: &mut Context<Self>) {
@@ -167,23 +172,19 @@ impl CharacterSettings {
         cx.notify();
     }
 
-    pub(crate) fn cancel_hold(&mut self) {
-        self.hold.clear();
-    }
-
     pub(crate) fn reset(&mut self) {
-        self.cancel_hold();
         self.draft = None;
         self.rename = None;
-        self._rename_submit = None;
     }
 
     pub(crate) fn is_renaming_guide(&self) -> bool {
         self.rename.is_some()
     }
 
-    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.model.read(cx).session.active_state();
+    pub fn start_rename(&mut self, slot: u8, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.model.read(cx).session.slot_state(slot) else {
+            return;
+        };
         let name = if state.guide_name.is_empty() {
             state.character_name.clone()
         } else {
@@ -191,24 +192,28 @@ impl CharacterSettings {
         };
         let input = cx.new(|cx| TextInput::new(name, cx));
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
-        self._rename_submit = Some(cx.subscribe(&input, |this, _, event, cx| match event {
+        let submit = cx.subscribe(&input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.commit_rename(cx),
-        }));
-        self.cancel_hold();
-        self.rename = Some(input);
+        });
+        self.rename = Some(SlotRename {
+            slot,
+            input,
+            _submit: submit,
+        });
         cx.notify();
     }
 
     fn commit_rename(&mut self, cx: &mut Context<Self>) {
-        if let Some(input) = self.rename.take() {
-            self._rename_submit = None;
-            cx.emit(CharacterEvent::Rename(input.read(cx).text().to_owned()));
+        if let Some(rename) = self.rename.take() {
+            cx.emit(CharacterEvent::Rename {
+                slot: rename.slot,
+                name: rename.input.read(cx).text().to_owned(),
+            });
             cx.notify();
         }
     }
 
     fn cancel_rename(&mut self, cx: &mut Context<Self>) {
-        self._rename_submit = None;
         if self.rename.take().is_some() {
             cx.notify();
         }
@@ -229,12 +234,14 @@ impl CharacterSettings {
         let id: gpui::ElementId = match &event {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
             CharacterEvent::Add => "add-guide".into(),
-            CharacterEvent::Duplicate => "duplicate-guide".into(),
-            CharacterEvent::Rename(_) => "rename-guide".into(),
-            CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
-            CharacterEvent::ResetProgress => unreachable!("초기화 버튼은 길게 누르기로 별도 구성"),
+            CharacterEvent::Duplicate(_)
+            | CharacterEvent::Rename { .. }
+            | CharacterEvent::Delete(_)
+            | CharacterEvent::ResetProgress(_)
+            | CharacterEvent::CopyPob { .. } => {
+                unreachable!("슬롯 작업은 우클릭 메뉴가 보냄")
+            }
             CharacterEvent::Import(_) => "import-pob".into(),
-            CharacterEvent::CopyPob { .. } => "copy-pob".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
             CharacterEvent::Tree(i, _) => ("tree", *i).into(),
             CharacterEvent::TreesAll(selected) => ("trees-all", *selected as usize).into(),
@@ -266,7 +273,9 @@ impl CharacterSettings {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let number = row.number;
-        let delete_action = row.delete_action;
+        if let Some(rename) = self.rename.as_ref().filter(|rename| rename.slot == number) {
+            return self.rename_row(rename, scale, cx);
+        }
         let selected = number == active;
         let status = slot_status(&row);
         let label = guide_row_label(number, &row.label);
@@ -276,14 +285,7 @@ impl CharacterSettings {
             .self_stretch()
             .min_h(theme.px(28., scale))
             .pl(theme.px(8., scale))
-            .pr(theme.px(
-                if delete_action.is_some() {
-                    6.
-                } else {
-                    10. + DELETE_COLUMN_WIDTH
-                },
-                scale,
-            ))
+            .pr(theme.px(10., scale))
             .gap(theme.px(6., scale))
             .flex_1()
             .min_w_0()
@@ -323,78 +325,68 @@ impl CharacterSettings {
                         ),
                 )
             });
-        let row = widgets::settings_control_hover(
-            widgets::settings_choice(false, theme, scale),
-            selected,
-        )
-        .pl_0()
-        .pr(theme.px(if delete_action.is_some() { 4. } else { 0. }, scale))
-        .w_full()
-        .min_w_0()
-        .gap_0()
-        .when(selected, |row| {
-            widgets::selected_label(row.bg(theme::SETTINGS_CHOICE)).child(
-                widgets::selection_rail(scale)
-                    .debug_selector(move || format!("character-slot-rail-{number}")),
+        widgets::settings_control_hover(widgets::settings_choice(false, theme, scale), selected)
+            .pl_0()
+            .pr_0()
+            .w_full()
+            .min_w_0()
+            .gap_0()
+            .when(selected, |row| {
+                widgets::selected_label(row.bg(theme::SETTINGS_CHOICE)).child(
+                    widgets::selection_rail(scale)
+                        .debug_selector(move || format!("character-slot-rail-{number}")),
+                )
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if this.rename.is_none() {
+                        cx.emit(CharacterMenuRequest {
+                            slot: number,
+                            generation,
+                            position: event.position,
+                        });
+                    }
+                }),
             )
-        })
-        .child(Self::action(
-            pick,
-            CharacterEvent::Select(number),
-            generation,
-            true,
-            cx,
-        ));
-        if let Some(delete_action) = delete_action {
-            row.child(
-                self.hold.button(
-                    widgets::settings_choice(false, theme, scale)
-                        .px_0()
-                        .text_size(theme.px(theme::FONT_SIZE, scale))
-                        .w(theme.px(DELETE_COLUMN_WIDTH, scale))
-                        .min_w(theme.px(DELETE_COLUMN_WIDTH, scale))
-                        .justify_center(),
-                    widgets::HoldButton {
-                        target: HoldTarget::Delete(number, delete_action),
-                        label: match delete_action {
-                            SlotDeleteAction::Delete => action::DELETE,
-                            SlotDeleteAction::Clear => action::CLEAR,
-                        }
-                        .into(),
-                        id: ("delete", usize::from(number - 1)).into(),
-                        selector: format!("character-delete-{number}"),
-                        fill_selector: format!("character-delete-hold-{number}"),
-                        generation,
-                        enabled: true,
-                    },
-                    Self::HOLD_OWNER,
-                    scale,
-                    cx,
-                ),
-            )
-        } else {
-            row
-        }
+            .child(Self::action(
+                pick,
+                CharacterEvent::Select(number),
+                generation,
+                true,
+                cx,
+            ))
     }
 
-    const HOLD_OWNER: widgets::HoldOwner<Self, HoldTarget> = widgets::HoldOwner {
-        hold: |view| &mut view.hold,
-        generation: |view, cx| view.model.read(cx).session.view_generation(),
-        confirmed: |view, target, cx| {
-            cx.emit(match target {
-                HoldTarget::Delete(slot, action) => {
-                    if view.model.read(cx).session.slot_delete_action(slot) != Some(action) {
-                        return;
-                    }
-                    CharacterEvent::Delete(slot)
-                }
-                HoldTarget::Reset => {
-                    view.draft = None;
-                    CharacterEvent::ResetProgress
-                }
-            })
-        },
-    };
+    fn rename_row(&self, rename: &SlotRename, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        row(theme, scale)
+            .flex_nowrap()
+            .px(theme.px(8., scale))
+            .py(theme.px(4., scale))
+            .debug_selector(|| "character-rename".into())
+            .child(div().flex().flex_1().min_w_0().child(rename.input.clone()))
+            .child(
+                widgets::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
+                    .id("rename-save")
+                    .debug_selector(|| "character-rename-save".into())
+                    .on_click(cx.listener(|this, click, _, cx| {
+                        if is_action_click(click) {
+                            this.commit_rename(cx);
+                        }
+                    })),
+            )
+            .child(
+                widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
+                    .id("rename-cancel")
+                    .debug_selector(|| "character-rename-cancel".into())
+                    .on_click(cx.listener(|this, click, _, cx| {
+                        if is_action_click(click) {
+                            this.cancel_rename(cx);
+                        }
+                    })),
+            )
+    }
 }
 
 fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: f32) -> Div {
@@ -410,8 +402,6 @@ fn button_kind(enabled: bool) -> ButtonKind {
     }
 }
 
-const DELETE_COLUMN_WIDTH: f32 = 52.;
-
 fn slot_status(row: &SlotSummary) -> Vec<String> {
     let mut status = Vec::new();
     if !row.writable {
@@ -423,7 +413,7 @@ fn slot_status(row: &SlotSummary) -> Vec<String> {
     status
 }
 
-fn guide_row_label(number: u8, label: &str) -> String {
+pub(crate) fn guide_row_label(number: u8, label: &str) -> String {
     format!("{number}. {}", single_line(label))
 }
 
@@ -469,7 +459,6 @@ impl CharacterSettings {
         let theme = cx.global::<Theme>();
         let poe1 = session.game() == Game::Poe1;
         let active = session.active_slot();
-        let can_copy_pob = session.selected_raw_pob().is_some();
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
@@ -518,80 +507,40 @@ impl CharacterSettings {
             .border_color(theme::LINE)
             .bg(theme::SETTINGS_CONTROL)
             .debug_selector(|| "character-active-guide".into())
-            .child(match &self.rename {
-                Some(input) => row(theme, scale)
-                    .flex_nowrap()
-                    .debug_selector(|| "character-rename".into())
-                    .child(div().flex().flex_1().min_w_0().child(input.clone()))
-                    .child(
-                        widgets::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
-                            .id("rename-save")
-                            .debug_selector(|| "character-rename-save".into())
-                            .on_click(cx.listener(|this, click, _, cx| {
-                                if is_action_click(click) {
-                                    this.commit_rename(cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
-                            .id("rename-cancel")
-                            .debug_selector(|| "character-rename-cancel".into())
-                            .on_click(cx.listener(|this, click, _, cx| {
-                                if is_action_click(click) {
-                                    this.cancel_rename(cx);
-                                }
-                            })),
-                    ),
-                None => row(theme, scale)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_1()
-                            .min_w(theme.px(120., scale))
-                            .gap(theme.px(6., scale))
-                            .child(widgets::selected_label(
+            .child(
+                row(theme, scale).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_1()
+                        .min_w(theme.px(120., scale))
+                        .gap(theme.px(6., scale))
+                        .child(widgets::selected_label(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .debug_selector({
+                                    let label = active_label.clone();
+                                    move || format!("character-active-guide-name:{label}")
+                                })
+                                .child(active_label),
+                        ))
+                        .when(!status.is_empty(), |group| {
+                            group.child(
                                 div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .debug_selector({
-                                        let label = active_label.clone();
-                                        move || format!("character-active-guide-name:{label}")
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(theme.px(theme::TEXT_SM, scale))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(theme::BODY_TEXT)
+                                    .debug_selector(|| {
+                                        format!("character-active-guide-status:{status}")
                                     })
-                                    .child(active_label),
-                            ))
-                            .when(!status.is_empty(), |group| {
-                                group.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .whitespace_nowrap()
-                                        .text_size(theme.px(theme::TEXT_SM, scale))
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(theme::BODY_TEXT)
-                                        .debug_selector(|| {
-                                            format!("character-active-guide-status:{status}")
-                                        })
-                                        .child(status),
-                                )
-                            }),
-                    )
-                    .child(
-                        widgets::settings_control("이름 변경", button_kind(writable), theme, scale)
-                            .id("rename-guide")
-                            .debug_selector(|| "character-rename-start".into())
-                            .when(writable, |item| {
-                                item.on_click(cx.listener(move |view, click, window, cx| {
-                                    if is_action_click(click)
-                                        && view.model.read(cx).session.view_generation()
-                                            == generation
-                                    {
-                                        view.start_rename(window, cx);
-                                    }
-                                }))
-                            }),
-                    ),
-            })
+                                    .child(status),
+                            )
+                        }),
+                ),
+            )
             .child(if state.character_name.is_empty() {
                 row(theme, scale)
                     .text_color(theme::MUTED_TEXT)
@@ -667,9 +616,8 @@ impl CharacterSettings {
                         widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
                             .id("open-gems")
                             .debug_selector(|| "character-open-gems".into())
-                            .on_click(cx.listener(|this, click, _, cx| {
+                            .on_click(cx.listener(|_, click, _, cx| {
                                 if is_action_click(click) {
-                                    this.cancel_hold();
                                     cx.emit(CharacterModal::Gems);
                                 }
                             })),
@@ -700,9 +648,8 @@ impl CharacterSettings {
                             widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
                                 .id("open-permanent-bonuses")
                                 .debug_selector(|| "character-open-bonuses".into())
-                                .on_click(cx.listener(|this, click, _, cx| {
+                                .on_click(cx.listener(|_, click, _, cx| {
                                     if is_action_click(click) {
-                                        this.cancel_hold();
                                         cx.emit(CharacterModal::PermanentBonuses);
                                     }
                                 })),
@@ -720,64 +667,8 @@ impl CharacterSettings {
                             actions_writable,
                         )
                         .debug_selector(|| "character-import-pob".into()),
-                    )
-                    .child(
-                        button(
-                            "새 슬롯에 복제",
-                            CharacterEvent::Duplicate,
-                            actions_writable && can_add,
-                        )
-                        .debug_selector(|| "character-duplicate-guide".into()),
-                    )
-                    .child(
-                        Self::action(
-                            widgets::settings_control(
-                                "PoB 코드 복사",
-                                ButtonKind::Quiet.enabled(can_copy_pob),
-                                theme,
-                                scale,
-                            ),
-                            CharacterEvent::CopyPob { generation },
-                            generation,
-                            can_copy_pob,
-                            cx,
-                        )
-                        .debug_selector(|| "character-copy-pob".into()),
-                    )
-                    .child(
-                        self.hold
-                            .button(
-                                widgets::settings_choice(false, theme, scale),
-                                widgets::HoldButton {
-                                    target: HoldTarget::Reset,
-                                    label: action::START_NEW_CHARACTER.into(),
-                                    id: "reset-progress".into(),
-                                    selector: "character-reset-progress".into(),
-                                    fill_selector: "character-reset-hold".into(),
-                                    generation,
-                                    enabled: actions_writable,
-                                },
-                                Self::HOLD_OWNER,
-                                scale,
-                                cx,
-                            )
-                            .ml_auto(),
                     ),
             )
-            .children(
-                self.error
-                    .as_ref()
-                    .map(|e| widgets::settings_notice(false, theme, scale).child(e.clone())),
-            )
-            .children(session.pob_copy_notice().map(|notice| {
-                div()
-                    .text_color(if notice.level == NoticeLevel::Error {
-                        theme::SETTINGS_ERROR
-                    } else {
-                        theme::POSITIVE_TEXT
-                    })
-                    .child(notice.text.clone())
-            }))
             .child(widgets::divider(scale))
             .child(
                 widgets::section_title("가이드 조건", theme, scale)
@@ -895,12 +786,31 @@ impl CharacterSettings {
                         .debug_selector(|| "character-add-guide".into()),
                 ),
             )
+            .child(
+                widgets::settings_secondary(theme, scale)
+                    .debug_selector(|| "character-menu-hint".into())
+                    .child(menu::HINT_USE),
+            )
             .children(
                 summaries
                     .into_iter()
                     .filter(|summary| summary.occupied)
                     .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
             )
+            .children(
+                self.error
+                    .as_ref()
+                    .map(|e| widgets::settings_notice(false, theme, scale).child(e.clone())),
+            )
+            .children(session.pob_copy_notice().map(|notice| {
+                div()
+                    .text_color(if notice.level == NoticeLevel::Error {
+                        theme::SETTINGS_ERROR
+                    } else {
+                        theme::POSITIVE_TEXT
+                    })
+                    .child(notice.text.clone())
+            }))
             .child(widgets::section_rule("활성 가이드", theme, scale))
             .child(card);
         if let Some(pob) = session.active_pob() {
@@ -1053,9 +963,6 @@ impl Render for CharacterSettings {
         let rows = session.slot_summaries();
         let writable = rows[usize::from(active - 1)].writable;
 
-        if self.hold.is_animating(cx.background_executor().now()) {
-            window.request_animation_frame();
-        }
         let content = column()
             .flex_shrink_0()
             .child(self.character_section(session, writable, generation, scale, cx))
@@ -1064,7 +971,7 @@ impl Render for CharacterSettings {
                 |content| content.child(self.gem_section(session, writable, generation, scale, cx)),
             )
             .pb(theme.px(10., scale));
-        let root = if self.mode == CharacterViewMode::All {
+        if self.mode == CharacterViewMode::All {
             widgets::scroll_area(
                 div()
                     .size_full()
@@ -1078,8 +985,7 @@ impl Render for CharacterSettings {
             .size_full()
         } else {
             div().relative().child(content)
-        };
-        root.child(widgets::hold_tracker(Self::HOLD_OWNER, cx))
+        }
     }
 }
 

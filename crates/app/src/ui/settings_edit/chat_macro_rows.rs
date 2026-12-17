@@ -12,7 +12,7 @@ use super::{
     reorder::DraggedRow,
     rows::{bind_edit_button, edit_button},
 };
-use crate::copy::action;
+use crate::copy::{action, menu};
 use crate::ui::{
     icon_set::IconSet,
     theme::{self, Theme},
@@ -97,6 +97,7 @@ impl SettingsWindow {
                     .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
                     .child("/hideout (고정)"),
             )
+            .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
             .children(list.iter().enumerate().map(|(i, dest)| {
                 let prefix = format!("settings-fast_travel-{i}");
                 let selector = format!("{prefix}:{dest}");
@@ -130,8 +131,7 @@ impl SettingsWindow {
                             .when(!in_menu, |label| label.text_color(theme::MUTED_TEXT))
                             .debug_selector(move || selector)
                             .child(format!("/{dest}")),
-                    )
-                    .child(self.remove_button(FastTravelDestinations, &prefix, i, scale, cx));
+                    );
                 self.reorder_row(row, dragged, FastTravelDestinations, scale, cx)
             }))
             .child(
@@ -215,6 +215,7 @@ impl SettingsWindow {
             .flex_col()
             .w_full()
             .gap(theme.px(4., scale))
+            .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
             .children(list.iter().enumerate().map(|(i, cmd)| {
                 let prefix = format!("settings-custom-{i}");
                 let selector = format!("{prefix}:{cmd}");
@@ -240,8 +241,7 @@ impl SettingsWindow {
                             .truncate()
                             .debug_selector(move || selector)
                             .child(cmd.clone()),
-                    )
-                    .child(self.remove_button(CustomMacroCommands, &prefix, i, scale, cx));
+                    );
                 self.reorder_row(row, dragged, CustomMacroCommands, scale, cx)
             }))
             .children(self.undo_delete_row(CustomMacroCommands, "settings-custom", scale, cx))

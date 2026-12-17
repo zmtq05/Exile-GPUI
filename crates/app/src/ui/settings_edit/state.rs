@@ -255,7 +255,11 @@ impl SettingsEdits {
         self.after_edit();
     }
 
-    pub(super) fn remove_list_item(&mut self, key: SettingKey, index: usize) {
+    pub(in crate::ui::settings_window) fn remove_list_item(
+        &mut self,
+        key: SettingKey,
+        index: usize,
+    ) {
         let mut removed = None;
         self.edit_string_list(key, |list| {
             if index < list.len() {

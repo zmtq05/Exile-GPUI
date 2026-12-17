@@ -47,8 +47,6 @@ pub(crate) mod action {
     /// 기록을 지운다. 기록을 지우지 않는 되돌리기는 `RESTORE_DEFAULTS`다.
     pub const RESET: &str = "초기화";
     pub const RESTORE_DEFAULTS: &str = "기본값으로 복원";
-    /// 지금 빌드는 두고 캐릭터와 캠페인 진행 기록만 지운다.
-    pub const START_NEW_CHARACTER: &str = "새 캐릭터로 시작";
     pub const RELOAD: &str = "다시 읽기";
     pub const OPEN_SETTINGS_FOLDER: &str = "설정 폴더 열기";
     pub const OPEN_MAP_RUNS_FOLDER: &str = "맵 기록 폴더 열기";
@@ -94,11 +92,36 @@ pub(crate) mod overlay_toggle {
     }
 }
 
+/// 우클릭 메뉴의 항목 이름과 목록 위 안내 문구.
+pub(crate) mod menu {
+    pub const HINT: &str = "우클릭: 메뉴";
+    pub const MOVE_UP: &str = "위로 이동";
+    pub const MOVE_DOWN: &str = "아래로 이동";
+    pub const PIN_NOTE: &str = "화면에 고정";
+    pub const UNPIN_NOTE: &str = "고정 해제";
+    pub const UNTITLED_NOTE: &str = "제목 없음";
+    pub const NOTE_DELETE_HOLD: &str = "탭 삭제 (길게 누르기)";
+    pub const HINT_OPEN: &str = "클릭: 열기 / 우클릭: 메뉴";
+    pub const ENABLE: &str = "켜기";
+    pub const DISABLE: &str = "끄기";
+    pub const DUPLICATE_ITEM: &str = "복제";
+    pub const LIST_DUPLICATE: &str = "목록 복제…";
+    pub const LIST_DELETE_HOLD: &str = "목록 삭제 (길게 누르기)";
+    pub const HINT_USE: &str = "클릭: 사용 / 우클릭: 메뉴";
+    pub const RENAME: &str = "이름 변경…";
+    pub const DUPLICATE: &str = "복제…";
+    pub const DELETE_HOLD: &str = "삭제 (길게 누르기)";
+    pub fn clear_hold() -> String {
+        format!("{} (길게 누르기)", super::action::CLEAR)
+    }
+    pub const SLOT_DUPLICATE: &str = "새 슬롯에 복제";
+    pub const COPY_POB: &str = "PoB 코드 복사";
+    pub const NEW_CHARACTER_HOLD: &str = "새 캐릭터로 시작 (길게 누르기)";
+}
+
 pub(crate) mod preset {
     pub const NEW: &str = "새 프리셋";
-    pub const DUPLICATE: &str = "복제";
-    pub const RENAME: &str = "이름 변경";
-    pub const RESET: &str = "기본값으로 초기화";
+    pub const RESET_HOLD: &str = "기본값으로 초기화 (길게 누르기)";
     pub const SAVED_NOW: &str = "바로 저장됨";
     pub const NAME_PLACEHOLDER: &str = "프리셋 이름";
     pub const FINISH_NAME: &str = "프리셋 이름 입력을 먼저 저장하거나 취소하세요";

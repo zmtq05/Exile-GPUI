@@ -133,6 +133,30 @@ impl Editor {
         self.cx.run_until_parked();
     }
 
+    fn right_click(&mut self, selector: &'static str) {
+        let position = self.bounds(selector).center();
+        let modifiers = Modifiers::default();
+        self.cx
+            .simulate_mouse_down(position, MouseButton::Right, modifiers);
+        self.cx
+            .simulate_mouse_up(position, MouseButton::Right, modifiers);
+        self.cx.run_until_parked();
+    }
+
+    fn hold_menu_delete(&mut self, millis: u64) {
+        let position = self.bounds("settings-menu-delete-hold").center();
+        let modifiers = Modifiers::default();
+        self.cx
+            .simulate_mouse_down(position, MouseButton::Left, modifiers);
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(millis));
+        self.cx.run_until_parked();
+        self.cx
+            .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        self.cx.run_until_parked();
+    }
+
     fn keys(&mut self, keystrokes: &str) {
         self.cx.simulate_keystrokes(keystrokes);
         self.cx.run_until_parked();
@@ -735,7 +759,8 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     editor.click("search-entry-0");
     editor.click("search-list-1");
     editor.click("search-add-template");
-    editor.click("search-duplicate-entry");
+    editor.right_click("search-entry-1");
+    assert!(!editor.shows("settings-menu"));
     assert_eq!(editor.text("search-n-start"), "9999999999999");
     assert_eq!(editor.text("search-entry-name"), "새 이름");
     assert!(!editor.shows("search-entry-2"));
@@ -1102,17 +1127,18 @@ fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
         EntryBody::Strings(vec!["quality".into(), "new".into()])
     );
 
+    #[allow(clippy::disallowed_methods)]
+    editor.cx.update(|window, _| window.activate_window());
     editor.click("search-list-1");
-    editor.click("search-list-delete");
-    assert!(editor.shows("search-confirm-list-delete"));
-    editor.click("search-list-0");
-    assert!(!editor.shows("search-confirm-list-delete"));
-    editor.click("search-list-delete");
-    editor.click("search-confirm-list-delete");
+    editor.right_click("search-list-1");
+    editor.hold_menu_delete(499);
+    assert!(editor.shows("search-list-1"));
+    editor.keys("escape");
+    editor.right_click("search-list-0");
+    editor.hold_menu_delete(500);
     assert_eq!(editor.text("search-list-name"), "상인");
-    editor.click("search-list-delete");
-    editor.click("search-list-name");
-    editor.click("search-confirm-list-delete");
+    editor.right_click("search-list-0");
+    editor.hold_menu_delete(500);
     assert!(!editor.shows("search-list-name"));
     assert!(editor.root_is_focused());
     editor.click("search-save");
@@ -1124,20 +1150,20 @@ fn duplicate_entry_inserts_after_selection_and_saves_both_entry_kinds() {
     let mut editor = Editor::open(Some(SOURCE));
     let mut expected = editor.parsed_disk();
     editor.click("search-list-1");
-    assert!(!editor.shows("search-duplicate-entry"));
     assert!(!editor.shows("search-dirty"));
 
     editor.click("search-list-0-entry-0");
     editor.click("search-string-1");
-    editor.click("search-duplicate-entry");
+    editor.right_click("search-entry-0");
+    editor.click("settings-menu-duplicate");
     assert_eq!(editor.text("search-entry-name"), "품질 (복사)");
     assert_eq!(editor.text("search-value"), "level");
     assert!(editor.shows("search-dirty"));
-    assert!(!editor.shows("search-confirm-list-delete"));
 
     editor.click("search-entry-2");
     assert_eq!(editor.text("search-entry-name"), "등급");
-    editor.click("search-duplicate-entry");
+    editor.right_click("search-entry-2");
+    editor.click("settings-menu-duplicate");
     assert_eq!(editor.text("search-entry-name"), "등급 (복사)");
     assert_eq!(editor.text("search-value"), "tier:{n}");
     assert_eq!(editor.text("search-n-start"), "2");
@@ -1274,7 +1300,6 @@ fn adding_and_duplicating_an_entry_reveal_it_in_the_entries_viewport() {
         "viewport={viewport:?}, last={last:?}"
     );
     editor.click("search-entry-name");
-    let input = editor.input("search-entry-name");
 
     editor.click("search-add-template");
     assert!(viewport.intersects(&editor.bounds("search-entry-16")));
@@ -1282,13 +1307,12 @@ fn adding_and_duplicating_an_entry_reveal_it_in_the_entries_viewport() {
     assert!(editor.entries_offset() < px(0.));
     assert_eq!(editor.bounds("search-entries"), viewport);
 
-    editor.click("search-duplicate-entry");
+    editor.right_click("search-entry-16");
+    editor.click("settings-menu-duplicate");
     assert!(viewport.intersects(&editor.bounds("search-entry-17")));
     assert_eq!(editor.text("search-entry-name"), "숫자 항목 (복사)");
     assert_eq!(editor.bounds("search-entries"), viewport);
-    editor.cx.update(|window, cx| {
-        assert!(input.read(cx).focus_handle(cx).is_focused(window));
-    });
+    assert!(editor.root_is_focused());
 }
 
 #[test]
@@ -1533,7 +1557,8 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
     editor.cx.run_until_parked();
     editor.click("search-list-0");
     assert!(editor.shows("search-calibration-Ready"));
-    editor.click("search-duplicate-list");
+    editor.right_click("search-list-0");
+    editor.click("settings-menu-duplicate");
     assert_eq!(editor.text("search-new-id"), "vendor_copy2");
     assert_eq!(editor.text("search-new-name"), "상인 사본");
     editor.click("search-add-list-submit");
@@ -1592,7 +1617,8 @@ fn calibration_requires_connection_and_saved_enabled_list() {
     editor.click("search-calibrate-editor");
     assert_eq!(*events.borrow(), ["vendor"]);
 
-    editor.click("search-duplicate-list");
+    editor.right_click("search-list-0");
+    editor.click("settings-menu-duplicate");
     editor.click("search-add-list-submit");
     editor.click("search-calibrate-editor");
     assert_eq!(*events.borrow(), ["vendor"]);
@@ -1831,4 +1857,50 @@ fn empty_and_invalid_conditions_block_saving_until_fixed() {
             ..Condition::default()
         }]
     );
+}
+
+#[test]
+fn search_menu_deletes_inactive_rows_without_rebinding_the_editor() {
+    let mut editor = Editor::open(Some(SOURCE));
+    #[allow(clippy::disallowed_methods)]
+    editor.cx.update(|window, _| window.activate_window());
+    editor.click("search-list-0");
+    editor.click("search-entry-1");
+    editor.replace("search-entry-name", "Edited tier");
+    editor.right_click("search-entry-0");
+    editor.hold_menu_delete(500);
+    assert_eq!(editor.text("search-entry-name"), "Edited tier");
+    assert_eq!(editor.text("search-value"), "tier:{n}");
+    editor.click("search-save");
+    assert_eq!(editor.parsed_disk().lists[0].entries.len(), 1);
+
+    editor.click("search-list-1");
+    editor.replace("search-list-name", "Edited backup");
+    editor.right_click("search-list-0");
+    editor.hold_menu_delete(500);
+    assert_eq!(editor.text("search-list-name"), "Edited backup");
+    editor.click("search-save");
+    let saved = editor.parsed_disk();
+    assert_eq!(saved.lists.len(), 1);
+    assert_eq!(saved.lists[0].id, "backup");
+    assert_eq!(saved.lists[0].name, "Edited backup");
+}
+
+#[test]
+fn search_right_click_commits_preedit_before_opening_menu() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-value");
+    let input = editor.input("search-value");
+    input.update_in(editor.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
+    });
+    editor.cx.run_until_parked();
+    editor.right_click("search-list-1");
+    assert!(!editor.shows("settings-menu"));
+    input.update_in(editor.cx, |input, window, cx| {
+        input.replace_text_in_range(Some(0..1), "검색", window, cx);
+    });
+    editor.finish_search_button_action();
+    assert!(editor.shows("settings-menu-title:예비"));
+    assert_eq!(editor.text("search-value"), "검색");
 }

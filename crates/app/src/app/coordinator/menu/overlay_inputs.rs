@@ -296,7 +296,10 @@ impl Coordinator {
                 }
             }
             CheatSheetEvent::ResetRanks => {
-                self.edit_preset(cx, crate::presets::PresetModel::reset_active_betrayal_ranks);
+                self.edit_preset(cx, |model| {
+                    let active = model.betrayal_book().active_id().to_owned();
+                    model.reset_betrayal_preset(&active)
+                });
             }
         }
     }

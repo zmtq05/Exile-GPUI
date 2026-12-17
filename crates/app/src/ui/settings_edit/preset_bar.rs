@@ -1,11 +1,11 @@
-use exile_core::state::DEFAULT_PRESET_ID;
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 
+use super::super::context_menu::MenuTarget;
 use super::{
     super::ButtonPress, super::InputPress, super::SettingsWindow, SettingsSection, button_kind,
     issue,
 };
-use crate::copy::{action, preset};
+use crate::copy::{action, menu, preset};
 use crate::presets::{PresetChip, PresetModel};
 use crate::session::UiNotice;
 use crate::ui::{
@@ -33,11 +33,10 @@ pub(in crate::ui::settings_window) struct PresetDraft {
     pub(in crate::ui::settings_window) mode: DraftMode,
 }
 
-struct PresetView {
-    chips: Vec<PresetChip>,
-    can_add: bool,
-    can_reset: bool,
-    writable: bool,
+pub(in crate::ui::settings_window) struct PresetView {
+    pub(in crate::ui::settings_window) chips: Vec<PresetChip>,
+    pub(in crate::ui::settings_window) can_add: bool,
+    pub(in crate::ui::settings_window) writable: bool,
     save_error: Option<String>,
 }
 
@@ -49,7 +48,7 @@ impl PresetKind {
         }
     }
 
-    fn slug(self) -> &'static str {
+    pub(in crate::ui::settings_window) fn slug(self) -> &'static str {
         match self {
             Self::MapMods => "map",
             Self::Betrayal => "betrayal",
@@ -63,19 +62,17 @@ impl PresetKind {
         }
     }
 
-    fn view(self, model: &PresetModel) -> PresetView {
+    pub(in crate::ui::settings_window) fn view(self, model: &PresetModel) -> PresetView {
         match self {
             Self::MapMods => PresetView {
                 chips: model.map_mod_chips(),
                 can_add: model.map_mod_book().can_add(),
-                can_reset: !model.active_map_mod_overrides().is_empty(),
                 writable: model.map_mod_writable(),
                 save_error: model.map_mod_error().map(str::to_owned),
             },
             Self::Betrayal => PresetView {
                 chips: model.betrayal_chips(),
                 can_add: model.betrayal_book().can_add(),
-                can_reset: model.active_betrayal_ranks().is_some(),
                 writable: model.betrayal_writable(),
                 save_error: model.betrayal_error().map(str::to_owned),
             },
@@ -89,17 +86,32 @@ impl PresetKind {
         }
     }
 
-    fn delete(self, model: &mut PresetModel, id: &str) -> Result<bool, UiNotice> {
+    pub(in crate::ui::settings_window) fn delete(
+        self,
+        model: &mut PresetModel,
+        id: &str,
+    ) -> Result<bool, UiNotice> {
         match self {
             Self::MapMods => model.delete_map_mod_preset(id),
             Self::Betrayal => model.delete_betrayal_preset(id),
         }
     }
 
-    fn reset(self, model: &mut PresetModel) -> Result<bool, UiNotice> {
+    pub(in crate::ui::settings_window) fn can_reset(self, model: &PresetModel, id: &str) -> bool {
         match self {
-            Self::MapMods => model.reset_active_map_mods(),
-            Self::Betrayal => model.reset_active_betrayal_ranks(),
+            Self::MapMods => model.can_reset_map_mod_preset(id),
+            Self::Betrayal => model.can_reset_betrayal_preset(id),
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn reset(
+        self,
+        model: &mut PresetModel,
+        id: &str,
+    ) -> Result<bool, UiNotice> {
+        match self {
+            Self::MapMods => model.reset_map_mod_preset(id),
+            Self::Betrayal => model.reset_betrayal_preset(id),
         }
     }
 
@@ -145,7 +157,12 @@ impl SettingsWindow {
         self.preset_draft.is_none() && !self.edits.is_saving()
     }
 
-    fn start_preset_draft(&mut self, kind: PresetKind, mode: DraftMode, cx: &mut Context<Self>) {
+    pub(in crate::ui::settings_window) fn start_preset_draft(
+        &mut self,
+        kind: PresetKind,
+        mode: DraftMode,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_start_preset_draft() {
             return;
         }
@@ -234,9 +251,6 @@ impl SettingsWindow {
         let model = self.presets.read(cx);
         let view = kind.view(model);
         let slug = kind.slug();
-        let active = view.chips.iter().find(|chip| chip.active);
-        let active_id = active.map(|chip| chip.id.clone()).unwrap_or_default();
-        let is_default = active_id == DEFAULT_PRESET_ID;
         let writable = view.writable;
         let draft = self
             .preset_draft
@@ -267,6 +281,7 @@ impl SettingsWindow {
                 .gap(theme.px(6., scale))
                 .children(view.chips.iter().map(|chip| {
                     let id = chip.id.clone();
+                    let select_id = id.clone();
                     let selector = format!("settings-preset-{slug}-chip-{id}");
                     Self::bind_button(
                         widgets::filter_chip(chip.name.clone(), chip.active, theme, scale)
@@ -276,8 +291,18 @@ impl SettingsWindow {
                         ButtonPress::Left,
                         cx,
                         move |this, cx| {
-                            this.edit_preset(kind, cx, |model| kind.select(model, &id));
+                            this.edit_preset(kind, cx, |model| kind.select(model, &select_id));
                         },
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            let target = MenuTarget::Preset {
+                                kind,
+                                id: id.clone(),
+                            };
+                            this.open_menu(target, event.position, window, cx);
+                        }),
                     )
                 })),
         );
@@ -286,6 +311,7 @@ impl SettingsWindow {
             div()
                 .flex()
                 .flex_wrap()
+                .items_center()
                 .gap(theme.px(theme::SETTINGS_GAP, scale))
                 .child(self.preset_button(
                     (kind, "new"),
@@ -295,55 +321,7 @@ impl SettingsWindow {
                     cx,
                     move |this, cx| this.start_preset_draft(kind, DraftMode::Add, cx),
                 ))
-                .child(self.preset_button(
-                    (kind, "duplicate"),
-                    preset::DUPLICATE,
-                    can_start && view.can_add,
-                    scale,
-                    cx,
-                    {
-                        let id = active_id.clone();
-                        move |this, cx| {
-                            this.start_preset_draft(kind, DraftMode::Duplicate(id.clone()), cx)
-                        }
-                    },
-                ))
-                .child(self.preset_button(
-                    (kind, "rename"),
-                    preset::RENAME,
-                    can_start,
-                    scale,
-                    cx,
-                    {
-                        let id = active_id.clone();
-                        move |this, cx| {
-                            this.start_preset_draft(kind, DraftMode::Rename(id.clone()), cx)
-                        }
-                    },
-                ))
-                .child(self.preset_button(
-                    (kind, "delete"),
-                    action::DELETE,
-                    writable && !is_default && !busy,
-                    scale,
-                    cx,
-                    {
-                        let id = active_id.clone();
-                        move |this, cx| {
-                            this.edit_preset(kind, cx, |model| kind.delete(model, &id));
-                        }
-                    },
-                ))
-                .child(self.preset_button(
-                    (kind, "reset"),
-                    preset::RESET,
-                    writable && view.can_reset && !busy,
-                    scale,
-                    cx,
-                    move |this, cx| {
-                        this.edit_preset(kind, cx, |model| kind.reset(model));
-                    },
-                )),
+                .child(widgets::settings_secondary(theme, scale).child(menu::HINT_USE)),
         );
 
         let name_row = draft.map(|_| {

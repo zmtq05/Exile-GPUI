@@ -216,7 +216,6 @@ impl SearchSection<'_, '_> {
                 | Action::AddString
                 | Action::String(RowAction::Select(_))
                 | Action::AddEntry(_)
-                | Action::DuplicateEntry
                 | Action::Entry(RowAction::Move(..))
         );
         button
@@ -483,26 +482,6 @@ impl SearchSection<'_, '_> {
                 .whitespace_normal()
                 .debug_selector(move || selector.clone()),
         )
-    }
-
-    fn confirm_delete(&self, label: &'static str, cancel: Action, confirm: Action) -> Div {
-        self.row()
-            .child(self.caption(label, theme::SETTINGS_ERROR))
-            .child(div().flex_1())
-            .child(self.button(
-                "search-cancel-list-delete",
-                action::CANCEL,
-                ButtonKind::Quiet,
-                true,
-                cancel,
-            ))
-            .child(self.button(
-                "search-confirm-list-delete",
-                "삭제 확인",
-                ButtonKind::DangerConfirm,
-                true,
-                confirm,
-            ))
     }
 
     fn preview(&self, text: String) -> Div {

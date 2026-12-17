@@ -5,8 +5,8 @@ use exile_core::{
 };
 use gpui::{prelude::*, *};
 
-use super::{SettingsWindow, TextInput};
-use crate::copy::action;
+use super::{SettingsWindow, TextInput, context_menu::MenuTarget};
+use crate::copy::{action, menu};
 use crate::ui::{
     text_input::TextInputEvent,
     theme::{self, Theme},
@@ -106,6 +106,17 @@ impl SettingsWindow {
             }
         }
         change(&mut notes);
+        if self.save_qol(notes, cx) {
+            self.note_drafts.clear();
+            self.qol_error = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn save_qol(&mut self, notes: NotepadStore, cx: &mut Context<Self>) -> bool {
+        let previous_error = self.qol_error.take();
         let result = self.qol.update(cx, |model, cx| {
             let result = model.save(notes);
             if matches!(result, Ok(true)) {
@@ -113,12 +124,30 @@ impl SettingsWindow {
             }
             result
         });
-        if result.is_ok() {
-            self.note_drafts.clear();
-        }
         self.qol_error = result.as_ref().err().map(ToString::to_string);
+        if result.is_ok() && !self.note_drafts.is_empty() {
+            // A tab menu operation can save independently of a pending text edit.
+            self.qol_error = previous_error;
+        }
         cx.notify();
         result.is_ok()
+    }
+
+    pub(super) fn pin_note_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut notes = self.qol.read(cx).notes.clone();
+        notes.toggle_pin(index);
+        self.save_qol(notes, cx);
+    }
+
+    pub(super) fn delete_note_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut notes = self.qol.read(cx).notes.clone();
+        let deleting_active = notes.active_tab == index;
+        notes.delete_tab(index);
+        if self.save_qol(notes, cx) && deleting_active {
+            self.note_drafts.clear();
+            self.qol_error = None;
+            self.refresh_note_inputs(cx);
+        }
     }
 
     fn qol_button(
@@ -184,24 +213,39 @@ impl SettingsWindow {
         let tabs = row()
             .flex_wrap()
             .children(notes.tabs.iter().enumerate().map(|(index, tab)| {
-                let title = if tab.title.trim().is_empty() {
-                    "제목 없음"
-                } else {
-                    &tab.title
-                };
+                let title = note_tab_title(&tab.title);
                 let id = SharedString::from(format!("qol-tab-{index}"));
                 div()
                     .debug_selector(|| format!("qol-tab-title:{}", tab.title))
+                    .when(tab.pinned, |wrapper| {
+                        wrapper
+                            .child(div().debug_selector(move || format!("qol-tab-{index}-pinned")))
+                    })
                     .child(Self::bind_button(
                         widgets::ledger_tab(
-                            title.to_owned(),
+                            if tab.pinned {
+                                format!("{} {title}", theme::glyph::PINNED)
+                            } else {
+                                title.to_owned()
+                            },
                             index == notes.active_tab,
                             theme,
                             scale,
                         )
                         .when(!notepad, |tab| tab.opacity(0.5).cursor_default())
                         .id(id.clone())
-                        .debug_selector(move || id.to_string()),
+                        .debug_selector(move || id.to_string())
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                this.open_menu(
+                                    MenuTarget::NoteTab(index),
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ),
                         notepad,
                         ButtonPress::Left,
                         cx,
@@ -236,45 +280,17 @@ impl SettingsWindow {
                     Self::save_note_drafts,
                 ))
             });
-        let mut editor = div().flex().flex_col().gap(theme.px(6., scale)).child(tabs);
+        let mut editor = div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(6., scale))
+            .child(widgets::settings_secondary(theme, scale).child(menu::HINT_OPEN))
+            .child(tabs);
         if let Some(tab) = notes.tabs.get(notes.active_tab) {
-            let active = notes.active_tab;
             editor = editor
-                .child(
-                    row()
-                        .when_some(self.note_inputs.first(), |row, input| {
-                            row.child(self.qol_input("qol-title".into(), input, notepad, scale, cx))
-                        })
-                        .when(tab.pinned, |row| {
-                            row.debug_selector(|| "qol-pinned".to_owned())
-                        })
-                        .child(self.qol_button(
-                            "qol-pin",
-                            if tab.pinned {
-                                format!("화면에 고정 {}", theme::glyph::DONE)
-                            } else {
-                                "화면에 고정".to_owned()
-                            },
-                            notepad,
-                            scale,
-                            cx,
-                            |this, cx| {
-                                this.edit_qol(cx, NotepadStore::toggle_pin);
-                            },
-                        ))
-                        .child(self.qol_button_kind(
-                            "qol-delete-tab",
-                            "탭 삭제",
-                            ButtonKind::Danger.enabled(notepad),
-                            scale,
-                            cx,
-                            move |this, cx| {
-                                if this.edit_qol(cx, |notes| notes.delete_tab(active)) {
-                                    this.refresh_note_inputs(cx);
-                                }
-                            },
-                        )),
-                )
+                .child(row().when_some(self.note_inputs.first(), |row, input| {
+                    row.child(self.qol_input("qol-title".into(), input, notepad, scale, cx))
+                }))
                 .children(
                     self.note_inputs
                         .iter()
@@ -292,7 +308,7 @@ impl SettingsWindow {
                                 ))
                                 .child(self.qol_button_kind(
                                     format!("qol-delete-line-{index}"),
-                                    action::DELETE,
+                                    theme::glyph::CLOSE,
                                     ButtonKind::Danger.enabled(notepad),
                                     scale,
                                     cx,
@@ -393,5 +409,13 @@ impl SettingsWindow {
                         .child(widgets::settings_notice(false, theme, scale).child(error.clone()))
                 },
             )
+    }
+}
+
+pub(super) fn note_tab_title(title: &str) -> &str {
+    if title.trim().is_empty() {
+        menu::UNTITLED_NOTE
+    } else {
+        title
     }
 }

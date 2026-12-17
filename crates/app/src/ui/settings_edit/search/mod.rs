@@ -221,11 +221,9 @@ struct ReadyState {
     reorder: RowGroup,
     adding_list: bool,
     collapsed: HashSet<String>,
-    duplicate_list: Option<List>,
-    confirm_delete_entry: bool,
+    duplicate_list: Option<ListDuplicate>,
     new_id_text: String,
     new_name_text: String,
-    confirm_delete_list: bool,
     confirm_reload: bool,
     confirm_overwrite: bool,
     n_text: [String; 3],
@@ -259,10 +257,8 @@ impl ReadyState {
             adding_list: false,
             collapsed: HashSet::new(),
             duplicate_list: None,
-            confirm_delete_entry: false,
             new_id_text: String::new(),
             new_name_text: String::new(),
-            confirm_delete_list: false,
             confirm_reload: false,
             confirm_overwrite: false,
             n_text: Default::default(),
@@ -498,7 +494,7 @@ fn level_texts(entry: &Entry) -> Vec<[String; 2]> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AreaField {
+pub(in crate::ui::settings_window) enum AreaField {
     Town,
     Previous,
 }
@@ -582,14 +578,23 @@ impl RowGroup {
 }
 
 #[derive(Clone, Copy)]
-enum RowAction {
+pub(in crate::ui::settings_window) enum RowAction {
     Select(usize),
     Move(usize, usize),
     Delete(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::settings_window) enum SearchTarget {
+    List(usize),
+    Entry { list: usize, entry: usize },
+}
+
 #[derive(Clone, Copy)]
-enum Action {
+pub(in crate::ui::settings_window) enum Action {
+    OpenMenu(SearchTarget, gpui::Point<gpui::Pixels>),
+    DeleteList(usize),
+    DeleteEntry(usize, usize),
     List(RowAction),
     Entry(RowAction),
     String(RowAction),
@@ -603,17 +608,15 @@ enum Action {
     PickerAct(u8),
     StepLevel(usize, usize, i8),
     MoveEntry(usize, usize, usize),
-    ToggleEnabled,
+    ToggleEnabled(usize),
     Calibrate(usize),
     TestCalibration(usize),
-    DuplicateList,
-    ConfirmEntryDelete(bool),
+    DuplicateList(usize),
     AddForm(bool),
     AddList,
-    ConfirmListDelete(bool),
     AddEntry(bool),
     AddUniversalString,
-    DuplicateEntry,
+    DuplicateEntry(usize, usize),
     AddString,
     CopyExpression,
     Revert,
@@ -653,13 +656,12 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
         RowAction::Delete(removed) if removed < rows.len() => {
             rows.remove(removed);
             let changed = *selected == Some(removed);
-            *selected = clamp_index(
-                selected.map(|index| index - usize::from(removed < index)),
-                rows.len(),
-            );
+            *selected = selected.and_then(|index| {
+                clamp_index(Some(index - usize::from(removed < index)), rows.len())
+            });
             changed
         }
-        _ => false,
+        RowAction::Select(_) | RowAction::Move(..) | RowAction::Delete(_) => false,
     }
 }
 
@@ -830,6 +832,11 @@ fn load_file(path: &Path) -> Result<ReadyState, String> {
     Ok(ReadyState::new(loaded, disk))
 }
 
+struct ListDuplicate {
+    list: List,
+    preserve_selection: bool,
+}
+
 fn rebind_add(
     inputs: &mut [SearchInput; 8],
     ready: &mut ReadyState,
@@ -851,8 +858,6 @@ fn rebind_selection(
     from: Field,
     cx: &mut Context<SettingsWindow>,
 ) {
-    ready.confirm_delete_list = false;
-    ready.confirm_delete_entry = false;
     if matches!(from, Field::ListName) {
         inputs[Field::ListName as usize].rebind(ready.list().map_or("", |list| &list.name), cx);
     }
@@ -1059,6 +1064,21 @@ impl SettingsWindow {
         self.search.saving() || self.settings.read(cx).is_search_saving()
     }
 
+    pub(in crate::ui::settings_window) fn search_menu_list(&self, index: usize) -> Option<&List> {
+        let LoadState::Ready(ready) = &self.search.state else {
+            return None;
+        };
+        ready.draft.lists.get(index)
+    }
+
+    pub(in crate::ui::settings_window) fn search_menu_enabled(&self, cx: &App) -> bool {
+        !self.search_blocked(cx) && !self.search.has_number_parse_error()
+    }
+
+    pub(in crate::ui::settings_window) fn search_adding_list(&self) -> bool {
+        matches!(&self.search.state, LoadState::Ready(ready) if ready.adding_list)
+    }
+
     fn search_blocked(&self, cx: &App) -> bool {
         self.search_saving(cx)
             || self.search.pending_button_action.is_some()
@@ -1207,7 +1227,7 @@ mod tests {
 
         handle
             .update(&mut app, |view, window, cx| {
-                use Action::{ConfirmEntryDelete, ConfirmListDelete, Overwrite, Reload};
+                use Action::{Overwrite, Reload};
 
                 let mut ready = ReadyState::new(loaded, None);
                 ready.draft.lists[0].name.push_str(" (edited)");
@@ -1215,27 +1235,15 @@ mod tests {
                 view.search.state = LoadState::Ready(Box::new(ready));
 
                 for (action, expected) in [
-                    (ConfirmListDelete(true), [true, false, false, false]),
-                    (ConfirmEntryDelete(true), [false, true, false, false]),
-                    (ConfirmListDelete(true), [true, false, false, false]),
-                    (ConfirmEntryDelete(true), [false, true, false, false]),
-                    (Reload, [false, false, true, false]),
-                    (ConfirmEntryDelete(true), [false, true, false, false]),
-                    (Overwrite, [false, false, false, true]),
+                    (Reload, [true, false]),
+                    (Overwrite, [false, true]),
+                    (Reload, [true, false]),
                 ] {
                     view.search_action(action, window, cx);
                     let LoadState::Ready(ready) = &view.search.state else {
                         panic!("search editor left the ready state");
                     };
-                    assert_eq!(
-                        [
-                            ready.confirm_delete_list,
-                            ready.confirm_delete_entry,
-                            ready.confirm_reload,
-                            ready.confirm_overwrite,
-                        ],
-                        expected
-                    );
+                    assert_eq!([ready.confirm_reload, ready.confirm_overwrite], expected);
                 }
             })
             .unwrap();

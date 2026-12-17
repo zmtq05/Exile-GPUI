@@ -52,7 +52,7 @@ impl SettingsWindow {
         });
     }
 
-    pub(super) fn search_action(
+    pub(in crate::ui::settings_window) fn search_action(
         &mut self,
         action: Action,
         window: &mut Window,
@@ -74,6 +74,15 @@ impl SettingsWindow {
             }
         }
         match action {
+            Action::OpenMenu(target, position) => {
+                self.open_menu(
+                    crate::ui::settings_window::context_menu::MenuTarget::Search(target),
+                    position,
+                    window,
+                    cx,
+                );
+                return;
+            }
             Action::Calibrate(index) | Action::TestCalibration(index) => {
                 let test = matches!(action, Action::TestCalibration(_));
                 if let LoadState::Ready(ready) = &self.search.state
@@ -113,8 +122,6 @@ impl SettingsWindow {
                     && ready.has_pending_discard()
                 {
                     ready.confirm_reload = true;
-                    ready.confirm_delete_list = false;
-                    ready.confirm_delete_entry = false;
                     cx.notify();
                     return;
                 }
@@ -140,24 +147,39 @@ impl SettingsWindow {
                     self.save_search(true, window, cx);
                 } else {
                     ready.confirm_overwrite = true;
-                    ready.confirm_delete_list = false;
-                    ready.confirm_delete_entry = false;
                 }
                 cx.notify();
                 return;
             }
-            _ => {}
+            Action::List(_)
+            | Action::Entry(_)
+            | Action::String(_)
+            | Action::Select(..)
+            | Action::ToggleCollapsed(_)
+            | Action::AddCondition
+            | Action::DeleteCondition(_)
+            | Action::ToggleArea(..)
+            | Action::RemoveArea(..)
+            | Action::Picker(_)
+            | Action::PickerAct(_)
+            | Action::StepLevel(..)
+            | Action::MoveEntry(..)
+            | Action::ToggleEnabled(_)
+            | Action::DuplicateList(_)
+            | Action::DeleteList(_)
+            | Action::DeleteEntry(..)
+            | Action::AddForm(_)
+            | Action::AddList
+            | Action::AddEntry(_)
+            | Action::AddUniversalString
+            | Action::DuplicateEntry(..)
+            | Action::AddString
+            | Action::Revert => {}
         }
         let pack = self.session.read(cx).session.pack().clone();
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
-        match action {
-            Action::List(_) => ready.reorder = RowGroup::List,
-            Action::Entry(_) => ready.reorder = RowGroup::Entry,
-            Action::String(_) => ready.reorder = RowGroup::String,
-            _ => {}
-        }
         let inputs = &mut self.search.inputs;
         let strings_ui = &mut self.search.string_inputs;
         let levels_ui = &mut self.search.level_inputs;
@@ -179,8 +201,6 @@ impl SettingsWindow {
                     RowGroup::List
                 };
                 if ready.selected_list == Some(list) && ready.selected_entry == entry {
-                    ready.confirm_delete_list = false;
-                    ready.confirm_delete_entry = false;
                     cx.notify();
                     return;
                 }
@@ -221,14 +241,17 @@ impl SettingsWindow {
                     None
                 }
             }
-            Action::ToggleEnabled => {
-                if let Some(list) = ready.list_mut() {
+            Action::ToggleEnabled(index) => {
+                if let Some(list) = ready.draft.lists.get_mut(index) {
                     list.enabled = !list.enabled;
                 }
                 None
             }
-            Action::DuplicateList => {
-                let Some(list) = ready.list().cloned() else {
+            Action::DuplicateList(index) => {
+                if ready.adding_list {
+                    return;
+                }
+                let Some(list) = ready.draft.lists.get(index).cloned() else {
                     return;
                 };
                 rebind_add(inputs, ready, true, cx);
@@ -259,22 +282,37 @@ impl SettingsWindow {
                 ready.new_name_text = format!("{} 사본", list.name);
                 inputs[Field::NewId as usize].rebind(&ready.new_id_text, cx);
                 inputs[Field::NewName as usize].rebind(&ready.new_name_text, cx);
-                ready.duplicate_list = Some(list);
+                ready.duplicate_list = Some(ListDuplicate {
+                    list,
+                    preserve_selection: ready.selected_list != Some(index),
+                });
                 None
             }
-            Action::ConfirmEntryDelete(confirm) => {
-                ready.confirm_delete_entry = confirm;
-                if confirm {
-                    ready.confirm_delete_list = false;
+            Action::DeleteList(index) => {
+                let Some(list) = ready
+                    .draft
+                    .lists
+                    .get(index)
+                    .filter(|list| list.id != UNIVERSAL_ID)
+                else {
+                    return;
+                };
+                ready.collapsed.remove(&list.id);
+                if change_rows(
+                    &mut ready.draft.lists,
+                    &mut ready.selected_list,
+                    RowAction::Delete(index),
+                ) {
+                    reset_scroll(editor_scroll);
+                    ready.selected_entry = None;
+                    ready.selected_string = None;
+                    Some(Field::ListName)
+                } else {
+                    None
                 }
-                None
             }
             Action::List(action) => {
-                if let RowAction::Delete(index) = action
-                    && (!ready.confirm_delete_list || ready.selected_list != Some(index))
-                {
-                    return;
-                }
+                ready.reorder = RowGroup::List;
                 if change_rows(&mut ready.draft.lists, &mut ready.selected_list, action) {
                     reset_scroll(editor_scroll);
                     ready.selected_entry = None;
@@ -285,9 +323,7 @@ impl SettingsWindow {
                 }
             }
             Action::Entry(action) => {
-                if matches!(action, RowAction::Delete(_)) && !ready.confirm_delete_entry {
-                    return;
-                }
+                ready.reorder = RowGroup::Entry;
                 let mut selected = ready.selected_entry;
                 let Some(list) = ready.list_mut() else { return };
                 let changed = change_rows(&mut list.entries, &mut selected, action);
@@ -298,6 +334,7 @@ impl SettingsWindow {
                 changed.then_some(Field::EntryName)
             }
             Action::String(action) => {
+                ready.reorder = RowGroup::String;
                 let mut selected = ready.selected_string;
                 let Some(EntryBody::Strings(strings)) =
                     ready.entry_mut().map(|entry| &mut entry.body)
@@ -341,8 +378,11 @@ impl SettingsWindow {
                 {
                     return;
                 }
-                let (index, mut list) = match ready.duplicate_list.take() {
-                    Some(list) => (
+                let (index, mut list, preserve_selection) = match ready.duplicate_list.take() {
+                    Some(ListDuplicate {
+                        list,
+                        preserve_selection,
+                    }) => (
                         ready
                             .draft
                             .lists
@@ -350,6 +390,7 @@ impl SettingsWindow {
                             .position(|source| source.id == list.id)
                             .map_or(ready.draft.lists.len(), |index| index + 1),
                         list,
+                        preserve_selection,
                     ),
                     None => (
                         ready.draft.lists.len(),
@@ -359,25 +400,26 @@ impl SettingsWindow {
                             name: String::new(),
                             entries: Vec::new(),
                         },
+                        false,
                     ),
                 };
                 list.id = std::mem::take(&mut ready.new_id_text);
                 list.name = std::mem::take(&mut ready.new_name_text);
-                ready.selected_list = Some(index);
                 ready.draft.lists.insert(index, list);
-                ready.selected_entry = None;
-                ready.selected_string = None;
-                ready.reorder = RowGroup::List;
-                reset_scroll(editor_scroll);
                 rebind_add(inputs, ready, false, cx);
-                Some(Field::ListName)
-            }
-            Action::ConfirmListDelete(confirm) => {
-                ready.confirm_delete_list = confirm;
-                if confirm {
-                    ready.confirm_delete_entry = false;
+                if preserve_selection {
+                    ready.selected_list = ready
+                        .selected_list
+                        .map(|selected| selected + usize::from(index <= selected));
+                    None
+                } else {
+                    ready.selected_list = Some(index);
+                    ready.selected_entry = None;
+                    ready.selected_string = None;
+                    ready.reorder = RowGroup::List;
+                    reset_scroll(editor_scroll);
+                    Some(Field::ListName)
                 }
-                None
             }
             Action::AddEntry(_) | Action::AddUniversalString => {
                 if ready.adding_list {
@@ -434,18 +476,49 @@ impl SettingsWindow {
                 ready.reorder = RowGroup::Entry;
                 Some(Field::EntryName)
             }
-            Action::DuplicateEntry => {
-                let (Some(index), Some(mut duplicate)) =
-                    (ready.selected_entry, ready.entry().cloned())
-                else {
+            Action::DeleteEntry(list_index, index) => {
+                let Some(list) = ready.draft.lists.get_mut(list_index) else {
                     return;
                 };
-                let Some(list) = ready.list_mut() else { return };
+                if ready.selected_list == Some(list_index) {
+                    if change_rows(
+                        &mut list.entries,
+                        &mut ready.selected_entry,
+                        RowAction::Delete(index),
+                    ) {
+                        ready.selected_string = None;
+                        Some(Field::EntryName)
+                    } else {
+                        None
+                    }
+                } else {
+                    if index < list.entries.len() {
+                        list.entries.remove(index);
+                    }
+                    None
+                }
+            }
+            Action::DuplicateEntry(list_index, index) => {
+                let Some(list) = ready.draft.lists.get_mut(list_index) else {
+                    return;
+                };
+                let Some(mut duplicate) = list.entries.get(index).cloned() else {
+                    return;
+                };
                 duplicate.name.push_str(" (복사)");
                 list.entries.insert(index + 1, duplicate);
-                ready.selected_entry = Some(index + 1);
-                ready.reorder = RowGroup::Entry;
-                Some(Field::EntryName)
+                if ready.selected_list == Some(list_index) && ready.selected_entry == Some(index) {
+                    ready.selected_entry = Some(index + 1);
+                    ready.reorder = RowGroup::Entry;
+                    Some(Field::EntryName)
+                } else {
+                    if ready.selected_list == Some(list_index) {
+                        ready.selected_entry = ready
+                            .selected_entry
+                            .map(|selected| selected + usize::from(selected > index));
+                    }
+                    None
+                }
             }
             Action::AddString => {
                 let Some(EntryBody::Strings(strings)) =
@@ -582,7 +655,8 @@ impl SettingsWindow {
                 rebind_add(inputs, ready, false, cx);
                 Some(Field::ListName)
             }
-            Action::Calibrate(_)
+            Action::OpenMenu(..)
+            | Action::Calibrate(_)
             | Action::TestCalibration(_)
             | Action::CopyExpression
             | Action::Save
@@ -595,16 +669,20 @@ impl SettingsWindow {
         if matches!(action, Action::AddForm(_)) || rebind.is_some() {
             self.pending_input_focus = None;
         }
-        ready.clamp_selection();
+        if !matches!(action, Action::AddList) || rebind.is_some() {
+            ready.clamp_selection();
+        }
         if matches!(
             action,
             Action::AddEntry(_)
                 | Action::AddUniversalString
-                | Action::DuplicateEntry
+                | Action::DuplicateEntry(..)
                 | Action::Entry(RowAction::Move(..))
                 | Action::Select(..)
                 | Action::AddList
-        ) && let Some(list) = ready.selected_list
+        ) && (!matches!(action, Action::DuplicateEntry(..) | Action::AddList)
+            || rebind.is_some())
+            && let Some(list) = ready.selected_list
         {
             let row = ready.draft.lists[..list]
                 .iter()

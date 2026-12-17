@@ -252,7 +252,11 @@ fn edge_scroll_offset(
     (next != offset.y).then_some(point(offset.x, next))
 }
 
-pub(super) fn move_item<T>(rows: &mut Vec<T>, from: usize, to: usize) -> bool {
+pub(in crate::ui::settings_window) fn move_item<T>(
+    rows: &mut Vec<T>,
+    from: usize,
+    to: usize,
+) -> bool {
     if from == to || from >= rows.len() || to >= rows.len() {
         return false;
     }

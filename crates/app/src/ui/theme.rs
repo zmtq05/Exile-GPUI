@@ -107,6 +107,8 @@ pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
 pub(super) const SETTINGS_RADIUS: f32 = RADIUS;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 pub(super) const SETTINGS_FIELD_PADDING: f32 = 8.;
+pub(super) const MENU_WIDTH: f32 = 248.;
+pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
 pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;
@@ -122,6 +124,7 @@ pub mod glyph {
     /// 피할 항목.
     pub const AVOID: &str = "■";
     /// 끝남·성공·켜짐.
+    pub const PINNED: &str = "◆";
     pub const DONE: &str = "✓";
     /// 오류·주의.
     pub const ALERT: &str = "!";

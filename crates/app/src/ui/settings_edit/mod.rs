@@ -25,8 +25,9 @@ mod state;
 
 pub(super) use self::{
     focus::{InputPress, PendingInputFocus},
-    preset_bar::{PresetDraft, PresetKind},
-    search::SearchEdits,
+    preset_bar::{DraftMode, PresetDraft, PresetKind},
+    reorder::move_item,
+    search::{Action as SearchAction, SearchEdits, SearchTarget},
     state::SettingsEdits,
 };
 
