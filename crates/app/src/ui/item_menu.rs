@@ -3,6 +3,8 @@ use gpui::{
     prelude::*,
 };
 
+use exile_core::item_info::{ItemMod, ModKind};
+
 use super::{
     icon_set::IconSet,
     theme::{self, Theme},
@@ -22,9 +24,65 @@ pub struct StatRow {
     pub emphasis: bool,
 }
 
+/// 옵션 칸의 한 줄. 속성 부여 하나의 첫 줄에만 종류·등급 표시가 붙는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModRow {
+    pub badge: SharedString,
+    pub tier: Option<u32>,
+    pub text: SharedString,
+}
+
+/// 고급 복사 속성 부여를 화면 줄로 편다.
+pub fn mod_rows(mods: &[ItemMod]) -> Vec<ModRow> {
+    let mut rows = Vec::new();
+    for item_mod in mods {
+        let kind = if item_mod.crafted {
+            "제작"
+        } else if item_mod.desecrated {
+            "훼손"
+        } else {
+            match item_mod.kind {
+                ModKind::Prefix => "접두",
+                ModKind::Suffix => "접미",
+                ModKind::Implicit => "고정",
+                ModKind::Other => "",
+            }
+        };
+        let badge = match item_mod.tier {
+            Some(tier) if kind.is_empty() => format!("T{tier}"),
+            Some(tier) => format!("{kind} T{tier}"),
+            None => kind.to_owned(),
+        };
+        let mut lines = item_mod.lines.iter();
+        rows.push(ModRow {
+            badge: badge.into(),
+            tier: item_mod.tier,
+            text: lines.next().cloned().unwrap_or_default().into(),
+        });
+        rows.extend(lines.map(|line| ModRow {
+            badge: SharedString::default(),
+            tier: item_mod.tier,
+            text: line.clone().into(),
+        }));
+    }
+    rows
+}
+
+/// 1등급이 가장 좋다. 등급이 없는 고정·고유 속성은 흐리게 두지 않는다.
+fn tier_color(tier: Option<u32>) -> gpui::Rgba {
+    match tier {
+        Some(1) => theme::ACCENT_TEXT,
+        Some(2) => theme::POSITIVE_TEXT,
+        Some(3) => theme::INFO_TEXT,
+        Some(_) => theme::DIM_TEXT,
+        None => theme::MUTED_TEXT,
+    }
+}
+
 pub struct ItemMenuWindow {
     title: &'static str,
     stats: Vec<StatRow>,
+    mods: Vec<ModRow>,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
     icon_row: bool,
@@ -48,6 +106,7 @@ impl ItemMenuWindow {
         Self {
             title: Self::LINK_TITLE,
             stats: Vec::new(),
+            mods: Vec::new(),
             labels,
             notes: Vec::new(),
             icon_row: false,
@@ -75,6 +134,15 @@ impl ItemMenuWindow {
         self
     }
 
+    /// 정보 칸 아래에 옵션 칸을 놓는다. 긴 옵션 글이 들어가도록 창이 넓어진다.
+    pub fn with_mods(mut self, mods: Vec<ModRow>) -> Self {
+        if !mods.is_empty() {
+            self.title = Self::INFO_TITLE;
+        }
+        self.mods = mods;
+        self
+    }
+
     pub fn with_notes(mut self, notes: Vec<SharedString>) -> Self {
         self.notes = notes;
         self
@@ -86,6 +154,7 @@ impl ItemMenuWindow {
         } else {
             MenuLayout::Rows {
                 stats: self.stats.len(),
+                mods: self.mods.len(),
                 rows: self.notes.len() + self.labels.len(),
             }
         }
@@ -97,18 +166,25 @@ impl ItemMenuWindow {
     }
 
     pub fn width(font_size: u8, client_width: u32) -> u32 {
-        (240 * u32::from(font_size)).div_ceil(14).min(client_width)
+        Self::width_for(240, font_size, client_width)
     }
 
-    pub fn height(stats: usize, rows: usize, font_size: u8) -> u32 {
+    fn width_for(base: u32, font_size: u8, client_width: u32) -> u32 {
+        (base * u32::from(font_size)).div_ceil(14).min(client_width)
+    }
+
+    pub fn height(stats: usize, mods: usize, rows: usize, font_size: u8) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let stats_height = if stats == 0 {
-            0.
-        } else {
-            stats as f32 * STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH
+        let block = |count: usize| {
+            if count == 0 {
+                0.
+            } else {
+                count as f32 * STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH
+            }
         };
         let content = theme::OVERLAY_HEADER_HEIGHT
-            + stats_height
+            + block(stats)
+            + block(mods)
             + rows as f32 * ROW_HEIGHT
             + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
@@ -117,16 +193,24 @@ impl ItemMenuWindow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuLayout {
-    Rows { stats: usize, rows: usize },
+    Rows {
+        stats: usize,
+        mods: usize,
+        rows: usize,
+    },
     Icons(usize),
 }
 
 impl MenuLayout {
     pub fn physical_size(self, font_size: u8, client_width: u32) -> (u32, u32) {
         match self {
-            Self::Rows { stats, rows } => (
-                ItemMenuWindow::width(font_size, client_width),
-                ItemMenuWindow::height(stats, rows, font_size),
+            Self::Rows { stats, mods, rows } => (
+                ItemMenuWindow::width_for(
+                    if mods == 0 { 240 } else { 380 },
+                    font_size,
+                    client_width,
+                ),
+                ItemMenuWindow::height(stats, mods, rows, font_size),
             ),
             Self::Icons(count) => icon_row_size(count, font_size),
         }
@@ -159,9 +243,9 @@ impl Render for ItemMenuWindow {
             return self.render_icon_row(scale, cx).into_any_element();
         }
         let theme = cx.global::<Theme>();
-        let stats = (!self.stats.is_empty()).then(|| {
+        let block = |selector: &'static str| {
             div()
-                .debug_selector(|| "item-stats".into())
+                .debug_selector(move || selector.into())
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
@@ -169,32 +253,62 @@ impl Render for ItemMenuWindow {
                 .mb(theme.px(STAT_GAP, scale))
                 .border_b(theme.px(theme::BORDER_WIDTH, scale))
                 .border_color(theme::LINE)
-                .children(self.stats.iter().enumerate().map(|(index, stat)| {
-                    let value = div()
-                        .debug_selector(move || format!("item-stat-value-{index}"))
-                        .child(stat.value.clone());
-                    let value = if stat.emphasis {
-                        value
-                            .text_color(theme::ACCENT_TEXT)
-                            .font_weight(FontWeight::BOLD)
-                    } else {
-                        value.text_color(theme::TEXT)
-                    };
-                    div()
-                        .debug_selector(move || format!("item-stat-{index}"))
-                        .h(theme.px(STAT_ROW_HEIGHT, scale))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(theme.px(10., scale))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .child(
-                            div()
-                                .text_color(theme::MUTED_TEXT)
-                                .child(stat.label.clone()),
-                        )
-                        .child(value)
-                }))
+        };
+        let mods = (!self.mods.is_empty()).then(|| {
+            block("item-mods").children(self.mods.iter().enumerate().map(|(index, row)| {
+                div()
+                    .debug_selector(move || format!("item-mod-{index}"))
+                    .h(theme.px(STAT_ROW_HEIGHT, scale))
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(8., scale))
+                    .px(theme.px(10., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .child(
+                        div()
+                            .w(theme.px(52., scale))
+                            .flex_shrink_0()
+                            .text_size(theme.px(theme::TEXT_XS, scale))
+                            .text_color(tier_color(row.tier))
+                            .child(row.badge.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme::BODY_TEXT)
+                            .child(row.text.clone()),
+                    )
+            }))
+        });
+        let stats = (!self.stats.is_empty()).then(|| {
+            block("item-stats").children(self.stats.iter().enumerate().map(|(index, stat)| {
+                let value = div()
+                    .debug_selector(move || format!("item-stat-value-{index}"))
+                    .child(stat.value.clone());
+                let value = if stat.emphasis {
+                    value
+                        .text_color(theme::ACCENT_TEXT)
+                        .font_weight(FontWeight::BOLD)
+                } else {
+                    value.text_color(theme::TEXT)
+                };
+                div()
+                    .debug_selector(move || format!("item-stat-{index}"))
+                    .h(theme.px(STAT_ROW_HEIGHT, scale))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(theme.px(10., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .child(
+                        div()
+                            .text_color(theme::MUTED_TEXT)
+                            .child(stat.label.clone()),
+                    )
+                    .child(value)
+            }))
         });
         let notes = self.notes.iter().enumerate().map(|(index, note)| {
             div()
@@ -262,6 +376,7 @@ impl Render for ItemMenuWindow {
                     .flex()
                     .flex_col()
                     .children(stats)
+                    .children(mods)
                     .children(notes)
                     .children(rows),
                 &self.scroll,

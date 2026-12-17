@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::datapack::{DataPack, GemKind};
 use crate::game::Game;
 use crate::ids::{GemId, ItemClassId};
@@ -50,7 +52,34 @@ pub enum NotParsed {
     Unresolved,
 }
 
+/// 요구치가 모자란 아이템은 희귀도 줄 다음에 이 안내 줄과 구분선이 끼고, 이름은 다음 칸에 온다.
+const UNUSABLE_BANNERS: [&str; 2] = [
+    "아이템 착용 불가. 아이템 효과 미적용",
+    "You cannot use this item. Its stats will be ignored",
+];
+
+/// 착용 불가 안내 줄과 그 뒤 구분선을 지워 이름·베이스가 머리 칸에 오게 한다.
+pub fn without_unusable_banner(clip: &str) -> Cow<'_, str> {
+    let mut lines = clip.lines();
+    let head: Vec<&str> = lines
+        .by_ref()
+        .take_while(|&line| line != "--------")
+        .collect();
+    match head.split_last() {
+        Some((last, rest)) if UNUSABLE_BANNERS.contains(&last.trim()) => {
+            let mut out = rest.join("\n");
+            for line in lines {
+                out.push('\n');
+                out.push_str(line);
+            }
+            Cow::Owned(out)
+        }
+        _ => Cow::Borrowed(clip),
+    }
+}
+
 pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
+    let clip = &*without_unusable_banner(clip);
     let strings = &pack.names.client_strings;
     let client_string = |id: &str| strings.get(id).map(|entry| entry.ko.as_str());
     let template_prefix = |id| {

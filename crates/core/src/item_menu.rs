@@ -6,7 +6,7 @@ use percent_encoding::utf8_percent_encode;
 
 use crate::datapack::{BaseEntry, DataPack};
 use crate::game::Game;
-use crate::item_info::{self, StatLine};
+use crate::item_info::{self, ItemMod, StatLine};
 pub use crate::item_text::POE2_AUGMENT_CLASS;
 use crate::item_text::{ItemText, Rarity};
 use crate::url_encoding::ENCODE_SET;
@@ -98,6 +98,8 @@ pub const POE2_EQUIPMENT_CLASSES: [(&str, bool); 35] = [
 pub struct ItemMenu {
     /// 무기 DPS·방어 수치 같은 아이템 정보 요약.
     pub stats: Vec<StatLine>,
+    /// 고급 복사 글의 속성 부여(티어 색 표시용).
+    pub mods: Vec<ItemMod>,
     pub entries: Vec<MenuEntry>,
     pub notes: Vec<String>,
 }
@@ -483,6 +485,7 @@ pub fn build_with_options(
         .unwrap_or_default();
     ItemMenu {
         stats,
+        mods: item_info::mods(clip),
         ..build_links(item, clip, pack, essence_tooltip)
     }
 }

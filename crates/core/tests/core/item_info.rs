@@ -151,3 +151,116 @@ fn single_damage_type_names_the_total_row() {
     assert_eq!(shown(&chaos), [("카오스 DPS", "20.0")]);
     assert!(chaos[0].emphasis);
 }
+
+/// 카카오 PoE2 1.0에서 소유자가 `Ctrl+C`로 복사한 쇠뇌(요구치 미달).
+const POE2_CROSSBOW: &str = include_str!("../fixtures/items/poe2-crossbow-unusable.txt");
+
+fn poe2_pack_with_crossbow() -> DataPack {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    pack.names.item_classes.insert(
+        "Crossbow".into(),
+        NameEntry {
+            en: "Crossbows".into(),
+            ko: "쇠뇌".into(),
+        },
+    );
+    pack
+}
+
+#[test]
+fn unusable_item_banner_does_not_hide_the_properties() {
+    let pack = poe2_pack_with_crossbow();
+    let stats = parse(POE2_CROSSBOW, &pack).unwrap();
+    assert_eq!(
+        shown(&lines(&stats, Some(79))),
+        [("물리 DPS", "176.4"), ("아이템 레벨", "79")]
+    );
+    let item = exile_core::item_text::parse(POE2_CROSSBOW, &pack).unwrap();
+    assert_eq!(item.name, "최면의 중심부");
+    assert_eq!(item.base.as_deref(), Some("트라투스 대포"));
+    assert_eq!(item.item_level, Some(79));
+}
+
+#[test]
+fn advanced_copy_mod_headers_give_kind_tier_and_plain_text() {
+    use exile_core::item_info::{ModKind, mods};
+
+    let mods = mods(POE2_CROSSBOW);
+    let summary: Vec<_> = mods
+        .iter()
+        .map(|m| (m.kind, m.tier, m.crafted, m.desecrated, m.lines.join(" / ")))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                ModKind::Implicit,
+                None,
+                false,
+                false,
+                "탄약 장전 또는 발사 불가".to_owned()
+            ),
+            (
+                ModKind::Prefix,
+                Some(8),
+                false,
+                false,
+                "물리 피해 43% 증가".to_owned()
+            ),
+            (
+                ModKind::Prefix,
+                Some(1),
+                false,
+                true,
+                "유탄 스킬의 재사용 횟수 +1회".to_owned()
+            ),
+            (
+                ModKind::Suffix,
+                Some(3),
+                false,
+                false,
+                "유탄 스킬의 재사용 대기시간 회복 속도 25% 증가".to_owned()
+            ),
+            (
+                ModKind::Suffix,
+                Some(1),
+                false,
+                false,
+                "명중한 적 하나당 생명력 5 획득".to_owned()
+            ),
+            (
+                ModKind::Suffix,
+                Some(1),
+                true,
+                false,
+                "모든 공격 스킬 레벨 +3".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(mods[1].name.as_deref(), Some("무거운"));
+}
+
+#[test]
+fn mod_headers_in_english_and_negative_ranges() {
+    use exile_core::item_info::{ModKind, mods};
+
+    let clip = "Item Class: Waystones\nRarity: Rare\nX\nWaystone (Tier 15)\n--------\n\
+{ Suffix Modifier \"of Exposure\" (Tier: 2) }\n\
+Players have -6(-8--6)% to all maximum Resistances\n\
+{ Crafted Prefix Modifier \"Upgraded\" (Tier: 1) — Life }\n\
++80(70-89) to maximum Life\n\
+{ Unique Modifier }\n\
+Adds 1(1-2) to 3(3-4) Fire Damage\n";
+    let mods = mods(clip);
+    assert_eq!(mods.len(), 3);
+    assert_eq!((mods[0].kind, mods[0].tier), (ModKind::Suffix, Some(2)));
+    assert_eq!(
+        mods[0].lines,
+        ["Players have -6% to all maximum Resistances"]
+    );
+    assert!(mods[1].crafted && mods[1].kind == ModKind::Prefix);
+    assert_eq!(mods[1].lines, ["+80 to maximum Life"]);
+    assert_eq!(mods[2].kind, ModKind::Other);
+    assert_eq!(mods[2].lines, ["Adds 1 to 3 Fire Damage"]);
+}

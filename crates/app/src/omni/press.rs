@@ -154,7 +154,10 @@ pub(super) fn decide_by<'p, C>(
                     let recipes = anointed_amulet(&item, clip, pack, db);
                     menu.notes.splice(0..0, anoint_notes(&recipes, pack));
                 }
-                return if menu.entries.is_empty() && menu.notes.is_empty() && menu.stats.is_empty()
+                return if menu.entries.is_empty()
+                    && menu.notes.is_empty()
+                    && menu.stats.is_empty()
+                    && menu.mods.is_empty()
                 {
                     Decision::None
                 } else {

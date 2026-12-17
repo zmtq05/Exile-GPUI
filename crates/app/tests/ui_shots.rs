@@ -23,7 +23,7 @@ use exile_app::{
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
-        item_menu::{ItemMenuWindow, StatRow},
+        item_menu::{ItemMenuWindow, StatRow, mod_rows},
         map_info::MapInfoView,
         map_tracker::MapTrackerView,
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
@@ -987,6 +987,14 @@ fn item_info_menu() -> ItemMenuWindow {
         stat("원소 DPS", "67.5", false),
         stat("아이템 레벨", "84", false),
     ])
+    .with_mods(mod_rows(&exile_core::item_info::mods(
+        "{ 고정 속성 부여 }\n탄약 장전 또는 발사 불가\n--------\n\
+{ 접두어 속성 부여 \"무거운\" (등급: 8) — 피해, 물리, 공격 }\n물리 피해 43(40-49)% 증가\n\
+{ 훼손된 접두어 속성 부여 \"아마나무의\" (등급: 1) }\n유탄 스킬의 재사용 횟수 +1회\n\
+{ 접미어 속성 부여 \"- 재빠름\" (등급: 3) }\n유탄 스킬의 재사용 대기시간 회복 속도 25(22-26)% 증가\n\
+{ 접미어 속성 부여 \"- 활력\" (등급: 2) }\n최대 생명력 +80(70-89)\n\
+{ 제작된 접미어 속성 부여 \"- 에센스\" (등급: 1) — 공격 }\n모든 공격 스킬 레벨 +3",
+    )))
 }
 
 fn fast_travel_menu() -> ItemMenuWindow {
