@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
-    item_menu::{ItemMenuEvent, ItemMenuWindow},
+    item_menu::{ItemMenuEvent, ItemMenuWindow, mod_rows},
     theme::Theme,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
@@ -14,7 +14,7 @@ fn item_menu_width_scales_up_to_the_client_width() {
     assert_eq!(ItemMenuWindow::width(28, 400), 400);
 }
 
-fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestContext) {
+fn set_theme(app: &mut TestAppContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: "Malgun Gothic".into(),
@@ -22,6 +22,10 @@ fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestCon
             overlay_opacity: 100,
         })
     });
+}
+
+fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestContext) {
+    set_theme(app);
     let (view, cx) = app.add_window_view(|_, _| {
         ItemMenuWindow::new(vec![
             "wiki: 장비".into(),
@@ -73,13 +77,7 @@ fn header_close_emits_close_without_picking() {
 #[test]
 fn long_label_fits_its_fixed_height_row() {
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-        })
-    });
+    set_theme(&mut app);
     let long = Box::leak("아주 긴 아이템 링크 메뉴 라벨 ".repeat(40).into_boxed_str()) as &str;
     let (_, cx) = app.add_window_view(|_, _| ItemMenuWindow::new(vec![long.into(), "위키".into()]));
     cx.simulate_resize(size(px(160.), px(100.)));
@@ -150,4 +148,45 @@ fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
         Modifiers::default(),
     );
     assert_eq!(cx.debug_bounds("wiki: 장비").unwrap().top(), top);
+}
+
+#[test]
+fn unique_roll_detail_is_a_separate_visible_row_before_links() {
+    use exile_core::{datapack::DataPack, game::Game, item_menu, item_text};
+    let mut pack = DataPack::load(
+        std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../core/tests/fixtures/datapack-mini"
+        )),
+        Game::Poe1,
+    )
+    .unwrap();
+    pack.meta.game = Game::Poe2;
+    let clip = "아이템 종류: 반지\n아이템 희귀도: 고유\n견본\n금 반지\n--------\n{ 고유 속성 부여 }\n최대 생명력 +40(20-60)";
+    let item = item_text::parse(clip, &pack).unwrap();
+    let data = item_menu::build(&item, clip, &pack);
+    let rows = mod_rows(&data.mods);
+    assert_eq!(
+        rows.iter().map(|row| row.text.as_ref()).collect::<Vec<_>>(),
+        ["최대 생명력 +40", "+40 (20~60) · 범위 내 위치 50%"]
+    );
+    let menu = ItemMenuWindow::new(
+        data.entries
+            .into_iter()
+            .map(|entry| entry.label.into())
+            .collect(),
+    )
+    .with_mods(rows);
+    let (width, height) = menu.physical_size(14, 1920);
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let (_, cx) = app.add_window_view(|_, _| menu);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(width as f32), px(height as f32)));
+    cx.run_until_parked();
+    let option = cx.debug_bounds("item-mod-0").unwrap();
+    let detail = cx.debug_bounds("item-mod-1").unwrap();
+    let link = cx.debug_bounds("PoE2DB: 반지").unwrap();
+    assert!(option.bottom() <= detail.top() && detail.bottom() <= link.top());
+    assert!(detail.size.height > px(0.) && link.bottom() <= px(height as f32));
 }

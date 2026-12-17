@@ -186,7 +186,7 @@ fn unusable_item_banner_does_not_hide_the_properties() {
 fn advanced_copy_mod_headers_give_kind_tier_and_plain_text() {
     use exile_core::item_info::{ModKind, mods};
 
-    let mods = mods(POE2_CROSSBOW);
+    let mods = mods(POE2_CROSSBOW, false);
     let summary: Vec<_> = mods
         .iter()
         .map(|m| (m.kind, m.tier, m.crafted, m.desecrated, m.lines.join(" / ")))
@@ -252,7 +252,7 @@ Players have -6(-8--6)% to all maximum Resistances\n\
 +80(70-89) to maximum Life\n\
 { Unique Modifier }\n\
 Adds 1(1-2) to 3(3-4) Fire Damage\n";
-    let mods = mods(clip);
+    let mods = mods(clip, false);
     assert_eq!(mods.len(), 3);
     assert_eq!((mods[0].kind, mods[0].tier), (ModKind::Suffix, Some(2)));
     assert_eq!(

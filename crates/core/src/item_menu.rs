@@ -485,7 +485,10 @@ pub fn build_with_options(
         .unwrap_or_default();
     ItemMenu {
         stats,
-        mods: item_info::mods(clip),
+        mods: item_info::mods(
+            clip,
+            pack.meta.game == Game::Poe2 && item.rarity == Some(Rarity::Unique),
+        ),
         ..build_links(item, clip, pack, essence_tooltip)
     }
 }
