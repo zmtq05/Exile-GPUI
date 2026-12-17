@@ -71,6 +71,17 @@ impl PendingSettings {
             self.errors
                 .retain(|error| error.key != Some(key) || !error.warning);
         }
+        if matches!(
+            key,
+            SettingKey::RuneNinjaColorHigh
+                | SettingKey::RuneNinjaColorStack
+                | SettingKey::RuneNinjaColorUnknown
+        ) && let PendingValue::Text(text) = &value
+            && exile_core::rune_ninja::parse_hex_rgb(text).is_none()
+        {
+            self.set_invalid_text(key, "색상은 6자리 16진수여야 합니다".into());
+            return;
+        }
         apply(&mut self.pending, key, value);
         self.clear_invalid_text(key);
         self.revalidate(Some(key));
@@ -90,6 +101,10 @@ impl PendingSettings {
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
         use exile_core::settings::{MAP_ROLL_THRESHOLD_RANGE as LIMITS, SettingKey::*};
         if let Ok(value) = text.trim().parse() {
+            if key == RuneNinjaFontSize && !(10..=48).contains(&value) {
+                self.set_invalid_text(key, "10~48 사이여야 합니다".into());
+                return;
+            }
             if matches!(
                 key,
                 MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
@@ -109,6 +124,7 @@ impl PendingSettings {
 
     pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
         edit(match key {
+            SettingKey::RuneNinjaAutocorrect => &mut self.pending.rune_ninja.autocorrect,
             SettingKey::GameExeNames => &mut self.pending.paths.game_exe_names,
             SettingKey::FastTravelDestinations => &mut self.pending.chat_macros.fast_travel,
             SettingKey::CustomMacroCommands => &mut self.pending.chat_macros.custom,
@@ -231,6 +247,16 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
     use SettingKey::*;
 
     match (key, value) {
+        (RuneNinjaEnabled, Bool(v)) => pending.rune_ninja.enabled = v,
+        (RuneNinjaLeague, Text(v)) => pending.rune_ninja.league = v,
+        (RuneNinjaHoldCtrl, Bool(v)) => pending.rune_ninja.hold_ctrl = v,
+        (RuneNinjaControllerMode, Bool(v)) => pending.rune_ninja.controller_mode = v,
+        (RuneNinjaTroubleshoot, Bool(v)) => pending.rune_ninja.troubleshoot = v,
+        (RuneNinjaOcrLanguage, Text(v)) => pending.rune_ninja.ocr_language = v,
+        (RuneNinjaFontSize, Number(v)) => pending.rune_ninja.font_size = v,
+        (RuneNinjaColorHigh, Text(v)) => pending.rune_ninja.color_high = v,
+        (RuneNinjaColorStack, Text(v)) => pending.rune_ninja.color_stack = v,
+        (RuneNinjaColorUnknown, Text(v)) => pending.rune_ninja.color_unknown = v,
         (GameDir, Text(path)) => pending.paths.game_dir = path,
         (LogFile, Text(path)) => pending.paths.log_file = path,
         (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,
