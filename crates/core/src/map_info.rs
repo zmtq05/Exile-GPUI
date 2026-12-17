@@ -688,13 +688,6 @@ static POE2_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
-        "poe2_no_damage_window",
-        "주기적으로 피해 불가",
-        Player,
-        Critical,
-        &["초 동안 피해를 주지 않음"],
-    ),
-    rule(
         "poe2_less_cdr",
         "재사용 대기시간 회복 감폭",
         Player,
@@ -731,20 +724,6 @@ static POE2_RULES: &[MapModRule] = &[
         Player,
         Warn,
         &["쇠약화 저주에 걸림", "Cursed with Enfeeble"],
-    ),
-    rule(
-        "poe2_skill_slow",
-        "스킬 사용 시 감속",
-        Player,
-        Warn,
-        &["스킬을 사용한 횟수"],
-    ),
-    rule(
-        "poe2_death_mark",
-        "죽음의 징표",
-        Player,
-        Warn,
-        &["죽음의 징표"],
     ),
     rule(
         "poe2_less_curse",
@@ -939,20 +918,6 @@ static POE2_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
-        "poe2_greed_vine",
-        "탐욕스러운 덩굴",
-        Monsters,
-        Info,
-        &["탐욕스러운 덩굴"],
-    ),
-    rule(
-        "poe2_soul_eater",
-        "희귀 몬스터 영혼 포식",
-        Monsters,
-        Info,
-        &["몬스터의 영혼 포식"],
-    ),
-    rule(
         "poe2_ground",
         "지대 효과",
         Area,
@@ -967,35 +932,11 @@ static POE2_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
-        "poe2_mana_siphon",
-        "마나 착취 지대",
-        Area,
-        Warn,
-        &["마나 착취 지대"],
-    ),
-    rule(
         "poe2_delirious",
         "환영",
         Area,
         Info,
         &["환영의 강도", "Players in Area are # Delirious"],
-    ),
-    rule(
-        "poe2_abyss",
-        "심연 콘텐츠",
-        Area,
-        Info,
-        &[
-            "지역에 심연",
-            "심연 몬스터가 주는 경험치",
-            "심연에서 생성되는 몬스터",
-            "심연에 추가 희귀 몬스터",
-            "심연이 심연",
-            "부화기 여왕",
-            "심연 구덩이",
-            "닫은 구덩이의 수",
-            "추가 심연 속성",
-        ],
     ),
 ];
 
@@ -1182,6 +1123,13 @@ fn is_stash_note(line: &str) -> bool {
         .is_some_and(|(label, _)| label == "메모" || label.eq_ignore_ascii_case("note"))
 }
 
+/// `경로석 (15등급)`이나 `Waystone (Tier 15)`의 등급.
+fn base_tier(base: &str) -> Option<u32> {
+    let (_, inside) = base.rsplit_once('(')?;
+    let digits = inside.trim_start_matches(|ch: char| !ch.is_ascii_digit());
+    leading_integer(digits)
+}
+
 /// PoE1 지도.
 pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
     parse(Game::Poe1, item, clip, settings)
@@ -1257,6 +1205,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
             continue;
         }
         let mut in_implicit_header = false;
+        let mut in_explicit_header = false;
         for &raw_line in block {
             if is_stash_note(raw_line) {
                 continue;
@@ -1345,6 +1294,12 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     if line.starts_with('{') {
                         in_implicit_header =
                             line.to_ascii_lowercase().contains("implicit") || line.contains("고정");
+                        // 고급 복사는 모드 하나에 머리줄 하나를 둔다. 여러 줄짜리 모드를 한 번만 센다.
+                        in_explicit_header = game == Game::Poe2 && !in_implicit_header;
+                        if in_explicit_header {
+                            seen_explicit = true;
+                            report.explicit_lines += 1;
+                        }
                         continue;
                     }
                     if line.starts_with(['(', '"', '“'])
@@ -1366,7 +1321,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                                 || suffix == "고정)"
                                 || suffix == "인챈트)"
                         });
-                    if explicit {
+                    if explicit && !in_explicit_header {
                         seen_explicit = true;
                         report.explicit_lines += 1;
                     }
@@ -1393,6 +1348,10 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                 }
             }
         }
+    }
+    // PoE2 1.0 경로석 글에는 등급 줄이 없고 기본 유형 이름에만 등급이 있다.
+    if game == Game::Poe2 && report.tier.is_none() {
+        report.tier = item.base.as_deref().and_then(base_tier);
     }
     // Stable sort preserves rule order for mods with the same danger.
     report.mods = matched.into_iter().flatten().collect();

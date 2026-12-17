@@ -535,7 +535,7 @@ const WAYSTONE_CLIP: &str = "아이템 종류: 경로석
 견본 경로석
 경로석 (15등급)
 --------
-경로석 등급: 15
+몬스터 레벨: 79
 부활 횟수: 3
 아이템 희귀도: +41% (augmented)
 무리 규모: +16% (augmented)
@@ -643,16 +643,6 @@ fn poe1_maps_have_no_waystone_rolls_and_ignore_poe2_rules() {
 
 #[test]
 fn every_poe2_rule_matches_and_ids_differ_from_poe1() {
-    // 탐험 공허 훼손(심연) 모드는 영어 문구를 확인하지 못했다.
-    const KOREAN_ONLY: [&str; 7] = [
-        "poe2_no_damage_window",
-        "poe2_skill_slow",
-        "poe2_death_mark",
-        "poe2_greed_vine",
-        "poe2_soul_eater",
-        "poe2_mana_siphon",
-        "poe2_abyss",
-    ];
     let mut ids: HashSet<_> = rules(Game::Poe1).iter().map(|rule| rule.id).collect();
     let settings = MapInfoSettings::default();
     for rule in rules(Game::Poe2) {
@@ -675,12 +665,7 @@ fn every_poe2_rule_matches_and_ids_differ_from_poe1() {
                 );
                 count += 1;
             }
-            assert_eq!(
-                count > 0,
-                !english || !KOREAN_ONLY.contains(&rule.id),
-                "{}: english={english}",
-                rule.id
-            );
+            assert!(count > 0, "{}: english={english}", rule.id);
         }
     }
 }
@@ -729,4 +714,79 @@ fn waystone_reward_lines_are_not_unknown_mods() {
         assert!(report.unknown_mods.is_empty(), "{line}");
         assert_eq!(report.explicit_lines, 0, "{line}");
     }
+}
+
+// 카카오 1.0 한국어 고급 복사 표본(소유자, 2026-12-17). 등급 줄이 없고 등급은 기본 유형 이름에만 있다.
+const KAKAO_WAYSTONE_ADVANCED: &str = "아이템 종류: 경로석
+아이템 희귀도: 희귀
+훼손된 탐험
+경로석 (15등급)
+--------
+몬스터 레벨: 79
+부활 횟수: 0 (augmented)
+아이템 희귀도: +13% (augmented)
+무리 규모: +34% (augmented)
+몬스터 효율: +15% (augmented)
+경로석 출현 확률: +95% (augmented)
+--------
+아이템 레벨: 81
+--------
+{ 접두어 속성 부여 \"파멸적인\" (등급: 1) }
+몬스터의 치명타 명중 확률 233(200-240)% 증가
+몬스터의 치명타 피해 보너스 +23(21-25)%
+{ 접두어 속성 부여 \"천둥 같은\" (등급: 1) }
+몬스터가 피해의 18(15-19)%를 추가 번개 피해로 줌
+{ 접두어 속성 부여 \"정확한\" (등급: 1) }
+몬스터의 정확도 30(30-40)% 증가
+{ 접미어 속성 부여 \"- 화염\" (등급: 1) }
+지역에 점화 지대 존재
+{ 접미어 속성 부여 \"- 완충\" (등급: 1) }
+몬스터가 최대 생명력의 24(12-25)%를 추가 에너지 보호막 최대치로 획득
+{ 접미어 속성 부여 \"- 노출\" (등급: 1) }
+플레이어 저항 최대치 -6(-8--6)%
+--------
+지도 장치에서 사용하면 지도 안으로 이동할 수 있습니다. 경로석은 한 번만 사용할 수 있습니다.
+--------
+타락";
+
+#[test]
+fn kakao_advanced_copy_waystone_sample() {
+    let item = ItemText {
+        name: "훼손된 탐험".into(),
+        item_level: Some(81),
+        ..waystone()
+    };
+    let report =
+        parse_waystone(&item, KAKAO_WAYSTONE_ADVANCED, &MapInfoSettings::default()).unwrap();
+    assert_eq!(report.title, "훼손된 탐험");
+    assert_eq!(report.tier, Some(15));
+    assert_eq!(report.rarity, Some(13));
+    assert_eq!(report.pack_size, Some(34));
+    assert_eq!(
+        report.waystone,
+        Some(WaystoneRolls {
+            monster_rarity: None,
+            monster_effectiveness: Some(15),
+            waystone_chance: Some(95),
+            revives: Some(0),
+        })
+    );
+    assert!(report.corrupted);
+    assert_eq!(report.explicit_lines, 6, "모드 수를 센다");
+    assert!(report.unknown_mods.is_empty());
+    assert_eq!(
+        report
+            .mods
+            .iter()
+            .map(|modifier| modifier.id)
+            .collect::<Vec<_>>(),
+        [
+            "poe2_max_res",
+            "poe2_extra_dmg",
+            "poe2_crit",
+            "poe2_extra_es",
+            "poe2_accuracy",
+            "poe2_ground"
+        ]
+    );
 }
