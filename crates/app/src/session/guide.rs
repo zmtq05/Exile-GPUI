@@ -264,6 +264,25 @@ impl Session {
         )
     }
 
+    // An anonymous event cannot identify a bound slot during a new-run offer or
+    // before the starting character's first level notice. A name can identify the old
+    // slot unless the waiting character has the same name.
+    fn active_slot_tracks(&self, character: Option<&str>) -> bool {
+        let bound = &self.active_state().character_name;
+        match character {
+            Some(name) => {
+                name == bound
+                    && self
+                        .pending_character
+                        .as_ref()
+                        .is_none_or(|pending| pending.name != name)
+            }
+            None => {
+                self.pending_character.is_none() && (!self.awaiting_start_level || bound.is_empty())
+            }
+        }
+    }
+
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         match e {
             LogEvent::AreaGenerated { area, level, .. } => {
@@ -296,11 +315,7 @@ impl Session {
                 if !self.guide_enabled {
                     return;
                 }
-                // A bound slot must not follow a new character's starting area before
-                // its first level notice, or while the player is choosing a build.
-                let slot_follows = self.pending_character.is_none()
-                    && (!self.awaiting_start_level
-                        || self.active_state().character_name.is_empty());
+                let slot_follows = self.active_slot_tracks(None);
                 if slot_follows {
                     self.campaign_enter_area(area);
                 }
@@ -334,9 +349,7 @@ impl Session {
                 gained,
             } => {
                 if self.game() == Game::Poe2
-                    && character
-                        .as_deref()
-                        .is_none_or(|name| name == self.active_state().character_name)
+                    && self.active_slot_tracks(character.as_deref())
                     && let Some(area) = &self.last_observed_area
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)

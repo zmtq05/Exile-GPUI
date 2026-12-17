@@ -1078,6 +1078,73 @@ fn named_reward_gain_and_loss_only_apply_to_the_active_character() {
     );
 }
 
+fn reward_test_waiting_for_slot(character: &str) -> Session {
+    let mut session = reward_test_session();
+    session.guide_enabled = true;
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_notice(
+        &mut session,
+        &format!("{character}(Fixture) 님이 2레벨이 되었습니다"),
+    );
+    assert!(session.pending_new_run_token().is_some());
+    reward_test_enter(&mut session, "G1_12");
+    session
+}
+
+#[test]
+fn unnamed_rewards_skip_the_previous_slot_and_resume_after_selection() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let previous = session.active_slot();
+    let has_bonus = |slot: &SlotState| slot.permanent_bonuses.contains("gembloom");
+    for (initial, notice) in [
+        (true, "You have lost 30 Spirit"),
+        (false, "You have gained 30 Spirit"),
+    ] {
+        session.set_permanent_bonus("gembloom", initial).unwrap();
+        session.take_slot_saves();
+        reward_test_notice(&mut session, notice);
+        assert_eq!(has_bonus(session.active_state()), initial, "{notice}");
+        assert!(session.take_slot_saves().is_empty(), "{notice}");
+    }
+
+    session.add_slot().unwrap();
+    assert_eq!(session.active_state().character_name, "FixtureNext");
+    assert!(
+        session.active_state().permanent_bonuses.is_empty(),
+        "no replay"
+    );
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(has_bonus(session.active_state()));
+    assert!(!has_bonus(session.slot_state(previous).unwrap()));
+    reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
+fn a_named_reward_on_a_pending_offer_needs_an_unambiguous_slot_owner() {
+    for waiting in ["FixtureNext", "FixtureOwner"] {
+        let mut session = reward_test_waiting_for_slot(waiting);
+        reward_test_notice(
+            &mut session,
+            &format!("{waiting}님이 정신력 +30을 획득했습니다"),
+        );
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{waiting}"
+        );
+
+        reward_test_notice(&mut session, "FixtureOwner님이 정신력 +30을 획득했습니다");
+        assert_eq!(
+            session
+                .active_state()
+                .permanent_bonuses
+                .contains("gembloom"),
+            waiting != "FixtureOwner",
+            "{waiting}"
+        );
+    }
+}
+
 #[test]
 fn ambiguous_town_books_leave_the_manual_checklist_untouched() {
     let mut session = reward_test_session();
