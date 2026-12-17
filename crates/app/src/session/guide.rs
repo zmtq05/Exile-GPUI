@@ -344,6 +344,8 @@ impl Session {
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() || new_start {
                     runtime.state.character_name.clone_from(character);
+                    // A new character must not inherit the previous one's league.
+                    runtime.state.last_league = None;
                 } else if runtime.state.character_name != *character {
                     if self.other_characters.insert(character.clone()) {
                         self.notices.push(UiNotice::new(
@@ -355,6 +357,9 @@ impl Session {
                     return;
                 }
                 runtime.state.last_level = Some(*level);
+                if let Some(league) = &self.log_league {
+                    runtime.state.last_league = Some(league.clone());
+                }
                 runtime.dirty = true;
                 if let Some(notice) = pob_level_up(runtime, &self.pack, *level) {
                     self.notices.push(notice);
@@ -449,13 +454,14 @@ impl Session {
     }
 
     pub fn apply_start_patch(&mut self, patch: Option<&str>) {
-        let Some(log) = patch else {
-            self.patch = PatchState::Unknown;
-            return;
-        };
-        let (Ok(pack_version), Ok(log_version)) = (
+        let log_version = patch.and_then(|log| PatchVersion::parse(log).ok());
+        self.log_league = log_version
+            .as_ref()
+            .map(|version| version.league_label(self.game()));
+        let (Some(log), Some(log_version), Ok(pack_version)) = (
+            patch,
+            log_version,
             PatchVersion::parse(&self.pack.meta.patch),
-            PatchVersion::parse(log),
         ) else {
             self.patch = PatchState::Unknown;
             return;

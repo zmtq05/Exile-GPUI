@@ -70,6 +70,7 @@ impl Session {
         }
         runtime.state.character_name.clear();
         runtime.state.last_level = None;
+        runtime.state.last_league = None;
         runtime.dirty = true;
         self.vendor_level = None;
         self.clear_vendor_alert();
@@ -103,6 +104,7 @@ impl Session {
         }
         runtime.state.character_name.clear();
         runtime.state.last_level = None;
+        runtime.state.last_league = None;
         runtime.state.tree_stage = 0;
         runtime.state.permanent_bonuses.clear();
         runtime.state.progress = None;

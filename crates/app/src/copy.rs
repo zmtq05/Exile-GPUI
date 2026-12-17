@@ -12,7 +12,7 @@
 pub(crate) mod feature {
     pub const SETTINGS: &str = "설정";
     pub const GUIDE: &str = "가이드";
-    pub const GUIDE_SELECT: &str = "가이드 선택";
+    pub const GUIDE_SELECT: &str = "빌드 선택";
     pub const POB_NOTES: &str = "PoB 노트";
     pub const GEM_PLAN: &str = "젬 계획";
     pub const CAMPAIGN_BONUSES: &str = "캠페인 영구 보너스";
