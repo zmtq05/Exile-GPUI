@@ -1,3 +1,4 @@
+use exile_core::state::MAX_PRESET_NAME_CHARS;
 use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 
 use super::super::context_menu::MenuTarget;
@@ -176,7 +177,14 @@ impl SettingsWindow {
         };
         let text = match &mode {
             DraftMode::Add => String::new(),
-            DraftMode::Duplicate(id) => format!("{} 복사", name(id)),
+            DraftMode::Duplicate(id) => {
+                let suffix = " 복사";
+                name(id)
+                    .chars()
+                    .take(MAX_PRESET_NAME_CHARS - suffix.chars().count())
+                    .chain(suffix.chars())
+                    .collect()
+            }
             DraftMode::Rename(id) => name(id),
         };
         self.preset_name
