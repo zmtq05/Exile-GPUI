@@ -376,8 +376,8 @@ impl Render for ItemMenuWindow {
                     .flex()
                     .flex_col()
                     .children(stats)
-                    .children(mods)
                     .children(notes)
+                    .children(mods)
                     .children(rows),
                 &self.scroll,
                 "item-menu",

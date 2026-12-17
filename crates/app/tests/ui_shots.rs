@@ -987,6 +987,7 @@ fn item_info_menu() -> ItemMenuWindow {
         stat("원소 DPS", "67.5", false),
         stat("아이템 레벨", "84", false),
     ])
+    .with_notes(vec!["성유 조합: 노랑 + 청록 + 검정".into()])
     .with_mods(mod_rows(&exile_core::item_info::mods(
         "{ 고정 속성 부여 }\n탄약 장전 또는 발사 불가\n--------\n\
 { 접두어 속성 부여 \"무거운\" (등급: 8) — 피해, 물리, 공격 }\n물리 피해 43(40-49)% 증가\n\
