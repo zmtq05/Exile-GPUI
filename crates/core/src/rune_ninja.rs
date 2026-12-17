@@ -1,0 +1,729 @@
+pub use crate::search_strings::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
+use crate::{
+    datapack::{DataPack, Items},
+    detect::Image,
+    geometry::{PhysicalPoint, PhysicalRect},
+};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fmt, sync::LazyLock};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OcrLanguage {
+    Auto,
+    Korean,
+    English,
+}
+impl OcrLanguage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Korean => "ko",
+            Self::English => "en",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Auto, Self::Korean, Self::English]
+            .into_iter()
+            .find(|l| l.as_str() == s)
+    }
+}
+pub fn parse_hex_rgb(s: &str) -> Option<u32> {
+    let s = s.strip_prefix('#').unwrap_or(s);
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(s, 16).ok()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutocorrectRule {
+    pub patterns: Vec<String>,
+    pub replacement: String,
+}
+impl AutocorrectRule {
+    pub fn parse(s: &str) -> Option<Self> {
+        let (patterns, replacement) = s.split_once("=>").or_else(|| s.split_once('§'))?;
+        let patterns: Vec<_> = patterns.split(',').map(String::from).collect();
+        if patterns.iter().any(|s| s.trim().is_empty()) {
+            return None;
+        }
+        Some(Self {
+            patterns,
+            replacement: replacement.into(),
+        })
+    }
+}
+impl fmt::Display for AutocorrectRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}=>{}", self.patterns.join(","), self.replacement)
+    }
+}
+pub fn default_autocorrect_entries() -> Vec<String> {
+    [
+        "ix ,lx =>1x ",
+        "iox ,lox ,i0x ,l0x ,1ox =>10x ",
+        "greatwolfs=>greatwolf's",
+        "ofthe=>of the",
+    ]
+    .map(String::from)
+    .into()
+}
+
+pub struct RuneshapeGeometry;
+impl RuneshapeGeometry {
+    fn offset(w: u32, h: u32) -> i32 {
+        ((w as f64 - h as f64 * 12. / 5.).max(0.) / 2.).round() as i32
+    }
+    pub fn capture_rect((w, h): (u32, u32), controller_mode: bool) -> PhysicalRect {
+        let scale = |n: f64, d: f64| (h as f64 * n / d).round() as u32;
+        let (x, y, width) = if controller_mode {
+            (scale(19., 120.), scale(23., 96.), scale(25., 72.))
+        } else {
+            (scale(1., 8.), scale(11., 80.), scale(17., 45.))
+        };
+        let x = (Self::offset(w, h) as u32 + x).min(w);
+        PhysicalRect {
+            x: x as i32,
+            y: y as i32,
+            width: width.min(w - x),
+            height: scale(52., 100.).min(h - y),
+        }
+    }
+    pub fn overlay_origin(client: PhysicalRect, controller_mode: bool) -> PhysicalPoint {
+        let h = client.height;
+        PhysicalPoint {
+            x: client
+                .x
+                .saturating_add(Self::offset(client.width, h))
+                .saturating_add(((h / 2) as f64 * 1.01).round() as i32),
+            y: client.y.saturating_add(
+                (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i32,
+            ),
+        }
+    }
+    pub fn standard_row_height(h: u32) -> u32 {
+        (h as f64 * 2. / 45.).round() as u32
+    }
+    pub fn high_tier_row_height(h: u32) -> u32 {
+        (h as f64 * 3. / 40.).round() as u32
+    }
+}
+
+pub fn upscale_2x(image: &Image) -> Image {
+    // 픽셀 중심을 맞추면 두 이웃의 가중치는 항상 3:1이다.
+    fn neighbor(i: usize, n: usize) -> usize {
+        if i.is_multiple_of(2) {
+            (i / 2).saturating_sub(1)
+        } else {
+            (i / 2 + 1).min(n - 1)
+        }
+    }
+    let w = image.width as usize;
+    let h = image.height as usize;
+    let mut bgra = Vec::with_capacity(image.bgra.len() * 4);
+    for y in 0..2 * h {
+        let ny = neighbor(y, h);
+        for x in 0..2 * w {
+            let nx = neighbor(x, w);
+            for c in 0..4 {
+                let pixel = |x: usize, y: usize| u16::from(image.bgra[(y * w + x) * 4 + c]);
+                let value = 9 * pixel(x / 2, y / 2)
+                    + 3 * pixel(nx, y / 2)
+                    + 3 * pixel(x / 2, ny)
+                    + pixel(nx, ny);
+                bgra.push(((value + 8) / 16) as u8);
+            }
+        }
+    }
+    Image {
+        width: image.width * 2,
+        height: image.height * 2,
+        bgra,
+    }
+}
+pub fn is_meaningful_ocr_line(text: &str) -> bool {
+    text.chars().filter(|c| ('가'..='힣').contains(c)).count() >= 2
+        || text.bytes().filter(u8::is_ascii_alphanumeric).count() >= 6
+}
+#[derive(Debug, Clone)]
+pub struct ScannedRow {
+    pub raw_text: String,
+    pub high_tier: bool,
+    pub strip: Image,
+}
+
+pub fn scan_rows<E>(
+    captured: &Image,
+    client_height: u32,
+    controller_mode: bool,
+    mut recognize: impl FnMut(&Image) -> Result<String, E>,
+) -> Result<Vec<ScannedRow>, E> {
+    let image = upscale_2x(captured);
+    let h = u64::from(client_height);
+    let sub_x = (h * 13 / 120 * 2) as u32;
+    let sub_w = (h * 43 / 160 * 2) as u32;
+    let standard = RuneshapeGeometry::standard_row_height(client_height) * 2;
+    let high = RuneshapeGeometry::high_tier_row_height(client_height) * 2;
+    let mut rows = Vec::new();
+    let mut y = 0;
+    if standard == 0 || image.width == 0 {
+        return Ok(rows);
+    }
+    'rows: loop {
+        let attempts: &[(bool, u32)] = if controller_mode {
+            &[(true, high)]
+        } else {
+            &[(false, standard), (true, high)]
+        };
+        for &(high_tier, step) in attempts {
+            if step >= image.height - y {
+                break 'rows;
+            }
+            let skip = if high_tier { step / 2 } else { 0 };
+            let rect = PhysicalRect {
+                x: 0,
+                y: (y + skip) as i32,
+                width: image.width,
+                height: step - skip,
+            };
+            let strip = image.crop(rect).expect("bounded row");
+            let ocr_text = if !controller_mode && !high_tier {
+                let width = sub_w.min(image.width.saturating_sub(sub_x));
+                if width == 0 {
+                    break 'rows;
+                }
+                recognize(
+                    &image
+                        .crop(PhysicalRect {
+                            x: sub_x as i32,
+                            width,
+                            ..rect
+                        })
+                        .expect("bounded text"),
+                )?
+            } else {
+                recognize(&strip)?
+            };
+            let raw_text = clean_ocr_line(&ocr_text);
+            if is_meaningful_ocr_line(&raw_text) {
+                rows.push(ScannedRow {
+                    raw_text,
+                    high_tier,
+                    strip,
+                });
+                y += step;
+                continue 'rows;
+            }
+        }
+        break;
+    }
+    Ok(rows)
+}
+
+fn clean_ocr_line(text: &str) -> String {
+    let trimmed = text.trim_matches(|c: char| matches!(c, '\n' | '\r' | '\t' | '*' | ' '));
+    trimmed
+        .lines()
+        .rev()
+        .map(|line| line.trim_matches(|c: char| matches!(c, '\t' | '*' | ' ')))
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParsedStack {
+    Count(u32),
+    Missing,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedReward {
+    pub raw: String,
+    pub corrected: String,
+    pub stack: ParsedStack,
+    pub item_name: String,
+    pub high_tier: bool,
+}
+fn spaces(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) -> ParsedReward {
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:([0-9]{1,3})\s*)?[xX×](?:\s+(.+)|([가-힣].+))$").unwrap()
+    });
+    let mut corrected = spaces(raw.trim_matches(|c: char| c.is_whitespace() || c == '\''));
+    for rule in rules {
+        for pattern in &rule.patterns {
+            if let Some((i, _)) = corrected.char_indices().find(|(i, _)| {
+                corrected
+                    .get(*i..*i + pattern.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(pattern))
+            }) {
+                corrected.replace_range(i..i + pattern.len(), &rule.replacement);
+            }
+        }
+    }
+    let (stack, item_name) = if let Some(c) = PREFIX.captures(&corrected) {
+        let name = c.get(2).or_else(|| c.get(3)).unwrap().as_str().to_owned();
+        (
+            c.get(1).map_or(ParsedStack::Missing, |n| {
+                ParsedStack::Count(n.as_str().parse().unwrap())
+            }),
+            name,
+        )
+    } else {
+        (ParsedStack::Missing, corrected.clone())
+    };
+    ParsedReward {
+        raw: raw.into(),
+        corrected,
+        stack,
+        item_name,
+        high_tier,
+    }
+}
+pub const POE2_EXCHANGE_CATEGORIES: &[&str] = &[
+    "Currency",
+    "Runes",
+    "SoulCores",
+    "Idols",
+    "Expedition",
+    "Verisium",
+    "UncutGems",
+    "Essences",
+    "Delirium",
+    "Ritual",
+    "Fragments",
+    "Abyss",
+];
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NinjaLeague {
+    pub name: String,
+    pub display_name: String,
+}
+pub fn parse_index_state_leagues(json: &str) -> Result<Vec<NinjaLeague>, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct State {
+        #[serde(rename = "economyLeagues")]
+        leagues: Vec<NinjaLeague>,
+    }
+    Ok(serde_json::from_str::<State>(json)?.leagues)
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PriceSnapshot {
+    pub league: String,
+    pub fetched_unix_secs: u64,
+    pub items: BTreeMap<String, f64>,
+}
+pub fn parse_exchange_overview(json: &str) -> Result<Vec<(String, f64)>, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Overview {
+        core: Core,
+        items: Vec<Item>,
+        lines: Vec<Line>,
+    }
+    #[derive(Deserialize)]
+    struct Core {
+        primary: String,
+        #[serde(default)]
+        rates: BTreeMap<String, f64>,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        id: String,
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Line {
+        id: String,
+        #[serde(rename = "primaryValue")]
+        value: f64,
+    }
+    let Overview { core, items, lines } = serde_json::from_str(json)?;
+    let rate = if core.primary == "exalted" {
+        1.
+    } else {
+        *core
+            .rates
+            .get("exalted")
+            .ok_or_else(|| <serde_json::Error as serde::de::Error>::missing_field("exalted"))?
+    };
+    if !rate.is_finite() || rate <= 0. {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "invalid exalted rate",
+        ));
+    }
+    let names: BTreeMap<_, _> = items.into_iter().map(|i| (i.id, i.name)).collect();
+    let mut prices = Vec::new();
+    for line in lines {
+        if line.value.is_finite()
+            && line.value >= 0.
+            && (line.value * rate).is_finite()
+            && line.id != "exalted"
+            && let Some(name) = names.get(&line.id)
+        {
+            prices.push((name.clone(), line.value * rate));
+        }
+    }
+    if !prices.is_empty() && names.contains_key("exalted") {
+        prices.push(("Exalted Orb".into(), 1.));
+    }
+    Ok(prices)
+}
+
+fn normalize(name: &str) -> String {
+    spaces(name).to_lowercase().replace(['’', '‘'], "'")
+}
+fn compact(name: &str) -> String {
+    name.replace([' ', '\''], "")
+}
+#[derive(Default)]
+pub struct PriceIndex {
+    exact: BTreeMap<String, f64>,
+    compact: BTreeMap<String, Option<String>>,
+}
+impl PriceIndex {
+    pub fn new(snapshot: &PriceSnapshot, pack: &DataPack) -> Self {
+        Self::from_items(snapshot, &pack.items)
+    }
+    fn from_items(snapshot: &PriceSnapshot, items: &Items) -> Self {
+        let mut index = Self::default();
+        let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (en, ko) in items
+            .bases
+            .values()
+            .map(|i| (&i.en, &i.ko))
+            .chain(items.uniques.iter().map(|i| (&i.en, &i.ko)))
+        {
+            if !ko.trim().is_empty() {
+                aliases
+                    .entry(normalize(en))
+                    .or_default()
+                    .push(normalize(ko));
+            }
+        }
+        for (name, price) in &snapshot.items {
+            let en = normalize(name);
+            for key in std::iter::once(&en).chain(aliases.get(&en).into_iter().flatten()) {
+                index.exact.insert(key.clone(), *price);
+                index
+                    .compact
+                    .entry(compact(key))
+                    .and_modify(|old| {
+                        if old.as_ref() != Some(&en) {
+                            *old = None
+                        }
+                    })
+                    .or_insert_with(|| Some(en.clone()));
+            }
+        }
+        index
+    }
+    pub fn lookup(&self, name: &str) -> Option<f64> {
+        let key = normalize(name);
+        self.exact
+            .get(&key)
+            .or_else(|| self.exact.get(self.compact.get(&compact(&key))?.as_ref()?))
+            .copied()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowHighlight {
+    High,
+    StackIssue,
+    Unknown,
+    Normal,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct PricedRow {
+    pub parsed: ParsedReward,
+    pub unit_price: Option<f64>,
+    pub total_price: Option<f64>,
+    pub display_price: String,
+    pub highlight: RowHighlight,
+}
+pub fn evaluate_rows(
+    rows: &[ScannedRow],
+    rules: &[AutocorrectRule],
+    index: &PriceIndex,
+) -> Vec<PricedRow> {
+    let mut max_price = 0_f64;
+    let mut priced = rows
+        .iter()
+        .map(|row| {
+            let parsed = parse_reward_line(&row.raw_text, row.high_tier, rules);
+            let unit_price = index.lookup(&parsed.item_name);
+            let count = match parsed.stack {
+                ParsedStack::Count(n) => n,
+                ParsedStack::Missing => 1,
+            };
+            let total_price = unit_price.map(|p| p * f64::from(count));
+            let display_price = match total_price {
+                None => "???".into(),
+                Some(p) if p >= 1000. => format!("{p:.0}"),
+                Some(p) => format!("{p:.1}"),
+            };
+            max_price = max_price.max(total_price.unwrap_or_default());
+            let highlight = match (total_price, parsed.stack) {
+                (None, _) => RowHighlight::Unknown,
+                (Some(_), ParsedStack::Missing) => RowHighlight::StackIssue,
+                (Some(_), ParsedStack::Count(_)) => RowHighlight::Normal,
+            };
+            PricedRow {
+                parsed,
+                unit_price,
+                total_price,
+                display_price,
+                highlight,
+            }
+        })
+        .collect::<Vec<_>>();
+    for row in &mut priced {
+        if row.highlight == RowHighlight::Normal
+            && max_price > 0.
+            && row.total_price == Some(max_price)
+        {
+            row.highlight = RowHighlight::High
+        }
+    }
+    priced
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{DEFAULT_SETTINGS_TOML, Settings, changed_edits, save_edits};
+    #[test]
+    fn geometry() {
+        let g = RuneshapeGeometry::capture_rect;
+        for (width, offset) in [(1920, 0), (2520, 0), (3840, 624)] {
+            let rect = g((width, 1080), false);
+            assert_eq!(
+                rect,
+                PhysicalRect {
+                    x: 135 + offset,
+                    y: 149,
+                    width: 408,
+                    height: 562
+                }
+            );
+            assert_eq!(
+                g((width, 1080), true),
+                PhysicalRect {
+                    x: 171 + offset,
+                    y: 259,
+                    width: 375,
+                    height: 562
+                }
+            );
+            let client = PhysicalRect {
+                x: -20,
+                y: 10,
+                width,
+                height: 1080,
+            };
+            for (controller, y) in [(false, 160), (true, 274)] {
+                assert_eq!(
+                    RuneshapeGeometry::overlay_origin(client, controller),
+                    PhysicalPoint { x: 525 + offset, y }
+                );
+            }
+        }
+        assert_eq!(g((100, 1080), false).width, 0);
+    }
+    #[test]
+    fn scan() {
+        let small = Image::new(2, 1, [0, 200].into_iter().flat_map(|v| [v; 4]).collect()).unwrap();
+        assert_eq!(
+            upscale_2x(&small)
+                .bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| x[0])
+                .collect::<Vec<_>>(),
+            [0, 50, 150, 200, 0, 50, 150, 200]
+        );
+        let pixels = (0..562)
+            .flat_map(|y| std::iter::repeat_n(y as u8, 408 * 4))
+            .collect();
+        let image = Image::new(408, 562, pixels).unwrap();
+        let mut calls = [
+            (580, 96, "3x Regal Orb"),
+            (580, 96, "!"),
+            (816, 81, "2x Golden Idol"),
+            (580, 96, "1x 철 룬"),
+            (580, 96, ""),
+            (816, 81, ""),
+        ]
+        .into_iter();
+        let rows = scan_rows(&image, 1080, false, |img| {
+            let (w, h, t) = calls.next().unwrap();
+            assert_eq!((img.width, img.height), (w, h));
+            Ok::<_, ()>(t.into())
+        })
+        .unwrap();
+        assert!(calls.next().is_none());
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].strip.width, 816);
+        assert!(rows[1].high_tier);
+        assert_eq!(rows[1].strip.bgra[0], 88);
+        assert_eq!(rows[2].strip.bgra[0], 129);
+        assert_eq!(rows[2].raw_text, "1x 철 룬");
+        assert_eq!(
+            scan_rows(&image, 1080, true, |img| {
+                assert_eq!((img.width, img.height), (816, 81));
+                Err(1)
+            })
+            .unwrap_err(),
+            1
+        );
+        let multiline = scan_rows(&image, 1080, false, |img| {
+            if img.width == 580 && img.bgra[0] == 0 {
+                Ok::<_, ()>("* noise\n3x 완벽한 제왕의 오브 *".into())
+            } else {
+                Ok(String::new())
+            }
+        })
+        .unwrap();
+        assert_eq!(multiline.len(), 1);
+        assert_eq!(multiline[0].raw_text, "3x 완벽한 제왕의 오브");
+    }
+    #[test]
+    fn rune_ninja_multiple_patterns() {
+        let rule = AutocorrectRule::parse("bad,typo=>good").unwrap();
+        assert_eq!(
+            parse_reward_line("bad typo bad", false, &[rule]).corrected,
+            "good good bad"
+        );
+    }
+    #[test]
+    fn rune_ninja_invalid_prices() {
+        let parse = |rate: &str, lines: &str| {
+            parse_exchange_overview(&r#"{"core":{"primary":"divine","rates":{"exalted":RATE}},"items":[{"id":"a","name":"Rune"},{"id":"exalted","name":"Exalted Orb"}],"lines":[LINES]}"#.replace("RATE",rate).replace("LINES",lines))
+        };
+        for rate in ["0.0", "-5.0"] {
+            assert!(parse(rate, "").is_err());
+        }
+        for lines in [
+            "",
+            r#"{"id":"a","primaryValue":-1}"#,
+            r#"{"id":"a","primaryValue":1e308}"#,
+        ] {
+            assert!(parse("100", lines).unwrap().is_empty());
+        }
+    }
+    #[test]
+    fn reward() {
+        let rules = default_autocorrect_entries()
+            .iter()
+            .map(|s| AutocorrectRule::parse(s).unwrap())
+            .collect::<Vec<_>>();
+        let r = parse_reward_line(" 'IOX   GREATWOLFS ofthe  Sun\r", true, &rules);
+        assert_eq!(r.stack, ParsedStack::Count(10));
+        assert_eq!(r.item_name, "greatwolf's of the Sun");
+        assert_eq!(
+            parse_reward_line("3 × 불 룬", false, &[]).stack,
+            ParsedStack::Count(3)
+        );
+        let compact_ko = parse_reward_line("3x완벽한 제왕의 오브", false, &[]);
+        assert_eq!(compact_ko.stack, ParsedStack::Count(3));
+        assert_eq!(compact_ko.item_name, "완벽한 제왕의 오브");
+        let xoph = parse_reward_line("Xoph's Heart", false, &[]);
+        assert_eq!(xoph.stack, ParsedStack::Missing);
+        assert_eq!(xoph.item_name, "Xoph's Heart");
+        assert_eq!(parse_reward_line("X 철 룬", false, &[]).item_name, "철 룬");
+    }
+    #[test]
+    fn prices() {
+        assert_eq!(
+            parse_index_state_leagues(r#"{"economyLeagues":[{"name":"a","displayName":"A"}]}"#)
+                .unwrap()[0]
+                .display_name,
+            "A"
+        );
+        let items = parse_exchange_overview(
+            r#"{
+            "core":{"primary":"divine","rates":{"exalted":100}},
+            "items":[{"id":"a","name":"Iron Rune"},{"id":"exalted","name":"Exalted Orb"}],
+            "lines":[{"id":"a","primaryValue":5.003},{"id":"exalted","primaryValue":0}]
+        }"#,
+        )
+        .unwrap();
+        let mut snap = PriceSnapshot {
+            league: "a".into(),
+            fetched_unix_secs: 1,
+            items: items.into_iter().collect(),
+        };
+        assert_eq!(snap.items["Exalted Orb"], 1.);
+        for name in ["A Bc", "Ab C", "Wolf's"] {
+            snap.items.insert(name.into(), 2.);
+        }
+        let index = PriceIndex::from_items(
+            &snap,
+            &Items {
+                uniques: vec![crate::datapack::NameEntry {
+                    en: "Iron Rune".into(),
+                    ko: "철 룬".into(),
+                }],
+                ..Default::default()
+            },
+        );
+        assert_eq!(index.lookup("abc"), None);
+        assert_eq!(index.lookup("Wolf’s"), Some(2.));
+        let rows = [
+            "2x 철룬",
+            "Iron Rune",
+            "1x ???",
+            "1x IRON  RUNE",
+            "2x Iron Rune",
+        ]
+        .map(|s| ScannedRow {
+            raw_text: s.into(),
+            high_tier: false,
+            strip: Image::new(0, 0, vec![]).unwrap(),
+        });
+        let result = evaluate_rows(&rows, &[], &index);
+        use RowHighlight::*;
+        assert_eq!(
+            result
+                .iter()
+                .map(|r| (r.highlight, r.display_price.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (High, "1001"),
+                (StackIssue, "500.3"),
+                (Unknown, "???"),
+                (Normal, "500.3"),
+                (High, "1001")
+            ]
+        );
+    }
+    #[test]
+    fn settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let base = Settings::parse(&path, DEFAULT_SETTINGS_TOML).unwrap();
+        assert_eq!(base.rune_ninja, Settings::default().rune_ninja);
+        for bad in [
+            "font_size=9",
+            "font_size=49",
+            "ocr_language='fr'",
+            "color_stack='zzzzzz'",
+            "color_high='123'",
+        ] {
+            assert!(Settings::parse(&path, &format!("[rune_ninja]\n{bad}")).is_err());
+        }
+        let next=Settings::parse(&path,"[rune_ninja]\nenabled=true\nocr_language='ko'\nfont_size=48\ncolor_high='#aabbcc'\nautocorrect=['a,b§c']").unwrap();
+        assert_eq!(next.rune_ninja.autocorrect, ["a,b=>c"]);
+        assert_eq!(
+            save_edits(&path, &changed_edits(&base, &next))
+                .unwrap()
+                .rune_ninja,
+            next.rune_ninja
+        );
+    }
+}

@@ -34,3 +34,5 @@ mod tray;
 mod tree_cache;
 pub mod ui;
 pub mod watch;
+
+pub mod rune_ninja;

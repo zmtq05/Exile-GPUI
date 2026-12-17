@@ -34,8 +34,8 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     pub(in crate::ui::settings_window) calibration_loaded: bool,
     pub(in crate::ui::settings_window) calibration:
         HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
-    game_connected: bool,
-    calibration_hook_ready: bool,
+    pub(super) game_connected: bool,
+    pub(super) calibration_hook_ready: bool,
     calibration_test: Option<(String, CalibrationTestResult)>,
     issues_scroll: ScrollHandle,
     path: Option<PathBuf>,
@@ -919,20 +919,25 @@ impl SettingsWindow {
         context: Option<&exile_core::detect::CaptureContext>,
         cx: &mut Context<Self>,
     ) {
+        use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
         let statuses = saved
             .detect_lists()
-            .map(|list| {
+            .map(|list| list.id.as_str())
+            .chain(
+                [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID]
+                    .into_iter()
+                    .filter(|_| !self.poe1),
+            )
+            .map(|id| {
                 let status = match context {
-                    Some(context) => templates.calibration_need(&list.id, context),
-                    None if templates.needs_calibration(&list.id, None) => {
-                        CalibrationNeed::NotCalibrated
-                    }
+                    Some(context) => templates.calibration_need(id, context),
+                    None if templates.needs_calibration(id, None) => CalibrationNeed::NotCalibrated,
                     None => CalibrationNeed::Ready,
                 };
                 let size = (status == CalibrationNeed::Ready)
                     .then(|| context.map(|context| context.client_size))
                     .flatten();
-                (list.id.clone(), (status, size))
+                (id.to_owned(), (status, size))
             })
             .collect();
         if !self.search.calibration_loaded

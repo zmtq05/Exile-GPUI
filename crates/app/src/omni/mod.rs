@@ -67,6 +67,7 @@ pub struct LastDetect {
 #[derive(Default)]
 pub struct MenuState {
     game: Game,
+    rune_target: Option<(&'static str, &'static str)>,
     map_info_settings: MapInfoSettings,
     essence_tooltip: bool,
     anoints_enabled: bool,
@@ -129,6 +130,7 @@ pub enum MenuEffect {
     Open(MenuRequest),
     Purchase,
     Tree,
+    RuneNinja,
     GemLinks {
         target: LinkTarget,
         cursor: Option<PhysicalPoint>,
@@ -165,6 +167,7 @@ impl MenuEffect {
                 | Self::PasteNow { .. }
                 | Self::GuideSelect
                 | Self::Tree
+                | Self::RuneNinja
                 | Self::OpenAnoints
                 | Self::AnointsStock { .. }
         )
@@ -176,6 +179,9 @@ impl MenuState {
         Self::with_map_info_settings(game, MapInfoSettings::default())
     }
 
+    pub(crate) fn set_rune_ninja(&mut self, enabled: bool, controller: bool) {
+        self.rune_target = enabled.then_some(search::RUNE_TARGETS[usize::from(controller)]);
+    }
     pub(crate) fn set_essence_tooltip(&mut self, enabled: bool) {
         self.essence_tooltip = enabled;
     }
@@ -310,7 +316,7 @@ impl CaptureState {
         id
     }
 
-    fn reserve_id(&mut self) -> u64 {
+    pub(crate) fn reserve_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
@@ -398,7 +404,12 @@ pub fn on_hook_event(
 ) -> MenuEffect {
     match event {
         HookEvent::Action { action, .. } => {
-            if editor_open && matches!(action.key, ActionKey::Omni | ActionKey::Universal) {
+            if editor_open
+                && matches!(
+                    action.key,
+                    ActionKey::Omni | ActionKey::RuneNinjaDebug | ActionKey::Universal
+                )
+            {
                 return MenuEffect::None;
             }
             on_action(state, action, search)

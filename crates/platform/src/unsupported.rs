@@ -518,6 +518,12 @@ pub mod progress {
 }
 
 pub mod send {
+    pub fn hold_lcontrol(_pid: u32) -> bool {
+        false
+    }
+    pub fn release_lcontrol() -> bool {
+        false
+    }
     use std::sync::atomic::AtomicBool;
 
     use crate::PhysicalPoint;
@@ -566,6 +572,9 @@ pub mod send {
         TapOutcome::NotSent { blocked: true }
     }
 
+    pub fn escape_held() -> bool {
+        false
+    }
     pub fn alt_held() -> bool {
         false
     }

@@ -101,6 +101,7 @@ pub enum SettingsSection {
     MapTracker,
     CheatSheets,
     Anoints,
+    RuneNinja,
     Qol,
     ChatMacros,
     SearchStrings,
@@ -117,6 +118,7 @@ impl SettingsSection {
                 Self::MapTracker,
                 Self::CheatSheets,
                 Self::Anoints,
+                Self::RuneNinja,
                 Self::Qol,
                 Self::ChatMacros,
                 Self::SearchStrings,
@@ -133,6 +135,7 @@ impl SettingsSection {
             Self::MapTracker => "map-tracker",
             Self::CheatSheets => "cheatsheets",
             Self::Anoints => "anoints",
+            Self::RuneNinja => "rune-ninja",
             Self::Qol => "qol",
             Self::ChatMacros => "chat-macros",
             Self::SearchStrings => "search-strings",
@@ -155,6 +158,7 @@ impl SettingsSection {
             Self::MapTracker => feature::MAP_TRACKER,
             Self::CheatSheets => feature::CHEAT_SHEETS,
             Self::Anoints => feature::ANOINTS,
+            Self::RuneNinja => feature::RUNE_NINJA,
             Self::Qol => "편의 도구",
             Self::ChatMacros => "채팅 매크로",
             Self::SearchStrings => feature::SEARCH_LISTS,
@@ -342,6 +346,7 @@ pub struct SettingsWindow {
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
+    rune: editing::RunePage,
     close_armed: bool,
     restart_blocked: bool,
     help_open: bool,
@@ -595,6 +600,7 @@ impl SettingsWindow {
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
+            rune: Default::default(),
             close_armed: false,
             restart_blocked: false,
             help_open: false,
@@ -611,6 +617,9 @@ impl SettingsWindow {
         }
         if section == SettingsSection::CheatSheets {
             this.refresh_user_sheets(cx);
+        }
+        if section == SettingsSection::RuneNinja {
+            this.load_ocr_languages(cx);
         }
         this.rebuild_note_inputs(cx);
         window.focus(&this.focus_handle, cx);

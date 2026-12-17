@@ -56,6 +56,7 @@ pub enum Fallback {
 }
 
 pub(super) struct OmniJoin {
+    pub(super) rune_enabled: bool,
     pub(super) id: u64,
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
@@ -83,6 +84,7 @@ pub(super) enum Decision<C> {
     MapInfo { report: MapReport, links: ItemMenu },
     None,
     Tree,
+    RuneNinja,
     Purchase,
     Search(C),
     GuideSelect,
@@ -180,6 +182,12 @@ fn decide_screen<C>(
     let Some(capture) = &join.capture else {
         return Decision::Wait;
     };
+    if game == Game::Poe2
+        && join.rune_enabled
+        && matches!(capture,CaptureResult::Detected{list_id} if super::search::RUNE_TARGETS.iter().any(|(id,_)|list_id==id))
+    {
+        return Decision::RuneNinja;
+    }
     if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
         return if game == Game::Poe1 {
             Decision::Tree
@@ -195,7 +203,9 @@ fn decide_screen<C>(
         }
     }
     match (fallback, capture) {
-        (_, CaptureResult::FullClient(_)) => unreachable!("omni 감지에 보정 이미지가 들어왔습니다"),
+        (_, CaptureResult::FullClient(_) | CaptureResult::Region(_)) => {
+            unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
+        }
         (Fallback::Search, _) => Decision::Search(search_result(capture)),
         (Fallback::GuideSelect, _) => Decision::GuideSelect,
     }
@@ -302,6 +312,7 @@ impl MenuState {
         let id = self.capture.reserve_id();
         self.omni = Some(OmniPress {
             join: OmniJoin {
+                rune_enabled: self.rune_target.is_some(),
                 id,
                 generation,
                 profile,
@@ -333,7 +344,7 @@ impl MenuState {
         };
         self.last_context = Some(current.clone());
         let mut targets = Vec::new();
-        for (id, name) in detection_lists(self.game, search) {
+        for (id, name) in detection_lists(self.game, search, self.rune_target) {
             if let Some(template) = templates.get_for(id, &current) {
                 targets.push(DetectTarget {
                     list_id: id.to_owned(),
@@ -498,7 +509,9 @@ impl MenuState {
         let capture_failed = matches!(press.screen, ScreenState::CaptureFailed(_));
         let revalidate = match &decision {
             Decision::Search(()) => true,
-            Decision::Tree | Decision::Purchase | Decision::GuideSelect => !capture_failed,
+            Decision::Tree | Decision::RuneNinja | Decision::Purchase | Decision::GuideSelect => {
+                !capture_failed
+            }
             Decision::Wait
             | Decision::WaitForGemHold
             | Decision::Gem(_)
@@ -519,7 +532,7 @@ impl MenuState {
                 .map_or(capture_failed, |current| current == request);
             if let Ok(current) = live {
                 if !valid {
-                    let invalid: Vec<_> = detection_lists(self.game, search)
+                    let invalid: Vec<_> = detection_lists(self.game, search, self.rune_target)
                         .filter(|(id, _)| {
                             templates.get_for(id, request).is_some()
                                 && templates.get_for(id, &current).is_none()
@@ -556,6 +569,7 @@ impl MenuState {
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
             Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
             Decision::None => MenuEffect::None,
+            Decision::RuneNinja => MenuEffect::RuneNinja,
             Decision::Tree => {
                 self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
                 MenuEffect::Tree

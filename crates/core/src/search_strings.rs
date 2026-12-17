@@ -17,6 +17,8 @@ use crate::{Diagnostic, DiagnosticKind, datapack::Names, game::Game, line_col};
 pub const MAX_STRING_CHARS: usize = 250;
 pub const MAX_NEW_LIST_ID_CHARS: usize = 64;
 pub const UNIVERSAL_ID: &str = "universal";
+pub const RUNESHAPING_ID: &str = "builtin:runeshaping";
+pub const RUNESHAPING_CONTROLLER_ID: &str = "builtin:runeshaping_controller";
 pub const PASSIVE_TREE_ID: &str = "passive_tree";
 
 pub const DEFAULT_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
@@ -251,6 +253,22 @@ fn usable_file_name(id: &str) -> bool {
                 "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
     })
+}
+
+#[test]
+fn rune_ninja_separate_ids() {
+    for id in [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID] {
+        assert!(list_id_error(id).is_some());
+    }
+    for id in ["runeshaping", "Runeshaping", "runeshaping_CONTROLLER"] {
+        let lists = SearchStrings::parse(
+            Path::new("search_strings.toml"),
+            &format!("[[list]]\nid = \"{id}\"\nname = \"Legacy\""),
+        )
+        .unwrap();
+        assert_eq!(lists.lists[0].id, id);
+        assert!(new_list_id_error(id, &SearchStrings { lists: vec![] }).is_none());
+    }
 }
 
 fn list_id_error(id: &str) -> Option<&'static str> {

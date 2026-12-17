@@ -62,22 +62,25 @@ impl SectionKey {
 
 impl PobNotes {
     pub fn current_section(&self, act: u8, level: Option<u32>) -> Option<usize> {
-        let last_reached = |start: fn(SectionKey) -> Option<u32>, reached: u32| {
-            self.sections.iter().rposition(|section| {
-                section
-                    .key
-                    .and_then(start)
-                    .is_some_and(|start| start <= reached)
-            })
+        let highest_reached = |start: fn(SectionKey) -> Option<u32>, reached: u32| {
+            self.sections
+                .iter()
+                .enumerate()
+                .filter_map(|(index, section)| {
+                    let threshold = start(section.key?)?;
+                    (threshold <= reached).then_some((threshold, index))
+                })
+                .max()
+                .map(|(_, index)| index)
         };
         let has_act_headings = self
             .sections
             .iter()
             .any(|section| section.key.and_then(SectionKey::act).is_some());
         if has_act_headings {
-            last_reached(SectionKey::act, u32::from(act))
+            highest_reached(SectionKey::act, u32::from(act))
         } else {
-            last_reached(SectionKey::level, level?)
+            highest_reached(SectionKey::level, level?)
         }
     }
 }
@@ -330,6 +333,12 @@ fn heading_key(line: &str) -> Option<SectionKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unordered_levels_select_the_last_heading_at_the_highest_reached_level() {
+        let notes = parse_notes("Level 30: gems\nLevel 30: gear\nLevel 12\nLevel 50").unwrap();
+        assert_eq!(notes.current_section(1, Some(35)), Some(1));
+    }
 
     #[test]
     fn korean_act_references_in_prose_do_not_override_level_navigation() {

@@ -47,6 +47,12 @@ fn calibration_target_valid(
     id: &str,
 ) -> bool {
     (id == exile_core::search_strings::PASSIVE_TREE_ID && game == exile_core::game::Game::Poe1)
+        || (game == exile_core::game::Game::Poe2
+            && matches!(
+                id,
+                exile_core::rune_ninja::RUNESHAPING_ID
+                    | exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID
+            ))
         || search.detect_lists().any(|list| list.id == id)
 }
 
@@ -178,7 +184,7 @@ impl Coordinator {
                     NoticeLevel::Info,
                 ),
             ),
-            CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
+            CaptureResult::NoMatch | CaptureResult::Region(_) | CaptureResult::FullClient(_) => (
                 CalibrationTestResult::NotFound,
                 calibration_notice(
                     format!("{}: 화면에서 찾지 못했습니다", test.name),
@@ -277,14 +283,9 @@ impl Coordinator {
         {
             return;
         }
-        let Some(target) = self
-            .search
-            .detect_lists()
-            .find(|list| list.id == list_id)
-            .map(|list| omni::CalibrationTarget {
-                id: list.id.clone(),
-                name: list.name.clone(),
-            })
+        let Some(target) = omni::calibration_targets(&self.search, self.app_state.game)
+            .into_iter()
+            .find(|target| target.id == list_id)
         else {
             self.windows.notices.push(calibration_notice(
                 "목록을 저장한 뒤 보정하세요",
@@ -404,7 +405,9 @@ impl Coordinator {
             use crate::ui::settings_window::SettingsSection;
             if !matches!(
                 view.section_handle().get(),
-                SettingsSection::SearchStrings | SettingsSection::Advanced
+                SettingsSection::SearchStrings
+                    | SettingsSection::Advanced
+                    | SettingsSection::RuneNinja
             ) {
                 return;
             }
