@@ -20,6 +20,8 @@ mod map_info_rows;
 mod preset_bar;
 mod reorder;
 mod rows;
+mod rune_ninja;
+pub(super) use rune_ninja::RunePage;
 mod search;
 mod state;
 
@@ -139,9 +141,16 @@ const MAP_THRESHOLDS: [NumberField; 3] = [
         value: |s| s.map_info.min_pack_size,
     },
 ];
-const OTHER_NUMBERS: [NumberField; 5] = {
+const RUNE_FONT: NumberField = NumberField {
+    key: RuneNinjaFontSize,
+    label: "가격 글자 크기 (px)",
+    range: 10..=48,
+    step: 1,
+    value: |s| s.rune_ninja.font_size,
+};
+const OTHER_NUMBERS: [NumberField; 6] = {
     let [q, r, p] = MAP_THRESHOLDS;
-    [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p]
+    [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p, RUNE_FONT]
 };
 
 type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);
@@ -248,6 +257,7 @@ impl SettingsWindow {
             SettingsSection::MapTracker => !settings.map_tracker.enabled,
             SettingsSection::CheatSheets => !settings.cheatsheets.enabled,
             SettingsSection::Qol => !settings.qol.notepad_enabled && !settings.qol.alarm_enabled,
+            SettingsSection::RuneNinja => !settings.rune_ninja.enabled,
             SettingsSection::Anoints => !settings.anoints.enabled,
             SettingsSection::ChatMacros => !settings.chat_macros.enabled,
             _ => false,

@@ -478,12 +478,13 @@ pub(super) fn hook_pump(
                         HookEvent::Action {
                             action:
                                 Action {
-                                    key: ActionKey::Omni,
+                                    key: key @ (ActionKey::Omni | ActionKey::RuneNinjaDebug),
                                     phase,
                                 },
                             at,
                         } => {
                             let _ = menu_tx.try_send(MenuInput::Omni(OmniInput {
+                                debug_chord: key == ActionKey::RuneNinjaDebug,
                                 phase,
                                 at,
                                 generation: foreground_epoch.current(),

@@ -7,6 +7,7 @@ mod menu;
 mod overlays;
 mod panels;
 mod qol;
+mod rune_ninja;
 mod tray;
 
 use std::{
@@ -130,6 +131,7 @@ struct Coordinator {
     ready_menu: Option<MenuInput>,
     placement_save: Option<u64>,
     guide_mover: GuideMover,
+    rune_ninja: crate::rune_ninja::RuneNinjaController,
     menu_state: MenuState,
     paste_state: PasteState,
     attached: Option<Attached>,
@@ -577,7 +579,7 @@ pub(super) fn start(
             save: None,
         },
         menu_hwnd,
-        menu_tx,
+        menu_tx: menu_tx.clone(),
         menu_rx,
         notice_tx,
         notice_rx,
@@ -639,6 +641,9 @@ pub(super) fn start(
         ready_menu: None,
         placement_save: None,
         guide_mover,
+        rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
+            let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
+        }),
         menu_state,
         paste_state: PasteState::default(),
         attached: None,

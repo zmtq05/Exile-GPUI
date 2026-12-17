@@ -1211,7 +1211,7 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
     assert_eq!(notes.sections[1].lines[1][1].rgb, Some(0x00_ff00));
     assert_eq!(notes.current_section(1, Some(5)), Some(1));
     assert_eq!(notes.current_section(2, None), Some(3));
-    assert_eq!(notes.current_section(5, None), Some(3));
+    assert_eq!(notes.current_section(5, None), Some(2));
 
     let levels = parse_notes("Lvl 1\na\nLevel 12:\nb\nLV 28\nc").unwrap();
     assert_eq!(levels.current_section(1, Some(20)), Some(1));

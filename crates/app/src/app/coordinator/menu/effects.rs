@@ -58,6 +58,7 @@ impl Coordinator {
             effect,
             MenuEffect::Open(_)
                 | MenuEffect::Tree
+                | MenuEffect::RuneNinja
                 | MenuEffect::GuideSelect
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
@@ -72,7 +73,8 @@ impl Coordinator {
         }
         if matches!(
             effect,
-            MenuEffect::OpenAnoints
+            MenuEffect::RuneNinja
+                | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
                 | MenuEffect::MapInfo { .. }
@@ -425,6 +427,24 @@ impl Coordinator {
                 .slots
                 .borrow_mut()
                 .open(&mut self.menu_state, &mut self.paste_state),
+            MenuEffect::RuneNinja => {
+                self.paste_state.clear();
+                self.paste_state.popup = None;
+                if std::mem::take(&mut self.shown.search) {
+                    window::hide(self.menu_hwnd);
+                }
+                if self.detection_ticket == hook.map(HookHandle::mode_ticket)
+                    && let Some(target) = self.rune_target()
+                    && let Some(worker) = self.attached.as_ref().and_then(|a| a.capture.as_ref())
+                {
+                    self.rune_ninja.start(
+                        target,
+                        self.menu_state.capture.reserve_id(),
+                        worker,
+                        &self.settings.rune_ninja,
+                    );
+                }
+            }
             MenuEffect::Tree => {
                 self.menu_state.close_search();
                 self.paste_state.clear();

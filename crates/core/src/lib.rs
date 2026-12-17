@@ -31,6 +31,7 @@ pub mod pob;
 pub mod progress;
 pub mod regex;
 pub mod replay;
+pub mod rune_ninja;
 pub mod search_strings;
 pub mod settings;
 pub mod state;

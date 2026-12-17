@@ -354,6 +354,20 @@ pub(crate) fn build_tables_focused(
         )?;
     }
     if game == Game::Poe2 {
+        let rune = &settings.rune_ninja;
+        if rune.enabled
+            && rune.troubleshoot
+            && settings.hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
+        {
+            let key = resolve_setting("omni", &settings.hotkeys.omni)?;
+            if let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT) {
+                slot.get_or_insert(Binding {
+                    action: ActionKey::RuneNinjaDebug,
+                    consume: true,
+                    kind: BindingKind::PressRelease,
+                });
+            }
+        }
         return Ok([default, tree, wheel]);
     }
     for (setting, vk, scan, action) in TREE_KEYS {

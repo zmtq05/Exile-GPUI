@@ -35,6 +35,15 @@ impl Coordinator {
     ) -> Option<MenuEffect> {
         let current = self.attached.as_ref().expect("연결");
         let hook = current.hook.as_deref();
+        let debug = input.rune_debug(self.app_state.game, &self.settings.rune_ninja);
+        if input.phase == ActionPhase::Press {
+            self.rune_ninja.reset_scan(cx);
+            self.rune_ninja.on_omni_press(input.generation, debug);
+            let s = &self.settings.rune_ninja;
+            self.menu_state.set_rune_ninja(s.enabled, s.controller_mode);
+        } else if input.phase == ActionPhase::Release {
+            self.rune_ninja.on_omni_release(cx, input.generation);
+        }
         let calibrating = self.calibration.is_active();
         let selector_open = self.slots.borrow().is_open();
         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
@@ -44,11 +53,14 @@ impl Coordinator {
             let fallback = self
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
+            // The clipboard worker waits for Alt-up, which would lose the debug chord.
+            let mut skipped_copy = None;
             route_omni_press(
                 &mut self.menu_state,
                 input,
                 cursor,
                 OmniBarriers {
+                    debug,
                     calibrating,
                     selector_open,
                     links_open: self.overlays.gem_links.is_some()
@@ -73,6 +85,7 @@ impl Coordinator {
                         self.paste_state.clear();
                         reset_wheel(hook);
                     }
+                    OmniCommand::SkipCopy(id) => skipped_copy = Some(id),
                     OmniCommand::Copy(id) => {
                         self.worker.copy(id, self.settings.timing.copy_wait_ms)
                     }
@@ -98,6 +111,10 @@ impl Coordinator {
                     }
                 },
             );
+            if let Some(id) = skipped_copy {
+                self.menu_state.omni_copy(id, input.generation, None);
+                return Some(self.resolve_omni(cx, input.generation));
+            }
             Some(MenuEffect::None)
         } else if !calibrating
             && !selector_open

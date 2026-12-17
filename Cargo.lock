@@ -1628,6 +1628,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tray-icon",
+ "url",
  "windows 0.62.2",
  "zip",
 ]
