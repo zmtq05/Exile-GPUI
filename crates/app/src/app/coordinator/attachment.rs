@@ -94,17 +94,28 @@ fn read_game_keys(game: GameKind) -> GameKeys {
     }
 }
 
-/// 게임 키가 앱 단축키와 부딪치면 게임 키 없이 만든다.
+/// 게임 키가 앱 단축키와 부딪치면 부딪친 키만 빼고 만든다.
 fn game_key_tables(settings: &Settings, keys: GameKeys) -> Result<[Bindings; 3], BindingError> {
-    if keys != GameKeys::default() {
+    let only_portal = GameKeys {
+        passive_tree: None,
+        ..keys
+    };
+    let only_tree = GameKeys {
+        portal: None,
+        ..keys
+    };
+    for candidate in [keys, only_portal, only_tree] {
+        if candidate == GameKeys::default() {
+            continue;
+        }
         match build_tables(
-            &game_config::with_game_keys(settings, keys),
+            &game_config::with_game_keys(settings, candidate),
             exile_platform::keys::resolve,
         ) {
             Ok(tables) => return Ok(tables),
             Err(error) => log::warn!(
                 target: LOG_TARGET,
-                "게임 설정의 키가 앱 단축키와 겹쳐 앱 설정의 키를 씁니다: {error:?}"
+                "게임 설정의 키가 앱 단축키와 겹쳐 그 키를 빼고 다시 만듭니다: {error:?}"
             ),
         }
     }
@@ -699,26 +710,68 @@ fn exclusive_fullscreen_notice_fires_once_per_switch() {
 
 #[cfg(test)]
 #[test]
-fn game_keys_that_clash_with_app_hotkeys_fall_back_to_app_settings() {
+fn a_clashing_game_key_is_dropped_alone() {
     use exile_core::input::{ActionKey, Mode};
     use exile_core::settings::Hotkey;
 
-    let b = Hotkey::parse("B").unwrap();
-    let b_index = exile_platform::keys::resolve(&b).unwrap().index();
-    let action = |tables: &[Bindings; 3]| {
-        tables[Mode::Default as usize]
-            .get(b_index, 0)
+    let index = |text| {
+        exile_platform::keys::resolve(&Hotkey::parse(text).unwrap())
+            .unwrap()
+            .index()
+    };
+    let action = |tables: &[Bindings; 3], mode: Mode, text| {
+        tables[mode as usize]
+            .get(index(text), 0)
             .map(|binding| binding.action)
     };
+    let key = |text| Some(Hotkey::parse(text).unwrap());
     let mut settings = Settings::default();
-    let keys = GameKeys {
-        portal: Some(b),
-        passive_tree: None,
-    };
-    let tables = game_key_tables(&settings, keys).unwrap();
-    assert_eq!(action(&tables), Some(ActionKey::PortalReminder));
 
-    settings.hotkeys.toggle_notepad = Some(b);
-    let tables = game_key_tables(&settings, keys).expect("겹치면 앱 설정만으로 만든다");
-    assert_eq!(action(&tables), Some(ActionKey::ToggleNotepad));
+    // PoE1 트리 도식의 고정 Q와 겹치는 트리 키만 빠지고 포털 B는 남는다.
+    let tables = game_key_tables(
+        &settings,
+        GameKeys {
+            portal: key("B"),
+            passive_tree: key("Q"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        action(&tables, Mode::Default, "B"),
+        Some(ActionKey::PortalReminder)
+    );
+    assert_eq!(action(&tables, Mode::Tree, "P"), Some(ActionKey::TreeClose));
+    assert_eq!(action(&tables, Mode::Tree, "Q"), Some(ActionKey::TreePrev));
+
+    // Omni의 CapsLock과 겹치는 포털 키만 빠지고 게임 트리 키 O는 남는다.
+    let tables = game_key_tables(
+        &settings,
+        GameKeys {
+            portal: key("CapsLock"),
+            passive_tree: key("O"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        action(&tables, Mode::Default, "CapsLock"),
+        Some(ActionKey::Omni)
+    );
+    assert_eq!(action(&tables, Mode::Tree, "O"), Some(ActionKey::TreeClose));
+    assert_eq!(action(&tables, Mode::Tree, "P"), None);
+
+    // 둘 다 겹치면 앱 설정만 쓴다.
+    settings.hotkeys.toggle_notepad = key("B");
+    let tables = game_key_tables(
+        &settings,
+        GameKeys {
+            portal: key("B"),
+            passive_tree: key("Q"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        action(&tables, Mode::Default, "B"),
+        Some(ActionKey::ToggleNotepad)
+    );
+    assert_eq!(action(&tables, Mode::Tree, "P"), Some(ActionKey::TreeClose));
 }
