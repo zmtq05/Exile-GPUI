@@ -18,7 +18,7 @@ use super::{
 use crate::{
     overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
     ui::{
-        item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, StatRow},
+        item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, StatRow, mod_rows},
         theme,
     },
 };
@@ -149,8 +149,10 @@ impl OpenItemMenu {
                 emphasis: stat.emphasis,
             })
             .collect();
+        let mods = mod_rows(&menu.mods);
         let window = ItemMenuWindow::new(labels)
             .with_stats(stats)
+            .with_mods(mods)
             .with_notes(notes);
         Self::open(cx, window, choices, current, generation, tx)
     }

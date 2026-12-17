@@ -260,6 +260,7 @@ fn damage_ranges(value: &str) -> Vec<DamageRange> {
 
 /// 이름 줄 다음 칸(속성 칸)만 읽는다. 옵션 줄의 `물리 피해 N% 증가` 같은 글을 속성으로 읽지 않기 위해서다.
 pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
+    let clip = &*crate::item_text::without_unusable_banner(clip);
     let mut stats = ItemStats::default();
     let properties = clip
         .lines()
@@ -337,4 +338,107 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         lines.push(StatLine::new("아이템 레벨", level.to_string()));
     }
     lines
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModKind {
+    Prefix,
+    Suffix,
+    Implicit,
+    /// 고유·룬 등 접두·접미로 나뉘지 않는 속성 부여.
+    Other,
+}
+
+/// 고급 복사(`{ 접두어 속성 부여 "이름" (등급: N) — 태그 }`) 머리줄 하나와 그 아래 옵션 줄.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemMod {
+    pub kind: ModKind,
+    pub name: Option<String>,
+    /// 1이 가장 좋은 등급이다.
+    pub tier: Option<u32>,
+    pub crafted: bool,
+    pub desecrated: bool,
+    /// 수치 범위 `(최소-최대)`를 뺀 옵션 글.
+    pub lines: Vec<String>,
+}
+
+fn parse_mod_header(line: &str) -> Option<ItemMod> {
+    let inner = line.strip_prefix('{')?.strip_suffix('}')?.trim();
+    let inner = inner.split_once(" — ").map_or(inner, |(head, _)| head);
+    let has = |words: &[&str]| words.iter().any(|word| inner.contains(word));
+    let kind = if has(&["접두어", "Prefix"]) {
+        ModKind::Prefix
+    } else if has(&["접미어", "Suffix"]) {
+        ModKind::Suffix
+    } else if has(&["고정", "Implicit"]) {
+        ModKind::Implicit
+    } else {
+        ModKind::Other
+    };
+    let name = inner
+        .split_once('"')
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(name, _)| name.to_owned());
+    let tier = ["(등급: ", "(Tier: ", "(Rank: "].iter().find_map(|label| {
+        let (_, rest) = inner.split_once(label)?;
+        rest.split_once(')')?.0.trim().parse().ok()
+    });
+    Some(ItemMod {
+        kind,
+        name,
+        tier,
+        crafted: inner.starts_with("제작된") || inner.starts_with("Crafted"),
+        desecrated: inner.starts_with("훼손된") || inner.starts_with("Desecrated"),
+        lines: Vec::new(),
+    })
+}
+
+/// `43(40-49)`처럼 값 바로 뒤에 붙은 범위 괄호를 지운다.
+fn strip_ranges(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('(') {
+        let after_digit = rest[..open].ends_with(|c: char| c.is_ascii_digit());
+        let close = rest[open..].find(')').map(|end| open + end);
+        let is_range = close.is_some_and(|close| {
+            let body = &rest[open + 1..close];
+            !body.is_empty()
+                && body.contains('-')
+                && body
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '+'))
+        });
+        match close {
+            Some(close) if after_digit && is_range => {
+                out.push_str(&rest[..open]);
+                rest = &rest[close + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 고급 복사 글의 속성 부여 묶음. 머리줄이 없는 일반 복사 글이면 비어 있다.
+pub fn mods(clip: &str) -> Vec<ItemMod> {
+    let mut mods: Vec<ItemMod> = Vec::new();
+    let mut open = false;
+    for line in clip.lines().map(str::trim) {
+        if line == "--------" {
+            open = false;
+        } else if let Some(header) = parse_mod_header(line) {
+            mods.push(header);
+            open = true;
+        } else if open
+            && !line.is_empty()
+            && let Some(current) = mods.last_mut()
+        {
+            current.lines.push(strip_ranges(line));
+        }
+    }
+    mods
 }
