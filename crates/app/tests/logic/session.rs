@@ -1595,6 +1595,86 @@ fn reset_progress_rejects_read_only_slot() {
     assert_eq!(s.view_generation(), generation);
 }
 
+#[test]
+fn duplicate_slot_copies_the_build_into_a_fresh_run() {
+    use exile_core::{
+        guide::{Bandit, Conditions},
+        state::GemChoice,
+    };
+
+    let (pack, guide, mut slot) = acquisition_fixture();
+    slot.guide_name = "Synthetic Build".into();
+    slot.character_name = "Synthetic Main".into();
+    slot.last_level = Some(40);
+    slot.permanent_bonuses.insert("doryani".into());
+    slot.conditions = Conditions {
+        bandit: Bandit::Alira,
+        league_start: false,
+        library: true,
+        optionals: true,
+    };
+    slot.tree_selection = vec![true, false];
+    slot.tree_stage = 3;
+    slot.gem_cut_only_eligible = true;
+    slot.gem_choices.insert(FIREBALL.into(), GemChoice::Act(2));
+    slot.acquired = vec![FIREBALL.into(), FREEZING.into()];
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    s.take_slot_saves();
+    let original = s.slot_state(1).unwrap().clone();
+
+    assert_eq!(s.duplicate_slot().unwrap(), 2);
+
+    assert_eq!(s.active_slot(), 2);
+    assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
+    let copy = s.slot_state(2).unwrap();
+    assert_eq!(copy.guide_name, "Synthetic Build");
+    assert_eq!(copy.pob, original.pob);
+    assert_eq!(copy.conditions, original.conditions);
+    assert_eq!(copy.skill_set_selection, original.skill_set_selection);
+    assert_eq!(copy.tree_selection, vec![true, false]);
+    assert!(copy.gem_cut_only_eligible);
+    assert_eq!(copy.gem_choices, original.gem_choices);
+    assert_eq!(copy.map_mod_dangers, original.map_mod_dangers);
+    assert_eq!(copy.betrayal_ranks, original.betrayal_ranks);
+    assert!(copy.character_name.is_empty());
+    assert_eq!(copy.last_level, None);
+    assert!(copy.acquired.is_empty());
+    assert!(copy.permanent_bonuses.is_empty());
+    assert_eq!(copy.tree_stage, 0);
+    assert!(
+        !s.build_plan().unwrap().gems[&FIREBALL.into()].acquired,
+        "the copy starts with no acquired gems"
+    );
+    assert_eq!(
+        s.slot_state(1).unwrap(),
+        &original,
+        "the source slot stays as it was"
+    );
+    let saves = s.take_slot_saves();
+    assert!(saves.iter().any(|save| save.slot == 2));
+
+    for expected in 3..=9 {
+        assert_eq!(s.duplicate_slot().unwrap(), expected);
+    }
+    assert_eq!(
+        s.duplicate_slot().unwrap_err().text,
+        "가이드 9개가 모두 저장되어 있습니다"
+    );
+    assert_eq!(s.active_slot(), 9);
+}
+
+#[test]
+fn duplicate_slot_rejects_a_read_only_slot() {
+    let (pack, guide, slot) = acquisition_fixture();
+    let mut s = new_session(pack, guide, slot, false, &Settings::default()).unwrap();
+
+    assert!(s.duplicate_slot().is_err());
+
+    assert_eq!(s.active_slot(), 1);
+    assert!(s.slot_state(2).is_none());
+}
+
 fn poe2_session() -> Session {
     let (pack, _) = fixtures();
     let mut pack = Arc::unwrap_or_clone(pack);

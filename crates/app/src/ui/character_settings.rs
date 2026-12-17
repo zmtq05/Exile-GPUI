@@ -45,6 +45,7 @@ pub enum CharacterEvent {
     PermanentBonus(&'static str, bool),
     Select(u8),
     Add,
+    Duplicate,
     Rename(String),
     Delete(u8),
     ResetProgress,
@@ -224,6 +225,7 @@ impl CharacterSettings {
         let id: gpui::ElementId = match &event {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
             CharacterEvent::Add => "add-guide".into(),
+            CharacterEvent::Duplicate => "duplicate-guide".into(),
             CharacterEvent::Rename(_) => "rename-guide".into(),
             CharacterEvent::Delete(_) => unreachable!("삭제 버튼은 길게 누르기로 별도 구성"),
             CharacterEvent::ResetProgress => unreachable!("초기화 버튼은 길게 누르기로 별도 구성"),
@@ -699,7 +701,7 @@ impl CharacterSettings {
                     .debug_selector(|| "character-guide-actions".into())
                     .child(
                         button(
-                            "PoB 가져오기",
+                            "PoB 붙여넣기",
                             CharacterEvent::Import(ImportTarget::Current),
                             actions_writable,
                         )
@@ -707,9 +709,24 @@ impl CharacterSettings {
                     )
                     .child(
                         button(
-                            "PoB 코드 복사",
+                            "새 슬롯에 복제",
+                            CharacterEvent::Duplicate,
+                            actions_writable && can_add,
+                        )
+                        .debug_selector(|| "character-duplicate-guide".into()),
+                    )
+                    .child(
+                        Self::action(
+                            widgets::settings_control(
+                                "PoB 코드 복사",
+                                ButtonKind::Quiet.enabled(can_copy_pob),
+                                theme,
+                                scale,
+                            ),
                             CharacterEvent::CopyPob { generation },
+                            generation,
                             can_copy_pob,
+                            cx,
                         )
                         .debug_selector(|| "character-copy-pob".into()),
                     )
@@ -719,7 +736,7 @@ impl CharacterSettings {
                                 widgets::settings_choice(false, theme, scale),
                                 widgets::HoldButton {
                                     target: HoldTarget::Reset,
-                                    label: action::RESET.into(),
+                                    label: action::START_NEW_CHARACTER.into(),
                                     id: "reset-progress".into(),
                                     selector: "character-reset-progress".into(),
                                     fill_selector: "character-reset-hold".into(),

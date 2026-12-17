@@ -223,6 +223,69 @@ impl SlotBank {
         Ok(slot)
     }
 
+    /// Copies the active slot's build into a free slot with a fresh run: no character, no
+    /// progress, no acquired gems. The build choices (PoB, selections, gem choices, conditions,
+    /// map dangers, Betrayal ranks) and the guide name carry over.
+    pub(crate) fn duplicate(
+        &mut self,
+        pack: &DataPack,
+        guide: &Guide,
+        guide_enabled: bool,
+    ) -> Result<u8, UiNotice> {
+        let current = self.current();
+        if !current.writable {
+            return Err(read_only());
+        }
+        let SlotState {
+            format_version: _,
+            character_name: _,
+            guide_name,
+            last_level: _,
+            conditions,
+            pob: raw,
+            skill_set_selection,
+            gem_cut_only_eligible,
+            tree_selection,
+            tree_selection_origin,
+            gem_choices,
+            acquired: _,
+            permanent_bonuses: _,
+            progress: _,
+            tree_stage: _,
+            campaign_timer: _,
+            map_mod_dangers,
+            betrayal_ranks,
+        } = current.state.clone();
+        let pob = current.pob.clone();
+        let slot = self.free_slot()?;
+        let state = SlotState {
+            guide_name,
+            conditions,
+            pob: raw,
+            skill_set_selection,
+            gem_cut_only_eligible,
+            tree_selection,
+            tree_selection_origin,
+            gem_choices,
+            map_mod_dangers,
+            betrayal_ranks,
+            ..SlotState::default()
+        };
+        let mut runtime = RuntimeSlot::restore(
+            state,
+            true,
+            pob,
+            pack,
+            guide,
+            guide_enabled,
+            &mut self.notices,
+        )
+        .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
+        runtime.dirty = true;
+        self.entries.insert(slot, runtime);
+        Ok(slot)
+    }
+
     pub(crate) fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
         let is_new = target == ImportTarget::New;
         let slot = if is_new {
