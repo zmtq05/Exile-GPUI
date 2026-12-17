@@ -721,6 +721,47 @@ mod datapack_tests {
     use crate::datapack_update::{UpdateControl, UpdateProgress, UpdateState};
 
     #[gpui::test]
+    fn datapack_pump_does_not_retain_settings_while_waiting(cx: &mut gpui::TestAppContext) {
+        let settings = cx.new(|_| {
+            SettingsStore::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
+                Ok(())
+            })
+        });
+        let weak_settings = settings.downgrade();
+        let (tx, states) = async_channel::unbounded();
+        let (notice_tx, _notices) = async_channel::unbounded();
+        let (menu_tx, menu) = async_channel::unbounded();
+        let (control, _registration) = UpdateControl::new();
+        cx.update(|cx| {
+            datapack_update_pump(
+                cx,
+                UpdateProgress {
+                    control: Arc::new(control),
+                    states,
+                },
+                &settings,
+                notice_tx,
+                menu_tx,
+            )
+        });
+
+        cx.run_until_parked();
+        drop(settings);
+        cx.run_until_parked();
+        assert!(weak_settings.upgrade().is_none());
+
+        tx.try_send(UpdateState::Ready {
+            patch: "test".into(),
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(matches!(
+            menu.try_recv(),
+            Err(async_channel::TryRecvError::Closed)
+        ));
+    }
+
+    #[gpui::test]
     fn datapack_pump_routes_ready_only_to_coordinator(cx: &mut gpui::TestAppContext) {
         let settings = cx.new(|_| {
             SettingsStore::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
