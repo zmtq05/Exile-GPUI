@@ -203,7 +203,7 @@ fn collision_hint(row: &SlotSummary, rows: &[SlotSummary]) -> Option<String> {
             .count()
             == 1
     {
-        return Some(format!("최고 진행 {act}막"));
+        return Some(format!("진행 기준 {act}막"));
     }
     // The letter is local to these rows, not a slot number or creation order.
     let index = group.take_while(|other| other.number != row.number).count() as u8;
