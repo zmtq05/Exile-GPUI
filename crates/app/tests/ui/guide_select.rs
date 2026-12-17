@@ -358,7 +358,7 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
 }
 
 #[test]
-fn guide_select_uses_recorded_progress_when_it_distinguishes_the_rows() {
+fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
     let mut advanced = build_slot("Shared", "", None, None);
     advanced.value.progress = Some(exile_core::state::SlotProgress {
         max: exile_core::progress::StepPos {
@@ -377,10 +377,10 @@ fn guide_select_uses_recorded_progress_when_it_distinguishes_the_rows() {
     let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("guide-slot-1-hint:최고 진행 1막").is_some(),
-        "missing recorded act for same-title builds"
+        cx.debug_bounds("guide-slot-1-hint:진행 기준 1막").is_some(),
+        "missing progress-basis act for same-title builds"
     );
-    assert!(cx.debug_bounds("guide-slot-5-hint:최고 진행 2막").is_some());
+    assert!(cx.debug_bounds("guide-slot-5-hint:진행 기준 2막").is_some());
 }
 
 #[test]
