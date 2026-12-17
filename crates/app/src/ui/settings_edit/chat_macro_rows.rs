@@ -1,10 +1,12 @@
 use exile_core::{
     chat_macros::{
-        FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, fast_travel_short, normalize_command,
+        FAST_TRAVEL_DESTINATIONS, MAX_CUSTOM_COMMANDS, fast_travel_available, fast_travel_short,
+        normalize_command,
     },
+    game::Game,
     settings::{SettingKey, SettingKey::*},
 };
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{Context, Div, MouseButton, MouseDownEvent, div, prelude::*};
 
 use super::{
     super::SettingsWindow,
@@ -15,6 +17,7 @@ use super::{
 use crate::copy::{action, menu};
 use crate::ui::{
     icon_set::IconSet,
+    settings_window::context_menu::MenuTarget,
     theme::{self, Theme},
     widgets,
 };
@@ -77,6 +80,7 @@ impl SettingsWindow {
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let icons = cx.try_global::<IconSet>();
+        let game = if self.poe1 { Game::Poe1 } else { Game::Poe2 };
         let list = &self.edits.pending.pending().chat_macros.fast_travel;
         let ready = !self.edits.is_saving();
         let column = div()
@@ -98,47 +102,66 @@ impl SettingsWindow {
                     .child("/hideout (고정)"),
             )
             .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
-            .children(list.iter().enumerate().map(|(i, dest)| {
-                let prefix = format!("settings-fast_travel-{i}");
-                let selector = format!("{prefix}:{dest}");
-                let in_menu = self.poe1 || dest == "guild";
-                let role = format!("{prefix}-role:메뉴");
-                let dragged = DraggedRow::new("settings-fast_travel", i, format!("/{dest}"));
-                let dragged = if in_menu {
-                    dragged.prefix("메뉴")
-                } else {
-                    dragged
-                };
-                let row = div()
-                    .flex()
-                    .w_full()
-                    .min_h(theme.px(32., scale))
-                    .items_center()
-                    .gap(theme.px(4., scale))
-                    .when(in_menu, |row| {
-                        row.child(
-                            widgets::settings_secondary(theme, scale)
-                                .flex_shrink_0()
-                                .debug_selector(move || role)
-                                .child("메뉴"),
-                        )
-                    })
-                    .children(travel_icon(icons, dest, in_menu, theme, scale))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .when(!in_menu, |label| label.text_color(theme::MUTED_TEXT))
-                            .debug_selector(move || selector)
-                            .child(format!("/{dest}")),
-                    );
-                self.reorder_row(row, dragged, FastTravelDestinations, scale, cx)
-            }))
+            .children(
+                list.iter()
+                    .enumerate()
+                    .filter(|(_, dest)| fast_travel_available(dest, game))
+                    .map(|(i, dest)| {
+                        let prefix = format!("settings-fast_travel-{i}");
+                        let selector = format!("{prefix}:{dest}");
+                        let role = format!("{prefix}-role:메뉴");
+                        let row = div()
+                            .flex()
+                            .w_full()
+                            .min_h(theme.px(32., scale))
+                            .items_center()
+                            .gap(theme.px(4., scale))
+                            .child(
+                                widgets::settings_secondary(theme, scale)
+                                    .flex_shrink_0()
+                                    .debug_selector(move || role)
+                                    .child("메뉴"),
+                            )
+                            .children(travel_icon(icons, dest, true, theme, scale))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .debug_selector(move || selector)
+                                    .child(format!("/{dest}")),
+                            );
+                        if self.poe1 {
+                            let dragged =
+                                DraggedRow::new("settings-fast_travel", i, format!("/{dest}"))
+                                    .prefix("메뉴");
+                            self.reorder_row(row, dragged, FastTravelDestinations, scale, cx)
+                        } else {
+                            row.capture_any_mouse_down(cx.listener(Self::block_composing_press))
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        this.open_menu(
+                                            MenuTarget::ListRow {
+                                                key: FastTravelDestinations,
+                                                index: i,
+                                            },
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                )
+                        }
+                    }),
+            )
             .child(
                 div().flex().flex_wrap().gap(theme.px(4., scale)).children(
                     FAST_TRAVEL_DESTINATIONS
                         .into_iter()
-                        .filter(|dest| !list.iter().any(|item| item == dest))
+                        .filter(|dest| {
+                            fast_travel_available(dest, game)
+                                && !list.iter().any(|item| item == dest)
+                        })
                         .map(|dest| {
                             bind_edit_button(
                                 widgets::settings_control(

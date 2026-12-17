@@ -3248,23 +3248,68 @@ fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
 }
 
 #[test]
-fn poe2_fast_travel_marks_and_explains_that_only_guild_appears_in_the_menu() {
+fn poe2_fast_travel_shows_only_hideout_and_guild_and_preserves_poe1_destinations() {
     let dir = tempfile::tempdir().unwrap();
-    let mut opened = open_configured_for_game(
-        SettingsStore::new(
-            Settings::default(),
-            dir.path().join("settings.toml"),
-            dir.path().join("search_strings.toml"),
-            |_| Ok(()),
-        ),
-        SettingsSection::ChatMacros,
-        Game::Poe2,
-    );
+    let open = |settings| {
+        open_configured_for_game(
+            SettingsStore::new(
+                settings,
+                dir.path().join("settings.toml"),
+                dir.path().join("search_strings.toml"),
+                |_| Ok(()),
+            ),
+            SettingsSection::ChatMacros,
+            Game::Poe2,
+        )
+    };
+    let mut opened = open(Settings::default());
     assert!(opened.shows("settings-fast_travel-poe2-note"));
     assert!(opened.shows("settings-fast_travel-6:guild"));
     assert!(opened.shows("settings-fast_travel-6-role:메뉴"));
-    assert!(opened.shows("settings-fast_travel-0:kingsmarch"));
-    assert!(!opened.shows("settings-fast_travel-0-role:메뉴"));
+    assert!(opened.shows("settings-fast_travel-hideout-role:짧게 누름"));
+    assert!(!opened.shows("settings-fast_travel-0:kingsmarch"));
+    assert!(!opened.shows("settings-fast_travel-1:monastery"));
+    assert!(!opened.shows("settings-fast_travel-2:menagerie"));
+    assert!(!opened.shows("settings-fast_travel-3:heist"));
+    assert!(!opened.shows("settings-fast_travel-4:sanctum"));
+    assert!(!opened.shows("settings-fast_travel-5:delve"));
+    assert!(!opened.shows("settings-fast_travel-6-handle"));
+    right_click(&mut opened, "settings-fast_travel-6:guild");
+    assert!(opened.shows("settings-menu-delete"));
+    for selector in [
+        "settings-menu-move-up",
+        "settings-menu-move-down",
+        "settings-menu-move-up-disabled",
+        "settings-menu-move-down-disabled",
+    ] {
+        assert!(!opened.shows(selector));
+    }
+    opened.click("settings-menu-delete");
+    assert!(opened.shows("settings-fast_travel-deleted"));
+    assert!(opened.shows("settings-fast_travel-add-guild"));
+    assert!(!opened.shows("settings-fast_travel-add-kingsmarch"));
+    assert!(!opened.shows("settings-fast_travel-add-monastery"));
+    assert!(!opened.shows("settings-fast_travel-add-menagerie"));
+    assert!(!opened.shows("settings-fast_travel-add-heist"));
+    assert!(!opened.shows("settings-fast_travel-add-sanctum"));
+    assert!(!opened.shows("settings-fast_travel-add-delve"));
+    opened.click("settings-fast_travel-undo");
+    assert!(opened.shows("settings-fast_travel-6:guild"));
+    right_click(&mut opened, "settings-fast_travel-6:guild");
+    opened.click("settings-menu-delete");
+
+    let path = dir.path().join("settings.toml");
+    let saved = || Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    let defaults = Settings::default().chat_macros.fast_travel;
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let deleted = saved();
+    assert_eq!(deleted.chat_macros.fast_travel, &defaults[..6]);
+    let mut opened = open(deleted);
+    opened.click("settings-fast_travel-add-guild");
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(saved().chat_macros.fast_travel, defaults);
 }
 
 #[test]
