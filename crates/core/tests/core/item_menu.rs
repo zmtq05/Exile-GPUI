@@ -1152,3 +1152,86 @@ fn poe2_currency_links_its_wiki_page_and_shows_the_game_description() {
     assert!(disabled.notes.is_empty());
     assert_eq!(disabled.entries, omen.entries);
 }
+
+#[test]
+fn poe2_unique_rolls_follow_each_range_in_copy_order() {
+    let props = "{ 고유 속성 부여 }\n냉기 피해 4(4-8)~12(6-12) 추가\n\
+저항 -6(-8--5)%\n{ Unique Modifier }\n+0.85(0.70-1.00) seconds\n--------\nOutside 2(1-3)";
+    let m = menu_in(&POE2, "장갑", "고유", "견본 장갑\n비단 장갑", props);
+    assert_eq!(m.mods.len(), 2);
+    assert_eq!(
+        m.mods[0].lines,
+        [
+            "냉기 피해 4~12 추가",
+            "4 (4~8) · 범위 내 위치 0%",
+            "12 (6~12) · 범위 내 위치 100%",
+            "저항 -6%",
+            "-6 (-8~-5) · 범위 내 위치 67%",
+        ]
+    );
+    assert_eq!(
+        m.mods[1].lines,
+        ["+0.85 seconds", "+0.85 (0.70~1.00) · 범위 내 위치 50%",]
+    );
+}
+
+#[test]
+fn unique_rolls_do_not_grade_missing_fixed_or_invalid_ranges() {
+    let props = "{ Unique Modifier }\nFixed 4(4-4), reversed 7(9-5), outside 2(5-8)\n\
+Plain +20 (augmented); partial 3(2-), spaced 5 (4-6)\n\
+Text 1,050(1,000-1,100) and malformed 1,50(0-100)";
+    let m = menu_in(&POE2, "장갑", "고유", "견본 장갑\n비단 장갑", props);
+    assert_eq!(
+        m.mods[0].lines,
+        [
+            "Fixed 4(4-4), reversed 7(9-5), outside 2(5-8)",
+            "Plain +20 (augmented); partial 3(2-), spaced 5 (4-6)",
+            "Text 1,050 and malformed 1,50(0-100)",
+            "1,050 (1,000~1,100) · 범위 내 위치 50%",
+        ]
+    );
+}
+
+#[test]
+fn unique_rolls_distinguish_a_damage_separator_from_a_negative_sign() {
+    let props = "{ Unique Modifier }\nAdds 6(3–7)-11(10~14) cold damage\nUnrecognised 1e2(0-9), 4.5.6(0-9), 5(3(1-5)-9)";
+    let m = menu_in(&POE2, "장갑", "고유", "견본 장갑\n비단 장갑", props);
+    assert_eq!(
+        m.mods[0].lines,
+        [
+            "Adds 6-11 cold damage",
+            "6 (3~7) · 범위 내 위치 75%",
+            "11 (10~14) · 범위 내 위치 25%",
+            "Unrecognised 1e2(0-9), 4.5.6(0-9), 5(3(1-5)-9)",
+        ]
+    );
+}
+
+#[test]
+fn unique_roll_positions_round_copied_decimals_without_binary_float_error() {
+    let p = "{ Unique Modifier }\nTime 2.01(2.00-2.08) seconds";
+    let m = menu_in(&POE2, "장갑", "고유", "견본 장갑\n비단 장갑", p);
+    assert_eq!(
+        m.mods[0].lines,
+        ["Time 2.01 seconds", "2.01 (2.00~2.08) · 범위 내 위치 13%"]
+    );
+}
+
+#[test]
+fn unique_roll_positions_are_limited_to_poe2_unique_rarity() {
+    let props = "{ Unique Modifier }\nAdds 4(3-6) to 8(7-9) Damage";
+    let mut unknown = POE2.clone();
+    unknown
+        .names
+        .client_strings
+        .remove("ItemDisplayStringUnique");
+    for (pack, rarity) in [
+        (&*POE2, "희귀"),
+        (&*PACK, "고유"),
+        (&*PACK, "희귀"),
+        (&unknown, "고유"),
+    ] {
+        let m = menu_in(pack, "장갑", rarity, "견본 장갑\n비단 장갑", props);
+        assert_eq!(m.mods[0].lines, ["Adds 4 to 8 Damage"]);
+    }
+}

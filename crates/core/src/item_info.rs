@@ -1,5 +1,9 @@
 //! `Ctrl+C` 아이템 글의 속성 칸에서 무기 피해·방어 수치를 읽어 DPS 같은 요약 줄을 만든다.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use crate::datapack::DataPack;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -358,7 +362,7 @@ pub struct ItemMod {
     pub tier: Option<u32>,
     pub crafted: bool,
     pub desecrated: bool,
-    /// 수치 범위 `(최소-최대)`를 뺀 옵션 글.
+    /// 표시할 옵션 글. PoE2 고유 아이템에는 각 옵션 바로 다음에 범위 내 위치가 온다.
     pub lines: Vec<String>,
 }
 
@@ -423,8 +427,90 @@ fn strip_ranges(line: &str) -> String {
     out
 }
 
+/// 복사본에 적힌 숫자만 사용한다. 퍼센트는 성능 등급이 아니라 작은 값에서 큰 값까지의 위치다.
+static COPIED_ROLL: LazyLock<Regex> = LazyLock::new(|| {
+    const NUMBER: &str = r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?";
+    Regex::new(&format!(r"^({NUMBER})\(({NUMBER})[-~–]({NUMBER})\)$")).unwrap()
+});
+
+fn append_unique_line(lines: &mut Vec<String>, line: &str) {
+    let mut text = String::with_capacity(line.len());
+    let mut details = Vec::new();
+    let mut from = 0;
+    let mut depth = 0usize;
+    let mut open = 0;
+    for (i, byte) in line.bytes().enumerate() {
+        match byte {
+            b'(' => {
+                if depth == 0 {
+                    open = i;
+                }
+                depth += 1;
+                continue;
+            }
+            b')' if depth > 0 => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0
+            && let Some(detail) = copied_roll_detail(line, open, i)
+        {
+            text.push_str(&line[from..open]);
+            from = i + 1;
+            details.push(detail);
+        }
+    }
+    text.push_str(&line[from..]);
+    lines.push(text);
+    lines.extend(details);
+}
+
+fn copied_roll_detail(line: &str, open: usize, close: usize) -> Option<String> {
+    let before = &line[..open];
+    let left = before.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','));
+    // "4(3-6)-8(7-9)"의 가운데 하이픈은 둘째 값의 부호가 아니다.
+    let follows_value = |s: &str| s.ends_with(|c: char| c.is_ascii_digit() || c == ')');
+    let prefix = left
+        .strip_suffix(['+', '-'])
+        .filter(|s| !follows_value(s))
+        .unwrap_or(left);
+    if prefix
+        .strip_suffix(['e', 'E'])
+        .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit()))
+        || prefix
+            .strip_suffix(['+', '-'])
+            .is_some_and(|s| !follows_value(s))
+    {
+        return None;
+    }
+    let token = &line[prefix.len()..=close];
+    let capture = COPIED_ROLL.captures(token.strip_prefix(',').unwrap_or(token))?;
+    let (_, [value, low, high]) = capture.extract();
+    let position = range_position(value, low, high)?;
+    Some(format!("{value} ({low}~{high}) · 범위 내 위치 {position}%"))
+}
+
+// 복사한 소수를 같은 자릿수의 정수로 맞춘 뒤 반올림한다. 예: (2.01 - 2) / 0.08 = 12.5%.
+fn range_position(value: &str, low: &str, high: &str) -> Option<u8> {
+    let decimals = |s: &str| s.split_once('.').map_or(0, |(_, frac)| frac.len());
+    let places = decimals(value).max(decimals(low)).max(decimals(high));
+    let number = |s: &str| {
+        let n = s.replace([',', '.'], "").parse::<i128>().ok()?;
+        n.checked_mul(10_i128.checked_pow((places - decimals(s)).try_into().ok()?)?)
+    };
+    let (value, low, high) = (number(value)?, number(low)?, number(high)?);
+    if low >= high || !(low..=high).contains(&value) {
+        return None;
+    }
+    let span = high.checked_sub(low)?;
+    let rounded = value
+        .checked_sub(low)?
+        .checked_mul(100)?
+        .checked_add(span / 2)?;
+    u8::try_from(rounded / span).ok()
+}
+
 /// 고급 복사 글의 속성 부여 묶음. 머리줄이 없는 일반 복사 글이면 비어 있다.
-pub fn mods(clip: &str) -> Vec<ItemMod> {
+pub fn mods(clip: &str, show_roll_positions: bool) -> Vec<ItemMod> {
     let mut mods: Vec<ItemMod> = Vec::new();
     let mut open = false;
     for line in clip.lines().map(str::trim) {
@@ -437,7 +523,11 @@ pub fn mods(clip: &str) -> Vec<ItemMod> {
             && !line.is_empty()
             && let Some(current) = mods.last_mut()
         {
-            current.lines.push(strip_ranges(line));
+            if show_roll_positions {
+                append_unique_line(&mut current.lines, line);
+            } else {
+                current.lines.push(strip_ranges(line));
+            }
         }
     }
     mods
