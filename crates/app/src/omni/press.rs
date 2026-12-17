@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use exile_core::{
+    anoints::{AnointDatabase, anoint_notes, anointed_amulet},
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::CaptureContext,
     game::Game,
@@ -63,10 +64,12 @@ pub(super) struct OmniJoin {
     pub(super) hold: Hold,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct AnointsOmni {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AnointsOmni<'a> {
     pub(super) enabled: bool,
     pub(super) open: bool,
+    /// 도유한 목걸이의 성유 조합을 찾을 레시피. 꺼져 있으면 찾지 않는다.
+    pub(super) recipes: Option<&'a AnointDatabase>,
 }
 
 pub(super) enum Decision<C> {
@@ -92,7 +95,7 @@ pub(super) fn decide_by<'p, C>(
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     map_info_settings: &MapInfoSettings,
     essence_tooltip: bool,
-    anoints: AnointsOmni,
+    anoints: AnointsOmni<'_>,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
 ) -> Decision<C> {
@@ -144,7 +147,13 @@ pub(super) fn decide_by<'p, C>(
                         links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
                     };
                 }
-                let menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
+                let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
+                if anoints.enabled
+                    && let Some(db) = anoints.recipes
+                {
+                    let recipes = anointed_amulet(&item, clip, pack, db);
+                    menu.notes.splice(0..0, anoint_notes(&recipes, pack));
+                }
                 return if menu.entries.is_empty() && menu.notes.is_empty() && menu.stats.is_empty()
                 {
                     Decision::None
@@ -472,6 +481,7 @@ impl MenuState {
             AnointsOmni {
                 enabled: self.anoints_enabled,
                 open: self.anoints_open,
+                recipes: Some(&self.anoint_recipes),
             },
             press.fallback,
             |_| (),
