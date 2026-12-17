@@ -1686,3 +1686,20 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     assert_ne!(session.pending_new_run_token(), Some(offer));
     assert!(session.start_new_run(offer).is_err());
 }
+
+#[test]
+fn clearing_the_last_slot_does_not_bind_a_waiting_character() {
+    let mut session = new_character_session();
+    start_character(&mut session, "FixtureOld", 2);
+    start_character(&mut session, "FixtureNew", 2);
+    let offer = session.pending_new_run_token().unwrap();
+    assert_eq!(session.slot_delete_action(1), Some(SlotDeleteAction::Clear));
+
+    session.delete_slot(1).unwrap();
+    assert_eq!(session.active_state().character_name, "");
+    assert_eq!(session.active_state().last_level, None);
+    assert_eq!(session.active_state().last_league, None);
+    assert_eq!(session.pending_new_run_token(), None);
+    assert!(session.start_new_run(offer).is_err());
+    assert_eq!(session.slot_delete_action(1), None);
+}

@@ -874,6 +874,7 @@ impl Session {
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
         let deleting_active = slot == self.bank.active;
+        let clearing_last = self.bank.entries.len() == 1;
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
         if deleting_active {
@@ -885,7 +886,11 @@ impl Session {
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;
             self.refresh_guide_page_warning();
-            self.place_pending_character();
+            if clearing_last {
+                self.pending_character = None;
+            } else {
+                self.place_pending_character();
+            }
         }
         self.advance_view();
         Ok(())
