@@ -37,7 +37,8 @@ impl SettingsWindow {
     ) {
         self.close_character_modal(cx);
         self.close_menu(cx);
-        self.character.update(cx, |view, cx| view.leave_section(cx));
+        self.character
+            .update(cx, |view, cx| view.reset_view_drafts(cx));
         self.edits.cancel_recording();
         self.cancel_search_button_action();
         self.section.set(section);
