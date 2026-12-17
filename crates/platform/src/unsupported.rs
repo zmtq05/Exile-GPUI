@@ -518,6 +518,10 @@ pub mod progress {
 }
 
 pub mod send {
+    pub fn hold_lcontrol(_pid: u32) -> bool {
+        false
+    }
+    pub fn release_lcontrol() {}
     use std::sync::atomic::AtomicBool;
 
     use crate::PhysicalPoint;

@@ -20,6 +20,9 @@ pub mod fonts;
 #[cfg(windows)]
 pub mod game;
 pub mod hook;
+pub mod ocr;
+#[cfg(windows)]
+mod winrt;
 pub use hook::ScrollRegion;
 #[cfg(windows)]
 pub mod instance;
