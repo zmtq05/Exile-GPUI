@@ -315,7 +315,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
     });
     let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
-    cx.simulate_resize(size(px(250.), px(114.)));
+    cx.simulate_resize(size(px(250.), px(160.)));
     cx.run_until_parked();
 
     let list = cx.debug_bounds("guide-select-rows").unwrap();
