@@ -29,6 +29,7 @@ impl SettingsWindow {
             && !self.search_blocks_apply(cx)
             && self.note_drafts.is_empty()
             && self.preset_draft.is_none()
+            && !self.character.read(cx).has_unsaved_guide_name(cx)
     }
 
     fn blocking_field_errors(
@@ -189,6 +190,15 @@ impl SettingsWindow {
                 band.child(
                     issue(preset::FINISH_NAME.into(), false)
                         .debug_selector(|| "settings-apply-preset-dirty".into()),
+                )
+            })
+            .when(self.character.read(cx).has_unsaved_guide_name(cx), |band| {
+                band.child(
+                    issue(
+                        "캐릭터 / PoB에서 가이드 이름을 저장하거나 취소하세요".into(),
+                        false,
+                    )
+                    .debug_selector(|| "settings-apply-guide-name-dirty".into()),
                 )
             })
             .when(self.search_blocks_apply(cx), |band| {

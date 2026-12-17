@@ -17,8 +17,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollHandle, Subscription, Window, div, prelude::*,
+    App, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Point, ScrollHandle, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -88,6 +88,7 @@ pub struct CharacterSettings {
 
 struct SlotRename {
     slot: u8,
+    initial_name: String,
     input: Entity<TextInput>,
     _submit: Subscription,
 }
@@ -141,7 +142,8 @@ impl CharacterSettings {
                 let current_slot = session.active_slot();
                 let current_conditions = session.active_state().conditions;
                 if slot != current_slot || conditions != current_conditions {
-                    this.reset();
+                    this.draft = None;
+                    this.rename = None;
                     slot = current_slot;
                     conditions = current_conditions;
                 }
@@ -172,9 +174,17 @@ impl CharacterSettings {
         cx.notify();
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub(crate) fn leave_section(&mut self, cx: &App) {
         self.draft = None;
-        self.rename = None;
+        if !self.has_unsaved_guide_name(cx) {
+            self.rename = None;
+        }
+    }
+
+    pub(crate) fn has_unsaved_guide_name(&self, cx: &App) -> bool {
+        self.rename
+            .as_ref()
+            .is_some_and(|rename| rename.input.read(cx).text() != rename.initial_name)
     }
 
     pub(crate) fn is_renaming_guide(&self) -> bool {
@@ -197,6 +207,7 @@ impl CharacterSettings {
         });
         self.rename = Some(SlotRename {
             slot,
+            initial_name: input.read(cx).text().to_owned(),
             input,
             _submit: submit,
         });

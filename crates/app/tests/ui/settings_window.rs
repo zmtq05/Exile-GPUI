@@ -2028,6 +2028,81 @@ fn gems_modal_read_only_rows_emit_nothing() {
 }
 
 #[test]
+fn guide_rename_close_warns_for_a_changed_name_only() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "Original guide").unwrap();
+        cx.notify();
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    opened.click("settings-close");
+    assert!(
+        opened.shows("settings-close-warning"),
+        "clearing the name is an edit"
+    );
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-keep");
+    opened.click("character-rename-cancel");
+
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("x");
+    opened.cx.simulate_keystrokes("backspace");
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn guide_rename_survives_a_settings_section_change() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let renamed = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&renamed);
+    let _subscription = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, _| {
+            if let CharacterEvent::Rename { slot, name } = event {
+                sink.borrow_mut().push((*slot, name.clone()));
+            }
+        })
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Edited guide");
+    opened.click("settings-section-고급");
+    opened.click("settings-close");
+    assert!(
+        opened.shows("settings-close-warning"),
+        "switching sections must keep the unsubmitted name"
+    );
+    opened.click("settings-close-keep");
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-guide-name-dirty"));
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-character");
+    assert!(renamed.borrow().is_empty());
+    opened.click("character-rename-save");
+    assert!(opened.shows("settings-apply"));
+
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Discarded guide");
+    opened.click("settings-close");
+    opened.click("settings-close-discard");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert_eq!(
+        renamed.borrow().as_slice(),
+        [(1, "Edited guide".to_owned())]
+    );
+}
+
+#[test]
 fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     use exile_app::ui::character_settings::CharacterEvent;
 
