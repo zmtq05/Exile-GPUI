@@ -1,5 +1,5 @@
 use exile_core::{
-    detect::{CaptureContext, CaptureMethod, Image, find, search_region},
+    detect::{CaptureContext, CaptureMethod, Image, find, find_in, search_region},
     geometry::PhysicalRect,
     state::store::utc_civil,
 };
@@ -239,34 +239,42 @@ fn perform(
                 if stop.load(Ordering::Acquire) {
                     return None;
                 }
-                let image = if target.rect == bounds {
-                    Cow::Borrowed(&frame)
-                } else {
-                    let local = PhysicalRect {
-                        x: target.rect.x - bounds.x,
-                        y: target.rect.y - bounds.y,
-                        ..target.rect
-                    };
-                    match frame.crop(local) {
-                        Ok(crop) => Cow::Owned(crop),
+                let local = (target.rect != bounds).then_some(PhysicalRect {
+                    x: target.rect.x - bounds.x,
+                    y: target.rect.y - bounds.y,
+                    ..target.rect
+                });
+                let found = if let Some(local) = local {
+                    match find_in(&target.template, &frame, local, tolerance) {
+                        Ok(found) => found,
                         Err(error) => return Some(CaptureResult::Error(error.to_string())),
                     }
+                } else {
+                    find(&target.template, &frame, tolerance)
                 };
-                if find(&target.template, &image, tolerance).is_some() {
+                if found.is_some() {
                     return Some(CaptureResult::Detected {
                         list_id: target.list_id,
                     });
                 }
-                if save_failed.is_some() && image.width > 0 && image.height > 0 {
-                    failed.push((target.list_id, image));
+                if save_failed.is_some() && frame.width > 0 && frame.height > 0 {
+                    failed.push((target.list_id, local));
                 }
             }
             if let Some(dir) = save_failed {
                 let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
-                for (id, image) in failed {
+                for (id, local) in failed {
                     if stop.load(Ordering::Acquire) {
                         return None;
                     }
+                    let image = if let Some(local) = local {
+                        match frame.crop(local) {
+                            Ok(crop) => Cow::Owned(crop),
+                            Err(error) => return Some(CaptureResult::Error(error.to_string())),
+                        }
+                    } else {
+                        Cow::Borrowed(&frame)
+                    };
                     let path =
                         dir.join(format!("{y:04}{m:02}{d:02}-{h:02}{min:02}{s:02}-{id}.png"));
                     let result = std::fs::create_dir_all(&dir).and_then(|()| {

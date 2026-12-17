@@ -12,6 +12,13 @@ pub struct Image {
     pub bgra: Vec<u8>,
 }
 
+struct ImageView<'a> {
+    width: u32,
+    height: u32,
+    stride_pixels: u32,
+    bgra: &'a [u8],
+}
+
 impl Image {
     pub fn new(width: u32, height: u32, bgra: Vec<u8>) -> Result<Image, DetectError> {
         let length = (width as usize)
@@ -29,6 +36,27 @@ impl Image {
     }
 
     pub fn crop(&self, rect: PhysicalRect) -> Result<Image, DetectError> {
+        let view = self.view(rect)?;
+        let bgra = if view.width == 0 || view.height == 0 {
+            Vec::new()
+        } else {
+            let row_bytes = view.width as usize * 4;
+            let stride = view.stride_pixels as usize * 4;
+            let mut bgra = Vec::with_capacity(row_bytes * view.height as usize);
+            for row in 0..view.height as usize {
+                let start = row * stride;
+                bgra.extend_from_slice(&view.bgra[start..start + row_bytes]);
+            }
+            bgra
+        };
+        Ok(Self {
+            width: view.width,
+            height: view.height,
+            bgra,
+        })
+    }
+
+    fn view(&self, rect: PhysicalRect) -> Result<ImageView<'_>, DetectError> {
         if rect.x < 0
             || rect.y < 0
             || rect.x as u64 + rect.width as u64 > self.width as u64
@@ -36,19 +64,16 @@ impl Image {
         {
             return Err(DetectError::OutOfBounds);
         }
-        let row_bytes = rect.width as usize * 4;
-        let mut bgra = Vec::with_capacity(row_bytes * rect.height as usize);
-        if row_bytes != 0 {
-            let stride = self.width as usize * 4;
-            let first = rect.y as usize * stride + rect.x as usize * 4;
-            for row in 0..rect.height as usize {
-                let start = first + row * stride;
-                bgra.extend_from_slice(&self.bgra[start..start + row_bytes]);
-            }
-        }
-        Ok(Self {
+        let bgra = if rect.width == 0 || rect.height == 0 {
+            &[]
+        } else {
+            let first = (rect.y as usize * self.width as usize + rect.x as usize) * 4;
+            &self.bgra[first..]
+        };
+        Ok(ImageView {
             width: rect.width,
             height: rect.height,
+            stride_pixels: self.width,
             bgra,
         })
     }
@@ -71,6 +96,29 @@ pub fn search_region(rect: PhysicalRect, client_size: (u32, u32)) -> PhysicalRec
 /// B, G, R 차이가 모두 허용치 이하인 첫 위치를 행 우선으로 찾는다.
 /// 알파는 무시하고, 첫 채널 불일치에서 해당 후보를 버린다.
 pub fn find(template: &Image, haystack: &Image, tolerance: u8) -> Option<PhysicalPoint> {
+    find_view(
+        template,
+        ImageView {
+            width: haystack.width,
+            height: haystack.height,
+            stride_pixels: haystack.width,
+            bgra: &haystack.bgra,
+        },
+        tolerance,
+    )
+}
+
+/// 영역만 복사 없이 행 우선으로 탐색한다. 결과 좌표는 영역 기준이다.
+pub fn find_in(
+    template: &Image,
+    haystack: &Image,
+    region: PhysicalRect,
+    tolerance: u8,
+) -> Result<Option<PhysicalPoint>, DetectError> {
+    Ok(find_view(template, haystack.view(region)?, tolerance))
+}
+
+fn find_view(template: &Image, haystack: ImageView<'_>, tolerance: u8) -> Option<PhysicalPoint> {
     if template.width > haystack.width || template.height > haystack.height {
         return None;
     }
@@ -78,7 +126,7 @@ pub fn find(template: &Image, haystack: &Image, tolerance: u8) -> Option<Physica
         return Some(PhysicalPoint { x: 0, y: 0 });
     }
     let template_stride = template.width as usize * 4;
-    let haystack_stride = haystack.width as usize * 4;
+    let haystack_stride = haystack.stride_pixels as usize * 4;
     for y in 0..=haystack.height - template.height {
         'candidate: for x in 0..=haystack.width - template.width {
             let first = y as usize * haystack_stride + x as usize * 4;
