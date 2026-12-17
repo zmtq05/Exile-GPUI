@@ -691,3 +691,48 @@ fn attribute_summary_counts_enabled_known_gems_and_tracks_each_maximum() {
     assert_eq!(summary.intelligence.gem_count, 0);
     assert_eq!(summary.concentrated(), Some(GemColor::Str));
 }
+
+#[test]
+fn lilly_targets_cover_every_act_and_class_but_not_skipped_or_unsold_gems() {
+    use exile_core::datapack::{Classes, VendorReward};
+
+    let mut pack = pack();
+    let (mut slot, pob) = first_set(&pack);
+    let plan = acquire::plan(&slot, &pob, &pack);
+    let all = plan.lilly_targets(&pack);
+    // Later-act and current-act purchases are all on one list.
+    for act in 1..=10 {
+        for id in plan.vendor_targets(act) {
+            assert!(all.contains(&id), "missing {id:?} from act {act}");
+        }
+    }
+
+    // A gem no vendor sells (drop-only) is left out.
+    let other = all.last().unwrap().clone();
+    pack.vendor
+        .as_mut()
+        .unwrap()
+        .rewards
+        .retain(|row| row.gem != other);
+    let plan = acquire::plan(&slot, &pob, &pack);
+    assert!(!plan.lilly_targets(&pack).contains(&other));
+
+    // Another class's vendor row still counts: Lilly sells to everyone.
+    pack.vendor.as_mut().unwrap().rewards.push(VendorReward {
+        gem: other.clone(),
+        quest: "a3q1".into(),
+        npc: "Metadata/NPC/Act3/Clarissa".into(),
+        act: 3,
+        classes: Classes::List(vec!["Metadata/Characters/Nobody".into()]),
+    });
+    let plan = acquire::plan(&slot, &pob, &pack);
+    assert!(plan.lilly_targets(&pack).contains(&other));
+
+    let skip = all[0].clone();
+    slot.gem_choices.insert(skip.clone(), GemChoice::Skip);
+    slot.acquired.push(other.clone());
+    let targets = acquire::plan(&slot, &pob, &pack).lilly_targets(&pack);
+    assert!(!targets.contains(&skip));
+    assert!(!targets.contains(&other));
+    assert_eq!(targets.len(), all.len() - 2);
+}

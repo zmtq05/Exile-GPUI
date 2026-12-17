@@ -432,6 +432,8 @@ pub struct PurchaseRow {
 pub struct Purchase {
     pub generation: u64,
     pub act: u8,
+    /// Hideout Lilly Roth list: every remaining build gem at once, no act carryover.
+    pub lilly: bool,
     pub rows: Vec<PurchaseRow>,
     slot_generation: u64,
     area_generation: u64,
@@ -708,6 +710,7 @@ mod tests {
             slot_generation: 0,
             area_generation: 0,
             act: 1,
+            lilly: false,
             rows: Vec::new(),
         }));
         paste.end_wheel(1);

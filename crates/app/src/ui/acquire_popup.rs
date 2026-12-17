@@ -162,7 +162,8 @@ impl AcquireView {
             .iter()
             .map(|row| {
                 let name = &pack.names.gems[&row.gem].ko;
-                let carry_start = (row.original_act < purchase.act).then_some(name.len());
+                let carry_start =
+                    (!purchase.lilly && row.original_act < purchase.act).then_some(name.len());
                 let text = if carry_start.is_some() {
                     format!("{name} | {}막", row.original_act).into()
                 } else {
@@ -172,7 +173,7 @@ impl AcquireView {
                     text,
                     color: theme::span_color(SpanKind::Gem(pack.gems[&row.gem].color)),
                     carry_start,
-                    checked: purchase.act > 1,
+                    checked: purchase.auto_acquire(),
                 }
             })
             .collect();

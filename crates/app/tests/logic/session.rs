@@ -858,6 +858,59 @@ fn starter_gems_stay_out_of_purchase_without_losing_saved_records() {
 }
 
 #[test]
+fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
+    use exile_app::{
+        omni::{PasteState, ShownPurchase},
+        paste::PasteOutcome,
+    };
+    use exile_core::regex::vendor_regex;
+
+    let (mut pack, guide, slot) = acquisition_fixture();
+    // Freezing Pulse is sold in a later act; Fireball is only a quest reward.
+    let rewards = &mut Arc::make_mut(&mut pack).vendor.as_mut().unwrap().rewards;
+    rewards
+        .iter_mut()
+        .find(|row| row.gem.as_str() == FREEZING)
+        .unwrap()
+        .act = 5;
+    let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
+    let mut paste = PasteState::default();
+    let town = paste.purchase(&session).unwrap();
+    assert_eq!(town.text, vendor_regex(&[SURGE.into()], &pack).unwrap()[0]);
+
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: AreaId("HideoutFelled".into()),
+            seed: None,
+        },
+        3000,
+    );
+    let request = paste.purchase(&session).unwrap();
+    assert_eq!(
+        request.text,
+        vendor_regex(&[FREEZING.into(), SURGE.into()], &pack).unwrap()[0]
+    );
+    let id = request.id;
+    paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+    let popup = paste.popup.clone().unwrap();
+    assert!(popup.lilly && popup.auto_acquire());
+    assert_eq!(popup.rows.len(), 2);
+    assert!(
+        paste
+            .popup_shown(
+                &mut session,
+                ShownPurchase::present(id, || true, |visible| visible).unwrap(),
+            )
+            .unwrap()
+    );
+    let acquired = &session.active_state().acquired;
+    assert!(acquired.contains(&FREEZING.into()) && acquired.contains(&SURGE.into()));
+    let notice = paste.purchase(&session).err().unwrap();
+    assert_eq!(notice.text, "릴리에게 살 젬이 없습니다");
+}
+
+#[test]
 fn final_purchase_persists_even_when_it_hides_the_whole_guide() {
     use exile_app::{
         omni::{PasteState, ShownPurchase},

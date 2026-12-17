@@ -171,6 +171,22 @@ impl BuildPlan {
             .map(|(id, _)| id.clone())
             .collect()
     }
+
+    /// Unique, lexically ordered gems still to buy from Lilly Roth in the hideout.
+    /// She sells every gem any campaign vendor sells, to every class, so class
+    /// limits, chosen acts and reward capacity do not apply; skipped and acquired
+    /// gems stay out, and drop-only gems (no vendor row) are left out.
+    pub fn lilly_targets(&self, pack: &DataPack) -> Vec<GemId> {
+        let Some(vendor) = &pack.vendor else {
+            return Vec::new();
+        };
+        let sold: BTreeSet<_> = vendor.rewards.iter().map(|reward| &reward.gem).collect();
+        self.gems
+            .iter()
+            .filter(|(id, gem)| !gem.skipped && !gem.acquired && sold.contains(id))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
 }
 
 #[derive(Default)]
