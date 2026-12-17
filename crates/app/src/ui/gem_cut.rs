@@ -6,7 +6,7 @@ use exile_core::{
     geometry::PhysicalRect,
     guide::SpanKind,
     ids::GemId,
-    pob::Pob,
+    pob::{Pob, milestones::title_level},
     regex::RegexError,
     state::SlotState,
 };
@@ -128,11 +128,10 @@ impl GemCutView {
         let only_eligible = state.gem_cut_only_eligible;
         let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
         let selection = &state.skill_set_selection;
-        let selected = state
+        let preferred = state
             .last_level
             .filter(|_| selection.len() == sets.len())
             .and_then(|level| pob.skill_set_for_level(level, selection))
-            .filter(|&index| !sets[index].groups.is_empty())
             .or_else(|| {
                 selection
                     .iter()
@@ -142,7 +141,19 @@ impl GemCutView {
             .or_else(|| {
                 let id = pob.active_skill_set?;
                 pob.skill_sets.iter().position(|set| set.id == id)
+            });
+        let selected = preferred
+            .filter(|&index| !sets[index].groups.is_empty())
+            .or_else(|| {
+                sets.iter().zip(selection).position(|(set, &checked)| {
+                    checked
+                        && !set.groups.is_empty()
+                        && title_level(&set.title)
+                            .zip(state.last_level)
+                            .is_none_or(|(start, level)| start <= level)
+                })
             })
+            .or(preferred)
             .unwrap_or(0);
         let all_label = match kind {
             GemKind::Skill => "모든 스킬 젬",
@@ -839,6 +850,12 @@ mod tests {
             .acquired
             .push("Metadata/Items/Gems/SupportGemAddedFireDamage".into());
         assert_eq!(open(&state).selected, 0);
+        state.last_level = None;
+        state.acquired = vec!["Metadata/Items/Gems/SupportGemAddedColdDamage".into()];
+        assert_eq!(open(&state).selected, 1);
+        state.gem_cut_only_eligible = false;
+        assert_eq!(open(&state).selected, 0);
+        state.gem_cut_only_eligible = true;
         state.acquired.clear();
         for (level, checked, expected) in [
             (Some(29), vec![true, true], 0),
@@ -851,6 +868,45 @@ mod tests {
             state.last_level = level;
             state.skill_set_selection = checked;
             assert_eq!(open(&state).selected, expected);
+        }
+    }
+
+    #[test]
+    fn gem_cut_opens_a_checked_set_with_results_unless_its_stage_is_in_the_future() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+        pack.meta.game = Game::Poe2;
+        let raw = r#"<PathOfBuilding2><Build className="Witch"/><Skills>
+            <SkillSet id="1" title="Level 1"><Skill enabled="true">
+                <Gem nameSpec="Fireball"/>
+            </Skill></SkillSet>
+            <SkillSet id="2" title="Level 30"><Skill enabled="true">
+                <Gem nameSpec="Added Fire Damage Support"/>
+            </Skill></SkillSet>
+        </Skills></PathOfBuilding2>"#;
+        let pob = exile_core::pob::parse(raw, &pack).unwrap();
+        for (last_level, check_second, expected) in [
+            (None, true, Some("^(화염.피해.추가.보조)$")),
+            (Some(29), true, None),
+            (None, false, None),
+        ] {
+            let state = SlotState {
+                last_level,
+                skill_set_selection: vec![true, check_second],
+                gem_cut_only_eligible: true,
+                ..Default::default()
+            };
+            let view =
+                GemCutView::new(&pob, &state, GemKind::Support, &pack, Some(3), |_, _| {}).unwrap();
+            assert_eq!(
+                view.sets[view.selected]
+                    .all_patterns
+                    .first()
+                    .map(String::as_str),
+                expected,
+                "level {last_level:?}, second set checked {check_second}"
+            );
         }
     }
 
