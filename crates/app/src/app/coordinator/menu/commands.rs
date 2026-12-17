@@ -68,17 +68,12 @@ fn inactive_import_target(session: &Session, token: ImportToken) -> Option<Strin
     if token.is_new || slot == session.active_slot() {
         return None;
     }
-    // Generated build titles can include a character name from the log.
-    let guide_name = |slot| {
-        session
-            .slot_state(slot)
-            .map(|state| single_line(state.guide_name.trim()))
-    };
-    let name = guide_name(slot)?;
+    // Only the target's authored name can appear in the result.
+    let name = single_line(session.slot_state(slot)?.guide_name.trim());
     if name.is_empty() {
         return Some(format!("{slot}번 가이드"));
     }
-    if (1..=9).any(|other| other != slot && guide_name(other).as_ref() == Some(&name)) {
+    if session.has_other_settings_guide_named(slot, &name) {
         return Some(format!("{name} ({slot}번)"));
     }
     Some(name)
@@ -401,6 +396,7 @@ mod tests {
         datapack::DataPack,
         game::Game,
         guide::{guide_files_in, read_guide_files},
+        log::LogEvent,
         pob::{PobError, PobWarning, xml::parse_xml},
         settings::Settings,
     };
@@ -472,16 +468,49 @@ mod tests {
 
     #[test]
     fn switched_settings_import_names_the_target_in_success_and_failure_feedback() {
-        for (name, other_name, open_settings, prefix) in [
-            ("보스용", "맵핑용", Some(1), "보스용: "),
-            ("", "맵핑용", Some(1), "1번 가이드: "),
-            ("보스용", "보스용", Some(1), "보스용 (1번): "),
-            ("보스용", "맵핑용", None, ""),
+        for (name, other_name, other_character, open_settings, prefix) in [
+            ("보스용", "맵핑용", "", Some(1), "보스용: "),
+            ("", "맵핑용", "", Some(1), "1번 가이드: "),
+            ("보스용", "보스용", "", Some(1), "보스용 (1번): "),
+            (
+                "FixtureBuild",
+                "",
+                "FixtureBuild",
+                Some(1),
+                "FixtureBuild (1번): ",
+            ),
+            (
+                "FixtureBuild",
+                "맵핑용",
+                "FixtureBuild",
+                Some(1),
+                "FixtureBuild: ",
+            ),
+            ("새 가이드", "", "", Some(1), "새 가이드 (1번): "),
+            ("보스용", "맵핑용", "", None, ""),
         ] {
             let (mut slots, mut session) = fixture();
             session.rename_slot(1, name).unwrap();
+            if name.is_empty() {
+                session.apply_log(
+                    &LogEvent::LevelUp {
+                        character: "FixtureTargetCharacter".into(),
+                        level: 2,
+                    },
+                    0,
+                );
+            }
             let other = session.add_slot().unwrap();
             session.rename_slot(other, other_name).unwrap();
+            if !other_character.is_empty() {
+                session.apply_log(
+                    &LogEvent::LevelUp {
+                        character: other_character.into(),
+                        level: 2,
+                    },
+                    0,
+                );
+            }
             let route = import_error_route(ImportOrigin::Settings(1), open_settings);
             let value = imported(&session, &[]);
             let mut complete = |value| {
