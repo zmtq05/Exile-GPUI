@@ -25,6 +25,44 @@ pub const SLOT_FORMAT: u32 = 2;
 pub struct TreeSelectionOrigin(bool);
 
 impl SlotState {
+    /// Progress is compared with the current guide's starting position at runtime.
+    pub fn is_default_content(&self) -> bool {
+        let Self {
+            format_version: _,
+            character_name,
+            guide_name,
+            last_level,
+            last_league,
+            conditions,
+            pob,
+            skill_set_selection,
+            gem_cut_only_eligible,
+            tree_selection,
+            tree_selection_origin: _,
+            gem_choices,
+            acquired,
+            permanent_bonuses,
+            progress: _,
+            tree_stage,
+            campaign_timer,
+        } = self;
+        let default = Self::default();
+        character_name == &default.character_name
+            && guide_name == &default.guide_name
+            && last_level == &default.last_level
+            && last_league == &default.last_league
+            && conditions == &default.conditions
+            && pob == &default.pob
+            && skill_set_selection == &default.skill_set_selection
+            && gem_cut_only_eligible == &default.gem_cut_only_eligible
+            && tree_selection == &default.tree_selection
+            && gem_choices == &default.gem_choices
+            && acquired == &default.acquired
+            && permanent_bonuses == &default.permanent_bonuses
+            && tree_stage == &default.tree_stage
+            && campaign_timer == &default.campaign_timer
+    }
+
     /// True while the file had no `tree_selection` and its PoB is still unparsed.
     pub fn tree_selection_missing(&self) -> bool {
         self.tree_selection_origin.0
@@ -344,4 +382,46 @@ pub fn slot_path(state_dir: &Path, n: u8) -> Result<PathBuf, StoreError> {
         .join("state")
         .join("slots")
         .join(format!("{n}.json")))
+}
+
+#[test]
+fn default_content_checks_each_tracked_field() {
+    let blank = SlotState {
+        format_version: 0,
+        tree_selection_origin: TreeSelectionOrigin(true),
+        ..Default::default()
+    };
+    assert!(blank.is_default_content());
+    let changes: &[fn(&mut SlotState)] = &[
+        |s| s.character_name = "hero".into(),
+        |s| s.guide_name = "guide".into(),
+        |s| s.last_level = Some(1),
+        |s| s.last_league = Some("league".into()),
+        |s| s.conditions.library = !s.conditions.library,
+        |s| {
+            s.pob = Some(PobRaw {
+                raw: "build".into(),
+                imported_at: String::new(),
+            })
+        },
+        |s| s.skill_set_selection.push(false),
+        |s| s.gem_cut_only_eligible = true,
+        |s| s.tree_selection.push(false),
+        |s| {
+            s.gem_choices.insert("gem".into(), GemChoice::Skip);
+        },
+        |s| s.acquired.push("gem".into()),
+        |s| {
+            s.permanent_bonuses.insert("bonus".into());
+        },
+        |s| s.tree_stage = 1,
+        |s| {
+            s.campaign_timer.start(|| "start".into());
+        },
+    ];
+    for change in changes {
+        let mut state = SlotState::default();
+        change(&mut state);
+        assert!(!state.is_default_content(), "{state:?}");
+    }
 }

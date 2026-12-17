@@ -80,7 +80,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             .is_some_and(|press| now.saturating_duration_since(press.start) < HOLD_DURATION)
     }
 
-    fn target(&self) -> Option<T> {
+    pub(crate) fn target(&self) -> Option<T> {
         self.0.as_ref().map(|press| press.target)
     }
 
@@ -143,6 +143,11 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                 div()
                     .relative()
                     .text_color(if enabled { DANGER_TEXT } else { DIM_TEXT })
+                    .debug_selector({
+                        let selector = selector.clone();
+                        let label = label.clone();
+                        move || format!("{selector}:{label}")
+                    })
                     .child(label),
             )
             .id(id)

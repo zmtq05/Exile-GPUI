@@ -99,7 +99,7 @@ fn empty_or_reserved_slot_cannot_be_selected() {
     assert_eq!(token.slot, 2);
     for row in &session.slot_summaries()[1..3] {
         assert!(!row.occupied);
-        assert!(!row.can_delete());
+        assert_eq!(row.delete_action, None);
         assert!(session.select_slot(row.number).is_err());
     }
     assert_eq!(session.active_slot(), 1);

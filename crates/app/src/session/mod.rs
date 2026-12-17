@@ -9,9 +9,10 @@ use exile_core::{
     acquire::{AvailabilityCounts, BuildPlan},
     datapack::DataPack,
     game::Game,
-    guide::{Guide, visible_steps},
+    guide::{Conditions, Guide, visible_steps},
     ids::AreaId,
     pob::{Pob, PobError},
+    progress::Progress,
     settings::Settings,
     state::{PobRaw, SlotState, initial_skill_selection, initial_tree_selection},
     timer::{CampaignClock, CampaignCsv},
@@ -210,6 +211,7 @@ impl UiNotice {
 
 /// Labels are for display in the slot window only, never for notices or logs.
 pub struct SlotSummary {
+    pub delete_action: Option<SlotDeleteAction>,
     pub number: u8,
     pub label: String,
     pub occupied: bool,
@@ -224,10 +226,10 @@ pub struct SlotSummary {
     pub league: Option<String>,
 }
 
-impl SlotSummary {
-    pub fn can_delete(&self) -> bool {
-        self.occupied && self.writable
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotDeleteAction {
+    Delete,
+    Clear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,6 +463,30 @@ impl Session {
         self.summaries(true)
     }
 
+    fn is_blank_slot(&self, entry: &RuntimeSlot) -> bool {
+        if !entry.state.is_default_content() || entry.progress.last_area.is_some() {
+            return false;
+        }
+        let default_view = visible_steps(&self.guide, &Conditions::default(), None);
+        let start = Progress::start(&default_view);
+        entry.progress.max == start.max && entry.progress.display == start.display
+    }
+
+    pub(crate) fn slot_delete_action(&self, slot: u8) -> Option<SlotDeleteAction> {
+        let entry = self
+            .bank
+            .entries
+            .get(&slot)
+            .filter(|entry| entry.writable)?;
+        if self.bank.entries.len() > 1 {
+            Some(SlotDeleteAction::Delete)
+        } else if self.is_blank_slot(entry) {
+            None
+        } else {
+            Some(SlotDeleteAction::Clear)
+        }
+    }
+
     fn summaries(&self, guide: bool) -> Vec<SlotSummary> {
         let guide_missing = self.guide_missing();
         (1..=9)
@@ -493,6 +519,7 @@ impl Session {
                             }
                         },
                     ),
+                    delete_action: self.slot_delete_action(number),
                     occupied: entry.is_some(),
                     writable: entry.is_some_and(|entry| entry.writable),
                     guide_max_act: entry
@@ -847,6 +874,7 @@ impl Session {
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
         let deleting_active = slot == self.bank.active;
+        let clearing_last = self.bank.entries.len() == 1;
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
         if deleting_active {
@@ -858,7 +886,11 @@ impl Session {
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;
             self.refresh_guide_page_warning();
-            self.place_pending_character();
+            if clearing_last {
+                self.pending_character = None;
+            } else {
+                self.place_pending_character();
+            }
         }
         self.advance_view();
         Ok(())
