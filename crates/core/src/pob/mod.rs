@@ -84,18 +84,20 @@ pub struct PobWarning {
 }
 
 impl Pob {
-    /// The gem behind PoB's main skill: the `active_skill`-th active skill of the main group.
+    /// The gem behind PoB's main skill, when PoB picked the group's first active skill.
     ///
-    /// PoB lists one active skill per granted effect, so a Vaal gem takes two places. When a
-    /// Vaal gem or a gem the pack doesn't know comes before the pick, its place is unknown and
-    /// this gives `None`.
+    /// `mainActiveSkill` counts granted effects, not gems, and one gem can grant several (a Vaal
+    /// gem, Frozen Legion with Frozen Sweep). The pack doesn't list effects, so a later pick, or
+    /// a gem the pack doesn't know before the first active gem, gives `None`.
     pub fn main_skill<'a>(&'a self, pack: &DataPack) -> Option<&'a GemId> {
         let MainGroup {
             set,
             group,
             active_skill,
         } = self.main_group?;
-        let mut remaining = active_skill;
+        if active_skill != 1 {
+            return None;
+        }
         for gem in self
             .skill_sets
             .get(set)?
@@ -106,17 +108,9 @@ impl Pob {
             .filter(|gem| gem.enabled)
         {
             let id = gem.gem.as_ref()?;
-            let entry = pack.gems.get(id)?;
-            if entry.support {
-                continue;
-            }
-            if remaining == 1 {
+            if !pack.gems.get(id)?.support {
                 return Some(id);
             }
-            if entry.vaal {
-                return None;
-            }
-            remaining -= 1;
         }
         None
     }

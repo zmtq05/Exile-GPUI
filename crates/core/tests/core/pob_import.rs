@@ -1486,17 +1486,12 @@ fn main_socket_group_counts_removed_groups_and_skips_supports() {
 }
 
 #[test]
-fn main_active_skill_picks_the_active_gem_pob_selected() {
-    let mut pack = poe2_pack();
+fn main_active_skill_past_the_first_effect_has_no_known_gem() {
+    let pack = poe2_pack();
     let group = |main_active: &str| {
         format!("<Skill mainActiveSkill='{main_active}'>{FIREBALL}{SUPPORT}{FLAME_WALL}</Skill>")
     };
     let fireball = Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"));
-    let flame_wall = Some(GemId::from("Metadata/Items/Gems/SkillGemFlameWall"));
-    assert_eq!(
-        poe2_main_skill(&pack, "1", &group("2")),
-        (Some((1, 0, 2)), flame_wall.clone())
-    );
     for main_active in ["1", "0", "x"] {
         assert_eq!(
             poe2_main_skill(&pack, "1", &group(main_active)).1,
@@ -1504,17 +1499,15 @@ fn main_active_skill_picks_the_active_gem_pob_selected() {
             "{main_active}"
         );
     }
+    // The second effect may belong to Fireball itself if it grants two, so no gem is named.
     assert_eq!(
-        poe2_main_skill(&pack, "1", &group("3")).1,
-        None,
-        "past the list"
+        poe2_main_skill(&pack, "1", &group("2")),
+        (Some((1, 0, 2)), None)
     );
-
-    // A Vaal gem grants two active skills, so the place of a later pick is unknown.
-    pack.gems
-        .get_mut(&GemId::from("Metadata/Items/Gems/SkillGemFireball"))
-        .unwrap()
-        .vaal = true;
-    assert_eq!(poe2_main_skill(&pack, "1", &group("1")).1, fireball);
-    assert_eq!(poe2_main_skill(&pack, "1", &group("2")).1, None);
+    let unknown = "<Gem nameSpec='Unknown' gemId='Metadata/Items/Gems/SkillGemUnknown'/>";
+    assert_eq!(
+        poe2_main_skill(&pack, "1", &format!("<Skill>{unknown}{FIREBALL}</Skill>")).1,
+        None,
+        "an unknown gem may be the first active skill"
+    );
 }
