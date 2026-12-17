@@ -17,8 +17,10 @@ const LILLY_HIDEOUT: &str = "Metadata/NPC/Epilogue/LillyHideout";
 impl Purchase {
     /// Rows start checked and are marked acquired once the popup shows. Act 1
     /// vendors are skipped because the first gems there are often not bought.
+    /// The hideout Lilly list is the whole build and often spans several regex
+    /// pages, so its rows stay unchecked until the player ticks what they bought.
     pub fn auto_acquire(&self) -> bool {
-        self.lilly || self.act > 1
+        !self.lilly && self.act > 1
     }
 
     fn current(&self, session: &Session) -> bool {
