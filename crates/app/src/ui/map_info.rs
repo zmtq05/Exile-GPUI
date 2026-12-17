@@ -10,12 +10,13 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Point, Render, Rgba,
-    ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
+    AsyncApp, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point,
+    Render, Rgba, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
 };
 
 use super::{
     keep_all::keep_all,
+    rank_digit::RankDigit,
     theme::{self, Theme},
     widgets::{self, ButtonKind, StatTone, is_left_click, single_line},
 };
@@ -24,16 +25,15 @@ use crate::overlay::{
     OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapInfoEvent {
+    SelectPreset(String),
     Close,
     OpenItemLinks,
     Copy,
-    Hover(Option<&'static str>),
+    Hover(Option<u64>),
     Rank(&'static str, Option<ModDanger>),
 }
-
-pub const MAP_RANK_DIGITS: u64 = u64::MAX >> 4;
 
 pub const RANK_KEYS: [ModDanger; 4] = [
     ModDanger::Safe,
@@ -60,6 +60,7 @@ impl MapRollThresholds {
 }
 
 pub struct MapInfoView {
+    presets: Vec<crate::presets::PresetChip>,
     thresholds: MapRollThresholds,
     report: MapReport,
     has_item_links: bool,
@@ -67,21 +68,79 @@ pub struct MapInfoView {
     /// Row hover as GPUI reports it. It survives leaving the window, so `ranked` also
     /// requires the window to be hovered before number keys are taken.
     row_hover: Option<&'static str>,
-    ranked: Option<&'static str>,
+    ranked: Option<RankDigit<&'static str>>,
+    preset_revision: u64,
     scroll: ScrollHandle,
     limits: Option<(u32, u32)>,
     measured: Rc<Cell<u32>>,
 }
 
 impl MapInfoView {
+    fn rank_digit_id(&self) -> Option<u64> {
+        self.ranked.as_ref().map(|digit| digit.id)
+    }
+
+    fn visible_hover(&self) -> Option<&'static str> {
+        let id = self.row_hover?;
+        let compact = !self.show_all_mods && self.report.mods.iter().any(is_dangerous);
+        self.report
+            .mods
+            .iter()
+            .any(|m| m.id == id && (!compact || is_dangerous(m)))
+            .then_some(id)
+    }
+
+    fn resolve_rank_digit(&self, id: u64, preset: &str, revision: u64) -> Option<&'static str> {
+        self.ranked
+            .as_ref()?
+            .resolve(id, self.visible_hover(), preset, revision)
+    }
+
+    pub fn with_presets(mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> Self {
+        self.presets = presets;
+        self.preset_revision = revision;
+        self
+    }
+
+    fn clear_rank_hover(&mut self) {
+        self.row_hover = None;
+        self.ranked = None;
+    }
+
+    fn set_presets(&mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> bool {
+        let switched = self.preset_revision != revision;
+        self.presets = presets;
+        self.preset_revision = revision;
+        if switched {
+            self.clear_rank_hover();
+        }
+        switched
+    }
+
+    fn set_report(&mut self, report: MapReport) -> bool {
+        let reordered = self
+            .report
+            .mods
+            .iter()
+            .map(|m| m.id)
+            .ne(report.mods.iter().map(|m| m.id));
+        self.report = report;
+        if reordered {
+            self.clear_rank_hover();
+        }
+        reordered
+    }
+
     pub fn new(report: MapReport, has_item_links: bool) -> Self {
         Self {
             report,
+            presets: Vec::new(),
             has_item_links,
             thresholds: MapRollThresholds::default(),
             show_all_mods: false,
             row_hover: None,
             ranked: None,
+            preset_revision: 0,
             scroll: ScrollHandle::new(),
             limits: None,
             measured: Rc::default(),
@@ -104,11 +163,16 @@ impl MapInfoView {
     }
 
     fn sync_ranked(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.row_hover = self.visible_hover();
         let ranked = self.row_hover.filter(|_| window.is_window_hovered());
-        if self.ranked != ranked {
-            self.ranked = ranked;
-            cx.emit(MapInfoEvent::Hover(ranked));
+        if self.ranked.as_ref().map(|digit| digit.target) != ranked {
+            self.arm_rank_digit(ranked);
+            cx.emit(MapInfoEvent::Hover(self.rank_digit_id()));
         }
+    }
+
+    fn arm_rank_digit(&mut self, ranked: Option<&'static str>) {
+        self.ranked = ranked.and_then(|id| RankDigit::new(id, &self.presets, self.preset_revision));
     }
 }
 
@@ -116,6 +180,15 @@ impl EventEmitter<MapInfoEvent> for MapInfoView {}
 
 fn tag(label: impl Into<SharedString>, color: Rgba, theme: &Theme, scale: f32) -> Div {
     widgets::ledger_tag(label, color, theme, scale)
+}
+
+pub(crate) fn preset_report(
+    raw: &MapReport,
+    overrides: &exile_core::map_info::MapModOverrides,
+) -> MapReport {
+    let mut report = raw.clone();
+    report.apply_overrides_and_sort(overrides);
+    report
 }
 
 pub fn map_summary(report: &MapReport) -> String {
@@ -455,6 +528,26 @@ impl Render for MapInfoView {
             .chain(lines.as_deref())
             .collect::<Vec<_>>()
             .join(" | ");
+        let preset_row = (self.presets.len() >= 2).then(|| {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .flex_wrap()
+                .gap(theme.px(4., scale))
+                .children(self.presets.iter().map(|chip| {
+                    let id = chip.id.clone();
+                    let active = chip.active;
+                    let selector = format!("map-info-preset-{id}");
+                    widgets::filter_chip(chip.name.clone(), active, theme, scale)
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone())
+                        .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                            if is_left_click(event) && !active {
+                                cx.emit(MapInfoEvent::SelectPreset(id.clone()));
+                            }
+                        }))
+                }))
+        });
         let body = div()
             .flex()
             .flex_col()
@@ -463,6 +556,7 @@ impl Render for MapInfoView {
             .px(theme.px(12., scale))
             .py(theme.px(7., scale))
             .gap(theme.px(6., scale))
+            .children(preset_row)
             .child(
                 div()
                     .flex()
@@ -558,24 +652,22 @@ impl Render for MapInfoView {
                                             .child(single_line(raw_line))
                                     },
                                 ))
-                                .children(listed_mods.into_iter().enumerate().map(
-                                    |(index, modifier)| {
-                                        let id = modifier.id;
-                                        mod_row(modifier, theme, scale)
-                                            .id(("map-info-mod", index))
-                                            .on_hover(cx.listener(
-                                                move |view, hovered: &bool, _, cx| {
-                                                    view.hover(id, *hovered, cx);
-                                                },
-                                            ))
-                                            .on_mouse_down(
-                                                MouseButton::Right,
-                                                cx.listener(move |_, _, _, cx| {
-                                                    cx.emit(MapInfoEvent::Rank(id, None));
-                                                }),
-                                            )
-                                    },
-                                ))
+                                .children(listed_mods.into_iter().map(|modifier| {
+                                    let id = modifier.id;
+                                    mod_row(modifier, theme, scale)
+                                        .id((ElementId::from("map-info-mod"), id))
+                                        .on_hover(cx.listener(
+                                            move |view, hovered: &bool, _, cx| {
+                                                view.hover(id, *hovered, cx);
+                                            },
+                                        ))
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |_, _, _, cx| {
+                                                cx.emit(MapInfoEvent::Rank(id, None));
+                                            }),
+                                        )
+                                }))
                                 .when(hidden_mods > 0, |list| {
                                     list.child(
                                         div()
@@ -655,12 +747,14 @@ impl Render for MapInfoView {
     }
 }
 
+fn is_dangerous(modifier: &MatchedMod) -> bool {
+    matches!(modifier.danger, ModDanger::Critical | ModDanger::Warn)
+}
+
 fn listed_mods(mods: &[MatchedMod], compact: bool) -> (Vec<&MatchedMod>, usize) {
     let listed: Vec<_> = mods
         .iter()
-        .filter(|modifier| {
-            !compact || matches!(modifier.danger, ModDanger::Critical | ModDanger::Warn)
-        })
+        .filter(|modifier| !compact || is_dangerous(modifier))
         .collect();
     let hidden = mods.len() - listed.len();
     (listed, hidden)
@@ -683,7 +777,7 @@ pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
     hook: Option<Rc<HookHandle>>,
-    rank_hover: Option<&'static str>,
+    rank_hover: Option<u64>,
     dismiss_id: u64,
     click_watch: ClickWatch,
     measured: Rc<Cell<u32>>,
@@ -723,9 +817,12 @@ impl MapInfoWindow {
             view.limits = Some(limits);
             open_hidden_overlay(cx, initial, scale, |window, cx| {
                 let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(id, event);
-                }));
+                subscription = Some(cx.subscribe(
+                    &cx.entity(),
+                    move |_, _, event: &MapInfoEvent, _| {
+                        on_event(id, event.clone());
+                    },
+                ));
                 view
             })
             .map(|opened| (opened, font_size, limits))
@@ -765,19 +862,69 @@ impl MapInfoWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn rank_hover(&self) -> Option<&'static str> {
+    pub(crate) fn rank_hover(&self) -> Option<u64> {
         self.rank_hover
     }
 
-    pub(crate) fn hover_rank(&mut self, id: Option<&'static str>) {
-        let was = std::mem::replace(&mut self.rank_hover, id);
-        if let Some(hook) = &self.hook {
-            if id.is_some() {
-                hook.set_acquire_digits(RANK_KEYS.len() as u8, MAP_RANK_DIGITS, None);
-            } else if was.is_some() {
-                hook.set_acquire_digits(0, 0, None);
-            }
+    pub(crate) fn hover_rank(&mut self, cx: &mut AsyncApp, id: Option<u64>) {
+        self.rank_hover = id.filter(|&id| {
+            self.window
+                .handle()
+                .read_with(&*cx, |view, _| view.rank_digit_id() == Some(id))
+                .unwrap_or(false)
+        });
+    }
+
+    pub(crate) fn set_presets(
+        &mut self,
+        cx: &mut AsyncApp,
+        presets: Vec<crate::presets::PresetChip>,
+        revision: u64,
+    ) {
+        let switched = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| {
+                let switched = view.set_presets(presets, revision);
+                cx.notify();
+                switched
+            })
+            .unwrap_or(true);
+        if switched {
+            self.rank_hover = None;
         }
+    }
+
+    pub(crate) fn set_report(&mut self, cx: &mut AsyncApp, report: MapReport) {
+        let reordered = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| {
+                let reordered = view.set_report(report);
+                cx.notify();
+                reordered
+            })
+            .unwrap_or(true);
+        if reordered {
+            self.rank_hover = None;
+        }
+    }
+
+    pub(crate) fn resolve_rank_digit(
+        &self,
+        cx: &gpui::App,
+        id: u64,
+        preset: &str,
+        revision: u64,
+    ) -> Option<&'static str> {
+        if self.rank_hover != Some(id) {
+            return None;
+        }
+        self.window
+            .handle()
+            .read_with(cx, |view, _| view.resolve_rank_digit(id, preset, revision))
+            .ok()
+            .flatten()
     }
 
     pub(crate) fn set_danger(&self, cx: &mut AsyncApp, id: &str, danger: ModDanger) {
@@ -867,8 +1014,12 @@ impl MapInfoWindow {
         }
     }
 
-    pub fn close(mut self, cx: &mut AsyncApp) {
-        self.hover_rank(None);
+    pub fn close(self, cx: &mut AsyncApp) {
+        if self.rank_hover.is_some()
+            && let Some(hook) = &self.hook
+        {
+            hook.set_acquire_digits(0, 0, None);
+        }
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }
@@ -895,6 +1046,142 @@ mod tests {
             danger,
             raw_line: String::new(),
         }
+    }
+
+    #[test]
+    fn rows_are_keyed_by_mod_id_so_hover_follows_a_reorder() {
+        use gpui::{Modifiers, TestAppContext, px, size};
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(super::Theme {
+                font_family: super::theme::FONT_FAMILY.into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            })
+        });
+        let report = |mods: Vec<MatchedMod>| super::MapReport {
+            title: String::new(),
+            item_rarity: None,
+            tier: None,
+            quantity: None,
+            atlas_loot: None,
+            rarity: None,
+            pack_size: None,
+            waystone: None,
+            unidentified: false,
+            corrupted: false,
+            explicit_lines: 2,
+            mods,
+            unknown_mods: vec![],
+        };
+        let (a, b) = (
+            modifier("a", ModDanger::Critical),
+            modifier("b", ModDanger::Critical),
+        );
+        let (view, cx) = app.add_window_view(|_, _| {
+            super::MapInfoView::new(report(vec![a.clone(), b.clone()]), false)
+        });
+        cx.simulate_resize(size(px(400.), px(480.)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
+        cx.simulate_mouse_move(first, None, Modifiers::default());
+        assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("a"));
+
+        view.update(cx, |view, cx| {
+            view.set_report(report(vec![b, a]));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("b"));
+    }
+
+    #[test]
+    fn delayed_rank_digit_cannot_follow_a_map_reorder() {
+        let raw = super::MapReport {
+            title: String::new(),
+            item_rarity: None,
+            tier: None,
+            quantity: None,
+            atlas_loot: None,
+            rarity: None,
+            pack_size: None,
+            waystone: None,
+            unidentified: false,
+            corrupted: false,
+            explicit_lines: 2,
+            mods: vec![
+                modifier("a", ModDanger::Critical),
+                modifier("b", ModDanger::Warn),
+            ],
+            unknown_mods: vec![],
+        };
+        let mut view = super::MapInfoView::new(raw.clone(), false).with_presets(
+            vec![crate::presets::PresetChip {
+                id: "p".into(),
+                name: "p".into(),
+                active: true,
+            }],
+            0,
+        );
+        view.row_hover = Some("a");
+        view.arm_rank_digit(Some("a"));
+        let digit = view.rank_digit_id().unwrap();
+        assert_eq!(view.resolve_rank_digit(digit, "p", 0), Some("a"));
+        view.report.set_danger_in_place("a", ModDanger::Safe);
+        assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
+        view.report.set_danger_in_place("a", ModDanger::Critical);
+        view.set_report(super::preset_report(
+            &raw,
+            &[("b".into(), ModDanger::Warn)].into(),
+        ));
+        assert_eq!(view.report.mods[0].id, "b");
+        assert_eq!((view.rank_digit_id(), view.row_hover), (None, None));
+        view.row_hover = Some("b");
+        view.arm_rank_digit(Some("b"));
+        assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
+        assert_eq!(
+            view.resolve_rank_digit(view.rank_digit_id().unwrap(), "p", 0),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn switching_presets_restores_raw_danger_and_releases_digit_target() {
+        let id = "reflect_phys";
+        let original = exile_core::map_info::default_danger(id).unwrap();
+        let raw = super::MapReport {
+            title: String::new(),
+            item_rarity: None,
+            tier: None,
+            quantity: None,
+            atlas_loot: None,
+            rarity: None,
+            pack_size: None,
+            waystone: None,
+            unidentified: false,
+            corrupted: false,
+            explicit_lines: 1,
+            mods: vec![modifier(id, original)],
+            unknown_mods: vec![],
+        };
+        let chip = |id: &str| crate::presets::PresetChip {
+            id: id.into(),
+            name: id.into(),
+            active: true,
+        };
+        let mut view = super::MapInfoView::new(
+            super::preset_report(&raw, &[(id.into(), ModDanger::Safe)].into()),
+            false,
+        )
+        .with_presets(vec![chip("a")], 0);
+        assert_eq!(view.report.mods[0].danger, ModDanger::Safe);
+        assert_eq!(raw.mods[0].danger, original);
+        view.arm_rank_digit(Some(id));
+        view.row_hover = Some(id);
+        assert!(view.set_presets(vec![chip("b")], 1));
+        view.set_report(super::preset_report(&raw, &Default::default()));
+        assert_eq!(view.report.mods[0].danger, original);
+        assert_eq!((view.ranked, view.row_hover), (None, None));
     }
 
     #[test]

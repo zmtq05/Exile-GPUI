@@ -242,20 +242,6 @@ impl SettingsEdits {
         self.after_edit();
     }
 
-    pub(super) fn cycle_map_mod_danger(&mut self, rule_id: &str) {
-        if !self.is_saving() && self.pending.pending().map_info.enabled {
-            self.pending.cycle_map_mod_danger(rule_id);
-            self.after_edit();
-        }
-    }
-
-    pub(super) fn reset_map_mod_overrides(&mut self) {
-        if !self.is_saving() {
-            self.pending.reset_map_mod_overrides();
-            self.after_edit();
-        }
-    }
-
     pub(in crate::ui) fn edit_string_list(
         &mut self,
         key: SettingKey,

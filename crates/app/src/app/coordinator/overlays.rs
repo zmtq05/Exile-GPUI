@@ -550,7 +550,7 @@ impl Coordinator {
         let popup = self.overlays.cheatsheet.as_ref();
         let rect = popup.and_then(|popup| popup.placed());
         let (count, id) = match popup.and_then(|popup| popup.rank_hover()) {
-            Some(cell) => (RewardRank::ALL.len() as u8, cell.digit_id()),
+            Some(id) => (RewardRank::ALL.len() as u8, id),
             None => (count, CHEATSHEET_DIGITS),
         };
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
@@ -597,7 +597,7 @@ impl Coordinator {
             .overlays
             .map_info
             .as_ref()
-            .is_some_and(|(popup, _)| popup.rank_hover().is_some());
+            .and_then(|(popup, _)| popup.rank_hover());
         let cheatsheet = self
             .overlays
             .cheatsheet
@@ -608,14 +608,18 @@ impl Coordinator {
             .cheatsheet
             .as_ref()
             .is_some_and(|popup| popup.rank_hover().is_some());
-        match digits_owner(layouts != 0, map_rank, cheatsheet != 0 || cheatsheet_ranks) {
+        match digits_owner(
+            layouts != 0,
+            map_rank.is_some(),
+            cheatsheet != 0 || cheatsheet_ranks,
+        ) {
             DigitsOwner::Layouts => {
                 hook.set_acquire_digits(layouts, LAYOUT_DIGITS, None);
             }
             DigitsOwner::MapRank => {
                 hook.set_acquire_digits(
                     crate::ui::map_info::RANK_KEYS.len() as u8,
-                    crate::ui::map_info::MAP_RANK_DIGITS,
+                    map_rank.expect("map owns the rank keys"),
                     None,
                 );
             }

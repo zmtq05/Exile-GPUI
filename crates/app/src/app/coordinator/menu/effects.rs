@@ -384,12 +384,18 @@ impl Coordinator {
                 };
                 let tx = self.menu_tx.clone();
                 let generation = self.foreground_epoch.current();
-                let mut report = report;
-                let overrides = self
-                    .model
-                    .read_with(cx, |m, _| m.session.active_state().map_mod_dangers.clone());
-                report.apply_overrides_and_sort(&overrides);
+                let (chips, revision, report) = self.presets.read_with(cx, |model, _| {
+                    (
+                        model.map_mod_chips(),
+                        model.map_mod_revision(),
+                        crate::ui::map_info::preset_report(
+                            &report,
+                            model.active_map_mod_overrides(),
+                        ),
+                    )
+                });
                 let view = MapInfoView::new(report, !links.entries.is_empty())
+                    .with_presets(chips, revision)
                     .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
                 match MapInfoWindow::open(
                     cx,

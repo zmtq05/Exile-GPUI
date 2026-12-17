@@ -19,6 +19,7 @@ use crate::{
         windows::reset_wheel,
     },
     datapack_update::{UPDATE_NOTICE, UpdateState},
+    presets::PresetSaveFollowUp,
     restart,
     save_queue::SaveQueue,
     session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
@@ -475,6 +476,11 @@ impl Coordinator {
         }
         self.next_campaign_tick = now + Duration::from_secs(1);
         self.tick_alarms(now, cx);
+        if self.presets.read_with(cx, |p, _| p.has_due_retry(now))
+            && let Some(queue) = self.queue.borrow().as_ref()
+        {
+            self.presets.update(cx, |p, _| p.enqueue_dirty(queue, now));
+        }
         self.model.update(cx, |model, cx| {
             let campaign_changed =
                 model.debug.game_foreground && sample_campaign_timer(model, true);
@@ -530,6 +536,20 @@ impl Coordinator {
             }
         }
         while let Ok(done) = self.done_rx.try_recv() {
+            if self
+                .presets
+                .read_with(cx, |p, _| p.handles_path(&done.path))
+            {
+                let follow_up = self
+                    .presets
+                    .update(cx, |p, cx| p.finish_and_notify(&done, Instant::now(), cx));
+                if follow_up == PresetSaveFollowUp::ReportFailure
+                    && let Err(error) = done.result
+                {
+                    self.windows.notices.push(save_failure_notice(error));
+                }
+                continue;
+            }
             if done.path == self.campaign_runs_file {
                 if let Err(error) = done.result {
                     self.windows.notices.push(UiNotice::new(
@@ -763,6 +783,10 @@ impl Coordinator {
         }
         SettingsStore::drain_saves(&settings_wiring.settings, cx).await;
         let queue = queue.borrow_mut().take();
+        let presets = &settings_wiring.presets;
+        let (map_save, betrayal_save) = queue.as_ref().map_or((None, None), |queue| {
+            presets.update(cx, |p, _| p.enqueue_shutdown(queue))
+        });
         let app_generation = model.update(cx, |model, _| {
             queue.as_ref().and_then(|queue| {
                 let generation = app_state.enqueue_shutdown(
@@ -792,7 +816,12 @@ impl Coordinator {
             })
             .await;
         while let Ok(done) = done_rx.try_recv() {
-            let current = if done.path == app_file {
+            let current = if presets.read_with(cx, |p, _| p.handles_path(&done.path)) {
+                [map_save.as_ref(), betrayal_save.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|(path, generation)| *path == done.path && *generation == done.generation)
+            } else if done.path == app_file {
                 app_generation == Some(done.generation)
             } else if done.path == campaign_runs_file || done.path == map_runs_file {
                 true

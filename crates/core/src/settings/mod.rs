@@ -575,7 +575,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 62] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 59] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -648,9 +648,6 @@ setting_keys! {
     },
     map_info {
         MapInfoEnabled => enabled: Flag,
-        MapInfoCritical => critical: Strings,
-        MapInfoWarn => warn: Strings,
-        MapInfoIgnored => ignored: Strings,
         MapInfoMinQuantity => min_quantity: Number,
         MapInfoMinRarity => min_rarity: Number,
         MapInfoMinPackSize => min_pack_size: Number,
@@ -765,8 +762,6 @@ pub enum SettingsSaveError {
     ConcurrentEdit,
     #[error("실행 파일 이름이 하나 이상 있어야 합니다")]
     NoGameExecutable,
-    #[error("지도 모드 위험도 설정 오류: {0}")]
-    InvalidMapInfoOverride(String),
     #[error("{}", BindingSaveMessage(.0))]
     Binding(BindingError),
     #[error("설정을 저장하지 못했습니다: {0}")]

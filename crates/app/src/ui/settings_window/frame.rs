@@ -97,6 +97,17 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
+        if self
+            .preset_draft
+            .as_ref()
+            .is_some_and(|draft| draft.kind.section() == self.section.get())
+            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
+            && !self.any_composing(cx)
+        {
+            cx.stop_propagation();
+            self.cancel_preset_draft(cx);
+            return;
+        }
         if self.font_open
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
         {
@@ -269,6 +280,10 @@ fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl I
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
+        if std::mem::take(&mut self.focus_preset_name) {
+            let target = gpui::Focusable::focus_handle(self.preset_name.read(cx), cx);
+            cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
+        }
         if self.edits.recording_key().is_some() {
             self.close_character_modal(cx);
         }

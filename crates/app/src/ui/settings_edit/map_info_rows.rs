@@ -1,12 +1,12 @@
 use crate::ui::settings_window::{ButtonPress, InputPress};
 use exile_core::{
-    map_info::{ModDanger, effective_danger, rules},
+    map_info::{ModDanger, cycle_danger, effective_danger, rules},
     settings::SettingKey::*,
 };
-use gpui::{Context, Div, SharedString, TextRun, container_query, div, prelude::*};
+use gpui::{Context, Div, MouseButton, SharedString, TextRun, container_query, div, prelude::*};
 
-use super::{super::SettingsWindow, button_kind, rows::field_issue};
-use crate::copy::{action, status};
+use super::{super::SettingsWindow, PresetKind, rows::field_issue};
+use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, TRACK_WIDTH},
@@ -24,7 +24,9 @@ impl SettingsWindow {
         let settings = &self.edits.pending.pending().map_info;
         let game = self.edits.pending.game();
         let game_rules = rules(game);
-        let ready = !self.edits.is_saving();
+        let presets = self.presets.read(cx);
+        let overrides = presets.active_map_mod_overrides();
+        let ready = !self.edits.is_saving() && presets.map_mod_writable();
         div()
             .flex()
             .flex_col()
@@ -102,42 +104,14 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .when(!settings.enabled, |group| group.opacity(0.55)),
             )
+            .child(self.preset_card(PresetKind::MapMods, scale, cx))
             .child({
                 let customized = game_rules
                     .iter()
-                    .filter(|rule| effective_danger(rule, settings) != rule.default_danger)
+                    .filter(|rule| effective_danger(rule, overrides) != rule.default_danger)
                     .count();
                 let count: SharedString = format!("변경한 위험도 {customized}개").into();
                 let count_label = count.clone();
-                let can_reset = ready
-                    && [&settings.critical, &settings.warn, &settings.ignored]
-                        .into_iter()
-                        .flatten()
-                        .any(|id| !crate::ui::pending_settings::other_game_rule(game, id));
-                let reset = Self::bind_button(
-                    widgets::settings_control(
-                        action::RESTORE_DEFAULTS,
-                        button_kind(can_reset, false),
-                        theme,
-                        scale,
-                    )
-                    .id("settings-map_info-reset")
-                    .debug_selector(move || {
-                        if can_reset {
-                            "settings-map_info-reset"
-                        } else {
-                            "settings-map_info-reset-disabled"
-                        }
-                        .into()
-                    }),
-                    can_reset,
-                    ButtonPress::Left,
-                    cx,
-                    |this, cx| {
-                        this.edits.reset_map_mod_overrides();
-                        cx.notify();
-                    },
-                );
                 let toolbar = widgets::settings_card_row(theme, scale)
                     .border_b(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::SETTINGS_DIVIDER)
@@ -155,13 +129,12 @@ impl SettingsWindow {
                                     .flex_shrink_0()
                                     .debug_selector(|| "settings-map_info-override-count".into())
                                     .child(count),
-                            )
-                            .child(reset),
+                            ),
                     )
                     .child(
                         widgets::settings_secondary(theme, scale)
                             .mt(theme.px(5., scale))
-                            .child("모드를 클릭해 치명 / 주의 / 무해로 바꿀 수 있습니다"),
+                            .child("클릭: 위험도 변경 / 우클릭: 기본값"),
                     );
 
                 let query = self.map_mod_query.as_str();
@@ -194,7 +167,7 @@ impl SettingsWindow {
                 let chip = |rule: &exile_core::map_info::MapModRule| {
                     let id = rule.id;
                     let label = rule.label;
-                    let danger = effective_danger(rule, settings);
+                    let danger = effective_danger(rule, overrides);
                     let (badge, text) = match danger {
                         ModDanger::Critical => (status::RISK_CRITICAL, theme::SETTINGS_CRITICAL),
                         ModDanger::Warn => (status::RISK_WARN, theme::SETTINGS_CAUTION),
@@ -276,13 +249,29 @@ impl SettingsWindow {
                                         format!("map-mod-chip-{id}-badge:{badge}")
                                     })
                                     .child(badge),
-                            ),
+                            )
+                            .when(ready, |chip| {
+                                chip.on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if this.edits.pending.pending().map_info.enabled {
+                                            this.edit_preset(PresetKind::MapMods, cx, |model| {
+                                                model.set_active_map_mod_danger(id, None)
+                                            });
+                                        }
+                                    }),
+                                )
+                            }),
                         ready,
                         ButtonPress::Left,
                         cx,
                         move |this, cx| {
-                            this.edits.cycle_map_mod_danger(id);
-                            cx.notify();
+                            if !this.edits.pending.pending().map_info.enabled {
+                                return;
+                            }
+                            this.edit_preset(PresetKind::MapMods, cx, |model| {
+                                model.set_active_map_mod_danger(id, Some(cycle_danger(danger)))
+                            });
                         },
                     )
                 };
@@ -350,19 +339,6 @@ impl SettingsWindow {
                     })
                     .when(!settings.enabled, |group| group.opacity(0.55))
             })
-            .children(
-                self.edits
-                    .pending
-                    .errors()
-                    .iter()
-                    .filter(|error| {
-                        matches!(
-                            error.key,
-                            Some(MapInfoCritical | MapInfoWarn | MapInfoIgnored)
-                        )
-                    })
-                    .map(field_issue),
-            )
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {

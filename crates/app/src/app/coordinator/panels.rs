@@ -37,6 +37,34 @@ use crate::{
 };
 
 impl Coordinator {
+    pub(super) fn sync_presets(&mut self, cx: &mut AsyncApp) {
+        if let (Some((popup, _)), Some((raw, _))) =
+            (&mut self.overlays.map_info, &self.overlays.last_map_info)
+        {
+            let (chips, revision, report) = self.presets.read_with(cx, |model, _| {
+                (
+                    model.map_mod_chips(),
+                    model.map_mod_revision(),
+                    crate::ui::map_info::preset_report(raw, model.active_map_mod_overrides()),
+                )
+            });
+            popup.set_presets(cx, chips, revision);
+            popup.set_report(cx, report);
+        }
+        if let Some(popup) = self.overlays.cheatsheet.as_mut() {
+            let (chips, revision, ranks) = self.presets.read_with(cx, |model, _| {
+                (
+                    model.betrayal_chips(),
+                    model.betrayal_revision(),
+                    model.active_betrayal_ranks().cloned(),
+                )
+            });
+            popup.set_betrayal_presets(cx, chips, revision);
+            popup.set_ranks(cx, ranks);
+        }
+        self.publish_shared_digits();
+    }
+
     pub(super) fn toggle_anoints(&mut self, cx: &mut AsyncApp) {
         if !self.settings.anoints.enabled {
             return;
@@ -111,10 +139,12 @@ impl Coordinator {
         self.overlays.cheatsheet.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
-        let (game, ranks) = self.model.read_with(cx, |model, _| {
+        let game = self.model.read_with(cx, |model, _| model.session.game());
+        let (chips, revision, ranks) = self.presets.read_with(cx, |model, _| {
             (
-                model.session.game(),
-                model.session.active_state().betrayal_ranks.clone(),
+                model.betrayal_chips(),
+                model.betrayal_revision(),
+                model.active_betrayal_ranks().cloned(),
             )
         });
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
@@ -122,6 +152,7 @@ impl Coordinator {
             cx,
             CheatSheetView::new(game, self.last_cheatsheet_tab)
                 .with_user_dir(sheet_dir)
+                .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),
             current.rect,
             current.scale,

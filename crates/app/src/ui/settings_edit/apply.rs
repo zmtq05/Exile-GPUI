@@ -5,7 +5,7 @@ use super::{
     super::{GuideTab, SettingsSection, SettingsWindow},
     button_kind, issue,
 };
-use crate::copy::{action, status};
+use crate::copy::{action, preset, status};
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, is_left_click},
@@ -28,6 +28,7 @@ impl SettingsWindow {
             && !self.any_composing(cx)
             && !self.search_blocks_apply(cx)
             && self.note_drafts.is_empty()
+            && self.preset_draft.is_none()
     }
 
     fn blocking_field_errors(
@@ -184,6 +185,12 @@ impl SettingsWindow {
             .when(!self.note_drafts.is_empty(), |band| {
                 band.child(issue("편의 도구에서 메모를 먼저 저장하세요".into(), false))
             })
+            .when(self.preset_draft.is_some(), |band| {
+                band.child(
+                    issue(preset::FINISH_NAME.into(), false)
+                        .debug_selector(|| "settings-apply-preset-dirty".into()),
+                )
+            })
             .when(self.search_blocks_apply(cx), |band| {
                 band.child(
                     issue(
@@ -260,10 +267,8 @@ fn key_section(key: SettingKey) -> SettingsSection {
         GuidePrev | GuideNext | GuideHint | ZoneLayout | GamePassiveTree | ToggleGuide
         | ToggleGuideSelect | GuideEnabled | LayoutScale | HintScale | LookaheadSteps
         | VendorAlert | VendorAlertMaxLevel => SettingsSection::Guide,
-        MapInfoEnabled | MapInfoCritical | MapInfoWarn | MapInfoIgnored | MapInfoMinQuantity
-        | MapInfoMinRarity | MapInfoMinPackSize | MapInfoRecall | MapInfoRecallHold => {
-            SettingsSection::MapInfo
-        }
+        MapInfoEnabled | MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
+        | MapInfoRecall | MapInfoRecallHold => SettingsSection::MapInfo,
         MapTrackerEnabled
         | MapTrackerHideWhenPaused
         | MapTrackerTrackSideAreas

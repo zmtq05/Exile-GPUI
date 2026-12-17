@@ -1,7 +1,6 @@
 use exile_core::{
     game::Game,
     input::ResolvedKey,
-    map_info::{ModDanger, effective_danger, find_rule, rules},
     settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, changed_count},
 };
 
@@ -86,58 +85,6 @@ impl PendingSettings {
 
     pub fn game(&self) -> Game {
         self.game
-    }
-
-    pub fn cycle_map_mod_danger(&mut self, rule_id: &str) {
-        use ModDanger::{Critical, Info, Safe, Warn};
-
-        let Some(rule) = find_rule(rule_id) else {
-            return;
-        };
-        let settings = &mut self.pending.map_info;
-        let default = rule.default_danger;
-        let current = effective_danger(rule, settings);
-        let next = std::iter::once(default)
-            .chain(
-                [Critical, Warn, Safe]
-                    .into_iter()
-                    .filter(|&danger| danger != default),
-            )
-            .skip_while(|&danger| danger != current)
-            .nth(1)
-            .unwrap_or(default);
-
-        for list in [
-            &mut settings.critical,
-            &mut settings.warn,
-            &mut settings.ignored,
-        ] {
-            list.retain(|id| id != rule_id);
-        }
-        if next != default {
-            let list = match next {
-                Critical => &mut settings.critical,
-                Warn => &mut settings.warn,
-                Safe => &mut settings.ignored,
-                Info => unreachable!(),
-            };
-            list.push(rule_id.to_owned());
-        }
-        self.revalidate(None);
-    }
-
-    /// 설정 파일을 함께 쓰는 다른 게임의 위험도는 남긴다.
-    pub fn reset_map_mod_overrides(&mut self) {
-        let game = self.game;
-        let settings = &mut self.pending.map_info;
-        for list in [
-            &mut settings.critical,
-            &mut settings.warn,
-            &mut settings.ignored,
-        ] {
-            list.retain(|id| other_game_rule(game, id));
-        }
-        self.revalidate(None);
     }
 
     pub fn set_number_text(&mut self, key: SettingKey, text: &str) {
@@ -343,11 +290,6 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
     }
 }
 
-/// `id`가 `game`이 아닌 다른 게임의 지도 모드 규칙인지. 초기화가 남기는 항목이다.
-pub fn other_game_rule(game: Game, id: &str) -> bool {
-    find_rule(id).is_some_and(|rule| !rules(game).contains(rule))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,32 +330,6 @@ mod tests {
         assert_eq!(
             saved.chat_macros.custom,
             ["/exit", "/dnd", "/afk 잠시, 곧 돌아옴"]
-        );
-    }
-
-    #[test]
-    fn cycling_appends_a_rule_and_preserves_existing_inline_comments() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        let source = "[map_info]\ncritical = [\n  'max_res', # 최대 저항\n  'crit', # 치명타\n]\n";
-        std::fs::write(&path, source).unwrap();
-        let mut settings = PendingSettings::new(Settings::parse(&path, source).unwrap());
-
-        settings.cycle_map_mod_danger("less_leech_cap");
-        assert_eq!(
-            settings.pending().map_info.critical,
-            ["max_res", "crit", "less_leech_cap"]
-        );
-        save_settings(
-            &path,
-            settings.base(),
-            settings.pending(),
-            exile_platform::keys::resolve,
-        )
-        .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "[map_info]\ncritical = [\n  'max_res', # 최대 저항\n  'crit', # 치명타\n  \"less_leech_cap\",\n]\n"
         );
     }
 }

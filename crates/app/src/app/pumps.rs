@@ -30,9 +30,9 @@ use crate::{
     ui::{
         DebugState, LastLogLineChanged, SessionModel,
         acquire_popup::Input as AcquireInput,
-        cheatsheets::{CHEATSHEET_DIGITS, RankCell},
+        cheatsheets::CHEATSHEET_DIGITS,
         guide_hint::{LAYOUT_DIGITS, LayoutAction},
-        map_info::MAP_RANK_DIGITS,
+        rank_digit::is_rank_digit,
         settings_window::SettingsStore,
         toast::PublishedNotice,
     },
@@ -457,18 +457,16 @@ pub(super) fn hook_pump(
                         } => {
                             let index = usize::from(row - 1);
                             let generation = foreground_epoch.current();
-                            let _ = menu_tx.try_send(if id == MAP_RANK_DIGITS {
-                                MenuInput::MapRankDigit { index, generation }
+                            let _ = menu_tx.try_send(if is_rank_digit(id) {
+                                MenuInput::RankDigit {
+                                    id,
+                                    index,
+                                    generation,
+                                }
                             } else if id == LAYOUT_DIGITS {
                                 MenuInput::LayoutAction(LayoutAction::Key(row))
                             } else if id == CHEATSHEET_DIGITS {
                                 MenuInput::CheatSheetDigit { index, generation }
-                            } else if let Some(cell) = RankCell::from_digit_id(id) {
-                                MenuInput::BetrayalRankDigit {
-                                    cell,
-                                    index,
-                                    generation,
-                                }
                             } else {
                                 MenuInput::Acquire {
                                     id,

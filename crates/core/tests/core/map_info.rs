@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use exile_core::game::Game;
 use exile_core::item_text::{ItemText, Rarity};
 use exile_core::map_info::{
-    MapInfoSettings, MapModOverrides, ModCategory, ModDanger, WaystoneRolls, effective_danger,
-    find_rule, global_danger, parse_map, parse_waystone, rules,
+    MapInfoSettings, MapModOverrides, ModCategory, ModDanger, WaystoneRolls, cycle_danger,
+    default_danger, effective_danger, find_rule, parse_map, parse_waystone, rules,
 };
 
 fn map() -> ItemText {
@@ -143,13 +143,8 @@ fn stash_notes_do_not_change_map_reports() {
 }
 
 #[test]
-fn applies_overrides_in_priority_order_and_deduplicates_in_rule_order() {
-    let settings = MapInfoSettings {
-        critical: vec!["crit".into(), "reflect_phys".into()],
-        warn: vec!["crit".into(), "no_regen".into(), "reflect_phys".into()],
-        ignored: vec!["reflect_phys".into()],
-        ..MapInfoSettings::default()
-    };
+fn parses_defaults_and_reapplies_presets() {
+    let settings = MapInfoSettings::default();
     let clip = "Item Class: Maps
 Rarity: Rare
 Specimen Map
@@ -170,7 +165,22 @@ Area contains two Unique Bosses
 --------
 Travel to this Map by using it in a personal Map Device.
 Maps can only be used once.";
-    let report = parse_map(&map(), clip, &settings).unwrap();
+    let mut report = parse_map(&map(), clip, &settings).unwrap();
+    assert!(
+        report
+            .mods
+            .iter()
+            .all(|m| Some(m.danger) == default_danger(m.id))
+    );
+    let overrides = MapModOverrides::from([
+        ("crit".into(), ModDanger::Critical),
+        ("no_regen".into(), ModDanger::Warn),
+        ("reflect_phys".into(), ModDanger::Safe),
+    ]);
+    report.apply_overrides_and_sort(&overrides);
+    let once = report.clone();
+    report.apply_overrides_and_sort(&overrides);
+    assert_eq!(once, report);
     assert_eq!(
         (
             report.tier,
@@ -209,7 +219,7 @@ Maps can only be used once.";
     character.apply_overrides_and_sort(&MapModOverrides::from([
         ("reflect_phys".into(), ModDanger::Critical),
         ("crit".into(), ModDanger::Safe),
-        ("not_a_rule".into(), ModDanger::Warn),
+        ("no_regen".into(), ModDanger::Warn),
     ]));
     assert_eq!(
         character
@@ -229,24 +239,36 @@ Maps can only be used once.";
     assert!(!character.set_danger_in_place("no_regen", ModDanger::Safe));
     assert_eq!(character.mods[2].id, "no_regen");
     assert_eq!(character.warn_count(), 0);
-    assert_eq!(
-        global_danger("reflect_phys", &settings),
-        Some(ModDanger::Safe)
+    character.apply_overrides_and_sort(&MapModOverrides::new());
+    assert!(
+        character
+            .mods
+            .iter()
+            .all(|m| Some(m.danger) == default_danger(m.id))
     );
-    assert_eq!(global_danger("not_a_rule", &settings), None);
+    assert_eq!(default_danger("not_a_rule"), None);
 }
 
 #[test]
-fn effective_danger_resolves_default_warn_critical_and_ignored() {
-    let rule = find_rule("ground_effects").unwrap();
-    let mut settings = MapInfoSettings::default();
-    assert_eq!(effective_danger(rule, &settings), ModDanger::Info);
-    settings.warn.push(rule.id.into());
-    assert_eq!(effective_danger(rule, &settings), ModDanger::Warn);
-    settings.critical.push(rule.id.into());
-    assert_eq!(effective_danger(rule, &settings), ModDanger::Critical);
-    settings.ignored.push(rule.id.into());
-    assert_eq!(effective_danger(rule, &settings), ModDanger::Safe);
+fn danger_cycles_and_overrides_defaults() {
+    use ModDanger::*;
+    let rule = find_rule("crit").unwrap();
+    assert_eq!(
+        effective_danger(rule, &MapModOverrides::new()),
+        rule.default_danger
+    );
+    for (a, b) in [
+        (Safe, Info),
+        (Info, Warn),
+        (Warn, Critical),
+        (Critical, Safe),
+    ] {
+        assert_eq!(cycle_danger(a), b);
+        assert_eq!(
+            effective_danger(rule, &MapModOverrides::from([(rule.id.into(), a)])),
+            a
+        );
+    }
 }
 
 #[test]

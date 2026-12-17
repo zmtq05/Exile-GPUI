@@ -7,6 +7,7 @@
 pub mod app_state;
 pub mod calibration;
 pub mod guide_copies;
+pub mod presets;
 pub mod slot;
 pub mod store;
 
@@ -15,6 +16,7 @@ pub use app_state::{
     TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN,
 };
 pub use guide_copies::{GuideCopies, GuideCopy};
+pub use presets::*;
 pub use slot::{
     GemChoice, PobRaw, SLOT_FORMAT, SlotProgress, SlotState, initial_skill_selection,
     initial_tree_selection, slot_path, validate_skill_selection, validate_tree_selection,

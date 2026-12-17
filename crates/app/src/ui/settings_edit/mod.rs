@@ -17,6 +17,7 @@ mod chat_macro_rows;
 mod datapack_row;
 mod focus;
 mod map_info_rows;
+mod preset_bar;
 mod reorder;
 mod rows;
 mod search;
@@ -24,6 +25,7 @@ mod state;
 
 pub(super) use self::{
     focus::{InputPress, PendingInputFocus},
+    preset_bar::{PresetDraft, PresetKind},
     search::SearchEdits,
     state::SettingsEdits,
 };

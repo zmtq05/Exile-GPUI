@@ -23,6 +23,7 @@ pub mod omni;
 pub mod overlay;
 pub mod paste;
 pub mod pobbin;
+pub mod presets;
 pub mod restart;
 pub mod save_queue;
 pub mod session;

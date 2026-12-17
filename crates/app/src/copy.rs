@@ -92,3 +92,17 @@ pub(crate) mod overlay_toggle {
         format!("{feature} (닫기)")
     }
 }
+
+pub(crate) mod preset {
+    pub const NEW: &str = "새 프리셋";
+    pub const DUPLICATE: &str = "복제";
+    pub const RENAME: &str = "이름 변경";
+    pub const RESET: &str = "기본값으로 초기화";
+    pub const SAVED_NOW: &str = "바로 저장됨";
+    pub const NAME_PLACEHOLDER: &str = "프리셋 이름";
+    pub const FINISH_NAME: &str = "프리셋 이름 입력을 먼저 저장하거나 취소하세요";
+    pub const MAP_MODS_TITLE: &str = "거르는 맵모드 프리셋";
+    pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
+    pub const SAVED_NOW_HELP: &str =
+        "여기서 바꾼 내용은 바로 저장됩니다. 아래 저장 버튼과는 별개입니다.";
+}

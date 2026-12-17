@@ -781,10 +781,24 @@ fn reopening_during_apply_shows_the_saving_band() {
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     assert!(cx.debug_bounds("settings-apply-error").is_none());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+    click(cx, "settings-section-지도 정보");
+    assert!(
+        cx.debug_bounds("settings-preset-map-new-disabled")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("settings-preset-map-duplicate-disabled")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("settings-preset-map-rename-disabled")
+            .is_some()
+    );
 
     drop(gate);
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-apply-error").is_some());
+    assert!(cx.debug_bounds("settings-preset-map-new").is_some());
     std::fs::remove_file(path).unwrap();
 }
 
@@ -1318,5 +1332,182 @@ fn help_toggle_opens_inline_tips_and_resets_on_page_change() {
     assert!(cx.debug_bounds("settings-help").is_none());
     click(cx, "settings-section-일반");
     assert!(cx.debug_bounds("settings-help-toggle").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn preset_card_refreshes_on_failure_and_success_without_user_input() {
+    use crate::{presets::PresetModel, save_queue::SaveQueue};
+    use std::time::{Duration, Instant};
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "preset-refresh", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let presets = app.new(|_| PresetModel::load(dir.path()).0);
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings,
+            session,
+            Vec::new(),
+            SettingsSection::MapInfo,
+            window,
+            cx,
+        )
+        .with_presets(presets.clone(), cx)
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    cx.run_until_parked();
+    let (tx, rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    let now = Instant::now();
+    presets.update(cx, |p, _| {
+        p.add_map_mod_preset("map").unwrap();
+        p.enqueue_dirty(&queue, now);
+    });
+    let mut done = rx.recv_blocking().unwrap();
+    done.result = Err("failed".into());
+    presets.update(cx, |p, cx| p.finish_and_notify(&done, now, cx));
+    cx.run_until_parked();
+    let selector = "settings-preset-map-error:failed";
+    assert!(cx.debug_bounds(selector).is_some());
+    let due = now + Duration::from_secs(3);
+    presets.update(cx, |p, _| p.enqueue_dirty(&queue, due));
+    queue.shutdown();
+    let done = rx.try_recv().unwrap();
+    assert!(done.result.is_ok());
+    presets.update(cx, |p, cx| p.finish_and_notify(&done, due, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(selector).is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn preset_draft_blocks_apply_until_cancel_or_save() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "preset-apply", SettingsSection::MapInfo);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    cx.run_until_parked();
+    click(cx, "settings-map_info-enabled");
+    assert!(cx.debug_bounds("settings-apply").is_some());
+    for action in ["settings-preset-map-cancel", "settings-preset-map-save"] {
+        click(cx, "settings-preset-map-rename");
+        assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+        assert!(cx.debug_bounds("settings-apply-preset-dirty").is_some());
+        click(cx, "settings-apply-disabled");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+        click(cx, action);
+        assert!(cx.debug_bounds("settings-apply").is_some());
+        assert!(cx.debug_bounds("settings-apply-preset-dirty").is_none());
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn preset_draft_survives_escape_and_cannot_be_replaced_in_another_section() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "preset-section", SettingsSection::MapInfo);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    cx.run_until_parked();
+    click(cx, "settings-preset-map-new");
+    cx.simulate_input("보존");
+    click(cx, "settings-section-치트시트");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    for id in [
+        "settings-preset-betrayal-new-disabled",
+        "settings-preset-betrayal-duplicate-disabled",
+        "settings-preset-betrayal-rename-disabled",
+    ] {
+        click(cx, id);
+    }
+    click(cx, "settings-section-지도 정보");
+    click(cx, "settings-preset-map-save");
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(view.presets.read(cx).map_mod_book().active().name, "보존");
+        })
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "preset-source", SettingsSection::MapInfo);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    cx.run_until_parked();
+    let presets = handle
+        .read_with(cx, |view, _| view.presets.clone())
+        .unwrap();
+    click(cx, "settings-preset-map-new");
+    cx.simulate_input("원본");
+    click(cx, "settings-preset-map-save");
+    click(cx, "map-mod-chip-reflect_phys");
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_some()
+    );
+    click(cx, "settings-preset-map-duplicate");
+    presets.update(cx, |model, cx| {
+        model.select_map_mod_preset("default").unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "settings-preset-map-save");
+    assert!(cx.debug_bounds("settings-preset-map-chip-p2").is_some());
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_some()
+    );
+    click(cx, "settings-preset-map-duplicate");
+    presets.update(cx, |model, cx| {
+        model.delete_map_mod_preset("p2").unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "settings-preset-map-save");
+    assert!(cx.debug_bounds("settings-preset-map-name").is_some());
+    assert!(
+        cx.debug_bounds("settings-preset-map-error:프리셋을 찾을 수 없습니다.")
+            .is_some()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "preset-draft-restart", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, selector: &'static str| {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    click(cx, "settings-section-지도 정보");
+    assert!(
+        handle
+            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
+            .unwrap()
+    );
+    click(cx, "settings-preset-map-rename");
+    assert!(
+        !handle
+            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
+            .unwrap()
+    );
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    click(cx, "settings-preset-map-cancel");
+    assert!(
+        handle
+            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
+            .unwrap()
+    );
     std::fs::remove_file(path).unwrap();
 }

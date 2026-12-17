@@ -1,5 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
+use exile_app::presets::PresetChip;
 use exile_app::ui::{
     map_info::{MapInfoEvent, MapInfoView, MapRollThresholds, map_summary},
     theme::{self, Theme},
@@ -379,7 +380,9 @@ fn narrow_panel_scrolls_many_unknown_modifiers_and_keeps_item_links_clickable() 
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &MapInfoEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     cx.simulate_click(footer.center(), Modifiers::default());
     assert_eq!(*events.borrow(), [MapInfoEvent::OpenItemLinks]);
@@ -432,7 +435,9 @@ fn narrow_panel_keeps_close_and_scrollbar_reachable_and_the_footer_visible() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &MapInfoEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     cx.simulate_click(close.center(), modifiers);
     assert_eq!(&*events.borrow(), &[MapInfoEvent::Close]);
@@ -450,7 +455,9 @@ fn item_link_button_is_conditional_and_buttons_emit_events() {
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&events);
         let _subscription = cx.update(|_, app| {
-            app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+            app.subscribe(&view, move |_, event: &MapInfoEvent, _| {
+                received.borrow_mut().push(event.clone())
+            })
         });
         let item_links = cx.debug_bounds("map-info-item-links");
         assert_eq!(item_links.is_some(), has_item_links);
@@ -481,7 +488,9 @@ fn copy_emits_only_for_left_click_with_or_without_item_links() {
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&events);
         let _subscription = cx.update(|_, app| {
-            app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+            app.subscribe(&view, move |_, event: &MapInfoEvent, _| {
+                received.borrow_mut().push(event.clone())
+            })
         });
         let center = cx.debug_bounds("map-info-copy").unwrap().center();
         cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
@@ -503,7 +512,9 @@ fn right_click_on_a_mod_row_resets_it_and_the_rank_keys_are_shown() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &MapInfoEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     assert!(cx.debug_bounds("map-info-rank-hint").is_some());
     let row = cx.debug_bounds("map-info-mod-Warn-regen").unwrap().center();
@@ -526,4 +537,76 @@ fn map_summary_includes_present_stats_and_dangerous_mods() {
         map_summary(&report),
         "견본 지도 T16\n수량 +72% | 희귀도 -5% | 무리 +24%\n치명: 피해 반사\n주의: 재생 불가"
     );
+}
+
+fn chips(names: &[(&str, bool)]) -> Vec<PresetChip> {
+    names
+        .iter()
+        .map(|&(id, active)| PresetChip {
+            id: id.into(),
+            name: format!("이름 {id}"),
+            active,
+        })
+        .collect()
+}
+
+#[test]
+fn preset_chips_appear_from_two_presets_and_select_only_inactive_ones_with_left_click() {
+    let mut app = TestAppContext::single();
+    for (presets, shown) in [
+        (chips(&[]), false),
+        (chips(&[("default", true)]), false),
+        (chips(&[("default", true), ("p1", false)]), true),
+    ] {
+        let view = MapInfoView::new(report(), false).with_presets(presets, 0);
+        let (view, cx) = open_view(&mut app, view);
+        assert_eq!(cx.debug_bounds("map-info-preset-default").is_some(), shown);
+        assert_eq!(cx.debug_bounds("map-info-preset-p1").is_some(), shown);
+        if !shown {
+            continue;
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let received = Rc::clone(&events);
+        let _subscription = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event: &MapInfoEvent, _| {
+                received.borrow_mut().push(event.clone())
+            })
+        });
+        let active = cx.debug_bounds("map-info-preset-default").unwrap().center();
+        cx.simulate_click(active, Modifiers::default());
+        let other = cx.debug_bounds("map-info-preset-p1").unwrap().center();
+        cx.simulate_mouse_down(other, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(other, MouseButton::Right, Modifiers::default());
+        assert!(events.borrow().is_empty());
+        cx.simulate_click(other, Modifiers::default());
+        assert_eq!(*events.borrow(), [MapInfoEvent::SelectPreset("p1".into())]);
+    }
+}
+
+#[test]
+fn many_long_preset_chips_wrap_inside_the_panel() {
+    let mut app = TestAppContext::single();
+    let ids = ["default", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+    let presets = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| PresetChip {
+            id: (*id).into(),
+            name: format!("아주 긴 프리셋 이름 {index}번"),
+            active: index == 0,
+        })
+        .collect();
+    let (_, cx) = open_view(
+        &mut app,
+        MapInfoView::new(report(), false).with_presets(presets, 0),
+    );
+    let panel = cx.debug_bounds("map-info-panel").unwrap();
+    let mut rows = std::collections::BTreeSet::new();
+    for id in ids {
+        let selector: &'static str = Box::leak(format!("map-info-preset-{id}").into_boxed_str());
+        let chip = cx.debug_bounds(selector).unwrap();
+        assert!(chip.right() <= panel.right(), "{id} {chip:?} {panel:?}");
+        rows.insert(chip.top().to_string());
+    }
+    assert!(rows.len() >= 2, "{rows:?}");
 }

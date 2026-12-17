@@ -89,9 +89,10 @@ impl MapReport {
 
     pub fn apply_overrides_and_sort(&mut self, overrides: &MapModOverrides) {
         for modifier in &mut self.mods {
-            if let Some(&danger) = overrides.get(modifier.id) {
-                modifier.danger = danger;
-            }
+            modifier.danger = overrides
+                .get(modifier.id)
+                .copied()
+                .unwrap_or_else(|| default_danger(modifier.id).unwrap_or(ModDanger::Safe));
         }
         self.mods.sort_by_key(|modifier| Reverse(modifier.danger));
     }
@@ -127,38 +128,74 @@ impl MapReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "RawMapInfoSettings")]
 pub struct MapInfoSettings {
     pub enabled: bool,
-    pub critical: Vec<String>,
-    pub warn: Vec<String>,
-    pub ignored: Vec<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::settings::validate::map_roll_threshold"
-    )]
     pub min_quantity: u32,
-    #[serde(
-        default,
-        deserialize_with = "crate::settings::validate::map_roll_threshold"
-    )]
     pub min_rarity: u32,
-    #[serde(
-        default,
-        deserialize_with = "crate::settings::validate::map_roll_threshold"
-    )]
     pub min_pack_size: u32,
     /// 다시 보기 키를 누르는 동안만 보여 준다. 끄면 누를 때마다 열고 닫는다.
     pub recall_hold: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawMapInfoSettings {
+    enabled: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::settings::validate::map_roll_threshold"
+    )]
+    min_quantity: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::settings::validate::map_roll_threshold"
+    )]
+    min_rarity: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::settings::validate::map_roll_threshold"
+    )]
+    min_pack_size: u32,
+    recall_hold: bool,
+    critical: Vec<String>,
+    warn: Vec<String>,
+    ignored: Vec<String>,
+}
+
+impl Default for RawMapInfoSettings {
+    fn default() -> Self {
+        let defaults = MapInfoSettings::default();
+        Self {
+            enabled: defaults.enabled,
+            min_quantity: defaults.min_quantity,
+            min_rarity: defaults.min_rarity,
+            min_pack_size: defaults.min_pack_size,
+            recall_hold: defaults.recall_hold,
+            critical: Vec::new(),
+            warn: Vec::new(),
+            ignored: Vec::new(),
+        }
+    }
+}
+
+impl From<RawMapInfoSettings> for MapInfoSettings {
+    fn from(raw: RawMapInfoSettings) -> Self {
+        let _ = (raw.critical, raw.warn, raw.ignored);
+        Self {
+            enabled: raw.enabled,
+            min_quantity: raw.min_quantity,
+            min_rarity: raw.min_rarity,
+            min_pack_size: raw.min_pack_size,
+            recall_hold: raw.recall_hold,
+        }
+    }
 }
 
 impl Default for MapInfoSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            critical: Vec::new(),
-            warn: Vec::new(),
-            ignored: Vec::new(),
             min_quantity: 0,
             min_rarity: 0,
             min_pack_size: 0,
@@ -967,8 +1004,18 @@ pub fn find_rule(id: &str) -> Option<&'static MapModRule> {
 
 pub type MapModOverrides = BTreeMap<String, ModDanger>;
 
-pub fn global_danger(id: &str, settings: &MapInfoSettings) -> Option<ModDanger> {
-    find_rule(id).map(|rule| effective_danger(rule, settings))
+pub fn default_danger(id: &str) -> Option<ModDanger> {
+    find_rule(id).map(|rule| rule.default_danger)
+}
+
+pub fn cycle_danger(danger: ModDanger) -> ModDanger {
+    use ModDanger::*;
+    match danger {
+        Safe => Info,
+        Info => Warn,
+        Warn => Critical,
+        Critical => Safe,
+    }
 }
 
 fn normalize(text: &str, normalized: &mut String) {
@@ -1055,17 +1102,11 @@ fn is_reward_line(normalized: &str) -> bool {
     POE2_REWARDS.iter().any(|reward| reward == stem)
 }
 
-pub fn effective_danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
-    let contains = |ids: &[String]| ids.iter().any(|id| id == rule.id);
-    if contains(&settings.ignored) {
-        ModDanger::Safe
-    } else if contains(&settings.critical) {
-        Critical
-    } else if contains(&settings.warn) {
-        Warn
-    } else {
-        rule.default_danger
-    }
+pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDanger {
+    overrides
+        .get(rule.id)
+        .copied()
+        .unwrap_or(rule.default_danger)
 }
 
 fn leading_integer<T: std::str::FromStr>(value: &str) -> Option<T> {
@@ -1334,7 +1375,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                             id: rule.id,
                             label: rule.label,
                             category: rule.category,
-                            danger: effective_danger(rule, settings),
+                            danger: rule.default_danger,
                             raw_line: raw_line.to_owned(),
                         });
                     }

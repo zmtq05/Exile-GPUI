@@ -37,7 +37,9 @@ mod persistence;
 mod qol;
 mod sections;
 
-use editing::{InputPress, PendingInputFocus, SearchEdits, SettingsEdits, issue};
+use editing::{
+    InputPress, PendingInputFocus, PresetDraft, PresetKind, SearchEdits, SettingsEdits, issue,
+};
 
 #[derive(Clone, Copy)]
 enum ButtonPress {
@@ -312,6 +314,11 @@ pub struct SettingsWindow {
     shortcut_task: Option<Task<()>>,
     user_sheets: Vec<super::cheatsheets::UserSheetEntry>,
     map_mod_search: Entity<TextInput>,
+    presets: Entity<crate::presets::PresetModel>,
+    preset_name: Entity<TextInput>,
+    preset_draft: Option<PresetDraft>,
+    preset_error: Option<(PresetKind, String)>,
+    focus_preset_name: bool,
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
     note_drafts: BTreeMap<usize, String>,
@@ -397,6 +404,7 @@ impl SettingsWindow {
             cx.new(|cx| TextInput::new(live.ui.font_size.to_string(), cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
+        let preset_name = cx.new(|cx| TextInput::new("", cx));
         let (hotkey, base, apply_draft, is_applying, apply_error) = {
             let model = settings.read(cx);
             (
@@ -457,6 +465,12 @@ impl SettingsWindow {
                 }
                 cx.notify();
             }),
+            cx.subscribe(
+                &preset_name,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Submit => this.commit_preset_draft(cx),
+                },
+            ),
             cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
@@ -504,6 +518,11 @@ impl SettingsWindow {
         let qol = cx.new(|_| super::notepad::QolModel::default());
         let preset_input = cx.new(|cx| TextInput::new("", cx));
         let mut this = Self {
+            presets: cx.new(|_| crate::presets::PresetModel::default()),
+            preset_name,
+            preset_draft: None,
+            preset_error: None,
+            focus_preset_name: false,
             qol,
             note_inputs: Vec::new(),
             note_drafts: BTreeMap::new(),
@@ -680,6 +699,7 @@ impl SettingsWindow {
         self.edits.has_unsaved_changes(cx)
             || self.search.has_unsaved_changes()
             || !self.note_drafts.is_empty()
+            || self.preset_draft.is_some()
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {
@@ -696,6 +716,7 @@ impl SettingsWindow {
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preset_draft(cx);
         self.disarm_close(cx);
         if !self.edits.is_saving() {
             self.settings.update(cx, |settings, _| {
@@ -736,6 +757,17 @@ impl SettingsWindow {
 
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    pub(crate) fn with_presets(
+        mut self,
+        presets: Entity<crate::presets::PresetModel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self._subscriptions
+            .push(cx.observe(&presets, |_, _, cx| cx.notify()));
+        self.presets = presets;
+        self
     }
 
     pub fn with_qol(
