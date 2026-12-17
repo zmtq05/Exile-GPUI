@@ -133,7 +133,7 @@ cargo run -p datapack-build -- --game poe2 check --pack build/poe2/datapack-poe2
 pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 ```
 
-공개 재배포 검토를 마친 뒤 소유자가 인증된 GitHub CLI 환경에서 같은 명령을 `-DryRun` 없이 실행합니다. 고정 태그 `datapack`에 ZIP과 `manifest.json`을 올리며, 다른 게임과 다른 팩 형식의 항목은 유지합니다. 앱 릴리스와 별개인 프리릴리스로 관리하고 오래된 ZIP 자산은 수동으로 정리합니다.
+소유자가 인증된 GitHub CLI 환경에서 같은 명령을 `-DryRun` 없이 실행합니다. 고정 태그 `datapack`에 ZIP과 `manifest.json`을 올리며, 다른 게임과 다른 팩 형식의 항목은 유지합니다. 앱 릴리스와 별개인 프리릴리스로 관리하고 오래된 ZIP 자산은 수동으로 정리합니다.
 
 ### 자동 갱신 워크플로
 
