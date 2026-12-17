@@ -53,11 +53,13 @@ fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
 const FULLSCREEN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 /// 독점 전체 화면이 된 순간에만 알린다. 계속 독점 전체 화면이면 다시 알리지 않는다.
+const EXCLUSIVE_FULLSCREEN_NOTICE: &str = "exclusive-fullscreen";
+
 fn exclusive_fullscreen_notice(shown: &mut bool, exclusive: bool) -> Option<UiNotice> {
     let was = std::mem::replace(shown, exclusive);
     (exclusive && !was).then(|| {
         UiNotice::new(
-            "exclusive-fullscreen",
+            EXCLUSIVE_FULLSCREEN_NOTICE,
             crate::tray::TrayStatus::ExclusiveFullscreen.text(),
             NoticeLevel::Error,
         )
@@ -256,12 +258,16 @@ impl Coordinator {
         {
             self.windows.notices.push(notice);
         }
+        if !exclusive {
+            self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
+        }
     }
 
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
         self.game_elevated = false;
         self.game_exclusive_fullscreen = false;
+        self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
         let detached_id = current.attachment_id;
         let closed_at = Instant::now();
         let input_age = last_input_age();
