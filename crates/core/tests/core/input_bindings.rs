@@ -23,6 +23,32 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
 }
 
 #[test]
+fn rune_ninja_alt_omni() {
+    let mut s = Settings::default();
+    s.rune_ninja.enabled = true;
+    s.rune_ninja.troubleshoot = true;
+    let slot = |s: &Settings| build_tables(s, fake).unwrap()[0].get(0x3a, Modifiers::ALT);
+    assert_eq!(slot(&s), None);
+    s.game = exile_core::game::Game::Poe2;
+    assert_eq!(
+        slot(&s),
+        Some(Binding {
+            action: ActionKey::Omni,
+            consume: true,
+            kind: BindingKind::PressRelease
+        })
+    );
+    s.rune_ninja.troubleshoot = false;
+    assert_eq!(slot(&s), None);
+    s.rune_ninja.troubleshoot = true;
+    s.hotkeys.universal = Some(Hotkey {
+        modifiers: Modifiers(Modifiers::ALT),
+        key: KeyName::CapsLock,
+    });
+    assert_eq!(slot(&s).unwrap().action, ActionKey::Universal);
+}
+
+#[test]
 fn default_table_has_f3_f4() {
     let t = build_tables(&Settings::default(), fake).unwrap();
     let b = t[Mode::Default as usize].get(0x3E, 0).unwrap();

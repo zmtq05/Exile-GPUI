@@ -292,6 +292,17 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | CustomMacroCommands
         | FastTravel
         | CustomMacros => SettingsSection::ChatMacros,
-        Universal => SettingsSection::SearchStrings,
+        RuneNinjaEnabled
+        | RuneNinjaLeague
+        | RuneNinjaHoldCtrl
+        | RuneNinjaControllerMode
+        | RuneNinjaTroubleshoot
+        | RuneNinjaOcrLanguage
+        | RuneNinjaFontSize
+        | RuneNinjaColorHigh
+        | RuneNinjaColorStack
+        | RuneNinjaColorUnknown
+        | RuneNinjaAutocorrect
+        | Universal => SettingsSection::SearchStrings,
     }
 }

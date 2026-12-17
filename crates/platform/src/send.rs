@@ -112,6 +112,15 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
     outcome
 }
 
+pub fn hold_lcontrol(pid: u32) -> bool {
+    game::foreground_pid() == Some(pid) && send_inputs(&[key_input(VK_LCONTROL.0, false)]).is_ok()
+}
+pub fn release_lcontrol() {
+    if send_inputs(&[key_input(VK_LCONTROL.0, true)]).is_err() {
+        log::warn!("왼쪽 Ctrl 해제 실패");
+    }
+}
+
 pub fn alt_held() -> bool {
     // SAFETY: 물리 키의 현재 상태만 읽는다.
     unsafe {

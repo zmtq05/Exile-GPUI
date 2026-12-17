@@ -17,6 +17,8 @@ use crate::{Diagnostic, DiagnosticKind, datapack::Names, game::Game, line_col};
 pub const MAX_STRING_CHARS: usize = 250;
 pub const MAX_NEW_LIST_ID_CHARS: usize = 64;
 pub const UNIVERSAL_ID: &str = "universal";
+pub const RUNESHAPING_ID: &str = "runeshaping";
+pub const RUNESHAPING_CONTROLLER_ID: &str = "runeshaping_controller";
 pub const PASSIVE_TREE_ID: &str = "passive_tree";
 
 pub const DEFAULT_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
@@ -253,9 +255,20 @@ fn usable_file_name(id: &str) -> bool {
     })
 }
 
+#[test]
+fn rune_ninja_reserved_ids() {
+    for id in ["Runeshaping", "runeshaping_CONTROLLER"] {
+        assert!(list_id_error(id).is_some());
+    }
+}
+
 fn list_id_error(id: &str) -> Option<&'static str> {
     if id.eq_ignore_ascii_case(PASSIVE_TREE_ID) {
         Some("passive_tree는 예약된 목록 id입니다")
+    } else if id.eq_ignore_ascii_case(RUNESHAPING_ID)
+        || id.eq_ignore_ascii_case(RUNESHAPING_CONTROLLER_ID)
+    {
+        Some("룬 닌자에 예약된 목록 id입니다")
     } else if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
         Some("범용 목록 id는 소문자 universal로 써야 합니다")
     } else if !usable_file_name(id) {
