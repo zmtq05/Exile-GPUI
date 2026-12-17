@@ -1432,8 +1432,8 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
         [
             ("vendor", false),
             ("stash", true),
-            ("runeshaping", false),
-            ("runeshaping_controller", false)
+            (exile_core::rune_ninja::RUNESHAPING_ID, false),
+            (exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID, false)
         ]
     );
 }
@@ -1523,7 +1523,10 @@ fn universal_only_search_keeps_game_specific_calibration_targets() {
             true,
             &|_| false
         )),
-        [("runeshaping", false), ("runeshaping_controller", false)]
+        [
+            (exile_core::rune_ninja::RUNESHAPING_ID, false),
+            (exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID, false)
+        ]
     );
     assert!(poe2.capture.pending_id().is_none());
 

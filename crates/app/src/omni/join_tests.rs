@@ -1239,13 +1239,13 @@ name='Legacy2'",
                 super::search::detection_lists(game, &search, menu.rune_target)
                     .filter(|(key, _)| *key == id)
                     .count(),
-                1
+                usize::from(active)
             );
             assert_eq!(
                 super::search::detection_lists(game, &search, menu.rune_target)
                     .filter(|(_, name)| name.starts_with("Legacy"))
                     .count(),
-                if active { 0 } else { 2 }
+                2
             );
             let j = join(
                 OmniProfile::Immediate,

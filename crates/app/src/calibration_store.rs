@@ -298,15 +298,17 @@ fn reserves_png_name(state: &Calibration, name: &str) -> bool {
     })
 }
 
-fn calibration_png_id(id: &str) -> std::borrow::Cow<'_, str> {
+fn calibration_png_id(id: &str) -> String {
+    let sanitized = id.replace(':', "_");
+    let id = sanitized.as_str();
     if id.len() <= 64 {
-        return id.into();
+        return sanitized;
     }
     let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
     let prefix = &id[..id.floor_char_boundary(32)];
-    format!("{prefix}-{hash:016x}").into()
+    format!("{prefix}-{hash:016x}")
 }
 
 fn remove_unreferenced_png(state_dir: &Path, state: &Calibration, name: &str) {
@@ -382,6 +384,39 @@ mod tests {
         }
     }
 
+    #[test]
+
+    fn rune_ninja_separate_templates() {
+        use exile_core::rune_ninja::RUNESHAPING_ID;
+        let dir = tempfile::tempdir().unwrap();
+        for (id, value) in [
+            ("runeshaping", 1),
+            (RUNESHAPING_ID, 2),
+            ("builtin_runeshaping", 3),
+        ] {
+            let mut target = entry();
+            target.id = id.into();
+            super::save_template_at(
+                dir.path(),
+                target,
+                &Image::new(1, 1, vec![value; 4]).unwrap(),
+                UNIX_EPOCH,
+            )
+            .unwrap();
+        }
+        let (templates, notices) = super::load_templates(dir.path());
+        assert!(notices.is_empty());
+        for (id, value) in [
+            ("runeshaping", 1),
+            (RUNESHAPING_ID, 2),
+            ("builtin_runeshaping", 3),
+        ] {
+            assert_eq!(
+                templates[id][0].as_ref().unwrap().image,
+                Image::new(1, 1, vec![value; 4]).unwrap()
+            );
+        }
+    }
     #[test]
     fn same_second_saves_keep_complete_png_referenced() {
         let dir = std::env::temp_dir().join(format!(
