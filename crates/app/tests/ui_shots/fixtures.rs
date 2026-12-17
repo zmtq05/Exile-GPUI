@@ -222,7 +222,7 @@ pub fn map_report() -> MapReport {
     }
 }
 
-/// [미검증] 카카오 표본이 아니라 게임 표 문구로 만든 PoE2 경로석 글이다.
+/// 카카오 1.0 경로석 글의 형식(등급 줄 없음)을 따른 견본이다.
 pub fn waystone_report() -> MapReport {
     let item = exile_core::item_text::ItemText {
         class: "Map".into(),
@@ -242,7 +242,7 @@ pub fn waystone_report() -> MapReport {
 견본 경로석
 경로석 (15등급)
 --------
-경로석 등급: 15
+몬스터 레벨: 79
 부활 횟수: 0
 아이템 희귀도: +41% (augmented)
 무리 규모: +16% (augmented)
