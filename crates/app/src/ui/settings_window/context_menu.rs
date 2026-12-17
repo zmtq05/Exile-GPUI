@@ -190,9 +190,9 @@ impl SettingsWindow {
                 };
                 let title = format!("{prefix}{}", widgets::single_line(rows.get(index)?));
                 let enabled = !self.edits.is_saving();
-                Some((
-                    title.into(),
-                    vec![
+                let mut items = Vec::new();
+                if key != SettingKey::FastTravelDestinations || self.poe1 {
+                    items.extend([
                         item(
                             "move-up",
                             menu::MOVE_UP,
@@ -209,16 +209,17 @@ impl SettingsWindow {
                             false,
                             MenuAction::MoveListRow(key, index, index + 1),
                         ),
-                        item(
-                            "delete",
-                            action::DELETE,
-                            enabled,
-                            MenuPress::Click,
-                            true,
-                            MenuAction::DeleteListRow(key, index),
-                        ),
-                    ],
-                ))
+                    ]);
+                }
+                items.push(item(
+                    "delete",
+                    action::DELETE,
+                    enabled,
+                    MenuPress::Click,
+                    true,
+                    MenuAction::DeleteListRow(key, index),
+                ));
+                Some((title.into(), items))
             }
             MenuTarget::NoteTab(index) => {
                 let index = *index;
