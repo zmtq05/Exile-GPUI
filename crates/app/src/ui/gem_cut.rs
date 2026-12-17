@@ -128,21 +128,20 @@ impl GemCutView {
         let only_eligible = state.gem_cut_only_eligible;
         let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
         let selection = &state.skill_set_selection;
-        let preferred = state
+        let current = state
             .last_level
             .filter(|_| selection.len() == sets.len())
-            .and_then(|level| pob.skill_set_for_level(level, selection))
-            .or_else(|| {
-                selection
-                    .iter()
-                    .take(sets.len())
-                    .position(|&checked| checked)
-            })
+            .and_then(|level| pob.skill_set_for_level(level, selection));
+        let fallback = selection
+            .iter()
+            .take(sets.len())
+            .position(|&checked| checked)
             .or_else(|| {
                 let id = pob.active_skill_set?;
                 pob.skill_sets.iter().position(|set| set.id == id)
             });
-        let selected = preferred
+        let selected = current
+            .or(fallback)
             .filter(|&index| !sets[index].groups.is_empty())
             .or_else(|| {
                 sets.iter().zip(selection).position(|(set, &checked)| {
@@ -153,7 +152,7 @@ impl GemCutView {
                             .is_none_or(|(start, level)| start <= level)
                 })
             })
-            .or(preferred)
+            .or(fallback)
             .unwrap_or(0);
         let all_label = match kind {
             GemKind::Skill => "모든 스킬 젬",
@@ -908,6 +907,45 @@ mod tests {
                 "level {last_level:?}, second set checked {check_second}"
             );
         }
+    }
+
+    #[test]
+    fn gem_cut_keeps_the_first_checked_sets_filter_hint_when_no_set_has_results() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+        pack.meta.game = Game::Poe2;
+        let raw = r#"<PathOfBuilding2><Build className="Witch"/><Skills>
+            <SkillSet id="1" title="Level 1"><Skill enabled="true">
+                <Gem nameSpec="Added Cold Damage Support"/>
+            </Skill></SkillSet>
+            <SkillSet id="2" title="Level 30"><Skill enabled="true">
+                <Gem nameSpec="Fireball"/>
+            </Skill></SkillSet>
+        </Skills></PathOfBuilding2>"#;
+        let pob = exile_core::pob::parse(raw, &pack).unwrap();
+        let state = SlotState {
+            last_level: Some(35),
+            skill_set_selection: vec![true, true],
+            gem_cut_only_eligible: true,
+            acquired: vec!["Metadata/Items/Gems/SupportGemAddedColdDamage".into()],
+            ..Default::default()
+        };
+
+        let mut app = test_app();
+        let (_, cx) = app.add_window_view(|_, _| {
+            GemCutView::new(&pob, &state, GemKind::Support, &pack, Some(3), |_, _| {}).unwrap()
+        });
+        cx.simulate_resize(size(px(360.), px(440.)));
+        cx.run_until_parked();
+        assert_eq!(
+            (
+                cx.debug_bounds("필터로 젬이 모두 숨겨졌습니다").is_some(),
+                cx.debug_bounds("이 종류의 젬이 없습니다").is_some(),
+            ),
+            (true, false),
+            "the first checked set has support gems hidden by the filter"
+        );
     }
 
     #[test]
