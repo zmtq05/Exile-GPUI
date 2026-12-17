@@ -1163,15 +1163,15 @@ fn poe2_unique_rolls_follow_each_range_in_copy_order() {
         m.mods[0].lines,
         [
             "냉기 피해 4~12 추가",
-            "4 (4~8) · 범위 내 위치 0%",
-            "12 (6~12) · 범위 내 위치 100%",
+            "4 (4~8), 범위 내 위치 0%",
+            "12 (6~12), 범위 내 위치 100%",
             "저항 -6%",
-            "-6 (-8~-5) · 범위 내 위치 67%",
+            "-6 (-8~-5), 범위 내 위치 67%",
         ]
     );
     assert_eq!(
         m.mods[1].lines,
-        ["+0.85 seconds", "+0.85 (0.70~1.00) · 범위 내 위치 50%",]
+        ["+0.85 seconds", "+0.85 (0.70~1.00), 범위 내 위치 50%",]
     );
 }
 
@@ -1187,7 +1187,7 @@ Text 1,050(1,000-1,100) and malformed 1,50(0-100)";
             "Fixed 4(4-4), reversed 7(9-5), outside 2(5-8)",
             "Plain +20 (augmented); partial 3(2-), spaced 5 (4-6)",
             "Text 1,050 and malformed 1,50(0-100)",
-            "1,050 (1,000~1,100) · 범위 내 위치 50%",
+            "1,050 (1,000~1,100), 범위 내 위치 50%",
         ]
     );
 }
@@ -1200,8 +1200,8 @@ fn unique_rolls_distinguish_a_damage_separator_from_a_negative_sign() {
         m.mods[0].lines,
         [
             "Adds 6-11 cold damage",
-            "6 (3~7) · 범위 내 위치 75%",
-            "11 (10~14) · 범위 내 위치 25%",
+            "6 (3~7), 범위 내 위치 75%",
+            "11 (10~14), 범위 내 위치 25%",
             "Unrecognised 1e2(0-9), 4.5.6(0-9), 5(3(1-5)-9)",
         ]
     );
@@ -1213,7 +1213,7 @@ fn unique_roll_positions_round_copied_decimals_without_binary_float_error() {
     let m = menu_in(&POE2, "장갑", "고유", "견본 장갑\n비단 장갑", p);
     assert_eq!(
         m.mods[0].lines,
-        ["Time 2.01 seconds", "2.01 (2.00~2.08) · 범위 내 위치 13%"]
+        ["Time 2.01 seconds", "2.01 (2.00~2.08), 범위 내 위치 13%"]
     );
 }
 

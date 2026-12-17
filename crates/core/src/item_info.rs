@@ -486,7 +486,7 @@ fn copied_roll_detail(line: &str, open: usize, close: usize) -> Option<String> {
     let capture = COPIED_ROLL.captures(token.strip_prefix(',').unwrap_or(token))?;
     let (_, [value, low, high]) = capture.extract();
     let position = range_position(value, low, high)?;
-    Some(format!("{value} ({low}~{high}) · 범위 내 위치 {position}%"))
+    Some(format!("{value} ({low}~{high}), 범위 내 위치 {position}%"))
 }
 
 // 복사한 소수를 같은 자릿수의 정수로 맞춘 뒤 반올림한다. 예: (2.01 - 2) / 0.08 = 12.5%.

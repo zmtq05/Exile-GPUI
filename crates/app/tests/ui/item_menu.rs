@@ -168,7 +168,7 @@ fn unique_roll_detail_is_a_separate_visible_row_before_links() {
     let rows = mod_rows(&data.mods);
     assert_eq!(
         rows.iter().map(|row| row.text.as_ref()).collect::<Vec<_>>(),
-        ["최대 생명력 +40", "+40 (20~60) · 범위 내 위치 50%"]
+        ["최대 생명력 +40", "+40 (20~60), 범위 내 위치 50%"]
     );
     let menu = ItemMenuWindow::new(
         data.entries
