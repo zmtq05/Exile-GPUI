@@ -545,8 +545,6 @@ const WAYSTONE_CLIP: &str = "아이템 종류: 경로석
 --------
 아이템 레벨: 79
 --------
-해당 지역 플레이어에게 나타나는 환영의 강도 15% (enchant)
---------
 몬스터가 피해의 22%를 추가 화염 피해로 줌
 지역에서 발견하는 경로석 15% 증폭
 플레이어 저항 최대치 -8%
@@ -587,12 +585,7 @@ fn parses_korean_waystone_header_and_mods() {
                 .iter()
                 .map(|modifier| modifier.id)
                 .collect::<Vec<_>>(),
-            [
-                "poe2_max_res",
-                "poe2_temp_chains",
-                "poe2_extra_dmg",
-                "poe2_delirious"
-            ]
+            ["poe2_max_res", "poe2_temp_chains", "poe2_extra_dmg",]
         );
     }
 }

@@ -931,13 +931,6 @@ static POE2_RULES: &[MapModRule] = &[
             "patches of Shocked Ground",
         ],
     ),
-    rule(
-        "poe2_delirious",
-        "환영",
-        Area,
-        Info,
-        &["환영의 강도", "Players in Area are # Delirious"],
-    ),
 ];
 
 /// 경로석 모드 줄 중 보상 배율만 적힌 줄. 머리말 수치로 이미 보이므로 위험도 판정에서 뺀다.
