@@ -433,9 +433,13 @@ pub mod hook {
 }
 
 pub mod instance {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const UNSUPPORTED: &str = "Windows에서만 열 수 있습니다";
+
+    pub fn documents_dir() -> Option<PathBuf> {
+        None
+    }
 
     pub fn message_box(text: &str) {
         eprintln!("{text}");

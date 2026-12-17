@@ -5,6 +5,7 @@ mod cheatsheets;
 mod datapack_load;
 mod detect;
 mod diagnostic;
+mod game_config;
 mod gem_links;
 mod geometry;
 mod guide_check;

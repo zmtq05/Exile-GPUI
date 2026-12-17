@@ -1,0 +1,93 @@
+use std::path::Path;
+
+use exile_core::game::Game;
+use exile_core::game_config::{GameKeys, config_path, parse_game_keys, with_game_keys};
+use exile_core::settings::{Hotkey, Settings};
+
+fn key(text: &str) -> Option<Hotkey> {
+    Some(Hotkey::parse(text).unwrap())
+}
+
+#[test]
+fn poe1_reads_portal_and_tree_keys_after_a_bom() {
+    let text = "\u{feff}[ACTION_KEYS]\nuse_flask_in_slot1=49\nuse_portal_scroll=66\nopen_passive_skills_panel=80\n[DISPLAY]\nuse_portal_scroll=70\n";
+    assert_eq!(
+        parse_game_keys(text),
+        GameKeys {
+            portal: key("B"),
+            passive_tree: key("P"),
+        }
+    );
+}
+
+#[test]
+fn poe2_picks_the_key_set_of_the_current_input_mode() {
+    let text = |mode| {
+        format!(
+            "\u{feff}[GENERAL]\nuser_input_mode={mode}\n[ACTION_KEYS]\nuse_portal_scroll=0\nopen_passive_skills_panel=80\n[WASD_ACTION_KEYS]\nuse_portal_scroll=66\nopen_passive_skills_panel=79\n"
+        )
+    };
+    assert_eq!(
+        parse_game_keys(&text("wasd")),
+        GameKeys {
+            portal: key("B"),
+            passive_tree: key("O"),
+        }
+    );
+    assert_eq!(
+        parse_game_keys(&text("click")),
+        GameKeys {
+            portal: None,
+            passive_tree: key("P"),
+        },
+        "클릭 이동이면 [ACTION_KEYS], 0은 지정 안 함"
+    );
+}
+
+#[test]
+fn game_values_map_ctrl_and_skip_keys_the_app_cannot_bind() {
+    let portal = |value: &str| {
+        parse_game_keys(&format!("[ACTION_KEYS]\nuse_portal_scroll={value}\n")).portal
+    };
+    assert_eq!(portal("84 2"), key("Ctrl+T"));
+    assert_eq!(portal("112"), key("F1"));
+    assert_eq!(portal("52"), key("4"));
+    assert_eq!(portal("4"), None, "마우스 가운데 버튼");
+    assert_eq!(portal("84 1"), None, "확인하지 않은 수정키");
+    assert_eq!(portal("x"), None);
+    assert_eq!(parse_game_keys("").portal, None);
+}
+
+#[test]
+fn game_keys_fill_an_empty_portal_key_and_replace_the_tree_key() {
+    let keys = GameKeys {
+        portal: key("B"),
+        passive_tree: key("O"),
+    };
+    let mut settings = Settings::default();
+    let merged = with_game_keys(&settings, keys);
+    assert_eq!(merged.hotkeys.portal_reminder, key("B"));
+    assert_eq!(merged.hotkeys.game_passive_tree, key("O").unwrap());
+
+    settings.hotkeys.portal_reminder = key("F5");
+    let merged = with_game_keys(&settings, GameKeys::default());
+    assert_eq!(
+        merged.hotkeys.portal_reminder,
+        key("F5"),
+        "앱에서 정한 포털 키가 먼저"
+    );
+    assert_eq!(merged.hotkeys.game_passive_tree, key("P").unwrap());
+}
+
+#[test]
+fn config_paths_follow_each_game_folder() {
+    let docs = Path::new("docs");
+    assert_eq!(
+        config_path(docs, Game::Poe1),
+        Path::new("docs/My Games/Path of Exile/production_Config.ini")
+    );
+    assert_eq!(
+        config_path(docs, Game::Poe2),
+        Path::new("docs/My Games/Path of Exile 2/poe2_production_Config.ini")
+    );
+}

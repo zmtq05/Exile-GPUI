@@ -6,7 +6,12 @@ use std::{
 };
 
 use exile_core::{
-    game::Game as GameKind, geometry::PhysicalRect, input::build_tables, paths,
+    game::Game as GameKind,
+    game_config::{self, GameKeys},
+    geometry::PhysicalRect,
+    input::{BindingError, Bindings, build_tables},
+    paths,
+    settings::Settings,
     state::store::save_atomic_bytes,
 };
 use exile_platform::{
@@ -72,6 +77,38 @@ fn restart_failure_after_attachment(
     active: GameKind,
 ) -> bool {
     failed && detected != Some(active)
+}
+
+/// 게임 설정 파일에서 포털·패시브 트리 키를 읽는다. 읽지 못하면 앱 설정만 쓴다.
+fn read_game_keys(game: GameKind) -> GameKeys {
+    let Some(documents) = exile_platform::instance::documents_dir() else {
+        return GameKeys::default();
+    };
+    let path = game_config::config_path(&documents, game);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => game_config::parse_game_keys(&text),
+        Err(error) => {
+            log::info!(target: LOG_TARGET, "게임 설정 파일을 읽지 못해 앱 설정의 키를 씁니다: {error}");
+            GameKeys::default()
+        }
+    }
+}
+
+/// 게임 키가 앱 단축키와 부딪치면 게임 키 없이 만든다.
+fn game_key_tables(settings: &Settings, keys: GameKeys) -> Result<[Bindings; 3], BindingError> {
+    if keys != GameKeys::default() {
+        match build_tables(
+            &game_config::with_game_keys(settings, keys),
+            exile_platform::keys::resolve,
+        ) {
+            Ok(tables) => return Ok(tables),
+            Err(error) => log::warn!(
+                target: LOG_TARGET,
+                "게임 설정의 키가 앱 단축키와 겹쳐 앱 설정의 키를 씁니다: {error:?}"
+            ),
+        }
+    }
+    build_tables(settings, exile_platform::keys::resolve)
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
@@ -434,7 +471,12 @@ impl Coordinator {
             pumps: Vec::new(),
             capture: None,
         };
-        match build_tables(&self.settings, exile_platform::keys::resolve) {
+        let game_kind = self.settings.game;
+        let game_keys = cx
+            .background_executor()
+            .spawn(async move { read_game_keys(game_kind) })
+            .await;
+        match game_key_tables(&self.settings, game_keys) {
             Ok(tables) => {
                 let created = HookThread::start(
                     GameTarget {
@@ -653,4 +695,30 @@ fn exclusive_fullscreen_notice_fires_once_per_switch() {
     assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
     assert!(!shown);
     assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn game_keys_that_clash_with_app_hotkeys_fall_back_to_app_settings() {
+    use exile_core::input::{ActionKey, Mode};
+    use exile_core::settings::Hotkey;
+
+    let b = Hotkey::parse("B").unwrap();
+    let b_index = exile_platform::keys::resolve(&b).unwrap().index();
+    let action = |tables: &[Bindings; 3]| {
+        tables[Mode::Default as usize]
+            .get(b_index, 0)
+            .map(|binding| binding.action)
+    };
+    let mut settings = Settings::default();
+    let keys = GameKeys {
+        portal: Some(b),
+        passive_tree: None,
+    };
+    let tables = game_key_tables(&settings, keys).unwrap();
+    assert_eq!(action(&tables), Some(ActionKey::PortalReminder));
+
+    settings.hotkeys.toggle_notepad = Some(b);
+    let tables = game_key_tables(&settings, keys).expect("겹치면 앱 설정만으로 만든다");
+    assert_eq!(action(&tables), Some(ActionKey::ToggleNotepad));
 }
