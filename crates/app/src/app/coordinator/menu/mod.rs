@@ -77,6 +77,10 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
+            // A hook digit can already be ahead of the observer's wake-up in the queue.
+            if self.presets_changed.replace(false) {
+                self.sync_presets(cx);
+            }
             if self.menu_state.open.is_none() {
                 self.menu_state.close_search();
             }
@@ -127,6 +131,9 @@ impl Coordinator {
             ) else {
                 break;
             };
+            if matches!(event, MenuInput::PresetsChanged) {
+                continue;
+            }
             if let MenuInput::Hook {
                 event: HookEvent::Action { action, .. },
                 generation,
@@ -671,16 +678,12 @@ impl Coordinator {
                     self.handle_acquire_event(cx, id, event, generation);
                     continue;
                 }
-                MenuInput::MapRankDigit { index, generation } => {
-                    self.handle_map_rank_digit(cx, index, generation);
-                    continue;
-                }
-                MenuInput::BetrayalRankDigit {
-                    cell,
+                MenuInput::RankDigit {
+                    id,
                     index,
                     generation,
                 } => {
-                    self.handle_betrayal_rank_digit(cx, cell, index, generation);
+                    self.handle_rank_digit(cx, id, index, generation);
                     continue;
                 }
                 event => {

@@ -3205,7 +3205,6 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
     let source = concat!(
         "[debug]\npanel = false\n\n",
         "[map_info]\nenabled = true # 맵 설정\n",
-        "critical = ['crit'] # 치명\nwarn = ['max_res']\nignored = ['reflect_phys']\n",
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
@@ -3225,7 +3224,7 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
         assert!(opened.shows("settings-section-지도 정보"));
         assert!(opened.shows("settings-map_info-enabled"));
         assert!(opened.shows(MAP_MOD_SEARCH));
-        assert_eq!(opened.shows("map-mod-chip-crit-badge:치명"), poe1);
+        assert_eq!(opened.shows("map-mod-chip-crit-badge:주의"), poe1);
         assert_eq!(opened.shows("map-mod-chip-poe2_max_res-badge:치명"), !poe1);
         assert!(!opened.shows("settings-apply-band"));
 
@@ -3250,11 +3249,11 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
 }
 
 #[test]
-fn poe2_applies_unrelated_edits_and_preserves_poe1_map_overrides() {
+fn poe2_applies_unrelated_edits_and_preserves_map_thresholds() {
     let source = concat!(
         "[timing]\r\ncopy_wait_ms = 100 # 대기\r\n\r\n",
         "[map_info]\r\nenabled = true # 맵 설정\r\n",
-        "critical = [\r\n  'crit', # 치명\r\n]\r\nwarn = [\"max_res\"] # 주의\r\n",
+        "min_rarity = 25 # 희귀도\r\n",
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
@@ -3286,65 +3285,32 @@ fn poe2_applies_unrelated_edits_and_preserves_poe1_map_overrides() {
 }
 
 #[test]
-fn poe2_applies_unrelated_edits_with_conflicting_map_overrides() {
-    let source = concat!(
-        "[timing]\r\ncopy_wait_ms = 100 # 대기\r\n\r\n",
-        "[map_info]\r\nenabled = true # 맵 설정\r\n",
-        "critical = [\r\n  'crit', # 치명\r\n]\r\nwarn = [\"crit\"] # 주의\r\n",
-    );
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
-    std::fs::write(&path, source).unwrap();
-    let mut base = Settings::parse(&path, source).unwrap();
-    base.game = Game::Poe2;
-    let settings = SettingsStore::new(
-        base,
-        path.clone(),
-        dir.path().join("search_strings.toml"),
-        |_| Ok(()),
-    );
-    let mut opened = open_configured_for_game(settings, SettingsSection::Advanced, Game::Poe2);
-    assert!(!opened.shows("settings-apply-band"));
-
-    opened.click("settings-copy_wait_ms-plus");
-    assert!(opened.shows("settings-apply"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
-
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
-    );
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        source.replace("copy_wait_ms = 100", "copy_wait_ms = 110")
-    );
-}
-
-#[test]
-fn map_mod_chips_cycle_and_save_overrides() {
+fn map_mod_chips_cycle_independently_of_settings() {
     const REFLECT: &str = "map-mod-chip-reflect_phys";
     const REFLECT_CRITICAL: &str = "map-mod-chip-reflect_phys-badge:치명";
     const REFLECT_WARN: &str = "map-mod-chip-reflect_phys-badge:주의";
+    const REFLECT_INFO: &str = "map-mod-chip-reflect_phys-badge:참고";
     const REFLECT_IGNORED: &str = "map-mod-chip-reflect_phys-badge:무해";
-    let source = "# 설정 보존\n[map_info]\ncritical = [\n  'crit', # 기존 규칙\n] # 치명\nwarn = [] # 주의\nignored = [] # 무시\n";
+    let source = "# 설정 보존\n[map_info]\nenabled = true\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::MapInfo);
     assert!(opened.shows(REFLECT_CRITICAL));
     assert!(!opened.shows("settings-apply-band"));
 
-    opened.click(REFLECT);
-    assert!(opened.shows(REFLECT_WARN));
-    assert!(opened.shows("settings-apply"));
-    opened.click(REFLECT);
-    assert!(opened.shows(REFLECT_IGNORED));
-    opened.click(REFLECT);
-    assert!(opened.shows(REFLECT_CRITICAL));
-    assert!(!opened.shows("settings-apply-band"));
+    for badge in [
+        REFLECT_IGNORED,
+        REFLECT_INFO,
+        REFLECT_WARN,
+        REFLECT_CRITICAL,
+    ] {
+        opened.click(REFLECT);
+        assert!(opened.shows(badge));
+        assert!(!opened.shows("settings-apply-band"));
+    }
 
     assert!(opened.shows("map-mod-chip-poison_bleed-badge:참고"));
     for badge in [
-        "map-mod-chip-poison_bleed-badge:치명",
         "map-mod-chip-poison_bleed-badge:주의",
+        "map-mod-chip-poison_bleed-badge:치명",
         "map-mod-chip-poison_bleed-badge:무해",
         "map-mod-chip-poison_bleed-badge:참고",
     ] {
@@ -3354,51 +3320,48 @@ fn map_mod_chips_cycle_and_save_overrides() {
     assert!(!opened.shows("settings-apply-band"));
 
     opened.click(REFLECT);
+    assert!(opened.shows(REFLECT_IGNORED));
+    right_click(&mut opened, REFLECT);
+    assert!(opened.shows(REFLECT_CRITICAL));
+    opened.click(REFLECT);
     opened.click("settings-map_info-enabled");
     assert!(opened.shows(REFLECT));
     assert!(opened.shows(MAP_MOD_SEARCH));
     opened.click("settings-revert");
-    assert!(opened.shows(REFLECT_CRITICAL));
+    assert!(opened.shows(REFLECT_IGNORED));
     assert!(!opened.shows("settings-apply-band"));
-
-    opened.click(REFLECT);
-    opened.click(REFLECT);
-    opened.click("map-mod-chip-reflect_ele");
-    filter_map_mods(&mut opened, "less_leech_cap");
-    assert!(!opened.shows(REFLECT));
-    opened.click("map-mod-chip-less_leech_cap");
-    assert!(opened.shows("map-mod-chip-less_leech_cap-badge:치명"));
-    assert!(opened.shows("settings-change-count:변경 3개"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
-
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        concat!(
-            "# 설정 보존\n[map_info]\n",
-            "critical = [\n  'crit', # 기존 규칙\n  \"less_leech_cap\",\n] # 치명\n",
-            "warn = [\"reflect_ele\"] # 주의\n",
-            "ignored = [\"reflect_phys\"] # 무시\n",
-        ),
-    );
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::MapInfo)]
-    );
-    let mut reopened = reopen_pending(&path, SettingsSection::MapInfo);
-    assert!(reopened.shows(REFLECT_IGNORED));
-    assert!(reopened.shows("map-mod-chip-reflect_ele-badge:주의"));
-    assert!(reopened.shows("map-mod-chip-less_leech_cap-badge:치명"));
-    assert!(!reopened.shows("settings-apply-band"));
 }
 
-const MAP_MOD_OVERRIDES: &str = concat!(
+fn right_click(opened: &mut Opened, selector: &'static str) {
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+}
+
+fn open_map_overrides() -> (Opened, TempDir, PathBuf) {
+    let (mut opened, dir, path) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    for chip in [
+        MAP_MOD_PHYS,
+        MAP_MOD_ELE,
+        MAP_MOD_ELE,
+        MAP_MOD_ELE,
+        "map-mod-chip-less_leech_cap",
+    ] {
+        opened.click(chip);
+    }
+    (opened, dir, path)
+}
+
+const MAP_SETTINGS: &str = concat!(
     "[timing]\ncopy_wait_ms = 123 # 보존\n\n",
     "[map_info]\nenabled = true\n",
-    "critical = [\"less_leech_cap\"]\nwarn = [\"reflect_ele\"]\nignored = [\"reflect_phys\"]\n",
 );
-const MAP_MOD_RESET: &str = "settings-map_info-reset";
+const MAP_MOD_RESET: &str = "settings-preset-map-reset";
 const MAP_MOD_COUNT_3: &str = "settings-map_info-override-count:변경한 위험도 3개";
 const MAP_MOD_COUNT_0: &str = "settings-map_info-override-count:변경한 위험도 0개";
 const MAP_MOD_SEARCH: &str = "settings-map_info-search";
@@ -3416,7 +3379,7 @@ fn filter_map_mods(opened: &mut Opened, query: &str) {
 
 #[test]
 fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_click() {
-    let (mut opened, _dir, _) = open_pending(MAP_MOD_OVERRIDES);
+    let (mut opened, _dir, _) = open_pending(MAP_SETTINGS);
     open_font_dropdown(&mut opened);
     let font_row = "settings-font-row:굴림";
     let position = opened.cx.debug_bounds(font_row).unwrap().center();
@@ -3520,7 +3483,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
 
 #[test]
 fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
-    let (mut opened, _dir, path) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
+    let (mut opened, _dir, path) = open_map_overrides();
     for query in [
         "  물리 피해 반사  ",
         "  ReFlEcT_PhYs  ",
@@ -3545,7 +3508,7 @@ fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
     assert!(!opened.shows("settings-apply-band"));
     assert!(opened.outcomes.borrow().is_empty());
     assert!(opened.changes().is_empty());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), MAP_MOD_OVERRIDES);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), MAP_SETTINGS);
 
     filter_map_mods(&mut opened, "");
     assert!(opened.shows(MAP_MOD_PHYS));
@@ -3556,7 +3519,7 @@ fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
 
 #[test]
 fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
-    let (mut opened, _dir, _) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
+    let (mut opened, _dir, _) = open_map_overrides();
     filter_map_mods(&mut opened, "reflect_");
     let search = opened.view.read_with(opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
@@ -3630,8 +3593,8 @@ fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
 }
 
 #[test]
-fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
-    let (mut opened, _dir, path) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
+fn map_mod_reset_updates_the_preset_without_applying_settings() {
+    let (mut opened, _dir, path) = open_map_overrides();
     let overridden_badges = [
         "map-mod-chip-less_leech_cap-badge:치명",
         "map-mod-chip-reflect_ele-badge:주의",
@@ -3645,7 +3608,7 @@ fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
 
     opened.click(MAP_MOD_RESET);
     assert!(opened.shows(MAP_MOD_COUNT_0));
-    assert!(opened.shows("settings-map_info-reset-disabled"));
+    assert!(opened.shows("settings-preset-map-reset-disabled"));
     for badge in [
         "map-mod-chip-less_leech_cap-badge:주의",
         "map-mod-chip-reflect_ele-badge:치명",
@@ -3653,52 +3616,25 @@ fn map_mod_reset_changes_draft_and_persists_only_after_apply() {
     ] {
         assert!(opened.shows(badge));
     }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), MAP_MOD_OVERRIDES);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MAP_SETTINGS);
 
-    opened.click("settings-revert");
-    assert!(opened.shows(MAP_MOD_COUNT_3));
-    for badge in overridden_badges {
-        assert!(opened.shows(badge));
-    }
     assert!(!opened.shows("settings-apply-band"));
-
-    opened.click(MAP_MOD_RESET);
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
-    let saved = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        saved,
-        concat!(
-            "[timing]\ncopy_wait_ms = 123 # 보존\n\n",
-            "[map_info]\nenabled = true\ncritical = []\nwarn = []\nignored = []\n",
-        ),
-    );
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::MapInfo)]
-    );
-}
-
-#[test]
-fn map_mod_reset_can_clear_redundant_and_unknown_entries_at_zero_count() {
-    let (mut opened, _dir, _) = open_pending_on(
-        "[map_info]\nenabled = true\ncritical = [\"reflect_phys\"]\nwarn = [\"fixture_unknown\"]\n",
-        SettingsSection::MapInfo,
-    );
-    assert!(opened.shows(MAP_MOD_COUNT_0));
-    opened.click(MAP_MOD_RESET);
-    assert!(opened.shows(MAP_MOD_COUNT_0));
-    assert!(opened.shows("settings-map_info-reset-disabled"));
-    assert!(opened.shows("settings-apply"));
+    assert!(opened.outcomes.borrow().is_empty());
 }
 
 #[test]
 fn map_mod_reset_and_chips_ignore_non_left_clicks_and_composition() {
-    let (mut opened, _dir, _) = open_pending_on(MAP_MOD_OVERRIDES, SettingsSection::MapInfo);
+    let (mut opened, _dir, _) = open_map_overrides();
     let modifiers = Modifiers::default();
-    for selector in [MAP_MOD_RESET, "map-mod-chip-reflect_phys"] {
+    for (selector, buttons) in [
+        (MAP_MOD_RESET, [MouseButton::Right, MouseButton::Middle]),
+        (
+            "map-mod-chip-reflect_phys",
+            [MouseButton::Middle, MouseButton::Middle],
+        ),
+    ] {
         let position = opened.cx.debug_bounds(selector).unwrap().center();
-        for button in [MouseButton::Right, MouseButton::Middle] {
+        for button in buttons {
             opened.cx.simulate_mouse_down(position, button, modifiers);
             opened.cx.simulate_mouse_up(position, button, modifiers);
             assert!(opened.shows(MAP_MOD_COUNT_3));
@@ -4019,8 +3955,16 @@ fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
         gpui::px(height as f32 / scale),
     ));
     opened.cx.run_until_parked();
+    let window_size = gpui::size(
+        gpui::px(width as f32 / scale),
+        gpui::px(height as f32 / scale),
+    );
+    scroll_page(&mut opened, window_size);
     let list = opened.cx.debug_bounds("settings-map-mod-list").unwrap();
-    assert!(list.bottom() < gpui::px(height as f32 / scale), "{list:?}");
+    assert!(
+        list.top() >= gpui::px(0.) && list.bottom() <= window_size.height,
+        "{list:?}"
+    );
 
     let size = cramp(&mut opened);
     let stepper = opened
@@ -4688,4 +4632,160 @@ fn font_size_steps_never_push_the_window_off_the_work_area() {
         );
     }
     assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", 48)));
+}
+
+fn click_id(opened: &mut Opened, selector: String) {
+    opened.click(Box::leak(selector.into_boxed_str()));
+}
+
+fn preset_name_text(opened: &mut Opened) -> String {
+    opened.cx.run_until_parked();
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.read_with(opened.cx, |input, _| input.text().to_owned())
+}
+
+fn type_preset_name(opened: &mut Opened, name: &str) {
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    if !name.is_empty() {
+        opened.cx.simulate_input(name);
+    }
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+}
+
+fn add_preset(opened: &mut Opened, kind: &str, name: &str) {
+    click_id(opened, format!("settings-preset-{kind}-new"));
+    type_preset_name(opened, name);
+}
+
+#[test]
+fn map_presets_are_added_duplicated_renamed_and_deleted_without_touching_the_settings_file() {
+    let (mut opened, _dir, path) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    assert!(opened.shows("settings-preset-map-title"));
+    assert!(opened.shows("settings-preset-map-chip-default"));
+    assert!(opened.shows("settings-preset-map-delete-disabled"));
+    assert!(opened.shows("settings-preset-map-reset-disabled"));
+
+    add_preset(&mut opened, "map", "두 번째");
+    assert!(opened.shows("settings-preset-map-chip-p1"));
+    assert!(!opened.shows("settings-preset-map-name"));
+    assert!(opened.shows("settings-preset-map-delete"));
+    opened.click(MAP_MOD_PHYS);
+    assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
+    assert!(opened.shows("settings-preset-map-reset"));
+    opened.click("settings-preset-map-chip-default");
+    assert!(opened.shows("map-mod-chip-reflect_phys-badge:치명"));
+    opened.click("settings-preset-map-chip-p1");
+    assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
+
+    opened.click("settings-preset-map-duplicate");
+    assert_eq!(preset_name_text(&mut opened), "두 번째 복사");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-preset-map-chip-p2"));
+    assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
+
+    opened.click("settings-preset-map-rename");
+    assert_eq!(preset_name_text(&mut opened), "두 번째 복사");
+    type_preset_name(&mut opened, "이름 바꿈");
+    assert!(!opened.shows("settings-preset-map-name"));
+    opened.click("settings-preset-map-rename");
+    assert_eq!(preset_name_text(&mut opened), "이름 바꿈");
+    opened.click("settings-preset-map-cancel");
+
+    opened.click("settings-preset-map-delete");
+    assert!(!opened.shows("settings-preset-map-chip-p2"));
+    assert!(opened.shows("settings-preset-map-chip-p1"));
+    assert!(opened.shows("settings-preset-map-delete-disabled"));
+    assert!(opened.shows("map-mod-chip-reflect_phys-badge:치명"));
+    assert!(!opened.shows("settings-apply-band"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), MAP_SETTINGS);
+}
+
+#[test]
+fn preset_name_errors_stay_in_the_card_and_a_full_book_disables_new_and_duplicate() {
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    opened.click("settings-preset-map-new");
+    type_preset_name(&mut opened, "");
+    assert!(opened.shows("settings-preset-map-name"));
+    assert!(opened.shows("settings-preset-map-error:프리셋 이름을 입력하세요."));
+    opened.cx.simulate_keystrokes("escape");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-preset-map-name"));
+    assert!(!opened.shows("settings-preset-map-error:프리셋 이름을 입력하세요."));
+    assert!(opened.events.borrow().is_empty());
+
+    for index in 0..8 {
+        assert!(opened.shows("settings-preset-map-new"), "{index}");
+        add_preset(&mut opened, "map", &format!("프리셋 {index}"));
+    }
+    assert!(opened.shows("settings-preset-map-new-disabled"));
+    assert!(opened.shows("settings-preset-map-duplicate-disabled"));
+    assert!(opened.shows("settings-preset-map-rename"));
+    assert!(opened.shows("settings-preset-map-delete"));
+}
+
+#[test]
+fn an_open_preset_name_draft_counts_as_unsaved_until_saved_cancelled_or_discarded() {
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    opened.click("settings-preset-map-rename");
+    assert!(opened.shows("settings-preset-map-name"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-keep");
+    assert!(!opened.shows("settings-close-warning"));
+    assert!(opened.shows("settings-preset-map-name"));
+
+    opened.click("settings-preset-map-cancel");
+    assert!(!opened.shows("settings-preset-map-name"));
+    opened.click("settings-preset-map-rename");
+    opened.click("settings-preset-map-save");
+    assert!(!opened.shows("settings-preset-map-name"));
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    opened.click("settings-preset-map-new");
+    opened.click("settings-close");
+    opened.click("settings-close-discard");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn betrayal_presets_are_managed_only_for_poe1_and_share_the_map_preset_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in [Game::Poe1, Game::Poe2] {
+        let base = Settings {
+            game,
+            ..Default::default()
+        };
+        let settings = SettingsStore::new(
+            base,
+            dir.path().join("settings.toml"),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(settings, SettingsSection::CheatSheets, game);
+        let poe1 = game == Game::Poe1;
+        assert_eq!(opened.shows("settings-preset-betrayal-card"), poe1);
+        if !poe1 {
+            continue;
+        }
+        assert!(opened.shows("settings-preset-betrayal-title"));
+        assert!(opened.shows("settings-preset-betrayal-delete-disabled"));
+        add_preset(&mut opened, "betrayal", "순위 2");
+        assert!(opened.shows("settings-preset-betrayal-chip-p1"));
+        opened.click("settings-preset-betrayal-duplicate");
+        type_preset_name(&mut opened, "순위 3");
+        assert!(opened.shows("settings-preset-betrayal-chip-p2"));
+        opened.click("settings-preset-betrayal-delete");
+        assert!(!opened.shows("settings-preset-betrayal-chip-p2"));
+        assert!(!opened.shows("settings-preset-map-card"));
+        assert!(!opened.shows("settings-apply-band"));
+    }
 }

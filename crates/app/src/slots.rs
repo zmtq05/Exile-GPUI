@@ -224,8 +224,8 @@ impl SlotBank {
     }
 
     /// Copies the active slot's build into a free slot with a fresh run: no character, no
-    /// progress, no acquired gems. The build choices (PoB, selections, gem choices, conditions,
-    /// map dangers, Betrayal ranks) and the guide name carry over.
+    /// progress, no acquired gems. The build choices (PoB, selections, gem choices, conditions)
+    /// and the guide name carry over.
     pub(crate) fn duplicate(
         &mut self,
         pack: &DataPack,
@@ -253,8 +253,6 @@ impl SlotBank {
             progress: _,
             tree_stage: _,
             campaign_timer: _,
-            map_mod_dangers,
-            betrayal_ranks,
             last_league: _,
         } = current.state.clone();
         let pob = current.pob.clone();
@@ -268,8 +266,6 @@ impl SlotBank {
             tree_selection,
             tree_selection_origin,
             gem_choices,
-            map_mod_dangers,
-            betrayal_ranks,
             ..SlotState::default()
         };
         let mut runtime = RuntimeSlot::restore(

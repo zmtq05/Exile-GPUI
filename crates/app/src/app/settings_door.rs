@@ -214,6 +214,7 @@ impl OpenSettings {
 }
 
 pub(super) struct SettingsWiring {
+    pub(super) presets: Entity<crate::presets::PresetModel>,
     pub(super) qol: Entity<crate::ui::notepad::QolModel>,
     pub(super) model: Entity<SessionModel>,
     pub(super) slots: Rc<RefCell<SlotOverlay>>,
@@ -263,6 +264,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                     window,
                     cx,
                 )
+                .with_presets(wiring.presets.clone(), cx)
                 .with_qol(wiring.qol.clone(), cx)
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;

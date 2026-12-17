@@ -89,9 +89,10 @@ impl MapReport {
 
     pub fn apply_overrides_and_sort(&mut self, overrides: &MapModOverrides) {
         for modifier in &mut self.mods {
-            if let Some(&danger) = overrides.get(modifier.id) {
-                modifier.danger = danger;
-            }
+            modifier.danger = overrides
+                .get(modifier.id)
+                .copied()
+                .unwrap_or_else(|| default_danger(modifier.id).unwrap_or(ModDanger::Safe));
         }
         self.mods.sort_by_key(|modifier| Reverse(modifier.danger));
     }
@@ -130,9 +131,6 @@ impl MapReport {
 #[serde(default, deny_unknown_fields)]
 pub struct MapInfoSettings {
     pub enabled: bool,
-    pub critical: Vec<String>,
-    pub warn: Vec<String>,
-    pub ignored: Vec<String>,
     #[serde(
         default,
         deserialize_with = "crate::settings::validate::map_roll_threshold"
@@ -156,9 +154,6 @@ impl Default for MapInfoSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            critical: Vec::new(),
-            warn: Vec::new(),
-            ignored: Vec::new(),
             min_quantity: 0,
             min_rarity: 0,
             min_pack_size: 0,
@@ -967,8 +962,18 @@ pub fn find_rule(id: &str) -> Option<&'static MapModRule> {
 
 pub type MapModOverrides = BTreeMap<String, ModDanger>;
 
-pub fn global_danger(id: &str, settings: &MapInfoSettings) -> Option<ModDanger> {
-    find_rule(id).map(|rule| effective_danger(rule, settings))
+pub fn default_danger(id: &str) -> Option<ModDanger> {
+    find_rule(id).map(|rule| rule.default_danger)
+}
+
+pub fn cycle_danger(danger: ModDanger) -> ModDanger {
+    use ModDanger::*;
+    match danger {
+        Safe => Info,
+        Info => Warn,
+        Warn => Critical,
+        Critical => Safe,
+    }
 }
 
 fn normalize(text: &str, normalized: &mut String) {
@@ -1055,17 +1060,11 @@ fn is_reward_line(normalized: &str) -> bool {
     POE2_REWARDS.iter().any(|reward| reward == stem)
 }
 
-pub fn effective_danger(rule: &MapModRule, settings: &MapInfoSettings) -> ModDanger {
-    let contains = |ids: &[String]| ids.iter().any(|id| id == rule.id);
-    if contains(&settings.ignored) {
-        ModDanger::Safe
-    } else if contains(&settings.critical) {
-        Critical
-    } else if contains(&settings.warn) {
-        Warn
-    } else {
-        rule.default_danger
-    }
+pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDanger {
+    overrides
+        .get(rule.id)
+        .copied()
+        .unwrap_or(rule.default_danger)
 }
 
 fn leading_integer<T: std::str::FromStr>(value: &str) -> Option<T> {
@@ -1334,7 +1333,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                             id: rule.id,
                             label: rule.label,
                             category: rule.category,
-                            danger: effective_danger(rule, settings),
+                            danger: rule.default_danger,
                             raw_line: raw_line.to_owned(),
                         });
                     }

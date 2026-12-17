@@ -935,15 +935,8 @@ fn pending_map_tracker_hotkey_can_be_set_and_cleared() {
 }
 
 #[test]
-fn map_info_setting_edits_preserve_danger_rules_and_cheatsheet_binding() {
-    let base = Settings {
-        map_info: exile_core::map_info::MapInfoSettings {
-            ignored: vec!["reflect_phys".into()],
-            ..Default::default()
-        },
-        ..Settings::default()
-    };
-    let mut settings = PendingSettings::new(base);
+fn map_info_setting_edits_preserve_cheatsheet_binding() {
+    let mut settings = PendingSettings::new(Settings::default());
     let key = Hotkey::parse("Ctrl+F8").unwrap();
     settings.set(
         SettingKey::ToggleCheatSheet,
@@ -953,14 +946,12 @@ fn map_info_setting_edits_preserve_danger_rules_and_cheatsheet_binding() {
     assert_eq!(settings.changed_count(), 2);
     assert_eq!(settings.pending().hotkeys.toggle_cheatsheet, Some(key));
     assert!(!settings.pending().map_info.enabled);
-    assert_eq!(settings.pending().map_info.ignored, ["reflect_phys"]);
 
     settings.set(SettingKey::ToggleCheatSheet, PendingValue::Hotkey(None));
     assert_eq!(settings.changed_count(), 1);
     settings.revert();
     assert_eq!(settings.changed_count(), 0);
     assert!(settings.pending().map_info.enabled);
-    assert_eq!(settings.pending().map_info.ignored, ["reflect_phys"]);
 }
 
 const SPLIT_ATTACHMENT: u64 = 1;

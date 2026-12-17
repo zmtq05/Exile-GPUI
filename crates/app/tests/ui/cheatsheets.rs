@@ -1,5 +1,6 @@
 use std::{cell::RefCell, fs, rc::Rc};
 
+use exile_app::presets::PresetChip;
 use exile_app::ui::{
     cheatsheets::{
         CheatSheetEvent, CheatSheetView, ClipboardReader, MAX_USER_SHEETS, NO_CLIPBOARD_IMAGE,
@@ -354,7 +355,9 @@ fn close_button_emits_close() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     let center = cx.debug_bounds("cheat-sheet-close").unwrap().center();
     let modifiers = Modifiers::default();
@@ -750,7 +753,9 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
     cx.simulate_click(reset, Modifiers::default());
@@ -774,7 +779,9 @@ fn right_clicking_a_betrayal_reward_clears_its_rank() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     let gravicius_transport = RankCell { row: 0, col: 0 };
     assert_eq!(
@@ -824,18 +831,79 @@ fn a_reward_hidden_by_its_rank_being_cleared_stops_taking_the_rank_keys() {
     assert_eq!(view.read_with(cx, |view, _| view.rank_target()), None);
 }
 
+fn betrayal_chips(count: usize) -> Vec<PresetChip> {
+    (0..count)
+        .map(|index| PresetChip {
+            id: if index == 0 {
+                "default".into()
+            } else {
+                format!("p{index}")
+            },
+            name: format!("이름 {index}"),
+            active: index == 0,
+        })
+        .collect()
+}
+
+fn open_with_presets(
+    app: &mut TestAppContext,
+    game: Game,
+    tab: SheetTab,
+    presets: Vec<PresetChip>,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let (view, cx) =
+        app.add_window_view(|_, _| CheatSheetView::new(game, tab).with_presets(presets, 0));
+    cx.simulate_resize(size(px(760.), px(540.)));
+    cx.run_until_parked();
+    (view, cx)
+}
+
 #[test]
-fn each_betrayal_reward_arms_its_own_digit_id() {
-    let tora_research = RankCell { row: 2, col: 2 };
-    let gravicius_transport = RankCell { row: 0, col: 0 };
-    assert_ne!(tora_research.digit_id(), gravicius_transport.digit_id());
-    for cell in [tora_research, gravicius_transport] {
-        assert_eq!(RankCell::from_digit_id(cell.digit_id()), Some(cell));
+fn betrayal_preset_chips_show_only_on_the_poe1_betrayal_tab_with_two_or_more_presets() {
+    let mut app = TestAppContext::single();
+    for (game, tab, count, shown) in [
+        (Game::Poe1, SheetTab::Betrayal, 0, false),
+        (Game::Poe1, SheetTab::Betrayal, 1, false),
+        (Game::Poe1, SheetTab::Betrayal, 2, true),
+        (Game::Poe1, SheetTab::Incursion, 3, false),
+        (Game::Poe2, SheetTab::for_game(Game::Poe2)[0], 3, false),
+    ] {
+        let (_, cx) = open_with_presets(&mut app, game, tab, betrayal_chips(count));
+        assert_eq!(
+            cx.debug_bounds("betrayal-preset-default").is_some(),
+            shown,
+            "{game:?} {tab:?} {count}"
+        );
     }
-    assert_eq!(RankCell::from_digit_id(u64::MAX >> 4), None);
-    assert_eq!(RankCell::from_digit_id(7), None);
+}
+
+#[test]
+fn clicking_a_betrayal_preset_chip_selects_only_an_inactive_one_with_the_left_button() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_with_presets(&mut app, Game::Poe1, SheetTab::Betrayal, betrayal_chips(3));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
+    });
+    let active = cx.debug_bounds("betrayal-preset-default").unwrap().center();
+    cx.simulate_click(active, Modifiers::default());
+    let other = cx.debug_bounds("betrayal-preset-p2").unwrap().center();
+    cx.simulate_mouse_down(other, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(other, MouseButton::Right, Modifiers::default());
+    assert!(events.borrow().is_empty());
+    cx.simulate_click(other, Modifiers::default());
     assert_eq!(
-        RankCell::from_digit_id(RankCell { row: 999, col: 0 }.digit_id()),
-        None
+        *events.borrow(),
+        [CheatSheetEvent::SelectPreset("p2".into())]
     );
 }

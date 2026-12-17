@@ -1287,10 +1287,10 @@ fn map_info_defaults_and_rejects_unknown_fields() {
 }
 
 #[test]
-fn saves_new_settings_without_rewriting_map_override_lists() {
+fn saves_new_settings_without_rewriting_map_thresholds() {
     let dir = TestDir::new();
     let file = dir.file();
-    let before = "[hotkeys]\r\ntoggle_cheatsheet = '' # 핫키\r\n\r\n[map_info]\r\ncritical = ['crit'] # 보존\r\nwarn = ['max_res']\r\nignored = ['reflect_phys']\r\n";
+    let before = "[hotkeys]\r\ntoggle_cheatsheet = '' # 핫키\r\n\r\n[map_info]\r\nmin_quantity = 10 # 보존\r\n";
     fs::write(&file, before).unwrap();
     let base = Settings::parse(&file, before).unwrap();
     let mut pending = base.clone();
@@ -1314,142 +1314,10 @@ fn saves_new_settings_without_rewriting_map_override_lists() {
         save_settings(&file, &base, &pending, resolve).unwrap(),
         pending
     );
-    assert_eq!(pending.map_info.critical, ["crit"]);
-    assert_eq!(pending.map_info.warn, ["max_res"]);
-    assert_eq!(pending.map_info.ignored, ["reflect_phys"]);
     let saved = fs::read_to_string(file).unwrap();
     assert!(saved.contains("toggle_cheatsheet = \"Ctrl+F2\" # 핫키\r\n"));
     assert!(saved.contains("enabled = false\r\n"));
-    assert!(saved.contains(
-        "critical = ['crit'] # 보존\r\nwarn = ['max_res']\r\nignored = ['reflect_phys']\r\n"
-    ));
-}
-
-#[test]
-fn map_override_edits_round_trip_with_comments_and_line_endings() {
-    let dir = TestDir::new();
-    let file = dir.file();
-    let before = "# 설정\r\n[map_info]\r\ncritical  = [\r\n  'crit', # 첫 규칙\r\n] # 치명적\r\nwarn = ['max_res'] # 경고\r\n";
-    fs::write(&file, before).unwrap();
-    let base = Settings::parse(&file, before).unwrap();
-    let mut pending = base.clone();
-    pending.map_info.critical.push("no_regen".into());
-    pending.map_info.warn = vec!["less_leech_cap".into()];
-    pending.map_info.ignored = vec!["reflect_phys".into()];
-
-    assert_eq!(changed_count(&base, &pending), 3);
-    let edits = changed_edits(&base, &pending);
-    assert_eq!(
-        edits
-            .iter()
-            .map(|edit| (edit.section, edit.key))
-            .collect::<Vec<_>>(),
-        [
-            ("map_info", "critical"),
-            ("map_info", "warn"),
-            ("map_info", "ignored")
-        ]
-    );
-    assert_eq!(save_edits(&file, &edits).unwrap(), pending);
-    let saved = fs::read_to_string(&file).unwrap();
-    assert_eq!(
-        saved,
-        "# 설정\r\n[map_info]\r\ncritical  = [\r\n  'crit', # 첫 규칙\r\n  \"no_regen\",\r\n] # 치명적\r\nwarn = [\"less_leech_cap\"] # 경고\r\nignored = [\"reflect_phys\"]\r\n"
-    );
-    assert_eq!(Settings::parse(&file, &saved).unwrap(), pending);
-    assert!(validate(&pending, None, resolve).is_empty());
-
-    let mut next = pending.clone();
-    next.map_info.ignored.append(&mut next.map_info.warn);
-    assert_eq!(
-        save_settings(&file, &pending, &next, resolve).unwrap(),
-        next
-    );
-    assert_eq!(
-        Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap(),
-        next
-    );
-}
-
-#[test]
-fn map_override_array_comments_follow_surviving_rules() {
-    let dir = TestDir::new();
-    let file = dir.file();
-    let before = "[map_info]\ncritical = [\n  'reflect_ele', # elem\n  'no_regen', # regen\n]\n";
-    for (rules, expected_entries) in [
-        (&["no_regen"][..], "  'no_regen', # regen\n"),
-        (
-            &["reflect_ele", "no_regen", "crit"][..],
-            "  'reflect_ele', # elem\n  'no_regen', # regen\n  \"crit\",\n",
-        ),
-        (
-            &["no_regen", "reflect_ele"][..],
-            "  'no_regen', # regen\n  'reflect_ele', # elem\n",
-        ),
-    ] {
-        fs::write(&file, before).unwrap();
-        let base = Settings::parse(&file, before).unwrap();
-        let mut pending = base.clone();
-        pending.map_info.critical = rules.iter().map(|rule| (*rule).to_owned()).collect();
-
-        assert_eq!(
-            save_settings(&file, &base, &pending, resolve).unwrap(),
-            pending
-        );
-        assert_eq!(
-            fs::read_to_string(&file).unwrap(),
-            format!("[map_info]\ncritical = [\n{expected_entries}]\n")
-        );
-    }
-}
-
-#[test]
-fn map_override_validation_identifies_unknown_ids_and_cross_list_duplicates() {
-    let dir = TestDir::new();
-    let file = dir.file();
-    let before = "[map_info]\ncritical = ['crit']\n";
-    fs::write(&file, before).unwrap();
-    let base = Settings::parse(&file, before).unwrap();
-    let mut pending = base.clone();
-    pending.map_info.warn.push("crit".into());
-    pending.map_info.ignored.push("unknown_rule".into());
-
-    let errors = validate(&pending, None, resolve);
-    assert_eq!(pending.validate_for_game(Game::Poe1, None, resolve), errors);
-    let poe2 = pending.validate_for_game(Game::Poe2, None, resolve);
-    assert_eq!(
-        poe2.len(),
-        1,
-        "PoE2 화면에서 고칠 수 없는 PoE1 중복은 막지 않는다"
-    );
-    assert!(poe2[0].message.contains("unknown_rule"));
-    assert_eq!(errors.len(), 3);
-    for (key, id) in [
-        (SettingKey::MapInfoCritical, "crit"),
-        (SettingKey::MapInfoWarn, "crit"),
-        (SettingKey::MapInfoIgnored, "unknown_rule"),
-    ] {
-        assert!(errors.iter().any(|error| {
-            error.key == Some(key) && error.message.contains(id) && !error.warning
-        }));
-    }
-    assert!(matches!(
-        save_edits(&file, &changed_edits(&base, &pending)),
-        Err(SettingsSaveError::InvalidMapInfoOverride(_))
-    ));
-    assert_eq!(fs::read_to_string(&file).unwrap(), before);
-
-    pending.game = Game::Poe2;
-    pending.map_info.ignored.clear();
-    assert!(validate(&pending, None, resolve).is_empty());
-    pending.map_info.critical.push("poe2_max_res".into());
-    pending.map_info.warn.push("poe2_max_res".into());
-    assert_eq!(validate(&pending, None, resolve).len(), 2);
-    pending.map_info.warn.pop();
-    pending.timing.long_press_ms = 0;
-    let errors = pending.validate_for_game(Game::Poe2, None, resolve);
-    assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].key, Some(SettingKey::LongPressMs));
+    assert!(saved.contains("min_quantity = 10 # 보존\r\n"));
 }
 
 #[test]
@@ -2253,61 +2121,6 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
 }
 
 #[test]
-fn validate_names_the_other_map_mod_list_in_korean() {
-    let id = exile_core::map_info::rules(exile_core::game::Game::Poe1)[0]
-        .id
-        .to_owned();
-    let mut pending = Settings::default();
-    pending.map_info.critical = vec![id.clone()];
-    pending.map_info.warn = vec![id.clone()];
-    pending.map_info.ignored = vec![id.clone()];
-    let mut errors: Vec<_> = validate(&pending, None, resolve)
-        .into_iter()
-        .map(|error| (error.key.unwrap(), error.message))
-        .collect();
-    errors.sort_by_key(|(key, _)| key.name());
-    assert_eq!(
-        errors,
-        [
-            (
-                SettingKey::MapInfoCritical,
-                format!("지도 모드 규칙 ID {id}이(가) 주의 목록에도 있습니다")
-            ),
-            (
-                SettingKey::MapInfoIgnored,
-                format!("지도 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
-            ),
-            (
-                SettingKey::MapInfoWarn,
-                format!("지도 모드 규칙 ID {id}이(가) 치명 목록에도 있습니다")
-            ),
-        ]
-    );
-
-    pending.map_info.warn.clear();
-    let errors: Vec<_> = validate(&pending, None, resolve)
-        .into_iter()
-        .filter(|error| error.key == Some(SettingKey::MapInfoCritical))
-        .map(|error| error.message)
-        .collect();
-    assert_eq!(
-        errors,
-        [format!(
-            "지도 모드 규칙 ID {id}이(가) 무해 목록에도 있습니다"
-        )]
-    );
-
-    pending.map_info.warn = vec!["no_such_rule".into()];
-    pending.map_info.ignored.clear();
-    assert!(
-        validate(&pending, None, resolve)
-            .iter()
-            .any(|error| error.key == Some(SettingKey::MapInfoWarn)
-                && error.message == "알 수 없는 지도 모드 규칙 ID: no_such_rule")
-    );
-}
-
-#[test]
 fn range_messages_pick_the_particle_for_the_number() {
     assert_eq!(
         SettingsSaveError::InvalidFontSize(5).to_string(),
@@ -2528,25 +2341,5 @@ fn poe1_only_recall_key_conflicts_are_checked_when_saving_from_poe2() {
     assert!(matches!(
         save_settings(&path, &base, &pending, resolve),
         Err(SettingsSaveError::Binding(BindingError::Conflict { .. }))
-    ));
-}
-
-#[test]
-fn map_override_save_keeps_existing_other_game_conflicts() {
-    let dir = TestDir::new();
-    let file = dir.file();
-    let before = "[map_info]\ncritical = ['crit']\nwarn = ['crit']\n";
-    fs::write(&file, before).unwrap();
-    let base = Settings::parse(&file, before).unwrap();
-    let mut pending = base.clone();
-    pending.map_info.ignored.push("poe2_max_res".into());
-    let saved = save_edits(&file, &changed_edits(&base, &pending)).unwrap();
-    assert_eq!(saved.map_info.ignored, ["poe2_max_res"]);
-
-    let mut pending = saved.clone();
-    pending.map_info.warn.push("poe2_max_res".into());
-    assert!(matches!(
-        save_edits(&file, &changed_edits(&saved, &pending)),
-        Err(SettingsSaveError::InvalidMapInfoOverride(_))
     ));
 }

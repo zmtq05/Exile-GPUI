@@ -14,7 +14,7 @@ use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::fields::changed_values;
-use super::validate::{build_shared_tables, check_game_executables, map_info_errors};
+use super::validate::{build_shared_tables, check_game_executables};
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
     OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, changed_edits,
@@ -71,9 +71,6 @@ custom = ["/exit", "/dnd"]
 
 [map_info]
 enabled = true
-critical = []
-warn = []
-ignored = []
 min_quantity = 0
 min_rarity = 0
 min_pack_size = 0
@@ -492,14 +489,13 @@ fn save_with_retry(
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
-        let (original, old_layout, old_map_errors) = match fs::read_to_string(path) {
+        let (original, old_layout) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-                let old_map_errors = map_info_errors(&old.map_info, None);
-                (Some(text), old.hotkeys.zone_layout, old_map_errors)
+                (Some(text), old.hotkeys.zone_layout)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None, Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(error) => return Err(SettingsSaveError::Read(error)),
         };
         let mut text = original
@@ -509,14 +505,6 @@ fn save_with_retry(
         edit_settings_text(&mut text, edits, old_layout)?;
         let mut parsed =
             Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-        if edits.iter().any(|edit| {
-            edit.section == "map_info" && matches!(edit.key, "critical" | "warn" | "ignored")
-        }) && let Some(error) = map_info_errors(&parsed.map_info, None)
-            .into_iter()
-            .find(|error| !old_map_errors.contains(error))
-        {
-            return Err(SettingsSaveError::InvalidMapInfoOverride(error.message));
-        }
         validate(&mut parsed)?;
         let expected = original.as_deref().map(str::as_bytes);
         if save_atomic_if_matches(path, expected, text.as_bytes())? == ConditionalSave::Saved {

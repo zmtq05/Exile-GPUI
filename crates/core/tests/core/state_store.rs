@@ -39,53 +39,72 @@ fn slot_level_round_trips_with_format_two_and_is_omitted_when_unknown() {
 }
 
 #[test]
-fn slot_map_mod_dangers_round_trip_and_are_omitted_when_empty() {
-    use exile_core::map_info::ModDanger;
-    let default = SlotState::default();
-    assert!(
-        serde_json::to_value(&default)
-            .unwrap()
-            .get("map_mod_dangers")
-            .is_none()
+fn presets_are_separate_from_slots() {
+    use exile_core::state::*;
+    let slot = serde_json::to_value(SlotState::default()).unwrap();
+    assert!(slot.get("map_mod_dangers").is_none() && slot.get("betrayal_ranks").is_none());
+    let mut book = MapModPresets::default();
+    assert_eq!(
+        book.add(" ", Default::default()),
+        Err(PresetError::EmptyName)
     );
-    let mut slot = default;
-    slot.map_mod_dangers
-        .insert("reflect_phys".into(), ModDanger::Safe);
-    slot.map_mod_dangers
-        .insert("no_regen".into(), ModDanger::Critical);
-    let saved = serde_json::to_value(&slot).unwrap();
-    assert_eq!(saved["map_mod_dangers"]["reflect_phys"], "safe");
-    assert_eq!(saved["map_mod_dangers"]["no_regen"], "critical");
-    assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
+    assert_eq!(
+        book.duplicate_active(&"가".repeat(25)),
+        Err(PresetError::NameTooLong)
+    );
+    assert_eq!(
+        book.delete(DEFAULT_PRESET_ID),
+        Err(PresetError::CannotDeleteDefault)
+    );
+    assert_eq!(
+        book.set_active_danger("bad", None),
+        Err(PresetError::UnknownMapMod)
+    );
+    assert_eq!(
+        book.set_active_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe)),
+        Ok(true)
+    );
+    let id = book.duplicate_active(" 복사 ").unwrap();
+    assert_eq!(book.active_id(), id);
+    assert_eq!(book.select(&id), Ok(false));
+    assert_eq!(book.select("missing"), Err(PresetError::NotFound));
+    assert_eq!(book.select(DEFAULT_PRESET_ID), Ok(true));
+    assert_eq!(book.select(&id), Ok(true));
+    assert_eq!(book.rename(&id, "복사"), Ok(false));
+    assert!(book.reset_active());
+    book.delete(&id).unwrap();
+    assert_eq!(book.active_id(), DEFAULT_PRESET_ID);
+    assert_eq!(book.active().data.len(), 1);
+    assert_eq!(
+        book.set_active_danger(
+            "reflect_phys",
+            exile_core::map_info::default_danger("reflect_phys")
+        ),
+        Ok(true)
+    );
+    assert!(book.active().data.is_empty());
+    assert_eq!(book.set_active_danger("reflect_phys", None), Ok(false));
+    while book.can_add() {
+        book.duplicate_active("추가").unwrap();
+    }
+    assert_eq!(book.presets().len(), 9);
+    assert_eq!(book.duplicate_active("초과"), Err(PresetError::Full));
 }
+
 #[test]
-fn slot_betrayal_ranks_round_trip_as_numbers_and_are_omitted_until_set() {
-    use exile_core::cheatsheets::RewardRank;
-    let default = SlotState::default();
-    assert!(
-        serde_json::to_value(&default)
-            .unwrap()
-            .get("betrayal_ranks")
-            .is_none()
-    );
-    let mut slot = default;
-    slot.betrayal_ranks = Some(BTreeMap::from([
-        ("Tora/research".into(), RewardRank::First),
-        ("Vorici/fortification".into(), RewardRank::Third),
-    ]));
-    let saved = serde_json::to_value(&slot).unwrap();
-    assert_eq!(saved["betrayal_ranks"]["Tora/research"], 1);
-    assert_eq!(saved["betrayal_ranks"]["Vorici/fortification"], 3);
-    assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
-
-    slot.betrayal_ranks = Some(BTreeMap::new());
-    let saved = serde_json::to_value(&slot).unwrap();
-    assert_eq!(saved["betrayal_ranks"], serde_json::json!({}));
-    assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
-
-    let mut invalid = serde_json::to_value(&slot).unwrap();
-    invalid["betrayal_ranks"] = serde_json::json!({ "Tora/research": 4 });
-    assert!(serde_json::from_value::<SlotState>(invalid).is_err());
+fn explicit_empty_ranks_survive_reload() {
+    use exile_core::state::BetrayalPresets;
+    let mut book = BetrayalPresets::default();
+    assert_eq!(book.active().data, None);
+    for key in exile_core::cheatsheets::default_reward_ranks().into_keys() {
+        assert!(book.set_active_rank(key, None));
+    }
+    let mut restored: BetrayalPresets =
+        serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+    assert_eq!(restored.active().data, Some(BTreeMap::new()));
+    assert!(restored.reset_active_ranks());
+    assert_eq!(restored.active().data, None);
+    assert!(!restored.reset_active_ranks());
 }
 
 impl TestDir {
@@ -885,4 +904,54 @@ fn campaign_timer_sum_boundary_uses_broken_slot_path() {
             assert_eq!(fs::read(backup.path()).unwrap(), bytes, "step={step}");
         }
     }
+}
+
+#[test]
+fn invalid_preset_books_are_rejected_and_broken_files_preserved() {
+    use exile_core::state::MapModPresets;
+    use serde_json::json;
+    let valid = serde_json::to_value(MapModPresets::default()).unwrap();
+    let entry = &valid["presets"][0];
+    let mut oversized = vec![entry.clone()];
+    for n in 1..10 {
+        let mut extra = entry.clone();
+        extra["id"] = json!(format!("p{n}"));
+        oversized.push(extra);
+    }
+    for (field, value) in [
+        ("format_version", json!(2)),
+        ("presets", json!([])),
+        ("presets", json!(oversized)),
+        ("presets", json!([entry, entry])),
+        ("active", json!("missing")),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        assert!(
+            serde_json::from_value::<MapModPresets>(invalid).is_err(),
+            "{field}"
+        );
+    }
+    let mut invalid = valid;
+    invalid["active"] = json!("other");
+    invalid["presets"][0]["id"] = json!("other");
+    let dir = TestDir::new();
+    let bytes = serde_json::to_vec(&invalid).unwrap();
+    save_atomic_bytes(&dir.file(), &bytes).unwrap();
+    let loaded = load_or_default::<MapModPresets>(&dir.file());
+    assert_eq!(loaded.value, MapModPresets::default());
+    assert!(!dir.file().exists());
+    let backup = fs::read_dir(dir.file().parent().unwrap())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert!(
+        backup
+            .file_name()
+            .to_str()
+            .unwrap()
+            .starts_with("test.json.broken-")
+    );
+    assert_eq!(fs::read(backup.path()).unwrap(), bytes);
 }

@@ -141,7 +141,7 @@ pub enum LayoutAction {
     Reset,
 }
 
-pub(crate) const LAYOUT_DIGITS: u64 = crate::ui::map_info::MAP_RANK_DIGITS - 1;
+pub(crate) const LAYOUT_DIGITS: u64 = (u64::MAX >> 4) - 1;
 
 const THUMB_WEIGHT: f32 = 0.23;
 const THUMBS_PER_ROW: usize = 4;

@@ -25,6 +25,7 @@ pub mod menu_widget;
 pub mod notepad;
 pub mod pending_settings;
 pub mod pob_notes;
+pub(crate) mod rank_digit;
 
 pub mod search_menu;
 pub mod settings_window;

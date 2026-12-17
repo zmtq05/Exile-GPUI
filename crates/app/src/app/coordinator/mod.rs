@@ -92,6 +92,8 @@ struct Coordinator {
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
+    presets: Entity<crate::presets::PresetModel>,
+    presets_changed: Rc<Cell<bool>>,
     pob_notes: Entity<PobNotesView>,
     menu: Entity<SearchMenu>,
     calibration: Calibration,
@@ -412,6 +414,7 @@ pub(super) fn start(
         }
     });
     let Startup {
+        presets,
         search,
         watch,
         copy_files,
@@ -446,7 +449,21 @@ pub(super) fn start(
         ),
         None => (None, None),
     };
+    let presets = cx.new(|_| presets);
+    let presets_changed = Rc::new(Cell::new(false));
+    let changed = presets_changed.clone();
+    let preset_queue = queue.clone();
+    let wake = menu_tx.clone();
+    let preset_observer = cx.observe(&presets, move |presets, cx| {
+        if let Some(queue) = preset_queue.borrow().as_ref() {
+            presets.update(cx, |model, _| model.enqueue_dirty(queue, Instant::now()));
+        }
+        if !changed.replace(true) {
+            let _ = wake.try_send(MenuInput::PresetsChanged);
+        }
+    });
     let settings_wiring = SettingsWiring {
+        presets: presets.clone(),
         qol,
         model: model.clone(),
         slots: slots.clone(),
@@ -497,6 +514,7 @@ pub(super) fn start(
         },
     );
     let subscriptions = vec![
+        preset_observer,
         observer,
         campaign_settings,
         restart_subscription,
@@ -544,6 +562,8 @@ pub(super) fn start(
         settings,
         tray,
         model,
+        presets,
+        presets_changed,
         menu,
         calibration: Calibration {
             view: calibrate,

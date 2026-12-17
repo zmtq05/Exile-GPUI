@@ -12,10 +12,10 @@ use crate::{
         windows::{Attached, reset_wheel, submit_search},
     },
     omni::{self, MenuEffect},
-    session::{NoticeLevel, Session, UiNotice},
+    session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::Input as AcquireInput,
-        cheatsheets::{CheatSheetEvent, RankCell},
+        cheatsheets::CheatSheetEvent,
         map_info::{MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetActive, WidgetCommand, WidgetModules},
     },
@@ -277,66 +277,44 @@ impl Coordinator {
             return;
         }
         match event {
+            CheatSheetEvent::SelectPreset(id) => {
+                self.edit_preset(cx, |model| model.select_betrayal_preset(&id))
+            }
             CheatSheetEvent::Close => self.close_cheatsheet(cx),
             CheatSheetEvent::DigitKeys(count) => {
                 self.handle_cheatsheet_digits(window_id, generation, count);
             }
-            CheatSheetEvent::Hover(cell) => {
+            CheatSheetEvent::Hover(id) => {
                 if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-                    popup.hover_rank(cell);
+                    popup.hover_rank(cx, id);
                 }
                 self.publish_shared_digits();
             }
             CheatSheetEvent::Rank(cell, rank) => {
                 if let Some(key) = cell.key() {
-                    self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, rank));
+                    self.edit_preset(cx, |model| model.set_active_betrayal_rank(key, rank));
                 }
             }
             CheatSheetEvent::ResetRanks => {
-                self.edit_betrayal_ranks(cx, Session::reset_betrayal_ranks);
+                self.edit_preset(cx, crate::presets::PresetModel::reset_active_betrayal_ranks);
             }
         }
     }
 
-    fn edit_betrayal_ranks(
+    fn edit_preset(
         &mut self,
         cx: &mut AsyncApp,
-        edit: impl FnOnce(&mut Session) -> Result<bool, UiNotice>,
+        edit: impl FnOnce(&mut crate::presets::PresetModel) -> Result<bool, UiNotice>,
     ) {
-        let result = self.model.update(cx, |model, cx| {
-            let result = edit(&mut model.session);
+        let result = self.presets.update(cx, |model, cx| {
+            let result = edit(model);
             if matches!(result, Ok(true)) {
                 cx.notify();
             }
-            result.map(|_| model.session.active_state().betrayal_ranks.clone())
+            result
         });
-        match result {
-            Ok(ranks) => {
-                if let Some(popup) = self.overlays.cheatsheet.as_ref() {
-                    popup.set_ranks(cx, ranks);
-                }
-            }
-            Err(notice) => self.windows.notices.push(notice),
-        }
-    }
-
-    pub(super) fn handle_betrayal_rank_digit(
-        &mut self,
-        cx: &mut AsyncApp,
-        cell: RankCell,
-        index: usize,
-        generation: u64,
-    ) {
-        if self.foreground_epoch.accepts(generation)
-            && let Some(&rank) = RewardRank::ALL.get(index)
-            && self
-                .overlays
-                .cheatsheet
-                .as_ref()
-                .is_some_and(|popup| popup.still_targets(cx, cell))
-            && let Some(key) = cell.key()
-        {
-            self.edit_betrayal_ranks(cx, |session| session.set_betrayal_rank(key, Some(rank)));
+        if let Err(notice) = result {
+            self.windows.notices.push(notice);
         }
     }
 
@@ -396,9 +374,13 @@ impl Coordinator {
             return None;
         }
         match event {
+            MapInfoEvent::SelectPreset(id) => {
+                self.edit_preset(cx, |model| model.select_map_mod_preset(&id));
+                return None;
+            }
             MapInfoEvent::Hover(id) => {
                 if let Some((popup, _)) = &mut self.overlays.map_info {
-                    popup.hover_rank(id);
+                    popup.hover_rank(cx, id);
                 }
                 self.publish_shared_digits();
                 return None;
@@ -407,7 +389,7 @@ impl Coordinator {
                 self.rank_map_mod(cx, id, danger);
                 return None;
             }
-            _ => {}
+            MapInfoEvent::Close | MapInfoEvent::OpenItemLinks | MapInfoEvent::Copy => {}
         }
         if event == MapInfoEvent::Copy {
             if let Some(summary) = self
@@ -480,8 +462,8 @@ impl Coordinator {
         id: &'static str,
         danger: Option<exile_core::map_info::ModDanger>,
     ) {
-        let result = self.model.update(cx, |model, cx| {
-            let result = model.session.set_map_mod_danger(id, danger);
+        let result = self.presets.update(cx, |model, cx| {
+            let result = model.set_active_map_mod_danger(id, danger);
             if matches!(result, Ok(true)) {
                 cx.notify();
             }
@@ -491,28 +473,47 @@ impl Coordinator {
             self.windows.notices.push(notice);
             return;
         }
-        let shown =
-            danger.or_else(|| exile_core::map_info::global_danger(id, &self.settings.map_info));
+        let shown = danger.or_else(|| exile_core::map_info::default_danger(id));
         if let (Some(shown), Some((popup, _))) = (shown, &self.overlays.map_info) {
             popup.set_danger(cx, id, shown);
         }
     }
 
-    pub(super) fn handle_map_rank_digit(
+    pub(super) fn handle_rank_digit(
         &mut self,
         cx: &mut AsyncApp,
+        id: u64,
         index: usize,
         generation: u64,
     ) {
-        if self.foreground_epoch.accepts(generation)
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        if let Some((popup, _)) = self.overlays.map_info.as_ref()
             && let Some(&danger) = RANK_KEYS.get(index)
-            && let Some(hovered) = self
-                .overlays
-                .map_info
-                .as_ref()
-                .and_then(|(popup, _)| popup.rank_hover())
+            && let Some(mod_id) = self.presets.read_with(cx, |model, app| {
+                popup.resolve_rank_digit(
+                    app,
+                    id,
+                    model.map_mod_book().active_id(),
+                    model.map_mod_revision(),
+                )
+            })
         {
-            self.rank_map_mod(cx, hovered, Some(danger));
+            self.rank_map_mod(cx, mod_id, Some(danger));
+        } else if let Some(popup) = self.overlays.cheatsheet.as_ref()
+            && let Some(&rank) = RewardRank::ALL.get(index)
+            && let Some(cell) = self.presets.read_with(cx, |model, app| {
+                popup.resolve_rank_digit(
+                    app,
+                    id,
+                    model.betrayal_book().active_id(),
+                    model.betrayal_revision(),
+                )
+            })
+            && let Some(key) = cell.key()
+        {
+            self.edit_preset(cx, |model| model.set_active_betrayal_rank(key, Some(rank)));
         }
     }
 

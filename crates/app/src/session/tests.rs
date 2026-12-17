@@ -791,34 +791,6 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
 }
 
 #[test]
-fn reimport_keeps_the_character_map_mod_dangers() {
-    use exile_core::map_info::ModDanger;
-    let pack = Arc::new(mini_pack());
-    let guide = valid_guide();
-    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    assert_eq!(
-        session.set_map_mod_danger("reflect_phys", Some(ModDanger::Safe)),
-        Ok(true)
-    );
-    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
-    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
-    let token = session.begin_import(ImportTarget::Current).unwrap();
-    assert!(session.finish_import(
-        token,
-        Ok(ImportedPob {
-            raw: raw.into(),
-            pob
-        }),
-        "fixture"
-    ));
-    assert_eq!(
-        session.active_state().map_mod_dangers.get("reflect_phys"),
-        Some(&ModDanger::Safe)
-    );
-}
-
-#[test]
 fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
     use exile_core::{datapack::AreaEntry, settings::VendorAlert};
 
@@ -1120,69 +1092,6 @@ fn ambiguous_town_books_leave_the_manual_checklist_untouched() {
     session.set_permanent_bonus("lute", true).unwrap();
     session.set_permanent_bonus("last-letter", true).unwrap();
     assert_eq!(session.active_state().permanent_bonuses.len(), 2);
-}
-
-#[test]
-fn map_mod_dangers_are_set_per_character_and_reset_to_global() {
-    use exile_core::map_info::ModDanger;
-    let mut session = reward_test_session();
-    assert_eq!(
-        session.set_map_mod_danger("reflect_phys", Some(ModDanger::Safe)),
-        Ok(true)
-    );
-    assert_eq!(
-        session.set_map_mod_danger("reflect_phys", Some(ModDanger::Safe)),
-        Ok(false)
-    );
-    assert_eq!(
-        session.active_state().map_mod_dangers.get("reflect_phys"),
-        Some(&ModDanger::Safe)
-    );
-    assert_eq!(session.set_map_mod_danger("reflect_phys", None), Ok(true));
-    assert_eq!(session.set_map_mod_danger("reflect_phys", None), Ok(false));
-    assert!(session.active_state().map_mod_dangers.is_empty());
-}
-
-#[test]
-fn betrayal_ranks_start_from_defaults_per_character_and_reset() {
-    use exile_core::cheatsheets::{RewardRank, default_reward_ranks};
-    let mut session = reward_test_session();
-    assert_eq!(session.active_state().betrayal_ranks, None);
-    let default_key = default_reward_ranks().into_keys().next().unwrap();
-    assert_eq!(
-        session.set_betrayal_rank(default_key.clone(), Some(RewardRank::First)),
-        Ok(false)
-    );
-    assert_eq!(session.active_state().betrayal_ranks, None);
-
-    assert_eq!(
-        session.set_betrayal_rank("Vorici/intervention".into(), Some(RewardRank::Second)),
-        Ok(true)
-    );
-    let ranks = session.active_state().betrayal_ranks.clone().unwrap();
-    assert_eq!(ranks.get("Vorici/intervention"), Some(&RewardRank::Second));
-    assert_eq!(ranks.get(&default_key), Some(&RewardRank::First));
-
-    assert_eq!(
-        session.set_betrayal_rank(default_key.clone(), None),
-        Ok(true)
-    );
-    assert_eq!(
-        session.set_betrayal_rank(default_key.clone(), None),
-        Ok(false)
-    );
-    assert!(
-        !session
-            .active_state()
-            .betrayal_ranks
-            .as_ref()
-            .unwrap()
-            .contains_key(&default_key)
-    );
-
-    assert_eq!(session.reset_betrayal_ranks(), Ok(true));
-    assert_eq!(session.reset_betrayal_ranks(), Ok(false));
-    assert_eq!(session.active_state().betrayal_ranks, None);
 }
 
 #[test]

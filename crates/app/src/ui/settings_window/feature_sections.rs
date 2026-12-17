@@ -301,6 +301,9 @@ impl SettingsWindow {
                 )
                 .when(!enabled, |group| group.opacity(0.55)),
             )
+            .when(self.edits.pending.game() == exile_core::game::Game::Poe1, |sections| {
+                sections.child(self.preset_card(super::PresetKind::Betrayal, scale, cx))
+            })
             .child(
                 widgets::settings_card_rows(
                         [

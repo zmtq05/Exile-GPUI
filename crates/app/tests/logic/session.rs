@@ -1636,8 +1636,6 @@ fn duplicate_slot_copies_the_build_into_a_fresh_run() {
     assert_eq!(copy.tree_selection, vec![true, false]);
     assert!(copy.gem_cut_only_eligible);
     assert_eq!(copy.gem_choices, original.gem_choices);
-    assert_eq!(copy.map_mod_dangers, original.map_mod_dangers);
-    assert_eq!(copy.betrayal_ranks, original.betrayal_ranks);
     assert_eq!(copy.last_league, None);
     assert!(copy.character_name.is_empty());
     assert_eq!(copy.last_level, None);

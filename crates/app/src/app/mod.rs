@@ -467,6 +467,7 @@ fn saved_at(time: SystemTime) -> String {
 }
 
 struct Startup {
+    presets: crate::presets::PresetModel,
     search: SearchStrings,
     watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
     copy_files: Option<CopyNoticeFiles>,
@@ -476,6 +477,7 @@ struct Startup {
 }
 
 enum MenuInput {
+    PresetsChanged,
     DatapackReady {
         patch: String,
     },
@@ -590,16 +592,12 @@ enum MenuInput {
         event: AcquireInput,
         generation: u64,
     },
-    MapRankDigit {
+    RankDigit {
+        id: u64,
         index: usize,
         generation: u64,
     },
     CheatSheetDigit {
-        index: usize,
-        generation: u64,
-    },
-    BetrayalRankDigit {
-        cell: crate::ui::cheatsheets::RankCell,
         index: usize,
         generation: u64,
     },
@@ -900,8 +898,11 @@ fn load_startup_files(
         pack_dir: pack.dir.clone(),
         copies_file: dirs.guide_copies_file.clone(),
     });
+    let (presets, preset_notices) = crate::presets::PresetModel::load(&dirs.state);
+    notices.extend(preset_notices.into_iter().map(PublishedNotice::capture));
     Ok((
         Startup {
+            presets,
             search,
             watch,
             copy_files,

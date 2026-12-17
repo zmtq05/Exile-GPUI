@@ -27,6 +27,7 @@ use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 use super::{
     guide_hint::{DecodedPicture, load_picture},
     keep_all::keep_all,
+    rank_digit::RankDigit,
     theme::{self, Theme},
     widgets::{self, ButtonKind, is_left_click},
 };
@@ -169,9 +170,6 @@ fn user_sheet_limits() -> image::Limits {
     limits
 }
 
-const BETRAYAL_RANK_DIGITS: u64 = u64::MAX >> 5;
-const RANK_CELL_COLUMNS: usize = 8;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RankCell {
     pub row: usize,
@@ -179,29 +177,17 @@ pub struct RankCell {
 }
 
 impl RankCell {
-    pub fn digit_id(self) -> u64 {
-        BETRAYAL_RANK_DIGITS + (self.row * RANK_CELL_COLUMNS + self.col) as u64
-    }
-
-    pub fn from_digit_id(id: u64) -> Option<Self> {
-        let offset = usize::try_from(id.checked_sub(BETRAYAL_RANK_DIGITS)?).ok()?;
-        let cell = Self {
-            row: offset / RANK_CELL_COLUMNS,
-            col: offset % RANK_CELL_COLUMNS,
-        };
-        cell.key().is_some().then_some(cell)
-    }
-
     pub fn key(self) -> Option<String> {
         let row = sheet(SheetTab::Betrayal).rows.get(self.row)?;
         Some(reward_key(row, row.cells.get(self.col)?))
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheatSheetEvent {
+    SelectPreset(String),
     Close,
-    Hover(Option<RankCell>),
+    Hover(Option<u64>),
     Rank(RankCell, Option<RewardRank>),
     ResetRanks,
     DigitKeys(u8),
@@ -219,6 +205,7 @@ enum ActiveTab {
 }
 
 pub struct CheatSheetView {
+    presets: Vec<crate::presets::PresetChip>,
     game: Game,
     active_tab: ActiveTab,
     last_builtin: SheetTab,
@@ -231,7 +218,8 @@ pub struct CheatSheetView {
     scroll: ScrollHandle,
     ranks: Option<RewardRanks>,
     cell_hover: Option<RankCell>,
-    ranked: Option<RankCell>,
+    ranked: Option<RankDigit<RankCell>>,
+    preset_revision: u64,
     user_dir: Option<PathBuf>,
     clipboard: ClipboardReader,
     paste_task: Option<Task<()>>,
@@ -241,6 +229,37 @@ pub struct CheatSheetView {
 }
 
 impl CheatSheetView {
+    fn rank_digit_id(&self) -> Option<u64> {
+        self.ranked.as_ref().map(|digit| digit.id)
+    }
+
+    fn resolve_rank_digit(&self, id: u64, preset: &str, revision: u64) -> Option<RankCell> {
+        self.ranked
+            .as_ref()?
+            .resolve(id, self.rank_target(), preset, revision)
+    }
+
+    pub fn with_presets(mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> Self {
+        self.presets = presets;
+        self.preset_revision = revision;
+        self
+    }
+
+    fn set_betrayal_presets(
+        &mut self,
+        presets: Vec<crate::presets::PresetChip>,
+        revision: u64,
+    ) -> bool {
+        let switched = self.preset_revision != revision;
+        self.presets = presets;
+        self.preset_revision = revision;
+        if switched {
+            self.cell_hover = None;
+            self.ranked = None;
+        }
+        switched
+    }
+
     pub fn new(game: Game, initial_tab: SheetTab) -> Self {
         let tabs = SheetTab::for_game(game);
         let initial_tab = if tabs.contains(&initial_tab) {
@@ -249,6 +268,7 @@ impl CheatSheetView {
             tabs[0]
         };
         Self {
+            presets: Vec::new(),
             game,
             active_tab: ActiveTab::Builtin(initial_tab),
             last_builtin: initial_tab,
@@ -262,6 +282,7 @@ impl CheatSheetView {
             ranks: None,
             cell_hover: None,
             ranked: None,
+            preset_revision: 0,
             user_dir: None,
             clipboard: read_clipboard_image,
             paste_task: None,
@@ -339,10 +360,15 @@ impl CheatSheetView {
             .cell_hover
             .filter(|_| self.active_tab == ActiveTab::Builtin(SheetTab::Betrayal))
             .filter(|_| window.is_window_hovered());
-        if self.ranked != ranked {
-            self.ranked = ranked;
-            cx.emit(CheatSheetEvent::Hover(ranked));
+        if self.ranked.as_ref().map(|digit| digit.target) != ranked {
+            self.arm_rank_digit(ranked);
+            cx.emit(CheatSheetEvent::Hover(self.rank_digit_id()));
         }
+    }
+
+    fn arm_rank_digit(&mut self, ranked: Option<RankCell>) {
+        self.ranked =
+            ranked.and_then(|cell| RankDigit::new(cell, &self.presets, self.preset_revision));
     }
 
     pub fn with_user_sheets(mut self, sheets: Vec<UserSheetEntry>) -> Self {
@@ -995,6 +1021,35 @@ impl Render for CheatSheetView {
                                 .map(|word| div().flex_shrink_0().whitespace_nowrap().child(word)),
                         ),
                 )
+                .when(
+                    betrayal && self.game == Game::Poe1 && self.presets.len() >= 2,
+                    |col| {
+                        col.child(
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .flex_wrap()
+                                .gap(theme.px(4., scale))
+                                .children(self.presets.iter().map(|chip| {
+                                    let id = chip.id.clone();
+                                    let active = chip.active;
+                                    let selector = format!("betrayal-preset-{id}");
+                                    widgets::filter_chip(chip.name.clone(), active, theme, scale)
+                                        .id(selector.clone())
+                                        .debug_selector(move || selector.clone())
+                                        .on_click(cx.listener(
+                                            move |_, event: &ClickEvent, _, cx| {
+                                                if is_left_click(event) && !active {
+                                                    cx.emit(CheatSheetEvent::SelectPreset(
+                                                        id.clone(),
+                                                    ));
+                                                }
+                                            },
+                                        ))
+                                })),
+                        )
+                    },
+                )
                 .child(
                     div()
                         .flex()
@@ -1168,7 +1223,7 @@ impl Render for CheatSheetView {
 
 pub(crate) struct CheatSheetWindow {
     window: OverlayWindow<CheatSheetView>,
-    rank_hover: Option<RankCell>,
+    rank_hover: Option<u64>,
     _subscription: Subscription,
     pub(crate) generation: u64,
     placed: Option<PhysicalRect>,
@@ -1203,9 +1258,12 @@ impl CheatSheetWindow {
             let rect = cheat_sheet_rect(client, font_size);
             open_hidden_overlay(cx, rect, scale, |window, cx| {
                 let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(id, event);
-                }));
+                subscription = Some(cx.subscribe(
+                    &cx.entity(),
+                    move |_, _, event: &CheatSheetEvent, _| {
+                        on_event(id, event.clone());
+                    },
+                ));
                 view.start_initial_sheet_scan(cx);
                 view
             })
@@ -1228,19 +1286,54 @@ impl CheatSheetWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn still_targets(&self, cx: &mut AsyncApp, cell: RankCell) -> bool {
+    pub(crate) fn resolve_rank_digit(
+        &self,
+        cx: &gpui::App,
+        id: u64,
+        preset: &str,
+        revision: u64,
+    ) -> Option<RankCell> {
+        if self.rank_hover != Some(id) {
+            return None;
+        }
         self.window
             .handle()
-            .read_with(&*cx, |view, _| view.rank_target() == Some(cell))
-            .unwrap_or(false)
+            .read_with(cx, |view, _| view.resolve_rank_digit(id, preset, revision))
+            .ok()
+            .flatten()
     }
 
-    pub(crate) fn rank_hover(&self) -> Option<RankCell> {
+    pub(crate) fn rank_hover(&self) -> Option<u64> {
         self.rank_hover
     }
 
-    pub(crate) fn hover_rank(&mut self, cell: Option<RankCell>) {
-        self.rank_hover = cell;
+    pub(crate) fn hover_rank(&mut self, cx: &mut AsyncApp, id: Option<u64>) {
+        self.rank_hover = id.filter(|&id| {
+            self.window
+                .handle()
+                .read_with(&*cx, |view, _| view.rank_digit_id() == Some(id))
+                .unwrap_or(false)
+        });
+    }
+
+    pub(crate) fn set_betrayal_presets(
+        &mut self,
+        cx: &mut AsyncApp,
+        presets: Vec<crate::presets::PresetChip>,
+        revision: u64,
+    ) {
+        let switched = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| {
+                let switched = view.set_betrayal_presets(presets, revision);
+                cx.notify();
+                switched
+            })
+            .unwrap_or(true);
+        if switched {
+            self.rank_hover = None;
+        }
     }
 
     pub(crate) fn set_ranks(&self, cx: &mut AsyncApp, ranks: Option<RewardRanks>) {
@@ -1304,6 +1397,75 @@ impl CheatSheetWindow {
         }
         self.window.close(cx);
     }
+}
+
+#[test]
+fn each_betrayal_reward_arms_its_own_digit_id() {
+    let mut view = CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_presets(
+        vec![crate::presets::PresetChip {
+            id: "a".into(),
+            name: "a".into(),
+            active: true,
+        }],
+        0,
+    );
+    let mut last = None;
+    for cell in [RankCell { row: 2, col: 2 }, RankCell { row: 0, col: 0 }] {
+        view.cell_hover = Some(cell);
+        view.arm_rank_digit(Some(cell));
+        let id = view.rank_digit_id().unwrap();
+        assert!(super::rank_digit::is_rank_digit(id));
+        assert_ne!(last, Some(id));
+        assert_eq!(view.resolve_rank_digit(id, "a", 0), Some(cell));
+        last = Some(id);
+    }
+    assert!(!super::rank_digit::is_rank_digit(u64::MAX >> 4));
+    assert!(!super::rank_digit::is_rank_digit(7));
+    assert_eq!(RankCell { row: 999, col: 0 }.key(), None);
+}
+
+#[test]
+fn delayed_rank_digit_cannot_follow_a_betrayal_preset_switch() {
+    let chip = |id: &str| crate::presets::PresetChip {
+        id: id.into(),
+        name: id.into(),
+        active: true,
+    };
+    let mut view =
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_presets(vec![chip("a")], 0);
+    let cell = RankCell { row: 0, col: 0 };
+    view.cell_hover = Some(cell);
+    view.arm_rank_digit(Some(cell));
+    let digit = view.rank_digit_id().unwrap();
+    assert_eq!(view.resolve_rank_digit(digit, "a", 0), Some(cell));
+    assert_eq!(view.resolve_rank_digit(digit, "a", 2), None);
+    assert_eq!(view.resolve_rank_digit(digit, "b", 0), None);
+    assert!(view.set_betrayal_presets(vec![chip("b")], 1));
+    view.cell_hover = Some(cell);
+    view.arm_rank_digit(Some(cell));
+    assert_eq!(view.resolve_rank_digit(digit, "b", 1), None);
+    assert_eq!(
+        view.resolve_rank_digit(view.rank_digit_id().unwrap(), "b", 1),
+        Some(cell)
+    );
+}
+
+#[test]
+fn switching_betrayal_presets_releases_queued_digit_target() {
+    let chip = |id: &str| crate::presets::PresetChip {
+        id: id.into(),
+        name: id.into(),
+        active: true,
+    };
+    let mut view =
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_presets(vec![chip("a")], 0);
+    let cell = RankCell { row: 0, col: 0 };
+    view.cell_hover = Some(cell);
+    view.arm_rank_digit(Some(cell));
+    assert_eq!(view.rank_target(), Some(cell));
+    assert!(view.set_betrayal_presets(vec![chip("b")], 1));
+    assert_eq!(view.rank_target(), None);
+    assert_eq!(view.ranked, None);
 }
 
 #[cfg(test)]
