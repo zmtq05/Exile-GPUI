@@ -760,10 +760,10 @@ impl Session {
     pub fn guide_warning(&self) -> Option<Cow<'static, str>> {
         let warning = match self.log_status {
             LogStatus::Unreadable { .. } => {
-                "게임 로그를 읽지 못합니다. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+                "게임 로그를 읽지 못합니다. 설정 > 고급의 로그 파일을 확인하세요"
             }
             LogStatus::Stale { .. } => {
-                "게임이 이 로그에 쓰지 않습니다. 가이드가 자동으로 넘어가지 않습니다. [paths] log_file을 확인하세요"
+                "게임 로그가 갱신되지 않습니다. 설정 > 고급의 로그 파일을 확인하세요"
             }
             LogStatus::Healthy => {
                 return matches!(self.patch, PatchState::DifferentMinor { .. })
