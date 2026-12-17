@@ -24,8 +24,8 @@ pub struct Pob {
     pub ascendancy: Option<AscendancyId>,
     pub bandit: Bandit,
     pub active_skill_set: Option<u32>,
-    /// `(skill set index, group index)` of PoB's main skill group, from `mainSocketGroup`.
-    pub main_group: Option<(usize, usize)>,
+    /// PoB's main skill group, from `mainSocketGroup`.
+    pub main_group: Option<MainGroup>,
     pub skill_sets: Vec<SkillSet>,
     pub active_spec: Option<usize>,
     pub specs: Vec<TreeSpec>,
@@ -66,24 +66,59 @@ pub struct TreeSpec {
     pub ascendancy_id: u32,
 }
 
+/// Where PoB's main skill sits: the group that `mainSocketGroup` names, and the group's
+/// 1-based `mainActiveSkill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MainGroup {
+    /// Index into [`Pob::skill_sets`].
+    pub set: usize,
+    /// Index into that set's kept groups.
+    pub group: usize,
+    /// 1-based position in PoB's list of the group's active skills.
+    pub active_skill: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PobWarning {
     pub name_spec: String,
 }
 
 impl Pob {
-    /// The first enabled, resolved, non-support gem of the main skill group.
+    /// The gem behind PoB's main skill: the `active_skill`-th active skill of the main group.
+    ///
+    /// PoB lists one active skill per granted effect, so a Vaal gem takes two places. When a
+    /// Vaal gem or a gem the pack doesn't know comes before the pick, its place is unknown and
+    /// this gives `None`.
     pub fn main_skill<'a>(&'a self, pack: &DataPack) -> Option<&'a GemId> {
-        let (set, group) = self.main_group?;
-        self.skill_sets
+        let MainGroup {
+            set,
+            group,
+            active_skill,
+        } = self.main_group?;
+        let mut remaining = active_skill;
+        for gem in self
+            .skill_sets
             .get(set)?
             .groups
             .get(group)?
             .gems
             .iter()
             .filter(|gem| gem.enabled)
-            .filter_map(|gem| gem.gem.as_ref())
-            .find(|id| pack.gems.get(*id).is_some_and(|entry| !entry.support))
+        {
+            let id = gem.gem.as_ref()?;
+            let entry = pack.gems.get(id)?;
+            if entry.support {
+                continue;
+            }
+            if remaining == 1 {
+                return Some(id);
+            }
+            if entry.vaal {
+                return None;
+            }
+            remaining -= 1;
+        }
+        None
     }
 }
 

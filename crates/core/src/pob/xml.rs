@@ -12,7 +12,7 @@ use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
-use super::{Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
+use super::{MainGroup, Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
 
 type FieldResult<T> = Result<T, &'static str>;
 
@@ -36,8 +36,9 @@ struct Document {
     main_socket_group: Option<u32>,
     active_skill_set: Option<u32>,
     skill_sets: Vec<SkillSet>,
-    /// Per set, the document position of every kept group; removed PoE2 groups still count.
-    group_positions: Vec<Vec<usize>>,
+    /// Per set, the document position and `mainActiveSkill` of every kept group; removed PoE2
+    /// groups still count toward the position.
+    group_positions: Vec<Vec<(usize, usize)>>,
     /// Per set, every `Skill` element seen, kept or not.
     skill_counts: Vec<usize>,
     set_ids: BTreeSet<u32>,
@@ -187,18 +188,23 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
 impl Document {
     /// `mainSocketGroup` is a one-based document position in the active set.
     /// An absent or out-of-range value, or one naming a removed group, gives `None`.
-    fn main_group(&self) -> Option<(usize, usize)> {
+    fn main_group(&self) -> Option<MainGroup> {
         let position = usize::try_from(self.main_socket_group?.checked_sub(1)?).ok()?;
         let set = match self.active_skill_set {
             Some(id) => self.skill_sets.iter().position(|set| set.id == id)?,
             None => 0,
         };
-        let group = self
+        let (group, &(_, active_skill)) = self
             .group_positions
             .get(set)?
             .iter()
-            .position(|&kept| kept == position)?;
-        Some((set, group))
+            .enumerate()
+            .find(|(_, (kept, _))| *kept == position)?;
+        Some(MainGroup {
+            set,
+            group,
+            active_skill,
+        })
     }
 
     fn element(
@@ -265,6 +271,7 @@ impl Document {
                 };
                 let mut active = false;
                 let mut removed = false;
+                let mut active_skill = 1;
                 attributes(element, |key, value| {
                     match key {
                         "enabled" => group.enabled = boolean(&value)?,
@@ -272,6 +279,9 @@ impl Document {
                         "removed" if pack.meta.game == Game::Poe2 => removed = boolean(&value)?,
                         "label" => group.label = value.into_owned(),
                         "slot" => group.slot = Some(value.into_owned()),
+                        "mainActiveSkill" => {
+                            active_skill = value.parse().ok().filter(|&n| n > 0).unwrap_or(1)
+                        }
                         _ => {}
                     }
                     Ok(())
@@ -285,7 +295,7 @@ impl Document {
                 let groups = &mut self.skill_sets[set].groups;
                 let index = groups.len();
                 groups.push(group);
-                self.group_positions[set].push(position);
+                self.group_positions[set].push((position, active_skill));
                 Ok(Scope::Group(set, index))
             }
             (Scope::Group(set, group), "Gem") => {

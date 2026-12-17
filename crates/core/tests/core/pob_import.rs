@@ -11,7 +11,9 @@ use exile_core::datapack::{
 use exile_core::game::Game;
 use exile_core::guide::Bandit;
 use exile_core::ids::{AscendancyId, ClassId, GemId};
-use exile_core::pob::{self, NetworkFailure, Pob, PobError, PobbinRef, decode, gems, link, xml};
+use exile_core::pob::{
+    self, MainGroup, NetworkFailure, Pob, PobError, PobbinRef, decode, gems, link, xml,
+};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use quick_xml::events::Event;
@@ -1416,44 +1418,103 @@ fn main_socket_group_points_into_the_active_skill_set() {
     let pack = pack();
     let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
     let active = pob.skill_sets.iter().position(|set| set.id == 1).unwrap();
-    assert_eq!(pob.main_group, Some((active, 0)));
+    assert_eq!(
+        pob.main_group,
+        Some(MainGroup {
+            set: active,
+            group: 0,
+            active_skill: 1,
+        })
+    );
     assert_eq!(
         pob.main_skill(&pack),
         Some(&GemId::from("Metadata/Items/Gems/SkillGemWinterOrb"))
     );
 }
 
-fn poe2_main_skill(main: &str, groups: &str) -> (Option<(usize, usize)>, Option<GemId>) {
-    let pack = poe2_pack();
+fn poe2_main_skill(
+    pack: &DataPack,
+    main: &str,
+    groups: &str,
+) -> (Option<(usize, usize, usize)>, Option<GemId>) {
     let pob = pob::parse(
         &format!(
             "<PathOfBuilding2><Build className='Witch' mainSocketGroup='{main}'/>\
              <Skills activeSkillSet='3'><SkillSet id='8'/><SkillSet id='3'>{groups}</SkillSet></Skills>\
              </PathOfBuilding2>"
         ),
-        &pack,
+        pack,
     )
     .unwrap();
-    (pob.main_group, pob.main_skill(&pack).cloned())
+    (
+        pob.main_group
+            .map(|main| (main.set, main.group, main.active_skill)),
+        pob.main_skill(pack).cloned(),
+    )
 }
+
+const SUPPORT: &str = "<Gem nameSpec='Added Lightning Damage' gemId='Metadata/Items/Gems/SupportGemAddedLightningDamage'/>";
+const FIREBALL: &str = "<Gem nameSpec='Fireball' gemId='Metadata/Items/Gems/SkillGemFireball'/>";
+const FLAME_WALL: &str =
+    "<Gem nameSpec='Flame Wall' gemId='Metadata/Items/Gems/SkillGemFlameWall'/>";
 
 #[test]
 fn main_socket_group_counts_removed_groups_and_skips_supports() {
-    let support = "<Gem nameSpec='Added Lightning Damage' gemId='Metadata/Items/Gems/SupportGemAddedLightningDamage'/>";
-    let fireball = "<Gem nameSpec='Fireball' gemId='Metadata/Items/Gems/SkillGemFireball'/>";
+    let pack = poe2_pack();
     let off = "<Gem nameSpec='Flame Wall' gemId='Metadata/Items/Gems/SkillGemFlameWall' enabled='false'/>";
     let groups = format!(
-        "<Skill removed='true'>{fireball}</Skill><Skill>{support}{off}{fireball}</Skill><Skill>{support}</Skill>"
+        "<Skill removed='true'>{FIREBALL}</Skill><Skill>{SUPPORT}{off}{FIREBALL}</Skill><Skill>{SUPPORT}</Skill>"
     );
     assert_eq!(
-        poe2_main_skill("2", &groups),
+        poe2_main_skill(&pack, "2", &groups),
         (
-            Some((1, 0)),
+            Some((1, 0, 1)),
             Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"))
         )
     );
-    assert_eq!(poe2_main_skill("3", &groups), (Some((1, 1)), None));
+    assert_eq!(
+        poe2_main_skill(&pack, "3", &groups),
+        (Some((1, 1, 1)), None)
+    );
     for main in ["1", "4", "0", "x"] {
-        assert_eq!(poe2_main_skill(main, &groups), (None, None), "{main}");
+        assert_eq!(
+            poe2_main_skill(&pack, main, &groups),
+            (None, None),
+            "{main}"
+        );
     }
+}
+
+#[test]
+fn main_active_skill_picks_the_active_gem_pob_selected() {
+    let mut pack = poe2_pack();
+    let group = |main_active: &str| {
+        format!("<Skill mainActiveSkill='{main_active}'>{FIREBALL}{SUPPORT}{FLAME_WALL}</Skill>")
+    };
+    let fireball = Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"));
+    let flame_wall = Some(GemId::from("Metadata/Items/Gems/SkillGemFlameWall"));
+    assert_eq!(
+        poe2_main_skill(&pack, "1", &group("2")),
+        (Some((1, 0, 2)), flame_wall.clone())
+    );
+    for main_active in ["1", "0", "x"] {
+        assert_eq!(
+            poe2_main_skill(&pack, "1", &group(main_active)).1,
+            fireball,
+            "{main_active}"
+        );
+    }
+    assert_eq!(
+        poe2_main_skill(&pack, "1", &group("3")).1,
+        None,
+        "past the list"
+    );
+
+    // A Vaal gem grants two active skills, so the place of a later pick is unknown.
+    pack.gems
+        .get_mut(&GemId::from("Metadata/Items/Gems/SkillGemFireball"))
+        .unwrap()
+        .vaal = true;
+    assert_eq!(poe2_main_skill(&pack, "1", &group("1")).1, fireball);
+    assert_eq!(poe2_main_skill(&pack, "1", &group("2")).1, None);
 }

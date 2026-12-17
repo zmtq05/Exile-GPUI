@@ -344,6 +344,8 @@ impl Session {
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() || new_start {
                     runtime.state.character_name.clone_from(character);
+                    // A new character must not inherit the previous one's league.
+                    runtime.state.last_league = None;
                 } else if runtime.state.character_name != *character {
                     if self.other_characters.insert(character.clone()) {
                         self.notices.push(UiNotice::new(

@@ -1527,5 +1527,34 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
             Some(league),
             "an unknown patch keeps the last league"
         );
+
+        // Unbinding or resetting forgets the character, so the league goes with it.
+        session.unbind_character();
+        assert_eq!(session.active_state().last_league, None, "unbound");
+        assert_eq!(session.guide_slot_summaries()[0].league, None);
+        session.apply_start_patch(Some(patch));
+        session.apply_log(&level_up("FixtureCharacter", 13), 0);
+        session.reset_progress().unwrap();
+        assert_eq!(session.active_state().last_league, None, "reset");
+
+        // A new character on an unknown patch must not inherit the previous league.
+        session.apply_log(&level_up("FixtureCharacter", 14), 0);
+        session.apply_start_patch(None);
+        session.guide_enabled = true;
+        let start = match game {
+            Game::Poe1 => "1_1_1",
+            Game::Poe2 => "G1_1",
+        };
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                area: start.into(),
+                level: 1,
+                seed: None,
+            },
+            0,
+        );
+        session.apply_log(&level_up("FixtureNext", 2), 0);
+        assert_eq!(session.active_state().character_name, "FixtureNext");
+        assert_eq!(session.active_state().last_league, None, "new character");
     }
 }
