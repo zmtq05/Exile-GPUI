@@ -2343,3 +2343,42 @@ fn poe1_only_recall_key_conflicts_are_checked_when_saving_from_poe2() {
         Err(SettingsSaveError::Binding(BindingError::Conflict { .. }))
     ));
 }
+
+#[test]
+fn legacy_map_info_danger_keys_are_ignored_on_load_and_unrelated_save() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let legacy = DEFAULT_SETTINGS_TOML
+        .replace(
+            "[map_info]\nenabled = true",
+            "[map_info]\nenabled = true\ncritical = [\"poe1.reflect_ele\"]\nwarn = []\nignored = []",
+        )
+        .replace("font_size = 14", "font_size = 18")
+        .replace("omni = \"CapsLock\"", "omni = \"F2\"");
+    fs::write(&file, &legacy).unwrap();
+
+    let parsed = Settings::parse(&file, &legacy).unwrap();
+    assert_eq!(parsed.ui.font_size, 18);
+    assert_eq!(parsed.hotkeys.omni.label(), "F2");
+
+    let mut live = parsed.live_settings();
+    live.ui.font_size = 20;
+    save_live_settings(&file, &parsed.live_settings(), &live).unwrap();
+
+    let mut next = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(next.ui.font_size, 20);
+    let base = next.clone();
+    next.map_info.min_quantity = 75;
+    save_settings(&file, &base, &next, resolve).unwrap();
+
+    let reloaded = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(reloaded.ui.font_size, 20);
+    assert_eq!(reloaded.hotkeys.omni.label(), "F2");
+    assert_eq!(reloaded.map_info.min_quantity, 75);
+
+    let bogus = DEFAULT_SETTINGS_TOML.replace(
+        "[map_info]\nenabled = true",
+        "[map_info]\nenabled = true\nbogus = 1",
+    );
+    assert!(Settings::parse(&file, &bogus).is_err());
+}
