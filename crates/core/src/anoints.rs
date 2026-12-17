@@ -604,6 +604,9 @@ pub fn anointed_amulet<'db>(
 /// `성유: 황금, 황금, 황금` (PoE2 `감정: 진노, 죄책감, 탐욕`); several notables each lead with the
 /// notable's client name instead (`멸망의 속삭임: 황금, 황금, 황금`), so a missing one shows.
 pub fn anoint_notes(recipes: &[&AnointRecipe], pack: &DataPack) -> Vec<String> {
+    if recipes.is_empty() {
+        return Vec::new();
+    }
     let game = pack.meta.game;
     let names = tier_names(pack, game);
     let label = match game {

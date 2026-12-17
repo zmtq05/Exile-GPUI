@@ -896,4 +896,5 @@ fn poe2_anoint_note_names_emotions() {
         anoint_notes(&[&db.amulets[0]], &pack),
         ["감정: 진노, 선망, 경멸"]
     );
+    assert!(anoint_notes(&[], &pack).is_empty());
 }
