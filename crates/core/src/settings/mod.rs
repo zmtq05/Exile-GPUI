@@ -135,6 +135,7 @@ pub struct Hotkeys {
     #[serde(deserialize_with = "optional_hotkey")]
     pub map_info_recall: Option<Hotkey>,
     /// 게임에서 포털을 여는 키. 막지 않고 지켜보기만 하며, 맵 안에서 누르면 감지한 콘텐츠를 알린다.
+    /// 비우면 게임 설정 파일의 포털 주문서 키를 쓴다([`crate::game_config`]).
     #[serde(deserialize_with = "optional_hotkey")]
     pub portal_reminder: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]

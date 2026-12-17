@@ -37,7 +37,7 @@ guide_next = "F4"
 guide_hint = "Tab"
 zone_layout = "Tab"    # 그림 힌트와 같은 키면 함께 표시, 비우면 해제
 omni = "CapsLock"
-game_passive_tree = "P"   # 게임 설정과 같게 맞춘다
+game_passive_tree = "P"   # 게임 설정 파일을 읽지 못할 때만 쓴다
 universal = ""           # 범용 목록 키. 비우면 끈다
 toggle_guide = ""
 toggle_guide_select = ""
@@ -50,7 +50,7 @@ toggle_notepad = ""
 toggle_alarm = ""
 toggle_map_tracker = ""
 map_info_recall = ""
-portal_reminder = ""     # 게임에서 포털을 여는 키. 맵 안에서 누르면 감지한 콘텐츠를 알린다
+portal_reminder = ""     # 맵 안에서 누르면 감지한 콘텐츠를 알린다. 비우면 게임 설정의 포털 주문서 키
 fast_travel = ""
 custom_macros = ""
 

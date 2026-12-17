@@ -6,6 +6,7 @@ pub mod datapack;
 pub mod detect;
 pub mod essence;
 pub mod game;
+pub mod game_config;
 pub mod gem_cut;
 pub mod gem_links;
 pub mod geometry;

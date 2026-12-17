@@ -6,7 +6,12 @@ use std::{
 };
 
 use exile_core::{
-    game::Game as GameKind, geometry::PhysicalRect, input::build_tables, paths,
+    game::Game as GameKind,
+    game_config::{self, GameKeys},
+    geometry::PhysicalRect,
+    input::{BindingError, Bindings, build_tables},
+    paths,
+    settings::Settings,
     state::store::save_atomic_bytes,
 };
 use exile_platform::{
@@ -72,6 +77,49 @@ fn restart_failure_after_attachment(
     active: GameKind,
 ) -> bool {
     failed && detected != Some(active)
+}
+
+/// 게임 설정 파일에서 포털·패시브 트리 키를 읽는다. 읽지 못하면 앱 설정만 쓴다.
+fn read_game_keys(game: GameKind) -> GameKeys {
+    let Some(documents) = exile_platform::instance::documents_dir() else {
+        return GameKeys::default();
+    };
+    let path = game_config::config_path(&documents, game);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => game_config::parse_game_keys(&text),
+        Err(error) => {
+            log::info!(target: LOG_TARGET, "게임 설정 파일을 읽지 못해 앱 설정의 키를 씁니다: {error}");
+            GameKeys::default()
+        }
+    }
+}
+
+/// 게임 키가 앱 단축키와 부딪치면 부딪친 키만 빼고 만든다.
+fn game_key_tables(settings: &Settings, keys: GameKeys) -> Result<[Bindings; 3], BindingError> {
+    let only_portal = GameKeys {
+        passive_tree: None,
+        ..keys
+    };
+    let only_tree = GameKeys {
+        portal: None,
+        ..keys
+    };
+    for candidate in [keys, only_portal, only_tree] {
+        if candidate == GameKeys::default() {
+            continue;
+        }
+        match build_tables(
+            &game_config::with_game_keys(settings, candidate),
+            exile_platform::keys::resolve,
+        ) {
+            Ok(tables) => return Ok(tables),
+            Err(error) => log::warn!(
+                target: LOG_TARGET,
+                "게임 설정의 키가 앱 단축키와 겹쳐 그 키를 빼고 다시 만듭니다: {error:?}"
+            ),
+        }
+    }
+    build_tables(settings, exile_platform::keys::resolve)
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
@@ -434,7 +482,12 @@ impl Coordinator {
             pumps: Vec::new(),
             capture: None,
         };
-        match build_tables(&self.settings, exile_platform::keys::resolve) {
+        let game_kind = self.settings.game;
+        let game_keys = cx
+            .background_executor()
+            .spawn(async move { read_game_keys(game_kind) })
+            .await;
+        match game_key_tables(&self.settings, game_keys) {
             Ok(tables) => {
                 let created = HookThread::start(
                     GameTarget {
@@ -653,4 +706,72 @@ fn exclusive_fullscreen_notice_fires_once_per_switch() {
     assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
     assert!(!shown);
     assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn a_clashing_game_key_is_dropped_alone() {
+    use exile_core::input::{ActionKey, Mode};
+    use exile_core::settings::Hotkey;
+
+    let index = |text| {
+        exile_platform::keys::resolve(&Hotkey::parse(text).unwrap())
+            .unwrap()
+            .index()
+    };
+    let action = |tables: &[Bindings; 3], mode: Mode, text| {
+        tables[mode as usize]
+            .get(index(text), 0)
+            .map(|binding| binding.action)
+    };
+    let key = |text| Some(Hotkey::parse(text).unwrap());
+    let mut settings = Settings::default();
+
+    // PoE1 트리 도식의 고정 Q와 겹치는 트리 키만 빠지고 포털 B는 남는다.
+    let tables = game_key_tables(
+        &settings,
+        GameKeys {
+            portal: key("B"),
+            passive_tree: key("Q"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        action(&tables, Mode::Default, "B"),
+        Some(ActionKey::PortalReminder)
+    );
+    assert_eq!(action(&tables, Mode::Tree, "P"), Some(ActionKey::TreeClose));
+    assert_eq!(action(&tables, Mode::Tree, "Q"), Some(ActionKey::TreePrev));
+
+    // Omni의 CapsLock과 겹치는 포털 키만 빠지고 게임 트리 키 O는 남는다.
+    let tables = game_key_tables(
+        &settings,
+        GameKeys {
+            portal: key("CapsLock"),
+            passive_tree: key("O"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        action(&tables, Mode::Default, "CapsLock"),
+        Some(ActionKey::Omni)
+    );
+    assert_eq!(action(&tables, Mode::Tree, "O"), Some(ActionKey::TreeClose));
+    assert_eq!(action(&tables, Mode::Tree, "P"), None);
+
+    // 둘 다 겹치면 앱 설정만 쓴다.
+    settings.hotkeys.toggle_notepad = key("B");
+    let tables = game_key_tables(
+        &settings,
+        GameKeys {
+            portal: key("B"),
+            passive_tree: key("Q"),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        action(&tables, Mode::Default, "B"),
+        Some(ActionKey::ToggleNotepad)
+    );
+    assert_eq!(action(&tables, Mode::Tree, "P"), Some(ActionKey::TreeClose));
 }

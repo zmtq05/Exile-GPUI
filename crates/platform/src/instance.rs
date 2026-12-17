@@ -1,9 +1,12 @@
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_SHOWNORMAL,
 };
@@ -35,6 +38,20 @@ pub fn single_instance(name: &str) -> windows::core::Result<Option<InstanceGuard
         return Ok(None);
     }
     Ok(Some(InstanceGuard(handle)))
+}
+
+/// 사용자의 문서 폴더. OneDrive 등으로 옮긴 위치도 따른다.
+pub fn documents_dir() -> Option<PathBuf> {
+    // SAFETY: GUID 상수의 주소를 넘기고, 받은 문자열은 아래에서 복사한 뒤 해제한다.
+    let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None) }.ok()?;
+    if path.is_null() {
+        return None;
+    }
+    // SAFETY: 성공한 호출이 준 NUL로 끝나는 문자열이며, 해제 전에 복사한다.
+    let wide = unsafe { path.as_wide() }.to_vec();
+    // SAFETY: `SHGetKnownFolderPath`가 CoTaskMemAlloc으로 잡은 메모리이고 한 번만 해제한다.
+    unsafe { CoTaskMemFree(Some(path.0 as *const _)) };
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
 }
 
 pub fn message_box(text: &str) {
