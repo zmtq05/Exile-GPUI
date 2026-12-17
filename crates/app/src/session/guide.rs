@@ -296,9 +296,11 @@ impl Session {
                 if !self.guide_enabled {
                     return;
                 }
-                // Until the player answers the new character notice, the slot's timer and
-                // progress still belong to its old character.
-                let slot_follows = self.pending_character.is_none();
+                // A bound slot must not follow a new character's starting area before
+                // its first level notice, or while the player is choosing a build.
+                let slot_follows = self.pending_character.is_none()
+                    && (!self.awaiting_start_level
+                        || self.active_state().character_name.is_empty());
                 if slot_follows {
                     self.campaign_enter_area(area);
                 }
