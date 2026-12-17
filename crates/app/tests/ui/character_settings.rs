@@ -849,6 +849,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
             edits.update(cx, |model, cx| {
                 match event {
                     CharacterEvent::Add => drop(model.session.add_slot().unwrap()),
+                    CharacterEvent::Duplicate => drop(model.session.duplicate_slot().unwrap()),
                     CharacterEvent::Rename(name) => model.session.rename_slot(name).unwrap(),
                     _ => {}
                 }
@@ -912,4 +913,27 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
     model.read_with(cx, |model, _| {
         assert_eq!(model.session.active_state().guide_name, "리그 시작");
     });
+
+    click(cx, "character-duplicate-guide");
+    assert!(
+        cx.debug_bounds("character-slot-name-3:3. 리그 시작")
+            .is_some()
+    );
+    assert_eq!(
+        model.read_with(cx, |model, _| model.session.active_slot()),
+        3
+    );
+    for _ in 4..=9 {
+        click(cx, "character-duplicate-guide");
+    }
+    assert_eq!(
+        model.read_with(cx, |model, _| model.session.active_slot()),
+        9
+    );
+    // Every slot is used, so the button stays inert instead of reporting the full error.
+    click(cx, "character-duplicate-guide");
+    assert_eq!(
+        model.read_with(cx, |model, _| model.session.active_slot()),
+        9
+    );
 }

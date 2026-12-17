@@ -659,6 +659,15 @@ impl Session {
         Ok(slot)
     }
 
+    /// Copies the active guide's build into a free slot with a fresh run and switches to it.
+    pub fn duplicate_slot(&mut self) -> Result<u8, UiNotice> {
+        let slot = self
+            .bank
+            .duplicate(&self.pack, &self.guide, self.guide_enabled)?;
+        self.select_slot(slot)?;
+        Ok(slot)
+    }
+
     /// Names the active guide. An empty name falls back to the character name.
     pub fn rename_slot(&mut self, name: &str) -> Result<(), UiNotice> {
         let runtime = self.bank.current_mut();

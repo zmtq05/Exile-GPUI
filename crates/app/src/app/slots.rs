@@ -327,6 +327,9 @@ pub(super) fn apply_slot_event(
         CharacterEvent::Add => {
             session.add_slot()?;
         }
+        CharacterEvent::Duplicate => {
+            session.duplicate_slot()?;
+        }
         CharacterEvent::Rename(name) => session.rename_slot(name)?,
         CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
         CharacterEvent::ResetProgress => session.reset_progress()?,
