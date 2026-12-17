@@ -392,6 +392,15 @@ impl Session {
                         ));
                     }
                     return;
+                } else if self.pack.meta.game == Game::Poe2
+                    && self.pending_character.is_some()
+                    && self.current_area_level.is_some()
+                    && !self.current_area_safe
+                    && let Some(area) = &self.last_observed_area
+                    && self.pack.names.areas.contains_key(area)
+                {
+                    // An unknown area might be safe, so it cannot confirm the owner's return.
+                    self.pending_character = None;
                 }
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {

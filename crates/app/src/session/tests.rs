@@ -896,6 +896,22 @@ fn reward_test_session() -> Session {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
     pack.meta.game = Game::Poe2;
+    for (id, is_town) in [
+        ("G1_12", false),
+        ("FixtureTown", true),
+        ("FixtureHideout", false),
+    ] {
+        pack.names.areas.insert(
+            id.into(),
+            exile_core::datapack::AreaEntry {
+                en: id.into(),
+                ko: id.into(),
+                act: 1,
+                is_town,
+                level: None,
+            },
+        );
+    }
     let guide = Guide::new(vec![]);
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
@@ -1117,6 +1133,174 @@ fn unnamed_rewards_skip_the_previous_slot_and_resume_after_selection() {
     assert!(has_bonus(session.active_state()));
     assert!(!has_bonus(session.slot_state(previous).unwrap()));
     reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
+fn rewards_resume_when_the_bound_character_levels_up_in_combat() {
+    for (initial, notice) in [
+        (false, "You have gained 30 Spirit"),
+        (true, "You have lost 30 Spirit"),
+    ] {
+        let mut session = reward_test_waiting_for_slot("FixtureNext");
+        let offer = session.pending_new_run_token().unwrap();
+        let last_area = session.last_area().cloned();
+        assert_eq!(new_character_notices(&mut session).len(), 1);
+        session.reset_log_status();
+        reward_test_enter(&mut session, "G1_12");
+        session.set_permanent_bonus("gembloom", initial).unwrap();
+
+        let has_bonus = |session: &Session| {
+            session
+                .active_state()
+                .permanent_bonuses
+                .contains("gembloom")
+        };
+        reward_test_notice(&mut session, notice);
+        assert_eq!(
+            has_bonus(&session),
+            initial,
+            "while the new character waits"
+        );
+
+        reward_test_notice(
+            &mut session,
+            "FixtureOwner(Fixture) 님이 13레벨이 되었습니다",
+        );
+        assert_eq!(has_bonus(&session), initial, "no reward replay");
+        assert_eq!(session.last_area(), last_area.as_ref(), "no area replay");
+
+        session.take_slot_saves();
+        reward_test_notice(&mut session, notice);
+        assert_eq!(has_bonus(&session), !initial, "{notice}");
+        assert_eq!(session.take_slot_saves().len(), 1);
+        assert_eq!(session.pending_new_run_token(), None);
+        assert!(
+            session.start_new_run(offer).is_err(),
+            "the old offer is stale"
+        );
+        reward_test_enter(&mut session, "G1_2");
+        assert_eq!(session.last_area(), Some(&AreaId::from("G1_2")));
+    }
+}
+
+#[test]
+fn an_unconfirmed_level_notice_does_not_cancel_the_waiting_character() {
+    for (area, waiting, leveler) in [
+        (None, "FixtureNext", "FixtureOwner"),
+        (Some("FixtureTown"), "FixtureNext", "FixtureOwner"),
+        (Some("FixtureHideout"), "FixtureNext", "FixtureOwner"),
+        (Some("G1_12"), "FixtureNext", "FixtureNext"),
+        (Some("G1_12"), "FixtureNext", "FixtureThird"),
+        (Some("G1_12"), "FixtureOwner", "FixtureOwner"),
+    ] {
+        let mut session = reward_test_waiting_for_slot(waiting);
+        let offer = session.pending_new_run_token();
+        session.reset_log_status();
+        if let Some(area) = area {
+            reward_test_enter(&mut session, area);
+        }
+        reward_test_notice(
+            &mut session,
+            &format!("{leveler}(Fixture) 님이 13레벨이 되었습니다"),
+        );
+        assert_eq!(
+            session.pending_new_run_token(),
+            offer,
+            "{area:?}, {waiting}, {leveler}"
+        );
+
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(session.active_state().permanent_bonuses.is_empty());
+    }
+}
+
+#[test]
+fn an_unknown_area_does_not_confirm_the_bound_character() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let offer = session.pending_new_run_token();
+    reward_test_enter(&mut session, "G_fixture_unknown");
+    reward_test_notice(
+        &mut session,
+        "FixtureOwner(Fixture) 님이 13레벨이 되었습니다",
+    );
+    assert_eq!(session.pending_new_run_token(), offer);
+
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
+fn poe1_keeps_its_existing_new_character_offer() {
+    let mut session = new_character_session();
+    start_character(&mut session, "FixtureOwner", 2);
+    reward_test_enter(&mut session, "1_1_2");
+    start_character(&mut session, "FixtureNext", 2);
+    let offer = session.pending_new_run_token().unwrap();
+    reward_test_enter(&mut session, "1_1_3");
+    reward_test_notice(
+        &mut session,
+        "FixtureOwner(Fixture) 님이 3레벨이 되었습니다",
+    );
+    assert_eq!(session.pending_new_run_token(), Some(offer));
+    assert_eq!(session.active_state().last_level, Some(3));
+    assert_eq!(session.last_area(), Some(&AreaId::from("1_1_2")));
+}
+
+#[test]
+fn a_slots_previous_area_cannot_confirm_return_after_a_slot_switch() {
+    let mut session = reward_test_session();
+    let earlier = session.active_slot();
+    let other = session.add_slot().unwrap();
+    reward_test_notice(
+        &mut session,
+        "FixtureOther(Fixture) 님이 12레벨이 되었습니다",
+    );
+    session.select_slot(earlier).unwrap();
+    session.guide_enabled = true;
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_notice(&mut session, "FixtureNext(Fixture) 님이 2레벨이 되었습니다");
+    reward_test_enter(&mut session, "G1_12");
+    session.select_slot(other).unwrap();
+    let offer = session.pending_new_run_token().unwrap();
+    assert_eq!(session.last_area_for_omni(), Some(&AreaId::from("G1_12")));
+    assert!(session.current_area_level.is_none());
+    reward_test_notice(
+        &mut session,
+        "FixtureOther(Fixture) 님이 13레벨이 되었습니다",
+    );
+    assert_eq!(session.pending_new_run_token(), Some(offer));
+
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(
+        &mut session,
+        "FixtureOther(Fixture) 님이 14레벨이 되었습니다",
+    );
+    assert_eq!(session.pending_new_run_token(), None);
+}
+
+#[test]
+fn a_same_name_start_replaces_the_old_offer_without_unlocking_rewards() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let previous = session.pending_new_run_token().unwrap();
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_notice(
+        &mut session,
+        "FixtureOwner(Fixture) 님이 2레벨이 되었습니다",
+    );
+    let current = session.pending_new_run_token().unwrap();
+    assert_ne!(current, previous);
+    assert!(session.start_new_run(previous).is_err());
+
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(
+        &mut session,
+        "FixtureOwner(Fixture) 님이 3레벨이 되었습니다",
+    );
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert_eq!(session.pending_new_run_token(), Some(current));
     assert!(session.active_state().permanent_bonuses.is_empty());
 }
 
