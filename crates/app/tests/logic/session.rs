@@ -858,6 +858,131 @@ fn starter_gems_stay_out_of_purchase_without_losing_saved_records() {
 }
 
 #[test]
+fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
+    use exile_app::{
+        omni::{PasteState, ShownPurchase},
+        paste::PasteOutcome,
+    };
+    use exile_core::regex::vendor_regex;
+
+    let (mut pack, guide, slot) = acquisition_fixture();
+    // Freezing Pulse is sold in a later act; Fireball is only a quest reward.
+    let rewards = &mut Arc::make_mut(&mut pack).vendor.as_mut().unwrap().rewards;
+    rewards
+        .iter_mut()
+        .find(|row| row.gem.as_str() == FREEZING)
+        .unwrap()
+        .act = 5;
+    let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
+    let mut paste = PasteState::default();
+    let town = paste.purchase(&session).unwrap();
+    assert_eq!(town.text, vendor_regex(&[SURGE.into()], &pack).unwrap()[0]);
+
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: AreaId("HideoutFelled".into()),
+            seed: None,
+        },
+        3000,
+    );
+    let request = paste.purchase(&session).unwrap();
+    assert_eq!(
+        request.text,
+        vendor_regex(&[FREEZING.into(), SURGE.into()], &pack).unwrap()[0]
+    );
+    let id = request.id;
+    paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+    let popup = paste.popup.clone().unwrap();
+    assert!(popup.lilly && !popup.auto_acquire());
+    assert_eq!(popup.rows.len(), 2);
+    // Showing the popup records nothing: only ticked rows count as bought.
+    assert!(
+        !paste
+            .popup_shown(
+                &mut session,
+                ShownPurchase::present(id, || true, |visible| visible).unwrap(),
+            )
+            .unwrap()
+    );
+    assert!(session.active_state().acquired.is_empty());
+    for i in 0..2 {
+        assert!(paste.toggle(&mut session, id, i).unwrap());
+    }
+    let acquired = &session.active_state().acquired;
+    assert!(acquired.contains(&FREEZING.into()) && acquired.contains(&SURGE.into()));
+    let notice = paste.purchase(&session).err().unwrap();
+    assert_eq!(notice.text, "릴리에게 살 젬이 없습니다");
+}
+
+#[test]
+fn hideout_lilly_list_over_several_regex_pages_marks_nothing_on_show() {
+    use exile_app::{
+        omni::{PasteState, ShownPurchase},
+        paste::PasteOutcome,
+    };
+    use exile_core::{
+        datapack::{GemEntry, NameEntry, VendorReward},
+        regex::vendor_regex,
+    };
+
+    let (mut pack, guide, mut slot) = acquisition_fixture();
+    let data = Arc::make_mut(&mut pack);
+    let template = data.vendor.as_ref().unwrap().rewards[0].clone();
+    let mut gems = String::new();
+    for i in 0..40 {
+        let id = format!("Metadata/Items/Gems/SkillGemLongLillyName{i:02}");
+        let en = format!("Long Lilly Test Gem Name Number {i:02}");
+        data.names.gems.insert(
+            id.as_str().into(),
+            NameEntry {
+                en: en.clone(),
+                ko: format!("릴리 시험 젬 {i:02}"),
+            },
+        );
+        let mut entry: GemEntry = data.gems.values().next().unwrap().clone();
+        entry.support = false;
+        entry.vaal = false;
+        data.gems.insert(id.as_str().into(), entry);
+        data.vendor.as_mut().unwrap().rewards.push(VendorReward {
+            gem: id.as_str().into(),
+            ..template.clone()
+        });
+        gems.push_str(&format!(r#"<Gem nameSpec="{en}" gemId="{id}"/>"#));
+    }
+    let raw = &mut slot.pob.as_mut().unwrap().raw;
+    *raw = raw.replace("</Skill>", &format!("{gems}</Skill>"));
+    let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 1,
+            area: AreaId("HideoutFelled".into()),
+            seed: None,
+        },
+        3000,
+    );
+    let targets = session.active_plan().unwrap().lilly_targets(&pack);
+    let pages = vendor_regex(&targets, &pack).unwrap();
+    assert!(
+        pages.len() > 1,
+        "the build list should need several regex pages"
+    );
+    let mut paste = PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    assert_eq!(request.text, pages[0]);
+    let id = request.id;
+    paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+    assert!(paste.popup.as_ref().unwrap().rows.len() > 40);
+    paste
+        .popup_shown(
+            &mut session,
+            ShownPurchase::present(id, || true, |visible| visible).unwrap(),
+        )
+        .unwrap();
+    assert!(session.active_state().acquired.is_empty());
+}
+
+#[test]
 fn final_purchase_persists_even_when_it_hides_the_whole_guide() {
     use exile_app::{
         omni::{PasteState, ShownPurchase},

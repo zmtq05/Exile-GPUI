@@ -12,7 +12,17 @@ use crate::{
 
 use super::{PasteState, Pending, Purchase, PurchaseRow};
 
+const LILLY_HIDEOUT: &str = "Metadata/NPC/Epilogue/LillyHideout";
+
 impl Purchase {
+    /// Rows start checked and are marked acquired once the popup shows. Act 1
+    /// vendors are skipped because the first gems there are often not bought.
+    /// The hideout Lilly list is the whole build and often spans several regex
+    /// pages, so its rows stay unchecked until the player ticks what they bought.
+    pub fn auto_acquire(&self) -> bool {
+        !self.lilly && self.act > 1
+    }
+
     fn current(&self, session: &Session) -> bool {
         self.slot_generation == session.view_generation()
             && self.area_generation == session.area_generation()
@@ -45,20 +55,39 @@ impl PasteState {
         self.clear();
         self.view_generation = session.view_generation();
         let act = session.displayed_act();
+        // In the hideout Lilly Roth sells every gem, so the whole build is one list.
+        let lilly = session.in_hideout();
         let empty = || {
             UiNotice::new(
                 "vendor-empty",
-                "이 막에서 살 젬이 없습니다",
+                if lilly {
+                    "릴리에게 살 젬이 없습니다"
+                } else {
+                    "이 막에서 살 젬이 없습니다"
+                },
                 NoticeLevel::Info,
             )
         };
         let plan = session.active_plan().ok_or_else(empty)?;
-        let targets = plan.vendor_targets(act);
-        let patterns = vendor_regex(&targets, session.pack())
+        let pack = session.pack();
+        let targets = if lilly {
+            plan.lilly_targets(pack)
+        } else {
+            plan.vendor_targets(act)
+        };
+        let patterns = vendor_regex(&targets, pack)
             .map_err(|e| UiNotice::new("vendor-regex", e.to_string(), NoticeLevel::Error))?;
-        let request = self
-            .pick_generated(format!("{act}막 상인 정규식"), patterns)
-            .ok_or_else(empty)??;
+        let label = if lilly {
+            let name = pack
+                .names
+                .npcs
+                .get(&exile_core::ids::NpcId::from(LILLY_HIDEOUT))
+                .map_or("릴리", |name| name.ko.as_str());
+            format!("은신처 {name} 정규식")
+        } else {
+            format!("{act}막 상인 정규식")
+        };
+        let request = self.pick_generated(label, patterns).ok_or_else(empty)??;
         self.purchase_area = Some(session.area_generation());
         let mut rows: Vec<_> = targets
             .into_iter()
@@ -66,19 +95,22 @@ impl PasteState {
                 original_act: plan.gems[&gem]
                     .selected
                     .as_ref()
-                    .expect("vendor target")
-                    .act,
+                    .or_else(|| plan.gems[&gem].candidates.first())
+                    .map_or(act, |candidate| candidate.act),
                 gem,
             })
             .collect();
-        rows.sort_unstable_by(|a, b| {
-            (a.original_act != act, &a.gem).cmp(&(b.original_act != act, &b.gem))
-        });
+        if !lilly {
+            rows.sort_unstable_by(|a, b| {
+                (a.original_act != act, &a.gem).cmp(&(b.original_act != act, &b.gem))
+            });
+        }
         self.pending.back_mut().expect("generated request").purchase = Some(Rc::new(Purchase {
             generation: request.id,
             slot_generation: session.view_generation(),
             area_generation: session.area_generation(),
             act,
+            lilly,
             rows,
         }));
         Ok(request)
@@ -143,11 +175,12 @@ impl PasteState {
         if self.shown_purchase == Some(generation) {
             return Ok(false);
         }
-        if purchase.act > 1 {
+        let auto = purchase.auto_acquire();
+        if auto {
             session.acquire_purchases(purchase.rows.iter().map(|row| &row.gem))?;
         }
         self.shown_purchase = Some(generation);
-        Ok(purchase.act > 1)
+        Ok(auto)
     }
 
     pub fn toggle(
