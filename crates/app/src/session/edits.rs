@@ -117,6 +117,29 @@ impl Session {
         Ok(())
     }
 
+    /// Restarts the build on `slot` for the character now bound to it: progress resets as
+    /// with [`Self::reset_progress`], but the character, its level and league stay.
+    pub fn start_new_run(&mut self, slot: u8) -> Result<(), UiNotice> {
+        if self.active_slot() != slot {
+            return Err(UiNotice::new(
+                "start-new-run",
+                "다른 빌드로 바뀌어서 새로 시작하지 않았습니다",
+                NoticeLevel::Info,
+            ));
+        }
+        let state = self.active_state();
+        let character = state.character_name.clone();
+        let level = state.last_level;
+        let league = state.last_league.clone();
+        self.reset_progress()?;
+        let runtime = self.bank.current_mut();
+        runtime.state.character_name = character;
+        runtime.state.last_level = level;
+        runtime.state.last_league = league;
+        runtime.dirty = true;
+        Ok(())
+    }
+
     pub fn set_skill_selected(&mut self, index: usize, selected: bool) -> Result<(), UiNotice> {
         self.edit_acquisition(|runtime| {
             let Some(value) = runtime.state.skill_set_selection.get_mut(index) else {

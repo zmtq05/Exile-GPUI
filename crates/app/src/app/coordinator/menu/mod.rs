@@ -436,6 +436,28 @@ impl Coordinator {
                                     self.finish_guide_select_input(cx);
                                 }
                             }
+                            NoticeAction::StartNewRun { slot } => {
+                                let failed = self.model.update(cx, |model, cx| {
+                                    let result = model.session.start_new_run(slot);
+                                    cx.notify();
+                                    result.err()
+                                });
+                                if let Some(notice) = failed {
+                                    self.windows.notices.push(notice);
+                                }
+                            }
+                            NoticeAction::SwitchBuild => {
+                                let allowed = !self.calibration.is_active()
+                                    && self
+                                        .model
+                                        .read_with(cx, |model, _| model.session.guide_enabled());
+                                if allowed {
+                                    self.slots
+                                        .borrow_mut()
+                                        .open(&mut self.menu_state, &mut self.paste_state);
+                                    self.finish_guide_select_input(cx);
+                                }
+                            }
                             NoticeAction::RestartDatapack
                             | NoticeAction::DismissDatapack
                             | NoticeAction::DismissMissingPob => {}

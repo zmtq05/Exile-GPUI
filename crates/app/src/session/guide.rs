@@ -341,6 +341,10 @@ impl Session {
                 let new_start = std::mem::take(&mut self.awaiting_start_level)
                     && self.guide_enabled
                     && matches!(*level, 1 | 2);
+                // A new character on a slot that already had one: ask whether to restart
+                // the slot's build. The line is read before the new name replaces the old.
+                let replaced = (new_start && !self.active_state().character_name.is_empty())
+                    .then(|| (self.active_slot(), self.run_line()));
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() || new_start {
                     runtime.state.character_name.clone_from(character);
@@ -363,6 +367,10 @@ impl Session {
                 runtime.dirty = true;
                 if let Some(notice) = pob_level_up(runtime, &self.pack, *level) {
                     self.notices.push(notice);
+                }
+                if let Some((slot, build)) = replaced {
+                    self.notices
+                        .push(UiNotice::new_character(slot, character, *level, &build));
                 }
                 if self.game() == Game::Poe2 {
                     self.vendor_level = Some(*level);

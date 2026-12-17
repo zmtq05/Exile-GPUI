@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use exile_app::{
     overlay::settings_rect,
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeAction, NoticeLevel, UiNotice},
     ui::{
         DebugPanel, GuidePanel,
         acquire_popup::AcquireView,
@@ -663,6 +663,28 @@ fn capture_ui() -> Result<()> {
                     .with_detail("최고 기록 대비 −2:05 | 최고 1:14:45");
                     let id = NoticeQueue::default().push(notice.clone(), None);
                     NoticeView::new(id, &notice, None, (432, 76), Rc::default())
+                })
+                .await;
+            gallery
+                .shot(cx, "toast-new-character", (432, 112), |_, _| {
+                    let mut notice = UiNotice::new(
+                        "new-character",
+                        "현재 캐릭터: 견본캐릭 (Lv.2)",
+                        NoticeLevel::Info,
+                    )
+                    .with_detail("사용 중인 빌드: 서리 칼날  데드아이  4막");
+                    notice.actions = vec![
+                        NoticeAction::StartNewRun { slot: 1 },
+                        NoticeAction::SwitchBuild,
+                    ];
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(
+                        id,
+                        &notice,
+                        Some(Rc::new(|_| {})),
+                        (432, 112),
+                        Rc::default(),
+                    )
                 })
                 .await;
             gallery

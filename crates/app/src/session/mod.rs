@@ -57,6 +57,11 @@ pub enum NoticeAction {
     DismissDatapack,
     OpenGuideSelect,
     DismissMissingPob,
+    /// Resets this slot's progress for the character that just started on it.
+    StartNewRun {
+        slot: u8,
+    },
+    SwitchBuild,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +91,22 @@ impl NoticeAction {
             Self::RestartDatapack
             | Self::DismissDatapack
             | Self::OpenGuideSelect
-            | Self::DismissMissingPob => None,
+            | Self::DismissMissingPob
+            | Self::StartNewRun { .. }
+            | Self::SwitchBuild => None,
+        }
+    }
+
+    /// The label a two-step action shows once armed. The first click only arms it.
+    pub fn confirm_label(self) -> Option<&'static str> {
+        match self {
+            Self::StartNewRun { .. } => Some("정말 새로 시작"),
+            Self::GuideCopy(_)
+            | Self::RestartDatapack
+            | Self::DismissDatapack
+            | Self::OpenGuideSelect
+            | Self::DismissMissingPob
+            | Self::SwitchBuild => None,
         }
     }
 
@@ -97,6 +117,8 @@ impl NoticeAction {
             Self::DismissDatapack => "나중에",
             Self::OpenGuideSelect => feature::GUIDE_SELECT,
             Self::DismissMissingPob => action::CLOSE,
+            Self::StartNewRun { .. } => "이 빌드로 새로 시작",
+            Self::SwitchBuild => "다른 빌드 선택",
         }
     }
 }
@@ -117,6 +139,7 @@ pub struct UiNotice {
 }
 
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
+pub const NEW_CHARACTER_KEY: &str = "new-character";
 
 impl UiNotice {
     pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
@@ -143,6 +166,21 @@ impl UiNotice {
                 NoticeAction::DismissMissingPob,
             ];
         }
+        notice
+    }
+
+    /// Asks what to do when a new character starts on a slot that already had one.
+    pub(crate) fn new_character(slot: u8, character: &str, level: u32, build: &str) -> Self {
+        let mut notice = Self::new(
+            NEW_CHARACTER_KEY,
+            format!("현재 캐릭터: {character} (Lv.{level})"),
+            NoticeLevel::Info,
+        )
+        .with_detail(format!("사용 중인 빌드: {build}"));
+        notice.actions = vec![
+            NoticeAction::StartNewRun { slot },
+            NoticeAction::SwitchBuild,
+        ];
         notice
     }
 
@@ -461,6 +499,33 @@ impl Session {
                     .get(&pob.class)
                     .map(|name| name.ko.as_str())
             })
+    }
+
+    /// The current slot's build and act, for the new character notice. A slot with no
+    /// guide name and no PoB goes by its character, read before a new one replaces it.
+    fn run_line(&self) -> String {
+        let entry = self.bank.current();
+        let state = &entry.state;
+        let mut parts = Vec::new();
+        if !state.guide_name.is_empty() {
+            parts.push(state.guide_name.clone());
+        } else if let Some(pob) = &entry.pob {
+            parts.extend(
+                pob.main_skill(&self.pack)
+                    .and_then(|gem| self.pack.names.gems.get(gem))
+                    .map(|name| name.ko.clone()),
+            );
+            parts.extend(self.profession(pob).map(str::to_owned));
+        } else if !state.character_name.is_empty() {
+            parts.push(state.character_name.clone());
+        }
+        if parts.is_empty() {
+            parts.push(UNNAMED_BUILD.into());
+        }
+        if !self.guide_missing() {
+            parts.push(format!("{}막", entry.progress.display.act));
+        }
+        parts.join("  ")
     }
 
     fn build_title(&self, entry: &RuntimeSlot) -> String {
