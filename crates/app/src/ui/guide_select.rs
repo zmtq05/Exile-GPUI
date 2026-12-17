@@ -128,11 +128,12 @@ impl Render for GuideSelect {
                     scale,
                 ))
             });
-        for row in rows {
+        let hints: Vec<_> = rows.iter().map(|row| collision_hint(row, &rows)).collect();
+        for (row, hint) in rows.into_iter().zip(hints) {
             let number = row.number;
             let active = session.active_slot() == number;
             list = list.child(
-                slot_row(row, active, theme, scale)
+                slot_row(row, active, hint, theme, scale)
                     .id(("guide-select", number as usize))
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
@@ -186,8 +187,37 @@ impl Render for GuideSelect {
     }
 }
 
+fn collision_hint(row: &SlotSummary, rows: &[SlotSummary]) -> Option<String> {
+    let group = rows.iter().filter(|other| {
+        other.title == row.title
+            && other.character == row.character
+            && other.level == row.level
+            && other.league == row.league
+            && other.has_pob == row.has_pob
+    });
+    group.clone().nth(1)?;
+    if let Some(act) = row.guide_max_act
+        && group
+            .clone()
+            .filter(|other| other.guide_max_act == Some(act))
+            .count()
+            == 1
+    {
+        return Some(format!("진행 기준 {act}막"));
+    }
+    // The letter is local to these rows, not a slot number or creation order.
+    let index = group.take_while(|other| other.number != row.number).count() as u8;
+    Some(format!("빌드 {}", char::from(b'A' + index)))
+}
+
 /// Line one names the build, line two the character on it.
-fn slot_row(row: SlotSummary, active: bool, theme: &Theme, scale: f32) -> Div {
+fn slot_row(
+    row: SlotSummary,
+    active: bool,
+    hint: Option<String>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let number = row.number;
     let faint = |text: &'static str, size: f32, id: &'static str| {
         div()
@@ -257,6 +287,16 @@ fn slot_row(row: SlotSummary, active: bool, theme: &Theme, scale: f32) -> Div {
                     .debug_selector(move || format!("guide-slot-{number}-level"))
                     .child(level),
             )
+        })
+        .when_some(hint, |line, hint| {
+            line.debug_selector(move || format!("guide-slot-{number}-collision"))
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex_shrink_0()
+                        .debug_selector(|| format!("guide-slot-{number}-hint:{hint}"))
+                        .child(hint),
+                )
         });
     widgets::rail_row(active, None, theme, scale)
         .flex_col()

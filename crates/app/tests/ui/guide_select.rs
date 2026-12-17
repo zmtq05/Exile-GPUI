@@ -284,6 +284,106 @@ fn guide_select_rows_name_the_build_then_the_character() {
 }
 
 #[test]
+fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_targets() {
+    const TITLE: &str = "시즌 시작용 원소 과부하 화염구 엘리멘탈리스트 빌드";
+    let mut no_pob = named_slot("", true);
+    no_pob.value.guide_name = TITLE.into();
+    let bound = |name, level, league| build_slot(TITLE, name, Some(level), Some(league));
+    let (mut session, _) = fixture(
+        [
+            (1, build_slot("Unique", "", None, None)),
+            (4, build_slot(TITLE, "", None, None)),
+            (5, no_pob),
+            (6, bound("Other Runner", 31, "One")),
+            (7, bound("Synthetic Runner", 31, "One")),
+            (8, bound("Synthetic Runner", 64, "One")),
+            (9, bound("Synthetic Runner", 31, "Two")),
+        ]
+        .into(),
+    );
+    assert_eq!(session.duplicate_slot(4).unwrap(), 2);
+
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let mut events = cx.events(&view);
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("guide-slot-2-hint:빌드 A").is_some(),
+        "missing 빌드 A for the first matching row"
+    );
+    assert!(cx.debug_bounds("guide-slot-4-hint:빌드 B").is_some());
+    for plain in [
+        "guide-slot-1-collision",
+        "guide-slot-5-collision",
+        "guide-slot-6-collision",
+        "guide-slot-7-collision",
+        "guide-slot-8-collision",
+        "guide-slot-9-collision",
+    ] {
+        assert!(cx.debug_bounds(plain).is_none(), "{plain}");
+    }
+
+    model.update(cx, |model, cx| {
+        assert_eq!(model.session.duplicate_slot(4).unwrap(), 3);
+        cx.notify();
+    });
+    for (font_size, scale) in [(14, 1.), (48, 2.)] {
+        cx.update(|window, app| {
+            app.global_mut::<exile_app::ui::theme::Theme>().font_size = font_size;
+            window.refresh();
+        });
+        let (w, h) = exile_app::ui::guide_select::physical_size(font_size, 9);
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(w as f32 / scale), px(h as f32 / scale)));
+        cx.run_until_parked();
+        for (slot, row, selector) in [
+            (2, "guide-slot-2", "guide-slot-2-hint:빌드 A"),
+            (3, "guide-slot-3", "guide-slot-3-hint:빌드 B"),
+            (4, "guide-slot-4", "guide-slot-4-hint:빌드 C"),
+        ] {
+            let hint = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            let bounds = cx.debug_bounds(row).unwrap();
+            assert!(
+                hint.size.width > px(0.)
+                    && hint.left() >= bounds.left()
+                    && hint.right() <= bounds.right()
+            );
+            cx.simulate_click(hint.center(), Modifiers::default());
+            assert_eq!(events.try_recv().ok(), Some(GuideSelectEvent::Select(slot)));
+        }
+    }
+}
+
+#[test]
+fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
+    let mut advanced = build_slot("Shared", "", None, None);
+    advanced.value.progress = Some(exile_core::state::SlotProgress {
+        max: exile_core::progress::StepPos {
+            act: 2,
+            step: "a2-001".into(),
+        },
+        display: exile_core::progress::StepPos {
+            act: 1,
+            step: "a1-001".into(),
+        },
+        last_area: None,
+    });
+    let (session, _) = fixture([(1, build_slot("Shared", "", None, None)), (5, advanced)].into());
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("guide-slot-1-hint:진행 기준 1막").is_some(),
+        "missing progress-basis act for same-title builds"
+    );
+    assert!(cx.debug_bounds("guide-slot-5-hint:진행 기준 2막").is_some());
+}
+
+#[test]
 fn guide_select_disables_paste_when_all_nine_slots_are_used() {
     let (session, _) = fixture((1..=9).map(|n| (n, named_slot("", true))).collect());
     let mut app = TestAppContext::single();

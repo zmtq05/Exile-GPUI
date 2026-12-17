@@ -10,12 +10,12 @@ use exile_core::{
     game::Game,
     guide::Guide,
     paths,
-    settings::{Paths, Settings, default_font_size_for_dpi},
+    settings::{Settings, default_font_size_for_dpi},
     state::{AppState, Loaded, SlotState, load_or_default, slot_path},
 };
-use exile_platform::game::find_game;
 
 use super::{GuideFadeWatch, RuntimeAppState};
+pub(crate) use crate::dirs::{manages_pack, startup_game};
 pub use crate::startup_messages::PublicStartupError;
 pub(crate) use crate::startup_messages::{settings_save_error, state_recovery_notice};
 use crate::{
@@ -178,22 +178,6 @@ pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Resu
     Ok(load_settings(&file, notices))
 }
 
-pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
-    if let Some(game) = find_game(&paths.game_exe_names).and_then(|game| game.install_game_guess())
-    {
-        return (game, "실행 중인 게임 프로세스");
-    }
-    if let Some(game) = paths::install_game(Path::new(&paths.game_dir)) {
-        return (game, "설정 [paths] game_dir");
-    }
-    if let Ok(token) = std::fs::read_to_string(AppDirs::last_game_path(home))
-        && let Some(game) = Game::from_token(token.trim())
-    {
-        return (game, "지난 감지");
-    }
-    (Game::Poe1, "기본값")
-}
-
 pub(super) fn executable_directory() -> Result<PathBuf> {
     let mut exe = std::env::current_exe().map_err(|error| {
         PublicStartupError(format!(
@@ -233,10 +217,6 @@ pub(crate) fn load_startup_pack<'a>(
         }
     }
     (default_dir, DataPack::load(default_dir, game))
-}
-
-pub(super) fn manages_pack(exe_dir: &Path, override_dir: Option<&Path>, game: Game) -> bool {
-    override_dir.is_none() && !exe_dir.join(paths::datapack_dir_name(game)).is_dir()
 }
 
 pub fn load_launch_pack(

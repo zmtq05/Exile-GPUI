@@ -97,7 +97,7 @@ impl SettingsWindow {
         )
     }
 
-    fn search_ui<'a, 'app>(
+    pub(in crate::ui::settings_window::editing) fn search_ui<'a, 'app>(
         &'a self,
         scale: f32,
         cx: &'a Context<'app, Self>,
@@ -118,7 +118,7 @@ impl SettingsWindow {
     }
 }
 
-struct SearchSection<'a, 'a_app> {
+pub(in crate::ui::settings_window::editing) struct SearchSection<'a, 'a_app> {
     theme: &'a Theme,
     names: &'a exile_core::datapack::Names,
     scale: f32,
@@ -383,14 +383,23 @@ impl SearchSection<'_, '_> {
         )
     }
 
-    fn calibration_need(&self, view: &SettingsWindow, id: &str) -> CalibrationNeed {
+    pub(in crate::ui::settings_window::editing) fn calibration_need(
+        &self,
+        view: &SettingsWindow,
+        id: &str,
+    ) -> CalibrationNeed {
         view.search
             .calibration
             .get(id)
             .map_or(CalibrationNeed::NotCalibrated, |(need, _)| *need)
     }
 
-    fn calibration_label(&self, view: &SettingsWindow, id: &str, need: CalibrationNeed) -> String {
+    pub(in crate::ui::settings_window::editing) fn calibration_label(
+        &self,
+        view: &SettingsWindow,
+        id: &str,
+        need: CalibrationNeed,
+    ) -> String {
         if id == UNIVERSAL_ID {
             return "자동 감지 안 함".into();
         }
@@ -460,7 +469,11 @@ impl SearchSection<'_, '_> {
         )
     }
 
-    fn calibration_test_caption(&self, view: &SettingsWindow, id: &str) -> Option<Div> {
+    pub(in crate::ui::settings_window::editing) fn calibration_test_caption(
+        &self,
+        view: &SettingsWindow,
+        id: &str,
+    ) -> Option<Div> {
         let (_, result) = view
             .search
             .calibration_test
@@ -469,7 +482,7 @@ impl SearchSection<'_, '_> {
         let (text, color) = match result {
             CalibrationTestResult::Found => ("테스트: 화면에서 찾음", theme::SETTINGS_SAFE),
             CalibrationTestResult::NotFound => (
-                "테스트: 찾지 못함. 게임에서 이 목록의 창을 연 채 다시 누르세요",
+                "테스트: 찾지 못함. 게임에서 보정한 화면을 열고 다시 누르세요",
                 theme::SETTINGS_ERROR,
             ),
             CalibrationTestResult::Failed => ("테스트: 화면 캡처 실패", theme::SETTINGS_ERROR),

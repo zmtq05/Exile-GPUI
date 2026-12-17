@@ -82,8 +82,9 @@ impl SettingsWindow {
         self.edits.deleted_macro = None;
         self.edits.cancel_recording();
         window.focus(&self.focus_handle, cx);
+        let pack = self.session.read(cx).session.pack().clone();
         self.settings.update(cx, |settings, cx| {
-            settings.submit_apply(self.edits.pending.pending(), self.section.get(), cx)
+            settings.submit_apply(self.edits.pending.pending(), pack, self.section.get(), cx)
         });
         cx.notify();
     }
@@ -292,6 +293,17 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | CustomMacroCommands
         | FastTravel
         | CustomMacros => SettingsSection::ChatMacros,
+        RuneNinjaEnabled
+        | RuneNinjaLeague
+        | RuneNinjaHoldCtrl
+        | RuneNinjaControllerMode
+        | RuneNinjaTroubleshoot
+        | RuneNinjaOcrLanguage
+        | RuneNinjaFontSize
+        | RuneNinjaColorHigh
+        | RuneNinjaColorStack
+        | RuneNinjaColorUnknown
+        | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
         Universal => SettingsSection::SearchStrings,
     }
 }

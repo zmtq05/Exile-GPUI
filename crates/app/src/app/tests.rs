@@ -2546,6 +2546,7 @@ fn calibration_ignores_universal() {
 fn next_omni_closes_menu_and_processes_press() {
     for phase in [ActionPhase::Press, ActionPhase::Pending] {
         let input = OmniInput {
+            debug_chord: false,
             phase,
             at: 13,
             generation: 5,
@@ -2561,6 +2562,7 @@ fn next_omni_closes_menu_and_processes_press() {
             input,
             None,
             OmniBarriers {
+                debug: false,
                 calibrating: false,
                 selector_open: false,
                 links_open: false,
@@ -2833,12 +2835,14 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
             assert!(route_omni_press(
                 &mut menu,
                 OmniInput {
+                    debug_chord: false,
                     phase,
                     at: 100,
                     generation: 0,
                 },
                 None,
                 OmniBarriers {
+                    debug: false,
                     calibrating,
                     selector_open,
                     links_open,
@@ -2949,6 +2953,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             press,
             None,
             OmniBarriers {
+                debug: false,
                 calibrating: false,
                 selector_open: false,
                 links_open: false,
@@ -3091,6 +3096,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
         )
     };
     let barriers = || OmniBarriers {
+        debug: false,
         calibrating: false,
         selector_open: false,
         links_open: false,
@@ -3103,6 +3109,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
         let mut menu = MenuState::default();
         let first_cursor = PhysicalPoint { x: -380, y: 70 };
         let press = OmniInput {
+            debug_chord: false,
             phase: first,
             at: 100,
             generation: 0,
@@ -3768,4 +3775,43 @@ fn only_the_current_new_character_offer_stays_on_screen() {
     assert!(notices.get(current).is_none());
     assert!(notices.get(switch_only).is_none());
     assert!(notices.get(unrelated).is_some());
+}
+
+#[test]
+fn rune_ninja_debug_chord_skips_copy_after_alt_up() {
+    let input = OmniInput {
+        phase: ActionPhase::Press,
+        at: 13,
+        generation: 5,
+        debug_chord: true,
+    };
+    let settings = exile_core::settings::RuneNinjaSettings {
+        enabled: true,
+        troubleshoot: true,
+        ..Default::default()
+    };
+    let debug = input.rune_debug(Game::Poe2, &settings);
+    let mut controller = crate::rune_ninja::RuneNinjaController::new(|_| unreachable!());
+    controller.on_omni_press(input.generation, debug);
+    assert!(controller.debug_requested(true));
+    let mut commands = Vec::new();
+    route_omni_press(
+        &mut MenuState::default(),
+        input,
+        None,
+        OmniBarriers {
+            calibrating: false,
+            selector_open: false,
+            links_open: false,
+            fallback: omni::Fallback::Search,
+            debug,
+        },
+        (&SearchStrings { lists: vec![] }, &TemplateCache::default()),
+        || Err("no capture".into()),
+        |cmd| commands.push(cmd),
+    );
+    assert!(matches!(
+        commands.as_slice(),
+        [OmniCommand::ResetPaste, OmniCommand::SkipCopy(_)]
+    ));
 }

@@ -1924,6 +1924,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-맵핑 트래커",
         "settings-section-치트시트",
         "settings-section-성유 / 감정",
+        "settings-section-룬 닌자",
         "settings-section-채팅 매크로",
         "settings-section-검색 목록",
     ]
@@ -1937,6 +1938,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         (SettingsSection::MapTracker, "map-tracker"),
         (SettingsSection::CheatSheets, "cheatsheets"),
         (SettingsSection::Anoints, "anoints"),
+        (SettingsSection::RuneNinja, "rune-ninja"),
         (SettingsSection::ChatMacros, "chat-macros"),
         (SettingsSection::SearchStrings, "search-strings"),
     ] {
@@ -4831,6 +4833,281 @@ fn advance(opened: &mut Opened, ms: u64) {
 }
 
 #[test]
+fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
+    let source = "# keep the working settings\n";
+    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    write_guide_pack_fixture(&dir.path().join("datapack"));
+    let folder = dir.path().join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    let folder_text = folder.to_str().unwrap();
+    let act = folder.join("act-1.toml");
+    edit_path(&mut opened, SettingKey::GuideDir, folder_text);
+
+    for (contents, expected) in [
+        (None, "가이드 파일이 없습니다"),
+        (Some("[meta]\nact = [\n"), "act-1.toml:2: 가이드 TOML"),
+        (
+            Some(include_str!(
+                "../../../core/tests/fixtures/guide/unknown_id.toml"
+            )),
+            "알 수 없는 지역 Id",
+        ),
+    ] {
+        if let Some(contents) = contents {
+            std::fs::write(&act, contents).unwrap();
+        }
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        let outcomes = opened.outcomes.take();
+        assert!(
+            matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(expected)),
+            "expected guide rejection before restart, got {outcomes:?}, saved guide_dir: {:?}",
+            Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .paths
+                .guide_dir,
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        assert!(opened.shows("settings-apply-error"));
+        assert_eq!(
+            settings_edit_input(&mut opened, SettingKey::GuideDir)
+                .read_with(opened.cx, |input, _| input.text().to_owned()),
+            folder_text,
+        );
+    }
+
+    std::fs::write(
+        &act,
+        include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+    )
+    .unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)],
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.guide_dir, folder_text);
+}
+
+#[test]
+fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
+    for game in [Game::Poe1, Game::Poe2] {
+        let source = if game == Game::Poe1 {
+            "[guide]\nenabled = false\n"
+        } else {
+            ""
+        };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("last-game.txt"), game.token()).unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, source).unwrap();
+        let store = SettingsStore::new(
+            Settings::parse(&path, source).unwrap(),
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(store, SettingsSection::Advanced, game);
+        edit_path(
+            &mut opened,
+            SettingKey::GuideDir,
+            dir.path().to_str().unwrap(),
+        );
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        assert_eq!(
+            opened.outcomes.take(),
+            [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+        );
+
+        if game == Game::Poe1 {
+            let saved = std::fs::read_to_string(&path).unwrap();
+            let mut opened = reopen_pending(&path, SettingsSection::Guide);
+            opened.click("settings-guide-enabled");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert!(
+                matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("가이드 파일이 없습니다"))
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+
+            opened.click("settings-section-고급");
+            edit_path(&mut opened, SettingKey::GuideDir, "");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert_eq!(
+                opened.outcomes.take(),
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+        }
+    }
+}
+
+#[test]
+fn switching_to_poe2_allows_an_empty_guide_folder() {
+    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let game_dir = dir.path().join("Path of Exile 2");
+    let guide_dir = dir.path().join("empty-guide");
+    for folder in [&game_dir, &guide_dir] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    edit_path(&mut opened, SettingKey::GameDir, game_dir.to_str().unwrap());
+    edit_path(
+        &mut opened,
+        SettingKey::GuideDir,
+        guide_dir.to_str().unwrap(),
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)],
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_dir, game_dir.to_str().unwrap());
+    assert_eq!(saved.paths.guide_dir, guide_dir.to_str().unwrap());
+}
+
+#[test]
+fn custom_guide_uses_the_staged_poe1_pack() {
+    use exile_core::datapack::DataPack;
+
+    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let home = dir.path();
+    let live = home.join("datapack");
+    let staged = home.join("datapack.staged/datapack");
+    for pack in [&live, &staged] {
+        write_guide_pack_fixture(pack);
+    }
+    let staged_meta = staged.join("meta.json");
+    let live_meta = std::fs::read_to_string(live.join("meta.json")).unwrap();
+    let folder = home.join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+
+    for (patch, guide, restart) in [
+        (
+            "3.28.0.0",
+            include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+            false,
+        ),
+        (
+            "3.30.0.0",
+            include_str!("../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+            true,
+        ),
+    ] {
+        let meta = live_meta.replace("3.29.3.4", patch);
+        std::fs::write(&staged_meta, &meta).unwrap();
+        std::fs::write(folder.join("act-1.toml"), guide).unwrap();
+        assert_eq!(
+            DataPack::load(&staged, Game::Poe1).unwrap().meta.patch,
+            patch
+        );
+
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        let outcomes = opened.outcomes.take();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        if restart {
+            assert_eq!(
+                outcomes,
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+            assert_eq!(
+                Settings::parse(&path, &saved).unwrap().paths.guide_dir,
+                folder.to_str().unwrap()
+            );
+        } else {
+            assert!(
+                matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(patch)),
+                "expected rejection against the staged pack, got {outcomes:?}",
+            );
+            assert!(saved.is_empty());
+        }
+        assert_eq!(std::fs::read_to_string(&staged_meta).unwrap(), meta);
+        assert_eq!(
+            std::fs::read_to_string(live.join("meta.json")).unwrap(),
+            live_meta
+        );
+        assert!(!home.join("datapack.prev").exists());
+    }
+}
+
+#[test]
+fn custom_guide_is_checked_against_live_pack_when_staged_pack_is_damaged() {
+    use exile_core::datapack::DataPack;
+
+    let source = "# keep existing settings\n";
+    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    let home = dir.path();
+    let live = home.join("datapack");
+    let staged = home.join("datapack.staged/datapack");
+    let previous = home.join("datapack.prev");
+    for pack in [&live, &staged, &previous] {
+        write_guide_pack_fixture(pack);
+    }
+    let damaged = staged.join("game/gems.json");
+    std::fs::write(&damaged, "{").unwrap();
+    let live_patch = DataPack::load(&live, Game::Poe1).unwrap().meta.patch;
+    assert!(DataPack::load(&staged, Game::Poe1).is_err());
+    let before = [
+        live.join("meta.json"),
+        staged.join("meta.json"),
+        damaged,
+        previous.join("meta.json"),
+    ]
+    .map(|file| {
+        let bytes = std::fs::read(&file).unwrap();
+        (file, bytes)
+    });
+    let folder = home.join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("act-1.toml"),
+        include_str!("../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+    )
+    .unwrap();
+    edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let outcomes = opened.outcomes.take();
+    assert!(
+        matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(&live_patch)),
+        "expected guide rejection against the live pack, got {outcomes:?}",
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    assert!(opened.shows("settings-apply-error"));
+    for (file, bytes) in before {
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
+    }
+}
+
+fn write_guide_pack_fixture(dir: &std::path::Path) {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    for file in [
+        "meta.json",
+        "game/names.json",
+        "game/gems.json",
+        "game/quest_rewards.json",
+        "game/regex_ko.json",
+        "guide/act-1.toml",
+    ] {
+        let source = if file.starts_with("guide/") {
+            fixtures.join("guide/valid/act-1.toml")
+        } else {
+            fixtures.join("datapack-mini").join(file)
+        };
+        let dest = dir.join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(source, dest).unwrap();
+    }
+}
+
+#[test]
 fn path_probe_waits_for_the_latest_edit_in_each_field() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     edit_path(&mut opened, SettingKey::LogFile, "?:/first.log");
@@ -5401,4 +5678,201 @@ fn list_row_menu_click(opened: &mut Opened, row: &'static str, slug: &str) {
         "delete" => "settings-menu-delete",
         _ => panic!("unknown menu action {slug}"),
     });
+}
+
+fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let store = SettingsStore::new(
+        Settings::parse(&path, DEFAULT_SETTINGS_TOML).unwrap(),
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(store, SettingsSection::General, Game::Poe2);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-section-룬 닌자");
+    opened.click("settings-rune_ninja-enabled");
+    (opened, dir, path)
+}
+
+#[test]
+fn rune_ninja_edits_validate_revert_and_save() {
+    use SettingKey::*;
+    let (mut o, _dir, path) = open_rune_settings();
+    let set = |o: &mut Opened, key, text: &str| {
+        settings_edit_input(o, key).update(o.cx, |input, cx| input.set_text(text, cx));
+        o.cx.run_until_parked();
+    };
+    set(&mut o, RuneNinjaLeague, "Test");
+    set(&mut o, RuneNinjaAutocorrect, "abc=>def");
+    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    o.click("settings-revert");
+    o.click("settings-rune_ninja-enabled");
+    for (key, text) in [
+        (RuneNinjaLeague, ""),
+        (RuneNinjaAutocorrect, ""),
+        (RuneNinjaColorHigh, "00FF00"),
+    ] {
+        assert_eq!(
+            settings_edit_input(&mut o, key).read_with(o.cx, |i, _| i.text().to_owned()),
+            text
+        );
+    }
+    for selector in [
+        "rune-ocr-en",
+        "rune-ocr-auto",
+        "rune-ocr-ko",
+        "settings-hold_ctrl",
+        "settings-controller_mode",
+        "settings-troubleshoot",
+        "settings-font_size-plus",
+    ] {
+        o.click(selector);
+    }
+    set(&mut o, RuneNinjaLeague, "Standard");
+    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    set(&mut o, RuneNinjaFontSize, "9");
+    o.click("settings-rune_ninja-enabled");
+    assert!(!o.shows("settings-apply-disabled"));
+    o.click("settings-rune_ninja-enabled");
+    assert!(o.shows("settings-color_high-value:00FF00"));
+    assert!(o.shows("settings-font_size-value:21"));
+    set(&mut o, RuneNinjaFontSize, "49");
+    assert!(o.shows("settings-apply-disabled"));
+    set(&mut o, RuneNinjaFontSize, "48");
+    for (key, selector) in [
+        (
+            RuneNinjaColorHigh,
+            "settings-color_high-error:색상은 6자리 16진수여야 합니다",
+        ),
+        (
+            RuneNinjaColorStack,
+            "settings-color_stack-error:색상은 6자리 16진수여야 합니다",
+        ),
+        (
+            RuneNinjaColorUnknown,
+            "settings-color_unknown-error:색상은 6자리 16진수여야 합니다",
+        ),
+    ] {
+        set(&mut o, key, "ZZZZZZ");
+        assert!(o.shows(selector));
+        assert!(o.shows("settings-apply-disabled"));
+        set(&mut o, key, "AA11CC");
+        assert!(!o.shows(selector));
+    }
+    o.click("rune-reset-color_high");
+    set(&mut o, RuneNinjaAutocorrect, "bad");
+    o.click("rune-add");
+    assert!(!o.shows("rune-delete-4"));
+    set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    o.click("rune-add");
+    assert!(o.shows("rune-delete-4"));
+    o.click("rune-delete-0");
+    assert!(!o.shows("rune-delete-4"));
+    o.click("rune-defaults");
+    assert!(o.shows("settings-change-count:변경 9개"));
+    set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    o.click("settings-autocorrect");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-change-count:변경 10개"));
+    o.click("settings-apply");
+    o.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+        .unwrap()
+        .rune_ninja;
+    assert!(saved.enabled && saved.hold_ctrl && saved.controller_mode && saved.troubleshoot);
+    assert_eq!(saved.ocr_language, "ko");
+    assert_eq!(saved.league, "Standard");
+    assert_eq!(saved.font_size, 48);
+    assert_eq!(saved.color_high, "00FF00");
+    assert_eq!(saved.color_stack, "AA11CC");
+    assert_eq!(saved.color_unknown, "AA11CC");
+    let mut rules = exile_core::rune_ninja::default_autocorrect_entries();
+    rules.push("abc,xyz=>def".into());
+    assert_eq!(saved.autocorrect, rules);
+}
+
+#[test]
+fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
+    use exile_app::{
+        calibration_store::Template, omni::cache_templates,
+        ui::settings_window::CalibrationTestResult,
+    };
+    use exile_core::{
+        detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
+        rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
+        search_strings::SearchStrings,
+    };
+    let (mut o, _dir, path) = open_rune_settings();
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let ids = [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID];
+    let templates = cache_templates(
+        ids.map(|id| {
+            (
+                id.into(),
+                vec![Ok(Template {
+                    entry: CalibrationEntry {
+                        id: id.into(),
+                        rect: PhysicalRect {
+                            x: 0,
+                            y: 0,
+                            width: 8,
+                            height: 8,
+                        }
+                        .into(),
+                        saved_at: String::new(),
+                        context: context.clone(),
+                    },
+                    image: Image::new(8, 8, vec![0; 256]).unwrap(),
+                })],
+            )
+        })
+        .into(),
+    );
+    let saved = SearchStrings::parse(&path, "").unwrap();
+    o.view.update(o.cx, |view, cx| {
+        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
+    });
+    o.cx.run_until_parked();
+    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaLeague);
+    assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
+        assert!(o.events.borrow().is_empty())
+    });
+    for id in ids {
+        assert!(!o.shows("search-calibration-test-Found"));
+        for (selector, test) in [("rune-calibrate", false), ("rune-test", true)] {
+            o.click(selector);
+            assert_eq!(
+                o.events.borrow_mut().pop(),
+                Some(SettingsEvent::Calibrate {
+                    list_id: id.into(),
+                    test
+                })
+            );
+        }
+        o.view.update(o.cx, |view, cx| {
+            view.set_calibration_test(id.into(), CalibrationTestResult::Found, cx)
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("search-calibration-test-Found"));
+        o.click("settings-controller_mode");
+    }
+}
+
+#[test]
+fn rune_ninja_poe1_only_shows_a_notice() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.click("settings-section-룬 닌자");
+    assert!(o.shows("rune-poe2-only"));
+    assert!(!o.shows("settings-rune_ninja-enabled"));
 }

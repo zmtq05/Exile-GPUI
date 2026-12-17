@@ -112,6 +112,19 @@ panel = false
 force_redraw = false
 save_failed_captures = false
 
+[rune_ninja]
+enabled = false
+league = ""
+hold_ctrl = false
+controller_mode = false
+troubleshoot = false
+ocr_language = "auto"
+font_size = 20
+color_high = "00FF00"
+color_stack = "FFFF00"
+color_unknown = "FF8000"
+autocorrect = ["ix ,lx =>1x ", "iox ,lox ,i0x ,l0x ,1ox =>10x ", "greatwolfs=>greatwolf's", "ofthe=>of the"]
+
 [app]
 auto_close_minutes = 0
 datapack_auto_restart = true  # 새 데이터 팩 자동 재시작
