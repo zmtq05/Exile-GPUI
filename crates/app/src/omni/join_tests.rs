@@ -42,9 +42,10 @@ fn close_search_disarms_before_the_next_hook_prepare() {
     assert_eq!(hook_request.get(), Some(42));
 }
 
-const ANOINTS_CLOSED: AnointsOmni = AnointsOmni {
+const ANOINTS_CLOSED: AnointsOmni<'static> = AnointsOmni {
     enabled: true,
     open: false,
+    recipes: None,
 };
 
 fn decide_for_test<'p>(
@@ -137,6 +138,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             AnointsOmni {
                 enabled: true,
                 open: false,
+                recipes: None,
             },
             Fallback::Search,
             |_| (),
@@ -153,6 +155,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             AnointsOmni {
                 enabled: true,
                 open: true,
+                recipes: None,
             },
             Fallback::Search,
             |_| (),
@@ -169,6 +172,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             AnointsOmni {
                 enabled: false,
                 open: false,
+                recipes: None,
             },
             Fallback::Search,
             |_| (),
@@ -197,6 +201,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             AnointsOmni {
                 enabled: true,
                 open: false,
+                recipes: None,
             },
             Fallback::Search,
             |_| (),
@@ -213,6 +218,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             AnointsOmni {
                 enabled: true,
                 open: true,
+                recipes: None,
             },
             Fallback::Search,
             |_| (),
@@ -229,6 +235,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             AnointsOmni {
                 enabled: false,
                 open: true,
+                recipes: None,
             },
             Fallback::Search,
             |_| (),
@@ -703,6 +710,7 @@ fn poe2_waystone_copy_opens_map_info() {
         AnointsOmni {
             enabled: true,
             open: false,
+            recipes: None,
         },
         Fallback::Search,
         |_| (),
@@ -1150,4 +1158,53 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
     let next = state.begin_omni(2, OmniProfile::Immediate, 500, Fallback::Search, None);
     assert!(state.sync_view_generation(&mut paste, 1));
     assert!(!state.omni_copy(next, 2, Some(GEM.into())));
+}
+
+#[test]
+fn anointed_amulet_menu_leads_with_the_oil_recipe() {
+    let db = exile_core::anoints::AnointDatabase::parse(
+        Game::Poe1,
+        r#"{"amulets":{"Doom":{"recipe":"1, 2, 3","stats":[]}},"rings":[]}"#,
+    )
+    .unwrap();
+    let clip = "아이템 종류: 목걸이
+아이템 희귀도: 희귀
+파멸 부적
+견본 목걸이
+--------
+아이템 레벨: 84
+--------
+Allocates Doom (enchant)
+--------
+최대 생명력 +40
+";
+    let request = join(OmniProfile::Immediate, Some(clip), stash(), Hold::Short);
+    let decide = |enabled: bool| {
+        decide_by(
+            Game::Poe1,
+            &request,
+            |clip: &str| item_text::parse(clip, &PACK).map(|i| (i, &*PACK)),
+            &MapInfoSettings::default(),
+            true,
+            AnointsOmni {
+                enabled,
+                open: false,
+                recipes: Some(&db),
+            },
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    let Decision::ItemMenu(menu) = decide(true) else {
+        panic!("도유한 목걸이는 아이템 메뉴를 열어야 합니다");
+    };
+    assert_eq!(
+        menu.notes.first().map(String::as_str),
+        Some("성유: Clear, Sepia, Amber")
+    );
+    let off = decide(false);
+    assert!(
+        !matches!(&off, Decision::ItemMenu(menu) if menu.notes.iter().any(|note| note.starts_with("성유"))),
+        "성유 / 감정 기능을 끄면 조합을 적지 않습니다"
+    );
 }

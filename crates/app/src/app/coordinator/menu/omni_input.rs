@@ -122,6 +122,8 @@ impl Coordinator {
         );
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
+            self.menu_state
+                .set_anoint_recipes(model.session.anoints.0.clone());
             self.menu_state.omni_effect(
                 model.session.search_context(),
                 generation,

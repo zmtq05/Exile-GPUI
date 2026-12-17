@@ -1,6 +1,7 @@
-use std::{cell::Cell, collections::VecDeque, rc::Rc};
+use std::{cell::Cell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use exile_core::{
+    anoints::AnointDatabase,
     datapack::GemKind,
     detect::CaptureContext,
     game::Game,
@@ -70,6 +71,7 @@ pub struct MenuState {
     essence_tooltip: bool,
     anoints_enabled: bool,
     anoints_open: bool,
+    anoint_recipes: Arc<AnointDatabase>,
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
@@ -181,6 +183,11 @@ impl MenuState {
     pub(crate) fn set_anoints_state(&mut self, enabled: bool, open: bool) {
         self.anoints_enabled = enabled;
         self.anoints_open = open;
+    }
+
+    /// 도유한 목걸이의 아이템 메뉴에 성유 조합을 적을 때 쓰는 레시피.
+    pub(crate) fn set_anoint_recipes(&mut self, recipes: Arc<AnointDatabase>) {
+        self.anoint_recipes = recipes;
     }
 
     pub(crate) fn with_map_info_settings(game: Game, map_info_settings: MapInfoSettings) -> Self {

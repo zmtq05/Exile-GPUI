@@ -801,3 +801,78 @@ fn uncut_rank_prefers_explicit_labels_then_title_and_skips_requirements() {
         });
     }
 }
+
+#[test]
+fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
+    use exile_core::anoints::{AnointDatabase, anoint_note, anointed_amulet};
+
+    let mut pack = pack_with_bases();
+    pack.passive_names
+        .insert("Whispers of Doom".into(), "멸망의 속삭임".into());
+    pack.passive_names.insert("Doom".into(), "멸망".into());
+    let db = AnointDatabase::parse(
+        Game::Poe1,
+        r#"{
+        "amulets":{
+            "Doom":{"recipe":"2, 2, 2","stats":[]},
+            "Whispers of Doom":{"recipe":"13, 13, 1","stats":[]},
+            "Acrimony":{"recipe":"1, 2, 1","stats":[]}
+        },
+        "rings":[]
+    }"#,
+    )
+    .unwrap();
+    let amulet = |enchant: &str| {
+        format!(
+            "아이템 종류: 목걸이\n아이템 희귀도: 희귀\n파멸 부적\n장신구\n--------\n아이템 레벨: 84\n--------\n{enchant}\n--------\n최대 생명력 +40"
+        )
+    };
+    let recipe = |clip: &str| {
+        let item = parse(clip, &pack).unwrap();
+        anointed_amulet(&item, clip, &pack, &db).map(|recipe| recipe.name.clone().unwrap())
+    };
+
+    for (enchant, notable) in [
+        ("멸망의 속삭임 할당 (enchant)", Some("Whispers of Doom")),
+        ("멸망 할당 (enchant)", Some("Doom")),
+        (
+            "Allocates Whispers of Doom (enchant)",
+            Some("Whispers of Doom"),
+        ),
+        ("신랄함 할당 (인챈트)", Some("Acrimony")),
+        ("멸망의 속삭임 할당", None),
+        ("깊은 멸망 할당 (enchant)", None),
+        ("최대 생명력 +40 (enchant)", None),
+    ] {
+        let clip = amulet(enchant);
+        assert_eq!(recipe(&clip).as_deref(), notable, "{enchant}");
+        assert_eq!(
+            recipe(&clip.replace('\n', "\r\n")).as_deref(),
+            notable,
+            "{enchant} (CRLF)"
+        );
+    }
+
+    let ring = amulet("멸망 할당 (enchant)").replace("목걸이", "반지");
+    assert_eq!(recipe(&ring), None, "only amulets take notable anoints");
+
+    let clip = amulet("멸망의 속삭임 할당 (enchant)");
+    let item = parse(&clip, &pack).unwrap();
+    let whispers = anointed_amulet(&item, &clip, &pack, &db).unwrap();
+    assert_eq!(
+        anoint_note(whispers, &pack),
+        "성유: Golden, Golden, 합성 오일",
+        "oil order follows the recipe and unnamed tiers keep the English word"
+    );
+}
+
+#[test]
+fn poe2_anoint_note_names_emotions() {
+    use exile_core::anoints::{AnointDatabase, anoint_note};
+
+    let mut pack = pack_with_bases();
+    pack.meta.game = Game::Poe2;
+    let db =
+        AnointDatabase::parse(Game::Poe2, r#"{"Ward":{"recipe":"1, 5, 13","stats":[]}}"#).unwrap();
+    assert_eq!(anoint_note(&db.amulets[0], &pack), "감정: 진노, 선망, 경멸");
+}

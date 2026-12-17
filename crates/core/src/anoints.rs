@@ -548,3 +548,69 @@ pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, u32)> {
         .unwrap_or(1);
     Some((tier, count))
 }
+
+/// Wrapper words around the notable name on an anointed amulet line (`멸망의 속삭임 할당 (enchant)`).
+const ALLOCATES: [&str; 2] = ["할당", "allocates"];
+
+/// The recipe of the notable an amulet is anointed with, read from its enchant line
+/// (`{notable} 할당 (enchant)`, or `Allocates {notable} (enchant)` in English). The notable is
+/// matched by the pack's client name or its English name, and the rest of the line must be the
+/// `할당` wrapper alone, so a longer notable that is not in the recipes never matches a shorter one.
+pub fn anointed_amulet<'db>(
+    item: &crate::item_text::ItemText,
+    clip: &str,
+    pack: &DataPack,
+    db: &'db AnointDatabase,
+) -> Option<&'db AnointRecipe> {
+    if item.class.as_str() != "Amulet" {
+        return None;
+    }
+    clip.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_suffix("(enchant)")
+                .or_else(|| line.strip_suffix("(인챈트)"))
+                .map(str::trim)
+        })
+        .find_map(|line| {
+            db.amulets.iter().find(|recipe| {
+                let Some(en) = recipe.name.as_deref() else {
+                    return false;
+                };
+                pack.passive_names
+                    .get(en)
+                    .map(String::as_str)
+                    .into_iter()
+                    .chain([en])
+                    .filter(|name| !name.is_empty())
+                    .any(|name| {
+                        line.split_once(name).is_some_and(|(before, after)| {
+                            let rest = format!("{}{}", before.trim(), after.trim());
+                            ALLOCATES.iter().any(|word| rest.eq_ignore_ascii_case(word))
+                        })
+                    })
+            })
+        })
+}
+
+/// Item menu note for an anointed amulet: `성유: 황금, 황금, 황금` (PoE1) or
+/// `감정: 진노, 죄책감, 탐욕` (PoE2), in the recipe's oil order.
+pub fn anoint_note(recipe: &AnointRecipe, pack: &DataPack) -> String {
+    let game = pack.meta.game;
+    let names = tier_names(pack, game);
+    let oils = recipe
+        .oils
+        .iter()
+        .filter_map(|&tier| names.get(usize::from(tier).checked_sub(1)?))
+        .map(|name| match name.strip_suffix(" 성유") {
+            Some(short) if !short.is_empty() => short,
+            _ => name.as_str(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let label = match game {
+        Game::Poe1 => "성유",
+        Game::Poe2 => "감정",
+    };
+    format!("{label}: {oils}")
+}
