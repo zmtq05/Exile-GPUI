@@ -2,7 +2,11 @@ use exile_app::{
     capture_worker::{CaptureJob, CaptureResult, CaptureSource, CaptureWorker, DetectTarget},
     omni::{self, CaptureKind, CaptureState, MenuEffect, MenuState},
 };
-use exile_core::{detect::Image, geometry::PhysicalRect, search_strings::SearchStrings};
+use exile_core::{
+    detect::{DetectError, Image},
+    geometry::PhysicalRect,
+    search_strings::SearchStrings,
+};
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -458,6 +462,46 @@ fn failed_capture_saves_each_compared_region_only_after_no_match() {
     worker.stop();
     assert_eq!(regions.lock().unwrap().len(), 2);
 }
+#[test]
+fn smaller_frame_errors_only_when_a_requested_subregion_is_outside() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("failed_captures");
+    let source = fake(vec![Ok(image(8, 17, 17)), Ok(image(7, 2, 2))]);
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
+    let rx = receive_channel(rx);
+    let mut second = target("second", 7);
+    second.rect.x = 11;
+    worker.submit(
+        1,
+        detect(vec![target("first", 7), second], Some(dir.clone())),
+    );
+    assert!(
+        matches!(receive(&rx), (1, CaptureResult::Error(error)) if error == DetectError::OutOfBounds.to_string())
+    );
+    assert!(!dir.exists());
+
+    worker.submit(2, detect(vec![target("first", 7)], None));
+    assert!(matches!(receive(&rx), (2, CaptureResult::Detected { list_id }) if list_id == "first"));
+    worker.stop();
+    let bounds = PhysicalRect {
+        x: 2,
+        y: 2,
+        width: 17,
+        height: 17,
+    };
+    assert_eq!(
+        *regions.lock().unwrap(),
+        vec![
+            PhysicalRect {
+                width: 18,
+                ..bounds
+            },
+            bounds
+        ]
+    );
+}
+
 #[test]
 fn failed_capture_write_error_preserves_no_match() {
     let temp = tempfile::tempdir().unwrap();

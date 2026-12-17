@@ -1,5 +1,6 @@
 use exile_core::detect::{
-    CalibrationEntry, CaptureContext, CaptureMethod, DetectError, Image, find, search_region,
+    CalibrationEntry, CaptureContext, CaptureMethod, DetectError, Image, find, find_in,
+    search_region,
 };
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
 use exile_core::state::app_state::RectJson;
@@ -111,6 +112,74 @@ fn template_larger_than_haystack_is_none() {
     let haystack = solid(5, 4, [0; 4]);
     assert_eq!(find(&solid(6, 4, [0; 4]), &haystack, 0), None);
     assert_eq!(find(&solid(5, 5, [0; 4]), &haystack, 0), None);
+}
+
+#[test]
+fn find_in_respects_stride_bounds_tolerance_and_row_order() {
+    let template = pattern();
+    let mut haystack = solid(20, 16, [0; 4]);
+    paste(&mut haystack, &template, 1, 0); // 영역 밖의 더 빠른 일치
+    let mut near = template.clone();
+    near.bgra[2] += 1;
+    near.bgra[3] = 0;
+    paste(&mut haystack, &near, 12, 5);
+    paste(&mut haystack, &template, 4, 12);
+
+    let region = rectangle((4, 5, 16, 11));
+    for (region, tolerance, expected) in [
+        (region, 1, PhysicalPoint { x: 8, y: 0 }),
+        (region, 0, PhysicalPoint { x: 0, y: 7 }),
+        (rectangle((4, 5, 12, 11)), 1, PhysicalPoint { x: 0, y: 7 }),
+    ] {
+        assert_eq!(
+            find_in(&template, &haystack, region, tolerance).unwrap(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn find_in_handles_empty_regions_and_rejects_out_of_bounds() {
+    let frame = solid(3, 2, [0; 4]);
+    let empty = solid(0, 0, [0; 4]);
+    let pixel = solid(1, 1, [0; 4]);
+    for rect in [(3, 0, 0, 2), (0, 2, 3, 0), (3, 2, 0, 0)] {
+        let rect = rectangle(rect);
+        assert_eq!(
+            frame.crop(rect).unwrap(),
+            solid(rect.width, rect.height, [0; 4])
+        );
+        assert_eq!(
+            find_in(&empty, &frame, rect, 0).unwrap(),
+            Some(PhysicalPoint { x: 0, y: 0 })
+        );
+        assert_eq!(find_in(&pixel, &frame, rect, 0).unwrap(), None);
+    }
+    for rect in [
+        (-1, 0, 1, 1),
+        (0, -1, 1, 1),
+        (0, 1, 1, 2),
+        (3, 0, 1, 1),
+        (1, 0, u32::MAX, 1),
+        (4, 2, 0, 0),
+    ] {
+        assert!(matches!(
+            find_in(&empty, &frame, rectangle(rect), 0),
+            Err(DetectError::OutOfBounds)
+        ));
+    }
+}
+
+#[test]
+fn empty_image_with_maximum_width_needs_no_byte_stride() {
+    let frame = solid(u32::MAX, 0, [0; 4]);
+    let region = rectangle((0, 0, u32::MAX, 0));
+    let empty = solid(0, 0, [0; 4]);
+    let origin = Some(PhysicalPoint { x: 0, y: 0 });
+
+    assert_eq!(frame.crop(region).unwrap(), frame);
+    assert_eq!(find(&empty, &frame, 0), origin);
+    assert_eq!(find_in(&empty, &frame, region, 0).unwrap(), origin);
 }
 
 #[test]
