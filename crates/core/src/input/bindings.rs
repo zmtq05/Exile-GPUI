@@ -120,7 +120,7 @@ pub(crate) fn build_tables_focused(
         BindingScope::Runtime => None,
         BindingScope::SharedFile { focus } => focus,
     };
-    const COMMON_BINDINGS: usize = 19;
+    const COMMON_BINDINGS: usize = 18;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -243,13 +243,6 @@ pub(crate) fn build_tables_focused(
             BindingKind::PressRelease,
         ),
         (
-            "portal_reminder",
-            settings.map_tracker.enabled,
-            settings.hotkeys.portal_reminder.as_ref(),
-            ActionKey::PortalReminder,
-            BindingKind::Observe,
-        ),
-        (
             "fast_travel",
             settings.chat_macros.enabled,
             settings.hotkeys.fast_travel.as_ref(),
@@ -264,7 +257,7 @@ pub(crate) fn build_tables_focused(
             BindingKind::ShortLong,
         ),
     ];
-    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 6];
+    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 7];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
@@ -345,6 +338,19 @@ pub(crate) fn build_tables_focused(
             resolve_setting("menu_widget", hotkey)?,
             ActionKey::MenuWidget,
             BindingKind::PressRelease,
+        )?;
+    }
+    // 포털 키는 맵에서만 쓴다. 트리·휠 표에 넣으면 트리의 고정 Q·E·1~4나 휠의 Esc와 부딪친다.
+    if settings.map_tracker.enabled
+        && let Some(hotkey) = &settings.hotkeys.portal_reminder
+    {
+        insert(
+            &mut default,
+            Mode::Default,
+            "portal_reminder",
+            resolve_setting("portal_reminder", hotkey)?,
+            ActionKey::PortalReminder,
+            BindingKind::Observe,
         )?;
     }
     if game == Game::Poe2 {

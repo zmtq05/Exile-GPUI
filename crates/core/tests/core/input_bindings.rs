@@ -12,7 +12,6 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Tab => 0x0F,
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'P') => 0x19,
-        KeyName::Letter(b'T') => 0x14,
         _ => return Err("no".into()),
     };
     Ok(ResolvedKey {
@@ -488,19 +487,30 @@ fn map_info_recall_binds_for_both_games_with_map_info_enabled() {
 }
 
 #[test]
-fn portal_reminder_observes_the_game_portal_key_without_eating_it() {
+fn portal_reminder_observes_the_game_portal_key_only_outside_tree_and_wheel() {
     let mut settings = Settings::default();
-    settings.hotkeys.portal_reminder = Some(Hotkey::parse("T").unwrap());
-    let portal = |settings: &Settings| {
-        let tables = build_tables(settings, fake).unwrap();
-        [Mode::Default, Mode::Wheel].map(|mode| tables[mode as usize].get(0x14, 0))
-    };
+    settings.hotkeys.portal_reminder = Some(Hotkey::parse("Q").unwrap());
     let observed = Some(Binding {
         action: ActionKey::PortalReminder,
         consume: false,
         kind: BindingKind::Observe,
     });
-    assert_eq!(portal(&settings), [observed; 2]);
+    for game in [exile_core::game::Game::Poe2, exile_core::game::Game::Poe1] {
+        settings.game = game;
+        let tables =
+            build_tables(&settings, fake).unwrap_or_else(|error| panic!("{game:?}: {error:?}"));
+        assert_eq!(tables[Mode::Default as usize].get(0x10, 0), observed);
+        assert_eq!(tables[Mode::Wheel as usize].get(0x10, 0), None);
+    }
+    let tables = build_tables(&settings, fake).unwrap();
+    assert_eq!(
+        tables[Mode::Tree as usize]
+            .get(0x10, 0)
+            .map(|binding| binding.action),
+        Some(ActionKey::TreePrev),
+        "PoE2에서 저장한 Q를 PoE1이 읽어도 트리의 Q는 그대로다"
+    );
     settings.map_tracker.enabled = false;
-    assert_eq!(portal(&settings), [None; 2]);
+    let tables = build_tables(&settings, fake).unwrap();
+    assert_eq!(tables[Mode::Default as usize].get(0x10, 0), None);
 }
