@@ -18,6 +18,7 @@ use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
@@ -261,6 +262,14 @@ pub fn foreground_pid() -> Option<u32> {
     // SAFETY: `pid`는 쓸 수 있는 자리다.
     unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
     (pid != 0).then_some(pid)
+}
+
+/// 전경 앱이 Direct3D 독점 전체 화면인지. 셸 알림 상태(`SHQueryUserNotificationState`)로 읽으므로
+/// 게임이 전경일 때만 게임의 상태다. 읽지 못하면 `false`.
+pub fn foreground_exclusive_fullscreen() -> bool {
+    // SAFETY: 인자가 없다.
+    unsafe { SHQueryUserNotificationState() }
+        .is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
 #[cfg(test)]

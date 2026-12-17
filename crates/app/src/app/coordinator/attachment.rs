@@ -6,10 +6,7 @@ use std::{
 };
 
 use exile_core::{
-    game::Game as GameKind,
-    geometry::{PhysicalRect, fills_monitor},
-    input::build_tables,
-    paths,
+    game::Game as GameKind, geometry::PhysicalRect, input::build_tables, paths,
     state::store::save_atomic_bytes,
 };
 use exile_platform::{
@@ -18,7 +15,7 @@ use exile_platform::{
     hook::{GameTarget, HookEvent, HookHandle, HookThread},
     keys::last_input_age,
     log_reader::{LogReader, LogStatus},
-    process, window,
+    process,
 };
 use gpui::AsyncApp;
 
@@ -53,15 +50,15 @@ fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
     })
 }
 
-const WINDOW_MODE_NOTICE: &str = "window-mode";
+const FULLSCREEN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
-/// 게임이 창 모드로 바뀐 순간에만 알린다. 같은 모드에서 위치나 크기만 바뀌면 다시 알리지 않는다.
-fn window_mode_notice(windowed_shown: &mut bool, windowed: bool) -> Option<UiNotice> {
-    let was = std::mem::replace(windowed_shown, windowed);
-    (windowed && !was).then(|| {
+/// 독점 전체 화면이 된 순간에만 알린다. 계속 독점 전체 화면이면 다시 알리지 않는다.
+fn exclusive_fullscreen_notice(shown: &mut bool, exclusive: bool) -> Option<UiNotice> {
+    let was = std::mem::replace(shown, exclusive);
+    (exclusive && !was).then(|| {
         UiNotice::new(
-            WINDOW_MODE_NOTICE,
-            crate::copy::notice::GAME_WINDOWED,
+            "exclusive-fullscreen",
+            crate::tray::TrayStatus::ExclusiveFullscreen.text(),
             NoticeLevel::Error,
         )
     })
@@ -219,12 +216,11 @@ impl Coordinator {
                         current.rect = rect;
                         current.scale = scale;
                         log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
-                        let hwnd = current.game.hwnd;
-                        self.check_window_mode(hwnd, rect);
                     }
                 }
             }
         }
+        self.poll_exclusive_fullscreen(now);
         if self.attached.is_none()
             && !self.hook_reconnect_blocked
             && now >= self.next_search
@@ -239,17 +235,25 @@ impl Coordinator {
         (refresh_targets, guide_client_changed)
     }
 
-    fn check_window_mode(&mut self, hwnd: exile_platform::Hwnd, client: PhysicalRect) {
-        let Ok(monitor) = window::monitor_rect(hwnd) else {
+    /// 게임이 전경일 때만 셸 알림 상태를 읽는다. 다른 앱이 전경이면 그 앱의 상태라서 지난 값을 둔다.
+    fn poll_exclusive_fullscreen(&mut self, now: Instant) {
+        let Some(current) = self.attached.as_ref() else {
             return;
         };
-        let Some(fills) = fills_monitor(client, monitor) else {
+        if now < self.next_fullscreen_check {
             return;
-        };
-        if !fills {
-            log::info!(target: LOG_TARGET, "game is windowed client={client:?} monitor={monitor:?}");
         }
-        if let Some(notice) = window_mode_notice(&mut self.game_windowed, !fills) {
+        self.next_fullscreen_check = now + FULLSCREEN_CHECK_INTERVAL;
+        if game::foreground_pid() != Some(current.game.pid) {
+            return;
+        }
+        let exclusive = game::foreground_exclusive_fullscreen();
+        if exclusive != self.game_exclusive_fullscreen {
+            log::info!(target: LOG_TARGET, "game exclusive fullscreen={exclusive}");
+        }
+        if let Some(notice) =
+            exclusive_fullscreen_notice(&mut self.game_exclusive_fullscreen, exclusive)
+        {
             self.windows.notices.push(notice);
         }
     }
@@ -257,7 +261,7 @@ impl Coordinator {
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
         self.game_elevated = false;
-        self.game_windowed = false;
+        self.game_exclusive_fullscreen = false;
         let detached_id = current.attachment_id;
         let closed_at = Instant::now();
         let input_age = last_input_age();
@@ -410,7 +414,6 @@ impl Coordinator {
                 ));
             }
         }
-        self.check_window_mode(game.hwnd, rect);
         self.next_attachment_id += 1;
         let attachment_id = self.next_attachment_id;
         let mut current = Attached {
@@ -584,7 +587,7 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
     let active = GameKind::Poe1;
     let failed = game_switch_restart_notice(Err(io::Error::other("fixture"))).is_err();
     assert_eq!(
-        tray_status(false, false, failed, false, false, false, false),
+        tray_status(false, false, failed, false, false, false, false, false),
         TrayStatus::RestartFailed
     );
     assert!(restart_failure_after_attachment(failed, None, active));
@@ -601,7 +604,9 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
         (false, true, false, TrayStatus::LogUnreadable),
     ] {
         assert_eq!(
-            tray_status(true, false, recovered, elevated, hook_ok, log_ok, false),
+            tray_status(
+                true, false, recovered, elevated, hook_ok, log_ok, false, false
+            ),
             expected
         );
     }
@@ -633,14 +638,13 @@ mod hook_restart_tests {
 
 #[cfg(test)]
 #[test]
-fn window_mode_notice_fires_once_per_switch_to_windowed() {
+fn exclusive_fullscreen_notice_fires_once_per_switch() {
     let mut shown = false;
-    assert_eq!(window_mode_notice(&mut shown, false), None);
-    let notice = window_mode_notice(&mut shown, true).expect("windowed");
-    assert_eq!(notice.key, WINDOW_MODE_NOTICE);
+    assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
+    let notice = exclusive_fullscreen_notice(&mut shown, true).expect("exclusive");
     assert_eq!(notice.level, NoticeLevel::Error);
-    assert_eq!(window_mode_notice(&mut shown, true), None, "moved window");
-    assert_eq!(window_mode_notice(&mut shown, false), None);
+    assert_eq!(exclusive_fullscreen_notice(&mut shown, true), None);
+    assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
     assert!(!shown);
-    assert!(window_mode_notice(&mut shown, true).is_some());
+    assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
 }

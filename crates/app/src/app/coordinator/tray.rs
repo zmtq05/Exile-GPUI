@@ -113,6 +113,7 @@ impl Coordinator {
                 .as_ref()
                 .is_some_and(|current| current.hook.is_some()),
             log_ok,
+            self.game_exclusive_fullscreen,
             self.paused,
         );
         self.tray.set_status(status, self.settings.game);

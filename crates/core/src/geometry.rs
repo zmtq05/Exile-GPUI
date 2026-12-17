@@ -81,43 +81,8 @@ pub fn physical_height_ceil(logical: f32, scale: f32) -> u32 {
     (logical * scale).ceil() as u32
 }
 
-/// 게임 클라이언트 영역이 모니터 전체와 같으면(테두리 없는 전체 화면) `Some(true)`, 다르면(창 모드)
-/// `Some(false)`. 최소화되어 크기가 0이면 판단하지 않는다. 독점 전체 화면도 모니터 전체를 덮으므로
-/// 여기서는 테두리 없는 전체 화면과 구별하지 않는다.
-pub fn fills_monitor(client: PhysicalRect, monitor: PhysicalRect) -> Option<bool> {
-    (client.width != 0 && client.height != 0).then_some(client == monitor)
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn fills_monitor_only_when_the_client_matches_the_whole_monitor() {
-        use super::{PhysicalRect, fills_monitor};
-        let monitor = PhysicalRect {
-            x: 1920,
-            y: 0,
-            width: 2560,
-            height: 1440,
-        };
-        assert_eq!(fills_monitor(monitor, monitor), Some(true));
-        let windowed = PhysicalRect {
-            x: 1928,
-            y: 31,
-            width: 2544,
-            height: 1401,
-        };
-        assert_eq!(fills_monitor(windowed, monitor), Some(false));
-        let other_monitor = PhysicalRect { x: 0, ..monitor };
-        assert_eq!(fills_monitor(other_monitor, monitor), Some(false));
-        let minimized = PhysicalRect {
-            x: -32000,
-            y: -32000,
-            width: 0,
-            height: 0,
-        };
-        assert_eq!(fills_monitor(minimized, monitor), None);
-    }
-
     #[test]
     fn measured_height_rounds_up_at_fractional_scale() {
         assert_eq!(super::physical_height_ceil(16.1, 1.25), 21);
