@@ -32,6 +32,7 @@ use crate::{
         item_menu::{ItemMenuWindow, icon_row_fits},
         menu_widget::WidgetCommand,
         theme::Theme,
+        widgets::single_line,
     },
 };
 
@@ -43,16 +44,44 @@ fn finish_slot_import(
     result: Result<ImportedPob, SlotImportError>,
     stamp: &str,
 ) -> Result<Option<UiNotice>, UiNotice> {
-    let result = slots.finish_import(session, token, result, stamp);
-    if *route == ImportErrorRoute::SettingsLine && !matches!(result, Ok(None)) {
+    let mut result = slots.finish_import(session, token, result, stamp);
+    if *route == ImportErrorRoute::SettingsLine {
+        let notice = match &mut result {
+            Ok(Some(notice)) | Err(notice) => notice,
+            Ok(None) => return result,
+        };
+        if let Some(target) = inactive_import_target(session, token) {
+            notice.text = format!("{target}: {}", notice.text);
+        }
         slots.invalidate_pob_copy();
-        match &result {
-            Ok(Some(summary)) => session.set_pob_copy_notice(summary.clone()),
-            Err(_) => session.clear_pob_copy_notice(),
-            Ok(None) => {}
+        if let Ok(Some(summary)) = &result {
+            session.set_pob_copy_notice(summary.clone());
+        } else {
+            session.clear_pob_copy_notice();
         }
     }
     result
+}
+
+fn inactive_import_target(session: &Session, token: ImportToken) -> Option<String> {
+    let slot = token.slot;
+    if token.is_new || slot == session.active_slot() {
+        return None;
+    }
+    // Generated build titles can include a character name from the log.
+    let guide_name = |slot| {
+        session
+            .slot_state(slot)
+            .map(|state| single_line(state.guide_name.trim()))
+    };
+    let name = guide_name(slot)?;
+    if name.is_empty() {
+        return Some(format!("{slot}번 가이드"));
+    }
+    if (1..=9).any(|other| other != slot && guide_name(other).as_ref() == Some(&name)) {
+        return Some(format!("{name} ({slot}번)"));
+    }
+    Some(name)
 }
 
 fn manual_restart_failed(_: std::io::Error) -> UiNotice {
@@ -442,8 +471,48 @@ mod tests {
     }
 
     #[test]
+    fn switched_settings_import_names_the_target_in_success_and_failure_feedback() {
+        for (name, other_name, open_settings, prefix) in [
+            ("보스용", "맵핑용", Some(1), "보스용: "),
+            ("", "맵핑용", Some(1), "1번 가이드: "),
+            ("보스용", "보스용", Some(1), "보스용 (1번): "),
+            ("보스용", "맵핑용", None, ""),
+        ] {
+            let (mut slots, mut session) = fixture();
+            session.rename_slot(1, name).unwrap();
+            let other = session.add_slot().unwrap();
+            session.rename_slot(other, other_name).unwrap();
+            let route = import_error_route(ImportOrigin::Settings(1), open_settings);
+            let value = imported(&session, &[]);
+            let mut complete = |value| {
+                session.select_slot(1).unwrap();
+                let token = start_import(&mut slots, &mut session);
+                session.select_slot(other).unwrap();
+                let result =
+                    finish_slot_import(&mut slots, &mut session, &route, token, value, "fixture");
+                assert_eq!(session.active_slot(), other);
+                assert!(session.raw_pob(other).is_none());
+                assert_eq!(session.raw_pob(1).is_some(), result.is_ok());
+                result
+            };
+            let error = complete(Err(SlotImportError::Pob(PobError::Empty))).unwrap_err();
+            let summary = complete(Ok(value)).unwrap().unwrap();
+            assert_eq!(error.text, format!("{prefix}{}", PobError::Empty));
+            assert!(
+                summary
+                    .text
+                    .starts_with(&format!("{prefix}PoB를 불러왔습니다")),
+                "{}",
+                summary.text
+            );
+            assert_eq!(session.pob_copy_notice(), open_settings.map(|_| &summary));
+        }
+    }
+
+    #[test]
     fn settings_import_failure_clears_the_last_successful_import_or_copy() {
         let (mut slots, mut session) = fixture();
+        session.rename_slot(1, "활성 가이드").unwrap();
         let route = ImportErrorRoute::SettingsLine;
         let token = start_import(&mut slots, &mut session);
         let value = imported(&session, &[]);
@@ -457,6 +526,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        assert!(summary.text.starts_with("PoB를 불러왔습니다"));
         assert_eq!(session.pob_copy_notice(), Some(&summary));
         for previous in [
             None,
@@ -480,6 +550,7 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(notice.key, "pob-import");
+            assert_eq!(notice.text, PobError::Empty.to_string());
             assert!(session.pob_copy_notice().is_none());
         }
     }
