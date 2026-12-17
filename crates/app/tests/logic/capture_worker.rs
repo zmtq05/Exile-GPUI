@@ -203,6 +203,43 @@ fn disjoint_regions_share_one_capture_and_match_only_their_own_pixels() {
 }
 
 #[test]
+fn overlapping_regions_clipped_at_client_corner_keep_bounds_and_priority() {
+    // 32×24 클라이언트에서 첫 영역은 [2, 19)×[2, 19), 둘째는 [17, 32)×[14, 24).
+    let bounds = PhysicalRect {
+        x: 2,
+        y: 2,
+        width: 30,
+        height: 22,
+    };
+    for (x, y, expected) in [
+        (19, 18, Some("second")), // 첫 영역 바로 바깥
+        (18, 18, Some("first")),  // 두 영역이 겹치는 곳
+        (31, 23, Some("second")), // 클라이언트 마지막 픽셀
+        (31, 2, None),            // 캡처 범위 안이지만 두 영역 모두 바깥
+    ] {
+        let mut frame = image(8, bounds.width, bounds.height);
+        let pixel = (y - bounds.y) as usize * bounds.width as usize + (x - bounds.x) as usize;
+        frame.bgra[pixel * 4..][..3].fill(7);
+        let source = fake(vec![Ok(frame)]);
+        let regions = source.regions.clone();
+        let (worker, rx) = start(source);
+        let rx = receive_channel(rx);
+        let mut second = target("second", 7);
+        second.rect.x = 25;
+        second.rect.y = 22;
+        worker.submit(1, detect(vec![target("first", 7), second], None));
+        let actual = match receive(&rx) {
+            (1, CaptureResult::Detected { list_id }) => Some(list_id),
+            (1, CaptureResult::NoMatch) => None,
+            other => panic!("({x}, {y}) 예상 밖의 응답: {other:?}"),
+        };
+        worker.stop();
+        assert_eq!(actual.as_deref(), expected, "({x}, {y})");
+        assert_eq!(*regions.lock().unwrap(), vec![bounds], "({x}, {y})");
+    }
+}
+
+#[test]
 fn empty_and_offscreen_targets_do_not_capture() {
     let source = fake(vec![]);
     let regions = source.regions.clone();
