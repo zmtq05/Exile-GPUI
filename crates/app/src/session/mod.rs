@@ -487,23 +487,6 @@ impl Session {
         }
     }
 
-    fn settings_guide_name(state: &SlotState) -> &str {
-        [&state.guide_name, &state.character_name]
-            .into_iter()
-            .find(|name| !name.is_empty())
-            .map_or("새 가이드", String::as_str)
-    }
-
-    pub(crate) fn has_other_settings_guide_named(&self, slot: u8, name: &str) -> bool {
-        self.bank.entries.iter().any(|(&other, entry)| {
-            other != slot
-                && Self::settings_guide_name(&entry.state)
-                    .trim()
-                    .replace(['\r', '\n'], " ")
-                    == name
-        })
-    }
-
     fn summaries(&self, guide: bool) -> Vec<SlotSummary> {
         let guide_missing = self.guide_missing();
         (1..=9)
@@ -524,7 +507,11 @@ impl Session {
                                     format!("{profession} | {}막", entry.progress.display.act)
                                 }
                             } else {
-                                let name = Self::settings_guide_name(&entry.state);
+                                let state = &entry.state;
+                                let name = [&state.guide_name, &state.character_name]
+                                    .into_iter()
+                                    .find(|name| !name.is_empty())
+                                    .map_or("새 가이드", String::as_str);
                                 profession.map_or_else(
                                     || name.to_owned(),
                                     |job| format!("{name} / {job}"),

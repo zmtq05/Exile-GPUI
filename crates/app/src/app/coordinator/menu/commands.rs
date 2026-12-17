@@ -70,13 +70,11 @@ fn inactive_import_target(session: &Session, token: ImportToken) -> Option<Strin
     }
     // Only the target's authored name can appear in the result.
     let name = single_line(session.slot_state(slot)?.guide_name.trim());
-    if name.is_empty() {
-        return Some(format!("{slot}번 가이드"));
-    }
-    if session.has_other_settings_guide_named(slot, &name) {
-        return Some(format!("{name} ({slot}번)"));
-    }
-    Some(name)
+    Some(if name.is_empty() {
+        format!("{slot}번 가이드")
+    } else {
+        format!("{name} ({slot}번)")
+    })
 }
 
 fn manual_restart_failed(_: std::io::Error) -> UiNotice {
@@ -467,61 +465,35 @@ mod tests {
     }
 
     #[test]
-    fn switched_settings_import_names_the_target_in_success_and_failure_feedback() {
-        for (name, other_name, other_character, open_settings, prefix) in [
-            ("보스용", "맵핑용", "", Some(1), "보스용: "),
-            ("", "맵핑용", "", Some(1), "1번 가이드: "),
-            ("보스용", "보스용", "", Some(1), "보스용 (1번): "),
-            (
-                "FixtureBuild",
-                "",
-                "FixtureBuild",
-                Some(1),
-                "FixtureBuild (1번): ",
-            ),
-            (
-                "FixtureBuild",
-                "맵핑용",
-                "FixtureBuild",
-                Some(1),
-                "FixtureBuild: ",
-            ),
-            ("새 가이드", "", "", Some(1), "새 가이드 (1번): "),
-            ("보스용", "맵핑용", "", None, ""),
+    fn switched_settings_import_identifies_the_target_in_success_and_failure_feedback() {
+        for (name, open_settings, prefix) in [
+            ("보스용", Some(1), "보스용 (2번): "),
+            ("", Some(1), "2번 가이드: "),
+            ("보스용", None, ""),
         ] {
             let (mut slots, mut session) = fixture();
-            session.rename_slot(1, name).unwrap();
-            if name.is_empty() {
-                session.apply_log(
-                    &LogEvent::LevelUp {
-                        character: "FixtureTargetCharacter".into(),
-                        level: 2,
-                    },
-                    0,
-                );
-            }
-            let other = session.add_slot().unwrap();
-            session.rename_slot(other, other_name).unwrap();
-            if !other_character.is_empty() {
-                session.apply_log(
-                    &LogEvent::LevelUp {
-                        character: other_character.into(),
-                        level: 2,
-                    },
-                    0,
-                );
-            }
+            let other = session.active_slot();
+            session.rename_slot(other, "맵핑용").unwrap();
+            let target = session.add_slot().unwrap();
+            session.rename_slot(target, name).unwrap();
+            session.apply_log(
+                &LogEvent::LevelUp {
+                    character: "FixtureTargetCharacter".into(),
+                    level: 2,
+                },
+                0,
+            );
             let route = import_error_route(ImportOrigin::Settings(1), open_settings);
             let value = imported(&session, &[]);
             let mut complete = |value| {
-                session.select_slot(1).unwrap();
+                session.select_slot(target).unwrap();
                 let token = start_import(&mut slots, &mut session);
                 session.select_slot(other).unwrap();
                 let result =
                     finish_slot_import(&mut slots, &mut session, &route, token, value, "fixture");
                 assert_eq!(session.active_slot(), other);
                 assert!(session.raw_pob(other).is_none());
-                assert_eq!(session.raw_pob(1).is_some(), result.is_ok());
+                assert_eq!(session.raw_pob(target).is_some(), result.is_ok());
                 result
             };
             let error = complete(Err(SlotImportError::Pob(PobError::Empty))).unwrap_err();
@@ -534,6 +506,7 @@ mod tests {
                 "{}",
                 summary.text
             );
+            assert!(!summary.text.contains("FixtureTargetCharacter"));
             assert_eq!(session.pob_copy_notice(), open_settings.map(|_| &summary));
         }
     }
