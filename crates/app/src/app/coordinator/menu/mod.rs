@@ -452,7 +452,7 @@ impl Coordinator {
                                     }
                                 }
                             }
-                            NoticeAction::SwitchBuild => {
+                            NoticeAction::SwitchBuild { .. } => {
                                 let allowed = !self.calibration.is_active()
                                     && self
                                         .model

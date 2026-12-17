@@ -186,11 +186,19 @@ impl NoticeQueue {
         }
     }
 
-    /// Drops new character offers other than `current`, so a stale button cannot restart a build.
+    /// Drops new character offers other than `current`, so a stale button cannot restart a
+    /// build and an answered offer doesn't linger.
     pub(crate) fn sync_new_run(&mut self, current: Option<u64>) {
         self.items.retain(|entry| {
-            !entry.notice.actions.iter().any(|action| {
-                matches!(action, NoticeAction::StartNewRun { token } if Some(*token) != current)
+            !entry.notice.actions.iter().any(|action| match action {
+                NoticeAction::StartNewRun { token } | NoticeAction::SwitchBuild { token } => {
+                    Some(*token) != current
+                }
+                NoticeAction::GuideCopy(_)
+                | NoticeAction::RestartDatapack
+                | NoticeAction::DismissDatapack
+                | NoticeAction::OpenGuideSelect
+                | NoticeAction::DismissMissingPob => false,
             })
         });
     }

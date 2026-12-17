@@ -1640,7 +1640,7 @@ fn a_new_character_on_a_bound_slot_offers_to_restart_the_build() {
         notices[0].actions,
         [
             NoticeAction::StartNewRun { token },
-            NoticeAction::SwitchBuild
+            NoticeAction::SwitchBuild { token }
         ]
     );
     // The slot keeps its character until the player answers.
@@ -1718,7 +1718,9 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     session.bank.current_mut().writable = false;
     assert_eq!(
         session.pending_new_run_notice().unwrap().actions,
-        [NoticeAction::SwitchBuild]
+        [NoticeAction::SwitchBuild {
+            token: second_offer
+        }]
     );
     assert!(session.start_new_run(second_offer).is_err());
     assert_eq!(

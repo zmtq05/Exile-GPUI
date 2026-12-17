@@ -3765,7 +3765,16 @@ fn only_the_current_new_character_offer_stays_on_screen() {
         None
     );
 
+    // An offer without a restart button goes too.
+    let switch_only = notices.push(
+        UiNotice::new_character(2, "가상캐릭", 2, "가상 빌드", false),
+        None,
+    );
+    notices.sync_new_run(Some(2));
+    assert!(notices.get(switch_only).is_some());
+
     notices.sync_new_run(None);
     assert!(notices.get(current).is_none());
+    assert!(notices.get(switch_only).is_none());
     assert!(notices.get(unrelated).is_some());
 }

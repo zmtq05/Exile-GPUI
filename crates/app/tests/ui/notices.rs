@@ -450,7 +450,7 @@ fn starting_a_new_run_takes_a_second_click_and_shows_the_build_line() {
     .with_detail("사용 중인 빌드: 가상 빌드  4막");
     new_run.actions = vec![
         NoticeAction::StartNewRun { token: 2 },
-        NoticeAction::SwitchBuild,
+        NoticeAction::SwitchBuild { token: 2 },
     ];
     let mut app = TestAppContext::single();
     let (cx, _, clicks) = open_notice(&mut app, &new_run, 440);
@@ -482,7 +482,7 @@ fn starting_a_new_run_takes_a_second_click_and_shows_the_build_line() {
         *clicks.borrow(),
         [
             NoticeAction::StartNewRun { token: 2 },
-            NoticeAction::SwitchBuild
+            NoticeAction::SwitchBuild { token: 2 }
         ],
         "a plain action needs one click"
     );

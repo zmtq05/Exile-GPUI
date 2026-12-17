@@ -61,7 +61,10 @@ pub enum NoticeAction {
     StartNewRun {
         token: u64,
     },
-    SwitchBuild,
+    /// Opens the build list for the waiting character offered as `token`.
+    SwitchBuild {
+        token: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +96,7 @@ impl NoticeAction {
             | Self::OpenGuideSelect
             | Self::DismissMissingPob
             | Self::StartNewRun { .. }
-            | Self::SwitchBuild => None,
+            | Self::SwitchBuild { .. } => None,
         }
     }
 
@@ -106,7 +109,7 @@ impl NoticeAction {
             | Self::DismissDatapack
             | Self::OpenGuideSelect
             | Self::DismissMissingPob
-            | Self::SwitchBuild => None,
+            | Self::SwitchBuild { .. } => None,
         }
     }
 
@@ -118,7 +121,7 @@ impl NoticeAction {
             Self::OpenGuideSelect => feature::GUIDE_SELECT,
             Self::DismissMissingPob => action::CLOSE,
             Self::StartNewRun { .. } => "이 빌드로 새로 시작",
-            Self::SwitchBuild => "다른 빌드 선택",
+            Self::SwitchBuild { .. } => "다른 빌드 선택",
         }
     }
 }
@@ -187,7 +190,7 @@ impl UiNotice {
         notice.actions = can_restart
             .then_some(NoticeAction::StartNewRun { token })
             .into_iter()
-            .chain([NoticeAction::SwitchBuild])
+            .chain([NoticeAction::SwitchBuild { token }])
             .collect();
         notice
     }
