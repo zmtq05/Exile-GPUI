@@ -167,3 +167,5 @@ mod tests {
         assert!(times.eq((3..=502).rev()));
     }
 }
+
+pub(crate) mod rune_ninja;

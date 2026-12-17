@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use exile_core::detect::{CaptureMethod, Image};
@@ -9,19 +9,16 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{
-    ERROR_RETRY, HMODULE, POINT, RECT, RO_E_CLOSED, RPC_E_CHANGED_MODE,
-};
+use windows::Win32::Foundation::{ERROR_RETRY, HMODULE, POINT, RECT, RO_E_CLOSED};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::{Common::*, IDXGIDevice};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::Com::CoIncrementMTAUsage;
+
 use windows::Win32::System::WinRT::{
     Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
     Graphics::Capture::IGraphicsCaptureItemInterop,
-    RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
 };
 use windows::core::{HRESULT, IInspectable, Interface};
 
@@ -89,39 +86,6 @@ fn discard_resized_frame<F, C>(
     *frame = None;
     *cached = None;
     Ok(true)
-}
-
-struct Apartment(bool);
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe {
-                RoUninitialize();
-            }
-        }
-    }
-}
-
-fn initialize() -> Result<(), CaptureError> {
-    // 스레드별 RoUninitialize 뒤에도 비동기 캡처 작업과 프로세스 전역 WinRT 팩터리 캐시가 남을 수 있다.
-    // MTA 사용 횟수를 한 번 올리고 의도적으로 내리지 않아 프로세스 종료까지 런타임 수명을 유지한다.
-    static MTA: LazyLock<Result<(), windows::core::Error>> =
-        LazyLock::new(|| unsafe { CoIncrementMTAUsage() }.map(|_| ()));
-    MTA.as_ref().map_err(|error| api_error(error.clone()))?;
-    thread_local! {
-        static APARTMENT: Result<Apartment, windows::core::Error> =
-            match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
-                Ok(()) => Ok(Apartment(true)),
-                Err(error) if error.code() == RPC_E_CHANGED_MODE => Ok(Apartment(false)),
-                Err(error) => Err(error),
-            };
-    }
-    APARTMENT.with(|result| {
-        result
-            .as_ref()
-            .map(|_| ())
-            .map_err(|error| api_error(error.clone()))
-    })
 }
 
 struct CachedFrame {
@@ -280,7 +244,7 @@ pub struct WgcCapturer {
 
 impl WgcCapturer {
     pub fn new() -> Result<Self, CaptureError> {
-        initialize()?;
+        crate::winrt::initialize().map_err(api_error)?;
         let mut device = None;
         let mut context = None;
         unsafe {
@@ -388,7 +352,7 @@ impl WgcCapturer {
     }
 
     fn capture_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
-        initialize()?;
+        crate::winrt::initialize().map_err(api_error)?;
         let initial_client_size = client_size(hwnd, region)?;
         if let Some(image) = empty_image(region) {
             return Ok(image);

@@ -131,6 +131,19 @@ impl Coordinator {
             ) else {
                 break;
             };
+            if let MenuInput::RuneCtrlRetry(id) = event {
+                if self
+                    .rune_ninja
+                    .retry_release(cx, id, exile_platform::send::release_lcontrol)
+                {
+                    self.windows.notices.push(crate::session::UiNotice::new(
+                        "rune-ctrl",
+                        "왼쪽 Ctrl 키를 떼지 못했습니다. 왼쪽 Ctrl을 한 번 눌러 주세요",
+                        crate::session::NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
             if matches!(event, MenuInput::PresetsChanged) {
                 continue;
             }

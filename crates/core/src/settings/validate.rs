@@ -30,6 +30,32 @@ pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::E
     }
 }
 
+pub(super) fn ocr_language<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    crate::rune_ninja::OcrLanguage::parse(&s)
+        .map(|_| s)
+        .ok_or_else(|| de::Error::custom("OCR 언어는 auto, ko, en 중 하나여야 합니다"))
+}
+pub(super) fn rune_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, 10..=48)
+}
+pub(super) fn hex_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    crate::rune_ninja::parse_hex_rgb(&s)
+        .map(|_| s)
+        .ok_or_else(|| de::Error::custom("색상은 6자리 16진수여야 합니다"))
+}
+pub(super) fn autocorrect<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Vec::<String>::deserialize(d)?
+        .iter()
+        .map(|s| {
+            crate::rune_ninja::AutocorrectRule::parse(s)
+                .map(|rule| rule.to_string())
+                .ok_or_else(|| de::Error::custom("자동 교정 형식은 원문=>치환문입니다"))
+        })
+        .collect()
+}
+
 fn range_message(range: &RangeInclusive<u32>) -> String {
     format!("{}~{} 사이여야 합니다", range.start(), range.end())
 }

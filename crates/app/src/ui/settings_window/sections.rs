@@ -121,11 +121,15 @@ impl SettingsWindow {
 
     fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let total = self.search.calibration.len();
-        let ready = self
+        use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
+        let lists = self
             .search
             .calibration
-            .values()
+            .iter()
+            .filter(|(id, _)| !matches!(id.as_str(), RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID))
+            .map(|(_, value)| value);
+        let total = lists.clone().count();
+        let ready = lists
             .filter(|(need, _)| *need == crate::omni::CalibrationNeed::Ready)
             .count();
         let summary = if !self.search.calibration_loaded {

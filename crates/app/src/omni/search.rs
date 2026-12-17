@@ -33,6 +33,13 @@ pub struct CalibrationTarget {
     pub name: String,
 }
 
+pub(super) const RUNE_TARGETS: [(&str, &str); 2] = [
+    (exile_core::rune_ninja::RUNESHAPING_ID, "룬형성"),
+    (
+        exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID,
+        "룬형성 (컨트롤러)",
+    ),
+];
 pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<CalibrationTarget> {
     search
         .detect_lists()
@@ -40,6 +47,15 @@ pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<Calibratio
             id: list.id.clone(),
             name: list.name.clone(),
         })
+        .chain(
+            RUNE_TARGETS
+                .into_iter()
+                .filter(|_| game == Game::Poe2)
+                .map(|(id, name)| CalibrationTarget {
+                    id: id.into(),
+                    name: name.into(),
+                }),
+        )
         .chain((game == Game::Poe1).then(|| CalibrationTarget {
             id: PASSIVE_TREE_ID.into(),
             name: "패시브 트리".into(),
@@ -176,13 +192,16 @@ impl TemplateRevision {
     }
 }
 
-pub(super) fn detection_lists(
+pub(super) fn detection_lists<'a>(
     game: Game,
-    search: &SearchStrings,
-) -> impl Iterator<Item = (&str, &str)> {
+    search: &'a SearchStrings,
+    rune: Option<(&'static str, &'static str)>,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let rune = rune.filter(|_| game == Game::Poe2);
     (game == Game::Poe1)
         .then_some((PASSIVE_TREE_ID, "패시브 트리"))
         .into_iter()
+        .chain(rune)
         .chain(
             search
                 .detect_lists()
@@ -279,7 +298,7 @@ pub fn capture_result(
                 NoticeLevel::Error,
             ))
         }
-        CaptureResult::FullClient(_) => MenuEffect::None,
+        CaptureResult::FullClient(_) | CaptureResult::Region(_) => MenuEffect::None,
     }
 }
 
@@ -359,7 +378,7 @@ name = 'Flasks'
         )
         .unwrap();
         assert_eq!(
-            detection_lists(Game::Poe2, &search).collect::<Vec<_>>(),
+            detection_lists(Game::Poe2, &search, None).collect::<Vec<_>>(),
             [("vendor", "Vendor"), ("flasks", "Flasks")],
         );
     }

@@ -61,6 +61,7 @@ impl Coordinator {
                     self.menu_state.invalidate(&mut self.paste_state);
                     self.calibration.pending = None;
                 }
+                self.rune_ninja.cancel(cx);
                 self.foreground_epoch.foreground(false);
                 self.menu_state
                     .capture
@@ -291,6 +292,84 @@ impl Coordinator {
                 if from_settings {
                     self.calibration.cancel(cx);
                     self.restore_calibration_settings();
+                }
+                None
+            }
+            MenuInput::Capture { id, result } if self.rune_ninja.capture_pending(id) => {
+                let tx = self.menu_tx.clone();
+                self.rune_ninja.on_region_captured(
+                    cx,
+                    self.rune_target(),
+                    result,
+                    move |id, result| {
+                        let _ = tx.try_send(MenuInput::RuneNinjaScanned(id, result));
+                    },
+                );
+                None
+            }
+            MenuInput::RuneNinjaScanned(id, result) => {
+                let tx = self.menu_tx.clone();
+                match self
+                    .rune_ninja
+                    .on_scanned(cx, self.rune_target(), id, result, move || {
+                        let _ = tx.try_send(MenuInput::RuneNinjaDebugClose(id));
+                    }) {
+                    Ok(true) => self.refresh_rune_prices(cx, true),
+                    Ok(false) => {}
+                    Err(e) => self.windows.notices.push(UiNotice::new(
+                        "rune-ninja",
+                        format!("룬 닌자: {e}"),
+                        NoticeLevel::Error,
+                    )),
+                }
+                None
+            }
+            MenuInput::RuneNinjaDebugClose(id) => {
+                self.rune_ninja.close_debug(cx, id);
+                None
+            }
+            MenuInput::RuneNinjaDisk(id, cache) => {
+                if self.rune_ninja.request == id {
+                    self.rune_ninja.loading = false;
+                    self.rune_ninja.cache = cache;
+                    self.refresh_rune_prices(cx, false);
+                    self.update_rune_index(cx);
+                }
+                None
+            }
+            MenuInput::RuneNinjaLeaguesLoaded(id, leagues) => {
+                if self.rune_ninja.request == id {
+                    let changed = self
+                        .rune_ninja
+                        .cache
+                        .set_leagues(leagues, &self.settings.rune_ninja.league);
+                    self.rune_ninja.save_cache(cx, &self.dirs.state);
+                    if changed {
+                        self.update_rune_index(cx);
+                    }
+                }
+                None
+            }
+            MenuInput::RuneNinjaPricesLoaded(id, result) => {
+                if self.rune_ninja.request == id {
+                    let cache = &mut self.rune_ninja.cache;
+                    cache.in_flight = false;
+                    match result {
+                        Ok(snapshot)
+                            if snapshot.league
+                                == cache.league(&self.settings.rune_ninja.league) =>
+                        {
+                            self.rune_ninja
+                                .accept_prices(id, snapshot, cx, &self.dirs.state);
+                            self.update_rune_index(cx);
+                        }
+                        Ok(_) => self.refresh_rune_prices(cx, false),
+                        Err(e) => {
+                            log::warn!("{e}");
+                            cache.failed(std::time::Instant::now());
+                        }
+                    }
+                    self.windows.notices.remove("rune-prices");
                 }
                 None
             }

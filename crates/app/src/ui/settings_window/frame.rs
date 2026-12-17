@@ -21,6 +21,7 @@ impl SettingsSection {
             Self::MapTracker => "맵핑 시간과 완료 기록",
             Self::CheatSheets => "게임 내 참고표와 열기 단축키",
             Self::Qol => "고정 메모와 알람 프리셋",
+            Self::RuneNinja => "PoE2 룬형성 시세와 문자 인식",
             Self::Anoints => "보유 재고로 가능한 성유 / 감정 조합",
             Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
             Self::SearchStrings => "게임 검색창에 붙여넣을 문자열과 목록",
@@ -42,6 +43,9 @@ impl SettingsWindow {
         self.edits.cancel_recording();
         self.cancel_search_button_action();
         self.section.set(section);
+        if section == SettingsSection::RuneNinja {
+            self.load_ocr_languages(cx);
+        }
         self.help_open = false;
         self.content_scroll.set_offset(point(px(0.), px(0.)));
         if section == SettingsSection::SearchStrings {
@@ -327,6 +331,7 @@ impl Render for SettingsWindow {
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
             SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
+            SettingsSection::RuneNinja => self.rune_section(scale, cx),
             SettingsSection::Anoints => self.anoints_section(scale, cx),
             SettingsSection::Qol => self.qol_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
@@ -838,6 +843,14 @@ fn paint_section_icon(
             rounded_rect(&mut stroke, 2.7, 1.9, 10.6, 12.2, 1.3);
             line(&mut stroke, (5.0, 5.4), (11.0, 5.4));
             line(&mut stroke, (5.0, 8.3), (9.5, 8.3));
+        }
+        SettingsSection::RuneNinja => {
+            poly(
+                &mut stroke,
+                &[(8., 1.), (13., 8.), (8., 15.), (3., 8.)],
+                true,
+            );
+            line(&mut stroke, (8., 4.), (8., 12.));
         }
         SettingsSection::Anoints => {
             poly(

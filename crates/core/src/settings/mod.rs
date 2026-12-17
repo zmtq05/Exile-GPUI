@@ -418,7 +418,47 @@ impl Default for CheatSheetsSettings {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct RuneNinjaSettings {
+    pub enabled: bool,
+    pub league: String,
+    pub hold_ctrl: bool,
+    pub controller_mode: bool,
+    pub troubleshoot: bool,
+    #[serde(deserialize_with = "validate::ocr_language")]
+    pub ocr_language: String,
+    #[serde(deserialize_with = "validate::rune_ninja_font_size")]
+    pub font_size: u32,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub color_high: String,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub color_stack: String,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub color_unknown: String,
+    #[serde(deserialize_with = "validate::autocorrect")]
+    pub autocorrect: Vec<String>,
+}
+impl Default for RuneNinjaSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            league: "".into(),
+            hold_ctrl: false,
+            controller_mode: false,
+            troubleshoot: false,
+            ocr_language: "auto".into(),
+            font_size: 20,
+            color_high: "00FF00".into(),
+            color_stack: "FFFF00".into(),
+            color_unknown: "FF8000".into(),
+            autocorrect: crate::rune_ninja::default_autocorrect_entries(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub rune_ninja: RuneNinjaSettings,
     /// 시작 때 감지한 게임. 설정 파일에는 저장하지 않는다.
     #[serde(skip)]
     pub game: Game,
@@ -446,6 +486,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             game: Game::default(),
+            rune_ninja: RuneNinjaSettings::default(),
             paths: Paths::default(),
             hotkeys: Hotkeys::default(),
             guide: GuideSettings::default(),
@@ -575,7 +616,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 59] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 70] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -606,6 +647,19 @@ setting_keys! {
         VendorAlert => vendor_alert: VendorAlert,
         VendorAlertMaxLevel => vendor_alert_max_level: Number,
     },
+rune_ninja {
+RuneNinjaEnabled => enabled: Flag,
+RuneNinjaLeague => league: Text,
+RuneNinjaHoldCtrl => hold_ctrl: Flag,
+RuneNinjaControllerMode => controller_mode: Flag,
+RuneNinjaTroubleshoot => troubleshoot: Flag,
+RuneNinjaOcrLanguage => ocr_language: Text,
+RuneNinjaFontSize => font_size: Number,
+RuneNinjaColorHigh => color_high: Text,
+RuneNinjaColorStack => color_stack: Text,
+RuneNinjaColorUnknown => color_unknown: Text,
+RuneNinjaAutocorrect => autocorrect: Strings,
+},
     paths {
         GameDir => game_dir: Text,
         LogFile => log_file: Text,
@@ -690,6 +744,17 @@ setting_keys! {
 impl SettingKey {
     pub fn label(self) -> &'static str {
         match self {
+            Self::RuneNinjaEnabled => "룬 닌자",
+            Self::RuneNinjaLeague => "리그",
+            Self::RuneNinjaHoldCtrl => "Omni 키 누르는 동안 Ctrl 유지",
+            Self::RuneNinjaControllerMode => "컨트롤러 UI 좌표 사용",
+            Self::RuneNinjaTroubleshoot => "문제 해결 모드 (Alt + Omni 키)",
+            Self::RuneNinjaOcrLanguage => "OCR 언어",
+            Self::RuneNinjaFontSize => "가격 글자 크기 (px)",
+            Self::RuneNinjaColorHigh => "최고가 색상",
+            Self::RuneNinjaColorStack => "수량 미확인 색상",
+            Self::RuneNinjaColorUnknown => "시세 미확인 색상",
+            Self::RuneNinjaAutocorrect => "자동 교정 사전",
             Self::LayoutScale => "지역 배치도 크기",
             Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",

@@ -476,6 +476,9 @@ impl SettingsWindow {
             ButtonPress::Left,
             cx,
             move |this, cx| {
+                if key == RuneNinjaEnabled && checked {
+                    this.edits.reset_rune_display(cx);
+                }
                 if key == MapInfoEnabled && checked {
                     for field in super::MAP_THRESHOLDS {
                         let value = (field.value)(this.edits.pending.pending());
@@ -810,8 +813,10 @@ impl SettingsWindow {
     ) -> Div {
         let input = self.edit_input(key).expect("편집 입력 칸");
         let input_state = input.read(cx);
-        let text = (!matches!(key, CustomMacroCommands | GameExeNames)
-            || !input_state.is_composing())
+        let text = (!matches!(
+            key,
+            CustomMacroCommands | GameExeNames | RuneNinjaAutocorrect
+        ) || !input_state.is_composing())
         .then(|| input_state.text());
         let theme = cx.global::<Theme>();
         let selector = key.name();
@@ -866,6 +871,8 @@ impl SettingsWindow {
                 | CustomMacroCommands
                 | GameExeNames
                 | MapTrackerUntrackedMechanics
+                | RuneNinjaLeague
+                | RuneNinjaAutocorrect
         ) {
             div()
                 .flex()
