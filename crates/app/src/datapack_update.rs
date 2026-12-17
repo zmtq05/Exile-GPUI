@@ -1,9 +1,11 @@
 use std::{
     fmt::Write as _,
     fs::{self, File},
+    future::pending,
     io::{self, Write},
     marker::PhantomData,
     path::{Path, PathBuf},
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -27,7 +29,7 @@ use exile_core::{
 use futures::{
     AsyncReadExt as _,
     executor::block_on,
-    future::{AbortHandle, AbortRegistration, Abortable},
+    future::{AbortHandle, AbortRegistration, Abortable, Either, select},
 };
 use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, RedirectPolicy, Request};
 use reqwest_client::ReqwestClient;
@@ -125,7 +127,7 @@ pub(crate) fn first_install(
         log::warn!("{error}");
         return Err(startup_failure(game, UpdateFailureKind::LocalInstall));
     }
-    let pack = fetch_manifest(Arc::clone(client), game, release_url)
+    let pack = fetch_manifest(Arc::clone(client), game, release_url, pending::<()>())
         .map_err(|error| manifest_failure(game, &error))?;
     match download_and_install(home, game, &pack, user_agent, release_url) {
         Ok(()) => Ok(Some(UiNotice::new(
@@ -299,12 +301,22 @@ impl BackgroundUpdate {
         report: impl Fn(UpdateState),
     ) -> UpdateState {
         report(UpdateState::Checking);
-        let manifest = fetch_manifest(Arc::clone(&self.client), self.game, &self.release_url);
+        // The two requests share one abort waker and never wait concurrently.
+        let cancelled = Abortable::new(pending::<()>(), registration);
+        let manifest = fetch_manifest(
+            Arc::clone(&self.client),
+            self.game,
+            &self.release_url,
+            cancelled.clone(),
+        );
         if cancel.is_cancelled() {
             return UpdateState::Cancelled;
         }
         let pack = match manifest {
             Ok(pack) => pack,
+            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
+                return UpdateState::Cancelled;
+            }
             Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
                 return UpdateState::NeedsNewerApp;
             }
@@ -333,7 +345,7 @@ impl BackgroundUpdate {
                     &self.user_agent,
                     &self.release_url,
                     cancel,
-                    registration,
+                    cancelled,
                     |received| {
                         let step = received >> 20;
                         if step != shown || received == total {
@@ -473,10 +485,11 @@ pub(crate) fn repair(
         }
     }
     *update_attempted = true;
-    let result = fetch_manifest(Arc::clone(client), game, release_url).and_then(|pack| {
-        download_and_install(home, game, &pack, user_agent, release_url)?;
-        Ok(pack)
-    });
+    let result =
+        fetch_manifest(Arc::clone(client), game, release_url, pending::<()>()).and_then(|pack| {
+            download_and_install(home, game, &pack, user_agent, release_url)?;
+            Ok(pack)
+        });
     match result {
         Ok(pack) => RepairOutcome::Repaired(UiNotice::new(
             UPDATE_NOTICE,
@@ -545,13 +558,28 @@ fn startup_failure(game: Game, kind: UpdateFailureKind) -> PublicStartupError {
     })
 }
 
-fn fetch_manifest(client: Arc<ReqwestClient>, game: Game, release_url: &str) -> Result<Pack> {
+fn request_or_cancel<T>(
+    request: impl Future<Output = Result<T>>,
+    cancelled: impl Future,
+) -> Result<T> {
+    match block_on(select(pin!(cancelled), pin!(request))) {
+        Either::Left(_) => Err(InstallError::Cancelled.into()),
+        Either::Right((result, _)) => result,
+    }
+}
+
+fn fetch_manifest(
+    client: Arc<ReqwestClient>,
+    game: Game,
+    release_url: &str,
+    cancelled: impl Future + Send + 'static,
+) -> Result<Pack> {
     let url = format!("{release_url}manifest.json");
     let (sender, receiver) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("datapack-manifest".into())
         .spawn(move || {
-            let result = block_on(async {
+            let request = async {
                 let body = response_body(&client, &url, Some(MANIFEST_DEADLINE)).await?;
                 let mut bytes = Vec::new();
                 body.take(MANIFEST_BYTES + 1)
@@ -563,8 +591,8 @@ fn fetch_manifest(client: Arc<ReqwestClient>, game: Game, release_url: &str) -> 
                     invalid("데이터 팩 목록 크기가 제한을 넘었습니다")
                 );
                 Ok(Manifest::parse(&bytes)?.select(game)?)
-            });
-            let _ = sender.send(result);
+            };
+            let _ = sender.send(request_or_cancel(request, cancelled));
         })
         .map_err(|_| local("데이터 팩 확인 작업을 시작하지 못했습니다"))?;
     receiver
@@ -652,7 +680,7 @@ fn download_and_install(
                     user_agent,
                     release_url,
                     cancel,
-                    registration,
+                    Abortable::new(pending::<()>(), registration),
                     |bytes| received.store(bytes, Ordering::Relaxed),
                     || downloaded.store(true, Ordering::Relaxed),
                 )
@@ -682,7 +710,7 @@ fn fetch_and_install(
     user_agent: &str,
     release_url: &str,
     cancel: &InstallCancellation,
-    registration: AbortRegistration,
+    cancelled: impl Future,
     on_bytes: impl FnMut(u64),
     on_downloaded: impl FnOnce(),
 ) -> Result<()> {
@@ -695,11 +723,10 @@ fn fetch_and_install(
     let client =
         ReqwestClient::proxy_user_agent_and_read_timeout(None, user_agent, Some(PACK_READ_TIMEOUT))
             .map_err(|_| network("데이터 팩 HTTP 클라이언트를 초기화하지 못했습니다"))?;
-    block_on(Abortable::new(
+    request_or_cancel(
         download_zip(&client, release_url, pack, &zip_path, on_bytes),
-        registration,
-    ))
-    .map_err(|_| InstallError::Cancelled)??;
+        cancelled,
+    )?;
     on_downloaded();
     Ok(install::extract_and_install(home, &zip_path, pack, cancel)?)
 }
