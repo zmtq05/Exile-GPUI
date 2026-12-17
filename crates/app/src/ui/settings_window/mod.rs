@@ -724,6 +724,7 @@ impl SettingsWindow {
             || self.search.has_unsaved_changes()
             || !self.note_drafts.is_empty()
             || self.preset_draft.is_some()
+            || self.character.read(cx).has_unsaved_guide_name(cx)
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {
