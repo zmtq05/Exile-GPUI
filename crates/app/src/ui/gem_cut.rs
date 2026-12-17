@@ -881,6 +881,7 @@ mod tests {
             ascendancy: None,
             bandit: Bandit::None,
             active_skill_set: Some(7),
+            main_group: None,
             skill_sets: vec![
                 skill_set(7, "화염구 묶음", "Metadata/Items/Gems/SkillGemFireball"),
                 skill_set(9, "위상 질주 묶음", "Metadata/Items/Gems/SkillGemPhaseRun"),

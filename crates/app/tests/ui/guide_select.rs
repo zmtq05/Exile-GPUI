@@ -19,7 +19,7 @@ use exile_core::{
     pob,
     search_strings::{Entry, EntryBody, List, SearchStrings},
     settings::Settings,
-    state::{Loaded, SlotState},
+    state::{Loaded, PobRaw, SlotState, initial_skill_selection},
 };
 use futures::{FutureExt as _, channel::oneshot};
 use gpui::{
@@ -78,6 +78,7 @@ fn slot_rows_are_one_to_nine_in_order() {
     let guide = session.guide_slot_summaries();
     assert_eq!(guide[0].label, "— | 1막");
     assert_eq!(guide[7].label, "— | 1막");
+    assert_eq!(guide[0].title, "Synthetic Slot One");
     assert_eq!(
         rows.iter().map(|row| row.number).collect::<Vec<_>>(),
         [1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -164,28 +165,79 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
     });
 }
 
+const BUILD_XML: &str = r#"<PathOfBuilding>
+  <Build className="Witch" ascendClassName="Elementalist" mainSocketGroup="1"/>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
+  </Skills>
+</PathOfBuilding>"#;
+
+fn build_slot(
+    guide_name: &str,
+    character: &str,
+    level: Option<u32>,
+    league: Option<&str>,
+) -> Loaded<SlotState> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack = DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
+    let parsed = pob::parse(BUILD_XML, &pack).unwrap();
+    let mut slot = named_slot(character, true);
+    slot.value.guide_name = guide_name.into();
+    slot.value.last_level = level;
+    slot.value.last_league = league.map(Into::into);
+    slot.value.pob = Some(PobRaw {
+        raw: BUILD_XML.into(),
+        imported_at: "synthetic".into(),
+    });
+    slot.value.skill_set_selection = initial_skill_selection(&parsed);
+    slot
+}
+
 #[test]
-fn guide_select_shows_each_slot_name_so_same_class_and_act_rows_differ() {
-    let mut renamed = named_slot("Synthetic Tracked", true);
-    renamed.value.guide_name = "Synthetic Guide Name".into();
+fn guide_select_rows_name_the_build_then_the_character() {
+    let mut tracked = named_slot("Synthetic Tracked", true);
+    tracked.value.last_level = Some(12);
     let (session, _) = fixture(
         [
-            (1, renamed),
-            (2, named_slot("Synthetic Tracked Two", true)),
-            (3, named_slot("", true)),
+            (
+                1,
+                build_slot("", "Synthetic Runner", Some(31), Some("3.27")),
+            ),
+            (2, build_slot("Synthetic Guide", "", None, None)),
+            (3, tracked),
+            (4, named_slot("", true)),
         ]
         .into(),
     );
     let guide = session.guide_slot_summaries();
     assert_eq!(
-        guide[..3]
+        guide[..4]
             .iter()
-            .map(|row| (row.label.as_str(), row.name.as_deref()))
+            .map(|row| (
+                row.title.as_str(),
+                row.character.as_deref(),
+                row.level,
+                row.has_pob,
+                row.league.as_deref(),
+            ))
             .collect::<Vec<_>>(),
         [
-            ("— | 1막", Some("Synthetic Guide Name")),
-            ("— | 1막", Some("Synthetic Tracked Two")),
-            ("— | 1막", None),
+            (
+                "화염구 엘리멘탈리스트",
+                Some("Synthetic Runner"),
+                Some(31),
+                true,
+                Some("3.27")
+            ),
+            ("Synthetic Guide", None, None, true, None),
+            (
+                "Synthetic Tracked",
+                Some("Synthetic Tracked"),
+                Some(12),
+                false,
+                None
+            ),
+            ("이름 없음", None, None, false, None),
         ]
     );
     let mut app = TestAppContext::single();
@@ -203,10 +255,46 @@ fn guide_select_shows_each_slot_name_so_same_class_and_act_rows_differ() {
     });
     let (_view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-slot-1-name").is_some());
-    assert!(cx.debug_bounds("guide-slot-2-name").is_some());
-    assert!(cx.debug_bounds("guide-slot-3").is_some());
-    assert!(cx.debug_bounds("guide-slot-3-name").is_none());
+    // A slot without a PoB is titled by its character, so line two shows only the level.
+    for shown in [
+        "guide-slot-1-title",
+        "guide-slot-1-character",
+        "guide-slot-1-level",
+        "guide-slot-1-league",
+        "guide-slot-2-no-character",
+        "guide-slot-3-no-pob",
+        "guide-slot-3-level",
+        "guide-slot-4-no-pob",
+        "guide-slot-4-no-character",
+    ] {
+        assert!(cx.debug_bounds(shown).is_some(), "{shown}");
+    }
+    for hidden in [
+        "guide-slot-1-no-pob",
+        "guide-slot-1-no-character",
+        "guide-slot-2-no-pob",
+        "guide-slot-2-level",
+        "guide-slot-2-league",
+        "guide-slot-3-character",
+        "guide-slot-3-no-character",
+        "guide-slot-4-level",
+    ] {
+        assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+    }
+}
+
+#[test]
+fn guide_select_disables_paste_when_all_nine_slots_are_used() {
+    let (session, _) = fixture((1..=9).map(|n| (n, named_slot("", true))).collect());
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let mut events = cx.events(&view);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-import-full").is_some());
+    let pos = cx.debug_bounds("guide-import").unwrap().center();
+    cx.simulate_click(pos, Modifiers::default());
+    assert_eq!(events.try_recv().ok(), None);
 }
 
 #[test]

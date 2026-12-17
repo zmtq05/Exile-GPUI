@@ -355,6 +355,9 @@ impl Session {
                     return;
                 }
                 runtime.state.last_level = Some(*level);
+                if let Some(league) = &self.log_league {
+                    runtime.state.last_league = Some(league.clone());
+                }
                 runtime.dirty = true;
                 if let Some(notice) = pob_level_up(runtime, &self.pack, *level) {
                     self.notices.push(notice);
@@ -449,13 +452,14 @@ impl Session {
     }
 
     pub fn apply_start_patch(&mut self, patch: Option<&str>) {
-        let Some(log) = patch else {
-            self.patch = PatchState::Unknown;
-            return;
-        };
-        let (Ok(pack_version), Ok(log_version)) = (
+        let log_version = patch.and_then(|log| PatchVersion::parse(log).ok());
+        self.log_league = log_version
+            .as_ref()
+            .map(|version| version.league_label(self.game()));
+        let (Some(log), Some(log_version), Ok(pack_version)) = (
+            patch,
+            log_version,
             PatchVersion::parse(&self.pack.meta.patch),
-            PatchVersion::parse(log),
         ) else {
             self.patch = PatchState::Unknown;
             return;

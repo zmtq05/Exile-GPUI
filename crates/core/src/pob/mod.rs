@@ -24,6 +24,8 @@ pub struct Pob {
     pub ascendancy: Option<AscendancyId>,
     pub bandit: Bandit,
     pub active_skill_set: Option<u32>,
+    /// `(skill set index, group index)` of PoB's main skill group, from `mainSocketGroup`.
+    pub main_group: Option<(usize, usize)>,
     pub skill_sets: Vec<SkillSet>,
     pub active_spec: Option<usize>,
     pub specs: Vec<TreeSpec>,
@@ -67,6 +69,22 @@ pub struct TreeSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PobWarning {
     pub name_spec: String,
+}
+
+impl Pob {
+    /// The first enabled, resolved, non-support gem of the main skill group.
+    pub fn main_skill<'a>(&'a self, pack: &DataPack) -> Option<&'a GemId> {
+        let (set, group) = self.main_group?;
+        self.skill_sets
+            .get(set)?
+            .groups
+            .get(group)?
+            .gems
+            .iter()
+            .filter(|gem| gem.enabled)
+            .filter_map(|gem| gem.gem.as_ref())
+            .find(|id| pack.gems.get(*id).is_some_and(|entry| !entry.support))
+    }
 }
 
 pub fn parse(raw: &str, pack: &DataPack) -> Result<Pob, PobError> {

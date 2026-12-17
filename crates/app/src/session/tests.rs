@@ -1480,3 +1480,52 @@ fn search_context_keeps_last_non_town_area_across_towns() {
         assert_eq!(session.search_context().level, None);
     }
 }
+
+#[test]
+fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
+    let guide = valid_guide();
+    for (game, patch, league) in [
+        (Game::Poe1, "3.27.1.3", "3.27"),
+        (Game::Poe2, "0.4.0.12", "0.4.0"),
+    ] {
+        let mut pack = mini_pack();
+        pack.meta.game = game;
+        let slots = BTreeMap::from([(
+            1,
+            Loaded {
+                value: SlotState::default(),
+                writable: true,
+                notices: Vec::new(),
+            },
+        )]);
+        let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+        let mut session =
+            Session::new(Arc::new(pack), guide.clone(), bank, &Settings::default()).unwrap();
+        let level_up = |character: &str, level| LogEvent::LevelUp {
+            character: character.into(),
+            level,
+        };
+        session.apply_log(&level_up("FixtureCharacter", 10), 0);
+        assert_eq!(session.active_state().last_league, None);
+        session.apply_start_patch(Some(patch));
+        session.apply_log(&level_up("FixtureOther", 3), 0);
+        assert_eq!(
+            session.active_state().last_league,
+            None,
+            "another character"
+        );
+        session.apply_log(&level_up("FixtureCharacter", 11), 0);
+        assert_eq!(session.active_state().last_league.as_deref(), Some(league));
+        assert_eq!(
+            session.guide_slot_summaries()[0].league.as_deref(),
+            Some(league)
+        );
+        session.apply_start_patch(None);
+        session.apply_log(&level_up("FixtureCharacter", 12), 0);
+        assert_eq!(
+            session.active_state().last_league.as_deref(),
+            Some(league),
+            "an unknown patch keeps the last league"
+        );
+    }
+}

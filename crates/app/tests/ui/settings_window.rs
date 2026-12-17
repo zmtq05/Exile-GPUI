@@ -2328,7 +2328,7 @@ fn recording_modal_titles_the_action_and_offers_clear_only_with_a_key() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-액트 가이드");
     opened.click("settings-toggle_guide_select");
-    assert!(opened.shows("settings-recording-title:가이드 선택"));
+    assert!(opened.shows("settings-recording-title:빌드 선택"));
     assert!(!opened.shows("settings-toggle_guide_select-clear"));
     opened.click("settings-record-cancel");
     opened.click("settings-section-검색 목록");

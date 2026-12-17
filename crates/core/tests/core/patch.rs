@@ -89,3 +89,11 @@ fn patch_errors() {
 fn display_round_trips() {
     assert_eq!(p("3.29.3.1.4").to_string(), "3.29.3.1.4");
 }
+
+#[test]
+fn league_label_keeps_the_numbers_that_name_a_league() {
+    assert_eq!(p("3.27.1.3").league_label(Poe1), "3.27");
+    assert_eq!(p("3.27").league_label(Poe1), "3.27");
+    assert_eq!(p("0.4.0.12").league_label(Poe2), "0.4.0");
+    assert_eq!(p("0.4").league_label(Poe2), "0.4");
+}

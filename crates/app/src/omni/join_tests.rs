@@ -518,7 +518,7 @@ fn missing_pob_gem_notice_offers_guide_selection_only_when_enabled() {
             NoticeAction::DismissMissingPob
         ]
     );
-    assert_eq!(NoticeAction::OpenGuideSelect.label(), "가이드 선택");
+    assert_eq!(NoticeAction::OpenGuideSelect.label(), "빌드 선택");
 
     let mut queue = NoticeQueue::default();
     let first = queue.push(notice.clone(), None);
@@ -552,6 +552,7 @@ fn gem_not_in_pob_is_notice_not_fallthrough() {
         ascendancy: None,
         bandit: Bandit::None,
         active_skill_set: None,
+        main_group: None,
         skill_sets: vec![exile_core::pob::SkillSet {
             id: 1,
             title: "기본".into(),
@@ -580,6 +581,7 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
         ascendancy: None,
         bandit: Bandit::None,
         active_skill_set: Some(30),
+        main_group: None,
         skill_sets: vec![skill_set(10), skill_set(20), skill_set(30)],
         active_spec: None,
         specs: Vec::new(),

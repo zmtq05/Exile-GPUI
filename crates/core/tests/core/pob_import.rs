@@ -1410,3 +1410,50 @@ fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
     assert_eq!(pob.skill_set_for_level(40, &[]), Some(1));
     assert_eq!(pob.skill_set_for_level(40, &[true, false, true]), Some(0));
 }
+
+#[test]
+fn main_socket_group_points_into_the_active_skill_set() {
+    let pack = pack();
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
+    let active = pob.skill_sets.iter().position(|set| set.id == 1).unwrap();
+    assert_eq!(pob.main_group, Some((active, 0)));
+    assert_eq!(
+        pob.main_skill(&pack),
+        Some(&GemId::from("Metadata/Items/Gems/SkillGemWinterOrb"))
+    );
+}
+
+fn poe2_main_skill(main: &str, groups: &str) -> (Option<(usize, usize)>, Option<GemId>) {
+    let pack = poe2_pack();
+    let pob = pob::parse(
+        &format!(
+            "<PathOfBuilding2><Build className='Witch' mainSocketGroup='{main}'/>\
+             <Skills activeSkillSet='3'><SkillSet id='8'/><SkillSet id='3'>{groups}</SkillSet></Skills>\
+             </PathOfBuilding2>"
+        ),
+        &pack,
+    )
+    .unwrap();
+    (pob.main_group, pob.main_skill(&pack).cloned())
+}
+
+#[test]
+fn main_socket_group_counts_removed_groups_and_skips_supports() {
+    let support = "<Gem nameSpec='Added Lightning Damage' gemId='Metadata/Items/Gems/SupportGemAddedLightningDamage'/>";
+    let fireball = "<Gem nameSpec='Fireball' gemId='Metadata/Items/Gems/SkillGemFireball'/>";
+    let off = "<Gem nameSpec='Flame Wall' gemId='Metadata/Items/Gems/SkillGemFlameWall' enabled='false'/>";
+    let groups = format!(
+        "<Skill removed='true'>{fireball}</Skill><Skill>{support}{off}{fireball}</Skill><Skill>{support}</Skill>"
+    );
+    assert_eq!(
+        poe2_main_skill("2", &groups),
+        (
+            Some((1, 0)),
+            Some(GemId::from("Metadata/Items/Gems/SkillGemFireball"))
+        )
+    );
+    assert_eq!(poe2_main_skill("3", &groups), (Some((1, 1)), None));
+    for main in ["1", "4", "0", "x"] {
+        assert_eq!(poe2_main_skill(main, &groups), (None, None), "{main}");
+    }
+}
