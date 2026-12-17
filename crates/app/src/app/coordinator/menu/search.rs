@@ -61,6 +61,7 @@ impl Coordinator {
                     self.menu_state.invalidate(&mut self.paste_state);
                     self.calibration.pending = None;
                 }
+                self.rune_ninja.cancel(cx);
                 self.foreground_epoch.foreground(false);
                 self.menu_state
                     .capture
@@ -337,13 +338,15 @@ impl Coordinator {
                 None
             }
             MenuInput::RuneNinjaLeaguesLoaded(id, leagues) => {
-                if self.rune_ninja.request == id
-                    && self
+                if self.rune_ninja.request == id {
+                    let changed = self
                         .rune_ninja
                         .cache
-                        .set_leagues(leagues, &self.settings.rune_ninja.league)
-                {
-                    self.update_rune_index(cx);
+                        .set_leagues(leagues, &self.settings.rune_ninja.league);
+                    self.rune_ninja.save_cache(cx, &self.dirs.state);
+                    if changed {
+                        self.update_rune_index(cx);
+                    }
                 }
                 None
             }
@@ -356,7 +359,8 @@ impl Coordinator {
                             if snapshot.league
                                 == cache.league(&self.settings.rune_ninja.league) =>
                         {
-                            cache.snapshot = Some(snapshot);
+                            self.rune_ninja
+                                .accept_prices(id, snapshot, cx, &self.dirs.state);
                             self.update_rune_index(cx);
                         }
                         Ok(_) => self.refresh_rune_prices(cx, false),

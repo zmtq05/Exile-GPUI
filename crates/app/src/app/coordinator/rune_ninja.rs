@@ -61,7 +61,6 @@ impl Coordinator {
         }
         self.rune_ninja.request += 1;
         let id = self.rune_ninja.request;
-        let dir = self.dirs.state.clone();
         let tx = self.menu_tx.clone();
         let mut leagues = cache.leagues.clone();
         cx.background_executor()
@@ -77,12 +76,8 @@ impl Coordinator {
                     let mut disk = EconomyCache::default();
                     disk.leagues = leagues;
                     let league = disk.league(&setting);
-                    let _ =
-                        tx.try_send(MenuInput::RuneNinjaLeaguesLoaded(id, disk.leagues.clone()));
-                    let prices = economy::fetch_prices(&league, &agent);
-                    disk.snapshot = prices.as_ref().ok().cloned();
-                    disk.save(&dir);
-                    prices
+                    let _ = tx.try_send(MenuInput::RuneNinjaLeaguesLoaded(id, disk.leagues));
+                    economy::fetch_prices(&league, &agent)
                 })();
                 let _ = tx.try_send(MenuInput::RuneNinjaPricesLoaded(id, result));
             })

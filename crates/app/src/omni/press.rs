@@ -56,6 +56,7 @@ pub enum Fallback {
 }
 
 pub(super) struct OmniJoin {
+    pub(super) rune_enabled: bool,
     pub(super) id: u64,
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
@@ -181,13 +182,11 @@ fn decide_screen<C>(
     let Some(capture) = &join.capture else {
         return Decision::Wait;
     };
-    if matches!(capture,CaptureResult::Detected{list_id} if super::search::RUNE_TARGETS.iter().any(|(id,_)|list_id==id))
+    if game == Game::Poe2
+        && join.rune_enabled
+        && matches!(capture,CaptureResult::Detected{list_id} if super::search::RUNE_TARGETS.iter().any(|(id,_)|list_id==id))
     {
-        return if game == Game::Poe2 {
-            Decision::RuneNinja
-        } else {
-            Decision::None
-        };
+        return Decision::RuneNinja;
     }
     if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
         return if game == Game::Poe1 {
@@ -313,6 +312,7 @@ impl MenuState {
         let id = self.capture.reserve_id();
         self.omni = Some(OmniPress {
             join: OmniJoin {
+                rune_enabled: self.rune_target.is_some(),
                 id,
                 generation,
                 profile,

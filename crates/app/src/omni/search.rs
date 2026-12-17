@@ -197,14 +197,21 @@ pub(super) fn detection_lists<'a>(
     search: &'a SearchStrings,
     rune: Option<(&'static str, &'static str)>,
 ) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let rune = rune.filter(|_| game == Game::Poe2);
     (game == Game::Poe1)
         .then_some((PASSIVE_TREE_ID, "패시브 트리"))
         .into_iter()
-        .chain(rune.filter(|_| game == Game::Poe2))
+        .chain(rune)
         .chain(
             search
                 .detect_lists()
-                .filter(|list| list.id != PASSIVE_TREE_ID)
+                .filter(move |list| {
+                    list.id != PASSIVE_TREE_ID
+                        && (rune.is_none()
+                            || !RUNE_TARGETS
+                                .iter()
+                                .any(|(id, _)| list.id.eq_ignore_ascii_case(id)))
+                })
                 .map(|list| (list.id.as_str(), list.name.as_str())),
         )
 }

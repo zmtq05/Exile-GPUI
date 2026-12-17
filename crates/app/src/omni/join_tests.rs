@@ -94,6 +94,7 @@ const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 
 fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: Hold) -> OmniJoin {
     OmniJoin {
+        rune_enabled: false,
         id: 1,
         generation: 2,
         profile,
@@ -1216,7 +1217,16 @@ Allocates Doom (enchant)
 #[test]
 fn rune_ninja_routing() {
     use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
-    let search = SearchStrings { lists: vec![] };
+    let search = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        "[[list]]
+id='runeshaping'
+name='Legacy'
+[[list]]
+id='runeshaping_controller'
+name='Legacy2'",
+    )
+    .unwrap();
     for (controller, id) in [(false, RUNESHAPING_ID), (true, RUNESHAPING_CONTROLLER_ID)] {
         for (game, enabled, active) in [
             (Game::Poe2, true, true),
@@ -1227,11 +1237,36 @@ fn rune_ninja_routing() {
             menu.set_rune_ninja(enabled, controller);
             assert_eq!(
                 super::search::detection_lists(game, &search, menu.rune_target)
-                    .any(|(key, _)| key == id),
-                active
+                    .filter(|(key, _)| *key == id)
+                    .count(),
+                1
             );
-            if !enabled {
-                continue;
+            assert_eq!(
+                super::search::detection_lists(game, &search, menu.rune_target)
+                    .filter(|(_, name)| name.starts_with("Legacy"))
+                    .count(),
+                if active { 0 } else { 2 }
+            );
+            let j = join(
+                OmniProfile::Immediate,
+                None,
+                CaptureResult::Detected { list_id: id.into() },
+                Hold::Short,
+            );
+            if !active {
+                assert!(matches!(
+                    decide_by(
+                        game,
+                        &j,
+                        item,
+                        &MapInfoSettings::default(),
+                        true,
+                        ANOINTS_CLOSED,
+                        Fallback::Search,
+                        |_| ()
+                    ),
+                    Decision::Search(())
+                ));
             }
             let request = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
             pending_capture(&mut menu, request);

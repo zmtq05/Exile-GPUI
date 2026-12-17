@@ -17,18 +17,21 @@ struct CtrlHoldGuard {
 }
 impl CtrlHoldGuard {
     fn engage(&mut self, pid: u32) {
-        self.held = send::hold_lcontrol(pid)
+        self.held |= send::hold_lcontrol(pid)
     }
-    fn release(&mut self) {
-        if self.held {
-            send::release_lcontrol();
+    fn release(&mut self) -> bool {
+        self.release_with(send::release_lcontrol)
+    }
+    fn release_with(&mut self, send_up: impl FnOnce() -> bool) -> bool {
+        if self.held && send_up() {
             self.held = false;
         }
+        !self.held
     }
 }
 impl Drop for CtrlHoldGuard {
     fn drop(&mut self) {
-        self.release()
+        self.release();
     }
 }
 #[derive(Clone, Copy)]
@@ -61,6 +64,11 @@ enum RuneNinjaHoldState {
 pub(crate) struct RuneNinjaController {
     hold: RuneNinjaHoldState,
     ctrl: CtrlHoldGuard,
+    retry: Option<Task<()>>,
+    retry_id: u64,
+    attempts: u8,
+    retry_callback: Option<std::sync::Arc<dyn Fn(u64) + Send + Sync>>,
+    saves: Option<async_channel::Sender<economy::EconomyCache>>,
     omni_held_generation: Option<u64>,
     omni_alt_chord: bool,
     debug: Option<(u64, RuneNinjaDebugWindow, Task<()>)>,
@@ -85,58 +93,129 @@ impl Target {
     }
 }
 impl RuneNinjaController {
+    pub fn new(callback: impl Fn(u64) + Send + Sync + 'static) -> Self {
+        Self {
+            retry_callback: Some(std::sync::Arc::new(callback)),
+            ..Default::default()
+        }
+    }
+    pub fn accept_prices(
+        &mut self,
+        id: u64,
+        snapshot: PriceSnapshot,
+        cx: &AsyncApp,
+        dir: &std::path::Path,
+    ) -> bool {
+        if self.request != id {
+            return false;
+        }
+        self.cache.snapshot = Some(snapshot);
+        self.save_cache(cx, dir);
+        true
+    }
+    pub fn save_cache(&mut self, cx: &AsyncApp, dir: &std::path::Path) {
+        let tx = self.saves.get_or_insert_with(|| {
+            let dir = dir.to_owned();
+            let (tx, rx) = async_channel::bounded::<economy::EconomyCache>(1);
+            cx.background_executor()
+                .spawn(async move {
+                    while let Ok(cache) = rx.recv().await {
+                        cache.save(&dir);
+                    }
+                })
+                .detach();
+            tx
+        });
+        let _ = tx.force_send(self.cache.clone());
+    }
+    fn schedule_retry(&mut self, cx: &AsyncApp) {
+        let Some(callback) = self.retry_callback.clone() else {
+            return;
+        };
+        self.retry_id += 1;
+        let id = self.retry_id;
+        let timer = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(30));
+        self.retry = Some(cx.background_executor().spawn(async move {
+            timer.await;
+            callback(id);
+        }));
+    }
+    pub fn retry_release(
+        &mut self,
+        cx: &AsyncApp,
+        id: u64,
+        send_up: impl FnOnce() -> bool,
+    ) -> bool {
+        if id != self.retry_id || self.retry.take().is_none() {
+            return false;
+        }
+        if self.ctrl.release_with(send_up) {
+            return false;
+        }
+        self.attempts += 1;
+        if self.attempts == 5 {
+            return true;
+        }
+        self.schedule_retry(cx);
+        false
+    }
+    fn release_ctrl(&mut self, cx: &AsyncApp) {
+        if self.retry.is_none() && !self.ctrl.release() {
+            self.attempts = 0;
+            self.schedule_retry(cx);
+        }
+    }
+    pub fn debug_requested(&self, troubleshoot: bool) -> bool {
+        troubleshoot && self.omni_alt_chord
+    }
     pub fn on_omni_press(&mut self, generation: u64, alt_chord: bool) {
         self.omni_held_generation = Some(generation);
         self.omni_alt_chord = alt_chord;
     }
-    pub fn on_omni_release(&mut self, cx: &mut AsyncApp, generation: u64) {
-        if self.omni_held_generation == Some(generation) {
+    pub fn on_omni_release(&mut self, cx: &mut AsyncApp, _generation: u64) {
+        if self.omni_held_generation.is_some() {
             self.release_hold(cx);
         }
     }
-    fn cancel_all(&mut self) -> Option<RuneNinjaOverlayWindow> {
-        self.ctrl.release();
+    fn release_hold(&mut self, cx: &mut AsyncApp) {
         self.omni_held_generation = None;
-        self.omni_alt_chord = false;
-        if let RuneNinjaHoldState::Showing { window, .. } = std::mem::take(&mut self.hold) {
-            Some(window)
-        } else {
-            None
-        }
-    }
-    fn end_hold(&mut self) -> Option<RuneNinjaOverlayWindow> {
-        self.omni_held_generation = None;
-        self.ctrl.release();
+        self.release_ctrl(cx);
         match &self.hold {
             RuneNinjaHoldState::WaitingOcr { scan, .. }
             | RuneNinjaHoldState::WaitingCapture { scan, .. }
-                if scan.debug =>
-            {
-                None
-            }
-            _ => self.cancel_all(),
+                if scan.debug => {}
+            _ => self.clear_scan(cx),
         }
     }
-    pub fn release_hold(&mut self, cx: &mut AsyncApp) {
-        if let Some(window) = self.end_hold() {
+    fn clear_scan(&mut self, cx: &mut AsyncApp) {
+        if let RuneNinjaHoldState::Showing { window, .. } = std::mem::take(&mut self.hold) {
             window.close(cx)
         }
     }
+    pub fn reset_scan(&mut self, cx: &mut AsyncApp) {
+        self.release_ctrl(cx);
+        self.omni_held_generation = None;
+        self.omni_alt_chord = false;
+        self.clear_scan(cx);
+    }
     pub fn cancel(&mut self, cx: &mut AsyncApp) {
-        if let Some(window) = self.cancel_all() {
+        self.reset_scan(cx);
+        self.close_debug_if_open(cx);
+    }
+    fn close_debug_if_open(&mut self, cx: &mut AsyncApp) {
+        if let Some((_, window, _)) = self.debug.take() {
             window.close(cx)
         }
     }
     pub fn close_debug(&mut self, cx: &mut AsyncApp, id: u64) {
-        if let Some((_, window, _)) = self.debug.take_if(|(token, ..)| *token == id) {
-            window.close(cx)
+        if self.debug.as_ref().is_some_and(|(token, ..)| *token == id) {
+            self.close_debug_if_open(cx);
         }
     }
     pub fn close_all(&mut self, cx: &mut AsyncApp) {
         self.cancel(cx);
-        if let Some((_, window, _)) = self.debug.take() {
-            window.close(cx)
-        }
         self.index = PriceIndex::default();
         self.request += 1;
         self.loading = false;
@@ -149,13 +228,14 @@ impl RuneNinjaController {
         worker: &CaptureWorker,
         s: &RuneNinjaSettings,
     ) {
-        let debug = s.troubleshoot && (self.omni_alt_chord || send::alt_held());
+        let debug = self.debug_requested(s.troubleshoot);
         if !s.enabled || (!debug && self.omni_held_generation != Some(target.generation)) {
             return;
         }
         self.omni_alt_chord = false;
         self.settings = s.clone();
         if !debug && s.hold_ctrl {
+            self.retry = None;
             self.ctrl.engage(target.pid)
         }
         let rect = target.rect;
@@ -191,14 +271,14 @@ impl RuneNinjaController {
             return;
         };
         if !target.is_some_and(|t| t.valid(scan)) {
-            self.cancel(cx);
+            self.reset_scan(cx);
             return;
         }
         let CaptureResult::Region(image) = result else {
             if let CaptureResult::Error(e) = result {
                 log::warn!("룬 닌자 캡처: {e}")
             }
-            self.cancel(cx);
+            self.reset_scan(cx);
             return;
         };
         let lang = OcrLanguage::parse(&self.settings.ocr_language).unwrap_or(OcrLanguage::Auto);
@@ -242,22 +322,20 @@ impl RuneNinjaController {
             return Ok(false);
         }
         let Some(t) = target.filter(|t| t.valid(scan)) else {
-            self.cancel(cx);
+            self.reset_scan(cx);
             return Ok(false);
         };
         self.hold = RuneNinjaHoldState::Idle;
         let output = match result {
             Ok(o) => o,
             Err(e) => {
-                self.ctrl.release();
+                self.release_ctrl(cx);
                 anyhow::bail!("{e}")
             }
         };
         let priced = self.price(&output.rows);
         if scan.debug {
-            if let Some((_, old, _)) = self.debug.take() {
-                old.close(cx)
-            }
+            self.close_debug_if_open(cx);
             let window = RuneNinjaDebugWindow::open(
                 cx,
                 t.rect,
@@ -282,12 +360,12 @@ impl RuneNinjaController {
             return Ok(false);
         }
         if self.omni_held_generation != Some(scan.generation) || priced.is_empty() {
-            self.ctrl.release();
+            self.release_ctrl(cx);
             return Ok(false);
         }
         let window =
             RuneNinjaOverlayWindow::open(cx, t.rect, t.scale, t.pid, &self.settings, priced)
-                .inspect_err(|_| self.ctrl.release())?;
+                .inspect_err(|_| self.release_ctrl(cx))?;
         self.hold = RuneNinjaHoldState::Showing {
             scan,
             rows: output.rows,

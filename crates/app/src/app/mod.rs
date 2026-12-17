@@ -477,6 +477,7 @@ struct Startup {
 }
 
 enum MenuInput {
+    RuneCtrlRetry(u64),
     RuneNinjaScanned(
         u64,
         Result<crate::rune_ninja::scan::RuneNinjaScanOutput, String>,
