@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
 use exile_app::{
     save_queue::{SaveQueue, SaveTracker},
-    session::Session,
+    session::{Session, SlotDeleteAction},
     slots::{ImportTarget, ImportedPob, SlotBank},
 };
 use exile_core::{
@@ -637,4 +637,71 @@ fn last_deletion_invalidates_reserved_replacement_number() {
     assert!(!s.finish_import(reservation, Ok(imported()), "stale-reservation"));
     assert_eq!(s.slot_state(1).unwrap(), &SlotState::default());
     assert_eq!(s.begin_import(ImportTarget::New).unwrap().slot, 2);
+}
+
+#[test]
+fn blank_slot_actions_survive_reload_and_renumbering() {
+    let mut s = session(BTreeMap::new(), 1);
+    assert_eq!(s.slot_summaries()[0].delete_action, None);
+    s.add_slot().unwrap();
+    for row in &s.slot_summaries()[..2] {
+        assert_eq!(row.delete_action, Some(SlotDeleteAction::Delete));
+    }
+    s.delete_slot(1).unwrap();
+    assert_eq!(s.slot_summaries()[1].delete_action, None);
+    let snapshot = s
+        .take_slot_saves()
+        .into_iter()
+        .find(|save| save.slot == 2)
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = slot_path(home.path(), 2).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, snapshot.bytes).unwrap();
+    let mut loaded = load_or_default::<SlotState>(&path);
+    assert!(loaded.value.progress.is_some());
+    assert_eq!(
+        session([(2, loaded.clone())].into(), 2).slot_summaries()[1].delete_action,
+        None
+    );
+    loaded.value.progress.as_mut().unwrap().last_area = Some("1_1_town".into());
+    assert_eq!(
+        session([(2, loaded.clone())].into(), 2).slot_summaries()[1].delete_action,
+        Some(SlotDeleteAction::Clear)
+    );
+    loaded.writable = false;
+    assert_eq!(
+        session([(2, loaded)].into(), 2).slot_summaries()[1].delete_action,
+        None
+    );
+}
+
+#[test]
+fn lone_slot_content_can_be_cleared_once() {
+    let mut s = session(BTreeMap::new(), 1);
+    let changes: &[fn(&mut Session)] = &[
+        |s| s.rename_slot("guide").unwrap(),
+        next,
+        |s| {
+            let mut c = Conditions::default();
+            c.library = !c.library;
+            s.set_conditions(c).unwrap();
+        },
+        |s| {
+            add(s);
+            s.delete_slot(1).unwrap();
+        },
+    ];
+    for change in changes {
+        change(&mut s);
+        let slot = s.active_slot();
+        assert_eq!(
+            s.slot_summaries()[usize::from(slot - 1)].delete_action,
+            Some(SlotDeleteAction::Clear)
+        );
+        s.delete_slot(slot).unwrap();
+        s.take_slot_saves();
+        assert_eq!(s.active_slot(), 1);
+        assert_eq!(s.slot_summaries()[0].delete_action, None);
+    }
 }

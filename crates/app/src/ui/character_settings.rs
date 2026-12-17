@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     copy::{action, feature},
-    session::{NoticeLevel, Session, SlotSummary},
+    session::{NoticeLevel, Session, SlotDeleteAction, SlotSummary},
     slots::ImportTarget,
 };
 use exile_core::{
@@ -62,7 +62,7 @@ pub enum CharacterEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldTarget {
-    Delete(u8),
+    Delete(u8, SlotDeleteAction),
     Reset,
 }
 
@@ -135,6 +135,10 @@ impl CharacterSettings {
                         conditions = current_conditions;
                     }
                     generation = current;
+                } else if let Some(HoldTarget::Delete(held_slot, held_action)) = this.hold.target()
+                    && session.slot_delete_action(held_slot) != Some(held_action)
+                {
+                    this.cancel_hold();
                 }
                 cx.notify();
             }),
@@ -262,7 +266,7 @@ impl CharacterSettings {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let number = row.number;
-        let can_delete = row.can_delete();
+        let delete_action = row.delete_action;
         let selected = number == active;
         let status = slot_status(&row);
         let label = guide_row_label(number, &row.label);
@@ -273,7 +277,7 @@ impl CharacterSettings {
             .min_h(theme.px(28., scale))
             .pl(theme.px(8., scale))
             .pr(theme.px(
-                if can_delete {
+                if delete_action.is_some() {
                     6.
                 } else {
                     10. + DELETE_COLUMN_WIDTH
@@ -324,7 +328,7 @@ impl CharacterSettings {
             selected,
         )
         .pl_0()
-        .pr(theme.px(if can_delete { 4. } else { 0. }, scale))
+        .pr(theme.px(if delete_action.is_some() { 4. } else { 0. }, scale))
         .w_full()
         .min_w_0()
         .gap_0()
@@ -341,17 +345,22 @@ impl CharacterSettings {
             true,
             cx,
         ));
-        if can_delete {
+        if let Some(delete_action) = delete_action {
             row.child(
                 self.hold.button(
                     widgets::settings_choice(false, theme, scale)
                         .px_0()
+                        .text_size(theme.px(theme::FONT_SIZE, scale))
                         .w(theme.px(DELETE_COLUMN_WIDTH, scale))
                         .min_w(theme.px(DELETE_COLUMN_WIDTH, scale))
                         .justify_center(),
                     widgets::HoldButton {
-                        target: HoldTarget::Delete(number),
-                        label: action::DELETE.into(),
+                        target: HoldTarget::Delete(number, delete_action),
+                        label: match delete_action {
+                            SlotDeleteAction::Delete => action::DELETE,
+                            SlotDeleteAction::Clear => action::CLEAR,
+                        }
+                        .into(),
                         id: ("delete", usize::from(number - 1)).into(),
                         selector: format!("character-delete-{number}"),
                         fill_selector: format!("character-delete-hold-{number}"),
@@ -373,7 +382,12 @@ impl CharacterSettings {
         generation: |view, cx| view.model.read(cx).session.view_generation(),
         confirmed: |view, target, cx| {
             cx.emit(match target {
-                HoldTarget::Delete(slot) => CharacterEvent::Delete(slot),
+                HoldTarget::Delete(slot, action) => {
+                    if view.model.read(cx).session.slot_delete_action(slot) != Some(action) {
+                        return;
+                    }
+                    CharacterEvent::Delete(slot)
+                }
                 HoldTarget::Reset => {
                     view.draft = None;
                     CharacterEvent::ResetProgress
@@ -396,7 +410,7 @@ fn button_kind(enabled: bool) -> ButtonKind {
     }
 }
 
-const DELETE_COLUMN_WIDTH: f32 = 44.;
+const DELETE_COLUMN_WIDTH: f32 = 52.;
 
 fn slot_status(row: &SlotSummary) -> Vec<String> {
     let mut status = Vec::new();

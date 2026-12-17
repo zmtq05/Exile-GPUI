@@ -41,6 +41,7 @@ pub(crate) mod action {
     pub const SAVE: &str = "저장";
     pub const APPLY: &str = "적용";
     pub const ADD: &str = "추가";
+    pub const CLEAR: &str = "비우기";
     pub const DELETE: &str = "삭제";
     pub const COPY: &str = "복사";
     /// 기록을 지운다. 기록을 지우지 않는 되돌리기는 `RESTORE_DEFAULTS`다.
