@@ -169,6 +169,9 @@ impl Coordinator {
             changed
         });
         if changed {
+            if !foreground {
+                self.rune_ninja.cancel(cx);
+            }
             self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
             let _ = self.menu_tx.try_send(MenuInput::Hook {

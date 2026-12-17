@@ -261,7 +261,6 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
                     .is_some_and(|s| s.eq_ignore_ascii_case(pattern))
             }) {
                 corrected.replace_range(i..i + pattern.len(), &rule.replacement);
-                break;
             }
         }
     }
@@ -351,16 +350,26 @@ pub fn parse_exchange_overview(json: &str) -> Result<Vec<(String, f64)>, serde_j
             .get("exalted")
             .ok_or_else(|| <serde_json::Error as serde::de::Error>::missing_field("exalted"))?
     };
+    if !rate.is_finite() || rate <= 0. {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "invalid exalted rate",
+        ));
+    }
     let names: BTreeMap<_, _> = items.into_iter().map(|i| (i.id, i.name)).collect();
     let mut prices = Vec::new();
     for line in lines {
-        if line.id != "exalted"
+        if line.value.is_finite()
+            && line.value >= 0.
+            && (line.value * rate).is_finite()
+            && line.id != "exalted"
             && let Some(name) = names.get(&line.id)
         {
             prices.push((name.clone(), line.value * rate));
         }
     }
-    prices.push(("Exalted Orb".into(), 1.));
+    if !prices.is_empty() && names.contains_key("exalted") {
+        prices.push(("Exalted Orb".into(), 1.));
+    }
     Ok(prices)
 }
 
@@ -582,6 +591,30 @@ mod tests {
         .unwrap();
         assert_eq!(multiline.len(), 1);
         assert_eq!(multiline[0].raw_text, "3x 완벽한 제왕의 오브");
+    }
+    #[test]
+    fn rune_ninja_multiple_patterns() {
+        let rule = AutocorrectRule::parse("bad,typo=>good").unwrap();
+        assert_eq!(
+            parse_reward_line("bad typo bad", false, &[rule]).corrected,
+            "good good bad"
+        );
+    }
+    #[test]
+    fn rune_ninja_invalid_prices() {
+        let parse = |rate: &str, lines: &str| {
+            parse_exchange_overview(&r#"{"core":{"primary":"divine","rates":{"exalted":RATE}},"items":[{"id":"a","name":"Rune"},{"id":"exalted","name":"Exalted Orb"}],"lines":[LINES]}"#.replace("RATE",rate).replace("LINES",lines))
+        };
+        for rate in ["0.0", "-5.0"] {
+            assert!(parse(rate, "").is_err());
+        }
+        for lines in [
+            "",
+            r#"{"id":"a","primaryValue":-1}"#,
+            r#"{"id":"a","primaryValue":1e308}"#,
+        ] {
+            assert!(parse("100", lines).unwrap().is_empty());
+        }
     }
     #[test]
     fn reward() {

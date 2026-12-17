@@ -199,19 +199,26 @@ mod tests {
         }
     }
     #[test]
+    fn korean_only_skips_english() {
+        assert!(!has_english(&["ko-KR".into()]));
+        assert!(has_english(&["en-US".into()]));
+    }
+    fn has_english(languages: &[String]) -> bool {
+        languages.iter().any(|s| s.starts_with("en"))
+    }
+    #[test]
     fn ocr_recognizes_rendered_text() {
         let languages = available_languages();
         eprintln!("OCR languages {languages:?}");
-        if languages.is_empty() {
-            return;
+        if has_english(&languages) {
+            let engine = OcrEngineHandle::new(OcrLanguage::English).unwrap();
+            let text = engine
+                .recognize(&render("3x Perfect Regal Orb"))
+                .unwrap()
+                .to_uppercase();
+            eprintln!("{text}");
+            assert!(text.contains("PERFECT") && text.contains("REGAL"));
         }
-        let engine = OcrEngineHandle::new(OcrLanguage::English).unwrap();
-        let text = engine
-            .recognize(&render("3x Perfect Regal Orb"))
-            .unwrap()
-            .to_uppercase();
-        eprintln!("{text}");
-        assert!(text.contains("PERFECT") && text.contains("REGAL"));
         if languages.iter().any(|s| s.starts_with("ko")) {
             let ko = OcrEngineHandle::new(OcrLanguage::Korean).unwrap();
             let text = ko.recognize(&render("완벽한 제왕의 오브")).unwrap();

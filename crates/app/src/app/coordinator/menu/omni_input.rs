@@ -35,12 +35,13 @@ impl Coordinator {
     ) -> Option<MenuEffect> {
         let current = self.attached.as_ref().expect("연결");
         let hook = current.hook.as_deref();
-        let debug = self.app_state.game == exile_core::game::Game::Poe2
+        let debug = input.phase == ActionPhase::Press
+            && self.app_state.game == exile_core::game::Game::Poe2
             && self.settings.rune_ninja.enabled
             && self.settings.rune_ninja.troubleshoot
             && exile_platform::send::alt_held();
         if input.phase == ActionPhase::Press {
-            self.rune_ninja.cancel(cx);
+            self.rune_ninja.reset_scan(cx);
             self.rune_ninja.on_omni_press(input.generation, debug);
             let s = &self.settings.rune_ninja;
             self.menu_state.set_rune_ninja(s.enabled, s.controller_mode);
@@ -87,7 +88,13 @@ impl Coordinator {
                         self.paste_state.clear();
                         reset_wheel(hook);
                     }
-                    OmniCommand::Copy(id) if debug => skipped_copy = Some(id),
+                    OmniCommand::Copy(id)
+                        if self
+                            .rune_ninja
+                            .debug_requested(self.settings.rune_ninja.troubleshoot) =>
+                    {
+                        skipped_copy = Some(id)
+                    }
                     OmniCommand::Copy(id) => {
                         self.worker.copy(id, self.settings.timing.copy_wait_ms)
                     }

@@ -405,6 +405,14 @@ pub struct OverlayWindow<V: 'static> {
 }
 
 impl<V: 'static + Render> OverlayWindow<V> {
+    #[cfg(test)]
+    pub(crate) fn test_window(cx: &mut gpui::TestAppContext, view: V) -> Self {
+        let handle = cx.add_window(move |_, _| view);
+        Self {
+            handle,
+            hwnd: Hwnd(0),
+        }
+    }
     pub fn handle(&self) -> WindowHandle<V> {
         self.handle
     }

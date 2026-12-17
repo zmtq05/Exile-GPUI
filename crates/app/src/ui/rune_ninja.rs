@@ -42,7 +42,17 @@ fn open<V: Render + 'static>(
     Ok(window)
 }
 
+fn badge_width(rows: &[PricedRow], font_size: u32) -> u32 {
+    let chars = rows
+        .iter()
+        .map(|r| r.display_price.len())
+        .max()
+        .unwrap_or(5)
+        .max(5) as u32;
+    (chars * font_size * 7 / 10 + 20).max(64)
+}
 struct Badges {
+    rect: PhysicalRect,
     rows: Vec<PricedRow>,
     settings: RuneNinjaSettings,
     height: u32,
@@ -101,16 +111,10 @@ impl RuneNinjaOverlayWindow {
         rows: Vec<PricedRow>,
     ) -> anyhow::Result<Self> {
         let origin = RuneshapeGeometry::overlay_origin(client, s.controller_mode);
-        let chars = rows
-            .iter()
-            .map(|r| r.display_price.len())
-            .max()
-            .unwrap_or(5)
-            .max(5) as u32;
         let rect = PhysicalRect {
             x: origin.x,
             y: origin.y,
-            width: (chars * s.font_size * 7 / 10 + 20).max(64),
+            width: badge_width(&rows, s.font_size),
             height: rows.iter().map(|r| row_height(client.height, r)).sum(),
         };
         open(
@@ -120,6 +124,7 @@ impl RuneNinjaOverlayWindow {
             pid,
             WindowMode::Passive,
             Badges {
+                rect,
                 rows,
                 settings: s.clone(),
                 height: client.height,
@@ -130,6 +135,11 @@ impl RuneNinjaOverlayWindow {
     }
     pub fn update_rows(&self, cx: &mut AsyncApp, rows: Vec<PricedRow>) {
         let _ = self.0.handle().update(cx, |view, _, cx| {
+            let width = badge_width(&rows, view.settings.font_size);
+            if width > view.rect.width {
+                view.rect.width = width;
+                crate::overlay::request_place(cx, self.0.hwnd(), view.rect);
+            }
             view.rows = rows;
             cx.notify();
         });
@@ -257,4 +267,54 @@ impl RuneNinjaDebugWindow {
         });
         self.0.close(cx)
     }
+}
+#[cfg(test)]
+pub(crate) fn test_windows(
+    cx: &mut gpui::TestAppContext,
+) -> (RuneNinjaOverlayWindow, RuneNinjaDebugWindow) {
+    let badges = Badges {
+        rows: vec![],
+        settings: Default::default(),
+        height: 900,
+        scale: 1.,
+        rect: PhysicalRect {
+            x: 10,
+            y: 20,
+            width: 64,
+            height: 30,
+        },
+    };
+    let debug = DebugView {
+        images: vec![],
+        rows: vec![],
+        elapsed: 0,
+        close: Arc::new(|| {}),
+    };
+    (
+        RuneNinjaOverlayWindow(OverlayWindow::test_window(cx, badges)),
+        RuneNinjaDebugWindow(OverlayWindow::test_window(cx, debug)),
+    )
+}
+#[test]
+fn rune_ninja_wider_prices() {
+    let mut app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let (window, debug) = test_windows(&mut app);
+    let row = PricedRow {
+        parsed: parse_reward_line("Rune", false, &[]),
+        unit_price: None,
+        total_price: None,
+        display_price: "123456789.55 ex".into(),
+        highlight: RowHighlight::Normal,
+    };
+    window.update_rows(&mut cx, vec![row]);
+    let rect = window
+        .0
+        .handle()
+        .update(&mut cx, |view, _, _| view.rect)
+        .unwrap();
+    assert!(rect.width > 64);
+    assert_eq!((rect.x, rect.y, rect.height), (10, 20, 30));
+    window.close(&mut cx);
+    debug.close(&mut cx);
 }

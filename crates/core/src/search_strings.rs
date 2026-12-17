@@ -257,18 +257,20 @@ fn usable_file_name(id: &str) -> bool {
 
 #[test]
 fn rune_ninja_reserved_ids() {
-    for id in ["Runeshaping", "runeshaping_CONTROLLER"] {
-        assert!(list_id_error(id).is_some());
+    for id in ["runeshaping", "Runeshaping", "runeshaping_CONTROLLER"] {
+        let lists = SearchStrings::parse(
+            Path::new("search_strings.toml"),
+            &format!("[[list]]\nid = \"{id}\"\nname = \"Legacy\""),
+        )
+        .unwrap();
+        assert_eq!(lists.lists[0].id, id);
+        assert!(new_list_id_error(id, &SearchStrings { lists: vec![] }).is_some());
     }
 }
 
 fn list_id_error(id: &str) -> Option<&'static str> {
     if id.eq_ignore_ascii_case(PASSIVE_TREE_ID) {
         Some("passive_tree는 예약된 목록 id입니다")
-    } else if id.eq_ignore_ascii_case(RUNESHAPING_ID)
-        || id.eq_ignore_ascii_case(RUNESHAPING_CONTROLLER_ID)
-    {
-        Some("룬 닌자에 예약된 목록 id입니다")
     } else if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
         Some("범용 목록 id는 소문자 universal로 써야 합니다")
     } else if !usable_file_name(id) {
@@ -281,6 +283,10 @@ fn list_id_error(id: &str) -> Option<&'static str> {
 pub fn new_list_id_error(id: &str, current: &SearchStrings) -> Option<&'static str> {
     if id.chars().count() > MAX_NEW_LIST_ID_CHARS {
         return Some("목록 id는 64자 이하로 써야 합니다");
+    }
+    if id.eq_ignore_ascii_case(RUNESHAPING_ID) || id.eq_ignore_ascii_case(RUNESHAPING_CONTROLLER_ID)
+    {
+        return Some("룬 닌자에 예약된 목록 id입니다");
     }
     list_id_error(id).or_else(|| {
         current

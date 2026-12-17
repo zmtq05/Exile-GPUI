@@ -521,7 +521,9 @@ pub mod send {
     pub fn hold_lcontrol(_pid: u32) -> bool {
         false
     }
-    pub fn release_lcontrol() {}
+    pub fn release_lcontrol() -> bool {
+        false
+    }
     use std::sync::atomic::AtomicBool;
 
     use crate::PhysicalPoint;

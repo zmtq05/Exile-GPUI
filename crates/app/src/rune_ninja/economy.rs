@@ -64,6 +64,26 @@ pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, Str
         let client = &client;
         async move { (*cat, get_async(client, url).await) }
     })));
+    collect_prices(league, responses)
+}
+#[test]
+fn empty_categories_fail() {
+    let empty = r#"{"core":{"primary":"exalted","rates":{}},"items":[{"id":"exalted","name":"Exalted Orb"}],"lines":[]}"#;
+    assert!(
+        collect_prices(
+            "A",
+            vec![
+                ("Rune", Ok(empty.into())),
+                ("Currency", Err("offline".into()))
+            ]
+        )
+        .is_err()
+    );
+}
+fn collect_prices(
+    league: &str,
+    responses: Vec<(&str, Result<String, String>)>,
+) -> Result<PriceSnapshot, String> {
     let mut items = std::collections::BTreeMap::new();
     for (cat, response) in responses {
         match response.and_then(|s| parse_exchange_overview(&s).map_err(|e| e.to_string())) {
@@ -81,7 +101,7 @@ pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, Str
         fetched_unix_secs: unix(),
     })
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct EconomyCache {
     pub snapshot: Option<PriceSnapshot>,
     pub leagues: Vec<NinjaLeague>,
