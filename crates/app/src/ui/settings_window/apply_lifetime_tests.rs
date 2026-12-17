@@ -2204,6 +2204,65 @@ fn scroll_large_slot_menu_to_delete(
 }
 
 #[test]
+fn ready_datapack_explains_that_a_guide_rename_blocks_restart() {
+    let hint =
+        "settings-datapack-update-unsaved:캐릭터 / PoB에서 가이드 이름을 저장하거나 취소하세요";
+    let restart = "settings-datapack-update-restart";
+    for (button, name) in [
+        ("character-rename-save", "Edited guide"),
+        ("character-rename-cancel", ""),
+    ] {
+        let mut app = TestAppContext::single();
+        let fixture = slot_fixture(&mut app, button);
+        let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+        fixture
+            .handle
+            .update(cx, |view, _, cx| {
+                view.settings.update(cx, |model, cx| {
+                    model.track_datapack_update(Arc::new(UpdateControl::new().0));
+                    model.set_datapack_state(UpdateState::Ready {
+                        patch: "3.29.3.5".into(),
+                    });
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        right_click(cx, slot_row(3));
+        click(cx, "settings-menu-rename");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("Edited guide");
+
+        click(cx, "settings-section-고급");
+        assert!(cx.debug_bounds("settings-apply-band").is_none());
+        let restarting = |cx: &VisualTestContext| {
+            fixture
+                .handle
+                .read_with(cx, |view, cx| view.settings.read(cx).is_applying())
+                .unwrap()
+        };
+        click(cx, restart);
+        assert!(!restarting(cx));
+        assert!(
+            cx.debug_bounds(hint).is_some(),
+            "a pending guide name needs its own restart instruction"
+        );
+
+        click(cx, "settings-section-액트 가이드");
+        click(cx, "settings-guide-tab-character");
+        click(cx, button);
+        fixture.session.read_with(cx, |model, _| {
+            assert_eq!(model.session.slot_state(3).unwrap().guide_name, name);
+        });
+        click(cx, "settings-section-고급");
+        assert!(cx.debug_bounds(hint).is_none());
+        assert!(!restarting(cx));
+        click(cx, restart);
+        assert!(restarting(cx));
+        std::fs::remove_file(fixture.path).unwrap();
+    }
+}
+
+#[test]
 fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
     let mut app = TestAppContext::single();
     let fixture = slot_fixture(&mut app, "slot-menu-inactive");

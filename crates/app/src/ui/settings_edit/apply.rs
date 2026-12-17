@@ -5,7 +5,7 @@ use super::{
     super::{GuideTab, SettingsSection, SettingsWindow},
     button_kind, issue,
 };
-use crate::copy::{action, preset, status};
+use crate::copy::{action, notice, preset, status};
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, is_left_click},
@@ -194,11 +194,8 @@ impl SettingsWindow {
             })
             .when(self.character.read(cx).has_unsaved_guide_name(cx), |band| {
                 band.child(
-                    issue(
-                        "캐릭터 / PoB에서 가이드 이름을 저장하거나 취소하세요".into(),
-                        false,
-                    )
-                    .debug_selector(|| "settings-apply-guide-name-dirty".into()),
+                    issue(notice::FINISH_GUIDE_NAME.into(), false)
+                        .debug_selector(|| "settings-apply-guide-name-dirty".into()),
                 )
             })
             .when(self.search_blocks_apply(cx), |band| {
