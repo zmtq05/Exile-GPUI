@@ -296,14 +296,19 @@ impl Session {
                 if !self.guide_enabled {
                     return;
                 }
-                self.campaign_enter_area(area);
+                // Until the player answers the new character notice, the slot's timer and
+                // progress still belong to its old character.
+                let slot_follows = self.pending_character.is_none();
+                if slot_follows {
+                    self.campaign_enter_area(area);
+                }
                 if self.vendor_pending && kind == AreaKind::Town {
                     self.vendor_pending = false;
                     self.vendor_visible_at = Some(now);
                 } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
                     self.vendor_visible_at = None;
                 }
-                if self.last_area() == Some(area) {
+                if !slot_follows || self.last_area() == Some(area) {
                     return;
                 }
                 let lookahead = self.lookahead;
@@ -341,6 +346,23 @@ impl Session {
                 let new_start = std::mem::take(&mut self.awaiting_start_level)
                     && self.guide_enabled
                     && matches!(*level, 1 | 2);
+                if new_start {
+                    self.pending_character = None;
+                }
+                if let Some(pending) = self
+                    .pending_character
+                    .as_mut()
+                    .filter(|pending| pending.name == *character)
+                {
+                    pending.level = *level;
+                    return;
+                }
+                // A new character on a slot that already has one: leave the slot as it is
+                // until the player restarts its build or picks another slot.
+                if new_start && !self.active_state().character_name.is_empty() {
+                    self.offer_new_run(character.clone(), *level);
+                    return;
+                }
                 let runtime = self.bank.current_mut();
                 if runtime.state.character_name.is_empty() || new_start {
                     runtime.state.character_name.clone_from(character);

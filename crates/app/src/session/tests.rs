@@ -1375,7 +1375,12 @@ fn campaign_start_rebinds_after_a_mule_but_town_and_party_do_not() {
         session.apply_log(&area(start), 3);
         assert_eq!(session.active_state().character_name, "FixtureMule");
         session.take_slot_saves();
+        // A new start on a bound slot waits for the player's answer before it rebinds.
         session.apply_log(&level("FixtureMain", 2), 4);
+        assert_eq!(session.active_state().character_name, "FixtureMule");
+        assert!(session.take_slot_saves().is_empty());
+        let token = session.pending_new_run_token().unwrap();
+        session.start_new_run(token).unwrap();
         assert_eq!(session.active_state().character_name, "FixtureMain");
         assert_eq!(session.take_slot_saves().len(), 1);
         session.apply_log(&level("FixtureParty", 2), 5);
@@ -1554,7 +1559,221 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
             0,
         );
         session.apply_log(&level_up("FixtureNext", 2), 0);
+        let token = session.pending_new_run_token().unwrap();
+        session.start_new_run(token).unwrap();
         assert_eq!(session.active_state().character_name, "FixtureNext");
         assert_eq!(session.active_state().last_league, None, "new character");
     }
+}
+
+fn new_character_session() -> Session {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.guide_enabled = true;
+    session
+}
+
+fn start_character(session: &mut Session, character: &str, level: u32) {
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_1".into(),
+            level: 1,
+            seed: None,
+        },
+        0,
+    );
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: character.into(),
+            level,
+        },
+        0,
+    );
+}
+
+fn new_character_notices(session: &mut Session) -> Vec<UiNotice> {
+    session
+        .take_notices()
+        .into_iter()
+        .filter(|notice| notice.key == NEW_CHARACTER_KEY)
+        .collect()
+}
+
+#[test]
+fn a_new_character_on_a_bound_slot_offers_to_restart_the_build() {
+    use exile_core::input::{Action, ActionKey, ActionPhase};
+
+    let mut session = new_character_session();
+    let level_up = |character: &str, level| LogEvent::LevelUp {
+        character: character.into(),
+        level,
+    };
+
+    // The first character binds an empty slot without asking.
+    start_character(&mut session, "FixtureOld", 2);
+    assert!(new_character_notices(&mut session).is_empty());
+    let first_step = session.displayed().step_id;
+    for _ in 0..3 {
+        session.apply_action(
+            Action {
+                key: ActionKey::GuideNext,
+                phase: ActionPhase::Short,
+            },
+            0,
+        );
+    }
+    assert_ne!(session.displayed().step_id, first_step);
+    let act = session.bank.current().progress.display.act;
+
+    // A level up in the starting area that isn't a new start doesn't ask either.
+    session.apply_log(&level_up("FixtureOld", 3), 0);
+    assert!(new_character_notices(&mut session).is_empty());
+
+    start_character(&mut session, "FixtureNew", 2);
+    let token = session.pending_new_run_token().unwrap();
+    let notices = new_character_notices(&mut session);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].text, "현재 캐릭터: FixtureNew (Lv.2)");
+    assert_eq!(
+        notices[0].detail.as_deref(),
+        Some(format!("사용 중인 빌드: FixtureOld  {act}막").as_str()),
+        "a slot without a guide name or PoB goes by its character"
+    );
+    assert_eq!(
+        notices[0].actions,
+        [
+            NoticeAction::StartNewRun { token },
+            NoticeAction::SwitchBuild { token }
+        ]
+    );
+    // The slot keeps its character until the player answers.
+    assert_eq!(session.active_state().character_name, "FixtureOld");
+    assert_eq!(session.active_state().last_level, Some(3));
+    assert_ne!(session.displayed().step_id, first_step, "nothing reset yet");
+
+    // The waiting character's next level is kept for it, not flagged as another character.
+    session.apply_log(&level_up("FixtureNew", 3), 0);
+    assert!(session.take_notices().is_empty());
+    assert_eq!(session.active_state().last_level, Some(3));
+    assert_eq!(session.active_state().character_name, "FixtureOld");
+
+    // Its area moves don't move the slot's progress either.
+    let last_area = session.bank.current().progress.last_area.clone();
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_3".into(),
+            level: 3,
+            seed: None,
+        },
+        0,
+    );
+    assert_eq!(session.bank.current().progress.last_area, last_area);
+    assert_ne!(session.displayed().step_id, first_step);
+
+    assert!(session.start_new_run(token + 1).is_err(), "another offer");
+    assert_ne!(session.displayed().step_id, first_step);
+    session.start_new_run(token).unwrap();
+    assert_eq!(session.displayed().step_id, first_step);
+    assert_eq!(session.active_state().character_name, "FixtureNew");
+    assert_eq!(session.active_state().last_level, Some(3));
+    assert_eq!(session.pending_new_run_token(), None);
+    assert!(session.start_new_run(token).is_err(), "used once");
+}
+
+#[test]
+fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
+    let mut session = new_character_session();
+    start_character(&mut session, "FixtureOld", 2);
+    let second = session.add_slot().unwrap();
+    start_character(&mut session, "FixtureThird", 2);
+    assert_eq!(session.active_state().character_name, "FixtureThird");
+    session.select_slot(1).unwrap();
+    session.take_notices();
+
+    start_character(&mut session, "FixtureNew", 2);
+    let first_offer = session.pending_new_run_token().unwrap();
+    session.take_notices();
+    // The waiting character moves on before the player answers.
+    let first_area = session.bank.current().progress.last_area.clone();
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_3".into(),
+            level: 3,
+            seed: None,
+        },
+        0,
+    );
+
+    // A slot bound to another character gets its own offer, and the old one goes stale.
+    session.select_slot(second).unwrap();
+    let second_offer = session.pending_new_run_token().unwrap();
+    assert_ne!(second_offer, first_offer);
+    let notices = new_character_notices(&mut session);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].detail.as_deref(),
+        Some("사용 중인 빌드: FixtureThird  1막")
+    );
+    assert!(session.start_new_run(first_offer).is_err());
+    assert_eq!(session.active_state().character_name, "FixtureThird");
+
+    // A read-only slot can't restart, so the offer only lets the player pick another build.
+    session.bank.current_mut().writable = false;
+    assert_eq!(
+        session.pending_new_run_notice().unwrap().actions,
+        [NoticeAction::SwitchBuild {
+            token: second_offer
+        }]
+    );
+    assert!(session.start_new_run(second_offer).is_err());
+    assert_eq!(
+        session.pending_new_run_token(),
+        Some(second_offer),
+        "still waits"
+    );
+    session.bank.current_mut().writable = true;
+
+    // Importing another build into the slot replaces the offer.
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
+    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    let import = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(
+        import,
+        Ok(ImportedPob {
+            raw: raw.into(),
+            pob
+        }),
+        "fixture"
+    ));
+    assert!(
+        session.start_new_run(second_offer).is_err(),
+        "made for the old build"
+    );
+    assert_ne!(session.pending_new_run_token(), Some(second_offer));
+    assert_eq!(new_character_notices(&mut session).len(), 1);
+
+    // A new slot is free, so the character binds there with its level.
+    let third = session.add_slot().unwrap();
+    assert_eq!(session.pending_new_run_token(), None);
+    assert!(new_character_notices(&mut session).is_empty());
+    assert_eq!(session.active_state().character_name, "FixtureNew");
+    assert_eq!(session.active_state().last_level, Some(2));
+    assert!(session.start_new_run(second_offer).is_err());
+    for (slot, character) in [(1, "FixtureOld"), (second, "FixtureThird")] {
+        session.select_slot(slot).unwrap();
+        assert_eq!(session.active_state().character_name, character);
+    }
+    session.select_slot(1).unwrap();
+    assert_eq!(session.bank.current().progress.last_area, first_area);
+    session.select_slot(third).unwrap();
+
+    // Deleting the offered slot moves the offer to the slot that becomes active.
+    session.select_slot(second).unwrap();
+    start_character(&mut session, "FixtureFourth", 2);
+    let offer = session.pending_new_run_token().unwrap();
+    session.delete_slot(second).unwrap();
+    assert_ne!(session.pending_new_run_token(), Some(offer));
+    assert!(session.start_new_run(offer).is_err());
 }
