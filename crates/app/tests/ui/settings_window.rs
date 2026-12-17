@@ -5020,6 +5020,23 @@ fn map_presets_are_added_duplicated_renamed_and_deleted_without_touching_the_set
 }
 
 #[test]
+fn duplicating_a_max_length_preset_saves_the_suggested_name_on_enter() {
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    let prefix = "지도용".repeat(7);
+    add_preset(&mut opened, "map", &format!("{prefix}프리셋"));
+    menu_click(&mut opened, "map", "p1", "duplicate");
+    let suggested = preset_name_text(&mut opened);
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+
+    assert!(
+        opened.shows("settings-preset-map-chip-p2"),
+        "Enter did not save the suggested name: {suggested}"
+    );
+    assert_eq!(suggested, format!("{prefix} 복사"));
+}
+
+#[test]
 fn preset_name_errors_stay_in_the_card_and_a_full_book_disables_new_and_duplicate() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     opened.click("settings-preset-map-new");
