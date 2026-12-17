@@ -23,6 +23,16 @@ fn path_text(settings: &Settings, key: SettingKey) -> String {
     }
 }
 
+fn rune_texts(s: &Settings) -> [(SettingKey, String); 4] {
+    let r = &s.rune_ninja;
+    [
+        (RuneNinjaLeague, r.league.clone()),
+        (RuneNinjaColorHigh, r.color_high.clone()),
+        (RuneNinjaColorStack, r.color_stack.clone()),
+        (RuneNinjaColorUnknown, r.color_unknown.clone()),
+    ]
+}
+
 pub(super) struct EditInput {
     pub(super) key: SettingKey,
     pub(super) entity: Entity<TextInput>,
@@ -58,16 +68,25 @@ impl EditInput {
                 if numeric {
                     view.edits.pending.set_number_text(key, text);
                     view.edits.after_edit();
-                } else if !matches!(key, CustomMacroCommands | GameExeNames) {
+                } else if !matches!(
+                    key,
+                    CustomMacroCommands | GameExeNames | RuneNinjaAutocorrect
+                ) {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
-                    view.edits.probe_path(key, true, cx);
+                    if view.edits.pending.path(key).is_some() {
+                        view.edits.probe_path(key, true, cx);
+                    }
                 }
                 cx.notify();
             } else if composition_changed {
                 cx.notify();
             }
         });
-        let submit = matches!(key, CustomMacroCommands | GameExeNames).then(|| {
+        let submit = matches!(
+            key,
+            CustomMacroCommands | GameExeNames | RuneNinjaAutocorrect
+        )
+        .then(|| {
             cx.subscribe(&entity, move |view, _, event, cx| match event {
                 TextInputEvent::Submit => view.add_list_draft(key, cx),
             })
@@ -109,7 +128,8 @@ pub(super) struct DeletedMacroRow {
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
-    list_drafts: [EditInput; 2],
+    rune_texts: [EditInput; 4],
+    list_drafts: [EditInput; 3],
     timings: [EditInput; TIMINGS.len()],
     other_numbers: [EditInput; OTHER_NUMBERS.len()],
     pub(super) changed: usize,
@@ -130,13 +150,15 @@ impl SettingsEdits {
     ) -> Self {
         let shown = draft.unwrap_or(&base);
         let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(shown, key), false, cx));
-        let list_drafts = [CustomMacroCommands, GameExeNames]
+        let list_drafts = [CustomMacroCommands, GameExeNames, RuneNinjaAutocorrect]
             .map(|key| EditInput::new(key, String::new(), false, cx));
         let mut numbers = |field: NumberField| {
             EditInput::new(field.key, (field.value)(shown).to_string(), true, cx)
         };
         let timings = TIMINGS.map(&mut numbers);
         let other_numbers = OTHER_NUMBERS.map(numbers);
+        let rune_texts =
+            rune_texts(shown).map(|(key, value)| EditInput::new(key, value, false, cx));
         let mut pending = PendingSettings::new_for_game(base, game);
         if let Some(draft) = draft {
             pending.restore(draft);
@@ -145,6 +167,7 @@ impl SettingsEdits {
             changed: pending.changed_count(),
             pending,
             paths,
+            rune_texts,
             list_drafts,
             timings,
             other_numbers,
@@ -217,6 +240,7 @@ impl SettingsEdits {
     pub(super) fn fields(&self) -> impl Iterator<Item = &EditInput> {
         self.paths
             .iter()
+            .chain(&self.rune_texts)
             .chain(&self.list_drafts)
             .chain(&self.timings)
             .chain(&self.other_numbers)
@@ -225,6 +249,7 @@ impl SettingsEdits {
     pub(super) fn field_mut(&mut self, key: SettingKey) -> &mut EditInput {
         self.paths
             .iter_mut()
+            .chain(&mut self.rune_texts)
             .chain(&mut self.list_drafts)
             .chain(&mut self.timings)
             .chain(&mut self.other_numbers)
@@ -306,11 +331,27 @@ impl SettingsEdits {
         true
     }
 
+    pub(super) fn reset_rune_display(&mut self, cx: &mut Context<SettingsWindow>) {
+        let font_size = self.pending.pending().rune_ninja.font_size;
+        self.set(RuneNinjaFontSize, PendingValue::Number(font_size));
+        self.field_mut(RuneNinjaFontSize)
+            .reset(font_size.to_string(), cx);
+        for (key, text) in rune_texts(self.pending.pending()) {
+            if key != RuneNinjaLeague {
+                self.set(key, PendingValue::Text(text.clone()));
+                self.field_mut(key).reset(text, cx);
+            }
+        }
+    }
+
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
         self.deleted_macro = None;
         self.pending.revert();
         self.after_edit();
         self.cancel_recording();
+        for (key, value) in rune_texts(self.pending.base()) {
+            self.field_mut(key).reset(value, cx);
+        }
         for input in &mut self.list_drafts {
             input.reset(String::new(), cx);
         }

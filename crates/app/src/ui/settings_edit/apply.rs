@@ -302,7 +302,7 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | RuneNinjaColorHigh
         | RuneNinjaColorStack
         | RuneNinjaColorUnknown
-        | RuneNinjaAutocorrect
-        | Universal => SettingsSection::SearchStrings,
+        | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
+        Universal => SettingsSection::SearchStrings,
     }
 }

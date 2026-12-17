@@ -346,6 +346,7 @@ impl SettingsWindow {
                 }
             }
             CustomMacroCommands => self.add_custom_macro(cx),
+            RuneNinjaAutocorrect => self.add_rune_rule(cx),
             _ => unreachable!("추가 입력 칸이 아닙니다"),
         }
     }

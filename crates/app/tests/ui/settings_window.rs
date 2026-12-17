@@ -1924,6 +1924,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-맵핑 트래커",
         "settings-section-치트시트",
         "settings-section-성유 / 감정",
+        "settings-section-룬 닌자",
         "settings-section-채팅 매크로",
         "settings-section-검색 목록",
     ]
@@ -1937,6 +1938,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         (SettingsSection::MapTracker, "map-tracker"),
         (SettingsSection::CheatSheets, "cheatsheets"),
         (SettingsSection::Anoints, "anoints"),
+        (SettingsSection::RuneNinja, "rune-ninja"),
         (SettingsSection::ChatMacros, "chat-macros"),
         (SettingsSection::SearchStrings, "search-strings"),
     ] {
@@ -5401,4 +5403,201 @@ fn list_row_menu_click(opened: &mut Opened, row: &'static str, slug: &str) {
         "delete" => "settings-menu-delete",
         _ => panic!("unknown menu action {slug}"),
     });
+}
+
+fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let store = SettingsStore::new(
+        Settings::parse(&path, DEFAULT_SETTINGS_TOML).unwrap(),
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(store, SettingsSection::General, Game::Poe2);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-section-룬 닌자");
+    opened.click("settings-rune_ninja-enabled");
+    (opened, dir, path)
+}
+
+#[test]
+fn rune_ninja_edits_validate_revert_and_save() {
+    use SettingKey::*;
+    let (mut o, _dir, path) = open_rune_settings();
+    let set = |o: &mut Opened, key, text: &str| {
+        settings_edit_input(o, key).update(o.cx, |input, cx| input.set_text(text, cx));
+        o.cx.run_until_parked();
+    };
+    set(&mut o, RuneNinjaLeague, "Test");
+    set(&mut o, RuneNinjaAutocorrect, "abc=>def");
+    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    o.click("settings-revert");
+    o.click("settings-rune_ninja-enabled");
+    for (key, text) in [
+        (RuneNinjaLeague, ""),
+        (RuneNinjaAutocorrect, ""),
+        (RuneNinjaColorHigh, "00FF00"),
+    ] {
+        assert_eq!(
+            settings_edit_input(&mut o, key).read_with(o.cx, |i, _| i.text().to_owned()),
+            text
+        );
+    }
+    for selector in [
+        "rune-ocr-en",
+        "rune-ocr-auto",
+        "rune-ocr-ko",
+        "settings-hold_ctrl",
+        "settings-controller_mode",
+        "settings-troubleshoot",
+        "settings-font_size-plus",
+    ] {
+        o.click(selector);
+    }
+    set(&mut o, RuneNinjaLeague, "Standard");
+    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    set(&mut o, RuneNinjaFontSize, "9");
+    o.click("settings-rune_ninja-enabled");
+    assert!(!o.shows("settings-apply-disabled"));
+    o.click("settings-rune_ninja-enabled");
+    assert!(o.shows("settings-color_high-value:00FF00"));
+    assert!(o.shows("settings-font_size-value:21"));
+    set(&mut o, RuneNinjaFontSize, "49");
+    assert!(o.shows("settings-apply-disabled"));
+    set(&mut o, RuneNinjaFontSize, "48");
+    for (key, selector) in [
+        (
+            RuneNinjaColorHigh,
+            "settings-color_high-error:색상은 6자리 16진수여야 합니다",
+        ),
+        (
+            RuneNinjaColorStack,
+            "settings-color_stack-error:색상은 6자리 16진수여야 합니다",
+        ),
+        (
+            RuneNinjaColorUnknown,
+            "settings-color_unknown-error:색상은 6자리 16진수여야 합니다",
+        ),
+    ] {
+        set(&mut o, key, "ZZZZZZ");
+        assert!(o.shows(selector));
+        assert!(o.shows("settings-apply-disabled"));
+        set(&mut o, key, "AA11CC");
+        assert!(!o.shows(selector));
+    }
+    o.click("rune-reset-color_high");
+    set(&mut o, RuneNinjaAutocorrect, "bad");
+    o.click("rune-add");
+    assert!(!o.shows("rune-delete-4"));
+    set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    o.click("rune-add");
+    assert!(o.shows("rune-delete-4"));
+    o.click("rune-delete-0");
+    assert!(!o.shows("rune-delete-4"));
+    o.click("rune-defaults");
+    assert!(o.shows("settings-change-count:변경 9개"));
+    set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    o.click("settings-autocorrect");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-change-count:변경 10개"));
+    o.click("settings-apply");
+    o.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+        .unwrap()
+        .rune_ninja;
+    assert!(saved.enabled && saved.hold_ctrl && saved.controller_mode && saved.troubleshoot);
+    assert_eq!(saved.ocr_language, "ko");
+    assert_eq!(saved.league, "Standard");
+    assert_eq!(saved.font_size, 48);
+    assert_eq!(saved.color_high, "00FF00");
+    assert_eq!(saved.color_stack, "AA11CC");
+    assert_eq!(saved.color_unknown, "AA11CC");
+    let mut rules = exile_core::rune_ninja::default_autocorrect_entries();
+    rules.push("abc,xyz=>def".into());
+    assert_eq!(saved.autocorrect, rules);
+}
+
+#[test]
+fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
+    use exile_app::{
+        calibration_store::Template, omni::cache_templates,
+        ui::settings_window::CalibrationTestResult,
+    };
+    use exile_core::{
+        detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
+        rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
+        search_strings::SearchStrings,
+    };
+    let (mut o, _dir, path) = open_rune_settings();
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let ids = [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID];
+    let templates = cache_templates(
+        ids.map(|id| {
+            (
+                id.into(),
+                vec![Ok(Template {
+                    entry: CalibrationEntry {
+                        id: id.into(),
+                        rect: PhysicalRect {
+                            x: 0,
+                            y: 0,
+                            width: 8,
+                            height: 8,
+                        }
+                        .into(),
+                        saved_at: String::new(),
+                        context: context.clone(),
+                    },
+                    image: Image::new(8, 8, vec![0; 256]).unwrap(),
+                })],
+            )
+        })
+        .into(),
+    );
+    let saved = SearchStrings::parse(&path, "").unwrap();
+    o.view.update(o.cx, |view, cx| {
+        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
+    });
+    o.cx.run_until_parked();
+    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaLeague);
+    assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
+        assert!(o.events.borrow().is_empty())
+    });
+    for id in ids {
+        assert!(!o.shows("search-calibration-test-Found"));
+        for (selector, test) in [("rune-calibrate", false), ("rune-test", true)] {
+            o.click(selector);
+            assert_eq!(
+                o.events.borrow_mut().pop(),
+                Some(SettingsEvent::Calibrate {
+                    list_id: id.into(),
+                    test
+                })
+            );
+        }
+        o.view.update(o.cx, |view, cx| {
+            view.set_calibration_test(id.into(), CalibrationTestResult::Found, cx)
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("search-calibration-test-Found"));
+        o.click("settings-controller_mode");
+    }
+}
+
+#[test]
+fn rune_ninja_poe1_only_shows_a_notice() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.click("settings-section-룬 닌자");
+    assert!(o.shows("rune-poe2-only"));
+    assert!(!o.shows("settings-rune_ninja-enabled"));
 }
