@@ -4834,6 +4834,7 @@ fn advance(opened: &mut Opened, ms: u64) {
 fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
     let source = "# keep the working settings\n";
     let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    write_guide_pack_fixture(&dir.path().join("datapack"));
     let folder = dir.path().join("custom-guide");
     std::fs::create_dir(&folder).unwrap();
     let folder_text = folder.to_str().unwrap();
@@ -4897,6 +4898,7 @@ fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
             ""
         };
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("last-game.txt"), game.token()).unwrap();
         let path = dir.path().join("settings.toml");
         std::fs::write(&path, source).unwrap();
         let store = SettingsStore::new(
@@ -4938,6 +4940,118 @@ fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
                 [ApplyResult::RestartStarted(SettingsSection::Advanced)]
             );
         }
+    }
+}
+
+#[test]
+fn switching_to_poe2_allows_an_empty_guide_folder() {
+    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let game_dir = dir.path().join("Path of Exile 2");
+    let guide_dir = dir.path().join("empty-guide");
+    for folder in [&game_dir, &guide_dir] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    edit_path(&mut opened, SettingKey::GameDir, game_dir.to_str().unwrap());
+    edit_path(
+        &mut opened,
+        SettingKey::GuideDir,
+        guide_dir.to_str().unwrap(),
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)],
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_dir, game_dir.to_str().unwrap());
+    assert_eq!(saved.paths.guide_dir, guide_dir.to_str().unwrap());
+}
+
+#[test]
+fn custom_guide_uses_the_staged_poe1_pack() {
+    use exile_core::datapack::DataPack;
+
+    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let home = dir.path();
+    let live = home.join("datapack");
+    let staged = home.join("datapack.staged/datapack");
+    for pack in [&live, &staged] {
+        write_guide_pack_fixture(pack);
+    }
+    let staged_meta = staged.join("meta.json");
+    let live_meta = std::fs::read_to_string(live.join("meta.json")).unwrap();
+    let folder = home.join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+
+    for (patch, guide, restart) in [
+        (
+            "3.28.0.0",
+            include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+            false,
+        ),
+        (
+            "3.30.0.0",
+            include_str!("../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+            true,
+        ),
+    ] {
+        let meta = live_meta.replace("3.29.3.4", patch);
+        std::fs::write(&staged_meta, &meta).unwrap();
+        std::fs::write(folder.join("act-1.toml"), guide).unwrap();
+        assert_eq!(
+            DataPack::load(&staged, Game::Poe1).unwrap().meta.patch,
+            patch
+        );
+
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        let outcomes = opened.outcomes.take();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        if restart {
+            assert_eq!(
+                outcomes,
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+            assert_eq!(
+                Settings::parse(&path, &saved).unwrap().paths.guide_dir,
+                folder.to_str().unwrap()
+            );
+        } else {
+            assert!(
+                matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(patch)),
+                "expected rejection against the staged pack, got {outcomes:?}",
+            );
+            assert!(saved.is_empty());
+        }
+        assert_eq!(std::fs::read_to_string(&staged_meta).unwrap(), meta);
+        assert_eq!(
+            std::fs::read_to_string(live.join("meta.json")).unwrap(),
+            live_meta
+        );
+        assert!(!home.join("datapack.prev").exists());
+    }
+}
+
+fn write_guide_pack_fixture(dir: &std::path::Path) {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    for file in [
+        "meta.json",
+        "game/names.json",
+        "game/gems.json",
+        "game/quest_rewards.json",
+        "game/regex_ko.json",
+        "guide/act-1.toml",
+    ] {
+        let source = if file.starts_with("guide/") {
+            fixtures.join("guide/valid/act-1.toml")
+        } else {
+            fixtures.join("datapack-mini").join(file)
+        };
+        let dest = dir.join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(source, dest).unwrap();
     }
 }
 
