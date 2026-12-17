@@ -4833,6 +4833,117 @@ fn advance(opened: &mut Opened, ms: u64) {
 }
 
 #[test]
+fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
+    let source = "# keep the working settings\n";
+    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    let folder = dir.path().join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    let folder_text = folder.to_str().unwrap();
+    let act = folder.join("act-1.toml");
+    edit_path(&mut opened, SettingKey::GuideDir, folder_text);
+
+    for (contents, expected) in [
+        (None, "가이드 파일이 없습니다"),
+        (Some("[meta]\nact = [\n"), "act-1.toml:2: 가이드 TOML"),
+        (
+            Some(include_str!(
+                "../../../core/tests/fixtures/guide/unknown_id.toml"
+            )),
+            "알 수 없는 지역 Id",
+        ),
+    ] {
+        if let Some(contents) = contents {
+            std::fs::write(&act, contents).unwrap();
+        }
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        let outcomes = opened.outcomes.take();
+        assert!(
+            matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(expected)),
+            "expected guide rejection before restart, got {outcomes:?}, saved guide_dir: {:?}",
+            Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .paths
+                .guide_dir,
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        assert!(opened.shows("settings-apply-error"));
+        assert_eq!(
+            settings_edit_input(&mut opened, SettingKey::GuideDir)
+                .read_with(opened.cx, |input, _| input.text().to_owned()),
+            folder_text,
+        );
+    }
+
+    std::fs::write(
+        &act,
+        include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
+    )
+    .unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)],
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.guide_dir, folder_text);
+}
+
+#[test]
+fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
+    for game in [Game::Poe1, Game::Poe2] {
+        let source = if game == Game::Poe1 {
+            "[guide]\nenabled = false\n"
+        } else {
+            ""
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, source).unwrap();
+        let store = SettingsStore::new(
+            Settings::parse(&path, source).unwrap(),
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(store, SettingsSection::Advanced, game);
+        edit_path(
+            &mut opened,
+            SettingKey::GuideDir,
+            dir.path().to_str().unwrap(),
+        );
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        assert_eq!(
+            opened.outcomes.take(),
+            [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+        );
+
+        if game == Game::Poe1 {
+            let saved = std::fs::read_to_string(&path).unwrap();
+            let mut opened = reopen_pending(&path, SettingsSection::Guide);
+            opened.click("settings-guide-enabled");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert!(
+                matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("가이드 파일이 없습니다"))
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+
+            opened.click("settings-section-고급");
+            edit_path(&mut opened, SettingKey::GuideDir, "");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert_eq!(
+                opened.outcomes.take(),
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+        }
+    }
+}
+
+#[test]
 fn path_probe_waits_for_the_latest_edit_in_each_field() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     edit_path(&mut opened, SettingKey::LogFile, "?:/first.log");
