@@ -46,6 +46,8 @@ pub(crate) mod action {
     /// 기록을 지운다. 기록을 지우지 않는 되돌리기는 `RESTORE_DEFAULTS`다.
     pub const RESET: &str = "초기화";
     pub const RESTORE_DEFAULTS: &str = "기본값으로 복원";
+    /// 지금 빌드는 두고 캐릭터와 캠페인 진행 기록만 지운다.
+    pub const START_NEW_CHARACTER: &str = "새 캐릭터로 시작";
     pub const RELOAD: &str = "다시 읽기";
     pub const OPEN_SETTINGS_FOLDER: &str = "설정 폴더 열기";
     pub const OPEN_MAP_RUNS_FOLDER: &str = "맵 기록 폴더 열기";

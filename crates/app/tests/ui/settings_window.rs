@@ -2082,6 +2082,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(add.right() <= gpui::px(780.));
     let buttons = [
         "character-import-pob",
+        "character-duplicate-guide",
         "character-copy-pob",
         "character-reset-progress",
     ]
