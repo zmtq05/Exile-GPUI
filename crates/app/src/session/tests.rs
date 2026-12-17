@@ -1266,9 +1266,9 @@ town</Notes></PathOfBuilding>"#;
 
 #[test]
 fn campaign_start_rebinds_after_a_mule_but_town_and_party_do_not() {
-    for (game, start, town) in [
-        (Game::Poe1, "1_1_1", "1_1_town"),
-        (Game::Poe2, "G1_1", "G1_town"),
+    for (game, start, town, field) in [
+        (Game::Poe1, "1_1_1", "1_1_town", "1_1_2"),
+        (Game::Poe2, "G1_1", "G1_town", "G1_2"),
     ] {
         let mut pack = mini_pack();
         pack.meta.game = game;
@@ -1286,11 +1286,18 @@ fn campaign_start_rebinds_after_a_mule_but_town_and_party_do_not() {
             level,
         };
         session.apply_log(&area(start), 0);
+        assert_eq!(session.last_area(), Some(&AreaId::from(start)));
         session.apply_log(&level("FixtureMule", 2), 1);
         session.apply_log(&area(town), 2);
         session.apply_log(&area(start), 3);
-        assert_eq!(session.active_state().character_name, "FixtureMule");
+        // A character can leave the starting area without leveling.
+        session.apply_log(&area(field), 3);
+        assert_eq!(session.last_area(), Some(&AreaId::from(field)));
         session.take_slot_saves();
+        session.apply_log(&area(start), 3);
+        assert_eq!(session.last_area(), Some(&AreaId::from(field)));
+        assert_eq!(session.last_area_for_omni(), Some(&AreaId::from(start)));
+        assert_eq!(session.active_state().character_name, "FixtureMule");
         // A new start on a bound slot waits for the player's answer before it rebinds.
         session.apply_log(&level("FixtureMain", 2), 4);
         assert_eq!(session.active_state().character_name, "FixtureMule");
@@ -1645,26 +1652,29 @@ fn inactive_slot_edits_leave_the_active_slot_timer_and_waiting_character_alone()
 #[test]
 fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     let mut session = new_character_session();
+    let area = |id: &str| LogEvent::AreaGenerated {
+        area: id.into(),
+        level: 3,
+        seed: None,
+    };
     start_character(&mut session, "FixtureOld", 2);
+    session.apply_log(&area("1_1_2"), 0);
+    let old_save = session.take_slot_saves().pop().unwrap();
     let second = session.add_slot().unwrap();
     start_character(&mut session, "FixtureThird", 2);
     assert_eq!(session.active_state().character_name, "FixtureThird");
     session.select_slot(1).unwrap();
     session.take_notices();
+    session.take_slot_saves();
 
     start_character(&mut session, "FixtureNew", 2);
     let first_offer = session.pending_new_run_token().unwrap();
+    assert_eq!(session.last_area(), Some(&AreaId::from("1_1_2")));
+    assert_eq!(session.last_area_for_omni(), Some(&AreaId::from("1_1_1")));
+    assert!(session.take_slot_saves().is_empty());
     session.take_notices();
     // The waiting character moves on before the player answers.
-    let first_area = session.bank.current().progress.last_area.clone();
-    session.apply_log(
-        &LogEvent::AreaGenerated {
-            area: "1_1_3".into(),
-            level: 3,
-            seed: None,
-        },
-        0,
-    );
+    session.apply_log(&area("1_1_3"), 0);
 
     // A slot bound to another character gets its own offer, and the old one goes stale.
     session.select_slot(second).unwrap();
@@ -1725,8 +1735,6 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
         session.select_slot(slot).unwrap();
         assert_eq!(session.active_state().character_name, character);
     }
-    session.select_slot(1).unwrap();
-    assert_eq!(session.bank.current().progress.last_area, first_area);
     session.select_slot(third).unwrap();
 
     // Deleting the offered slot moves the offer to the slot that becomes active.
@@ -1736,6 +1744,13 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     session.delete_slot(second).unwrap();
     assert_ne!(session.pending_new_run_token(), Some(offer));
     assert!(session.start_new_run(offer).is_err());
+
+    let saved = session
+        .final_slot_saves()
+        .into_iter()
+        .find(|save| save.slot == old_save.slot)
+        .unwrap();
+    assert_eq!(saved.bytes, old_save.bytes);
 }
 
 #[test]
