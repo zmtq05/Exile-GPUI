@@ -139,6 +139,9 @@ struct Coordinator {
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
     game_elevated: bool,
+    /// 게임이 전경일 때 마지막으로 읽은 독점 전체 화면 여부. 오버레이가 가려질 수 있다.
+    game_exclusive_fullscreen: bool,
+    next_fullscreen_check: Instant,
     game_restart_failed: bool,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
@@ -628,6 +631,8 @@ pub(super) fn start(
         datapack_auto_restart: Default::default(),
         paused: false,
         game_elevated: false,
+        game_exclusive_fullscreen: false,
+        next_fullscreen_check: Instant::now(),
         game_restart_failed: false,
         hook_restarts: Vec::new(),
         hook_reconnect_blocked: false,

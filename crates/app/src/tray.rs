@@ -41,6 +41,7 @@ pub(crate) enum TrayStatus {
     Elevated,
     HookFailed,
     LogUnreadable,
+    ExclusiveFullscreen,
     LogPaused,
     Connected,
 }
@@ -55,6 +56,9 @@ impl TrayStatus {
             Self::HookFailed => "단축키 입력 감시를 시작하지 못했습니다. 단축키 설정을 확인하세요",
             Self::LogUnreadable => {
                 "게임 로그를 읽지 못했습니다. 설정의 로그 파일 경로를 확인하세요"
+            }
+            Self::ExclusiveFullscreen => {
+                "게임이 독점 전체 화면이라 오버레이가 가려질 수 있습니다. 테두리 없는 전체 화면으로 바꾸세요"
             }
             Self::LogPaused => "로그 멈춤 중입니다. 가이드와 맵 기록이 진행되지 않습니다",
             Self::Connected => status::CONNECTED,
@@ -73,6 +77,7 @@ impl TrayStatus {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn tray_status(
     attached: bool,
     hook_dead: bool,
@@ -80,6 +85,7 @@ pub(crate) fn tray_status(
     elevated: bool,
     hook_ok: bool,
     log_ok: bool,
+    exclusive_fullscreen: bool,
     paused: bool,
 ) -> TrayStatus {
     if hook_dead {
@@ -94,6 +100,8 @@ pub(crate) fn tray_status(
         TrayStatus::HookFailed
     } else if !log_ok {
         TrayStatus::LogUnreadable
+    } else if exclusive_fullscreen {
+        TrayStatus::ExclusiveFullscreen
     } else if paused {
         TrayStatus::LogPaused
     } else {
@@ -428,20 +436,21 @@ fn changed_check(shown: bool, actual: bool) -> Option<bool> {
 mod tests {
     use super::*;
 
-    const STATUS_PRIORITY: [TrayStatus; 8] = [
+    const STATUS_PRIORITY: [TrayStatus; 9] = [
         TrayStatus::HookDead,
         TrayStatus::RestartFailed,
         TrayStatus::Waiting,
         TrayStatus::Elevated,
         TrayStatus::HookFailed,
         TrayStatus::LogUnreadable,
+        TrayStatus::ExclusiveFullscreen,
         TrayStatus::LogPaused,
         TrayStatus::Connected,
     ];
 
     #[test]
     fn status_uses_the_highest_priority_condition_for_every_combination() {
-        for flags in 0_u8..128 {
+        for flags in 0_u16..256 {
             let [
                 dead,
                 restart,
@@ -449,9 +458,10 @@ mod tests {
                 elevated,
                 hook_failed,
                 log_failed,
+                exclusive,
                 paused,
             ] = std::array::from_fn(|index| flags & (1 << index) != 0);
-            let expected = STATUS_PRIORITY[(flags | 0b1000_0000).trailing_zeros() as usize];
+            let expected = STATUS_PRIORITY[(flags | 0b1_0000_0000).trailing_zeros() as usize];
             assert_eq!(
                 tray_status(
                     !waiting,
@@ -460,10 +470,11 @@ mod tests {
                     elevated,
                     !hook_failed,
                     !log_failed,
+                    exclusive,
                     paused
                 ),
                 expected,
-                "{flags:07b}",
+                "{flags:08b}",
             );
         }
     }

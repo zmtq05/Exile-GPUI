@@ -50,6 +50,22 @@ fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
     })
 }
 
+const FULLSCREEN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+/// 독점 전체 화면이 된 순간에만 알린다. 계속 독점 전체 화면이면 다시 알리지 않는다.
+const EXCLUSIVE_FULLSCREEN_NOTICE: &str = "exclusive-fullscreen";
+
+fn exclusive_fullscreen_notice(shown: &mut bool, exclusive: bool) -> Option<UiNotice> {
+    let was = std::mem::replace(shown, exclusive);
+    (exclusive && !was).then(|| {
+        UiNotice::new(
+            EXCLUSIVE_FULLSCREEN_NOTICE,
+            crate::tray::TrayStatus::ExclusiveFullscreen.text(),
+            NoticeLevel::Error,
+        )
+    })
+}
+
 fn restart_failure_after_attachment(
     failed: bool,
     detected: Option<GameKind>,
@@ -206,6 +222,7 @@ impl Coordinator {
                 }
             }
         }
+        self.poll_exclusive_fullscreen(now);
         if self.attached.is_none()
             && !self.hook_reconnect_blocked
             && now >= self.next_search
@@ -220,9 +237,37 @@ impl Coordinator {
         (refresh_targets, guide_client_changed)
     }
 
+    /// 게임이 전경일 때만 셸 알림 상태를 읽는다. 다른 앱이 전경이면 그 앱의 상태라서 지난 값을 둔다.
+    fn poll_exclusive_fullscreen(&mut self, now: Instant) {
+        let Some(current) = self.attached.as_ref() else {
+            return;
+        };
+        if now < self.next_fullscreen_check {
+            return;
+        }
+        self.next_fullscreen_check = now + FULLSCREEN_CHECK_INTERVAL;
+        if game::foreground_pid() != Some(current.game.pid) {
+            return;
+        }
+        let exclusive = game::foreground_exclusive_fullscreen();
+        if exclusive != self.game_exclusive_fullscreen {
+            log::info!(target: LOG_TARGET, "game exclusive fullscreen={exclusive}");
+        }
+        if let Some(notice) =
+            exclusive_fullscreen_notice(&mut self.game_exclusive_fullscreen, exclusive)
+        {
+            self.windows.notices.push(notice);
+        }
+        if !exclusive {
+            self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
+        }
+    }
+
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         let current = self.attached.take().expect("attached");
         self.game_elevated = false;
+        self.game_exclusive_fullscreen = false;
+        self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
         let detached_id = current.attachment_id;
         let closed_at = Instant::now();
         let input_age = last_input_age();
@@ -548,7 +593,7 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
     let active = GameKind::Poe1;
     let failed = game_switch_restart_notice(Err(io::Error::other("fixture"))).is_err();
     assert_eq!(
-        tray_status(false, false, failed, false, false, false, false),
+        tray_status(false, false, failed, false, false, false, false, false),
         TrayStatus::RestartFailed
     );
     assert!(restart_failure_after_attachment(failed, None, active));
@@ -565,7 +610,9 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
         (false, true, false, TrayStatus::LogUnreadable),
     ] {
         assert_eq!(
-            tray_status(true, false, recovered, elevated, hook_ok, log_ok, false),
+            tray_status(
+                true, false, recovered, elevated, hook_ok, log_ok, false, false
+            ),
             expected
         );
     }
@@ -593,4 +640,17 @@ mod hook_restart_tests {
             first + Duration::from_secs(300)
         ));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn exclusive_fullscreen_notice_fires_once_per_switch() {
+    let mut shown = false;
+    assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
+    let notice = exclusive_fullscreen_notice(&mut shown, true).expect("exclusive");
+    assert_eq!(notice.level, NoticeLevel::Error);
+    assert_eq!(exclusive_fullscreen_notice(&mut shown, true), None);
+    assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
+    assert!(!shown);
+    assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
 }

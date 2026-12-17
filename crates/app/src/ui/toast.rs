@@ -58,6 +58,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn remove_drops_only_that_key_before_or_after_it_is_shown() {
+        let mut queue = NoticeQueue::default();
+        queue.push(
+            UiNotice::new("pending", "pending", NoticeLevel::Error),
+            None,
+        );
+        let shown = queue.push(UiNotice::new("shown", "shown", NoticeLevel::Error), None);
+        queue.push(UiNotice::new("other", "other", NoticeLevel::Info), None);
+        queue.first_shown(shown, Instant::now());
+        queue.remove("pending");
+        queue.remove("shown");
+        assert_eq!(queue.keys(), ["other"]);
+    }
+
+    #[test]
     fn open_and_show_failures_share_notice_retry_limit() {
         let mut queue = NoticeQueue::default();
         let mut actionable = UiNotice::new("action", "action", NoticeLevel::Error);
@@ -158,6 +173,11 @@ impl NoticeQueue {
     pub fn expire(&mut self, now: Instant) {
         self.items
             .retain(|item| item.expires.is_none_or(|deadline| now < deadline));
+    }
+
+    /// 아직 보이기 전이든 보이는 중이든 이 키의 알림을 지운다. 상황이 풀린 경고가 늦게 뜨지 않게 한다.
+    pub fn remove(&mut self, key: &str) {
+        self.items.retain(|entry| entry.notice.key != key);
     }
 
     pub(crate) fn sync_gem_pob_help(&mut self, available: bool) {
@@ -379,6 +399,10 @@ impl NoticeWindows {
 
     pub(crate) fn push(&mut self, notice: UiNotice) {
         self.publish(PublishedNotice::capture(notice));
+    }
+
+    pub(crate) fn remove(&mut self, key: &str) {
+        self.queue.remove(key);
     }
 
     pub(crate) fn choose(&mut self, click: ChoiceClick) -> Option<NoticeAction> {
