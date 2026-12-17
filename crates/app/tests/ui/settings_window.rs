@@ -5034,6 +5034,56 @@ fn custom_guide_uses_the_staged_poe1_pack() {
     }
 }
 
+#[test]
+fn custom_guide_is_checked_against_live_pack_when_staged_pack_is_damaged() {
+    use exile_core::datapack::DataPack;
+
+    let source = "# keep existing settings\n";
+    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    let home = dir.path();
+    let live = home.join("datapack");
+    let staged = home.join("datapack.staged/datapack");
+    let previous = home.join("datapack.prev");
+    for pack in [&live, &staged, &previous] {
+        write_guide_pack_fixture(pack);
+    }
+    let damaged = staged.join("game/gems.json");
+    std::fs::write(&damaged, "{").unwrap();
+    let live_patch = DataPack::load(&live, Game::Poe1).unwrap().meta.patch;
+    assert!(DataPack::load(&staged, Game::Poe1).is_err());
+    let before = [
+        live.join("meta.json"),
+        staged.join("meta.json"),
+        damaged,
+        previous.join("meta.json"),
+    ]
+    .map(|file| {
+        let bytes = std::fs::read(&file).unwrap();
+        (file, bytes)
+    });
+    let folder = home.join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("act-1.toml"),
+        include_str!("../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+    )
+    .unwrap();
+    edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let outcomes = opened.outcomes.take();
+    assert!(
+        matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(&live_patch)),
+        "expected guide rejection against the live pack, got {outcomes:?}",
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    assert!(opened.shows("settings-apply-error"));
+    for (file, bytes) in before {
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
+    }
+}
+
 fn write_guide_pack_fixture(dir: &std::path::Path) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     for file in [

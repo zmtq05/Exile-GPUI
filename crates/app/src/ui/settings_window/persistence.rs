@@ -468,8 +468,10 @@ fn guide_pack_for_restart(
                 return None;
             }
             let staged = staged_pack_dir(home, game);
-            if staged.join("meta.json").is_file() {
-                return DataPack::load(&staged, game).ok().map(Arc::new);
+            if staged.join("meta.json").is_file()
+                && let Ok(pack) = DataPack::load(&staged, game)
+            {
+                return Some(Arc::new(pack));
             }
         }
         datapack_dir(exe_dir, home, game)
