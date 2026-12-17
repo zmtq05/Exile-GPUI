@@ -43,6 +43,15 @@ impl PatchVersion {
     pub fn league(&self) -> (u32, u32) {
         (self.0[0], self.0[1])
     }
+
+    /// The numbers that name a league, matching [`compare`]: two in PoE1, up to three in PoE2.
+    pub fn league_label(&self, game: Game) -> String {
+        let parts = match game {
+            Game::Poe1 => 2,
+            Game::Poe2 => 3,
+        };
+        PatchVersion(self.0.iter().take(parts).copied().collect()).to_string()
+    }
 }
 
 impl fmt::Display for PatchVersion {

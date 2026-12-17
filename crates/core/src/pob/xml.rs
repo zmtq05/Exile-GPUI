@@ -12,7 +12,7 @@ use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
-use super::{Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
+use super::{MainGroup, Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
 
 type FieldResult<T> = Result<T, &'static str>;
 
@@ -33,8 +33,14 @@ enum Scope {
 #[derive(Default)]
 struct Document {
     build: Option<(ClassId, Option<AscendancyId>, Bandit)>,
+    main_socket_group: Option<u32>,
     active_skill_set: Option<u32>,
     skill_sets: Vec<SkillSet>,
+    /// Per set, the document position and `mainActiveSkill` of every kept group; removed PoE2
+    /// groups still count toward the position.
+    group_positions: Vec<Vec<(usize, usize)>>,
+    /// Per set, every `Skill` element seen, kept or not.
+    skill_counts: Vec<usize>,
     set_ids: BTreeSet<u32>,
     active_spec: Option<u32>,
     specs: Vec<TreeSpec>,
@@ -147,6 +153,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
     let game = game
         .filter(|_| stack.is_empty())
         .ok_or_else(|| xml_error(xml, xml.len(), "incomplete document"))?;
+    let main_group = document.main_group();
     let (class, ascendancy, bandit) = document
         .build
         .ok_or_else(|| xml_error(xml, xml.len(), "missing Build"))?;
@@ -170,6 +177,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
         ascendancy,
         bandit,
         active_skill_set: document.active_skill_set,
+        main_group,
         skill_sets: document.skill_sets,
         active_spec,
         specs: document.specs,
@@ -178,6 +186,27 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
 }
 
 impl Document {
+    /// `mainSocketGroup` is a one-based document position in the active set.
+    /// An absent or out-of-range value, or one naming a removed group, gives `None`.
+    fn main_group(&self) -> Option<MainGroup> {
+        let position = usize::try_from(self.main_socket_group?.checked_sub(1)?).ok()?;
+        let set = match self.active_skill_set {
+            Some(id) => self.skill_sets.iter().position(|set| set.id == id)?,
+            None => 0,
+        };
+        let (group, &(_, active_skill)) = self
+            .group_positions
+            .get(set)?
+            .iter()
+            .enumerate()
+            .find(|(_, (kept, _))| *kept == position)?;
+        Some(MainGroup {
+            set,
+            group,
+            active_skill,
+        })
+    }
+
     fn element(
         &mut self,
         element: &BytesStart<'_>,
@@ -190,7 +219,9 @@ impl Document {
                 if self.build.is_some() {
                     return Err("duplicate Build");
                 }
-                self.build = Some(build(element, pack)?);
+                let (class, ascendancy, bandit, main) = build(element, pack)?;
+                self.build = Some((class, ascendancy, bandit));
+                self.main_socket_group = main;
                 Ok(Scope::Ignored)
             }
             (Scope::Root, "Skills") => {
@@ -227,6 +258,8 @@ impl Document {
                     title,
                     groups: Vec::new(),
                 });
+                self.group_positions.push(Vec::new());
+                self.skill_counts.push(0);
                 Ok(Scope::Set(index))
             }
             (Scope::Set(set), "Skill") => {
@@ -238,6 +271,7 @@ impl Document {
                 };
                 let mut active = false;
                 let mut removed = false;
+                let mut active_skill = 1;
                 attributes(element, |key, value| {
                     match key {
                         "enabled" => group.enabled = boolean(&value)?,
@@ -245,10 +279,15 @@ impl Document {
                         "removed" if pack.meta.game == Game::Poe2 => removed = boolean(&value)?,
                         "label" => group.label = value.into_owned(),
                         "slot" => group.slot = Some(value.into_owned()),
+                        "mainActiveSkill" => {
+                            active_skill = value.parse().ok().filter(|&n| n > 0).unwrap_or(1)
+                        }
                         _ => {}
                     }
                     Ok(())
                 })?;
+                let position = self.skill_counts[set];
+                self.skill_counts[set] += 1;
                 if removed {
                     return Ok(Scope::Ignored);
                 }
@@ -256,6 +295,7 @@ impl Document {
                 let groups = &mut self.skill_sets[set].groups;
                 let index = groups.len();
                 groups.push(group);
+                self.group_positions[set].push((position, active_skill));
                 Ok(Scope::Group(set, index))
             }
             (Scope::Group(set, group), "Gem") => {
@@ -343,17 +383,19 @@ impl Document {
     }
 }
 
-fn build(
-    element: &BytesStart<'_>,
-    pack: &DataPack,
-) -> FieldResult<(ClassId, Option<AscendancyId>, Bandit)> {
+type BuildFields = (ClassId, Option<AscendancyId>, Bandit, Option<u32>);
+
+fn build(element: &BytesStart<'_>, pack: &DataPack) -> FieldResult<BuildFields> {
     let mut class_name = None;
+    let mut main_socket_group = None;
     let mut ascendancy_name = None;
     let mut bandit = Bandit::None;
     attributes(element, |key, value| {
         match key {
             "className" => class_name = Some(value),
             "ascendClassName" => ascendancy_name = Some(value),
+            // Display-only: a bad value hides the main skill instead of failing the import.
+            "mainSocketGroup" => main_socket_group = value.parse().ok(),
             "bandit" if pack.meta.game == Game::Poe1 => {
                 bandit = match value.as_ref() {
                     "None" => Bandit::None,
@@ -394,7 +436,7 @@ fn build(
             Some(id.clone())
         }
     };
-    Ok((class.clone(), ascendancy, bandit))
+    Ok((class.clone(), ascendancy, bandit, main_socket_group))
 }
 
 fn spec(element: &BytesStart<'_>) -> FieldResult<TreeSpec> {

@@ -24,6 +24,8 @@ pub struct Pob {
     pub ascendancy: Option<AscendancyId>,
     pub bandit: Bandit,
     pub active_skill_set: Option<u32>,
+    /// PoB's main skill group, from `mainSocketGroup`.
+    pub main_group: Option<MainGroup>,
     pub skill_sets: Vec<SkillSet>,
     pub active_spec: Option<usize>,
     pub specs: Vec<TreeSpec>,
@@ -64,9 +66,54 @@ pub struct TreeSpec {
     pub ascendancy_id: u32,
 }
 
+/// Where PoB's main skill sits: the group that `mainSocketGroup` names, and the group's
+/// 1-based `mainActiveSkill`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MainGroup {
+    /// Index into [`Pob::skill_sets`].
+    pub set: usize,
+    /// Index into that set's kept groups.
+    pub group: usize,
+    /// 1-based position in PoB's list of the group's active skills.
+    pub active_skill: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PobWarning {
     pub name_spec: String,
+}
+
+impl Pob {
+    /// The gem behind PoB's main skill, when PoB picked the group's first active skill.
+    ///
+    /// `mainActiveSkill` counts granted effects, not gems, and one gem can grant several (a Vaal
+    /// gem, Frozen Legion with Frozen Sweep). The pack doesn't list effects, so a later pick, or
+    /// a gem the pack doesn't know before the first active gem, gives `None`.
+    pub fn main_skill<'a>(&'a self, pack: &DataPack) -> Option<&'a GemId> {
+        let MainGroup {
+            set,
+            group,
+            active_skill,
+        } = self.main_group?;
+        if active_skill != 1 {
+            return None;
+        }
+        for gem in self
+            .skill_sets
+            .get(set)?
+            .groups
+            .get(group)?
+            .gems
+            .iter()
+            .filter(|gem| gem.enabled)
+        {
+            let id = gem.gem.as_ref()?;
+            if !pack.gems.get(id)?.support {
+                return Some(id);
+            }
+        }
+        None
+    }
 }
 
 pub fn parse(raw: &str, pack: &DataPack) -> Result<Pob, PobError> {

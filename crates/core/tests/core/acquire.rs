@@ -72,6 +72,7 @@ fn setup(gems: &[&str]) -> (SlotState, Pob, DataPack) {
         ascendancy: None,
         bandit: Bandit::None,
         active_skill_set: Some(42),
+        main_group: None,
         skill_sets: vec![SkillSet {
             id: 42,
             title: String::new(),
@@ -1048,6 +1049,7 @@ mod quest_anchor {
             ascendancy: None,
             bandit: Bandit::None,
             active_skill_set: Some(42),
+            main_group: None,
             skill_sets: vec![SkillSet {
                 id: 42,
                 title: String::new(),

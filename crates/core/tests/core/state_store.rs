@@ -20,6 +20,7 @@ fn slot_level_round_trips_with_format_two_and_is_omitted_when_unknown() {
     let legacy = serde_json::to_value(&default).unwrap();
     assert_eq!(legacy["format_version"], 2);
     assert!(legacy.get("last_level").is_none());
+    assert!(legacy.get("last_league").is_none());
     assert_eq!(
         serde_json::from_value::<SlotState>(legacy).unwrap(),
         default
@@ -27,11 +28,13 @@ fn slot_level_round_trips_with_format_two_and_is_omitted_when_unknown() {
 
     let slot = SlotState {
         last_level: Some(42),
+        last_league: Some("3.27".into()),
         ..default
     };
     let saved = serde_json::to_value(&slot).unwrap();
     assert_eq!(saved["format_version"], 2);
     assert_eq!(saved["last_level"], 42);
+    assert_eq!(saved["last_league"], "3.27");
     assert_eq!(serde_json::from_value::<SlotState>(saved).unwrap(), slot);
 }
 

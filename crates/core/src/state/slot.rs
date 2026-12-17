@@ -49,6 +49,8 @@ pub struct SlotState {
     /// The name the user gave this guide; empty until renamed.
     pub guide_name: String,
     pub last_level: Option<u32>,
+    /// League version of the game when this slot's character last levelled, such as `3.27`.
+    pub last_league: Option<String>,
     pub conditions: Conditions,
     pub pob: Option<PobRaw>,
     pub skill_set_selection: Vec<bool>,
@@ -75,6 +77,7 @@ impl Default for SlotState {
             character_name: String::new(),
             guide_name: String::new(),
             last_level: None,
+            last_league: None,
             conditions: Conditions::default(),
             pob: None,
             skill_set_selection: Vec::new(),
@@ -102,6 +105,8 @@ struct StoredSlot {
     guide_name: String,
     #[serde(default)]
     last_level: Option<u32>,
+    #[serde(default)]
+    last_league: Option<String>,
     conditions: Conditions,
     pob: Option<PobRaw>,
     skill_set_selection: Vec<bool>,
@@ -135,6 +140,7 @@ impl<'de> Deserialize<'de> for SlotState {
             character_name: s.character_name,
             guide_name: s.guide_name,
             last_level: s.last_level,
+            last_league: s.last_league,
             conditions: s.conditions,
             pob: s.pob,
             skill_set_selection: s.skill_set_selection,
@@ -160,6 +166,7 @@ impl Serialize for SlotState {
             10 + usize::from(!self.tree_selection_origin.0)
                 + usize::from(!self.guide_name.is_empty())
                 + usize::from(self.last_level.is_some())
+                + usize::from(self.last_league.is_some())
                 + usize::from(self.gem_cut_only_eligible)
                 + usize::from(!self.permanent_bonuses.is_empty())
                 + usize::from(!self.map_mod_dangers.is_empty())
@@ -172,6 +179,9 @@ impl Serialize for SlotState {
         }
         if let Some(level) = self.last_level {
             slot.serialize_field("last_level", &level)?;
+        }
+        if let Some(league) = &self.last_league {
+            slot.serialize_field("last_league", league)?;
         }
         slot.serialize_field("conditions", &self.conditions)?;
         slot.serialize_field("pob", &self.pob)?;

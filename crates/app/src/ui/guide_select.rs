@@ -1,31 +1,42 @@
 use gpui::{
-    ClickEvent, Context, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window, div,
-    point, prelude::*, px,
+    ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window,
+    div, point, prelude::*, px,
 };
 
 use crate::copy::feature;
-use crate::session::Session;
+use crate::session::{Session, SlotSummary};
 
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, is_left_click},
 };
 
-const EMPTY_HINT: &str = "PoB 코드 복사 후 ‘가져오기’를 누르세요";
+const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
+const ADD: &str = "PoB 붙여넣어 새 빌드";
+const ADDING: &str = "붙여넣는 중";
+const FULL: &str = "슬롯이 가득 찼어요";
+const NO_POB: &str = "PoB 없음";
+const NO_CHARACTER: &str = "캐릭터 없음";
+const SLOTS: usize = 9;
+
+const WIDTH: f32 = 300.;
+const ROW_PADDING_Y: f32 = 5.;
+const ROW_GAP: f32 = 2.;
+const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
+const SUB_LINE: f32 = theme::TEXT_SM * 1.35;
 
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let ratio = f32::from(font_size) / theme::FONT_SIZE;
-    let row = (8. + theme::FONT_SIZE * 1.35) * ratio;
+    let row = 2. * ROW_PADDING_Y + TITLE_LINE + SUB_LINE;
     let list_height = if rows == 0 {
-        (32. + theme::FONT_SIZE * 1.35) * ratio
+        32. + theme::FONT_SIZE * 1.35
     } else {
-        rows as f32 * row
+        rows as f32 * row + (rows - 1) as f32 * ROW_GAP
     };
     let height = 2. * theme::BORDER_WIDTH
-        + (theme::OVERLAY_HEADER_HEIGHT + 8. + 15. + theme::BUTTON_HEIGHT) * ratio
-        + list_height;
-    ((260. * ratio).ceil() as u32, height.ceil() as u32)
+        + (theme::OVERLAY_HEADER_HEIGHT + 8. + 15. + theme::BUTTON_HEIGHT + list_height) * ratio;
+    ((WIDTH * ratio).ceil() as u32, height.ceil() as u32)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -70,13 +81,9 @@ impl Render for GuideSelect {
         let session = &self.model.read(cx).session;
         let generation = session.view_generation();
         let importing = (self.import_pending)(session);
-        let (import_label, import_kind) = if importing {
-            ("가져오는 중", ButtonKind::Disabled)
-        } else {
-            ("가져오기", ButtonKind::Primary)
-        };
         let mut rows = session.guide_slot_summaries();
         rows.retain(|row| row.occupied);
+        let full = rows.len() >= SLOTS;
         let occupied_slots: Vec<_> = rows.iter().map(|row| row.number).collect();
         if self.occupied_slots != occupied_slots {
             self.reset_scroll();
@@ -93,15 +100,29 @@ impl Render for GuideSelect {
                 }
             })
         };
+        let header = widgets::overlay_header(
+            feature::GUIDE_SELECT,
+            Some(format!("{}/{SLOTS}", rows.len()).into()),
+            theme,
+            scale,
+        )
+        .child(div().flex_1())
+        .child(widgets::close_button(
+            "guide-close",
+            send(GuideSelectEvent::Close),
+            theme,
+            scale,
+        ));
         let mut list = div()
             .id("guide-select-rows")
             .debug_selector(|| "guide-select-rows".into())
             .flex_1()
             .flex()
             .flex_col()
+            .gap(theme.px(ROW_GAP, scale))
             .when(rows.is_empty(), |list| {
                 list.child(widgets::empty_state_with_hint(
-                    "선택할 가이드가 없습니다",
+                    "선택할 빌드가 없습니다",
                     EMPTY_HINT,
                     theme,
                     scale,
@@ -111,53 +132,11 @@ impl Render for GuideSelect {
             let number = row.number;
             let active = session.active_slot() == number;
             list = list.child(
-                widgets::rail_row(active, None, theme, scale)
-                    .px(theme.px(8., scale))
-                    .py(theme.px(3., scale))
-                    .when(active, |row| row.font_weight(FontWeight::BOLD))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(8., scale))
+                slot_row(row, active, theme, scale)
                     .id(("guide-select", number as usize))
-                    .debug_selector(move || format!("guide-slot-{number}"))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(if active {
-                                theme::ACCENT
-                            } else {
-                                theme::DIM_TEXT
-                            })
-                            .child(format!("{number:02}")),
-                    )
-                    .child(div().flex_shrink_0().child(row.label))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme::MUTED_TEXT)
-                            .when_some(row.name, |cell, name| {
-                                cell.debug_selector(move || format!("guide-slot-{number}-name"))
-                                    .child(name)
-                            }),
-                    )
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
         }
-        let header = widgets::overlay_header(feature::GUIDE_SELECT, None, theme, scale)
-            .child(div().flex_1())
-            .child(widgets::close_button(
-                "guide-close",
-                send(GuideSelectEvent::Close),
-                theme,
-                scale,
-            ));
         let body = div()
             .flex()
             .flex_col()
@@ -168,18 +147,124 @@ impl Render for GuideSelect {
             .child(
                 widgets::scroll_area_in_gutter(list, &self.scroll, "guide-select", scale).flex_1(),
             );
+        let enabled = !importing && !full;
+        let add = div()
+            .id("guide-import")
+            .debug_selector(|| "guide-import".into())
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap(theme.px(8., scale))
+            .h(theme.px(theme::BUTTON_HEIGHT, scale))
+            .px(theme.px(8., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
+            .text_size(theme.px(theme::TEXT_MD, scale))
+            .child(widgets::symbol(theme::glyph::PLUS))
+            .child(if importing { ADDING } else { ADD })
+            .when(full, |row| {
+                row.child(
+                    div()
+                        .ml_auto()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .debug_selector(|| "guide-import-full".into())
+                        .child(FULL),
+                )
+            });
+        let add = if enabled {
+            add.text_color(theme::MUTED_TEXT)
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
+                .on_click(send(GuideSelectEvent::Import))
+        } else {
+            add.text_color(theme::DIM_TEXT)
+        };
         let footer = widgets::panel_footer(theme, scale)
-            .justify_end()
             .px(theme.px(8., scale))
             .pb(theme.px(8., scale))
-            .child(
-                widgets::button(import_label, import_kind, theme, scale)
-                    .id("guide-import")
-                    .debug_selector(|| "guide-import".into())
-                    .when(!importing, |button| {
-                        button.on_click(send(GuideSelectEvent::Import))
-                    }),
-            );
+            .child(add);
         widgets::overlay_panel(header, body, Some(footer), theme, scale).size_full()
     }
+}
+
+/// Line one names the build, line two the character on it.
+fn slot_row(row: SlotSummary, active: bool, theme: &Theme, scale: f32) -> Div {
+    let number = row.number;
+    let faint = |text: &'static str, size: f32, id: &'static str| {
+        div()
+            .flex_shrink_0()
+            .text_size(theme.px(size, scale))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(theme::DIM_TEXT)
+            .debug_selector(move || format!("guide-slot-{number}-{id}"))
+            .child(text)
+    };
+    let title = div()
+        .flex()
+        .items_center()
+        .gap(theme.px(8., scale))
+        .line_height(theme.px(TITLE_LINE, scale))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .debug_selector(move || format!("guide-slot-{number}-title"))
+                .child(row.title.clone()),
+        )
+        .when(!row.has_pob, |line| {
+            line.child(faint(NO_POB, theme::TEXT_XS, "no-pob"))
+        })
+        .child(div().flex_1())
+        .when_some(row.league, |line, league| {
+            line.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme::DIM_TEXT)
+                    .debug_selector(move || format!("guide-slot-{number}-league"))
+                    .child(league),
+            )
+        });
+    let no_character = row.character.is_none();
+    // A slot without a PoB is titled by its character, so the name is not repeated.
+    let character = row.character.filter(|name| *name != row.title);
+    let level = row.level.map(|level| format!("Lv.{level}"));
+    let sub = div()
+        .flex()
+        .items_center()
+        .gap(theme.px(10., scale))
+        .h(theme.px(SUB_LINE, scale))
+        .line_height(theme.px(SUB_LINE, scale))
+        .text_size(theme.px(theme::TEXT_SM, scale))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(theme::MUTED_TEXT)
+        .when_some(character, |line, name| {
+            line.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(move || format!("guide-slot-{number}-character"))
+                    .child(name),
+            )
+        })
+        .when(no_character, |line| {
+            line.child(faint(NO_CHARACTER, theme::TEXT_SM, "no-character"))
+        })
+        .when_some(level, |line, level| {
+            line.child(
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("guide-slot-{number}-level"))
+                    .child(level),
+            )
+        });
+    widgets::rail_row(active, None, theme, scale)
+        .flex_col()
+        .items_stretch()
+        .flex_shrink_0()
+        .px(theme.px(10., scale))
+        .py(theme.px(ROW_PADDING_Y, scale))
+        .debug_selector(move || format!("guide-slot-{number}"))
+        .child(title)
+        .child(sub)
 }

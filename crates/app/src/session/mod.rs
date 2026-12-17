@@ -25,6 +25,8 @@ use crate::slots::{
 };
 
 pub const GUIDE_NAME_MAX_CHARS: usize = 40;
+/// Build select title for a slot with no guide name, PoB or character.
+const UNNAMED_BUILD: &str = "이름 없음";
 
 mod campaign;
 mod edits;
@@ -161,11 +163,16 @@ impl UiNotice {
 pub struct SlotSummary {
     pub number: u8,
     pub label: String,
-    /// 사용자가 붙인 가이드 이름, 없으면 로그에서 읽은 캐릭터 이름. 둘 다 없으면 `None`.
-    pub name: Option<String>,
     pub occupied: bool,
     pub writable: bool,
     pub guide_max_act: Option<u8>,
+    /// Build select title: the guide name, else main skill and ascendancy, else the character.
+    pub title: String,
+    /// The character name read from the log; `None` until a character levels on this slot.
+    pub character: Option<String>,
+    pub level: Option<u32>,
+    pub has_pob: bool,
+    pub league: Option<String>,
 }
 
 impl SlotSummary {
@@ -199,6 +206,8 @@ pub struct Session {
     omni_label: String,
     guide_key_labels: (String, String),
     patch: PatchState,
+    /// League version from the game's start line, stamped on the slot whose character levels.
+    log_league: Option<String>,
     log_status: LogStatus,
     notices: Vec<UiNotice>,
     pob_copy_notice: Option<UiNotice>,
@@ -319,6 +328,7 @@ impl Session {
                 settings.hotkeys.guide_next.label(),
             ),
             patch: PatchState::Unknown,
+            log_league: None,
             log_status: LogStatus::Healthy,
             notices,
             pob_copy_notice: None,
@@ -399,19 +409,8 @@ impl Session {
                     label: entry.map_or_else(
                         || "—".into(),
                         |entry| {
-                            let profession = entry.pob.as_ref().and_then(|pob| {
-                                let names = &self.pack.names;
-                                pob.ascendancy
-                                    .as_ref()
-                                    .and_then(|id| names.ascendancies.get(id))
-                                    .map(|name| name.ko.as_str())
-                                    .or_else(|| {
-                                        names
-                                            .characters
-                                            .get(&pob.class)
-                                            .map(|name| name.ko.as_str())
-                                    })
-                            });
+                            let profession =
+                                entry.pob.as_ref().and_then(|pob| self.profession(pob));
                             if guide {
                                 let profession = profession.unwrap_or("—");
                                 if guide_missing {
@@ -432,20 +431,60 @@ impl Session {
                             }
                         },
                     ),
-                    name: entry.and_then(|entry| {
-                        [&entry.state.guide_name, &entry.state.character_name]
-                            .into_iter()
-                            .find(|name| !name.is_empty())
-                            .cloned()
-                    }),
                     occupied: entry.is_some(),
                     writable: entry.is_some_and(|entry| entry.writable),
                     guide_max_act: entry
                         .map(|entry| entry.progress.max.act)
                         .filter(|&act| !guide_missing && act > 0),
+                    title: entry.map_or_else(String::new, |entry| self.build_title(entry)),
+                    character: entry
+                        .map(|entry| entry.state.character_name.clone())
+                        .filter(|name| !name.is_empty()),
+                    level: entry.and_then(|entry| entry.state.last_level),
+                    has_pob: entry.is_some_and(|entry| entry.pob.is_some()),
+                    league: entry.and_then(|entry| entry.state.last_league.clone()),
                 }
             })
             .collect()
+    }
+
+    /// Korean ascendancy name, else the class name.
+    fn profession(&self, pob: &Pob) -> Option<&str> {
+        let names = &self.pack.names;
+        pob.ascendancy
+            .as_ref()
+            .and_then(|id| names.ascendancies.get(id))
+            .map(|name| name.ko.as_str())
+            .or_else(|| {
+                names
+                    .characters
+                    .get(&pob.class)
+                    .map(|name| name.ko.as_str())
+            })
+    }
+
+    fn build_title(&self, entry: &RuntimeSlot) -> String {
+        let state = &entry.state;
+        if !state.guide_name.is_empty() {
+            return state.guide_name.clone();
+        }
+        let Some(pob) = &entry.pob else {
+            return if state.character_name.is_empty() {
+                UNNAMED_BUILD.into()
+            } else {
+                state.character_name.clone()
+            };
+        };
+        let names = &self.pack.names;
+        let skill = pob
+            .main_skill(&self.pack)
+            .and_then(|gem| names.gems.get(gem))
+            .map(|name| name.ko.as_str());
+        match (skill, self.profession(pob)) {
+            (Some(skill), Some(profession)) => format!("{skill} {profession}"),
+            (Some(name), None) | (None, Some(name)) => name.to_owned(),
+            (None, None) => UNNAMED_BUILD.into(),
+        }
     }
 
     pub fn active_state(&self) -> &SlotState {

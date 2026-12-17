@@ -16,6 +16,7 @@ fn pob_with_ids(ids: &[u32], active: Option<u32>) -> Pob {
         ascendancy: None,
         bandit: Bandit::None,
         active_skill_set: active,
+        main_group: None,
         skill_sets: ids
             .iter()
             .map(|&id| SkillSet {
