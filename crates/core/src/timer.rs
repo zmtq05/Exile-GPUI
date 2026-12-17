@@ -279,31 +279,67 @@ impl CampaignClock {
 /// Rows written for another act list (a different game or an older layout) are skipped.
 pub fn best_run(csv: &str, game: Game) -> Option<Vec<u64>> {
     let acts = campaign(game).acts.len();
-    csv.lines()
-        .skip(1)
-        .filter_map(|row| {
-            let mut fields: Vec<&str> = row.trim_end().rsplitn(acts + 2, ',').collect();
-            if fields.len() != acts + 2 {
+    let (_, mut rows) = csv.split_once('\n')?;
+    std::iter::from_fn(|| {
+        while !rows.is_empty() {
+            if let Some(times) = campaign_times(&mut rows) {
+                return Some(times);
+            }
+        }
+        None
+    })
+    .filter_map(|times| {
+        let mut fields = times.split(',');
+        let mut sum = 0u64;
+        let mut cumulative = Vec::with_capacity(acts);
+        for _ in 0..acts {
+            sum = sum.saturating_add(parse_time(fields.next()?)?);
+            cumulative.push(sum);
+        }
+        let total = parse_time(fields.next()?)?;
+        if fields.next().is_some() || total < sum {
+            return None;
+        }
+        *cumulative.last_mut()? = total;
+        Some((total, cumulative))
+    })
+    .min_by_key(|&(total, _)| total)
+    .map(|(_, cumulative)| cumulative)
+}
+
+fn campaign_times<'a>(rows: &mut &'a str) -> Option<&'a str> {
+    let input = *rows;
+    // If the timestamp is malformed, retry at the next physical line.
+    let line = take_line(rows);
+    let Some(mut quoted) = input.strip_prefix('"') else {
+        let (start, times) = line.split_once(',')?;
+        return (!start.contains('"')).then_some(times);
+    };
+    let mut multiline = false;
+    loop {
+        let (part, rest) = quoted.split_once('"')?;
+        multiline |= part.contains('\n');
+        if let Some(mut times) = rest.strip_prefix(',') {
+            let fields = take_line(&mut times);
+            // An unclosed timestamp can borrow a quote from the next record.
+            // Consume extra lines only if they end in splits and a total.
+            if multiline
+                && (!fields.contains(',')
+                    || fields.split(',').any(|field| parse_time(field).is_none()))
+            {
                 return None;
             }
-            fields.pop();
-            fields.reverse();
-            let total = parse_time(fields.pop()?)?;
-            let mut cumulative = fields
-                .iter()
-                .scan(0, |sum, field| {
-                    *sum = parse_time(field)?.saturating_add(*sum);
-                    Some(*sum)
-                })
-                .collect::<Vec<_>>();
-            if cumulative.len() != acts || total < *cumulative.last()? {
-                return None;
-            }
-            *cumulative.last_mut()? = total;
-            Some((total, cumulative))
-        })
-        .min_by_key(|&(total, _)| total)
-        .map(|(_, cumulative)| cumulative)
+            *rows = times;
+            return Some(fields);
+        }
+        quoted = rest.strip_prefix('"')?;
+    }
+}
+
+fn take_line<'a>(text: &mut &'a str) -> &'a str {
+    let (line, rest) = text.split_once('\n').unwrap_or((*text, ""));
+    *text = rest;
+    line
 }
 
 fn parse_time(text: &str) -> Option<u64> {
