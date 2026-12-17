@@ -169,18 +169,26 @@ impl UiNotice {
         notice
     }
 
-    /// Asks what to do when a new character starts on a slot that already had one.
-    pub(crate) fn new_character(token: u64, character: &str, level: u32, build: &str) -> Self {
+    /// Asks what to do when a new character starts on a slot that already had one. A
+    /// read-only slot can't restart, so it only offers another build.
+    pub(crate) fn new_character(
+        token: u64,
+        character: &str,
+        level: u32,
+        build: &str,
+        can_restart: bool,
+    ) -> Self {
         let mut notice = Self::new(
             NEW_CHARACTER_KEY,
             format!("현재 캐릭터: {character} (Lv.{level})"),
             NoticeLevel::Info,
         )
         .with_detail(format!("사용 중인 빌드: {build}"));
-        notice.actions = vec![
-            NoticeAction::StartNewRun { token },
-            NoticeAction::SwitchBuild,
-        ];
+        notice.actions = can_restart
+            .then_some(NoticeAction::StartNewRun { token })
+            .into_iter()
+            .chain([NoticeAction::SwitchBuild])
+            .collect();
         notice
     }
 
@@ -823,6 +831,10 @@ impl Session {
         if self.bank.active == token.slot {
             self.refresh_guide_page_warning();
             self.advance_view();
+            // The slot now holds another build, so an earlier restart offer must not reset it.
+            if let Some(pending) = self.pending_character.take() {
+                self.offer_new_run(pending.name, pending.level);
+            }
             if let Some(detail) = self.guide_location_detail() {
                 summary = summary.with_detail(detail);
             }
@@ -856,6 +868,7 @@ impl Session {
 
     /// Offers the active slot to a new character found on a slot bound to another one.
     fn offer_new_run(&mut self, name: String, level: u32) {
+        self.stop_campaign_timer();
         self.pending_tokens += 1;
         self.pending_character = Some(PendingCharacter {
             token: self.pending_tokens,
@@ -875,6 +888,7 @@ impl Session {
             &pending.name,
             pending.level,
             &self.run_line(),
+            self.bank.current().writable,
         ))
     }
 

@@ -1654,6 +1654,19 @@ fn a_new_character_on_a_bound_slot_offers_to_restart_the_build() {
     assert_eq!(session.active_state().last_level, Some(3));
     assert_eq!(session.active_state().character_name, "FixtureOld");
 
+    // Its area moves don't move the slot's progress either.
+    let last_area = session.bank.current().progress.last_area.clone();
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_3".into(),
+            level: 3,
+            seed: None,
+        },
+        0,
+    );
+    assert_eq!(session.bank.current().progress.last_area, last_area);
+    assert_ne!(session.displayed().step_id, first_step);
+
     assert!(session.start_new_run(token + 1).is_err(), "another offer");
     assert_ne!(session.displayed().step_id, first_step);
     session.start_new_run(token).unwrap();
@@ -1677,6 +1690,16 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     start_character(&mut session, "FixtureNew", 2);
     let first_offer = session.pending_new_run_token().unwrap();
     session.take_notices();
+    // The waiting character moves on before the player answers.
+    let first_area = session.bank.current().progress.last_area.clone();
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_3".into(),
+            level: 3,
+            seed: None,
+        },
+        0,
+    );
 
     // A slot bound to another character gets its own offer, and the old one goes stale.
     session.select_slot(second).unwrap();
@@ -1691,6 +1714,39 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     assert!(session.start_new_run(first_offer).is_err());
     assert_eq!(session.active_state().character_name, "FixtureThird");
 
+    // A read-only slot can't restart, so the offer only lets the player pick another build.
+    session.bank.current_mut().writable = false;
+    assert_eq!(
+        session.pending_new_run_notice().unwrap().actions,
+        [NoticeAction::SwitchBuild]
+    );
+    assert!(session.start_new_run(second_offer).is_err());
+    assert_eq!(
+        session.pending_new_run_token(),
+        Some(second_offer),
+        "still waits"
+    );
+    session.bank.current_mut().writable = true;
+
+    // Importing another build into the slot replaces the offer.
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
+    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    let import = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(
+        import,
+        Ok(ImportedPob {
+            raw: raw.into(),
+            pob
+        }),
+        "fixture"
+    ));
+    assert!(
+        session.start_new_run(second_offer).is_err(),
+        "made for the old build"
+    );
+    assert_ne!(session.pending_new_run_token(), Some(second_offer));
+    assert_eq!(new_character_notices(&mut session).len(), 1);
+
     // A new slot is free, so the character binds there with its level.
     let third = session.add_slot().unwrap();
     assert_eq!(session.pending_new_run_token(), None);
@@ -1702,6 +1758,8 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
         session.select_slot(slot).unwrap();
         assert_eq!(session.active_state().character_name, character);
     }
+    session.select_slot(1).unwrap();
+    assert_eq!(session.bank.current().progress.last_area, first_area);
     session.select_slot(third).unwrap();
 
     // Deleting the offered slot moves the offer to the slot that becomes active.

@@ -440,10 +440,16 @@ impl Coordinator {
                                 let failed = self.model.update(cx, |model, cx| {
                                     let result = model.session.start_new_run(token);
                                     cx.notify();
-                                    result.err()
+                                    result.err().map(|error| {
+                                        (error, model.session.pending_new_run_notice())
+                                    })
                                 });
-                                if let Some(notice) = failed {
-                                    self.windows.notices.push(notice);
+                                // A refused restart keeps the character waiting, so offer again.
+                                if let Some((error, offer)) = failed {
+                                    self.windows.notices.push(error);
+                                    if let Some(offer) = offer {
+                                        self.windows.notices.push(offer);
+                                    }
                                 }
                             }
                             NoticeAction::SwitchBuild => {

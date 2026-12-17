@@ -3744,8 +3744,14 @@ fn only_the_current_new_character_offer_stays_on_screen() {
     use crate::{session::NoticeAction, ui::toast::NoticeQueue};
 
     let mut notices = NoticeQueue::default();
-    let old = notices.push(UiNotice::new_character(1, "가상캐릭", 2, "가상 빌드"), None);
-    let current = notices.push(UiNotice::new_character(2, "가상캐릭", 2, "가상 빌드"), None);
+    let old = notices.push(
+        UiNotice::new_character(1, "가상캐릭", 2, "가상 빌드", true),
+        None,
+    );
+    let current = notices.push(
+        UiNotice::new_character(2, "가상캐릭", 2, "가상 빌드", true),
+        None,
+    );
     let unrelated = notices.push(
         UiNotice::new("unrelated", "합성 알림", NoticeLevel::Info),
         None,
