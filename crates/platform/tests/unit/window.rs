@@ -52,6 +52,28 @@ fn test_window() -> Hwnd {
 }
 
 #[test]
+fn attachment_requires_a_live_window_owned_by_the_recorded_pid() {
+    use exile_platform::game::{Game, is_alive};
+
+    let hwnd = test_window();
+    let mut game = Game {
+        hwnd,
+        pid: std::process::id(),
+        exe_path: std::env::current_exe().unwrap(),
+    };
+    let live_owner = is_alive(&game);
+    game.pid = game.pid.wrapping_add(1);
+    let wrong_owner = is_alive(&game);
+
+    // SAFETY: 이 스레드가 만든 숨은 창이며, 여기서 한 번만 닫는다.
+    unsafe { DestroyWindow(HWND(hwnd.0 as *mut _)) }.unwrap();
+    game.pid = std::process::id();
+    assert!(live_owner);
+    assert!(!wrong_owner);
+    assert!(!is_alive(&game), "닫은 창으로는 보정을 계속할 수 없다");
+}
+
+#[test]
 fn adopt_passive_then_interactive() {
     let h = test_window();
     adopt(h, WindowMode::Passive).unwrap();

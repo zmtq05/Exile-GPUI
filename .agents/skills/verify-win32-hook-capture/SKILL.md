@@ -11,7 +11,7 @@ The spec has five independent parts (`part` in `Win32HookCapture.tla`). They sha
 
 - **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` whose `origin` and `size` come from different `store_rect` writes. *Harm:* clicks inside a repositioned search menu dismiss it.
 - **key — `KeyDispositionExclusive`:** in `Dispatcher`, a `passed` key is never also `blocked` or `latched`. `latched` without `blocked` (non-consuming binding, `dispatch.rs:765-770`) and `blocked` without `latched` (acquire digit `dispatch.rs:737`, escape hold `dispatch.rs:567`, `cancel_key` `dispatch.rs:777`) are legal.
-- **wgc — `NoWgcFrameAfterClosed`:** `capture_region` never returns a new or cached frame after passing its post-select `check_open` (`wgc.rs:406`) on a closed session.
+- **wgc — `NoWgcFrameAfterClosed`:** if the closed flag is set when `WgcCapturer::capture_region` calls `Session::check_open` after frame selection, the model returns neither a new frame nor a cached frame.
 - **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`:** in `Mode::Wheel` a modified wheel reaches the game without ending the mode; a plain wheel is consumed.
 - **wheel — `LinksScrollInsidePasses`, `LinksOffPasses`, `LinksPlainWheelStepsSets`, `LinksEventOnlyInDefault`, `LinksOffReleasesHook`, `LinksOnKeepsHook`, `FailedInstallMeansNoHook`, `LinksContentionPasses`:** in `Mode::Default` the gem-links wheel is consumed only while links are visible, never over a scrollable window, never with modifiers, never on a lost `try_read`, and never once `links_wheel` is `None`; the mouse hook follows the links toggle after `WM_SYNC_MENUS`, with only the failed-install-until-watchdog exception.
 - **cal — `NoStaleCalibrationSwallow`, `CalibrationPressReachesOverlay`:** a new physical press goes to the game when calibration is inactive, and to the overlay (consumed and emitted once) when it is active.
@@ -36,7 +36,15 @@ Move the sync commit forward only after confirming that the spec still describes
 
 ## How to Run
 
-Copy the spec and both configs to a fresh temporary directory and run each config there. To generate a statechart, use `view-full.mjs` with the full config or `view.mjs` with the flow config.
+On Linux, run the full model from the repository root with Java, curl and GNU coreutils:
+
+```bash
+bash tools/check-hook-model.sh
+```
+
+The script checks the SHA-256 digest of the TLA+ tools v1.7.4 release before it runs TLC. For an offline run, set `TLA2TOOLS` to a local copy of the same JAR. The check covers the modeled transitions, not the Rust implementation or a running Windows session.
+
+On Windows, copy the spec and both configs to a temporary directory and run each config there. To generate a statechart, use `view-full.mjs` with the full config or `view.mjs` with the flow config.
 
 ```powershell
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCapture.cfg Win32HookCapture.tla
@@ -55,7 +63,7 @@ Both configs passed all configured invariants, including `LinksOffPasses` and al
 - Restoring `cal_pressed' = "none"` in `CalRecover` violates both new invariants. Separate temporary flow runs with one invariant each returned exit 12. For `CalibrationGameKeyUpPasses`, a game down survives physically through recovery, the next repeat becomes calibration-owned, and the up is consumed. For `CalibrationSaveDoesNotRepeat`, recovery clears a held Save, so the next repeat emits Save again.
 - `KeyReconcileHeld` ignores the latch guard (`dispatch.rs:815`) -> `KeyDispositionExclusive`.
 - Links branch ignores `modifier_bits()` (`mouse.rs:189`) -> `NoModifiedWheelConsumed`.
-- No post-select `check_open` (`wgc.rs:406`) -> `NoWgcFrameAfterClosed`.
+- Letting `WgcCheckOpen` accept a closed session violates `NoWgcFrameAfterClosed`.
 - `MenuWatch::outside` skips the seq recheck -> `NoTornMenuWatchRect`.
 - Old `latched => blocked` added back -> `KeyDispositionExclusive` (shows the old wording contradicts `dispatch.rs:765-770`).
 

@@ -266,29 +266,42 @@ fn skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
     Some(bytes.len())
 }
 
-fn dependency_names(manifest_path: &Path) -> Vec<String> {
-    let text = fs::read_to_string(manifest_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest_path.display()));
-    let mut names = Vec::new();
-    let mut in_dep_section = false;
-    for raw_line in text.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            let section = &line[1..line.len() - 1].trim();
-            in_dep_section = *section == "dependencies" || *section == "build-dependencies";
-            continue;
-        }
-        if in_dep_section && let Some((key, _)) = line.split_once('=') {
-            let dep = key.trim().split('.').next().unwrap_or("").trim();
-            if !dep.is_empty() {
-                names.push(dep.to_string());
-            }
-        }
-    }
-    names
+fn cargo_metadata(root: &Path) -> serde_json::Value {
+    let output = std::process::Command::new(env!("CARGO"))
+        .current_dir(root)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--locked",
+            "--offline",
+        ])
+        .output()
+        .expect("run cargo metadata");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed in {}: {}",
+        root.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("parse Cargo metadata")
+}
+
+fn non_dev_dependency_names<'a>(metadata: &'a serde_json::Value, package: &str) -> Vec<&'a str> {
+    let member = metadata["packages"]
+        .as_array()
+        .expect("Cargo packages")
+        .iter()
+        .find(|p| p["name"] == package)
+        .unwrap_or_else(|| panic!("missing workspace package: {package}"));
+    member["dependencies"]
+        .as_array()
+        .expect("Cargo dependencies")
+        .iter()
+        .filter(|d| d["kind"] != "dev")
+        .map(|d| d["name"].as_str().expect("Cargo dependency package name"))
+        .collect()
 }
 
 fn pinned_zed_rev(workspace_toml: &str, crate_name: &str) -> String {
@@ -306,49 +319,59 @@ fn pinned_zed_rev(workspace_toml: &str, crate_name: &str) -> String {
 }
 
 #[test]
+fn dependency_policy_uses_package_names_across_targets_and_excludes_dev() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("lib.rs"), "").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "lib.rs"
+[workspace.dependencies]
+win_api = { package = "windows", version = "0.62" }
+[target.'cfg(windows)'.build-dependencies]
+win_api.workspace = true
+[target.'cfg(unix)'.dependencies]
+ui = { package = "gpui", version = "0.2" }
+[target.'cfg(windows)'.dev-dependencies]
+test_app = { package = "exile-app", version = "0.1" }
+"#,
+    )
+    .unwrap();
+    let metadata = cargo_metadata(dir.path());
+    let mut names = non_dev_dependency_names(&metadata, "fixture");
+    names.sort_unstable();
+    assert_eq!(names, ["gpui", "windows"]);
+}
+
+#[test]
 fn crate_dependency_boundaries() {
     let root = repo_root();
 
-    let core_deps = dependency_names(&root.join("crates/core/Cargo.toml"));
-    for forbidden in [
+    let metadata = cargo_metadata(&root);
+    let ui_and_os: &[&str] = &[
         "gpui",
         "gpui_platform",
         "windows",
         "exile-platform",
         "exile-app",
+    ];
+    for (package, forbidden) in [
+        ("exile-core", ui_and_os),
+        ("datapack-build", ui_and_os),
+        ("exile-platform", &["gpui", "gpui_platform", "exile-app"]),
+        ("exile-app", &["windows"]),
     ] {
-        assert!(
-            !core_deps.iter().any(|d| d == forbidden),
-            "exile-core must stay UI/OS-agnostic; forbidden dependency `{forbidden}` found"
-        );
-    }
-
-    let platform_deps = dependency_names(&root.join("crates/platform/Cargo.toml"));
-    for forbidden in ["gpui", "gpui_platform", "exile-app"] {
-        assert!(
-            !platform_deps.iter().any(|d| d == forbidden),
-            "exile-platform must not depend on GPUI or app; forbidden dependency `{forbidden}` found"
-        );
-    }
-
-    let app_deps = dependency_names(&root.join("crates/app/Cargo.toml"));
-    assert!(
-        !app_deps.iter().any(|d| d == "windows"),
-        "exile-app must route all Win32 calls through exile-platform instead of depending on `windows`"
-    );
-
-    let datapack_deps = dependency_names(&root.join("crates/datapack-build/Cargo.toml"));
-    for forbidden in [
-        "gpui",
-        "gpui_platform",
-        "windows",
-        "exile-platform",
-        "exile-app",
-    ] {
-        assert!(
-            !datapack_deps.iter().any(|d| d == forbidden),
-            "datapack-build must stay UI/OS-agnostic; forbidden dependency `{forbidden}` found"
-        );
+        let deps = non_dev_dependency_names(&metadata, package);
+        for name in forbidden {
+            assert!(
+                !deps.contains(name),
+                "{package} must not declare a normal or build dependency on `{name}`"
+            );
+        }
     }
 
     let workspace_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
