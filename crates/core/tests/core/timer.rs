@@ -118,6 +118,91 @@ fn best_run_reads_the_fastest_finished_row_back_from_the_csv() {
 }
 
 #[test]
+fn best_run_selects_only_rows_for_the_requested_act_count() {
+    let csv = concat!(
+        "시작 시각(UTC),1막,2막,3막,4막,5막,6막,총 시간\n",
+        "\"ten, \"\"quoted\"\"\",0:01,0:02,0:03,0:04,0:05,0:06,0:22,0:03,0:04,0:05,0:55\n",
+        "six,0:10,0:10,0:10,0:10,0:10,0:10,1:00\n",
+    );
+    assert_eq!(
+        exile_core::timer::best_run(csv, Game::Poe2),
+        Some(vec![10, 20, 30, 40, 50, 60])
+    );
+    assert_eq!(
+        exile_core::timer::best_run(csv, Game::Poe1),
+        Some(vec![1, 3, 6, 10, 15, 21, 43, 46, 50, 55])
+    );
+}
+
+#[test]
+fn best_run_reads_multiline_timestamps_as_one_field() {
+    for (game, steps) in [
+        (Game::Poe1, &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11][..]),
+        (Game::Poe2, &[2, 3, 4, 5, 6, 10][..]),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let mut timer = CampaignTimer::default();
+            let fake_row = format!("not-a-run{}", ",0:00".repeat(steps.len() + 1));
+            timer.start(|| format!("first, \"quoted\"{newline}{fake_row}{newline}last"));
+            for &step in steps {
+                timer.elapse(Duration::from_secs(1));
+                timer.enter_area(game, step, false);
+            }
+            let csv = timer.csv(game).unwrap();
+            let file = format!("{}{}", csv.header, csv.row);
+            assert_eq!(
+                exile_core::timer::best_run(&file, game),
+                Some(timer.cumulative_splits())
+            );
+        }
+    }
+}
+
+#[test]
+fn best_run_recovers_the_next_row_after_a_malformed_start_field() {
+    for malformed in ["\"unclosed", "\"closed\"junk,0:00", "bad\"quote,0:00"] {
+        for start in [
+            "plain",
+            "\"\"",
+            "\"next, \"\"quoted\"\"\"",
+            "\",leading comma\"",
+            "\"\"\",after quote\"",
+            "\",line\nend\"",
+        ] {
+            let file = format!("header\n{malformed}\n{start},0:01,0:01,0:01,0:01,0:01,0:01,0:06\n");
+            assert_eq!(
+                exile_core::timer::best_run(&file, Game::Poe2),
+                Some(vec![1, 2, 3, 4, 5, 6]),
+                "{malformed:?} before {start:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn best_run_keeps_the_next_record_even_if_a_later_timestamp_starts_with_a_time() {
+    let csv = concat!(
+        "header\n\"unclosed\n",
+        "\"\",0:01,0:01,0:01,0:01,0:01,0:01,0:06\n",
+        "\",0:10\nnote\",0:02,0:02,0:02,0:02,0:02,0:02,0:12\n",
+    );
+    assert_eq!(
+        exile_core::timer::best_run(csv, Game::Poe2),
+        Some(vec![1, 2, 3, 4, 5, 6])
+    );
+}
+
+#[test]
+fn best_run_skips_the_entire_multiline_record_for_another_layout() {
+    let csv = concat!(
+        "header\n\"old\n",
+        "not-a-run,0:00,0:00,0:00,0:00,0:00,0:00,0:00\n",
+        "end\",0:02,0:03,0:05\n",
+    );
+    assert_eq!(exile_core::timer::best_run(csv, Game::Poe2), None);
+}
+
+#[test]
 fn fractional_act_times_agree_in_hud_splits_and_reloaded_campaign_csv() {
     let game = Game::Poe2;
     let mut timer = CampaignTimer::default();
