@@ -43,7 +43,14 @@ enum Reply {
     Body(Vec<u8>),
     Status(u16),
     Hang,
-    Stall { head: Vec<u8>, total: usize },
+    HeldManifest {
+        partial_body: bool,
+        waiting: mpsc::Sender<()>,
+    },
+    Stall {
+        head: Vec<u8>,
+        total: usize,
+    },
 }
 
 struct Server {
@@ -162,6 +169,19 @@ fn serve(
                 .as_bytes(),
         ),
         Reply::Hang => {
+            hold();
+            Ok(())
+        }
+        Reply::HeldManifest {
+            partial_body,
+            waiting,
+        } => {
+            if partial_body {
+                stream.write_all(ok(2).as_bytes()).unwrap();
+                stream.write_all(b"{").unwrap();
+                stream.flush().unwrap();
+            }
+            let _ = waiting.send(());
             hold();
             Ok(())
         }
@@ -693,6 +713,87 @@ fn manifest_for_a_newer_app_keeps_the_pack_or_asks_for_an_update() {
         run(empty.path(), &server).unwrap_err().to_string(),
         "프로그램을 최신 버전으로 업데이트하세요"
     );
+}
+
+#[test]
+fn aborted_manifest_check_skips_the_request_and_reports_cancellation() {
+    let home = tempfile::tempdir().unwrap();
+    let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));
+    let (abort, registration) = AbortHandle::new_pair();
+
+    let state = background_update(home.path(), &server.base).run(
+        &InstallCancellation::default(),
+        registration,
+        |state| {
+            assert_eq!(state, UpdateState::Checking);
+            abort.abort();
+        },
+    );
+
+    assert_eq!(state, UpdateState::Cancelled);
+    assert_eq!(server.request_count("manifest.json"), 0);
+}
+
+fn held_manifest(partial_body: bool) -> (Server, mpsc::Receiver<()>) {
+    let (waiting, ready) = mpsc::channel();
+    let manifest = Reply::HeldManifest {
+        partial_body,
+        waiting,
+    };
+    (Server::start(routes(manifest, Reply::Status(500))), ready)
+}
+
+#[test]
+fn held_manifest_requests_end_with_cancellation_not_a_network_error() {
+    for send_partial_body in [false, true] {
+        let (server, ready) = held_manifest(send_partial_body);
+        let base = server.base.clone();
+        let (control, registration) = UpdateControl::new();
+        let request = thread::spawn(move || {
+            fetch_manifest(
+                client(),
+                Game::Poe1,
+                &base,
+                Abortable::new(pending::<()>(), registration),
+            )
+        });
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        control.cancel();
+        let error = request.join().unwrap().unwrap_err();
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&InstallError::Cancelled),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn cancelling_a_pending_manifest_keeps_the_installed_pack() {
+    let home = tempfile::tempdir().unwrap();
+    copy_dir(&fixture(), &live(home.path()));
+    let patch = installed_patch(home.path());
+
+    for send_partial_body in [false, true] {
+        let (server, ready) = held_manifest(send_partial_body);
+        let (_worker, progress) = background_update(home.path(), &server.base).spawn(&());
+        assert_eq!(
+            progress.states.recv_blocking().unwrap(),
+            UpdateState::Checking
+        );
+
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        progress.control.cancel();
+        assert_eq!(
+            progress.states.recv_blocking().unwrap(),
+            UpdateState::Cancelled
+        );
+        assert!(progress.states.recv_blocking().is_err());
+        assert_eq!(server.request_count(ZIP_FILE), 0);
+        assert!(!staging_home(home.path(), Game::Poe1).exists());
+        assert_eq!(installed_patch(home.path()), patch);
+    }
 }
 
 #[test]
