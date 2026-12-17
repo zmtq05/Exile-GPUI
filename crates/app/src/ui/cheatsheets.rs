@@ -223,6 +223,7 @@ pub struct CheatSheetView {
     active_tab: ActiveTab,
     last_builtin: SheetTab,
     user_sheets: Vec<UserSheetEntry>,
+    initial_sheet_scan: Option<Task<()>>,
     picture: Option<anyhow::Result<DecodedPicture>>,
     picture_task: Option<Task<()>>,
     high_only: bool,
@@ -252,6 +253,7 @@ impl CheatSheetView {
             active_tab: ActiveTab::Builtin(initial_tab),
             last_builtin: initial_tab,
             user_sheets: Vec::new(),
+            initial_sheet_scan: None,
             picture: None,
             picture_task: None,
             high_only: false,
@@ -354,6 +356,32 @@ impl CheatSheetView {
         self
     }
 
+    fn start_initial_sheet_scan(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.user_dir.clone() else {
+            return;
+        };
+        let scan = cx
+            .background_executor()
+            .spawn(async move { scan_user_sheets(&dir) });
+        self.await_initial_sheet_scan(scan, cx);
+    }
+
+    fn await_initial_sheet_scan(
+        &mut self,
+        scan: Task<Vec<UserSheetEntry>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.initial_sheet_scan = Some(cx.spawn(async move |view, cx| {
+            let sheets = scan.await;
+            let _ = view.update(cx, |view, cx| {
+                if view.initial_sheet_scan.take().is_some() && !sheets.is_empty() {
+                    view.user_sheets = sheets;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub fn with_clipboard(mut self, read: ClipboardReader) -> Self {
         self.clipboard = read;
         self
@@ -443,6 +471,8 @@ impl CheatSheetView {
     }
 
     fn show_pasted(&mut self, saved: &Path, sheets: Vec<UserSheetEntry>, cx: &mut Context<Self>) {
+        // 저장 직후 다시 읽은 목록이 창을 열 때의 목록보다 최신이다.
+        self.initial_sheet_scan = None;
         let index = sheets.iter().position(|sheet| sheet.path == saved);
         self.user_sheets = sheets;
         self.active_tab = ActiveTab::Builtin(self.last_builtin);
@@ -1161,7 +1191,7 @@ fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 impl CheatSheetWindow {
     pub fn open(
         cx: &mut AsyncApp,
-        view: CheatSheetView,
+        mut view: CheatSheetView,
         client: PhysicalRect,
         scale: f32,
         generation: u64,
@@ -1176,6 +1206,7 @@ impl CheatSheetWindow {
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
+                view.start_initial_sheet_scan(cx);
                 view
             })
         })?;
@@ -1274,3 +1305,6 @@ impl CheatSheetWindow {
         self.window.close(cx);
     }
 }
+
+#[cfg(test)]
+mod tests;

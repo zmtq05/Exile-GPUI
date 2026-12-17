@@ -29,7 +29,7 @@ use crate::{
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
-        cheatsheets::{CheatSheetView, CheatSheetWindow, scan_user_sheets},
+        cheatsheets::{CheatSheetView, CheatSheetWindow},
         gem_links::GemLinksWindow,
         guide_select::GuideSelect,
         map_info::MapInfoPlacement,
@@ -118,11 +118,9 @@ impl Coordinator {
             )
         });
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
-        let sheets = scan_user_sheets(&sheet_dir);
         match CheatSheetWindow::open(
             cx,
             CheatSheetView::new(game, self.last_cheatsheet_tab)
-                .with_user_sheets(sheets)
                 .with_user_dir(sheet_dir)
                 .with_betrayal_ranks(ranks),
             current.rect,
