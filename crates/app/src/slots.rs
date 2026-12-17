@@ -255,6 +255,7 @@ impl SlotBank {
             campaign_timer: _,
             map_mod_dangers,
             betrayal_ranks,
+            last_league: _,
         } = current.state.clone();
         let pob = current.pob.clone();
         let slot = self.free_slot()?;
