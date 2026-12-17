@@ -17,8 +17,8 @@ use crate::{Diagnostic, DiagnosticKind, datapack::Names, game::Game, line_col};
 pub const MAX_STRING_CHARS: usize = 250;
 pub const MAX_NEW_LIST_ID_CHARS: usize = 64;
 pub const UNIVERSAL_ID: &str = "universal";
-pub const RUNESHAPING_ID: &str = "runeshaping";
-pub const RUNESHAPING_CONTROLLER_ID: &str = "runeshaping_controller";
+pub const RUNESHAPING_ID: &str = "builtin:runeshaping";
+pub const RUNESHAPING_CONTROLLER_ID: &str = "builtin:runeshaping_controller";
 pub const PASSIVE_TREE_ID: &str = "passive_tree";
 
 pub const DEFAULT_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
@@ -256,7 +256,10 @@ fn usable_file_name(id: &str) -> bool {
 }
 
 #[test]
-fn rune_ninja_reserved_ids() {
+fn rune_ninja_separate_ids() {
+    for id in [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID] {
+        assert!(list_id_error(id).is_some());
+    }
     for id in ["runeshaping", "Runeshaping", "runeshaping_CONTROLLER"] {
         let lists = SearchStrings::parse(
             Path::new("search_strings.toml"),
@@ -264,7 +267,7 @@ fn rune_ninja_reserved_ids() {
         )
         .unwrap();
         assert_eq!(lists.lists[0].id, id);
-        assert!(new_list_id_error(id, &SearchStrings { lists: vec![] }).is_some());
+        assert!(new_list_id_error(id, &SearchStrings { lists: vec![] }).is_none());
     }
 }
 
@@ -283,10 +286,6 @@ fn list_id_error(id: &str) -> Option<&'static str> {
 pub fn new_list_id_error(id: &str, current: &SearchStrings) -> Option<&'static str> {
     if id.chars().count() > MAX_NEW_LIST_ID_CHARS {
         return Some("목록 id는 64자 이하로 써야 합니다");
-    }
-    if id.eq_ignore_ascii_case(RUNESHAPING_ID) || id.eq_ignore_ascii_case(RUNESHAPING_CONTROLLER_ID)
-    {
-        return Some("룬 닌자에 예약된 목록 id입니다");
     }
     list_id_error(id).or_else(|| {
         current

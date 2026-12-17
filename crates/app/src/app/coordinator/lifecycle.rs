@@ -614,7 +614,7 @@ impl Coordinator {
     }
 
     async fn graceful_quit(mut self, cx: &mut AsyncApp) {
-        self.rune_ninja.close_all(cx);
+        self.rune_ninja.close_all_and_drain(cx).await;
         let closed_at = Instant::now();
         let input_age = last_input_age();
         let Self {

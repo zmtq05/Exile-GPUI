@@ -362,7 +362,7 @@ pub(crate) fn build_tables_focused(
             let key = resolve_setting("omni", &settings.hotkeys.omni)?;
             if let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT) {
                 slot.get_or_insert(Binding {
-                    action: ActionKey::Omni,
+                    action: ActionKey::RuneNinjaDebug,
                     consume: true,
                     kind: BindingKind::PressRelease,
                 });

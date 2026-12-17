@@ -205,13 +205,7 @@ pub(super) fn detection_lists<'a>(
         .chain(
             search
                 .detect_lists()
-                .filter(move |list| {
-                    list.id != PASSIVE_TREE_ID
-                        && (rune.is_none()
-                            || !RUNE_TARGETS
-                                .iter()
-                                .any(|(id, _)| list.id.eq_ignore_ascii_case(id)))
-                })
+                .filter(|list| list.id != PASSIVE_TREE_ID)
                 .map(|list| (list.id.as_str(), list.name.as_str())),
         )
 }

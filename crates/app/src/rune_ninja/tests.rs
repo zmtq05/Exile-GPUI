@@ -156,3 +156,18 @@ fn rune_ninja_cache() {
     assert!(loaded.begin("C", 4300, now));
     assert!(loaded.snapshot.is_none());
 }
+
+#[test]
+fn drain_ctrl_release_without_menu() {
+    let mut ctrl = CtrlHoldGuard { held: true };
+    let mut attempts = 0;
+    futures::executor::block_on(ctrl.drain_ctrl_release_with(
+        || std::future::ready(()),
+        |guard| {
+            attempts += 1;
+            guard.release_with(|| attempts == 3)
+        },
+    ));
+    assert!(!ctrl.held);
+    assert_eq!(attempts, 3);
+}

@@ -33,7 +33,7 @@ fn rune_ninja_alt_omni() {
     assert_eq!(
         slot(&s),
         Some(Binding {
-            action: ActionKey::Omni,
+            action: ActionKey::RuneNinjaDebug,
             consume: true,
             kind: BindingKind::PressRelease
         })

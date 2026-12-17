@@ -5,6 +5,7 @@ pub enum ActionKey {
     GuideHint,
     ZoneLayout,
     Omni,
+    RuneNinjaDebug,
     Universal,
     ToggleGuide,
     ToggleGuideSelect,

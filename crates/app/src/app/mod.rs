@@ -370,12 +370,19 @@ fn omni_fallback(session: &Session) -> omni::Fallback {
 
 #[derive(Clone, Copy)]
 struct OmniInput {
+    pub(crate) debug_chord: bool,
     phase: ActionPhase,
     at: u32,
     generation: u64,
 }
 
+impl OmniInput {
+    fn rune_debug(self, game: Game, s: &exile_core::settings::RuneNinjaSettings) -> bool {
+        game == Game::Poe2 && s.enabled && s.troubleshoot && self.debug_chord
+    }
+}
 struct OmniBarriers {
+    debug: bool,
     calibrating: bool,
     selector_open: bool,
     links_open: bool,
@@ -386,6 +393,7 @@ enum OmniCommand {
     CloseLinks,
     CloseSelector,
     ResetPaste,
+    SkipCopy(u64),
     Copy(u64),
     Detect {
         id: u64,
@@ -432,7 +440,11 @@ fn route_omni_press(
         barriers.fallback,
         cursor,
     );
-    submit(OmniCommand::Copy(id));
+    submit(if barriers.debug {
+        OmniCommand::SkipCopy(id)
+    } else {
+        OmniCommand::Copy(id)
+    });
     let context = context();
     let client_size = context.as_ref().ok().map(|context| context.client_size);
     if let Some(targets) = menu.prepare_detection(context, search, templates) {

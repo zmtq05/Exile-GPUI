@@ -16,6 +16,21 @@ struct CtrlHoldGuard {
     held: bool,
 }
 impl CtrlHoldGuard {
+    fn is_held(&self) -> bool {
+        self.held
+    }
+    async fn drain_ctrl_release_with<F: Future<Output = ()>>(
+        &mut self,
+        mut wait: impl FnMut() -> F,
+        mut release: impl FnMut(&mut Self) -> bool,
+    ) {
+        for _ in 0..5 {
+            wait().await;
+            if release(self) {
+                break;
+            }
+        }
+    }
     fn engage(&mut self, pid: u32) {
         self.held |= send::hold_lcontrol(pid)
     }
@@ -212,6 +227,21 @@ impl RuneNinjaController {
     pub fn close_debug(&mut self, cx: &mut AsyncApp, id: u64) {
         if self.debug.as_ref().is_some_and(|(token, ..)| *token == id) {
             self.close_debug_if_open(cx);
+        }
+    }
+    pub async fn close_all_and_drain(&mut self, cx: &mut AsyncApp) {
+        self.close_all(cx);
+        if self.ctrl.is_held() {
+            self.retry = None;
+            self.ctrl
+                .drain_ctrl_release_with(
+                    || {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(30))
+                    },
+                    CtrlHoldGuard::release,
+                )
+                .await;
         }
     }
     pub fn close_all(&mut self, cx: &mut AsyncApp) {

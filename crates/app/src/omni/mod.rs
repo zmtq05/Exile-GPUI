@@ -404,7 +404,12 @@ pub fn on_hook_event(
 ) -> MenuEffect {
     match event {
         HookEvent::Action { action, .. } => {
-            if editor_open && matches!(action.key, ActionKey::Omni | ActionKey::Universal) {
+            if editor_open
+                && matches!(
+                    action.key,
+                    ActionKey::Omni | ActionKey::RuneNinjaDebug | ActionKey::Universal
+                )
+            {
                 return MenuEffect::None;
             }
             on_action(state, action, search)
