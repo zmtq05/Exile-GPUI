@@ -2508,8 +2508,7 @@ fn map_tracker_display_and_tracking_toggles_save() {
     opened.click("settings-mechanic-blight:false");
     assert!(opened.shows("settings-mechanic-blight:true"));
     assert!(opened.shows("settings-mechanic-harvest:false"));
-    opened.click("settings-portal_reminder");
-    assert!(opened.shows("settings-change-count:변경 4개"));
+    assert!(opened.shows("settings-change-count:변경 3개"));
     opened.click("settings-apply");
     opened.cx.run_until_parked();
 
@@ -2517,7 +2516,24 @@ fn map_tracker_display_and_tracking_toggles_save() {
     assert!(saved.map_tracker.hide_when_paused);
     assert!(!saved.map_tracker.track_side_areas);
     assert_eq!(saved.map_tracker.untracked_mechanics, ["harvest"]);
-    assert!(saved.map_tracker.portal_reminder);
+}
+
+#[test]
+fn portal_reminder_key_records_and_saves() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    assert!(opened.shows("settings-portal_reminder-value:(없음)"));
+    record(&mut opened, "settings-portal_reminder", "t");
+    assert!(opened.shows("settings-portal_reminder-value:T"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved.hotkeys.portal_reminder,
+        Some(Hotkey::parse("T").unwrap())
+    );
 }
 
 #[test]

@@ -160,6 +160,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_anoints" => "성유 / 감정 열기",
         "toggle_map_tracker" => "맵핑 트래커 열기",
         "map_info_recall" => "지도 정보 다시 보기",
+        "portal_reminder" => "게임 포털 키",
         "fast_travel" => "빠른 이동 매크로",
         "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",

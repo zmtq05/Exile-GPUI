@@ -134,6 +134,9 @@ pub struct Hotkeys {
     pub toggle_map_tracker: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub map_info_recall: Option<Hotkey>,
+    /// 게임에서 포털을 여는 키. 막지 않고 지켜보기만 하며, 맵 안에서 누르면 감지한 콘텐츠를 알린다.
+    #[serde(deserialize_with = "optional_hotkey")]
+    pub portal_reminder: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub fast_travel: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
@@ -355,7 +358,6 @@ pub struct MapTrackerSettings {
     /// 감지하지 않을 리그 콘텐츠의 [`LeagueMechanic::id`].
     #[serde(deserialize_with = "validate::league_mechanics")]
     pub untracked_mechanics: Vec<String>,
-    pub portal_reminder: bool,
 }
 
 impl Default for MapTrackerSettings {
@@ -365,7 +367,6 @@ impl Default for MapTrackerSettings {
             hide_when_paused: false,
             track_side_areas: true,
             untracked_mechanics: Vec::new(),
-            portal_reminder: false,
         }
     }
 }
@@ -531,7 +532,7 @@ impl Settings {
                     GuidePrev | GuideNext | ToggleGuide | ToggleGuideSelect => {
                         settings.guide.enabled
                     }
-                    ToggleMapTracker => settings.map_tracker.enabled,
+                    ToggleMapTracker | PortalReminder => settings.map_tracker.enabled,
                     MapInfoRecall => settings.map_info.enabled,
                     ToggleCheatSheet => settings.cheatsheets.enabled,
                     ToggleAnoints => settings.anoints.enabled,
@@ -630,6 +631,7 @@ setting_keys! {
         ToggleAlarm => toggle_alarm: OptionalHotkey,
         ToggleMapTracker => toggle_map_tracker: OptionalHotkey,
         MapInfoRecall => map_info_recall: OptionalHotkey,
+        PortalReminder => portal_reminder: OptionalHotkey,
         FastTravel => fast_travel: OptionalHotkey,
         CustomMacros => custom_macros: OptionalHotkey,
     },
@@ -658,7 +660,6 @@ setting_keys! {
         MapTrackerHideWhenPaused => hide_when_paused: Flag,
         MapTrackerTrackSideAreas => track_side_areas: Flag,
         MapTrackerUntrackedMechanics => untracked_mechanics: Strings,
-        MapTrackerPortalReminder => portal_reminder: Flag,
     },
     qol {
         NotepadEnabled => notepad_enabled: Flag,
@@ -703,7 +704,6 @@ impl SettingKey {
             Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
             Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
-            Self::MapTrackerPortalReminder => "복귀 시 콘텐츠 리마인더",
             Self::CheatSheetsEnabled => "치트시트",
             Self::NotepadEnabled => "메모장",
             Self::AlarmEnabled => "알람",

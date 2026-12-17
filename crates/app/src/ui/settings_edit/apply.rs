@@ -268,7 +268,7 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | MapTrackerHideWhenPaused
         | MapTrackerTrackSideAreas
         | MapTrackerUntrackedMechanics
-        | MapTrackerPortalReminder
+        | PortalReminder
         | ToggleMapTracker => SettingsSection::MapTracker,
         CheatSheetsEnabled | CheatSheetsEssenceTooltip | ToggleCheatSheet => {
             SettingsSection::CheatSheets

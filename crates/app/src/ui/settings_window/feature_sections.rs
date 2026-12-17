@@ -34,7 +34,6 @@ impl SettingsWindow {
                                 SettingKey::MapTrackerTrackSideAreas,
                                 settings.map_tracker.track_side_areas,
                             ),
-                            (SettingKey::MapTrackerPortalReminder, settings.map_tracker.portal_reminder),
                         ]
                         .map(|(key, checked)| {
                             self.toggle_row_enabled(
@@ -63,6 +62,12 @@ impl SettingsWindow {
                         self.key_row(
                             SettingKey::ToggleMapTracker,
                             settings.hotkeys.toggle_map_tracker,
+                            scale,
+                            cx,
+                        ),
+                        self.key_row(
+                            SettingKey::PortalReminder,
+                            settings.hotkeys.portal_reminder,
                             scale,
                             cx,
                         ),

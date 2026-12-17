@@ -485,3 +485,32 @@ fn map_info_recall_binds_for_both_games_with_map_info_enabled() {
     settings.map_info.enabled = false;
     assert_eq!(recall(&settings), None);
 }
+
+#[test]
+fn portal_reminder_observes_the_game_portal_key_only_outside_tree_and_wheel() {
+    let mut settings = Settings::default();
+    settings.hotkeys.portal_reminder = Some(Hotkey::parse("Q").unwrap());
+    let observed = Some(Binding {
+        action: ActionKey::PortalReminder,
+        consume: false,
+        kind: BindingKind::Observe,
+    });
+    for game in [exile_core::game::Game::Poe2, exile_core::game::Game::Poe1] {
+        settings.game = game;
+        let tables =
+            build_tables(&settings, fake).unwrap_or_else(|error| panic!("{game:?}: {error:?}"));
+        assert_eq!(tables[Mode::Default as usize].get(0x10, 0), observed);
+        assert_eq!(tables[Mode::Wheel as usize].get(0x10, 0), None);
+    }
+    let tables = build_tables(&settings, fake).unwrap();
+    assert_eq!(
+        tables[Mode::Tree as usize]
+            .get(0x10, 0)
+            .map(|binding| binding.action),
+        Some(ActionKey::TreePrev),
+        "PoE2에서 저장한 Q를 PoE1이 읽어도 트리의 Q는 그대로다"
+    );
+    settings.map_tracker.enabled = false;
+    let tables = build_tables(&settings, fake).unwrap();
+    assert_eq!(tables[Mode::Default as usize].get(0x10, 0), None);
+}

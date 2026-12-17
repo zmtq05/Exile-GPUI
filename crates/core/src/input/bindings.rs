@@ -257,7 +257,7 @@ pub(crate) fn build_tables_focused(
             BindingKind::ShortLong,
         ),
     ];
-    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 6];
+    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 7];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
@@ -338,6 +338,19 @@ pub(crate) fn build_tables_focused(
             resolve_setting("menu_widget", hotkey)?,
             ActionKey::MenuWidget,
             BindingKind::PressRelease,
+        )?;
+    }
+    // 포털 키는 맵에서만 쓴다. 트리·휠 표에 넣으면 트리의 고정 Q·E·1~4나 휠의 Esc와 부딪친다.
+    if settings.map_tracker.enabled
+        && let Some(hotkey) = &settings.hotkeys.portal_reminder
+    {
+        insert(
+            &mut default,
+            Mode::Default,
+            "portal_reminder",
+            resolve_setting("portal_reminder", hotkey)?,
+            ActionKey::PortalReminder,
+            BindingKind::Observe,
         )?;
     }
     if game == Game::Poe2 {
