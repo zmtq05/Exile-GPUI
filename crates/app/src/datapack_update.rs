@@ -359,9 +359,13 @@ fn staging_home(home: &Path, game: Game) -> PathBuf {
     home.join(format!("{}.staged", datapack_dir_name(game)))
 }
 
+pub(crate) fn staged_pack_dir(home: &Path, game: Game) -> PathBuf {
+    staging_home(home, game).join(datapack_dir_name(game))
+}
+
 pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
     let staging = staging_home(home, game);
-    let staged = staging.join(datapack_dir_name(game));
+    let staged = staged_pack_dir(home, game);
     let result = if staged.join("meta.json").is_file() {
         DataPack::load(&staged, game)
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))

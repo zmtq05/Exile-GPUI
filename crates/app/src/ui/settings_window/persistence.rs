@@ -13,6 +13,7 @@ use exile_core::{
         guide_files_in, read_guide_files,
         sources::{SourceDirs, load_guide},
     },
+    paths::datapack_dir,
     search_strings::SearchStrings,
     settings::{LiveSettings, Settings, save_live_settings, save_settings},
     state::store::{ConditionalSave, save_atomic_bytes, save_atomic_if_matches},
@@ -24,7 +25,8 @@ use super::{
     SettingsStore,
 };
 use crate::{
-    datapack_update::{UpdateControl, UpdateState},
+    datapack_update::{UpdateControl, UpdateState, staged_pack_dir},
+    dirs::{AppDirs, manages_pack, startup_game},
     startup_messages::settings_save_error,
     ui::theme::Theme,
     watch::diagnostics_text,
@@ -310,9 +312,10 @@ impl SettingsStore {
         self.apply_state = ApplyState::Saving(pending.clone());
         let (base, pending) = (self.base.clone(), pending.clone());
         let (path, lock) = (self.path.clone(), self.file_write.clone());
-        let user_guide = self.search_strings_file.with_file_name("guide");
+        let update_running = self.datapack_state().is_some_and(UpdateState::is_running);
         let write = cx.background_executor().spawn(async move {
-            validate_custom_guide(&base, &pending, &pack, &user_guide)?;
+            let home = path.parent().unwrap_or_else(|| Path::new(""));
+            validate_custom_guide(&base, &pending, &pack, home, update_running)?;
             let _guard = lock.lock().await;
             save_settings(&path, &base, &pending, exile_platform::keys::resolve)
                 .map_err(settings_save_error)
@@ -410,14 +413,15 @@ impl SettingsStore {
 fn validate_custom_guide(
     base: &Settings,
     pending: &Settings,
-    active_pack: &DataPack,
-    user_guide: &Path,
+    active_pack: &Arc<DataPack>,
+    home: &Path,
+    update_running: bool,
 ) -> Result<(), String> {
     let folder = &pending.paths.guide_dir;
-    if active_pack.meta.game != Game::Poe1
-        || !pending.guide.enabled
+    if !pending.guide.enabled
         || folder.is_empty()
         || (base.guide.enabled && *folder == base.paths.guide_dir)
+        || startup_game(home, &pending.paths).0 != Game::Poe1
     {
         return Ok(());
     }
@@ -427,28 +431,57 @@ fn validate_custom_guide(
         errors.retain(|d| d.severity == Severity::Error);
         format!("사용자 가이드 폴더: {}", diagnostics_text(&errors))
     };
-    let next_pack;
-    let pack = if pending.paths.datapack_dir == base.paths.datapack_dir {
-        active_pack
-    } else if !pending.paths.datapack_dir.is_empty()
-        && let Ok(pack) = DataPack::load(Path::new(&pending.paths.datapack_dir), Game::Poe1)
-    {
-        next_pack = pack;
-        &next_pack
-    } else {
-        // 자동 선택되거나 읽을 수 없는 다음 팩을 현재 팩으로 대신 검사하지 않는다.
-        let files = guide_files_in(guide_dir);
-        if files.is_empty() {
-            return Err("사용자 가이드 폴더: 가이드 파일이 없습니다".into());
+    if let Some(pack) = guide_pack_for_restart(
+        home,
+        &pending.paths.datapack_dir,
+        active_pack,
+        update_running,
+    ) {
+        let dirs = SourceDirs {
+            guide_dir: Some(guide_dir),
+            user_dir: &AppDirs::new(home.to_path_buf(), Game::Poe1).user_guide,
+            pack_dir: &pack.dir,
+        };
+        return load_guide(&dirs, &pack).map(|_| ()).map_err(invalid);
+    }
+
+    // 팩을 아직 확인할 수 없을 때는 이전 팩 대신 가이드 파일만 검사한다.
+    let files = guide_files_in(guide_dir);
+    if files.is_empty() {
+        return Err("사용자 가이드 폴더: 가이드 파일이 없습니다".into());
+    }
+    read_guide_files(&files).map(|_| ()).map_err(invalid)
+}
+
+fn guide_pack_for_restart(
+    home: &Path,
+    configured: &str,
+    active: &Arc<DataPack>,
+    update_running: bool,
+) -> Option<Arc<DataPack>> {
+    let game = Game::Poe1;
+    let installed = if configured.is_empty() {
+        let exe = std::env::current_exe().ok()?;
+        let exe_dir = exe.parent()?;
+        if manages_pack(exe_dir, None, game) {
+            if update_running {
+                return None;
+            }
+            let staged = staged_pack_dir(home, game);
+            if staged.join("meta.json").is_file() {
+                return DataPack::load(&staged, game).ok().map(Arc::new);
+            }
         }
-        return read_guide_files(&files).map(|_| ()).map_err(invalid);
+        datapack_dir(exe_dir, home, game)
+    } else {
+        PathBuf::from(configured)
     };
-    let dirs = SourceDirs {
-        guide_dir: Some(guide_dir),
-        user_dir: user_guide,
-        pack_dir: &pack.dir,
-    };
-    load_guide(&dirs, pack).map(|_| ()).map_err(invalid)
+
+    if active.meta.game == game && active.dir == installed {
+        Some(Arc::clone(active))
+    } else {
+        DataPack::load(&installed, game).ok().map(Arc::new)
+    }
 }
 
 #[cfg(test)]
@@ -461,14 +494,18 @@ mod tests {
         let pack_dir = root.join("datapack-mini");
         let mut active_pack = DataPack::load(&pack_dir, Game::Poe1).unwrap();
         active_pack.meta.patch = "3.30".into();
+        active_pack.dir = pack_dir.join("active");
+        let active_pack = Arc::new(active_pack);
         let folder = tempfile::tempdir().unwrap();
         let act = folder.path().join("act-1.toml");
         std::fs::copy(root.join("guide/datapack_too_old.toml"), &act).unwrap();
-        let base = Settings::default();
+        let mut base = Settings::default();
+        base.paths.datapack_dir = active_pack.dir.to_str().unwrap().into();
         let mut pending = base.clone();
         pending.paths.guide_dir = folder.path().to_str().unwrap().into();
-        let validate =
-            |pending: &Settings| validate_custom_guide(&base, pending, &active_pack, folder.path());
+        let validate = |pending: &Settings| {
+            validate_custom_guide(&base, pending, &active_pack, folder.path(), false)
+        };
         assert!(validate(&pending).is_ok());
 
         pending.paths.datapack_dir = pack_dir.to_str().unwrap().into();
@@ -478,6 +515,28 @@ mod tests {
         assert!(validate(&pending).is_ok());
         std::fs::write(&act, "[invalid").unwrap();
         assert!(validate(&pending).unwrap_err().contains("act-1.toml:1:"));
+    }
+
+    #[test]
+    fn in_progress_managed_update_checks_the_guide_without_the_stale_pack_version() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let home = tempfile::tempdir().unwrap();
+        let mut active = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+        active.dir = home.path().join("datapack");
+        let active = Arc::new(active);
+        let base = Settings::default();
+        let mut pending = base.clone();
+        pending.paths.guide_dir = home.path().to_str().unwrap().into();
+        let guide = home.path().join("act-1.toml");
+        std::fs::copy(root.join("guide/datapack_too_old.toml"), &guide).unwrap();
+
+        let validate = |update_running| {
+            validate_custom_guide(&base, &pending, &active, home.path(), update_running)
+        };
+        assert!(validate(false).unwrap_err().contains("3.30"));
+        assert!(validate(true).is_ok());
+        std::fs::write(&guide, "[invalid").unwrap();
+        assert!(validate(true).unwrap_err().contains("act-1.toml:1:"));
     }
 
     #[test]
