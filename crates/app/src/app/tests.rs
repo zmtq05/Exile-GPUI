@@ -3738,3 +3738,28 @@ fn search_menu_pick_cursor_exit_foreground_and_invalidation_disarm() {
         assert_eq!(disarmed.get(), before + 1, "{path}");
     }
 }
+
+#[test]
+fn only_the_current_new_character_offer_stays_on_screen() {
+    use crate::{session::NoticeAction, ui::toast::NoticeQueue};
+
+    let mut notices = NoticeQueue::default();
+    let old = notices.push(UiNotice::new_character(1, "가상캐릭", 2, "가상 빌드"), None);
+    let current = notices.push(UiNotice::new_character(2, "가상캐릭", 2, "가상 빌드"), None);
+    let unrelated = notices.push(
+        UiNotice::new("unrelated", "합성 알림", NoticeLevel::Info),
+        None,
+    );
+
+    notices.sync_new_run(Some(2));
+    assert!(notices.get(old).is_none());
+    assert!(notices.get(current).is_some());
+    assert_eq!(
+        notices.choose(old, NoticeAction::StartNewRun { token: 1 }),
+        None
+    );
+
+    notices.sync_new_run(None);
+    assert!(notices.get(current).is_none());
+    assert!(notices.get(unrelated).is_some());
+}

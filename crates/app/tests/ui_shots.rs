@@ -674,7 +674,7 @@ fn capture_ui() -> Result<()> {
                     )
                     .with_detail("사용 중인 빌드: 서리 칼날  데드아이  4막");
                     notice.actions = vec![
-                        NoticeAction::StartNewRun { slot: 1 },
+                        NoticeAction::StartNewRun { token: 1 },
                         NoticeAction::SwitchBuild,
                     ];
                     let id = NoticeQueue::default().push(notice.clone(), None);

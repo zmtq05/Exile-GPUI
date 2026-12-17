@@ -186,6 +186,15 @@ impl NoticeQueue {
         }
     }
 
+    /// Drops new character offers other than `current`, so a stale button cannot restart a build.
+    pub(crate) fn sync_new_run(&mut self, current: Option<u64>) {
+        self.items.retain(|entry| {
+            !entry.notice.actions.iter().any(|action| {
+                matches!(action, NoticeAction::StartNewRun { token } if Some(*token) != current)
+            })
+        });
+    }
+
     pub fn choose(&mut self, id: NoticeId, action: NoticeAction) -> Option<NoticeAction> {
         let index = self
             .items
@@ -442,6 +451,11 @@ impl NoticeWindows {
         for overlay in self.windows.drain(..) {
             overlay.close(cx);
         }
+    }
+
+    /// Call before [`Self::sync`], which then closes the windows of offers that went stale.
+    pub(crate) fn sync_new_run(&mut self, current: Option<u64>) {
+        self.queue.sync_new_run(current);
     }
 
     pub(crate) fn sync(

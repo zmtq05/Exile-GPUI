@@ -72,6 +72,7 @@ impl Session {
         runtime.state.last_level = None;
         runtime.state.last_league = None;
         runtime.dirty = true;
+        self.pending_character = None;
         self.vendor_level = None;
         self.clear_vendor_alert();
         self.other_characters.clear();
@@ -111,32 +112,32 @@ impl Session {
         runtime.progress = Progress::start(&view);
         runtime.build = build;
         runtime.dirty = true;
+        self.pending_character = None;
         self.notices.extend(notices);
         self.refresh_guide_page_warning();
         self.confirm_edit();
         Ok(())
     }
 
-    /// Restarts the build on `slot` for the character now bound to it: progress resets as
-    /// with [`Self::reset_progress`], but the character, its level and league stay.
-    pub fn start_new_run(&mut self, slot: u8) -> Result<(), UiNotice> {
-        if self.active_slot() != slot {
+    /// Restarts the active slot's build for the waiting character the notice offered as
+    /// `token`: progress resets as with [`Self::reset_progress`], then the character binds.
+    pub fn start_new_run(&mut self, token: u64) -> Result<(), UiNotice> {
+        let active = self.active_slot();
+        let Some(pending) = self
+            .pending_character
+            .take_if(|pending| pending.token == token && pending.slot == active)
+        else {
             return Err(UiNotice::new(
                 "start-new-run",
                 "다른 빌드로 바뀌어서 새로 시작하지 않았습니다",
                 NoticeLevel::Info,
             ));
+        };
+        if let Err(error) = self.reset_progress() {
+            self.pending_character = Some(pending);
+            return Err(error);
         }
-        let state = self.active_state();
-        let character = state.character_name.clone();
-        let level = state.last_level;
-        let league = state.last_league.clone();
-        self.reset_progress()?;
-        let runtime = self.bank.current_mut();
-        runtime.state.character_name = character;
-        runtime.state.last_level = level;
-        runtime.state.last_league = league;
-        runtime.dirty = true;
+        self.bind_character(&pending.name, pending.level);
         Ok(())
     }
 

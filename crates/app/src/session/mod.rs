@@ -57,9 +57,9 @@ pub enum NoticeAction {
     DismissDatapack,
     OpenGuideSelect,
     DismissMissingPob,
-    /// Resets this slot's progress for the character that just started on it.
+    /// Resets the active slot's progress for the waiting character offered as `token`.
     StartNewRun {
-        slot: u8,
+        token: u64,
     },
     SwitchBuild,
 }
@@ -170,7 +170,7 @@ impl UiNotice {
     }
 
     /// Asks what to do when a new character starts on a slot that already had one.
-    pub(crate) fn new_character(slot: u8, character: &str, level: u32, build: &str) -> Self {
+    pub(crate) fn new_character(token: u64, character: &str, level: u32, build: &str) -> Self {
         let mut notice = Self::new(
             NEW_CHARACTER_KEY,
             format!("현재 캐릭터: {character} (Lv.{level})"),
@@ -178,7 +178,7 @@ impl UiNotice {
         )
         .with_detail(format!("사용 중인 빌드: {build}"));
         notice.actions = vec![
-            NoticeAction::StartNewRun { slot },
+            NoticeAction::StartNewRun { token },
             NoticeAction::SwitchBuild,
         ];
         notice
@@ -267,6 +267,17 @@ pub struct Session {
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
     other_characters: std::collections::HashSet<String>,
+    /// A new character that started on a slot bound to another one. It stays unbound
+    /// until the player restarts a build for it or picks a slot it can take.
+    pending_character: Option<PendingCharacter>,
+    pending_tokens: u64,
+}
+
+struct PendingCharacter {
+    token: u64,
+    slot: u8,
+    name: String,
+    level: u32,
 }
 
 fn import_summary(
@@ -388,6 +399,8 @@ impl Session {
             campaign_runs: Vec::new(),
             campaign_best: None,
             other_characters: Default::default(),
+            pending_character: None,
+            pending_tokens: 0,
         };
         session.refresh_guide_page_warning();
         Ok(session)
@@ -502,7 +515,7 @@ impl Session {
     }
 
     /// The current slot's build and act, for the new character notice. A slot with no
-    /// guide name and no PoB goes by its character, read before a new one replaces it.
+    /// guide name and no PoB goes by the character bound to it.
     fn run_line(&self) -> String {
         let entry = self.bank.current();
         let state = &entry.state;
@@ -636,6 +649,7 @@ impl Session {
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
             self.advance_view();
+            self.place_pending_character();
             if let Some(detail) = self.guide_location_detail() {
                 self.notices.push(
                     UiNotice::new(
@@ -829,9 +843,62 @@ impl Session {
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;
             self.refresh_guide_page_warning();
+            self.place_pending_character();
         }
         self.advance_view();
         Ok(())
+    }
+
+    /// The offer the new character notice answers, while a character waits for a slot.
+    pub(crate) fn pending_new_run_token(&self) -> Option<u64> {
+        self.pending_character.as_ref().map(|pending| pending.token)
+    }
+
+    /// Offers the active slot to a new character found on a slot bound to another one.
+    fn offer_new_run(&mut self, name: String, level: u32) {
+        self.pending_tokens += 1;
+        self.pending_character = Some(PendingCharacter {
+            token: self.pending_tokens,
+            slot: self.bank.active,
+            name,
+            level,
+        });
+        self.notices.extend(self.pending_new_run_notice());
+    }
+
+    /// The new character notice for the waiting character, shown again when the player
+    /// opens the build list so closing it without a pick keeps the offer.
+    pub(crate) fn pending_new_run_notice(&self) -> Option<UiNotice> {
+        let pending = self.pending_character.as_ref()?;
+        Some(UiNotice::new_character(
+            pending.token,
+            &pending.name,
+            pending.level,
+            &self.run_line(),
+        ))
+    }
+
+    /// After a slot change, binds the waiting character to the new active slot when that
+    /// slot is free or already theirs, and otherwise offers that slot instead.
+    fn place_pending_character(&mut self) {
+        let Some(pending) = self.pending_character.take() else {
+            return;
+        };
+        let bound = &self.active_state().character_name;
+        if bound.is_empty() || *bound == pending.name {
+            self.bind_character(&pending.name, pending.level);
+        } else {
+            self.offer_new_run(pending.name, pending.level);
+        }
+    }
+
+    fn bind_character(&mut self, name: &str, level: u32) {
+        let league = self.log_league.clone();
+        let runtime = self.bank.current_mut();
+        runtime.state.character_name = name.to_owned();
+        runtime.state.last_level = Some(level);
+        runtime.state.last_league = league;
+        runtime.dirty = true;
     }
 
     pub fn build_plan(&self) -> Option<&BuildPlan> {

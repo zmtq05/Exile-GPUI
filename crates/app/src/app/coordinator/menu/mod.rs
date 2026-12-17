@@ -436,9 +436,9 @@ impl Coordinator {
                                     self.finish_guide_select_input(cx);
                                 }
                             }
-                            NoticeAction::StartNewRun { slot } => {
+                            NoticeAction::StartNewRun { token } => {
                                 let failed = self.model.update(cx, |model, cx| {
-                                    let result = model.session.start_new_run(slot);
+                                    let result = model.session.start_new_run(token);
                                     cx.notify();
                                     result.err()
                                 });
@@ -456,6 +456,13 @@ impl Coordinator {
                                         .borrow_mut()
                                         .open(&mut self.menu_state, &mut self.paste_state);
                                     self.finish_guide_select_input(cx);
+                                }
+                                // The character still waits until a slot is picked.
+                                let offer = self.model.read_with(cx, |model, _| {
+                                    model.session.pending_new_run_notice()
+                                });
+                                if let Some(notice) = offer {
+                                    self.windows.notices.push(notice);
                                 }
                             }
                             NoticeAction::RestartDatapack

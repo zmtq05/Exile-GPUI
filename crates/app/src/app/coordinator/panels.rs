@@ -251,39 +251,46 @@ impl Coordinator {
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
-        let (foreground, active_slot, fade_visible, next_fade_check, gem_pob_help_available) =
-            self.model.read_with(cx, |model, _| {
-                let foreground = model.debug.game_foreground;
-                let placement = self.windows.guide_placement;
-                let hold = panel_input.holds_guide()
-                    || gem_links_open
-                    || self.overlays.gem_cut.is_some()
-                    || self.overlays.item_menu.is_some()
-                    || self.overlays.map_info.is_some()
-                    || self.overlays.cheatsheet.is_open()
-                    || self.overlays.anoints.is_open()
-                    || self.overlays.alarm.is_open()
-                    || self.overlays.map_tracker.is_open()
-                    || self.overlays.menu_widget.is_some()
-                    || notes_open
-                    || self.guide_mover.dragging()
-                    || self.overlays.guide_hint.holds_guide(self.shown.guide)
-                    || (placement.is_none() && !foreground);
-                let (visible, next) = self.app_state.guide_fade.update(
-                    Instant::now(),
-                    fade_timeout,
-                    &model.session,
-                    placement,
-                    hold,
-                );
-                (
-                    foreground,
-                    model.session.active_slot(),
-                    visible,
-                    next,
-                    model.session.gem_pob_help_available(),
-                )
-            });
+        let (
+            foreground,
+            active_slot,
+            fade_visible,
+            next_fade_check,
+            gem_pob_help_available,
+            new_run_token,
+        ) = self.model.read_with(cx, |model, _| {
+            let foreground = model.debug.game_foreground;
+            let placement = self.windows.guide_placement;
+            let hold = panel_input.holds_guide()
+                || gem_links_open
+                || self.overlays.gem_cut.is_some()
+                || self.overlays.item_menu.is_some()
+                || self.overlays.map_info.is_some()
+                || self.overlays.cheatsheet.is_open()
+                || self.overlays.anoints.is_open()
+                || self.overlays.alarm.is_open()
+                || self.overlays.map_tracker.is_open()
+                || self.overlays.menu_widget.is_some()
+                || notes_open
+                || self.guide_mover.dragging()
+                || self.overlays.guide_hint.holds_guide(self.shown.guide)
+                || (placement.is_none() && !foreground);
+            let (visible, next) = self.app_state.guide_fade.update(
+                Instant::now(),
+                fade_timeout,
+                &model.session,
+                placement,
+                hold,
+            );
+            (
+                foreground,
+                model.session.active_slot(),
+                visible,
+                next,
+                model.session.gem_pob_help_available(),
+                model.session.pending_new_run_token(),
+            )
+        });
         let desired = panel_visibility(PanelVisibilityInput {
             attached: self.attached.is_some(),
             foreground,
@@ -649,6 +656,7 @@ impl Coordinator {
             .as_ref()
             .filter(|_| foreground)
             .map(|current| (current.rect, current.scale, current.game.pid));
+        self.windows.notices.sync_new_run(new_run_token);
         self.windows.notices.sync(
             cx,
             notice_target,

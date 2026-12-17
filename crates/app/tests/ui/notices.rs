@@ -449,7 +449,7 @@ fn starting_a_new_run_takes_a_second_click_and_shows_the_build_line() {
     )
     .with_detail("사용 중인 빌드: 가상 빌드  4막");
     new_run.actions = vec![
-        NoticeAction::StartNewRun { slot: 2 },
+        NoticeAction::StartNewRun { token: 2 },
         NoticeAction::SwitchBuild,
     ];
     let mut app = TestAppContext::single();
@@ -471,7 +471,7 @@ fn starting_a_new_run_takes_a_second_click_and_shows_the_build_line() {
         .unwrap()
         .center();
     cx.simulate_click(restart, Modifiers::default());
-    assert_eq!(*clicks.borrow(), [NoticeAction::StartNewRun { slot: 2 }]);
+    assert_eq!(*clicks.borrow(), [NoticeAction::StartNewRun { token: 2 }]);
 
     let switch = cx
         .debug_bounds("notice-button:다른 빌드 선택")
@@ -481,7 +481,7 @@ fn starting_a_new_run_takes_a_second_click_and_shows_the_build_line() {
     assert_eq!(
         *clicks.borrow(),
         [
-            NoticeAction::StartNewRun { slot: 2 },
+            NoticeAction::StartNewRun { token: 2 },
             NoticeAction::SwitchBuild
         ],
         "a plain action needs one click"
