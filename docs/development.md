@@ -153,7 +153,7 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 ## CI 보호 규칙과 의존성 점검
 
-main은 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok` 작업이 통과해야 머지됩니다. CI에 작업을 추가하면 `ci-ok`의 `needs`에도 넣습니다. [deny.yml](../.github/workflows/deny.yml)은 매주 월요일과 의존성이 바뀐 PR에서 [deny.toml](../deny.toml) 기준으로 취약점·라이선스·출처를 검사하고, Dependabot은 매주 Actions 업데이트 PR을 엽니다.
+main은 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok` 작업이 통과해야 머지됩니다. CI에 작업을 추가하면 `ci-ok`의 `needs`에도 넣습니다. PR에 `skip-ci` 라벨을 붙이면 PR의 CI 작업과 [ui-shots.yml](../.github/workflows/ui-shots.yml)을 건너뛰고 `ci-ok`만 바로 통과합니다(main 푸시 CI와 자동 리뷰는 유지). [deny.yml](../.github/workflows/deny.yml)은 매주 월요일과 의존성이 바뀐 PR에서 [deny.toml](../deny.toml) 기준으로 취약점·라이선스·출처를 검사하고, Dependabot은 매주 Actions 업데이트 PR을 엽니다.
 
 로컬 패키징 절차:
 

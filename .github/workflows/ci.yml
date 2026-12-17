@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -22,7 +23,9 @@ jobs:
   # PR에서 바뀐 파일을 보고 Rust 작업과 extract 작업을 돌릴지 정한다.
   # 문서·스킬·Rust 테스트가 읽지 않는 도구만 바뀐 PR은 Rust 빌드·테스트를 건너뛴다.
   # 목록에 없는 파일이 하나라도 바뀌면 돌린다. main 푸시는 항상 전부 돌린다.
+  # PR에 skip-ci 라벨이 붙어 있으면 changes·docs 이하 작업을 모두 건너뛰고 ci-ok만 바로 통과한다.
   changes:
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-ci')
     runs-on: ubuntu-24.04
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
@@ -63,8 +66,9 @@ jobs:
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
           echo "extract=$extract" | tee -a "$GITHUB_OUTPUT"
 
-  # 문서 링크 검사는 바뀐 파일과 상관없이 항상 돌린다.
+  # 문서 링크 검사는 바뀐 파일과 상관없이 항상 돌린다(PR의 skip-ci 라벨 제외).
   docs:
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-ci')
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,7 +148,7 @@ jobs:
       - run: npx --prefix tools/extract tsc --noEmit -p tools/extract
 
   # main 보호 규칙이 필수로 요구하는 마무리 작업. 위 작업 중 하나라도 실패하거나 취소되면 실패한다.
-  # 바뀐 파일 때문에 건너뛴 작업은 통과로 본다. 작업을 추가하면 needs에도 넣는다.
+  # 바뀐 파일이나 skip-ci 라벨 때문에 건너뛴 작업은 통과로 본다. 작업을 추가하면 needs에도 넣는다.
   ci-ok:
     if: always()
     needs: [changes, docs, windows, windows-release, ubuntu, extract]
@@ -152,7 +156,11 @@ jobs:
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          SKIPPED: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'skip-ci') }}
         run: |
+          if [[ "$SKIPPED" == true ]]; then
+            echo "skip-ci 라벨로 PR CI를 건너뛰었습니다."
+          fi
           echo "작업 결과: $RESULTS"
           for result in $RESULTS; do
             case "$result" in
