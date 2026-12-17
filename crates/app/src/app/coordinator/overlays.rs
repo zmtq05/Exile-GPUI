@@ -24,7 +24,7 @@ use super::{
         windows::{PANEL_GUIDE, reset_wheel},
     },
     Coordinator,
-    lab::in_lab,
+    lab::{LabState, in_lab},
 };
 use crate::ui::{
     acquire_popup::AcquireWindow,
@@ -336,14 +336,16 @@ struct HintHold {
 }
 
 enum PictureSource {
-    Layout(AreaId),
+    Layout { area: AreaId, seed: Option<u64> },
     Hint { page: u64, area: u64 },
 }
 
 impl PictureSource {
-    fn capture(session: &Session, layout: bool) -> Option<Self> {
+    fn capture(session: &Session, layout: bool, lab: &LabState) -> Option<Self> {
         if layout {
-            return session.last_area_for_omni().cloned().map(Self::Layout);
+            let area = session.last_area_for_omni()?.clone();
+            let seed = lab.area_seed(area.as_str());
+            return Some(Self::Layout { area, seed });
         }
         Some(Self::Hint {
             page: session.guide_page_generation(),
@@ -351,9 +353,11 @@ impl PictureSource {
         })
     }
 
-    fn matches(&self, session: &Session) -> bool {
+    fn matches(&self, session: &Session, lab: &LabState) -> bool {
         match self {
-            Self::Layout(area) => session.last_area_for_omni() == Some(area),
+            Self::Layout { area, seed } => {
+                session.last_area_for_omni() == Some(area) && lab.area_seed(area.as_str()) == *seed
+            }
             Self::Hint { page, area } => {
                 *page == session.guide_page_generation() && *area == session.area_generation()
             }
@@ -393,7 +397,10 @@ impl HintHold {
         {
             self.replacing.extend(windows);
         }
-        self.source = None;
+        // 교체할 배치도가 남아 있으면 새 그림을 기다리는 동안에도 지역을 확인한다.
+        if let Some(PictureSource::Hint { .. }) = self.source {
+            self.source = None;
+        }
     }
 
     fn close(mut self, cx: &mut AsyncApp) {
@@ -623,41 +630,47 @@ impl Coordinator {
     }
 
     pub(super) fn handle_layout_action(&mut self, cx: &mut AsyncApp, action: LayoutAction) {
-        let Some(zone) = self.model.read_with(cx, |model, _| {
-            model
-                .session
-                .last_area_for_omni()
-                .map(|area| area.as_str().to_owned())
-        }) else {
-            return;
-        };
-        let key = (zone.to_ascii_lowercase(), self.lab.area_seed(&zone));
         let guide_hint = &mut self.overlays.guide_hint;
-        let Some(files) = guide_hint
-            .holds()
-            .find_map(|hold| hold.layout_window()?.layout_files().map(<[_]>::to_vec))
-        else {
-            return;
-        };
-        let changed = guide_hint.picks.update(key, |pick| match action {
-            LayoutAction::Key(key) => pick.press(&files, key),
-            LayoutAction::Rotate { variant, clockwise } => {
-                pick.turn(&variant, |turn| turn.rotated(clockwise));
-                true
-            }
-            LayoutAction::Mirror { variant } => {
-                pick.turn(&variant, Orientation::mirrored);
-                true
-            }
-            LayoutAction::Reset => std::mem::take(pick) != LayoutPick::default(),
-        });
-        if changed {
-            for hold in guide_hint.holds() {
-                if hold.layout_window().is_some() {
-                    hold.reload();
+        let lab = &self.lab;
+        self.model.read_with(cx, |model, _| {
+            let session = &model.session;
+            let Some(area) = session.last_area_for_omni() else {
+                return;
+            };
+            let current = |hold: &HintHold| {
+                hold.source
+                    .as_ref()
+                    .is_some_and(|source| source.matches(session, lab))
+            };
+            let Some(files) = guide_hint
+                .holds()
+                .filter(|hold| current(hold))
+                .find_map(|hold| hold.layout_window()?.layout_files().map(<[_]>::to_vec))
+            else {
+                return;
+            };
+            let zone = area.as_str();
+            let key = (zone.to_ascii_lowercase(), lab.area_seed(zone));
+            let changed = guide_hint.picks.update(key, |pick| match action {
+                LayoutAction::Key(key) => pick.press(&files, key),
+                LayoutAction::Rotate { variant, clockwise } => {
+                    pick.turn(&variant, |turn| turn.rotated(clockwise));
+                    true
+                }
+                LayoutAction::Mirror { variant } => {
+                    pick.turn(&variant, Orientation::mirrored);
+                    true
+                }
+                LayoutAction::Reset => std::mem::take(pick) != LayoutPick::default(),
+            });
+            if changed {
+                for hold in guide_hint.holds().filter(|hold| current(hold)) {
+                    if hold.layout_window().is_some() {
+                        hold.reload();
+                    }
                 }
             }
-        }
+        });
     }
 
     fn sync_picture(&mut self, cx: &mut AsyncApp, guide_was_shown: bool, layout: bool) -> bool {
@@ -679,7 +692,7 @@ impl Coordinator {
         if let Some(source) = &hold.source
             && !self
                 .model
-                .read_with(cx, |model, _| source.matches(&model.session))
+                .read_with(cx, |model, _| source.matches(&model.session, &self.lab))
         {
             hold.close(cx);
             return false;
@@ -746,7 +759,7 @@ impl Coordinator {
                         .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
                     let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
                         let session = &model.session;
-                        hold.source = PictureSource::capture(session, layout);
+                        hold.source = PictureSource::capture(session, layout, &self.lab);
                         let zone = (include_layout && layouts_on && !session.in_town())
                             .then(|| session.last_area_for_omni())
                             .flatten()
@@ -996,24 +1009,37 @@ mod tests {
         assert!(matches!(slot, OverlaySlot::Closed));
     }
 
-    #[test]
-    fn held_zone_layout_survives_f4_in_the_same_act_until_area_change() {
-        use exile_core::{input::Action, log::LogEvent};
-        let mut session = crate::app::tests::reconnect_session(Default::default());
-        let enter = |area: &str| LogEvent::AreaGenerated {
+    fn enter_layout_area(
+        session: &mut Session,
+        lab: &mut LabState,
+        area: &str,
+        seed: Option<u64>,
+        now: u32,
+    ) {
+        let event = exile_core::log::LogEvent::AreaGenerated {
             area: area.into(),
             level: 1,
-            seed: None,
+            seed,
         };
-        session.apply_log(&enter("1_1_1"), 0);
+        session.apply_log(&event, now);
+        lab.on_log(&event);
+    }
+
+    #[test]
+    fn held_zone_layout_survives_f4_in_the_same_act_until_area_change() {
+        use exile_core::input::Action;
+        let mut session = crate::app::tests::reconnect_session(Default::default());
+        let home = tempfile::tempdir().unwrap();
+        let mut lab = LabState::new(home.path());
+        enter_layout_area(&mut session, &mut lab, "1_1_1", Some(1), 0);
         let app = gpui::TestAppContext::single();
         let mut cx = app.to_async();
         let mut pictures = GuideHint::default();
         pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
         let hold = pictures.layout.hold.as_mut().unwrap();
-        hold.source = PictureSource::capture(&session, true);
+        hold.source = PictureSource::capture(&session, true, &lab);
         let layout = hold.source.as_ref().unwrap();
-        let hint = PictureSource::capture(&session, false).unwrap();
+        let hint = PictureSource::capture(&session, false, &lab).unwrap();
         let page = session.guide_page_generation();
         let act = session.displayed().act;
         session.apply_action(
@@ -1025,10 +1051,67 @@ mod tests {
         );
         assert_eq!(session.displayed().act, act);
         assert_ne!(session.guide_page_generation(), page);
-        assert!(layout.matches(&session));
-        assert!(!hint.matches(&session));
-        session.apply_log(&enter("1_1_9a"), 200);
-        assert!(!layout.matches(&session));
+        assert!(layout.matches(&session, &lab));
+        assert!(!hint.matches(&session, &lab));
+        enter_layout_area(&mut session, &mut lab, "1_1_9a", Some(1), 200);
+        assert!(!layout.matches(&session, &lab));
+    }
+
+    #[test]
+    fn held_zone_layout_tracks_its_exact_area_and_seed() {
+        let home = tempfile::tempdir().unwrap();
+        for (second_area, first_seed, second_seed, expected) in [
+            ("1_1_9a", Some(1), Some(1), true),
+            ("1_1_9a", Some(1), Some(2), false),
+            ("1_1_9a", Some(1), None, false),
+            ("1_1_9a", None, Some(1), false),
+            ("1_1_9a", None, None, true),
+            ("1_1_9A", Some(1), Some(1), false),
+            ("1_1_1", None, None, false),
+        ] {
+            let mut session = crate::app::tests::reconnect_session(Default::default());
+            let mut lab = LabState::new(home.path());
+            enter_layout_area(&mut session, &mut lab, "1_1_9a", first_seed, 0);
+            let source = PictureSource::capture(&session, true, &lab).unwrap();
+            enter_layout_area(&mut session, &mut lab, second_area, second_seed, 100);
+            assert_eq!(
+                source.matches(&session, &lab),
+                expected,
+                "{second_area}: {first_seed:?} → {second_seed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reloading_a_layout_keeps_its_guard_until_the_old_window_is_closed() {
+        let mut session = crate::app::tests::reconnect_session(Default::default());
+        let home = tempfile::tempdir().unwrap();
+        let mut lab = LabState::new(home.path());
+        enter_layout_area(&mut session, &mut lab, "1_1_1", Some(1), 0);
+        let hold = |layout| HintHold {
+            generation: 1,
+            source: PictureSource::capture(&session, layout, &lab),
+            stage: HintStage::Shown(Vec::new()),
+            replacing: Vec::new(),
+        };
+        let mut layout = hold(true);
+        let mut hint = hold(false);
+        layout.reload();
+        hint.reload();
+        assert!(
+            layout
+                .source
+                .as_ref()
+                .is_some_and(|source| source.matches(&session, &lab))
+        );
+        assert!(hint.source.is_none());
+        enter_layout_area(&mut session, &mut lab, "1_1_1", Some(2), 100);
+        assert!(
+            layout
+                .source
+                .as_ref()
+                .is_some_and(|source| !source.matches(&session, &lab))
+        );
     }
 
     #[test]
