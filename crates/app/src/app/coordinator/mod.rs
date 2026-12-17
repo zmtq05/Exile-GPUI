@@ -703,7 +703,6 @@ pub(super) fn start(
     Ok(())
 }
 
-/// Statistics cover the newest 32 MiB of the file, about 200,000 runs.
 const MAP_HISTORY_CAP: usize = 32 * 1024 * 1024;
 
 fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<(Vec<MapRunRecord>, MapHistoryStats)> {
@@ -712,14 +711,18 @@ fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<(Vec<MapRunRecord>,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(error) => return Err(error),
     };
-    let truncated = file.metadata()?.len() > cap as u64;
-    if truncated {
-        file.seek(SeekFrom::End(-(cap as i64)))?;
-    }
+    let first_row_is_partial = if file.metadata()?.len() > cap as u64 {
+        file.seek(SeekFrom::End(-(cap as i64) - 1))?;
+        let mut byte_before_tail = [0];
+        file.read_exact(&mut byte_before_tail)?;
+        byte_before_tail[0] != b'\n'
+    } else {
+        false
+    };
 
     let mut bytes = Vec::new();
     file.take(cap as u64).read_to_end(&mut bytes)?;
-    let tail = if truncated {
+    let tail = if first_row_is_partial {
         let Some(first_newline) = bytes.iter().position(|&byte| byte == b'\n') else {
             return Ok(Default::default());
         };
@@ -737,6 +740,33 @@ fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<(Vec<MapRunRecord>,
 mod tests {
     use super::read_map_runs_tail;
     use std::fs;
+
+    #[test]
+    fn map_history_tail_keeps_a_row_starting_at_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let older = "old,MapSyntheticOld,MapSyntheticOld,80,10,0,1";
+        let first = "first,MapSyntheticFirst,MapSyntheticFirst,81,20,1,2";
+        let newest = "new,MapSyntheticNew,MapSyntheticNew,82,30,0,1";
+
+        for (line_end, file_end) in [("\n", "\n"), ("\n", ""), ("\r\n", "\r\n"), ("\r\n", "")] {
+            let tail = format!("{first}{line_end}{newest}{file_end}");
+            fs::write(&path, format!("{older}{line_end}{tail}")).unwrap();
+
+            let (runs, stats) = read_map_runs_tail(&path, tail.len()).unwrap();
+            assert_eq!(
+                stats.total().runs,
+                2,
+                "line_end={line_end:?}, file_end={file_end:?}"
+            );
+            assert_eq!(
+                runs.iter()
+                    .map(|run| run.area_id.as_str())
+                    .collect::<Vec<_>>(),
+                ["MapSyntheticNew", "MapSyntheticFirst"],
+            );
+        }
+    }
 
     #[test]
     fn map_history_tail_skips_the_split_utf8_row() {
