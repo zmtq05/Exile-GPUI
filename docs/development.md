@@ -87,7 +87,7 @@ cargo test -p exile-platform --test hook_thread -- --ignored
 cargo test -p exile-app --lib attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect -- --ignored
 ```
 
-앱의 수동 시험은 열린 지도 정보 창을 훅 스레드 종료 전에 닫고 다시 연결할 수 있는지 확인합니다. [시험 코드](../crates/app/src/app/tests.rs)
+앱의 수동 시험은 열린 지도 정보 창을 훅 스레드 종료 전에 닫고 다시 연결할 수 있는지 확인합니다. [시험 코드](../crates/app/src/app/tests/settings_and_hooks.rs)
 
 ## 데이터 팩 빌드
 
