@@ -311,6 +311,7 @@ pub struct SettingsWindow {
     modal_active_slot: u8,
     poe1: bool,
     dialogue_to_chat: Option<bool>,
+    _dialogue_to_chat_read: Task<()>,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
     filtered_fonts: Vec<usize>,
@@ -403,17 +404,7 @@ impl SizeAnchor {
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
 
 impl SettingsWindow {
-    pub fn new(
-        settings: Entity<SettingsStore>,
-        session: Entity<SessionModel>,
-        fonts: Vec<String>,
-        section: SettingsSection,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let live = settings.read(cx).live().clone();
-        let game = session.read(cx).session.game();
-        let poe1 = game == Game::Poe1;
+    fn read_dialogue_to_chat(game: Game, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |view, cx| {
             let dialogue_to_chat = cx
                 .background_executor()
@@ -425,12 +416,27 @@ impl SettingsWindow {
                 })
                 .await;
             view.update(cx, |view, cx| {
-                view.dialogue_to_chat = dialogue_to_chat;
-                cx.notify();
+                if view.dialogue_to_chat != dialogue_to_chat {
+                    view.dialogue_to_chat = dialogue_to_chat;
+                    cx.notify();
+                }
             })
             .ok();
         })
-        .detach();
+    }
+
+    pub fn new(
+        settings: Entity<SettingsStore>,
+        session: Entity<SessionModel>,
+        fonts: Vec<String>,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let live = settings.read(cx).live().clone();
+        let game = session.read(cx).session.game();
+        let poe1 = game == Game::Poe1;
+        let dialogue_to_chat_read = Self::read_dialogue_to_chat(game, cx);
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
         let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
         let size_input =
@@ -541,7 +547,10 @@ impl SettingsWindow {
                 this.search.save_finished(result, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() {
+                if window.is_window_active() {
+                    this._dialogue_to_chat_read =
+                        Self::read_dialogue_to_chat(this.edits.pending.game(), cx);
+                } else {
                     this.close_menu(cx);
                     this.cancel_search_button_action();
                     this.finish_size_press(window, cx);
@@ -594,6 +603,7 @@ impl SettingsWindow {
             live,
             poe1,
             dialogue_to_chat: None,
+            _dialogue_to_chat_read: dialogue_to_chat_read,
             fonts,
             font_search_keys,
             filtered_fonts,
