@@ -385,6 +385,7 @@ impl GuideHintPictures {
     ) -> Div {
         let interactive = self.on_action.is_some();
         let picture = div()
+            .debug_selector(move || format!("layout-picture-{index}"))
             .relative()
             .flex_none()
             .w(px(item.size.0 * to_logical))
@@ -464,13 +465,17 @@ impl GuideHintPictures {
             ]
         });
         // 번호는 왼쪽 위, 조작 버튼은 오른쪽 아래에 둔다. 큰 글꼴에서 한 줄에 두면 좁은 그림에서 겹친다.
+        // 버튼 줄이 그림보다 넓으면 위로 접어 그림(창) 밖으로 나가지 않게 한다.
         picture.child(
             div()
                 .debug_selector(move || format!("layout-controls-{index}"))
                 .absolute()
                 .bottom(metrics.inset)
+                .left(metrics.inset)
                 .right(metrics.inset)
                 .flex()
+                .flex_wrap()
+                .justify_end()
                 .gap(metrics.inset)
                 .children(reset)
                 .children(turns.into_iter().flatten()),
@@ -910,7 +915,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
-        // 배율 125%에서 160×280px. 시험용 글자 폭으로는 번호와 조작 버튼을 한 줄에 둘 수 없는 폭이다.
+        // 배율 125%에서 160×280px. 시험용 글자 폭으로는 번호와 조작 버튼을, 버튼끼리도 한 줄에 둘 수 없는 폭이다.
         image::RgbImage::new(200, 350).save(&path).unwrap();
         let view = LayoutView {
             shown: vec![shown(false, Some(1), Orientation::default())],
@@ -932,9 +937,19 @@ mod tests {
         let (_, cx) = app.add_window_view(|_, _| pictures);
         cx.simulate_scale_factor_change(1.25);
         cx.run_until_parked();
+        let picture = cx.debug_bounds("layout-picture-0").unwrap();
         let key = cx.debug_bounds("layout-key-0").unwrap();
-        let controls = cx.debug_bounds("layout-controls-0").unwrap();
-        assert!(cx.debug_bounds("layout-reset").is_some());
-        assert!(!key.intersects(&controls), "{key:?} {controls:?}");
+        let reset = cx.debug_bounds("layout-reset").unwrap();
+        let rotate = cx.debug_bounds("layout-rotate-0").unwrap();
+        let mirror = cx.debug_bounds("layout-mirror-0").unwrap();
+        for button in [reset, rotate, mirror] {
+            assert!(!key.intersects(&button), "{key:?} {button:?}");
+            assert!(
+                button.left() >= picture.left() && button.right() <= picture.right(),
+                "{picture:?} {button:?}"
+            );
+        }
+        // 한 줄에 들어가지 않는 폭이라 버튼 줄이 접혔다.
+        assert!(reset.bottom() <= mirror.top());
     }
 }
