@@ -824,8 +824,8 @@ impl CharacterSettings {
         let mut character = column()
             .flex_shrink_0()
             .child(
-                widgets::section_rule("저장된 가이드", theme, scale).child(
-                    button("가이드 추가", CharacterEvent::Add, can_add)
+                widgets::section_rule("저장된 슬롯", theme, scale).child(
+                    button("슬롯 추가", CharacterEvent::Add, can_add)
                         .debug_selector(|| "character-add-guide".into()),
                 ),
             )
@@ -854,12 +854,20 @@ impl CharacterSettings {
                     })
                     .child(notice.text.clone())
             }))
-            .child(widgets::section_rule("활성 가이드", theme, scale))
+            .child(widgets::section_rule("활성 슬롯", theme, scale))
             .child(card);
         if let Some(pob) = session.active_pob() {
             character = character.child(
-                widgets::section_rule("빌드 선택", theme, scale)
-                    .debug_selector(|| "character-build-section".into()),
+                widgets::section_rule(
+                    if poe1 {
+                        "PoB 스킬 세트 / 트리"
+                    } else {
+                        "PoB 스킬 세트"
+                    },
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "character-build-section".into()),
             );
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)

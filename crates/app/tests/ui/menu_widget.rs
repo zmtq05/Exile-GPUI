@@ -54,7 +54,7 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
         (
             "가이드",
             "menu-corner-가이드",
-            &[("빌드 선택", "menu-corner-빌드 선택")],
+            &[("슬롯 선택", "menu-corner-슬롯 선택")],
         ),
         (
             "타이머",

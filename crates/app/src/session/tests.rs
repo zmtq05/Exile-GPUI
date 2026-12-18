@@ -532,14 +532,14 @@ fn adding_a_guide_selects_a_new_empty_guide_until_nine_are_saved() {
 
     assert_eq!(session.add_slot().unwrap(), 1);
     assert_eq!(session.active_slot(), 1);
-    assert_eq!(session.slot_summaries()[0].label, "새 가이드");
+    assert_eq!(session.slot_summaries()[0].label, "이름 없음");
     assert_eq!(session.take_slot_saves()[0].slot, 1);
     for expected in 3..=9 {
         assert_eq!(session.add_slot().unwrap(), expected);
     }
     assert_eq!(
         session.add_slot().unwrap_err().text,
-        "가이드 9개가 모두 저장되어 있습니다"
+        "슬롯 9개가 모두 차 있습니다"
     );
     assert_eq!(session.active_slot(), 9);
 }
@@ -1563,14 +1563,14 @@ fn a_new_character_on_a_bound_slot_offers_to_restart_the_build() {
     assert_eq!(notices[0].text, "현재 캐릭터: FixtureNew (Lv.2)");
     assert_eq!(
         notices[0].detail.as_deref(),
-        Some(format!("사용 중인 빌드: FixtureOld  {act}막").as_str()),
+        Some(format!("사용 중인 슬롯: FixtureOld  {act}막").as_str()),
         "a slot without a guide name or PoB goes by its character"
     );
     assert_eq!(
         notices[0].actions,
         [
             NoticeAction::StartNewRun { token },
-            NoticeAction::SwitchBuild { token }
+            NoticeAction::SwitchSlot { token }
         ]
     );
     // The slot keeps its character until the player answers.
@@ -1684,7 +1684,7 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     assert_eq!(notices.len(), 1);
     assert_eq!(
         notices[0].detail.as_deref(),
-        Some("사용 중인 빌드: FixtureThird  1막")
+        Some("사용 중인 슬롯: FixtureThird  1막")
     );
     assert!(session.start_new_run(first_offer).is_err());
     assert_eq!(session.active_state().character_name, "FixtureThird");
@@ -1693,7 +1693,7 @@ fn a_waiting_character_binds_only_to_the_slot_picked_for_it() {
     session.bank.current_mut().writable = false;
     assert_eq!(
         session.pending_new_run_notice().unwrap().actions,
-        [NoticeAction::SwitchBuild {
+        [NoticeAction::SwitchSlot {
             token: second_offer
         }]
     );

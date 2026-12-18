@@ -517,25 +517,25 @@ fn missing_pob_gem_notice_offers_guide_selection_only_when_enabled() {
     assert_eq!(
         notice.actions,
         [
-            NoticeAction::OpenGuideSelect,
+            NoticeAction::OpenSlotSelect,
             NoticeAction::DismissMissingPob
         ]
     );
-    assert_eq!(NoticeAction::OpenGuideSelect.label(), "빌드 선택");
+    assert_eq!(NoticeAction::OpenSlotSelect.label(), "슬롯 선택");
 
     let mut queue = NoticeQueue::default();
     let first = queue.push(notice.clone(), None);
     let latest = queue.push(notice.clone(), None);
-    assert_eq!(queue.choose(first, NoticeAction::OpenGuideSelect), None);
+    assert_eq!(queue.choose(first, NoticeAction::OpenSlotSelect), None);
     assert_eq!(
         queue.choose(latest, NoticeAction::DismissMissingPob),
         Some(NoticeAction::DismissMissingPob)
     );
-    assert_eq!(queue.choose(latest, NoticeAction::OpenGuideSelect), None);
+    assert_eq!(queue.choose(latest, NoticeAction::OpenSlotSelect), None);
     let latest = queue.push(notice, None);
     assert_eq!(
-        queue.choose(latest, NoticeAction::OpenGuideSelect),
-        Some(NoticeAction::OpenGuideSelect)
+        queue.choose(latest, NoticeAction::OpenSlotSelect),
+        Some(NoticeAction::OpenSlotSelect)
     );
 
     let guide_disabled = gem_link_groups(None, &target, &PACK, false).unwrap_err();

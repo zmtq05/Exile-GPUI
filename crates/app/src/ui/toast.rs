@@ -191,13 +191,13 @@ impl NoticeQueue {
     pub(crate) fn sync_new_run(&mut self, current: Option<u64>) {
         self.items.retain(|entry| {
             !entry.notice.actions.iter().any(|action| match action {
-                NoticeAction::StartNewRun { token } | NoticeAction::SwitchBuild { token } => {
+                NoticeAction::StartNewRun { token } | NoticeAction::SwitchSlot { token } => {
                     Some(*token) != current
                 }
                 NoticeAction::GuideCopy(_)
                 | NoticeAction::RestartDatapack
                 | NoticeAction::DismissDatapack
-                | NoticeAction::OpenGuideSelect
+                | NoticeAction::OpenSlotSelect
                 | NoticeAction::DismissMissingPob => false,
             })
         });

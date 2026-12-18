@@ -175,7 +175,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "game_passive_tree" => "패시브 트리",
         "universal" => "범용 목록",
         "toggle_guide" => "가이드 표시",
-        "toggle_guide_select" => "빌드 선택",
+        "toggle_guide_select" => "슬롯 선택",
         "toggle_settings" => "설정 창",
         "menu_widget" => "빠른 메뉴 열기",
         "toggle_debug" => "디버그 패널",

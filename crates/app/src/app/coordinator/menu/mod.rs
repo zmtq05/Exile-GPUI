@@ -443,7 +443,7 @@ impl Coordinator {
                             NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {
                                 return true;
                             }
-                            NoticeAction::OpenGuideSelect => {
+                            NoticeAction::OpenSlotSelect => {
                                 let opened = self.model.read_with(cx, |model, _| {
                                     self.slots.borrow_mut().open_for_missing_pob(
                                         &model.session,
@@ -472,7 +472,7 @@ impl Coordinator {
                                     }
                                 }
                             }
-                            NoticeAction::SwitchBuild { .. } => {
+                            NoticeAction::SwitchSlot { .. } => {
                                 let allowed = !self.calibration.is_active()
                                     && self
                                         .model

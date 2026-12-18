@@ -71,7 +71,7 @@ fn inactive_import_target(session: &Session, token: ImportToken) -> Option<Strin
     // Only the target's authored name can appear in the result.
     let name = single_line(session.slot_state(slot)?.guide_name.trim());
     Some(if name.is_empty() {
-        format!("{slot}번 가이드")
+        format!("{slot}번 슬롯")
     } else {
         format!("{name} ({slot}번)")
     })
@@ -468,7 +468,7 @@ mod tests {
     fn switched_settings_import_identifies_the_target_in_success_and_failure_feedback() {
         for (name, open_settings, prefix) in [
             ("보스용", Some(1), "보스용 (2번): "),
-            ("", Some(1), "2번 가이드: "),
+            ("", Some(1), "2번 슬롯: "),
             ("보스용", None, ""),
         ] {
             let (mut slots, mut session) = fixture();
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn settings_import_failure_clears_the_last_successful_import_or_copy() {
         let (mut slots, mut session) = fixture();
-        session.rename_slot(1, "활성 가이드").unwrap();
+        session.rename_slot(1, "활성 슬롯").unwrap();
         let route = ImportErrorRoute::SettingsLine;
         let token = start_import(&mut slots, &mut session);
         let value = imported(&session, &[]);

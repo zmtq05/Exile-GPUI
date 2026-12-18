@@ -258,7 +258,7 @@ impl Render for MenuWidget {
                 None,
             ],
             Some(Submenu::Guide) => [
-                Some((feature::GUIDE_SELECT, Some(Command::GuideSelect))),
+                Some((feature::SLOT_SELECT, Some(Command::GuideSelect))),
                 None,
                 None,
                 Some((feature::GUIDE, None)),

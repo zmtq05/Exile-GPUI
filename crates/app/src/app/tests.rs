@@ -202,7 +202,7 @@ fn gem_pob_prompt_tracks_import_and_slot_selection() {
     let mut session = reconnect_session(SlotState::default());
     let mut notices = NoticeQueue::default();
     let mut other = UiNotice::new("unrelated", "합성 알림", NoticeLevel::Info);
-    other.actions.push(NoticeAction::OpenGuideSelect);
+    other.actions.push(NoticeAction::OpenSlotSelect);
     let unrelated = notices.push(other, None);
     let prompt = notices.push(UiNotice::missing_gem_pob(true), None);
     notices.sync_gem_pob_help(session.gem_pob_help_available());
@@ -229,7 +229,7 @@ fn gem_pob_prompt_tracks_import_and_slot_selection() {
     ));
     notices.sync_gem_pob_help(session.gem_pob_help_available());
     assert!(notices.get(prompt).is_none());
-    assert_eq!(notices.choose(prompt, NoticeAction::OpenGuideSelect), None);
+    assert_eq!(notices.choose(prompt, NoticeAction::OpenSlotSelect), None);
 
     session.select_slot(2).unwrap();
     let prompt = notices.push(UiNotice::missing_gem_pob(true), None);
@@ -238,7 +238,7 @@ fn gem_pob_prompt_tracks_import_and_slot_selection() {
     session.select_slot(1).unwrap();
     notices.sync_gem_pob_help(session.gem_pob_help_available());
     assert!(notices.get(prompt).is_none());
-    assert_eq!(notices.choose(prompt, NoticeAction::OpenGuideSelect), None);
+    assert_eq!(notices.choose(prompt, NoticeAction::OpenSlotSelect), None);
     assert!(notices.get(unrelated).is_some());
 }
 
@@ -256,7 +256,7 @@ fn gem_pob_prompt_clears_when_guide_is_disabled_but_plain_notice_remains() {
 
     notices.sync_gem_pob_help(session.gem_pob_help_available());
     assert_eq!(
-        notices.choose(actionable, NoticeAction::OpenGuideSelect),
+        notices.choose(actionable, NoticeAction::OpenSlotSelect),
         None
     );
     assert!(notices.get(actionable).is_none());
@@ -3743,11 +3743,11 @@ fn only_the_current_new_character_offer_stays_on_screen() {
 
     let mut notices = NoticeQueue::default();
     let old = notices.push(
-        UiNotice::new_character(1, "가상캐릭", 2, "가상 빌드", true),
+        UiNotice::new_character(1, "가상캐릭", 2, "가상 슬롯", true),
         None,
     );
     let current = notices.push(
-        UiNotice::new_character(2, "가상캐릭", 2, "가상 빌드", true),
+        UiNotice::new_character(2, "가상캐릭", 2, "가상 슬롯", true),
         None,
     );
     let unrelated = notices.push(
@@ -3765,7 +3765,7 @@ fn only_the_current_new_character_offer_stays_on_screen() {
 
     // An offer without a restart button goes too.
     let switch_only = notices.push(
-        UiNotice::new_character(2, "가상캐릭", 2, "가상 빌드", false),
+        UiNotice::new_character(2, "가상캐릭", 2, "가상 슬롯", false),
         None,
     );
     notices.sync_new_run(Some(2));

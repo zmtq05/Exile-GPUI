@@ -13,9 +13,9 @@ use super::{
 };
 
 const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
-const ADD: &str = "PoB 붙여넣어 새 빌드";
+const ADD: &str = "PoB로 슬롯 추가";
 const ADDING: &str = "붙여넣는 중";
-const FULL: &str = "슬롯이 가득 찼어요";
+const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
 const NO_CHARACTER: &str = "캐릭터 없음";
 const SLOTS: usize = 9;
@@ -101,7 +101,7 @@ impl Render for GuideSelect {
             })
         };
         let header = widgets::overlay_header(
-            feature::GUIDE_SELECT,
+            feature::SLOT_SELECT,
             Some(format!("{}/{SLOTS}", rows.len()).into()),
             theme,
             scale,
@@ -122,7 +122,7 @@ impl Render for GuideSelect {
             .gap(theme.px(ROW_GAP, scale))
             .when(rows.is_empty(), |list| {
                 list.child(widgets::empty_state_with_hint(
-                    "선택할 빌드가 없습니다",
+                    "저장된 슬롯이 없습니다",
                     EMPTY_HINT,
                     theme,
                     scale,
@@ -207,10 +207,9 @@ fn collision_hint(row: &SlotSummary, rows: &[SlotSummary]) -> Option<String> {
     }
     // The letter is local to these rows, not a slot number or creation order.
     let index = group.take_while(|other| other.number != row.number).count() as u8;
-    Some(format!("빌드 {}", char::from(b'A' + index)))
+    Some(format!("구분 {}", char::from(b'A' + index)))
 }
 
-/// Line one names the build, line two the character on it.
 fn slot_row(
     row: SlotSummary,
     active: bool,
