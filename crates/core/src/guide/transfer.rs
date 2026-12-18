@@ -11,6 +11,7 @@ use std::{
 };
 
 use super::sources::{SourceDirs, lock_copies, resolve_all};
+use super::view::act_number;
 use super::{Guide, GuideFile, check, parse_file};
 use crate::datapack::DataPack;
 use crate::state::{guide_copies::GuideCopies, store::update_atomic};
@@ -24,6 +25,7 @@ pub enum ImportError {
     NoGuide,
     DuplicateAct(u8),
     InvalidAct,
+    Separators,
     Diagnostics(Vec<Diagnostic>),
     Io(String),
 }
@@ -36,6 +38,9 @@ impl fmt::Display for ImportError {
             ),
             Self::DuplicateAct(act) => write!(f, "{act}막이 두 번 들어 있습니다"),
             Self::InvalidAct => f.write_str("막 번호는 1 이상이어야 합니다"),
+            Self::Separators => f.write_str(
+                "구분 줄의 막 번호가 내용과 맞지 않습니다. 내보낸 텍스트를 고치지 말고 그대로 붙여 넣으세요",
+            ),
             Self::Diagnostics(diagnostics) => write!(f, "가이드 오류 {}개", diagnostics.len()),
             Self::Io(error) => f.write_str(error),
         }
@@ -75,25 +80,30 @@ pub fn import_text(
     let target_dir = dirs.guide_dir.unwrap_or(dirs.user_dir);
     let mut imported: Vec<(GuideFile, &str)> = Vec::new();
     let mut diagnostics = Vec::new();
-    for chunk in split_acts(text) {
-        match chunk {
-            Ok((file, _)) if file.meta.act == 0 => return Err(ImportError::InvalidAct),
-            Ok((mut file, chunk)) => {
-                let act = file.meta.act;
-                if imported.iter().any(|(other, _)| other.meta.act == act) {
-                    return Err(ImportError::DuplicateAct(act));
-                }
-                file.path = target_dir.join(format!("act-{act}.toml"));
-                imported.push((file, chunk));
-            }
-            Err(chunk) => {
+    let chunks = match split_acts(text) {
+        Ok(chunks) => chunks,
+        Err(bad) if bad.is_empty() => return Err(ImportError::Separators),
+        Err(bad) => {
+            for chunk in bad {
                 let path = target_dir.join(match peek_act(chunk) {
                     Some(act) => format!("act-{act}.toml"),
                     None => "가져온 가이드".to_owned(),
                 });
                 diagnostics.extend(parse_file(&path, chunk).err().unwrap_or_default());
             }
+            return Err(ImportError::Diagnostics(diagnostics));
         }
+    };
+    for (mut file, chunk) in chunks {
+        let act = file.meta.act;
+        if act == 0 {
+            return Err(ImportError::InvalidAct);
+        }
+        if imported.iter().any(|(other, _)| other.meta.act == act) {
+            return Err(ImportError::DuplicateAct(act));
+        }
+        file.path = target_dir.join(format!("act-{act}.toml"));
+        imported.push((file, chunk));
     }
     if !diagnostics.is_empty() {
         return Err(ImportError::Diagnostics(diagnostics));
@@ -177,48 +187,90 @@ fn rollback(written: &[(&Path, Option<&Path>)], error: String) -> String {
     }
 }
 
-/// 구분 줄을 막 경계 후보로 보고, 가이드로 파싱되는 가장 짧은 조각씩 자른다.
-/// 여러 줄 문자열 안의 구분 줄에서 자르면 앞 조각이 파싱되지 않으므로 다음 후보로 넘어간다.
-/// 어느 후보에서도 파싱되지 않는 조각은 첫 후보까지 잘라 `Err`로 돌려준다.
+/// 내보낸 텍스트를 구분 줄로 나눠 막 파일과 그 원문을 돌려준다.
+///
+/// 구분 줄은 `{SEPARATOR}act-N.toml ====` 전체가 한 줄인 것만 후보로 본다. 각 조각이 가이드로
+/// 파싱되고 `meta.act`가 앞 구분 줄의 `N`과 같도록 나누는 방법을 찾으므로, 문자열이나 주석에
+/// 같은 줄이 있어도 막 내용이 다른 막으로 옮겨지지 않는다. 첫 구분 줄 앞에 내용이 있거나
 /// 구분 줄이 없으면 텍스트 전체를 막 파일 하나로 본다.
-fn split_acts(text: &str) -> Vec<Result<(GuideFile, &str), &str>> {
+///
+/// 실패하면 구분 줄마다 나눈 조각 가운데 파싱되지 않는 것을 `Err`로 돌려준다. 모두 파싱되면
+/// 막 번호가 맞지 않는 것이므로 빈 목록이다.
+fn split_acts(text: &str) -> Result<Vec<(GuideFile, &str)>, Vec<&str>> {
     let mut marks = Vec::new();
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
-        if line.starts_with(SEPARATOR) {
-            marks.push((offset, offset + line.len()));
+        if let Some(act) = separator_act(line) {
+            marks.push((offset, offset + line.len(), act));
         }
         offset += line.len();
     }
-    let mut start = 0;
-    if let Some(&(first, body)) = marks.first()
-        && text[..first].trim().is_empty()
+    if marks
+        .first()
+        .is_none_or(|&(first, _, _)| !text[..first].trim().is_empty())
     {
-        start = body;
-        marks.remove(0);
-    }
-    marks.push((text.len(), text.len()));
-    let mut chunks = Vec::new();
-    let mut next = 0;
-    while next < marks.len() {
-        if text[start..].trim().is_empty() {
-            break;
+        if text.trim().is_empty() {
+            return Ok(Vec::new());
         }
-        let parsed = marks[next..]
-            .iter()
-            .enumerate()
-            .find_map(|(skip, &(end, _))| {
-                let chunk = &text[start..end];
-                parse_file(Path::new(""), chunk)
-                    .ok()
-                    .map(|file| (next + skip, Ok((file, chunk))))
-            });
-        let (used, chunk) = parsed.unwrap_or((next, Err(&text[start..marks[next].0])));
-        chunks.push(chunk);
-        start = marks[used].1;
-        next = used + 1;
+        return match parse_file(Path::new(""), text) {
+            Ok(file) => Ok(vec![(file, text)]),
+            Err(_) => Err(vec![text]),
+        };
     }
-    chunks
+    let mut failed = vec![false; marks.len()];
+    if let Some(chunks) = partition(text, &marks, 0, &mut failed) {
+        return Ok(chunks);
+    }
+    let ends = marks.iter().skip(1).map(|&(start, _, _)| start);
+    let bad: Vec<&str> = marks
+        .iter()
+        .zip(ends.chain([text.len()]))
+        .map(|(&(_, body, _), end)| &text[body..end])
+        .filter(|chunk| parse_file(Path::new(""), chunk).is_err())
+        .collect();
+    Err(bad)
+}
+
+/// `marks[from]`부터 끝까지 나누는 방법을 찾는다. 실패한 시작점은 `failed`에 기억한다.
+fn partition<'a>(
+    text: &'a str,
+    marks: &[(usize, usize, u8)],
+    from: usize,
+    failed: &mut [bool],
+) -> Option<Vec<(GuideFile, &'a str)>> {
+    if from == marks.len() {
+        return Some(Vec::new());
+    }
+    if failed[from] {
+        return None;
+    }
+    let (_, body, act) = marks[from];
+    // 막 둘이 한 조각에 들어가면 [meta]가 겹쳐 파싱되지 않으므로, 긴 조각부터 보면 막 파일 하나 전체를 고른다.
+    for next in (from + 1..=marks.len()).rev() {
+        let end = marks.get(next).map_or(text.len(), |&(start, _, _)| start);
+        let chunk = &text[body..end];
+        let Ok(file) = parse_file(Path::new(""), chunk) else {
+            continue;
+        };
+        if file.meta.act != act {
+            continue;
+        }
+        if let Some(mut rest) = partition(text, marks, next, failed) {
+            rest.insert(0, (file, chunk));
+            return Some(rest);
+        }
+    }
+    failed[from] = true;
+    None
+}
+
+/// `{SEPARATOR}act-N.toml ====` 한 줄이면 `N`을 돌려준다.
+fn separator_act(line: &str) -> Option<u8> {
+    let name = line
+        .trim_end()
+        .strip_prefix(SEPARATOR)?
+        .strip_suffix(" ====")?;
+    act_number(name).filter(|act| *act > 0)
 }
 
 /// 문법 오류가 있어도 진단에 막 파일 이름을 붙이도록 `[meta]` 바로 아래의 `act = N`을 찾는다.
@@ -273,21 +325,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unparsable_chunks_split_at_each_separator() {
+    fn separator_needs_the_whole_line_and_a_positive_act() {
+        assert_eq!(
+            separator_act(&format!("{SEPARATOR}act-12.toml ====\r\n")),
+            Some(12)
+        );
+        for line in [
+            format!("{SEPARATOR}act-1.toml ==== 메모"),
+            format!("{SEPARATOR}정리"),
+            format!("{SEPARATOR}act-0.toml ===="),
+            format!("{SEPARATOR}act-01.toml ===="),
+        ] {
+            assert_eq!(separator_act(&line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn unparsable_text_reports_each_separated_chunk() {
         let text =
             format!("\n{SEPARATOR}act-1.toml ====\nact = 1\n{SEPARATOR}act-2.toml ====\nact = 2\n");
-        let chunks: Vec<_> = split_acts(&text)
-            .into_iter()
-            .map(Result::unwrap_err)
-            .collect();
-        assert_eq!(chunks, ["act = 1\n", "act = 2\n"]);
-        assert!(split_acts(" \n").is_empty());
-        let single: Vec<_> = split_acts("[meta]\n[meta]\n")
-            .into_iter()
-            .map(Result::unwrap_err)
-            .collect();
+        assert_eq!(split_acts(&text).unwrap_err(), ["act = 1\n", "act = 2\n"]);
+        assert!(split_acts(" \n").unwrap().is_empty());
         assert_eq!(
-            single,
+            split_acts("[meta]\n[meta]\n").unwrap_err(),
             ["[meta]\n[meta]\n"],
             "without separators the text is one file"
         );

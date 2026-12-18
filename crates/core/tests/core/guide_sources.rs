@@ -693,11 +693,10 @@ mod transfer {
         fs::read_to_string(fixture(&format!("guide/valid/act-{act}.toml"))).unwrap()
     }
 
-    fn bundle(files: &[&str]) -> String {
+    fn bundle(files: &[(u8, &str)]) -> String {
         files
             .iter()
-            .enumerate()
-            .map(|(i, body)| format!("{SEPARATOR}{} ====\n{body}", i + 1))
+            .map(|(act, body)| format!("{SEPARATOR}act-{act}.toml ====\n{body}"))
             .collect()
     }
 
@@ -782,7 +781,7 @@ mod transfer {
             assert!(import(&temp, false, text).is_err(), "{why}");
         }
         assert!(matches!(
-            import(&temp, false, &bundle(&[&valid(2), &valid(2)])),
+            import(&temp, false, &bundle(&[(2, &valid(2)), (2, &valid(2))])),
             Err(ImportError::DuplicateAct(2))
         ));
         let Err(ImportError::Diagnostics(diagnostics)) = import(&temp, false, &broken) else {
@@ -813,7 +812,7 @@ mod transfer {
             1,
         );
         assert_ne!(with_meta_line, valid(1));
-        let text = bundle(&[&with_meta_line, &valid(2)]);
+        let text = bundle(&[(1, &with_meta_line), (2, &valid(2))]);
         let to = Temp::new("meta-in-string");
         assert_eq!(import(&to, false, &text).unwrap(), [1, 2]);
         assert_eq!(
@@ -845,13 +844,52 @@ mod transfer {
     }
 
     #[test]
+    fn separator_like_comments_inside_an_act_stay_in_that_act() {
+        let marker = |line: &str| {
+            valid(1).replacen(
+                "id = \"coast-to-prison\"",
+                &format!("id = \"coast-to-prison\"\n{line}"),
+                1,
+            )
+        };
+        for act1 in [
+            marker(&format!("{SEPARATOR}정리")),
+            marker(&format!("{SEPARATOR}act-2.toml ====")),
+            marker(&format!("{SEPARATOR}act-1.toml ====")),
+        ] {
+            assert_ne!(act1, valid(1));
+            let from = Temp::new("separator-comment");
+            from.put("user/act-1.toml", &act1);
+            from.put("user/act-2.toml", &valid(2));
+            let to = Temp::new("separator-comment-import");
+            let text = export_text(&from.dirs(false)).unwrap();
+            assert_eq!(import(&to, false, &text).unwrap(), [1, 2], "{text}");
+            for (act, body) in [(1, &act1), (2, &valid(2))] {
+                let written = fs::read_to_string(to.2.join(format!("act-{act}.toml"))).unwrap();
+                assert_eq!(written.trim_end(), body.trim_end());
+            }
+        }
+    }
+
+    #[test]
+    fn mismatched_separator_act_is_rejected() {
+        let temp = Temp::new("separator-mismatch");
+        let text = format!("{SEPARATOR}act-3.toml ====\n{}", valid(1));
+        assert!(matches!(
+            import(&temp, false, &text),
+            Err(ImportError::Separators)
+        ));
+        assert!(!temp.2.join("act-1.toml").exists());
+    }
+
+    #[test]
     fn failed_write_restores_the_acts_already_written() {
         let temp = Temp::new("rollback");
         temp.put("pack/guide/act-1.toml", &valid(1));
         temp.copy(1).unwrap();
         fs::create_dir(temp.2.join("act-2.toml")).unwrap();
         let edited = valid(1).replacen("[meta]", "# 수정본\n[meta]", 1);
-        let text = bundle(&[&edited, &valid(2)]);
+        let text = bundle(&[(1, &edited), (2, &valid(2))]);
         let Err(ImportError::Io(error)) = import(&temp, false, &text) else {
             panic!("writing over a folder fails");
         };
