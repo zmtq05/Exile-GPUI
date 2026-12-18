@@ -35,11 +35,8 @@ pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
 }
 
 /// 리그 설정이 비었으면 poe.ninja의 첫 경제 리그를 쓴다. 목록을 받지 못하면 Standard.
-pub(crate) fn resolve_league(setting: &str, agent: &str) -> String {
-    let setting = setting.trim();
-    if !setting.is_empty() {
-        return setting.into();
-    }
+/// 활성 리그를 poe.ninja 목록에서 찾는다. 못 찾으면 `None`이고 부르는 쪽이 Standard로 대신한다.
+pub(crate) fn active_league(agent: &str) -> Option<String> {
     match economy::fetch_leagues(agent) {
         Ok(leagues) => leagues.into_iter().next().map(|l| l.name),
         Err(e) => {
@@ -47,7 +44,6 @@ pub(crate) fn resolve_league(setting: &str, agent: &str) -> String {
             None
         }
     }
-    .unwrap_or_else(|| "Standard".into())
 }
 
 /// 묶음 하나의 시세를 받는다. 돌려준 리그로 캐시에 적는다.

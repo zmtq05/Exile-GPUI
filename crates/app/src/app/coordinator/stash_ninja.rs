@@ -117,22 +117,33 @@ impl Coordinator {
             ));
         }
         let setting = self.settings.stash_ninja.league.clone();
+        // 설정값이나 이번 실행에서 확인한 리그가 있으면 목록을 다시 받지 않는다.
+        let known = league;
         let group = group.to_owned();
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let (league, result) = match http_identity::user_agent(env!("CARGO_PKG_VERSION")) {
-                    Ok(agent) => {
-                        let league = sn::resolve_league(&setting, &agent);
-                        let result = sn::fetch_group(&group, &league, &agent);
-                        (league, result)
-                    }
-                    Err(e) => (setting.trim().to_owned(), Err(e.to_string())),
-                };
+                let (league, confirmed, result) =
+                    match http_identity::user_agent(env!("CARGO_PKG_VERSION")) {
+                        Ok(agent) => {
+                            let (league, confirmed) = if known.is_empty() {
+                                match sn::active_league(&agent) {
+                                    Some(league) => (league, true),
+                                    None => ("Standard".to_owned(), false),
+                                }
+                            } else {
+                                (known, false)
+                            };
+                            let result = sn::fetch_group(&group, &league, &agent);
+                            (league, confirmed, result)
+                        }
+                        Err(e) => (known, false, Err(e.to_string())),
+                    };
                 let _ = tx.try_send(MenuInput::StashNinjaPrices {
                     group,
                     setting,
                     league,
+                    confirmed,
                     result,
                 });
             })
@@ -145,10 +156,16 @@ impl Coordinator {
         group: String,
         setting: String,
         league: String,
+        confirmed: bool,
         result: Result<BTreeMap<String, Price>, String>,
     ) {
-        // 받는 동안 리그 설정이 바뀌었으면 옛 설정의 응답은 버린다. 새 설정의 요청이 따로 간다.
-        if !self.stash.requests.finish(&group, &setting, &league) {
+        // 받는 동안 리그 설정이 바뀌었으면 옛 설정의 응답은 버린다. 새 설정은 따로 받거나 캐시가 이미 신선하다.
+        if !self.stash.requests.finish(
+            &group,
+            &setting,
+            &self.settings.stash_ninja.league,
+            confirmed.then_some(league.as_str()),
+        ) {
             return;
         }
         if self.stash.requests.idle() {

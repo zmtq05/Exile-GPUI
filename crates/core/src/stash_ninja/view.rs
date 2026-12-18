@@ -303,14 +303,26 @@ impl Requests {
         true
     }
 
-    /// 지금 설정의 응답이면 `true`를 돌려주고 요청을 끝낸다.
-    pub fn finish(&mut self, group: &str, setting: &str, league: &str) -> bool {
+    /// 요청할 때의 설정이 지금 설정과 같을 때만 `true`. 옛 설정의 응답은 요청만 끝내고 버린다.
+    /// `confirmed`는 빈 설정으로 리그 목록에서 확인한 리그다. 목록을 못 받아 대신 쓴 리그는 넘기지 않는다.
+    pub fn finish(
+        &mut self,
+        group: &str,
+        setting: &str,
+        current: &str,
+        confirmed: Option<&str>,
+    ) -> bool {
         let setting = setting.trim();
         if self.pending.get(group).is_none_or(|s| s != setting) {
             return false;
         }
         self.pending.remove(group);
-        if setting.is_empty() && !league.is_empty() {
+        if setting != current.trim() {
+            return false;
+        }
+        if setting.is_empty()
+            && let Some(league) = confirmed.filter(|l| !l.is_empty())
+        {
             self.auto = Some(league.into());
         }
         true
