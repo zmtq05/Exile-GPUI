@@ -18,6 +18,7 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 - **게임 추출 자료 · 패시브 트리:** 이름 사전, 아이콘(`icons/`), 패시브 트리(`skilltree-export`)는 **Grinding Gear Games(GGG)** 자료이며 데이터 팩 루트의 `NOTICE-GGG.txt`에 출처를 표기합니다.
 - **Path of Building 궤도 각도:** PoE1 팩의 `tree/orbits.json`에 사용하는 40칸 궤도 각도 표는 [Path of Building Community의 `PassiveTree.lua`](https://github.com/PathOfBuildingCommunity/PathOfBuilding/blob/3dbca4463c0a59079d9f7f032d8240cf868e09da/src/Classes/PassiveTree.lua)에서 가져왔습니다. 저작권 고지와 MIT 라이선스 전문은 `NOTICE-PathOfBuilding.txt`에 포함합니다.
 - **캠페인 가이드 · 그림 힌트 · 지역 배치도:** [Exile-UI](https://github.com/Lailloken/Exile-UI) 및 u/xebtria 자료(MIT)를 바탕으로 하며, `NOTICE-Exile-UI.txt`·`NOTICE-Exile-UI-hints.txt`·`NOTICE-Exile-UI-layouts.txt`·`NOTICE-exile-leveling.txt`를 데이터 팩 루트에 포함합니다.
+- **성유·감정 조합.** [Exile-UI](https://github.com/Lailloken/Exile-UI)의 조합 자료(MIT)를 `vendor/anoints.json`에 싣습니다. 출처와 라이선스는 `vendor/NOTICE-Exile-UI-anoints.txt`에 포함합니다.
 
 ## 제3자 크레이트 고지
 

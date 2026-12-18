@@ -79,7 +79,15 @@ cargo test -p exile-platform --test capture wgc_ -- --include-ignored
 # 클립보드 시험 (기존 클립보드 내용을 덮어씁니다)
 $env:EXILE_CLIPBOARD_TEST_CLEAR = "1"
 cargo test -p exile-platform --test clipboard -- --include-ignored
+
+# 대화형 Windows 데스크톱의 저수준 훅 시작·종료
+cargo test -p exile-platform --test hook_thread -- --ignored
+
+# 네이티브 데스크톱과 저수준 훅으로 연결 해제·재연결 확인
+cargo test -p exile-app --lib attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect -- --ignored
 ```
+
+앱의 수동 시험은 열린 지도 정보 창을 훅 스레드 종료 전에 닫고 다시 연결할 수 있는지 확인합니다. [시험 코드](../crates/app/src/app/tests.rs)
 
 ## 데이터 팩 빌드
 
@@ -153,7 +161,7 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 ## CI 보호 규칙과 의존성 점검
 
-main은 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok` 작업이 통과해야 머지됩니다. 앱·코어·플랫폼의 코드나 공용 빌드 설정을 바꾼 PR은 Windows 포맷, Clippy, 워크스페이스 테스트가 모두 성공해야 합니다. 문서만 바꾸면 Windows 빌드는 생략하지만 문서 검사는 실행합니다. `skip-ci` 라벨은 참고용 [UI 스크린샷](../.github/workflows/ui-shots.yml)만 끄며 필수 CI는 건너뛸 수 없습니다.
+`main`으로 머지하려면 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok`가 통과해야 합니다. `ci-ok`는 라이선스·정책 검사를 하는 `changes`, `docs`, `formal`, 변경 경로에 따라 실행하는 `windows`·`ubuntu`·`extract`, `main` 푸시에서 실행하는 `windows-release`의 결과를 확인합니다. 문서만 바꾸면 Windows 빌드는 생략하고 문서 검사는 실행합니다. `skip-ci` 라벨은 참고용 [UI 스크린샷](../.github/workflows/ui-shots.yml)만 끕니다.
 
 새 필수 작업을 추가하면 `ci-ok`의 `needs`와 결과 검사에 포함합니다. 앱의 경계 테스트는 Cargo가 해석한 직접 실행·빌드 의존성을 실제 패키지명으로 검사합니다. 플랫폼별 선언과 별칭도 포함하며 테스트 전용 의존성은 제외합니다.
 
@@ -178,8 +186,8 @@ pwsh -File tools/release/package.ps1 -Version <버전> -Commit <커밋SHA>
 기능은 상류인 [Lailloken/Exile-UI](https://github.com/Lailloken/Exile-UI)를 따른다. 상류 동작이 의도된 것이 아니거나 이 저장소의 원칙과 맞지 않을 때만 다르게 두고 여기에 적는다. 원칙은 포커스 비탈취, 한국어 클라이언트, 단순성이다. 상류와 대조할 때 이 목록에 있는 항목은 다시 논의하지 않는다.
 
 - **맵 트래커·캠페인 타이머 시간 측정:** 게임 창이 전경이고 마지막 입력 뒤 10초 안일 때만 센다. 상류는 전경과 상관없이 센다. 소유자가 2026-12-10에 실제 플레이 시간만 재기로 정했다.
-- **캠페인 타이머 일시정지:** 사용자가 직접 시작하고 정지한다. 상류는 접속 직후나 은신처에서 자동으로 멈춘다. 이유는 시간 측정 항목과 같다.
-- **PoE2 탐험 하위 지역:** `ExpeditionSubArea_*`는 곁가지 지역으로 센다. 상류는 `Expedition` 접두어로 맵을 가려서 캠페인의 `ExpeditionSubArea_Kalguur_Act*`도 새 맵으로 잡는다.
+- **캠페인 타이머 일시정지.** 타이머는 직접 시작·정지·재개합니다. 캐릭터가 연결된 슬롯으로 시작 지역에 진입하면 가이드와 타이머가 자동으로 멈춥니다. 슬롯을 선택한 뒤 타이머는 직접 재개합니다. 트레이의 `로그 멈춤`을 켜면 시간 집계도 멈추고, 끄면 실행 중이던 타이머의 집계가 이어집니다.
+- **PoE2 탐험 하위 지역.** `ExpeditionSubArea_*`는 새 맵으로 집계하지 않습니다. 진행 중인 맵이 있을 때만 곁가지 지역으로 분류합니다.
 - **지도 정보 위험도 키 · 프리셋:** 상류처럼 모드 줄 위에서 `1`~`4`로 무해, 참고, 주의, 치명을 매기고 우클릭으로 내장 기본값에 되돌린다. 상류는 전역 단일 목록에 저장하지만, 이 앱은 슬롯과 분리된 게임별 독립 프리셋(`map_mod_presets.json`, 기본 프리셋 포함 최대 9개)에 바로 저장한다(배신 보상 순위도 `betrayal_presets.json`으로 같은 독립 프리셋 구조를 쓴다). 상류의 `Space` 숨기기는 두지 않는다. "위험 모드만" 보기가 무해·참고 줄을 이미 접기 때문이다. 소유자가 2026-12-10 결정을 2026-12-17에 독립 프리셋 구조로 갱신했다.
 - **PoE2 아이템 링크 메뉴:** 상류는 영어 클라이언트에서만 베이스·고유 위키와 Craft of Exile을 보이지만, 이 앱은 데이터 팩의 영어 이름으로 한국어 클라이언트에도 보인다(PoE1과 같다). 1.0에서 나뉜 방패 종류(`Tower Shields`·`Targes`·`Crest Shields`)는 PoE2DB 종류 페이지로 연결한다. 상류 목록에 없는 종류는 메뉴를 비우지 않고 PoE2DB 종류 페이지를 남긴다. 바알 절 앵커는 PoE2DB 한국어 페이지의 `#바알오브타락인챈트`를 쓴다.
 - **경험치 패널 지역 레벨:** PoE1 71레벨 이상 지역은 보정한 레벨로 배율을 계산한다. 화면에는 원래 지역 레벨을 보인다. 상류는 보정한 소수 값을 보인다.
@@ -189,3 +197,4 @@ pwsh -File tools/release/package.ps1 -Version <버전> -Commit <커밋SHA>
 - [AGENTS.md](../AGENTS.md) — 저장소 작업 원칙 및 에이전트 안내
 - [docs/owner-checks-todo.md](owner-checks-todo.md) — 남은 필수 게임 점검 항목
 - [docs/designs/2026-12-01-poe2.md](designs/2026-12-01-poe2.md) — PoE2 2단계 대기 범위 및 외부 제약
+- [docs/designs/2026-12-16-item-info.md](designs/2026-12-16-item-info.md) — 아이템 정보의 남은 설계 결정
