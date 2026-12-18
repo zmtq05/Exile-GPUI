@@ -30,6 +30,7 @@ use crate::{
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
+        essence_table::EssenceTableWindow,
         gem_links::GemLinksWindow,
         guide_select::GuideSelect,
         map_info::MapInfoPlacement,
@@ -601,6 +602,12 @@ impl Coordinator {
                     .gem_links
                     .as_ref()
                     .and_then(GemLinksWindow::cover),
+            );
+            hook.set_essence_cover(
+                self.overlays
+                    .essence_table
+                    .as_ref()
+                    .and_then(EssenceTableWindow::rect),
             );
             hook.set_notepad_wheel(notepad_wheel);
         }

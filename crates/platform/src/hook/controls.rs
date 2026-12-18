@@ -44,6 +44,8 @@ pub(super) struct Controls {
     pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
     /// 세트 수와 상관없이 보이는 젬 링크 창의 화면 영역. 뒤의 메모가 휠을 가져가지 않게 한다.
     pub(super) links_cover: RwLock<Option<PhysicalRect>>,
+    /// 열린 에센스 표의 화면 영역. 표가 스크롤할 휠을 뒤의 메모가 가져가지 않게 한다.
+    pub(super) essence_cover: RwLock<Option<PhysicalRect>>,
     pub(super) notepad_wheel_active: AtomicBool,
     /// 페이지가 여럿인 고정 메모마다 그 메모가 차지한 화면 영역.
     pub(super) notepad_wheel: RwLock<Vec<PhysicalRect>>,
@@ -138,7 +140,13 @@ impl Controls {
         }
     }
 
-    /// 젬 링크 창이 떠 있고 그 창 안이면 앞에 있는 젬 링크 창이 휠을 받는다.
+    pub(super) fn set_essence_cover(&self, rect: Option<PhysicalRect>) {
+        if *self.essence_cover.read().expect("essence cover") != rect {
+            *self.essence_cover.write().expect("essence cover") = rect;
+        }
+    }
+
+    /// 젬 링크 창이나 에센스 표가 떠 있고 그 창 안이면 앞에 있는 창이 휠을 받는다.
     /// 세트가 하나인 창도 스크롤하거나 게임에 넘겨야 하므로 메모가 가져가지 않는다.
     pub(super) fn links_wheel_covers(&self, point: PhysicalPoint) -> bool {
         let watched = self.links_wheel_active()
@@ -147,11 +155,12 @@ impl Controls {
                 .try_read()
                 .is_ok_and(|watch| watch.is_some_and(|watch| watch.rect.contains(point)));
         // 읽기 잠금을 못 얻으면 메모 페이지를 넘기지 않는 쪽이 안전하다.
-        watched
-            || self
-                .links_cover
+        let covers = |cover: &RwLock<Option<PhysicalRect>>| {
+            cover
                 .try_read()
                 .map_or(true, |cover| cover.is_some_and(|rect| rect.contains(point)))
+        };
+        watched || covers(&self.links_cover) || covers(&self.essence_cover)
     }
 
     pub(super) fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) -> bool {

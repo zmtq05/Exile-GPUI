@@ -193,6 +193,7 @@ mod tests {
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
                 links_cover: Default::default(),
+                essence_cover: Default::default(),
                 notepad_wheel_active: Default::default(),
                 notepad_wheel: Default::default(),
                 digits_rect: Default::default(),
