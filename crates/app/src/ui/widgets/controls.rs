@@ -316,22 +316,6 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
     })
 }
 
-pub fn selectable(selected: bool, theme: &Theme, scale: f32) -> Div {
-    div()
-        .px(theme.px(8., scale))
-        .py(theme.px(3., scale))
-        .rounded(theme.px(CONTROL_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
-        .border_color(gpui::transparent_black())
-        .cursor_pointer()
-        .when(selected, |row| {
-            selected_label(row.bg(ACCENT_BG).border_color(ACCENT_BORDER))
-        })
-        .when(!selected, |row| {
-            row.hover(|style| style.bg(FILL_STRONG).text_color(BONE))
-        })
-}
-
 pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(15., scale))
