@@ -3136,8 +3136,8 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
 fn revert_restores_base() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-일반");
-    record(&mut opened, "settings-omni", "f9");
-    assert!(opened.shows("settings-omni-value:F9"));
+    record(&mut opened, "settings-omni", "f8");
+    assert!(opened.shows("settings-omni-value:F8"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     opened.click("settings-revert");
@@ -3186,7 +3186,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:170"));
     opened.click("settings-section-채팅 매크로");
-    assert!(opened.shows("settings-fast_travel-value:(없음)"));
+    assert!(opened.shows("settings-fast_travel-value:F5"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
     assert!(opened.shows("settings-custom-0:/afk test"));
     assert!(opened.shows("settings-apply"));
