@@ -1,8 +1,8 @@
 //! 열린 창고 탭 한 장면의 계산(상류 `Stash`, `Stash_PriceInfo`, `Stash_Hotkeys`).
 //! 좌표는 모두 게임 창 왼쪽 위 기준 물리 픽셀이다.
 
-use super::*;
-use crate::settings::StashNinjaSettings;
+use super::{config::Config, config::TabConfig, *};
+use crate::{rune_ninja::parse_hex_rgb, settings::StashNinjaSettings};
 
 /// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
 pub fn collect_group(
@@ -45,8 +45,14 @@ pub struct OpenTab {
 }
 
 impl OpenTab {
-    pub fn new(layout: &Layout, tab: usize, height: i32, controller: bool) -> Self {
-        let place = placement(&layout.tabs[tab], height, controller);
+    pub fn new(
+        layout: &Layout,
+        tab: usize,
+        height: i32,
+        controller: bool,
+        config: &TabConfig,
+    ) -> Self {
+        let place = placement(&layout.tabs[tab], height, controller, config);
         Self {
             tab,
             id: layout.tabs[tab].id.clone(),
@@ -66,12 +72,12 @@ impl OpenTab {
     }
 }
 
-/// 탭별 설정(간격·폴더)은 다음 단계에서 붙인다. 지금은 상류 기본값이다.
-pub fn placement(tab: &TabLayout, height: i32, controller: bool) -> Placement {
+/// 탭별 간격과 폴더 설정을 반영한 배치. 간격을 고치지 않았으면 상류 기본값이다.
+pub fn placement(tab: &TabLayout, height: i32, controller: bool, config: &TabConfig) -> Placement {
     Placement {
         height,
-        gap: tab.default_gap(height),
-        in_folder: false,
+        gap: config.gap.unwrap_or_else(|| tab.default_gap(height)),
+        in_folder: config.in_folder,
         offset: if controller {
             controller_offset(height)
         } else {
@@ -87,9 +93,14 @@ pub fn pick_tab(
     cursor: Option<PhysicalPoint>,
     height: i32,
     controller: bool,
+    config: &Config,
 ) -> Option<usize> {
     cursor
-        .and_then(|p| layout.pick(name, p, |tab| placement(tab, height, controller)))
+        .and_then(|p| {
+            layout.pick(name, p, |tab| {
+                placement(tab, height, controller, &config.tab(&tab.id))
+            })
+        })
         .or_else(|| {
             let mut tabs = layout
                 .tabs
@@ -150,6 +161,18 @@ pub struct Frame {
     pub height: i32,
     pub offset: (i32, i32),
     pub font: f32,
+    /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
+    pub text_color: u32,
+    pub fill_color: u32,
+}
+
+/// 오버레이가 보일 것.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// 고른 프로필을 통과한 칸의 시세. 켜진 프로필이 없으면 `None`.
+    Prices(Option<usize>),
+    /// 상류 시험 표시: 간격을 고친 뒤 모든 칸에 번호를 적어 칸이 맞는지 본다.
+    Numbers,
 }
 
 impl Frame {
@@ -177,13 +200,18 @@ pub fn line_height(font: f32) -> i32 {
 pub fn frame(
     open: &OpenTab,
     profiles: &[Profile; 5],
-    current: Option<usize>,
+    mode: Mode,
     prices: impl Fn(&str) -> Price,
     hover: Option<usize>,
     league: &str,
     s: &StashNinjaSettings,
     app_font: u32,
 ) -> Frame {
+    let current = match mode {
+        Mode::Prices(current) => current,
+        Mode::Numbers => None,
+    };
+    let numbers = mode == Mode::Numbers;
     let profile = current.and_then(|i| profiles.get(i));
     let unit = profile.and_then(|p| p.unit).unwrap_or(Unit::Chaos);
     let font = if s.font_size == 0 {
@@ -202,8 +230,16 @@ pub fn frame(
         height: open.height,
         offset: open.offset,
         font,
+        text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
+        fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
     };
-    for i in visible_slots(&open.slots, profile, &prices, hover) {
+    let shown = if numbers {
+        (0..open.slots.len()).collect()
+    } else {
+        visible_slots(&open.slots, profile, &prices, hover)
+    };
+    let mut number = 0;
+    for i in shown {
         let slot = &open.slots[i];
         match &slot.kind {
             SlotKind::Button { tab } => frame.buttons.push(TabButton {
@@ -214,13 +250,19 @@ pub fn frame(
             }),
             SlotKind::Item { name, ninja_id } => {
                 let price = prices(ninja_id);
+                number += 1;
+                let text = if numbers {
+                    number.to_string()
+                } else {
+                    badge_text(&price, unit)
+                };
                 let badge = Badge {
                     x: slot.x,
                     y: slot.y + dbox - small_line,
                     width: dbox,
-                    text: format!("{} ", badge_text(&price, unit)),
+                    text: format!("{text} "),
                 };
-                if hover == Some(i) {
+                if !numbers && hover == Some(i) {
                     frame.detail = Some(detail(&badge, name, &price, s));
                 }
                 frame.badges.push(badge);

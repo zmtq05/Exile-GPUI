@@ -180,6 +180,9 @@ pub(super) fn settings_events(
         SettingsEvent::MapNote(action) => {
             let _ = tx.try_send(MenuInput::MapNote(action.clone()));
         }
+        SettingsEvent::StashNinja(edit) => {
+            let _ = tx.try_send(MenuInput::StashNinjaEdit(edit.clone()));
+        }
         SettingsEvent::Close => {
             close_requested.set(true);
             let _ = tx.try_send(MenuInput::SettingsClose(id));

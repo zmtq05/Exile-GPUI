@@ -45,7 +45,8 @@
 
 - **창고 시세(Stash-Ninja, PoE2).** **설정 → 창고 시세**를 켜세요. 창고의 화폐·조각·룬처럼 칸이 정해진 탭에서 아이템 위에 Omni 키를 길게 누르면 그 탭의 칸마다 poe.ninja 시세가 표시됩니다. 짧게 누르면 평소처럼 아이템 정보를 엽니다.
   - 숫자키 `1`~`5`로 표시 조건(프로필)을 바꿉니다. 창이 떠 있는 동안 `1`~`5`는 게임으로 가지 않습니다. 하위 탭 버튼을 누르면 그 탭 시세로 바뀌고, `Esc`로 닫습니다.
-  - 칸 위에 커서를 올리면 카오스·엑잘티드·디바인 환산과 7일 시세 흐름이 보입니다. 창을 열거나 하위 탭을 바꿀 때 61분이 지난 시세를 다시 받습니다. 컨트롤러 화면을 쓴다면 `컨트롤러 화면`을 켜세요. 탭별 간격과 프로필 편집은 아직 없습니다.
+  - 칸 위에 커서를 올리면 카오스·엑잘티드·디바인 환산과 7일 시세 흐름이 보입니다. 창을 열거나 하위 탭을 바꿀 때 61분이 지난 시세를 다시 받습니다. 컨트롤러 화면을 쓴다면 `컨트롤러 화면`을 켜세요.
+  - 설정 아래쪽의 탭 설정은 바로 반영됩니다. 창을 연 탭의 칸 간격, 폴더 안 탭 여부, 프로필 다섯 개(단위 `c`·`e`·`d`·`%`, 상한, 하한)를 고칩니다. `모든 탭에 공통 프로필 쓰기`를 켜면 모든 탭이 같은 프로필을 씁니다. 간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보이고, 커서를 칸 위로 옮기면 시세로 돌아갑니다. 배지 글자 크기와 색은 위쪽에서 바꾸고 적용해야 반영됩니다.
 
 - **검색 문자열(Search-Strings):** 자주 쓰는 상점·보관함 필터 정규식을 등록해 두고 검색창에 빠르게 붙여넣습니다. 붙여넣은 뒤 다른 프로그램이 클립보드를 바꾸지 않았으면 저장한 원래 내용을 복원합니다.
 
@@ -150,7 +151,7 @@
 - **공유 파일:** `settings.toml`, `last-game.txt`, `notepad.json`, `logs\exile-gpui.log`
   - 외부 편집기로 `settings.toml`을 수정한 경우 앱을 재시작해야 반영됩니다.
 - **게임별 폴더 (`poe1\`, `poe2\`).** `guide\`(사용자 가이드 사본), `search_strings.toml`, `cheatsheets\`, `map-runs.csv`, 캠페인 기록(PoE1 `campaign-runs.csv`, PoE2 `campaign-runs-1.0.csv`)이 있습니다.
-  - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. PoE2 룬 닌자 캐시 `poe_ninja_prices.json`과 `poe_ninja_leagues.json`, 창고 시세 캐시 `stash_ninja_prices.json`도 PoE2의 `state\`에 저장합니다.
+  - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. PoE2 룬 닌자 캐시 `poe_ninja_prices.json`과 `poe_ninja_leagues.json`, 창고 시세 캐시 `stash_ninja_prices.json`과 탭 설정 `stash_ninja.json`도 PoE2의 `state\`에 저장합니다.
 
 > [!WARNING]
 > - `logs\exile-gpui.log`에는 Windows 사용자 이름이 포함된 경로가 남을 수 있으니 외부 공유 전 확인하세요.

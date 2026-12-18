@@ -506,6 +506,11 @@ pub struct StashNinjaSettings {
     pub font_size: u32,
     pub history: bool,
     pub show_exalt: bool,
+    /// 상류 배지 색 1·2(글자, 배경).
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub text_color: String,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub background_color: String,
 }
 impl Default for StashNinjaSettings {
     fn default() -> Self {
@@ -516,6 +521,8 @@ impl Default for StashNinjaSettings {
             font_size: 0,
             history: true,
             show_exalt: true,
+            text_color: "000000".into(),
+            background_color: "00CC00".into(),
         }
     }
 }
@@ -724,7 +731,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 82] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 84] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -775,6 +782,8 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         StashNinjaFontSize => font_size: Number,
         StashNinjaHistory => history: Flag,
         StashNinjaShowExalt => show_exalt: Flag,
+        StashNinjaTextColor => text_color: Text,
+        StashNinjaBackgroundColor => background_color: Text,
     },
     paths {
         GameDir => game_dir: Text,
@@ -885,6 +894,8 @@ impl SettingKey {
             Self::StashNinjaFontSize => "글자 크기 (px, 0이면 앱 글자 크기)",
             Self::StashNinjaHistory => "7일 시세 흐름 표시",
             Self::StashNinjaShowExalt => "엑잘티드 오브 환산 표시",
+            Self::StashNinjaTextColor => "배지 글자 색",
+            Self::StashNinjaBackgroundColor => "배지 배경 색",
             Self::LayoutScale => "지역 배치도 크기",
             Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",

@@ -13,7 +13,11 @@ use exile_core::{
     game::Game,
     geometry::PhysicalPoint,
     http_identity,
-    stash_ninja::{Price, PriceCache, Profile, SlotKind, active_profile, default_profiles, view},
+    stash_ninja::{
+        Price, PriceCache, SlotKind, active_profile,
+        config::{Config, Edit},
+        view::{self, Mode},
+    },
 };
 use gpui::{AsyncApp, Task};
 use std::{collections::BTreeMap, time::Duration};
@@ -34,8 +38,16 @@ pub(super) struct StashState {
     disk_request: u64,
     loading: bool,
     requests: view::Requests,
-    /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 설정 저장은 다음 단계에서 붙인다.
+    /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 상류처럼 실행 동안만 기억한다.
     profiles: BTreeMap<String, usize>,
+    /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
+    config: Config,
+    /// 한 번 읽은 뒤에는 다시 읽지 않는다. 저장 중인 파일을 옛 값으로 덮지 않게 한다.
+    /// 읽기 전에는 고칠 수 없다.
+    config_loaded: bool,
+    config_saves: Option<async_channel::Sender<Config>>,
+    /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
+    numbers: bool,
     next_id: u64,
     open: Option<OpenStash>,
     /// 게임 창이 뒤로 가서 닫은 탭. 다시 앞으로 오면 연다.
@@ -58,10 +70,6 @@ impl StashState {
     }
 }
 
-fn profiles() -> [Profile; 5] {
-    default_profiles(Game::Poe2)
-}
-
 impl Coordinator {
     pub(super) fn load_stash_cache(&mut self, cx: &AsyncApp) {
         self.stash.disk_request += 1;
@@ -71,16 +79,34 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let _ = tx.try_send(MenuInput::StashNinjaDisk(id, sn::load_cache(&dir)));
+                let _ = tx.try_send(MenuInput::StashNinjaDisk(
+                    id,
+                    sn::load_cache(&dir),
+                    sn::load_config(&dir),
+                ));
             })
             .detach();
     }
 
-    pub(super) fn handle_stash_disk(&mut self, cx: &mut AsyncApp, id: u64, cache: PriceCache) {
+    pub(super) fn handle_stash_disk(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: u64,
+        cache: PriceCache,
+        config: Config,
+    ) {
         if self.stash.disk_request != id {
             return;
         }
         self.stash.loading = false;
+        if !self.stash.config_loaded {
+            self.stash.config = config;
+            self.stash.config_loaded = true;
+            if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
+                self.show_stash_tab(cx, tab);
+            }
+            self.sync_stash_settings(cx);
+        }
         // 디스크를 읽는 동안 받은 시세가 있으면 그쪽이 새것이다.
         for (group, entry) in cache.groups {
             self.stash.cache.groups.entry(group).or_insert(entry);
@@ -249,8 +275,17 @@ impl Coordinator {
             y: p.y - rect.y,
         });
         let controller = self.settings.stash_ninja.controller_mode;
-        match sn::pick_tab(name, client, rect.height as i32, controller) {
-            Some(tab) => self.show_stash_tab(cx, tab),
+        match sn::pick_tab(
+            name,
+            client,
+            rect.height as i32,
+            controller,
+            &self.stash.config,
+        ) {
+            Some(tab) => {
+                self.stash.numbers = false;
+                self.show_stash_tab(cx, tab);
+            }
             None => log::info!("창고 시세: {name}이 든 탭을 고르지 못함"),
         }
     }
@@ -271,6 +306,7 @@ impl Coordinator {
             tab,
             rect.height as i32,
             self.settings.stash_ninja.controller_mode,
+            &self.stash.config.tab(&sn::layout().tabs[tab].id),
         );
         self.refresh_stash_prices(cx, open.group(), true);
         let frame = self.stash_frame(cx, &open, None);
@@ -298,6 +334,7 @@ impl Coordinator {
             _poll: self.poll_stash_cursor(cx, id),
         });
         self.publish_shared_digits();
+        self.sync_stash_settings(cx);
     }
 
     /// 커서 위치나 왼쪽 버튼이 바뀔 때만 알린다.
@@ -357,11 +394,13 @@ impl Coordinator {
             && tab != open.tab.id()
             && let Some(next) = sn::layout().tab(tab)
         {
+            self.stash.numbers = false;
             self.show_stash_tab(cx, next);
             return;
         }
         if hover != open.hover {
             open.hover = hover;
+            self.stash.numbers = false;
             self.redraw_stash(cx);
         }
     }
@@ -371,23 +410,32 @@ impl Coordinator {
         let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.id().to_owned()) else {
             return;
         };
-        let profiles = profiles();
-        let current = active_profile(
-            &profiles,
-            self.stash.profiles.get(&tab).copied().unwrap_or(0),
-        );
+        let profiles = self.stash.config.profiles(&tab);
+        let current = self.stash_profile(&tab);
+        // 시험 표시에서는 고른 프로필이 없어 상류처럼 아무 숫자키나 시세로 돌아간다.
+        let current = (!self.stash.numbers).then_some(current).flatten();
         if let Some(next) = view::digit_profile(&profiles, current, index) {
             self.stash.profiles.insert(tab, next);
+            self.stash.numbers = false;
             self.redraw_stash(cx);
         }
     }
 
+    /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
+    fn stash_profile(&self, tab: &str) -> Option<usize> {
+        active_profile(
+            &self.stash.config.profiles(tab),
+            self.stash.profiles.get(tab).copied().unwrap_or(0),
+        )
+    }
+
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
-        let profiles = profiles();
-        let current = active_profile(
-            &profiles,
-            self.stash.profiles.get(open.id()).copied().unwrap_or(0),
-        );
+        let profiles = self.stash.config.profiles(open.id());
+        let mode = if self.stash.numbers {
+            Mode::Numbers
+        } else {
+            Mode::Prices(self.stash_profile(open.id()))
+        };
         let group = open.group();
         // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
         let league = match self.stash_league() {
@@ -404,7 +452,7 @@ impl Coordinator {
         view::frame(
             open,
             &profiles,
-            current,
+            mode,
             |id| self.stash.cache.price(group, &league, id),
             hover,
             &league,
@@ -431,10 +479,88 @@ impl Coordinator {
         Some(open.tab.tab)
     }
 
+    /// 설정 창의 "열린 탭"은 열렸거나 게임 창이 뒤로 가서 접힌 탭이다.
+    /// 상류 설정 메뉴는 게임 창 묶음이라 오버레이가 남지만, 이 앱은 설정 창이 앞이면 접는다.
+    fn stash_settings_tab(&self) -> Option<usize> {
+        self.stash
+            .open
+            .as_ref()
+            .map(|o| o.tab.tab)
+            .or(self.stash.suspended)
+    }
+
+    pub(super) fn sync_stash_settings(&self, cx: &mut AsyncApp) {
+        let Some((_, settings)) = self.settings_door.open.as_ref() else {
+            return;
+        };
+        let height = self.attached.as_ref().map(|a| a.rect.height as i32);
+        let tab = self.stash_settings_tab().zip(height).map(|(tab, height)| {
+            let layout = &sn::layout().tabs[tab];
+            let gap = self
+                .stash
+                .config
+                .tab(&layout.id)
+                .gap
+                .unwrap_or_else(|| layout.default_gap(height));
+            (layout.id.clone(), gap)
+        });
+        let config = self.stash.config_loaded.then(|| self.stash.config.clone());
+        let _ = settings.handle().update(cx, |view, _, cx| {
+            view.set_stash_config(config, tab, cx);
+        });
+    }
+
+    /// 상류 `Settings_stash2`: 고치는 즉시 저장하고 오버레이를 다시 그린다.
+    /// 간격을 고치면 칸마다 번호를 적어 맞는지 보게 한다.
+    pub(super) fn handle_stash_edit(&mut self, cx: &mut AsyncApp, edit: &Edit) {
+        if !self.stash.config_loaded {
+            return;
+        }
+        let Some(height) = self.attached.as_ref().map(|a| a.rect.height as i32) else {
+            return;
+        };
+        let layout = sn::layout();
+        let default_gap = |id: &str| {
+            layout
+                .tab(id)
+                .map_or(0, |i| layout.tabs[i].default_gap(height))
+        };
+        if !self.stash.config.apply(edit, default_gap) {
+            self.sync_stash_settings(cx);
+            return;
+        }
+        self.save_stash_config(cx);
+        if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
+            self.stash.numbers = true;
+        }
+        if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
+            self.show_stash_tab(cx, tab);
+        } else {
+            self.sync_stash_settings(cx);
+        }
+    }
+
+    fn save_stash_config(&mut self, cx: &AsyncApp) {
+        let tx = self.stash.config_saves.get_or_insert_with(|| {
+            let dir = self.dirs.state.clone();
+            let (tx, rx) = async_channel::bounded::<Config>(1);
+            cx.background_executor()
+                .spawn(async move {
+                    while let Ok(config) = rx.recv().await {
+                        sn::save_config(&dir, &config);
+                    }
+                })
+                .detach();
+            tx
+        });
+        let _ = tx.force_send(self.stash.config.clone());
+    }
+
     /// 창을 닫고 다시 열 탭도 잊는다.
     pub(super) fn close_stash(&mut self, cx: &mut AsyncApp) {
         self.close_stash_window(cx);
         self.stash.suspended = None;
+        self.sync_stash_settings(cx);
     }
 
     pub(super) fn handle_stash_escape(&mut self, cx: &mut AsyncApp, id: u64) {
@@ -447,6 +573,7 @@ impl Coordinator {
     pub(super) fn suspend_stash(&mut self, cx: &mut AsyncApp) {
         if let Some(tab) = self.close_stash_window(cx) {
             self.stash.suspended = Some(tab);
+            self.sync_stash_settings(cx);
         }
     }
 

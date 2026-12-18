@@ -5,6 +5,7 @@ use crate::{datapack::Items, game::Game, geometry::PhysicalPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod config;
 pub mod view;
 
 /// 상류 `data/global/[stash-ninja] tabs 2.json`. 출처와 라이선스는 같은 폴더의 NOTICE.

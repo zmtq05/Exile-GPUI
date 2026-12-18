@@ -68,6 +68,7 @@ pub enum SettingsEvent {
     },
     Changed(LiveSettings),
     MapNote(super::map_tracker::MapNoteAction),
+    StashNinja(exile_core::stash_ninja::config::Edit),
     Close,
 }
 
@@ -369,6 +370,7 @@ pub struct SettingsWindow {
     edits: SettingsEdits,
     search: SearchEdits,
     rune: editing::RunePage,
+    stash: editing::StashPage,
     close_armed: bool,
     restart_blocked: bool,
     help_open: bool,
@@ -594,6 +596,7 @@ impl SettingsWindow {
         let timer_name_input = cx.new(|cx| TextInput::new("", cx));
         let timer_time_input = cx.new(|cx| TextInput::new("", cx));
         let map_notes = map_notes::MapNotes::new(cx);
+        let stash = editing::StashPage::new(cx);
         let mut this = Self {
             map_notes,
             presets: cx.new(|_| crate::presets::PresetModel::default()),
@@ -661,6 +664,7 @@ impl SettingsWindow {
             edits,
             search,
             rune: Default::default(),
+            stash,
             close_armed: false,
             restart_blocked: false,
             help_open: false,
