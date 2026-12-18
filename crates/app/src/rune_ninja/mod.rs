@@ -245,12 +245,12 @@ impl RuneNinjaController {
                 .await;
         }
     }
-    pub fn clear_ocr_cache(&self) {
-        self.ocr.clear();
+    pub fn clear_ocr_cache(&mut self) {
+        self.ocr = std::sync::Arc::new(exile_platform::ocr::OcrEngineCache::new());
     }
     pub fn close_all(&mut self, cx: &mut AsyncApp) {
         self.cancel(cx);
-        self.ocr.clear();
+        self.clear_ocr_cache();
         self.index = PriceIndex::default();
         self.request += 1;
         self.loading = false;
