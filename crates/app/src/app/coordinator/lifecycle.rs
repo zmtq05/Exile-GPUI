@@ -541,6 +541,10 @@ impl Coordinator {
                 }
                 Err(async_channel::TryRecvError::Closed) => {
                     self.clear_map_history_load();
+                    // 읽기에 실패해도 다시 읽지 않는다. 그 뒤 저장한 판이 파일과 집계에 두 번 들어간다.
+                    self.map
+                        .tracker
+                        .seed_history_stats(exile_core::map_tracker::MapHistoryStats::default());
                     self.flush_map_runs();
                 }
                 Err(async_channel::TryRecvError::Empty) => {}

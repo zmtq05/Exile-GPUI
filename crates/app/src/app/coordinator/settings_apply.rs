@@ -233,6 +233,7 @@ impl Coordinator {
 
     /// 맵 트래커를 끄면 진행 중인 판만 버린다. 끝난 판과 기록 목록은 남아 다시 켜면 이어서 보인다.
     /// 꺼 둔 채 시작했다면 켤 때 저장한 맵 기록을 읽는다. 그동안 끝난 판이 없으므로 쓰기와 겹치지 않는다.
+    /// 시작 때 읽기에 실패한 기록은 읽은 것으로 쳐서 다시 읽지 않는다.
     fn apply_map_tracker_switch(&mut self, cx: &mut AsyncApp, was_enabled: bool) {
         if self.settings.map_tracker.enabled == was_enabled {
             return;
