@@ -470,6 +470,7 @@ impl Coordinator {
                 ),
                 &note_rows,
                 self.windows.font_size,
+                game::dpi_scale(current.game.hwnd),
             ),
             _ => Vec::new(),
         };

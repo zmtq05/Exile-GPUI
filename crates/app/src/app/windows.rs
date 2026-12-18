@@ -296,17 +296,23 @@ fn notepad_rect(
 
 /// 고정 메모 패널 안에서 메모마다 차지한 영역 중 페이지가 여럿인 메모의 것. `notes`는 메모마다
 /// (제목 포함 줄 수, 페이지가 여럿인지)다. 휠 훅이 순번으로 메모를 찾으므로 패널 밖으로 잘린
-/// 메모도 높이 0인 영역으로 자리를 지킨다.
+/// 메모도 높이 0인 영역으로 자리를 지킨다. `scale`은 패널 창의 DPI 배율이다.
 pub(super) fn notepad_page_rects(
     panel: PhysicalRect,
     notes: &[(usize, bool)],
     font_size: u8,
+    scale: f32,
 ) -> Vec<PhysicalRect> {
-    // 화면은 줄 높이와 여백을 하나씩 물리 픽셀에 맞추므로(절반은 0 쪽으로), 같은 단위로 더한다.
-    let snapped = |base: f64| (base * f64::from(font_size) / 14. - 0.5).ceil().max(0.);
-    let row = snapped(20.);
+    // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
+    // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
+    let device = |base: f32| {
+        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
+        ((logical * scale).abs() - 0.5).ceil()
+    };
+    let row = f64::from((device(20.) / scale * scale).ceil());
+    let pad = f64::from(device(8.));
     let bottom = f64::from(panel.y) + f64::from(panel.height);
-    let mut top = f64::from(panel.y) + snapped(8.);
+    let mut top = f64::from(panel.y) + pad;
     let mut rects = Vec::new();
     for &(rows, paged) in notes {
         let next = top + row * rows as f64;
@@ -710,7 +716,7 @@ mod tests {
             height: 200,
         };
         // 제목+2줄(한 페이지), 제목+3줄(여러 페이지), 패널 밖으로 잘린 여러 페이지 메모.
-        let rects = notepad_page_rects(panel, &[(3, false), (4, true), (5, true)], 14);
+        let rects = notepad_page_rects(panel, &[(3, false), (4, true), (5, true)], 14, 1.);
         assert_eq!(
             rects,
             [
@@ -728,7 +734,7 @@ mod tests {
                 },
             ]
         );
-        let cut = notepad_page_rects(panel, &[(10, false), (2, true)], 14);
+        let cut = notepad_page_rects(panel, &[(10, false), (2, true)], 14, 1.);
         assert_eq!(cut[0].height, 0);
     }
 
@@ -741,9 +747,13 @@ mod tests {
             height: 2000,
         };
         // 글자 15px이면 줄 높이 21.43px는 화면에서 21px, 여백 8.57px는 9px이다.
-        let rects = notepad_page_rects(panel, &[(39, false), (2, true)], 15);
+        let rects = notepad_page_rects(panel, &[(39, false), (2, true)], 15, 1.25);
         assert_eq!(rects[0].y, 9 + 39 * 21);
         assert_eq!(rects[0].height, 2 * 21);
+        // 글자 40px·배율 175%: 줄 높이 57px를 배율로 나눴다 곱하면 57을 조금 넘어 58px로 잰다.
+        let rects = notepad_page_rects(panel, &[(3, false), (2, true)], 40, 1.75);
+        assert_eq!(rects[0].y, 23 + 3 * 58);
+        assert_eq!(rects[0].height, 2 * 58);
     }
 
     #[test]
