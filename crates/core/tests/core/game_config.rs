@@ -80,6 +80,25 @@ fn game_keys_fill_an_empty_portal_key_and_replace_the_tree_key() {
 }
 
 #[test]
+fn game_keys_take_chat_macro_keys_back() {
+    let mut settings = Settings::default();
+    settings.hotkeys.fast_travel = key("F5");
+    settings.hotkeys.custom_macros = key("F9");
+    let keys = GameKeys {
+        portal: key("F5"),
+        passive_tree: key("F9"),
+    };
+    let merged = with_game_keys(&settings, keys);
+    assert_eq!(merged.hotkeys.fast_travel, None);
+    assert_eq!(merged.hotkeys.custom_macros, None);
+    assert_eq!(merged.hotkeys.portal_reminder, key("F5"));
+
+    let merged = with_game_keys(&settings, GameKeys::default());
+    assert_eq!(merged.hotkeys.fast_travel, key("F5"));
+    assert_eq!(merged.hotkeys.custom_macros, key("F9"));
+}
+
+#[test]
 fn config_paths_follow_each_game_folder() {
     let docs = Path::new("docs");
     assert_eq!(

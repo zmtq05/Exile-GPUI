@@ -3186,7 +3186,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:170"));
     opened.click("settings-section-채팅 매크로");
-    assert!(opened.shows("settings-fast_travel-value:F5"));
+    assert!(opened.shows("settings-fast_travel-value:(없음)"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
     assert!(opened.shows("settings-custom-0:/afk test"));
     assert!(opened.shows("settings-apply"));
