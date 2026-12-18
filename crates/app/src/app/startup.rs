@@ -303,7 +303,7 @@ fn pack_source(pack_dir: &Path, exe_dir: &Path, home: &Path, game: Game) -> &'st
     } else if pack_dir == home.join(folder) {
         "사용자 폴더"
     } else {
-        "[paths] datapack_dir"
+        "[paths] datapack_dir 폴더"
     }
 }
 
@@ -340,7 +340,7 @@ fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
             expected,
             found,
         } => format!(
-            "데이터 팩의 게임이 설정과 다릅니다 ({}, 기대 {}, 팩 {})",
+            "데이터 팩 게임이 설정과 다릅니다 ({}, 기대 {}, 팩 {})",
             file_label(file),
             expected.label(),
             found.label(),
@@ -378,10 +378,10 @@ pub(super) fn startup_pack_error(
         } if override_dir.is_some() => {
             "[paths] datapack_dir 경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요".to_owned()
         }
-        // 내용이 깨진 경우(UTF-8 아님)만 교체 대상이다. 나머지는 OS가 읽기를 막은 경우다.
+        // UTF-8이 아닌 내용만 팩 교체 대상이다. 나머지는 OS가 읽기를 막은 경우다.
         // Windows 공유 위반은 PermissionDenied가 아니라 Uncategorized로 온다.
         LoadError::Io { kind, .. } if kind != std::io::ErrorKind::InvalidData => {
-            "다른 프로그램(백신 등)이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요"
+            "백신이나 다른 프로그램이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요"
                 .to_owned()
         }
         _ if pack_dir == bundled => {
@@ -411,7 +411,7 @@ pub(super) fn startup_pack_error(
             "[paths] datapack_dir 설정이 있어 데이터 팩을 자동으로 받지 않습니다. 이 설정을 비우거나 사용자 폴더의 {folder} 폴더에 정상 데이터 팩을 넣으세요"
         ),
     };
-    PublicStartupError(format!("{source}: {reason}. {advice}"))
+    PublicStartupError(format!("{source}의 {reason}. {advice}"))
 }
 
 pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
@@ -598,7 +598,7 @@ mod tests {
             false,
         );
         assert!(bundled.starts_with(
-            "실행 파일 옆 폴더: 데이터 팩 JSON이 올바르지 않습니다 (meta.json:1:2). "
+            "실행 파일 옆 폴더의 데이터 팩 JSON이 올바르지 않습니다 (meta.json:1:2). "
         ));
         assert!(bundled.contains("통째로 바꾸거나 지우세요"));
         let managed = text(broken(&home_dir), &home_dir, None, true);

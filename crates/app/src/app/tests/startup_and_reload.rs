@@ -252,7 +252,7 @@ fn missing_home_pack_error_explains_automatic_and_manual_install() {
             true,
         );
         let text = format!("{error:#}");
-        assert!(text.starts_with("사용자 폴더: 데이터 팩 파일이 없습니다 (meta.json). 앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
+        assert!(text.starts_with("사용자 폴더의 데이터 팩 파일이 없습니다 (meta.json). 앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
         assert!(text.contains(&format!(
             "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요"
         )));
@@ -283,7 +283,7 @@ fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
     let text = format!("{error:#}");
     assert_eq!(
         text,
-        "실행 파일 옆 폴더: 데이터 팩 파일이 없습니다 (meta.json). 실행 파일 옆 datapack 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
+        "실행 파일 옆 폴더의 데이터 팩 파일이 없습니다 (meta.json). 실행 파일 옆 datapack 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
     );
     assert!(!text.contains(&bundled.display().to_string()));
 }
