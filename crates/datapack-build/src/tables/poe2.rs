@@ -252,7 +252,12 @@ fn currency_notes(
         {
             continue;
         }
-        let text = strip_markup(&ctx.ko("CurrencyItems", &base.Id, &k.Description, &e.Description));
+        let text = exile_core::item_info::strip_markup(&strip_markup(&ctx.ko(
+            "CurrencyItems",
+            &base.Id,
+            &k.Description,
+            &e.Description,
+        )));
         if !text.is_empty() {
             notes.insert(base.Id.clone(), text);
         }
@@ -260,7 +265,8 @@ fn currency_notes(
     Ok(notes)
 }
 
-/// `<tag>{본문}` 꼴의 게임 서식을 본문만 남기고 지운다.
+/// `<tag>{본문}` 꼴의 게임 서식을 본문만 남기고 지운다. `[Tag|보이는 글]` 꼴은
+/// [`exile_core::item_info::strip_markup`]이 지운다.
 fn strip_markup(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

@@ -484,26 +484,25 @@ fn capture_ui() -> Result<()> {
                 "빌드 참고".into(),
             ])
             .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()]);
-            let item_menu_size = item_menu.layout().physical_size(FONT_SIZE, 640);
-            gallery
-                .shot(cx, "item-menu", item_menu_size, |_, _| item_menu)
-                .await;
-            gallery
-                .shot(
-                    cx,
-                    "item-info",
-                    item_info_menu().physical_size(FONT_SIZE, 640),
-                    move |_, _| item_info_menu(),
-                )
-                .await;
-            gallery
-                .shot(
-                    cx,
-                    "item-menu-fast-travel",
-                    fast_travel_menu().physical_size(FONT_SIZE, 640),
-                    move |_, _| fast_travel_menu(),
-                )
-                .await;
+            // PoE2 화폐 설명처럼 창 폭보다 긴 글. 창 폭에 맞춰 여러 줄로 나뉘어야 한다.
+            let long_note_menu = ItemMenuWindow::new(vec![
+                "PoE2DB: 화폐".into(),
+                "거래소 검색".into(),
+            ])
+            .with_notes(vec![
+                "방어구 또는 허리띠에 붙은 속성을 선택하여 업그레이드 제련의 징표를 적용합니다. \
+                 재련 작업대에서 해당 속성의 등급을 올릴 수 있게 됩니다."
+                    .into(),
+            ]);
+            for (name, mut menu) in [
+                ("item-menu", item_menu),
+                ("item-menu-long-note", long_note_menu),
+                ("item-info", item_info_menu()),
+                ("item-menu-fast-travel", fast_travel_menu()),
+            ] {
+                let size = cx.update(|cx| menu.physical_size(cx, 640));
+                gallery.shot(cx, name, size, |_, _| menu).await;
+            }
             let rows = search_rows();
             let size = (
                 search_menu::menu_width(FONT_SIZE, 640),

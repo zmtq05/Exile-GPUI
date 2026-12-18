@@ -8,7 +8,9 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 
 #[test]
 fn item_menu_width_scales_up_to_the_client_width() {
-    let layout = ItemMenuWindow::new(vec!["fixture".into()]).layout();
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let layout = app.update(|cx| ItemMenuWindow::new(vec!["fixture".into()]).layout(cx, 1000));
     assert_eq!(layout.physical_size(14, 1000).0, 240);
     assert_eq!(layout.physical_size(15, 1000).0, 258);
     assert_eq!(layout.physical_size(28, 1000).0, 480);
@@ -49,6 +51,31 @@ fn renders_entries_in_order() {
     let craft = cx.debug_bounds("craft of exile").unwrap();
     assert!(note.bottom() <= wiki.top());
     assert!(wiki.bottom() <= mods.top() && mods.bottom() <= craft.top());
+}
+
+#[test]
+fn long_note_wraps_and_grows_the_window() {
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let long = "영향을 받은 속성이 2개 이상 부여된 아이템에서 영향을 받은 속성을 1개 제거하고, \
+                다른 1개의 속성은 업그레이드합니다.";
+    let mut menu = ItemMenuWindow::new(vec!["wiki".into()]).with_notes(vec![long.into()]);
+    let mut short = ItemMenuWindow::new(vec!["wiki".into()]).with_notes(vec!["짧은 설명".into()]);
+    let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
+    let (short_width, short_height) = app.update(|cx| short.physical_size(cx, 1920));
+    assert_eq!(width, short_width);
+    assert!(height > short_height);
+    let (_, cx) = app.add_window_view(|_, _| menu);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(width as f32), px(height as f32)));
+    cx.run_until_parked();
+    let first = cx.debug_bounds("item-note-0-line-0").unwrap();
+    let second = cx.debug_bounds("item-note-0-line-1").unwrap();
+    assert!(first.bottom() <= second.top());
+    let note = cx.debug_bounds("item-note-0").unwrap();
+    let link = cx.debug_bounds("wiki").unwrap();
+    assert!(note.bottom() <= link.top());
+    assert!(link.bottom() <= px(height as f32));
 }
 
 #[test]
@@ -171,16 +198,16 @@ fn unique_roll_detail_is_a_separate_visible_row_before_links() {
         rows.iter().map(|row| row.text.as_ref()).collect::<Vec<_>>(),
         ["최대 생명력 +40", "+40 (20~60), 범위 내 위치 50%"]
     );
-    let menu = ItemMenuWindow::new(
+    let mut menu = ItemMenuWindow::new(
         data.entries
             .into_iter()
             .map(|entry| entry.label.into())
             .collect(),
     )
     .with_mods(rows);
-    let (width, height) = menu.physical_size(14, 1920);
     let mut app = TestAppContext::single();
     set_theme(&mut app);
+    let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
     let (_, cx) = app.add_window_view(|_, _| menu);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(width as f32), px(height as f32)));
