@@ -53,10 +53,8 @@ impl StashPage {
             .flat_map(|index| FIELDS.map(|(field, _)| (index, field)))
             .map(|(index, field)| {
                 let entity = cx.new(|cx| TextInput::new("", cx));
-                let observer = cx.observe(&entity, move |view, entity, cx| {
-                    if !entity.read(cx).is_composing() {
-                        view.stash_profile_typed(index, cx);
-                    }
+                let observer = cx.observe(&entity, move |view, _, cx| {
+                    view.stash_profile_typed(index, cx);
                 });
                 ProfileInput {
                     index,
@@ -129,6 +127,15 @@ fn tab_label(id: &str) -> &str {
 }
 
 impl SettingsWindow {
+    /// 프로필 입력란. `index`는 0부터 센다.
+    pub fn stash_profile_input(&self, index: usize, field: Field) -> Option<&Entity<TextInput>> {
+        self.stash
+            .inputs
+            .iter()
+            .find(|i| i.index == index && i.field == field)
+            .map(|i| &i.entity)
+    }
+
     /// 앱이 반영한 탭 설정. `Ok(None)`은 아직 읽지 않았고 `Err`는 읽지 못했다.
     /// `tab`은 열렸거나 게임 창이 뒤로 가서 접힌 탭과 지금 간격이다.
     pub fn set_stash_config(
@@ -175,11 +182,20 @@ impl SettingsWindow {
 
     /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
     /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 세 칸을 함께 보낸다.
+    /// 입력과 반영 응답 모두 여기서 보낸다. 그 칸의 입력란 중 하나라도 입력기 조합 중이면
+    /// 확정되지 않은 글을 보내지 않고, 조합이 끝나 입력란이 다시 알릴 때 보낸다.
     fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
         let page = &self.stash;
         let Some(scope) = page.scope.clone() else {
             return;
         };
+        if page
+            .inputs
+            .iter()
+            .any(|i| i.index == index && i.entity.read(cx).is_composing())
+        {
+            return;
+        }
         let text = page.text(index, cx);
         let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
         if let Some(profile) = text.parse()
