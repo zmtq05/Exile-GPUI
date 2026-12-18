@@ -67,7 +67,7 @@ impl Coordinator {
                         || self.overlays.gem_cut.is_some(),
                     fallback,
                 },
-                (&self.search, &self.templates),
+                (&self.search, &self.templates.cache),
                 || attached_context(current),
                 |command| match command {
                     OmniCommand::CloseLinks => {
@@ -147,7 +147,7 @@ impl Coordinator {
                 |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
                 &self.search,
                 || attached_context(current),
-                &self.templates,
+                &self.templates.cache,
             )
         })
     }

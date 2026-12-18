@@ -98,7 +98,7 @@ impl Coordinator {
                         &request,
                         &self.search,
                         self.settings.guide.enabled,
-                        &|id| self.templates.needs_calibration(id, context.as_ref()),
+                        &|id| self.templates.cache.needs_calibration(id, context.as_ref()),
                     )
                 });
                 if context.is_some() {
@@ -386,7 +386,7 @@ impl Coordinator {
                 };
                 let tx = self.menu_tx.clone();
                 let generation = self.foreground_epoch.current();
-                let (chips, revision, report) = self.presets.read_with(cx, |model, _| {
+                let (chips, revision, report) = self.presets.model.read_with(cx, |model, _| {
                     (
                         model.map_mod_chips(),
                         model.map_mod_revision(),

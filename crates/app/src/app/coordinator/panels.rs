@@ -41,7 +41,7 @@ impl Coordinator {
         if let (Some((popup, _)), Some((raw, _))) =
             (&mut self.overlays.map_info, &self.overlays.last_map_info)
         {
-            let (chips, revision, report) = self.presets.read_with(cx, |model, _| {
+            let (chips, revision, report) = self.presets.model.read_with(cx, |model, _| {
                 (
                     model.map_mod_chips(),
                     model.map_mod_revision(),
@@ -52,7 +52,7 @@ impl Coordinator {
             popup.set_report(cx, report);
         }
         if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-            let (chips, revision, ranks) = self.presets.read_with(cx, |model, _| {
+            let (chips, revision, ranks) = self.presets.model.read_with(cx, |model, _| {
                 (
                     model.betrayal_chips(),
                     model.betrayal_revision(),
@@ -140,7 +140,7 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         let game = self.model.read_with(cx, |model, _| model.session.game());
-        let (chips, revision, ranks) = self.presets.read_with(cx, |model, _| {
+        let (chips, revision, ranks) = self.presets.model.read_with(cx, |model, _| {
             (
                 model.betrayal_chips(),
                 model.betrayal_revision(),
@@ -221,11 +221,11 @@ impl Coordinator {
             MoveStep::Released(rect) => {
                 self.windows.guide_preview = None;
                 let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                self.placement_save = self.app_state.save_guide_rect(
+                self.saves.placement_save = self.app_state.save_guide_rect(
                     Some(rect),
                     active_slot,
                     &self.app_file,
-                    self.queue.borrow().as_ref(),
+                    self.saves.queue.borrow().as_ref(),
                 );
                 true
             }
@@ -339,9 +339,9 @@ impl Coordinator {
                         PopupPosition {
                             saved: &mut self.app_state.saved,
                             file: &self.app_file,
-                            queue: &self.queue,
+                            queue: &self.saves.queue,
                             active_slot,
-                            latest: &mut self.placement_save,
+                            latest: &mut self.saves.placement_save,
                         },
                         || game::foreground_pid() == Some(current.game.pid),
                     )
@@ -697,7 +697,7 @@ impl Coordinator {
                 || item_menu_shown
                 || menu_widget_shown
                 || tree_shown,
-            &self.on_choice,
+            &self.notices.on_choice,
         );
         (next_fade_check, item_menu_waiting)
     }

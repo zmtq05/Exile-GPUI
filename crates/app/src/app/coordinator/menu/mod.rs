@@ -78,7 +78,7 @@ impl Coordinator {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
             // A hook digit can already be ahead of the observer's wake-up in the queue.
-            if self.presets_changed.replace(false) {
+            if self.presets.changed.replace(false) {
                 self.sync_presets(cx);
             }
             if self.menu_state.open.is_none() {
@@ -346,7 +346,7 @@ impl Coordinator {
                     if let Some(pump) = &self.copy_pump {
                         let _ = pump.tx.try_send(CopyNoticeInput::Recheck);
                     }
-                    let _ = self.notice_tx.try_send(PublishedNotice::capture(notice));
+                    let _ = self.notices.tx.try_send(PublishedNotice::capture(notice));
                     self.yield_for_forced_redraw(cx).await;
                     continue;
                 }
@@ -383,11 +383,11 @@ impl Coordinator {
                         .window_rects
                         .contains_key("guide")
                     {
-                        self.placement_save = self.app_state.save_guide_rect(
+                        self.saves.placement_save = self.app_state.save_guide_rect(
                             None,
                             active_slot,
                             &self.app_file,
-                            self.queue.borrow().as_ref(),
+                            self.saves.queue.borrow().as_ref(),
                         );
                         *guide_client_changed = true;
                     }
@@ -483,7 +483,7 @@ impl Coordinator {
                 }
                 MenuInput::TemplatesReloaded(update) => {
                     *refresh_targets = true;
-                    for notice in self.template_revision.apply(update, &mut self.templates) {
+                    for notice in self.templates.apply(update) {
                         self.windows.notices.push(notice);
                     }
                     self.clear_settings_calibration_test(cx);

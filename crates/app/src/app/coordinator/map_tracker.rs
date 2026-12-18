@@ -235,7 +235,7 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             return;
         }
-        if let Some(mechanics) = self.map_tracker.portal_key_pressed() {
+        if let Some(mechanics) = self.map.tracker.portal_key_pressed() {
             self.windows
                 .notices
                 .push(portal_reminder_notice(&mechanics));
@@ -260,7 +260,7 @@ impl Coordinator {
             .read_with(cx, |model, _| model.session.log_is_healthy());
         match MapTrackerWindow::open(
             cx,
-            (self.settings.game, self.map_tracker.snapshot()),
+            (self.settings.game, self.map.tracker.snapshot()),
             tracker_status(self.paused, log_ok),
             current.rect,
             current.scale,
@@ -312,7 +312,7 @@ impl Coordinator {
     }
 
     pub(super) fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
-        let snapshot = self.map_tracker.snapshot();
+        let snapshot = self.map.tracker.snapshot();
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
             let _ = settings.handle().update(cx, |view, _, cx| {
                 view.set_map_notes(
@@ -332,7 +332,7 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             return;
         }
-        if apply_note_action(&mut self.map_tracker, action) {
+        if apply_note_action(&mut self.map.tracker, action) {
             self.flush_map_runs();
             self.sync_map_tracker_view(cx);
         } else if matches!(action, MapNoteAction::EditRun { .. }) {
@@ -346,12 +346,12 @@ impl Coordinator {
 
     /// Holds finished rows until the saved history is read, so no row is counted twice.
     pub(super) fn flush_map_runs(&mut self) {
-        if let Some(queue) = self.queue.borrow().as_ref() {
+        if let Some(queue) = self.saves.queue.borrow().as_ref() {
             enqueue_map_runs(
-                &mut self.map_tracker,
-                &self.map_runs_file,
+                &mut self.map.tracker,
+                &self.map.runs_file,
                 queue,
-                self.settings.map_tracker.enabled && self.map_history.is_none(),
+                self.settings.map_tracker.enabled && self.map.history.is_none(),
             );
         }
     }
@@ -377,7 +377,7 @@ impl Coordinator {
             .model
             .read_with(cx, |model, _| Arc::clone(model.session.pack()));
         let changed = apply_tracker_log(
-            &mut self.map_tracker,
+            &mut self.map.tracker,
             &pack.names,
             event,
             observed_at,
@@ -403,7 +403,7 @@ impl Coordinator {
             self.attached.as_ref().map(|a| a.attachment_id),
             self.paused,
             attachment_id,
-        ) && self.map_tracker.sample(observed_at, foreground, input_age)
+        ) && self.map.tracker.sample(observed_at, foreground, input_age)
         {
             self.sync_map_tracker_view(cx);
         }
@@ -419,7 +419,7 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             self.paused = !self.paused;
         } else if toggle_tracker_log_pause(
-            &mut self.map_tracker,
+            &mut self.map.tracker,
             &mut self.paused,
             observed_at,
             foreground,
@@ -454,7 +454,7 @@ impl Coordinator {
             self.close_map_tracker(cx);
         } else if event == MapTrackerEvent::CopySession {
             self.worker.write(
-                session_summary(&self.map_tracker.snapshot().stats),
+                session_summary(&self.map.tracker.snapshot().stats),
                 "세션 요약을",
             );
         } else if event == MapTrackerEvent::EditNotes {
@@ -469,7 +469,7 @@ impl Coordinator {
             let message = match exile_platform::clipboard::try_read_text() {
                 Ok((_, Some(text))) => match clipboard_note(&text) {
                     Some(note) => {
-                        if self.map_tracker.add_note(note) {
+                        if self.map.tracker.add_note(note) {
                             self.sync_map_tracker_view(cx);
                             return;
                         }
@@ -486,7 +486,7 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         } else if apply_tracker_action(
-            &mut self.map_tracker,
+            &mut self.map.tracker,
             event,
             Instant::now(),
             last_input_age(),

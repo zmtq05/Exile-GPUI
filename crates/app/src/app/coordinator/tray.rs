@@ -147,7 +147,7 @@ impl Coordinator {
                 }
             }
             TrayCommand::OpenMapRunsFolder => {
-                if reveal_file_or_folder(&self.map_runs_file, &self.dirs.game_home).is_err() {
+                if reveal_file_or_folder(&self.map.runs_file, &self.dirs.game_home).is_err() {
                     self.windows.notices.push(UiNotice::new(
                         "open-map-folder",
                         "맵 기록 폴더를 열지 못했습니다",

@@ -102,6 +102,7 @@ impl Coordinator {
             .map_err(|error| calibration_notice(error, NoticeLevel::Error))?;
         let template = self
             .templates
+            .cache
             .get_for(&target.id, &context)
             .ok_or_else(|| {
                 calibration_notice(
@@ -442,7 +443,7 @@ impl Coordinator {
                 .and_then(|cached| cached.context.as_ref());
             view.update_search_calibration(
                 &self.search,
-                &self.templates,
+                &self.templates.cache,
                 self.attached.is_some(),
                 self.attached.as_ref().is_some_and(keyboard_hook_ready),
                 context,
@@ -510,7 +511,7 @@ impl Coordinator {
                 return;
             }
         };
-        let store = Arc::clone(&self.template_store);
+        let store = Arc::clone(&self.templates.store);
         let save_tx = self.menu_tx.clone();
         let id = self.calibration.id;
         self.calibration.save = Some(cx.background_executor().spawn(async move {
@@ -622,7 +623,7 @@ impl Coordinator {
         {
             let context = attached_context(current).ok();
             self.menu.update(cx, |view, cx| {
-                if view.refresh_calibration(&self.templates, context.as_ref()) {
+                if view.refresh_calibration(&self.templates.cache, context.as_ref()) {
                     cx.notify();
                 }
             });
