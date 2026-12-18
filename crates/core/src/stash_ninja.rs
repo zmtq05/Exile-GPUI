@@ -407,9 +407,10 @@ pub fn badge_text(price: &Price, unit: Unit) -> String {
     let value = price.value(unit);
     match unit {
         Unit::Trend => format!("{value}"),
-        _ if value > 1000. => format!("{value:.0}"),
-        _ if value > 10. => format!("{value:.1}"),
-        _ => format!("{value:.2}"),
+        // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
+        _ if value > 1000. => format!("{:.0}", round_to(value, 0)),
+        _ if value > 10. => format!("{:.1}", round_to(value, 1)),
+        _ => format!("{:.2}", round_to(value, 2)),
     }
 }
 
@@ -496,7 +497,11 @@ impl PriceCache {
         })
     }
 
+    /// 빈 목록은 실패로 본다(상류 443~452행). 예전 시세를 두고 11분 뒤 다시 받는다.
     pub fn store(&mut self, group: &str, league: &str, now: u64, prices: BTreeMap<String, Price>) {
+        if prices.is_empty() {
+            return self.failed(group, league, now);
+        }
         self.groups.insert(
             group.into(),
             PriceGroup {

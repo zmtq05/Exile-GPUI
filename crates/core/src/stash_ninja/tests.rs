@@ -293,3 +293,29 @@ fn parse_rejects_tabs_missing_from_the_tab_table() {
     assert!(Layout::parse(r#"{"scarabs": [[1, 1, "x", "x"]]}"#).is_err());
     assert!(Layout::parse(r#"{"breach": [[1, 1]]}"#).is_err());
 }
+
+#[test]
+fn badge_rounds_half_away_from_zero_like_the_filter() {
+    // 하한 0.13 프로필을 통과한 0.125가 배지에 0.12로 보이면 안 된다.
+    let p = price([0.125, 10.25, 1000.5], &[]);
+    let profile = Profile {
+        bot: Some(0.13),
+        top: None,
+        unit: Some(Unit::Chaos),
+    };
+    assert!(profile.passes(&p));
+    assert_eq!(badge_text(&p, Unit::Chaos), "0.13");
+    assert_eq!(badge_text(&p, Unit::Exalted), "10.3");
+    assert_eq!(badge_text(&p, Unit::Divine), "1001");
+}
+
+#[test]
+fn empty_price_list_keeps_old_prices_and_retries_like_a_failure() {
+    let mut cache = PriceCache::default();
+    let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
+    cache.store("runes", "A", 10_000, prices);
+    cache.store("runes", "A", 20_000, BTreeMap::new());
+    assert_eq!(cache.price("runes", "A", "x").units, [1., 2., 3.]);
+    assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
+    assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
+}
