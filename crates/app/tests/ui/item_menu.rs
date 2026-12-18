@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
-    item_menu::{ItemMenuEvent, ItemMenuWindow, mod_rows},
+    item_menu::{ItemMenuEvent, ItemMenuWindow, ModRow, mod_rows},
     theme::Theme,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
@@ -217,4 +217,89 @@ fn unique_roll_detail_is_a_separate_visible_row_before_links() {
     let link = cx.debug_bounds("PoE2DB: 반지").unwrap();
     assert!(option.bottom() <= detail.top() && detail.bottom() <= link.top());
     assert!(detail.size.height > px(0.) && link.bottom() <= px(height as f32));
+}
+
+fn mod_menu(text: &str) -> ItemMenuWindow {
+    ItemMenuWindow::new(vec!["위키".into()]).with_mods(vec![
+        ModRow {
+            badge: "접두 T1".into(),
+            tier: Some(1),
+            text: text.to_owned().into(),
+        },
+        ModRow {
+            badge: "접미 T2".into(),
+            tier: Some(2),
+            text: "최대 생명력 +80".into(),
+        },
+    ])
+}
+
+#[test]
+fn long_mod_wraps_and_the_window_grows_by_its_extra_lines() {
+    let long = "유탄 스킬의 재사용 대기시간 회복 속도 25% 증가 ".repeat(3);
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let mut menu = mod_menu(&long);
+    let mut short = mod_menu("물리 피해 43% 증가");
+    let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
+    let short = app.update(|cx| short.physical_size(cx, 1920));
+    assert_eq!(width, short.0);
+    assert!(height > short.1);
+    let (_, cx) = app.add_window_view(|_, _| menu);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(width as f32), px(height as f32)));
+    cx.run_until_parked();
+    let wrapped = cx.debug_bounds("item-mod-0").unwrap();
+    let single = cx.debug_bounds("item-mod-1").unwrap();
+    assert_eq!(single.size.height, px(24.));
+    assert!(wrapped.size.height > single.size.height);
+    assert_eq!(
+        wrapped.size.height - single.size.height,
+        px((height - short.1) as f32)
+    );
+    let link = cx.debug_bounds("위키").unwrap();
+    assert!(wrapped.bottom() <= single.top() && link.bottom() <= px(height as f32));
+}
+
+#[test]
+fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
+    // 글자 17px, 배율 125%에서는 줄 높이와 여백이 모두 소수 px가 된다.
+    let long = "유탄 스킬의 재사용 대기시간 회복 속도 25% 증가 ".repeat(3);
+    let mut menu = ItemMenuWindow::new(vec!["위키".into()]).with_mods(
+        (0..4)
+            .map(|_| ModRow {
+                badge: "접미 T3".into(),
+                tier: Some(3),
+                text: long.clone().into(),
+            })
+            .collect(),
+    );
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 17,
+            overlay_opacity: 100,
+        })
+    });
+    let scale = 1.25;
+    let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
+    let (_, cx) = app.add_window_view(|_, _| menu);
+    cx.simulate_scale_factor_change(scale);
+    cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
+    cx.run_until_parked();
+    let first = cx.debug_bounds("item-mod-0").unwrap();
+    assert!(first.size.height > px(2. * 16.));
+    let list = cx.debug_bounds("item-links").unwrap();
+    let link = cx.debug_bounds("위키").unwrap();
+    let device_px = px(1. / scale);
+    assert!(
+        link.bottom() <= list.bottom() + device_px,
+        "{link:?} {list:?}"
+    );
+    // 남는 공간은 높이 올림과 배치 반올림만큼이다.
+    assert!(
+        list.bottom() - link.bottom() < device_px * 4.,
+        "{link:?} {list:?}"
+    );
 }
