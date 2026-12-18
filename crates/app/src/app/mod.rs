@@ -509,6 +509,8 @@ enum MenuInput {
     StashNinjaDisk(u64, exile_core::stash_ninja::PriceCache),
     StashNinjaPrices {
         group: String,
+        /// 요청할 때의 리그 설정. 응답이 지금 설정의 것인지 가린다.
+        setting: String,
         league: String,
         result: Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>,
     },

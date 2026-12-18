@@ -247,7 +247,7 @@ fn detail(badge: &Badge, name: &str, price: &Price, s: &StashNinjaSettings) -> D
     let values = [Unit::Chaos, Unit::Exalted, Unit::Divine]
         .into_iter()
         .filter(|&unit| unit != Unit::Exalted || s.show_exalt)
-        .map(|unit| (unit, format!("{:.2} ", price.value(unit))))
+        .map(|unit| (unit, format!("{:.2} ", round_to(price.value(unit), 2))))
         .collect();
     let trend = if s.history {
         price.trend.clone()
@@ -274,6 +274,51 @@ pub fn digit_profile(
         .get(index)
         .filter(|p| p.unit.is_some() && current != Some(index))
         .map(|_| index)
+}
+
+/// 묶음마다 진행 중인 요청의 리그 설정. 설정이 바뀌면 새로 받고, 옛 설정의 응답은 버린다.
+#[derive(Debug, Default)]
+pub struct Requests {
+    pending: BTreeMap<String, String>,
+    /// 빈 설정으로 받아 이번 실행에서 자동으로 고른 리그.
+    auto: Option<String>,
+}
+
+impl Requests {
+    /// 캐시를 견줄 리그. 빈 설정은 아직 자동으로 고른 리그가 없으면 빈 값이라 새로 받는다.
+    pub fn league(&self, setting: &str) -> String {
+        match setting.trim() {
+            "" => self.auto.clone().unwrap_or_default(),
+            setting => setting.into(),
+        }
+    }
+
+    /// 같은 설정으로 받는 중이면 `false`. 다른 설정이면 그 요청으로 바꾼다.
+    pub fn begin(&mut self, group: &str, setting: &str) -> bool {
+        let setting = setting.trim();
+        if self.pending.get(group).is_some_and(|s| s == setting) {
+            return false;
+        }
+        self.pending.insert(group.into(), setting.into());
+        true
+    }
+
+    /// 지금 설정의 응답이면 `true`를 돌려주고 요청을 끝낸다.
+    pub fn finish(&mut self, group: &str, setting: &str, league: &str) -> bool {
+        let setting = setting.trim();
+        if self.pending.get(group).is_none_or(|s| s != setting) {
+            return false;
+        }
+        self.pending.remove(group);
+        if setting.is_empty() && !league.is_empty() {
+            self.auto = Some(league.into());
+        }
+        true
+    }
+
+    pub fn idle(&self) -> bool {
+        self.pending.is_empty()
+    }
 }
 
 #[cfg(test)]
