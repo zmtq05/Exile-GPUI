@@ -2888,6 +2888,29 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
 }
 
 #[test]
+fn map_notes_follow_the_running_tracker_not_the_unapplied_draft() {
+    let source = DEFAULT_SETTINGS_TOML.replace(
+        "[map_tracker]\nenabled = true",
+        "[map_tracker]\nenabled = false",
+    );
+    let (mut opened, _dir, _path) = open_pending_on(&source, SettingsSection::MapTracker);
+    opened.click("settings-map_tracker-enabled");
+    opened.cx.run_until_parked();
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("보스");
+    opened.cx.simulate_keystrokes("enter");
+    opened.click("settings-map-note-add");
+    opened.cx.run_until_parked();
+    assert!(
+        !opened
+            .events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, SettingsEvent::MapNote(_)))
+    );
+}
+
+#[test]
 fn portal_reminder_key_records_and_saves() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);

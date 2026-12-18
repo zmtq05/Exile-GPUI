@@ -1212,6 +1212,62 @@ fn editing_a_run_note_rewrites_its_pending_row_or_queues_a_file_edit() {
     assert_eq!(replace_map_run_note(&file, &missing), None);
 }
 
+#[test]
+fn run_note_edits_keep_long_joined_notes_and_refuse_ambiguous_runs() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    for text in ["가".repeat(75), "나".repeat(75)] {
+        assert!(tracker.add_note(MapNote::parse(&text).unwrap()));
+    }
+    for seed in [1, 2] {
+        log(&mut tracker, &names, now, area(MAP, Some(seed)));
+        assert!(tracker.finish_active(now, true, INPUT));
+    }
+    let joined = tracker.snapshot().recent_runs[0].note.clone();
+    assert_eq!(joined.chars().count(), 152);
+    tracker.take_finished_csv();
+    assert!(
+        !tracker.edit_run_note(STAMP, MAP, &joined),
+        "같은 시각·지역 두 판"
+    );
+    assert!(tracker.take_note_edits().is_empty());
+
+    let mut single = MapTracker::new();
+    log(&mut single, &names, now, area(MAP, Some(1)));
+    assert!(single.finish_active(now, true, INPUT));
+    single.take_finished_csv();
+    let long = format!("{joined} 추가");
+    assert!(single.edit_run_note(STAMP, MAP, &long));
+    assert!(
+        !single.edit_run_note(STAMP, MAP, &long),
+        "그대로면 쓰지 않는다"
+    );
+    assert_eq!(single.snapshot().recent_runs[0].note, long);
+}
+
+#[test]
+fn replacing_a_run_note_changes_only_the_note_column_of_one_unique_row() {
+    let edit = |started_at: &str| MapRunNoteEdit {
+        started_at: started_at.into(),
+        area_id: "MapX".into(),
+        note: "새 메모".into(),
+    };
+    let file = format!(
+        "\u{feff}{MAP_RUNS_CSV_HEADER}\
+         a,MapX,X,80,10,0,1,\"미래 콘텐츠, 배신\",\"옛 메모\"\n\
+         legacy,MapX,X,80,10,0,1\r\n\
+         dup,MapX,X,80,10,0,1,,\n\
+         dup,MapX,X,80,11,0,1,,\n"
+    );
+    let edited = replace_map_run_note(&file, &edit("a")).unwrap();
+    assert!(edited.contains("a,MapX,X,80,10,0,1,\"미래 콘텐츠, 배신\",\"새 메모\"\n"));
+    let edited = replace_map_run_note(&file, &edit("legacy")).unwrap();
+    assert!(edited.contains("legacy,MapX,X,80,10,0,1,\"\",\"새 메모\"\r\n"));
+    assert_eq!(edited.lines().count(), file.lines().count());
+    assert_eq!(replace_map_run_note(&file, &edit("dup")), None);
+}
+
 fn run_with(elapsed_secs: u64, mechanics: &[LeagueMechanic]) -> MapRunRecord {
     MapRunRecord {
         started_at: STAMP.into(),

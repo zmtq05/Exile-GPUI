@@ -324,9 +324,18 @@ impl Coordinator {
     }
 
     pub(super) fn handle_map_note(&mut self, cx: &mut AsyncApp, action: &MapNoteAction) {
-        if self.settings.map_tracker.enabled && apply_note_action(&mut self.map_tracker, action) {
+        if !self.settings.map_tracker.enabled {
+            return;
+        }
+        if apply_note_action(&mut self.map_tracker, action) {
             self.flush_map_runs();
             self.sync_map_tracker_view(cx);
+        } else if matches!(action, MapNoteAction::EditRun { .. }) {
+            self.windows.notices.push(UiNotice::new(
+                "map-tracker-run-note",
+                "고칠 기록을 하나로 찾지 못해 메모를 바꾸지 않았습니다. 같은 시각에 시작한 기록이 여럿일 수 있습니다",
+                NoticeLevel::Info,
+            ));
         }
     }
 

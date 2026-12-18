@@ -15,6 +15,10 @@ pub const MAP_RUNS_CSV_HEADER: &str =
     "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n";
 pub const MAX_RECENT_RUNS: usize = 50;
 pub const MAX_MAP_NOTES: usize = 8;
+const MAP_NOTE_CHARS: usize = 120;
+const RUN_NOTE_SEPARATOR: &str = "; ";
+/// 기록 하나에 붙는 메모 전체. 메모 8개를 구분자로 이은 길이를 담는다.
+const RUN_NOTE_CHARS: usize = MAX_MAP_NOTES * (MAP_NOTE_CHARS + RUN_NOTE_SEPARATOR.len());
 const MAX_NOTE_RUNS: u32 = 99;
 const MAX_FINISHED_SEEDED_INSTANCES: usize = 64;
 
@@ -193,11 +197,15 @@ fn is_league_area(area_id: &str) -> bool {
 }
 
 pub fn sanitize_map_note(raw: &str) -> Option<String> {
+    sanitize_note_line(raw, MAP_NOTE_CHARS)
+}
+
+fn sanitize_note_line(raw: &str, max_chars: usize) -> Option<String> {
     let line = raw.split(['\r', '\n']).next()?.trim();
     let note: String = line
         .chars()
         .filter(|ch| !ch.is_control())
-        .take(120)
+        .take(max_chars)
         .collect();
     let note = note.trim();
     (!note.is_empty()).then(|| note.to_owned())
@@ -242,29 +250,47 @@ pub struct MapRunNoteEdit {
     pub note: String,
 }
 
-/// `text`(map-runs.csv 전체)에서 고칠 행을 뒤에서부터 찾아 바꾼 전체 내용을 돌려준다.
-/// 행이 없으면 `None`.
+/// `text`(map-runs.csv 전체)에서 고칠 행의 메모 칸만 바꾼 전체 내용을 돌려준다.
+/// 시작 시각과 지역 ID가 맞는 행이 정확히 하나일 때만 바꾼다.
 pub fn replace_map_run_note(text: &str, edit: &MapRunNoteEdit) -> Option<String> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let index = lines.iter().rposition(|line| {
+    let mut matches = lines.iter().enumerate().filter(|(_, line)| {
         parse_map_run_row(line.trim_end_matches(['\r', '\n']))
             .is_some_and(|run| run.started_at == edit.started_at && run.area_id == edit.area_id)
-    })?;
-    let line = lines[index];
-    let mut run = parse_map_run_row(line.trim_end_matches(['\r', '\n']))?;
-    run.note.clone_from(&edit.note);
-    let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
-    let row = map_run_row(&run);
-    let mut out = String::with_capacity(text.len() + row.len());
+    });
+    let (index, line) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let row = line.trim_end_matches(['\r', '\n']);
+    let edited = replace_note_field(row, &edit.note)?;
+    let mut out = String::with_capacity(text.len() + edited.len());
     for line in &lines[..index] {
         out.push_str(line);
     }
-    out.push_str(row.trim_end_matches('\n'));
-    out.push_str(ending);
+    out.push_str(&edited);
+    out.push_str(&line[row.len()..]);
     for line in &lines[index + 1..] {
         out.push_str(line);
     }
     Some(out)
+}
+
+/// 메모 칸만 바꾸고 다른 칸은 그대로 둔다. 메모 칸이 없는 이전 7열 행에는 빈 콘텐츠 칸과 메모 칸을 붙인다.
+fn replace_note_field(row: &str, note: &str) -> Option<String> {
+    let note = format!("\"{}\"", escape_csv_note(note));
+    let mut rest = row;
+    for _ in 0..6 {
+        rest = parse_csv_field(rest)?.1?;
+    }
+    let Some(mechanics) = parse_csv_field(rest)?.1 else {
+        return Some(format!("{row},\"\",{note}"));
+    };
+    let note_field = parse_csv_field(mechanics)?.1?;
+    if parse_csv_field(note_field)?.1.is_some() {
+        return None;
+    }
+    Some(format!("{}{note}", &row[..row.len() - note_field.len()]))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -780,13 +806,14 @@ impl MapTracker {
     }
 
     /// 최근 기록의 메모를 바꾼다. 빈 글은 메모를 지운다.
+    /// 시작 시각과 지역 ID가 같은 기록이 여럿이면 어느 행인지 알 수 없어 바꾸지 않는다.
     pub fn edit_run_note(&mut self, started_at: &str, area_id: &str, raw: &str) -> bool {
-        let note = sanitize_map_note(raw).unwrap_or_default();
-        let Some(run) = self
+        let note = sanitize_note_line(raw, RUN_NOTE_CHARS).unwrap_or_default();
+        let mut matches = self
             .recent_runs
             .iter_mut()
-            .find(|run| run.started_at == started_at && run.area_id == area_id)
-        else {
+            .filter(|run| run.started_at == started_at && run.area_id == area_id);
+        let (Some(run), None) = (matches.next(), matches.next()) else {
             return false;
         };
         if run.note == note {
@@ -1066,7 +1093,7 @@ impl MapTracker {
                 .iter()
                 .map(|note| note.text.as_str())
                 .collect::<Vec<_>>()
-                .join("; "),
+                .join(RUN_NOTE_SEPARATOR),
         };
         self.notes.retain_mut(|note| match &mut note.runs_left {
             Some(runs) => {

@@ -81,12 +81,13 @@ impl SettingsWindow {
         cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
     }
 
-    fn map_notes_enabled(&self) -> bool {
-        self.edits.pending.pending().map_tracker.enabled
+    /// 실행 중인 트래커 기준이다. 적용 전 초안에서 켠 트래커는 메모를 받지 않는다.
+    fn map_notes_enabled(&self, cx: &gpui::App) -> bool {
+        self.settings.read(cx).base.map_tracker.enabled
     }
 
     fn add_map_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled() || self.any_composing(cx) {
+        if !self.map_notes_enabled(cx) || self.any_composing(cx) {
             return;
         }
         let input = self.map_notes.add_input.clone();
@@ -108,19 +109,26 @@ impl SettingsWindow {
     }
 
     fn save_run_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled() || self.any_composing(cx) {
+        if !self.map_notes_enabled(cx) || self.any_composing(cx) {
             return;
         }
         let Some((started_at, area_id)) = self.map_notes.editing.take() else {
             return;
         };
         let note = self.map_notes.run_input.read(cx).text().to_owned();
+        let unchanged =
+            self.map_notes.runs.iter().any(|run| {
+                run.started_at == started_at && run.area_id == area_id && run.note == note
+            });
+        cx.notify();
+        if unchanged {
+            return;
+        }
         cx.emit(SettingsEvent::MapNote(MapNoteAction::EditRun {
             started_at,
             area_id,
             note,
         }));
-        cx.notify();
     }
 
     fn map_note_button(
@@ -172,7 +180,7 @@ impl SettingsWindow {
 
     pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.map_notes_enabled();
+        let enabled = self.map_notes_enabled(cx);
         let state = &self.map_notes;
         let row = || {
             div()
