@@ -42,6 +42,15 @@ fn zero_x_advances_by_box_and_gap_and_zero_y_keeps_previous() {
 }
 
 #[test]
+fn delirium_gap_keeps_its_numerator() {
+    // 상류 74행 round(h × 7/480). 정수 하나로 나누는 식으로는 두 높이를 함께 맞출 수 없다.
+    let layout = Layout::poe2();
+    let delirium = &layout.tabs[layout.tab("delirium").unwrap()];
+    assert_eq!(delirium.default_gap(1600), 23);
+    assert_eq!(delirium.default_gap(2160), 32);
+}
+
+#[test]
 fn coordinates_scale_with_client_height() {
     let layout = Layout::poe2();
     let p = placement(&layout, "breach", 1080);
@@ -159,6 +168,11 @@ fn price_groups_and_types_follow_upstream() {
     assert_eq!(price_group("breach"), "fragments");
     assert_eq!(price_group("idols"), "idols");
     assert_eq!(fetch_types("fragments"), ["Fragments", "Breach", "Ritual"]);
+    // 상류는 균열 탭을 fragments로 바꾼 뒤 종류 표를 찾는다. Catalysts는 받지 않는다.
+    assert_eq!(
+        fetch_types(price_group("breach")),
+        ["Fragments", "Breach", "Ritual"]
+    );
     for tab in Layout::poe2().tabs {
         assert!(!fetch_types(price_group(&tab.id)).is_empty(), "{}", tab.id);
     }
