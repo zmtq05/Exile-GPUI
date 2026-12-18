@@ -68,6 +68,18 @@ impl Coordinator {
         }
     }
 
+    /// 게임 연결이나 로그 감시가 바뀌면 부른다. 예약한 은신처 확인과 아직 남은 맵 이벤트 알림을 버린다.
+    pub(super) fn reset_map_events(&mut self) {
+        self.map_events.reset();
+        for event in [
+            MapEvent::Hideout { tier: 1 },
+            MapEvent::InfamousMercenary,
+            MapEvent::Graftblood,
+        ] {
+            self.windows.notices.remove(event.notice_key());
+        }
+    }
+
     fn show_map_event(&mut self, event: MapEvent) {
         self.windows
             .notices

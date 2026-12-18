@@ -337,6 +337,7 @@ impl Coordinator {
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.close_all(cx);
         let current = self.attached.take().expect("attached");
+        self.reset_map_events();
         self.health.reset_detached();
         self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
         let detached_id = current.attachment_id;
@@ -576,6 +577,7 @@ impl Coordinator {
             cx.notify();
         });
         let log_path = self.game_log_path(&current.game);
+        self.reset_map_events();
         self.start_log_reader(cx, &mut current, log_path);
         let hwnd = current.game.hwnd;
         let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
