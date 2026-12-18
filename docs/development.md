@@ -61,6 +61,18 @@ cargo build -p exile-app --release
 .\tools\demo.ps1 -Reset                                     # 데모 홈의 게임 상태만 비우고 시작
 ```
 
+`tools/replay`의 시나리오는 기능별로 나뉩니다. 파일 맨 위 `# 확인할 것:` 목록이 재생 뒤 보여야 하는 결과라서, 기능을 고친 뒤 손으로 회귀를 확인할 때 씁니다.
+
+| 시나리오 | 기능 |
+| --- | --- |
+| `poe1-maps.txt`, `poe2-maps.txt` | 맵 트래커 기본 (두 판, 사망) |
+| `poe1-map-mechanics.txt` | 맵 트래커 리그 메카닉 감지, 포탈 수, 부가 지역 사망, 포탈 알림 |
+| `poe2-map-mechanics.txt` | PoE2 메카닉, 심연 부가 지역, 마을 경유 재진입, 지도별 통계 |
+| `poe1-campaign.txt` | 캠페인 가이드 진행, 사망 뒤 마을 경유, 다른 캐릭터 레벨 업 알림 |
+| `poe2-campaign-bonuses.txt` | PoE2 영구 보상 자동 체크 |
+
+알람과 미궁 안내는 로그로 움직이지 않으므로 재생 시나리오가 없습니다.
+
 가이드 데모 시나리오는 설치한 데이터 팩의 가이드 경로로 만듭니다. 변형은 `plain`, `town`(마을 왕복), `reentry`(재진입)입니다. 캐릭터명은 `TestExile`이고, 마을이 아닌 지역에 들어가면 그 지역 레벨까지 레벨 업 줄을 넣습니다.
 
 ```powershell

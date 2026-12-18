@@ -1,0 +1,31 @@
+# PoE2 맵 트래커 메카닉·부가 지역 데모. 심연 부가 지역 사망, 마을 경유 재진입, 지도별 통계.
+# tools/dummy-game.ps1 -Game poe2의 '재생 파일…'로 연다. 시각은 재생할 때 현재 시각으로 바뀐다.
+# 확인할 것:
+# - 첫 판(절벽)에 환영·탐험 메카닉 2개가 붙는다.
+# - 심연 부가 지역(Abyss_Depths1) 사망은 첫 판 사망 1로 센다.
+# - 사망 뒤 지구라트 피난처를 거쳐 같은 절벽 인스턴스로 돌아오면 같은 판이고 포탈이 2가 된다.
+# - 재생이 끝나면 기록은 절벽·점술 2판, 현재 판은 새 절벽이다. 지도별 통계 탭에 절벽 1판(사망률 100%)과 점술 1판이 보인다.
+# 맵 안에서 더미 창에 게임 포탈 키를 누르면 포탈 알림이 그때까지 찾은 메카닉과 함께 뜬다.
+2026/01/01 00:00:00 1 00000000 [DEBUG Client 1] Generating level 65 area "HideoutCanal" with seed 1
+2026/01/01 00:00:00 1 00000000 [INFO Client 1] : 운하 은신처에 진입했습니다.
+2026/01/01 00:01:00 1 00000000 [DEBUG Client 1] Generating level 80 area "MapBluff" with seed 401
+2026/01/01 00:01:00 1 00000000 [INFO Client 1] : 절벽에 진입했습니다.
+2026/01/01 00:01:40 1 00000000 [INFO Client 1] 큰까마귀: 합성 대사입니다.
+2026/01/01 00:02:20 1 00000000 [INFO Client 1] 전사 시인 대닉: 합성 대사입니다.
+2026/01/01 00:03:00 1 00000000 [DEBUG Client 1] Generating level 80 area "Abyss_Depths1" with seed 7
+2026/01/01 00:04:00 1 00000000 [INFO Client 1] : TestExile 님이 사망했습니다.
+2026/01/01 00:04:10 1 00000000 [DEBUG Client 1] Generating level 65 area "G_Endgame_Town" with seed 1
+2026/01/01 00:04:10 1 00000000 [INFO Client 1] : 지구라트 피난처에 진입했습니다.
+2026/01/01 00:04:40 1 00000000 [DEBUG Client 1] Generating level 80 area "MapBluff" with seed 401
+2026/01/01 00:04:40 1 00000000 [INFO Client 1] : 절벽에 진입했습니다.
+2026/01/01 00:06:00 1 00000000 [DEBUG Client 1] Generating level 65 area "HideoutCanal" with seed 1
+2026/01/01 00:06:00 1 00000000 [INFO Client 1] : 운하 은신처에 진입했습니다.
+2026/01/01 00:07:00 1 00000000 [DEBUG Client 1] Generating level 80 area "MapAugury" with seed 402
+2026/01/01 00:07:00 1 00000000 [INFO Client 1] : 점술에 진입했습니다.
+2026/01/01 00:07:40 1 00000000 [INFO Client 1] 큰까마귀: 합성 대사입니다.
+2026/01/01 00:10:00 1 00000000 [DEBUG Client 1] Generating level 65 area "HideoutCanal" with seed 1
+2026/01/01 00:10:00 1 00000000 [INFO Client 1] : 운하 은신처에 진입했습니다.
+2026/01/01 00:11:00 1 00000000 [DEBUG Client 1] Generating level 80 area "MapBluff" with seed 403
+2026/01/01 00:11:00 1 00000000 [INFO Client 1] : 절벽에 진입했습니다.
+2026/01/01 00:13:00 1 00000000 [DEBUG Client 1] Generating level 65 area "HideoutCanal" with seed 1
+2026/01/01 00:13:00 1 00000000 [INFO Client 1] : 운하 은신처에 진입했습니다.

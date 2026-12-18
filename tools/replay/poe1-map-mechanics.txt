@@ -1,0 +1,33 @@
+# PoE1 맵 트래커 메카닉·포탈 데모. 은신처 대사, 메카닉 대사, 포탈 왕복, 부가 지역 사망.
+# tools/dummy-game.ps1의 '재생 파일…'로 연다. 시각은 재생할 때 현재 시각으로 바뀐다.
+# 확인할 것:
+# - 은신처의 아인하르 대사는 메카닉으로 세지 않는다.
+# - 첫 판(해변)에 야수·기습·탐광·배신·환영 메카닉 5개가 붙고, 포탈 2, 사망 1이 된다.
+# - 부가 지역(MapLeaguePortal)에서 맵으로 돌아와도 포탈 수는 늘지 않는다.
+# - 둘째 판을 열면 첫 판이 기록에 들어간다.
+# - 둘째 판은 다음 맵을 열 때 기록된다. 재생이 끝나면 기록 1판, 현재 판 1개다.
+# 맵 안에서 더미 창에 게임 포탈 키를 누르면 포탈 알림이 그때까지 찾은 메카닉과 함께 뜬다.
+2026/01/01 00:00:00 1 00000000 [DEBUG Client 1] Generating level 60 area "HideoutBaths" with seed 1
+2026/01/01 00:00:00 1 00000000 [INFO Client 1] : 호화로운 은신처에 진입했습니다.
+2026/01/01 00:00:20 1 00000000 [INFO Client 1] 야수의 대가 아인하르: 합성 대사입니다.
+2026/01/01 00:01:00 1 00000000 [DEBUG Client 1] Generating level 83 area "MapWorldsBeach" with seed 301
+2026/01/01 00:01:00 1 00000000 [INFO Client 1] : 해변에 진입했습니다.
+2026/01/01 00:01:30 1 00000000 [INFO Client 1] 야수의 대가 아인하르: 합성 대사입니다.
+2026/01/01 00:02:00 1 00000000 [INFO Client 1] 탐험의 대가 알바: 합성 대사입니다.
+2026/01/01 00:03:00 1 00000000 [DEBUG Client 1] Generating level 60 area "HideoutBaths" with seed 1
+2026/01/01 00:03:00 1 00000000 [INFO Client 1] : 호화로운 은신처에 진입했습니다.
+2026/01/01 00:03:30 1 00000000 [DEBUG Client 1] Generating level 83 area "MapWorldsBeach" with seed 301
+2026/01/01 00:03:30 1 00000000 [INFO Client 1] : 해변에 진입했습니다.
+2026/01/01 00:04:00 1 00000000 [INFO Client 1] 지하의 대가 니코: 합성 대사입니다.
+2026/01/01 00:04:30 1 00000000 [INFO Client 1] 장막의 대가 준: 합성 대사입니다.
+2026/01/01 00:05:00 1 00000000 [DEBUG Client 1] Generating level 83 area "MapLeaguePortal" with seed 5
+2026/01/01 00:05:30 1 00000000 [INFO Client 1] : TestExile 님이 사망했습니다.
+2026/01/01 00:06:00 1 00000000 [DEBUG Client 1] Generating level 83 area "MapWorldsBeach" with seed 301
+2026/01/01 00:06:00 1 00000000 [INFO Client 1] : 해변에 진입했습니다.
+2026/01/01 00:06:30 1 00000000 [INFO Client 1] 이상한 목소리: 합성 대사입니다.
+2026/01/01 00:08:00 1 00000000 [DEBUG Client 1] Generating level 60 area "HideoutBaths" with seed 1
+2026/01/01 00:08:00 1 00000000 [INFO Client 1] : 호화로운 은신처에 진입했습니다.
+2026/01/01 00:09:00 1 00000000 [DEBUG Client 1] Generating level 83 area "MapWorldsBeach" with seed 302
+2026/01/01 00:09:00 1 00000000 [INFO Client 1] : 해변에 진입했습니다.
+2026/01/01 00:12:00 1 00000000 [DEBUG Client 1] Generating level 60 area "HideoutBaths" with seed 1
+2026/01/01 00:12:00 1 00000000 [INFO Client 1] : 호화로운 은신처에 진입했습니다.
