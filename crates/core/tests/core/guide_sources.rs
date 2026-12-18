@@ -790,6 +790,59 @@ mod transfer {
     }
 
     #[test]
+    fn act_comes_from_parsed_meta_and_meta_lines_inside_strings_do_not_split() {
+        let temp = Temp::new("meta-comment");
+        let commented = valid(1).replacen("[meta]", "[meta] # 1막 안내", 1);
+        assert_eq!(import(&temp, false, &commented).unwrap(), [1]);
+        assert_eq!(
+            fs::read_to_string(temp.2.join("act-1.toml")).unwrap(),
+            commented
+        );
+
+        let with_meta_line = valid(1).replacen(
+            r#"sub = ["Take the broken bridge if it is open.", "Skip the side cave."]"#,
+            "sub = [\"\"\"\n[meta]\n\"\"\"]",
+            1,
+        );
+        assert_ne!(with_meta_line, valid(1));
+        let text = format!("{with_meta_line}\n{}", valid(2));
+        let to = Temp::new("meta-in-string");
+        assert_eq!(import(&to, false, &text).unwrap(), [1, 2]);
+        assert_eq!(
+            fs::read_to_string(to.2.join("act-1.toml")).unwrap(),
+            format!("{with_meta_line}\n")
+        );
+        assert_eq!(export_text(&to.dirs(false)).unwrap(), text);
+    }
+
+    #[test]
+    fn failed_write_restores_the_acts_already_written() {
+        let temp = Temp::new("rollback");
+        temp.put("pack/guide/act-1.toml", &valid(1));
+        temp.copy(1).unwrap();
+        fs::create_dir(temp.2.join("act-2.toml")).unwrap();
+        let edited = valid(1).replacen("[meta]", "# 수정본\n[meta]", 1);
+        let text = format!("{edited}\n{}", valid(2));
+        let Err(ImportError::Io(error)) = import(&temp, false, &text) else {
+            panic!("writing over a folder fails");
+        };
+        assert!(
+            error.ends_with("가이드 파일은 바뀌지 않았습니다"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.2.join("act-1.toml")).unwrap(),
+            valid(1)
+        );
+        assert!(temp.copies().files.contains_key("act-1.toml"));
+
+        let fresh = Temp::new("rollback-new");
+        fs::create_dir(fresh.2.join("act-2.toml")).unwrap();
+        assert!(import(&fresh, false, &text).is_err());
+        assert!(!fresh.2.join("act-1.toml").exists(), "new acts are removed");
+    }
+
+    #[test]
     fn export_needs_a_guide_file() {
         assert!(export_text(&Temp::new("export-empty").dirs(false)).is_err());
     }

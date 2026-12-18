@@ -180,6 +180,7 @@ pub struct SettingsStore {
     live: LiveSettings,
     base: Settings,
     running_hotkey: Option<Hotkey>,
+    running_guide_dir: Option<PathBuf>,
     restart: fn(SettingsSection) -> io::Result<()>,
     apply_state: ApplyState,
     apply_task: Option<Task<()>>,
