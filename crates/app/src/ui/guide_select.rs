@@ -13,7 +13,7 @@ use super::{
 };
 
 const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
-const ADD: &str = "PoB로 슬롯 추가";
+const ADD: &str = "PoB 붙여넣어 슬롯 추가";
 const ADDING: &str = "붙여넣는 중";
 const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
