@@ -1131,6 +1131,53 @@ fn note_window_with_write_failure(
 }
 
 #[test]
+fn quick_note_keeps_its_text_while_the_running_notepad_is_off() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "quick-note-restart", |_| Ok(()));
+    // 저장값은 켜짐이지만 재시작에 실패해 실행값이 꺼진 상태다.
+    settings.update(&mut app, |store, _| {
+        store.running.qol.notepad_enabled = false
+    });
+    let model = app.new(|_| crate::ui::notepad::QolModel::default());
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session,
+            Vec::new(),
+            SettingsSection::Qol,
+            window,
+            cx,
+        )
+        .with_qol(model.clone(), cx)
+    });
+    std::fs::remove_file(path).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input("포탈 열기");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-error").is_some());
+    assert!(cx.debug_bounds("qol-quick-note-hint").is_some());
+    model.read_with(cx, |model, _| assert!(model.quick_note.is_none()));
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(view.quick_note_input.read(cx).text(), "포탈 열기");
+        })
+        .unwrap();
+
+    // 재시작 없이 메모장이 켜지면 남은 재시작 안내는 사라진다.
+    settings.update(cx, |store, cx| {
+        store.running.qol.notepad_enabled = true;
+        cx.notify();
+    });
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-error").is_none());
+}
+
+#[test]
 fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     let mut app = TestAppContext::single();
     let (dir, handle) = note_window_with_write_failure(&mut app, "note-datapack");

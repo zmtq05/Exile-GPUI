@@ -257,17 +257,21 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
-        let (has_pins, note_rows) = self.settings_wiring.qol.read_with(cx, |data, _| {
-            (
-                data.notes.has_pinned_tab(),
-                data.pinned_pages()
-                    .iter()
-                    .map(|tab| (tab.rows(), tab.pages > 1))
-                    .collect::<Vec<_>>(),
-            )
-        });
+        let old_quick_note = self.windows.quick_note.take();
+        let (has_pins, note_rows, quick_note) =
+            self.settings_wiring.qol.read_with(cx, |data, _| {
+                (
+                    data.notes.has_pinned_tab(),
+                    data.pinned_pages()
+                        .iter()
+                        .map(|tab| (tab.rows(), tab.pages > 1))
+                        .collect::<Vec<_>>(),
+                    data.quick_note.clone(),
+                )
+            });
         let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
+        self.windows.quick_note = quick_note;
         let panel_input = PanelVisibilityInput {
             menu_open,
             slots_open,
@@ -280,6 +284,7 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .is_some_and(|current| current.in_foreground()),
+            quick_note: self.settings.qol.notepad_enabled && self.windows.quick_note.is_some(),
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
@@ -397,6 +402,7 @@ impl Coordinator {
                 || prev_guide_size != self.windows.guide_size
                 || desired.guide != self.shown.guide,
             false,
+            guide_client_changed || old_quick_note != self.windows.quick_note,
         ];
         if desired.pob_notes
             && let Some(current) = &self.attached

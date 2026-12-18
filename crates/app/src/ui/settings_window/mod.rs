@@ -350,6 +350,7 @@ pub struct SettingsWindow {
     /// 지금 탭의 글자색·배경색 입력란(`RRGGBB`). 탭이 없으면 비어 있다.
     note_color_inputs: Vec<Entity<TextInput>>,
     preset_input: Entity<TextInput>,
+    quick_note_input: Entity<TextInput>,
     timer_name_input: Entity<TextInput>,
     timer_time_input: Entity<TextInput>,
     qol_error: Option<String>,
@@ -589,6 +590,7 @@ impl SettingsWindow {
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
         let preset_input = cx.new(|cx| TextInput::new("", cx));
+        let quick_note_input = cx.new(|cx| TextInput::new("", cx));
         let timer_name_input = cx.new(|cx| TextInput::new("", cx));
         let timer_time_input = cx.new(|cx| TextInput::new("", cx));
         let map_notes = map_notes::MapNotes::new(cx);
@@ -604,6 +606,7 @@ impl SettingsWindow {
             note_drafts: BTreeMap::new(),
             note_color_inputs: Vec::new(),
             preset_input,
+            quick_note_input,
             timer_name_input,
             timer_time_input,
             qol_error: None,

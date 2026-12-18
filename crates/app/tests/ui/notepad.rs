@@ -1,5 +1,5 @@
 use exile_app::ui::{
-    notepad::{AlarmView, PinnedNotepadView, QolModel},
+    notepad::{AlarmView, PinnedNotepadView, QolModel, QuickNoteView},
     theme::{self, Theme},
 };
 use gpui::{AppContext, Modifiers, TestAppContext, px, size};
@@ -173,6 +173,29 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("pinned-line:다2").is_some());
     assert!(cx.debug_bounds("pinned-line:다1").is_none());
+}
+
+#[test]
+fn quick_note_view_shows_the_single_line_it_was_given() {
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
+    cx.simulate_resize(size(px(300.), px(40.)));
+    model.update(cx, |model, cx| {
+        assert!(model.set_quick_note("포탈\r\n 열기 "));
+        assert!(!model.set_quick_note("포탈 열기"));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("quick-note:포탈 열기").is_some());
+    model.update(cx, |model, cx| {
+        assert!(model.set_quick_note("   "));
+        assert_eq!(model.quick_note, None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("quick-note:포탈 열기").is_none());
 }
 
 #[test]
