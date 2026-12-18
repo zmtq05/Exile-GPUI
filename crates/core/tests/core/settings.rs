@@ -1430,6 +1430,7 @@ fn disabled_guide_keeps_omni_and_tree_bindings() {
         (0x01, ActionKey::TreeClose),
         (0x10, ActionKey::TreePrev),
         (0x12, ActionKey::TreeNext),
+        (0x11, ActionKey::TreeOverview),
         (0x02, ActionKey::TreeAscendancy(1)),
         (0x03, ActionKey::TreeAscendancy(2)),
         (0x04, ActionKey::TreeAscendancy(3)),
