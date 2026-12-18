@@ -319,7 +319,7 @@ impl SettingsWindow {
                 widgets::settings_card_row(theme, scale)
                     .debug_selector(|| "stash-config-failed".into())
                     .child(widgets::settings_secondary(theme, scale).child(format!(
-                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 파일을 고친 뒤 앱을 다시 시작하세요. ({error})"
+                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. ({error})"
                     ))),
             ]);
         }
