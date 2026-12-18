@@ -21,6 +21,7 @@ use crate::{
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
     ui::{
+        essence_table::{EssenceTableView, EssenceTableWindow},
         gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
         map_info::{MapInfoView, MapInfoWindow, MapRollThresholds},
@@ -65,6 +66,7 @@ impl Coordinator {
                 | MenuEffect::ItemMenu(_)
                 | MenuEffect::MapInfo { .. }
                 | MenuEffect::GemCut { .. }
+                | MenuEffect::EssenceTable { .. }
                 | MenuEffect::Purchase
                 | MenuEffect::PasteNow { .. }
         ) && let Some(popup) = self.overlays.item_menu.take()
@@ -243,6 +245,37 @@ impl Coordinator {
                         }
                     }
                     Err(notice) => self.windows.notices.push(notice),
+                }
+            }
+            MenuEffect::EssenceTable { table, cursor } => {
+                self.overlays.close_essence_table(cx);
+                // 떼기가 판정보다 먼저 왔으면(복사가 늦은 경우) 열지 않는다.
+                if !self.overlays.omni_down {
+                    return;
+                }
+                let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
+                    return;
+                };
+                // 상류처럼 표를 띄우는 순간의 커서 옆에 둔다.
+                let Some(cursor) = cursor_physical().or(cursor) else {
+                    return;
+                };
+                let view = EssenceTableView::new(table, current.scale);
+                match EssenceTableWindow::open(
+                    cx,
+                    view,
+                    current.rect,
+                    current.scale,
+                    cursor,
+                    current.game.pid,
+                ) {
+                    Ok(popup) => self.overlays.essence_table = Some(popup),
+                    Err(error) => {
+                        log::warn!("에센스 표 열기 실패: {error}");
+                        self.windows
+                            .notices
+                            .push(overlay_open_failed(feature::ESSENCE_TABLE));
+                    }
                 }
             }
             MenuEffect::GemCut {

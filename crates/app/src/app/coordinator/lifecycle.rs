@@ -650,6 +650,8 @@ impl Coordinator {
                     gem_links,
                     gem_links_seen: _,
                     gem_cut,
+                    essence_table,
+                    omni_down: _,
                     item_menu,
                     map_info,
                     last_map_info: _,
@@ -740,6 +742,9 @@ impl Coordinator {
         }
         if let Some(popup) = gem_cut {
             popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        if let Some(popup) = essence_table {
+            popup.close(cx);
         }
         tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
         windows.notices.close(cx);
