@@ -4,6 +4,7 @@ use std::sync::{Mutex, RwLock};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
+use super::StashKeys;
 use crate::{PhysicalRect, ScrollRegion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub(super) struct Controls {
     pub(super) gem_cut: AtomicU64,
     /// ESC로 닫는 오버레이(창고 시세). 0이면 없다.
     pub(super) overlay_escape: AtomicU64,
+    /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
+    pub(super) stash_keys: AtomicU64,
     pub(super) calibration: AtomicU64,
     pub(super) links_wheel_active: AtomicBool,
     pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
@@ -213,6 +216,14 @@ impl Controls {
 
     pub(super) fn overlay_escape_id(&self) -> u64 {
         self.overlay_escape.load(Ordering::Acquire)
+    }
+
+    pub(super) fn stash_keys(&self) -> StashKeys {
+        StashKeys::unpack(self.stash_keys.load(Ordering::Acquire))
+    }
+
+    pub(super) fn watch_stash_keys(&self, keys: StashKeys) {
+        self.stash_keys.store(keys.pack(), Ordering::Release);
     }
 
     pub(super) fn watch_overlay_escape(&self, id: Option<u64>) {

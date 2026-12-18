@@ -142,6 +142,8 @@ history = true      # 7일 시세 흐름
 show_exalt = true   # 엑잘티드 오브 환산
 text_color = "000000"
 background_color = "00CC00"
+bookmark_text_color = "000000"
+bookmark_background_color = "00CCCC"
 
 [app]
 auto_close_minutes = 0

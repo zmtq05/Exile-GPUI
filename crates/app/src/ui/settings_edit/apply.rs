@@ -323,7 +323,9 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | StashNinjaHistory
         | StashNinjaShowExalt
         | StashNinjaTextColor
-        | StashNinjaBackgroundColor => SettingsSection::StashNinja,
+        | StashNinjaBackgroundColor
+        | StashNinjaBookmarkTextColor
+        | StashNinjaBookmarkBackgroundColor => SettingsSection::StashNinja,
         Universal => SettingsSection::SearchStrings,
     }
 }

@@ -110,6 +110,7 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
         Mode::Prices(Some(1)),
         breach_prices,
         None,
+        None,
         "L",
         &s,
         14,
@@ -152,6 +153,7 @@ fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
         Mode::Prices(Some(0)),
         |_| Price::default(),
         None,
+        None,
         "",
         &s,
         14,
@@ -183,6 +185,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
         &profiles,
         Mode::Prices(Some(1)),
         breach_prices,
+        None,
         Some(stone),
         "L",
         &s,
@@ -209,6 +212,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
         &profiles,
         Mode::Prices(Some(1)),
         breach_prices,
+        None,
         Some(stone),
         "L",
         &s,
@@ -233,6 +237,7 @@ fn font_size_zero_follows_the_app_font() {
             Mode::Prices(Some(0)),
             breach_prices,
             None,
+            None,
             "",
             &s,
             16
@@ -246,6 +251,7 @@ fn font_size_zero_follows_the_app_font() {
         &profiles,
         Mode::Prices(Some(0)),
         breach_prices,
+        None,
         None,
         "",
         &s,
@@ -296,6 +302,7 @@ fn price_box_rounds_like_the_badge() {
         &profiles,
         Mode::Prices(Some(2)),
         prices,
+        None,
         Some(stone),
         "L",
         &s,
@@ -363,6 +370,7 @@ fn numbers_mode_labels_every_item_slot_in_layout_order() {
         &profiles,
         Mode::Numbers,
         breach_prices,
+        None,
         Some(stone),
         "L",
         &s,
@@ -395,6 +403,7 @@ fn colors_come_from_the_settings() {
         Mode::Prices(Some(0)),
         breach_prices,
         None,
+        None,
         "",
         &s,
         14,
@@ -407,6 +416,7 @@ fn colors_come_from_the_settings() {
         &profiles,
         Mode::Prices(Some(0)),
         breach_prices,
+        None,
         None,
         "",
         &s,
@@ -486,4 +496,182 @@ fn pick_tab_uses_each_tab_config() {
 
 fn base_gap(layout: &Layout, tab: usize) -> i32 {
     layout.tabs[tab].default_gap(H)
+}
+
+fn marks(items: &[(&str, u32)]) -> BTreeMap<String, u32> {
+    items.iter().map(|&(n, c)| (n.to_owned(), c)).collect()
+}
+
+#[test]
+fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let items = marks(&[("breach splinter", 3)]);
+    let b = Bookmarks {
+        set: 1,
+        items: &items,
+    };
+    // 프로필 2(카오스 10 이상)는 균열석만 통과하지만 북마크한 파편도 보인다.
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!(f.badges.len(), 2);
+    let splinter = &open.slots[index_of(&open, "breach splinter")];
+    let badge = f.badges.iter().find(|b| b.x == splinter.x).unwrap();
+    assert!(badge.bookmarked);
+    assert!(f.badges.iter().filter(|b| b.bookmarked).count() == 1);
+    assert_eq!(
+        (f.bookmark_text_color, f.bookmark_fill_color),
+        (0x000000, 0x00CCCC)
+    );
+    // 북마크를 켜지 않은 탭이면 프로필만 본다.
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        None,
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!(f.badges.len(), 1);
+    assert!(f.bookmarks.is_none());
+}
+
+#[test]
+fn bookmark_panel_lists_counts_prices_and_total() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
+    let b = Bookmarks {
+        set: 2,
+        items: &items,
+    };
+    let stone = index_of(&open, "breachstone");
+    // 프로필 2: 카오스. 파편 3 × 0.5 = 1.5, 균열석 2 × 40 = 80.
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        Some(stone),
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    assert_eq!(p.set, 3);
+    assert_eq!(p.x, open.offset.0);
+    assert_eq!(p.width, panel_width(H) / 2);
+    let rows: Vec<_> = p
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.price.trim(), r.hovered))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("3x breach splinter", "1.50", false),
+            ("2x breachstone", "80.00", true),
+        ]
+    );
+    assert_eq!(p.total.as_deref().map(str::trim), Some("81.50"));
+    let regex = p.regex.unwrap();
+    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
+    assert_eq!(regex.y, p.y + f.line() + f.small_line() * 2);
+
+    // 변동률 프로필이면 개수를 곱하지 않고 마지막 값, 합계는 평균이다.
+    let trend = [Profile {
+        bot: None,
+        top: None,
+        unit: Some(Unit::Trend),
+    }; 5];
+    let f = frame(
+        &open,
+        &trend,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
+    assert_eq!(prices, ["0.00", "5.00"]);
+    assert_eq!(p.total.as_deref().map(str::trim), Some("2.50"));
+}
+
+#[test]
+fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let one = marks(&[("breachstone", 1)]);
+    let b = Bookmarks {
+        set: 0,
+        items: &one,
+    };
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    assert_eq!(p.rows.len(), 1);
+    assert!(
+        p.total.is_none() && p.regex.is_none(),
+        "한 줄이면 합계가 없다"
+    );
+
+    // 화면 아래에 닿는 줄에서 멈추고 합계를 뺀다.
+    let names: Vec<String> = open
+        .slots
+        .iter()
+        .filter_map(|s| s.item_name().map(str::to_owned))
+        .collect();
+    let many: BTreeMap<String, u32> = names.iter().map(|n| (n.clone(), 1)).collect();
+    let b = Bookmarks {
+        set: 0,
+        items: &many,
+    };
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        48,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    assert!(
+        p.rows.len() < many.len(),
+        "큰 글자에서는 다 들어가지 않는다"
+    );
+    let last = p.y + f.line() + f.small_line() * p.rows.len() as i32;
+    assert!(last + f.small_line() >= H);
+    assert!(p.total.is_none() && p.regex.is_none());
 }

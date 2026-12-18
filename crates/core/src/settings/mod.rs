@@ -511,6 +511,11 @@ pub struct StashNinjaSettings {
     pub text_color: String,
     #[serde(deserialize_with = "validate::hex_color")]
     pub background_color: String,
+    /// 상류 배지 색 5·6: 북마크한 칸의 글자, 배경.
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub bookmark_text_color: String,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub bookmark_background_color: String,
 }
 impl Default for StashNinjaSettings {
     fn default() -> Self {
@@ -523,6 +528,8 @@ impl Default for StashNinjaSettings {
             show_exalt: true,
             text_color: "000000".into(),
             background_color: "00CC00".into(),
+            bookmark_text_color: "000000".into(),
+            bookmark_background_color: "00CCCC".into(),
         }
     }
 }
@@ -731,7 +738,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 84] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 86] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -784,6 +791,8 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         StashNinjaShowExalt => show_exalt: Flag,
         StashNinjaTextColor => text_color: Text,
         StashNinjaBackgroundColor => background_color: Text,
+        StashNinjaBookmarkTextColor => bookmark_text_color: Text,
+        StashNinjaBookmarkBackgroundColor => bookmark_background_color: Text,
     },
     paths {
         GameDir => game_dir: Text,
@@ -896,6 +905,8 @@ impl SettingKey {
             Self::StashNinjaShowExalt => "엑잘티드 오브 환산 표시",
             Self::StashNinjaTextColor => "배지 글자 색",
             Self::StashNinjaBackgroundColor => "배지 배경 색",
+            Self::StashNinjaBookmarkTextColor => "북마크 글자 색",
+            Self::StashNinjaBookmarkBackgroundColor => "북마크 배경 색",
             Self::LayoutScale => "지역 배치도 크기",
             Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",

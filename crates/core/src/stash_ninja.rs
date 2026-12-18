@@ -120,12 +120,22 @@ pub fn english_name<'a>(items: &'a Items, name: &'a str) -> &'a str {
         .map_or(name, |base| base.en.as_str())
 }
 
-/// 오버레이에 그릴 칸. 하위 탭 버튼은 늘 보이고, 아이템 칸은 프로필을 통과해야 한다.
-/// 커서가 아이템 칸 위에 있으면 그 칸만 남긴다(상류 `hidden`).
+/// 배치 자료의 영어 이름을 게임 화면의 이름으로 바꾼다. 한국어 이름이 없으면 그대로 쓴다.
+pub fn local_name<'a>(items: &'a Items, english: &'a str) -> &'a str {
+    items
+        .bases
+        .values()
+        .find(|base| base.en.eq_ignore_ascii_case(english) && !base.ko.is_empty())
+        .map_or(english, |base| base.ko.as_str())
+}
+
+/// 오버레이에 그릴 칸. 하위 탭 버튼은 늘 보이고, 아이템 칸은 프로필을 통과하거나 북마크해야
+/// 한다(`marked`는 아이템 이름을 받는다). 커서가 아이템 칸 위에 있으면 그 칸만 남긴다(상류 `hidden`).
 pub fn visible_slots(
     slots: &[Slot],
     profile: Option<&Profile>,
     price: impl Fn(&str) -> Price,
+    marked: impl Fn(&str) -> bool,
     hover: Option<usize>,
 ) -> Vec<usize> {
     let hover_item = hover.filter(|&i| slots.get(i).is_some_and(|s| s.item_name().is_some()));
@@ -134,9 +144,9 @@ pub fn visible_slots(
         .enumerate()
         .filter(|&(i, slot)| match &slot.kind {
             SlotKind::Button { .. } => hover_item.is_none(),
-            SlotKind::Item { ninja_id, .. } => {
+            SlotKind::Item { name, ninja_id } => {
                 hover_item.is_none_or(|h| h == i)
-                    && profile.is_some_and(|p| p.passes(&price(ninja_id)))
+                    && (marked(name) || profile.is_some_and(|p| p.passes(&price(ninja_id))))
             }
         })
         .map(|(i, _)| i)

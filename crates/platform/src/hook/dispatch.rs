@@ -22,6 +22,62 @@ pub(super) enum EscapeEffect {
     Dismiss,
 }
 
+/// 창고 시세가 북마크에 쓰는 키(상류 `Stash_Hotkeys`). `id`가 0이면 아무 키도 보지 않는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StashKeys {
+    pub id: u64,
+    /// Shift나 Ctrl과 함께 누른 1~5로 북마크 묶음을 고른다.
+    pub sets: bool,
+    /// 커서가 아이템 칸 위에 있다. Space는 막아 +1, 왼쪽 Alt는 게임에 넘기며 -1로 알린다.
+    pub item: bool,
+}
+
+impl StashKeys {
+    pub(crate) fn pack(self) -> u64 {
+        assert!(self.id <= u64::MAX >> 2);
+        (self.id << 2) | u64::from(self.sets) | (u64::from(self.item) << 1)
+    }
+
+    pub(crate) fn unpack(value: u64) -> Self {
+        Self {
+            id: value >> 2,
+            sets: value & 1 != 0,
+            item: value & 2 != 0,
+        }
+    }
+}
+
+/// Space와 왼쪽 Alt의 스캔 코드.
+pub const SPACE_SCAN: u16 = 0x39;
+pub const LEFT_ALT_SCAN: u16 = 0x38;
+
+/// 상류 `Stash_Hotkeys`의 키 판단. 숫자 `1`~`5`(스캔 2~6)는 Shift나 Ctrl만 함께 눌렸을 때,
+/// Space는 수정키 없이, 왼쪽 Alt는 언제나 커서가 아이템 칸 위일 때만 본다.
+pub fn stash_key(keys: StashKeys, index: u16, modifiers: u8) -> Option<StashKey> {
+    use exile_core::settings::Modifiers;
+    if keys.id == 0 {
+        return None;
+    }
+    let shift_or_ctrl = modifiers != 0 && modifiers & !(Modifiers::SHIFT | Modifiers::CTRL) == 0;
+    match index {
+        2..=6 if keys.sets && shift_or_ctrl => Some(StashKey::Bookmark(index as u8 - 1)),
+        SPACE_SCAN if keys.item && modifiers == 0 => Some(StashKey::Add),
+        LEFT_ALT_SCAN if keys.item => Some(StashKey::Remove),
+        _ => None,
+    }
+}
+
+/// 창고 시세 북마크 키 하나.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StashKey {
+    /// Shift나 Ctrl과 함께 누른 1~5. 1부터 센다.
+    Bookmark(u8),
+    /// Space: 커서 아래 아이템 +1.
+    Add,
+    /// 왼쪽 Alt: 커서 아래 아이템 -1.
+    Remove,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
     /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
@@ -50,6 +106,10 @@ pub enum HookEvent {
     },
     OverlayEscape {
         id: u64,
+    },
+    StashKey {
+        id: u64,
+        key: StashKey,
     },
     GemCutAlt {
         id: u64,
@@ -691,6 +751,31 @@ impl Dispatcher {
             verdict.replay_tap = replay_tap;
             (verdict, effect)
         })
+    }
+
+    /// 창고 시세 북마크 키: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
+    /// 다른 단축키가 잡은 키는 `None`이라 평소 처리로 간다. 큐가 가득 차면 게임에 넘긴다.
+    pub(super) fn take_stash_key(
+        &mut self,
+        ev: KeyEvent,
+        accepts_input: impl FnOnce() -> bool,
+    ) -> Option<Verdict> {
+        let slot = ev.index as usize;
+        if ev.ours || !ev.pressed || !self.is_fresh(ev.index) {
+            return None;
+        }
+        if !accepts_input() {
+            self.passed[slot] = true;
+            return Self::verdict(ev, false, None);
+        }
+        self.blocked[slot] = true;
+        Self::verdict(ev, true, None)
+    }
+
+    /// 이 키가 눌린 채가 아니다(자동 반복이 아닌 새 누름).
+    pub(super) fn is_fresh(&self, index: u16) -> bool {
+        let slot = usize::from(index);
+        slot < KEYS && !self.passed[slot] && !self.blocked[slot] && self.latched[slot].is_none()
     }
 
     pub(super) fn cancel_escape(&mut self) {

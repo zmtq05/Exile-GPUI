@@ -135,3 +135,41 @@ fn config_reads_partial_files() {
     assert_eq!(c.tab("ritual").profiles, default_profiles(Game::Poe2));
     assert_eq!(c.global, default_profiles(Game::Poe2));
 }
+
+#[test]
+fn bookmarks_count_up_and_down_only_on_bookmarking_tabs() {
+    let mut c = Config::default();
+    assert!(
+        !c.bookmark("ritual", 0, "Omen", true),
+        "북마크를 켜지 않은 탭"
+    );
+    assert!(c.apply(&Edit::Bookmarking("ritual".into()), gap10));
+    assert!(c.any_bookmarking());
+    assert!(c.bookmark("ritual", 0, "Omen", true));
+    assert!(c.bookmark("ritual", 0, "Omen", true));
+    assert_eq!(c.tab("ritual").bookmarks[0]["Omen"], 2);
+    assert!(c.tab("ritual").bookmarks[1].is_empty(), "묶음마다 따로다");
+    assert!(c.bookmark("ritual", 0, "Omen", false));
+    assert_eq!(c.tab("ritual").bookmarks[0]["Omen"], 1);
+    assert!(c.bookmark("ritual", 0, "Omen", false));
+    assert!(
+        !c.tab("ritual").bookmarks[0].contains_key("Omen"),
+        "1개에서 빼면 지운다"
+    );
+    assert!(
+        !c.bookmark("ritual", 0, "Omen", false),
+        "없는 아이템은 빼지 않는다"
+    );
+    assert!(!c.bookmark("ritual", 5, "Omen", true), "묶음은 다섯 개다");
+    assert!(c.apply(&Edit::Bookmarking("ritual".into()), gap10));
+    assert!(!c.any_bookmarking());
+}
+
+#[test]
+fn bookmark_regex_follows_upstream() {
+    assert_eq!(
+        bookmark_regex(["Omen of Amelioration", "Divine Orb"]),
+        "^(.*Amelioration|Divine.Orb)$"
+    );
+    assert_eq!(bookmark_regex(["신성한 오브"]), "^(신성한.오브)$");
+}

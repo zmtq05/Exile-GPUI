@@ -124,7 +124,8 @@ fn main() {
                 HookEvent::DismissEscapeMenu { id } => println!("esc  {} dismiss={id}", tick_ms()),
                 HookEvent::GemCutEscape { .. }
                 | HookEvent::GemCutAlt { .. }
-                | HookEvent::OverlayEscape { .. } => {}
+                | HookEvent::OverlayEscape { .. }
+                | HookEvent::StashKey { .. } => {}
                 HookEvent::Calibration { id, key } => println!("calibration {id} key={key:?}"),
                 HookEvent::ModeEnded(mode) => println!("mode {} ended={mode:?}", tick_ms()),
             }

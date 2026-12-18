@@ -381,6 +381,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn watch_stash_keys(&self, _keys: crate::hook::StashKeys) {
+            match self.never {}
+        }
+
         pub fn watch_overlay_escape(&self, _id: Option<u64>) {
             match self.never {}
         }

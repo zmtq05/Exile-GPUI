@@ -162,6 +162,7 @@ impl HookThread {
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
             overlay_escape: AtomicU64::default(),
+            stash_keys: AtomicU64::default(),
             calibration: Default::default(),
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
@@ -324,6 +325,11 @@ impl HookHandle {
     }
 
     /// ESC로 닫는 오버레이가 열려 있는 동안 키보드 훅에 그 ID를 알린다.
+    /// 창고 시세 북마크 키를 본다. 끝나면 `StashKeys::default()`로 끈다.
+    pub fn watch_stash_keys(&self, keys: super::StashKeys) {
+        self.controls.watch_stash_keys(keys);
+    }
+
     pub fn watch_overlay_escape(&self, id: Option<u64>) {
         self.controls.watch_overlay_escape(id);
     }

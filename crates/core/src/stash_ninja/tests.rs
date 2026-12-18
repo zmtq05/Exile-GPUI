@@ -347,11 +347,11 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
         units: [1., 0., 0.],
         trend: vec![],
     };
-    let all = visible_slots(&slots, Some(&profile), price, None);
+    let all = visible_slots(&slots, Some(&profile), price, |_| false, None);
     assert_eq!(all.len(), slots.len());
     let item = slots.iter().position(|s| s.item_name().is_some()).unwrap();
     assert_eq!(
-        visible_slots(&slots, Some(&profile), price, Some(item)),
+        visible_slots(&slots, Some(&profile), price, |_| false, Some(item)),
         [item]
     );
     let button = slots
@@ -359,14 +359,17 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
         .position(|s| matches!(s.kind, SlotKind::Button { .. }))
         .unwrap();
     assert_eq!(
-        visible_slots(&slots, Some(&profile), price, Some(button)),
+        visible_slots(&slots, Some(&profile), price, |_| false, Some(button)),
         all
     );
     let buttons = slots
         .iter()
         .filter(|s| matches!(s.kind, SlotKind::Button { .. }))
         .count();
-    assert_eq!(visible_slots(&slots, None, price, None).len(), buttons);
+    assert_eq!(
+        visible_slots(&slots, None, price, |_| false, None).len(),
+        buttons
+    );
 }
 
 #[test]
@@ -395,4 +398,7 @@ fn english_name_falls_back_to_the_clipboard_name() {
     );
     assert_eq!(english_name(&items, "균열 파편"), "Breach Splinter");
     assert_eq!(english_name(&items, "Breach Splinter"), "Breach Splinter");
+    // 배치 자료는 소문자 영어 이름이다. 북마크 정규식은 게임 화면 이름을 쓴다.
+    assert_eq!(local_name(&items, "breach splinter"), "균열 파편");
+    assert_eq!(local_name(&items, "breachstone"), "breachstone");
 }

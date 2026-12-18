@@ -78,6 +78,8 @@ impl PendingSettings {
                 | SettingKey::RuneNinjaColorUnknown
                 | SettingKey::StashNinjaTextColor
                 | SettingKey::StashNinjaBackgroundColor
+                | SettingKey::StashNinjaBookmarkTextColor
+                | SettingKey::StashNinjaBookmarkBackgroundColor
         ) && let PendingValue::Text(text) = &value
             && exile_core::rune_ninja::parse_hex_rgb(text).is_none()
         {
@@ -271,6 +273,10 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (StashNinjaShowExalt, Bool(v)) => pending.stash_ninja.show_exalt = v,
         (StashNinjaTextColor, Text(v)) => pending.stash_ninja.text_color = v,
         (StashNinjaBackgroundColor, Text(v)) => pending.stash_ninja.background_color = v,
+        (StashNinjaBookmarkTextColor, Text(v)) => pending.stash_ninja.bookmark_text_color = v,
+        (StashNinjaBookmarkBackgroundColor, Text(v)) => {
+            pending.stash_ninja.bookmark_background_color = v
+        }
         (GameDir, Text(path)) => pending.paths.game_dir = path,
         (LogFile, Text(path)) => pending.paths.log_file = path,
         (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,

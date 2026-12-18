@@ -15,10 +15,11 @@ use exile_core::{
     http_identity,
     stash_ninja::{
         Price, PriceCache, SlotKind, active_profile,
-        config::{Config, Edit},
+        config::{Config, Edit, bookmark_regex},
         view::{self, Mode},
     },
 };
+use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -50,6 +51,8 @@ pub(super) struct StashState {
     config_saves: Option<async_channel::Sender<Config>>,
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
     numbers: bool,
+    /// 탭마다 고른 북마크 묶음(상류 `settings.stash[tab].bookmark`). 실행 동안만 기억한다.
+    bookmark_sets: BTreeMap<String, usize>,
     next_id: u64,
     open: Option<OpenStash>,
     /// 게임 창이 뒤로 가서 닫은 탭. 다시 앞으로 오면 연다.
@@ -63,6 +66,8 @@ struct OpenStash {
     hover: Option<usize>,
     /// 창을 연 뒤 아직 커서를 한 번도 보지 않았다. 첫 위치는 이동이 아니라 기준이다.
     first_cursor: bool,
+    /// 마지막으로 그린 북마크 목록의 정규식 칸. 누르면 정규식을 복사한다.
+    regex: Option<view::Rect>,
     down: bool,
     window: StashNinjaWindow,
     _poll: Task<()>,
@@ -328,6 +333,7 @@ impl Coordinator {
         );
         self.refresh_stash_prices(cx, open.group(), true);
         let frame = self.stash_frame(cx, &open, None);
+        let regex = frame.bookmarks.as_ref().and_then(|b| b.regex);
         let window = match StashNinjaWindow::open(cx, rect, scale, frame) {
             Ok(window) => window,
             Err(e) => {
@@ -348,11 +354,13 @@ impl Coordinator {
             tab: open,
             hover: None,
             first_cursor: true,
+            regex,
             down: exile_platform::mouse_pos::primary_button_down(),
             window,
             _poll: self.poll_stash_cursor(cx, id),
         });
         self.publish_shared_digits();
+        self.sync_stash_keys();
         self.sync_stash_settings(cx);
     }
 
@@ -406,6 +414,20 @@ impl Coordinator {
         });
         let pressed = down && !open.down;
         open.down = down;
+        // 상류는 정규식 칸 클릭을 가로채지만 이 창은 클릭을 통과시켜 게임도 같은 클릭을 받는다.
+        if pressed
+            && let Some(p) = point
+            && open.regex.is_some_and(|r| {
+                r.contains(PhysicalPoint {
+                    x: p.x - origin.0,
+                    y: p.y - origin.1,
+                })
+            })
+        {
+            let tab = open.tab.id().to_owned();
+            self.copy_stash_regex(cx, &tab);
+            return;
+        }
         // 게임도 같은 클릭으로 하위 탭을 바꾼다. 창은 클릭을 통과시킨다.
         if pressed
             && let Some(i) = hover
@@ -425,6 +447,7 @@ impl Coordinator {
                 self.stash.numbers = false;
             }
             self.redraw_stash(cx);
+            self.sync_stash_keys();
         }
     }
 
@@ -454,6 +477,14 @@ impl Coordinator {
 
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
         let profiles = self.stash.config.profiles(open.id());
+        let tab = self.stash.config.tab(open.id());
+        let bookmarks = tab.bookmarking.then(|| {
+            let set = self.stash_bookmark_set(open.id());
+            view::Bookmarks {
+                set,
+                items: &tab.bookmarks[set],
+            }
+        });
         let mode = if self.stash.numbers {
             Mode::Numbers
         } else {
@@ -477,6 +508,7 @@ impl Coordinator {
             &profiles,
             mode,
             |id| self.stash.cache.price(group, &league, id),
+            bookmarks,
             hover,
             &league,
             &self.settings.stash_ninja,
@@ -489,7 +521,98 @@ impl Coordinator {
             return;
         };
         let frame = self.stash_frame(cx, &open.tab, open.hover);
+        let regex = frame.bookmarks.as_ref().and_then(|b| b.regex);
         open.window.update(cx, frame);
+        if let Some(open) = self.stash.open.as_mut() {
+            open.regex = regex;
+        }
+    }
+
+    fn stash_bookmark_set(&self, tab: &str) -> usize {
+        self.stash.bookmark_sets.get(tab).copied().unwrap_or(0)
+    }
+
+    /// 상류 `Stash_Hotkeys`가 보는 키를 훅에 알린다. 북마크를 켠 탭에서만 보고,
+    /// Space와 왼쪽 Alt는 커서가 아이템 칸 위일 때만 본다.
+    fn sync_stash_keys(&self) {
+        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
+            return;
+        };
+        let keys = self.stash.open.as_ref().and_then(|open| {
+            let bookmarking =
+                self.stash.config_loaded && self.stash.config.tab(open.tab.id()).bookmarking;
+            bookmarking.then(|| StashKeys {
+                id: open.id,
+                sets: true,
+                item: open
+                    .hover
+                    .is_some_and(|i| open.tab.slots[i].item_name().is_some()),
+            })
+        });
+        hook.watch_stash_keys(keys.unwrap_or_default());
+    }
+
+    /// Shift/Ctrl+1~5는 북마크 묶음을 고르고, Space와 왼쪽 Alt는 커서 아래 아이템을 더하고 뺀다.
+    pub(super) fn handle_stash_key(&mut self, cx: &mut AsyncApp, id: u64, key: StashKey) {
+        let Some(open) = self.stash.open.as_ref().filter(|o| o.id == id) else {
+            return;
+        };
+        let tab = open.tab.id().to_owned();
+        let item = open
+            .hover
+            .and_then(|i| open.tab.slots[i].item_name())
+            .map(str::to_owned);
+        if !self.stash.config_loaded || !self.stash.config.tab(&tab).bookmarking {
+            return;
+        }
+        let set = self.stash_bookmark_set(&tab);
+        match key {
+            StashKey::Bookmark(n) => {
+                let next = usize::from(n.saturating_sub(1)).min(4);
+                if next == set {
+                    return;
+                }
+                self.stash.bookmark_sets.insert(tab, next);
+            }
+            StashKey::Add | StashKey::Remove => {
+                let Some(item) = item else {
+                    return;
+                };
+                if !self
+                    .stash
+                    .config
+                    .bookmark(&tab, set, &item, key == StashKey::Add)
+                {
+                    return;
+                }
+                self.save_stash_config(cx);
+            }
+        }
+        self.redraw_stash(cx);
+    }
+
+    /// 상류 북마크 정규식을 클립보드에 넣는다. 한국어 클라이언트에서 맞도록 데이터 팩의
+    /// 한국어 이름을 쓴다.
+    fn copy_stash_regex(&mut self, cx: &mut AsyncApp, tab: &str) {
+        let set = self.stash_bookmark_set(tab);
+        let names: Vec<String> = self.stash.config.tab(tab).bookmarks[set]
+            .keys()
+            .cloned()
+            .collect();
+        let pack = self
+            .model
+            .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
+        let regex = bookmark_regex(
+            names
+                .iter()
+                .map(|n| exile_core::stash_ninja::local_name(&pack.items, n)),
+        );
+        cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(regex)));
+        self.windows.notices.push(UiNotice::new(
+            "stash-regex",
+            "북마크 정규식을 클립보드에 복사했습니다.",
+            NoticeLevel::Info,
+        ));
     }
 
     fn close_stash_window(&mut self, cx: &mut AsyncApp) -> Option<usize> {
@@ -497,6 +620,7 @@ impl Coordinator {
         open.window.close(cx);
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             hook.watch_overlay_escape(None);
+            hook.watch_stash_keys(StashKeys::default());
         }
         self.publish_shared_digits();
         Some(open.tab.tab)
@@ -557,6 +681,7 @@ impl Coordinator {
             return;
         }
         self.save_stash_config(cx);
+        self.sync_stash_keys();
         if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
             self.stash.numbers = true;
         }

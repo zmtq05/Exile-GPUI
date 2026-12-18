@@ -7,7 +7,7 @@ use exile_core::{
     geometry::PhysicalRect,
     stash_ninja::{
         Unit,
-        view::{Detail, Frame, ProfileCell},
+        view::{BookmarkPanel, Detail, Frame, ProfileCell},
     },
 };
 use exile_platform::window::WindowMode;
@@ -221,7 +221,12 @@ impl Render for View {
         let width = exile_core::stash_ninja::panel_width(f.height);
         let column = width / 10;
         let count = f.profiles.len() as i32;
-        let bar_x = width / 2 - count * column / 2 + f.offset.0;
+        // 상류는 북마크를 켜면 프로필 막대를 목록 오른쪽(패널 가운데)부터 그린다.
+        let bar_x = if f.bookmarks.is_some() {
+            width / 2
+        } else {
+            width / 2 - count * column / 2
+        } + f.offset.0;
         let bar_y = (f64::from(f.height) * 0.8) as i32 + f.offset.1 - column - f.line();
         let mut root = div()
             .size_full()
@@ -252,11 +257,16 @@ impl Render for View {
             );
         }
         for b in &f.badges {
+            let (text, fill) = if b.bookmarked {
+                (f.bookmark_text_color, f.bookmark_fill_color)
+            } else {
+                (f.text_color, f.fill_color)
+            };
             root = root.child(
                 self.boxed(b.x, b.y, b.width, small)
                     .border_color(theme::INK)
-                    .bg(rgb(f.fill_color))
-                    .text_color(rgb(f.text_color))
+                    .bg(rgb(fill))
+                    .text_color(rgb(text))
                     .flex()
                     .items_center()
                     .justify_end()
@@ -280,10 +290,77 @@ impl Render for View {
                 .text_size(self.text(f.font))
                 .child(format!("리그: {}", f.league)),
         );
+        if let Some(panel) = &f.bookmarks {
+            root = root.children(self.bookmarks(panel));
+        }
         if let Some(detail) = &f.detail {
             root = root.child(self.detail(detail));
         }
         root
+    }
+}
+
+impl View {
+    /// 상류 북마크 목록: 머리 줄, "개수x 이름"과 가격 줄, 합계와 정규식 칸.
+    fn bookmarks(&self, p: &BookmarkPanel) -> Vec<AnyElement> {
+        let f = &self.frame;
+        let row = f.small_line();
+        let cell = |x: i32, y: i32, w: i32| {
+            self.boxed(x, y, w, row)
+                .border_color(theme::STASH_WHITE)
+                .bg(theme::INK)
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .whitespace_nowrap()
+        };
+        let mut out = vec![
+            self.boxed(p.x, p.y, p.width, f.line())
+                .border_color(theme::STASH_WHITE)
+                .bg(theme::INK)
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_weight(FontWeight::BOLD)
+                .text_size(self.text(f.font))
+                .child(format!("북마크 {}", p.set))
+                .into_any_element(),
+        ];
+        let label_width = p.width - p.price_width;
+        let mut y = p.y + f.line();
+        for r in &p.rows {
+            let mut label = cell(p.x, y, label_width).child(format!(" {}", r.label));
+            if r.hovered {
+                label = label
+                    .bg(rgb(f.bookmark_fill_color))
+                    .text_color(rgb(f.bookmark_text_color));
+            }
+            out.push(label.into_any_element());
+            out.push(
+                cell(p.x + label_width, y, p.price_width)
+                    .justify_end()
+                    .child(r.price.clone())
+                    .into_any_element(),
+            );
+            y += row;
+        }
+        if let Some(total) = &p.total {
+            out.push(
+                cell(p.x + label_width, y, p.price_width)
+                    .justify_end()
+                    .child(total.clone())
+                    .into_any_element(),
+            );
+        }
+        if let Some(r) = p.regex {
+            out.push(
+                cell(r.x, r.y, r.width)
+                    .justify_center()
+                    .child("정규식")
+                    .into_any_element(),
+            );
+        }
+        out
     }
 }
 

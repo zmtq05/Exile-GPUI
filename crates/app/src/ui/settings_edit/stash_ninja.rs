@@ -436,6 +436,21 @@ impl SettingsWindow {
                     scale,
                 );
                 tab_rows.push(self.stash_row("폴더 안의 탭", folder, scale, cx));
+                let bookmarking = self.stash_toggle(
+                    "stash-bookmarking",
+                    tab.bookmarking,
+                    Edit::Bookmarking(id.clone()),
+                    cx,
+                    scale,
+                );
+                tab_rows.push(self.stash_row("북마크", bookmarking, scale, cx));
+                if tab.bookmarking {
+                    tab_rows.push(Self::stash_note(
+                        "칸 위에서 Space로 더하고 왼쪽 Alt로 뺍니다. Shift나 Ctrl과 1~5로 묶음을 고르고, 목록의 정규식 칸을 누르면 검색어를 복사합니다.",
+                        theme,
+                        scale,
+                    ));
+                }
                 if !config.use_global {
                     tab_rows.push(self.stash_profiles(scale, cx));
                 }
@@ -525,14 +540,35 @@ impl SettingsWindow {
             ),
         ];
         let defaults = StashNinjaSettings::default();
-        for (key, value, default) in [
+        let mut colors = vec![
             (StashNinjaTextColor, &s.text_color, defaults.text_color),
             (
                 StashNinjaBackgroundColor,
                 &s.background_color,
                 defaults.background_color,
             ),
-        ] {
+        ];
+        // 상류처럼 북마크를 켠 탭이 있을 때만 북마크 색을 보인다.
+        if self
+            .stash
+            .config
+            .as_ref()
+            .is_some_and(Config::any_bookmarking)
+        {
+            colors.extend([
+                (
+                    StashNinjaBookmarkTextColor,
+                    &s.bookmark_text_color,
+                    defaults.bookmark_text_color,
+                ),
+                (
+                    StashNinjaBookmarkBackgroundColor,
+                    &s.bookmark_background_color,
+                    defaults.bookmark_background_color,
+                ),
+            ]);
+        }
+        for (key, value, default) in colors {
             display.push(
                 self.field_row(
                     key,
