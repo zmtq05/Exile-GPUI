@@ -2830,6 +2830,7 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
     opened.cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.set_map_notes(
+                true,
                 vec![MapNote {
                     text: "키락".into(),
                     runs_left: None,
@@ -2888,13 +2889,15 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
 }
 
 #[test]
-fn map_notes_follow_the_running_tracker_not_the_unapplied_draft() {
-    let source = DEFAULT_SETTINGS_TOML.replace(
-        "[map_tracker]\nenabled = true",
-        "[map_tracker]\nenabled = false",
-    );
-    let (mut opened, _dir, _path) = open_pending_on(&source, SettingsSection::MapTracker);
-    opened.click("settings-map_tracker-enabled");
+fn map_notes_follow_the_running_tracker_not_the_saved_or_draft_settings() {
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let view = opened.view.clone();
+    opened.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_map_notes(false, Vec::new(), Vec::new(), cx)
+        })
+    });
     opened.cx.run_until_parked();
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("보스");
@@ -2906,7 +2909,8 @@ fn map_notes_follow_the_running_tracker_not_the_unapplied_draft() {
             .events
             .borrow()
             .iter()
-            .any(|event| matches!(event, SettingsEvent::MapNote(_)))
+            .any(|event| matches!(event, SettingsEvent::MapNote(_))),
+        "설정은 켜져 있어도 실행 중인 트래커가 꺼져 있으면 받지 않는다"
     );
 }
 

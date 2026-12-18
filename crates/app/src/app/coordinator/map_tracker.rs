@@ -315,7 +315,12 @@ impl Coordinator {
         let snapshot = self.map_tracker.snapshot();
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
             let _ = settings.handle().update(cx, |view, _, cx| {
-                view.set_map_notes(snapshot.notes.clone(), snapshot.recent_runs.clone(), cx);
+                view.set_map_notes(
+                    self.settings.map_tracker.enabled,
+                    snapshot.notes.clone(),
+                    snapshot.recent_runs.clone(),
+                    cx,
+                );
             });
         }
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
