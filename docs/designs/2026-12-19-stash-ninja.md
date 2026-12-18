@@ -26,7 +26,7 @@ pub(crate) struct Economy { cache: EconomyCache, request: u64, loading: bool, in
 ```
 
 - `MenuInput::RuneNinja*` 시세 메시지는 `Economy*`로 바꾼다.
-- 리그는 `[economy] league`. 비어 있으면 `rune_ninja.league`를 한 번 가져온다(`deny_unknown_fields`라 옛 필드는 읽기 전용으로 남김).
+- 리그는 `[economy] league`. 비어 있으면 옛 `rune_ninja.league`(읽기 전용으로 남김)를 가져온다.
 
 배치 자료는 빌드 때 절대 좌표로 풀어 앱은 해석만 한다. 변환 테스트: 균열 탭 `breachstone`은 1440p에서 `(454,305)`. 같은 탭 안 중복 이름(룬2 `rune of vitality`)은 두 칸 모두 남긴다.
 
@@ -84,7 +84,7 @@ pub struct StashNinjaSettings { enabled: bool, font_size: u32, profiles: Vec<Pro
 5. 커서 상세(중): 디바인 환산, 7일 변동, 룬 하위 탭.
 6. 북마크·정규식(소~중), PoE1(중).
 
-가격 메모는 뺀다. 거래 API 속도 제한과 게임 입력란에 글을 써 넣는 동작은 따로 정한다.
+가격 메모(거래 API, 게임 입력란 쓰기)는 뺀다.
 
 ## 미검증
 
