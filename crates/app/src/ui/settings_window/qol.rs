@@ -340,7 +340,7 @@ impl SettingsWindow {
                     format!("qol-delete-preset-{mins}"),
                     format!(
                         "{} {}",
-                        notepad::alarm_length_label(mins),
+                        notepad::duration_label(u64::from(mins) * 60),
                         theme::glyph::CLOSE
                     ),
                     alarm,

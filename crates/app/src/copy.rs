@@ -48,6 +48,8 @@ pub(crate) mod action {
     pub const APPLY: &str = "적용";
     pub const ADD: &str = "추가";
     pub const CLEAR: &str = "비우기";
+    pub const START: &str = "시작";
+    pub const TURN_OFF: &str = "끄기";
     pub const DELETE: &str = "삭제";
     pub const COPY: &str = "복사";
     /// 기록을 지운다. 기록을 지우지 않는 되돌리기는 `RESTORE_DEFAULTS`다.

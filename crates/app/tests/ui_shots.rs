@@ -542,18 +542,26 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "alarm", (380, 260), |_, cx| {
+                .shot(cx, "alarm", (420, 360), |_, cx| {
                     use exile_app::ui::notepad::{AlarmView, QolModel};
                     let model = cx.new(|_| {
+                        use exile_core::notepad::AlarmKind;
                         let mut model = QolModel::default();
-                        model.clock.start(std::time::Instant::now(), 5, None);
+                        let now = std::time::Instant::now();
+                        let ago = now - std::time::Duration::from_secs(72);
+                        let countdown = |total_secs, repeat| AlarmKind::Countdown { total_secs, repeat };
+                        model.clock.start(ago, countdown(60, false), Some("플라스크".into()));
+                        model.clock.start(now, countdown(300, false), None);
+                        model.clock.start(ago, countdown(90, true), Some("버프".into()));
+                        model.clock.start(ago, AlarmKind::Stopwatch, None);
+                        model.clock.expired(now);
                         model
                     });
                     AlarmView::new(model, cx)
                 })
                 .await;
             gallery
-                .shot(cx, "alarm-empty", (380, 260), |_, cx| {
+                .shot(cx, "alarm-empty", (420, 360), |_, cx| {
                     use exile_app::ui::notepad::{AlarmView, QolModel};
                     let model = cx.new(|_| QolModel::default());
                     AlarmView::new(model, cx)

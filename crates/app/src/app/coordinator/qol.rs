@@ -153,8 +153,15 @@ pub(super) fn is_alarm_notice_key(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{super::lifecycle::is_datapack_notice, *};
-    use exile_core::notepad::AlarmClock;
+    use exile_core::notepad::{AlarmClock, AlarmKind};
     use std::time::Duration;
+
+    fn mins(mins: u64) -> AlarmKind {
+        AlarmKind::Countdown {
+            total_secs: mins * 60,
+            repeat: false,
+        }
+    }
 
     #[test]
     fn crash_toast_blocks_only_when_displayable_or_already_shown() {
@@ -221,7 +228,7 @@ mod tests {
 
         let now = Instant::now();
         let mut clock = AlarmClock::default();
-        clock.start(now, 1, None).unwrap();
+        clock.start(now, mins(1), None).unwrap();
         let deadline = now + Duration::from_secs(60);
         let mut pending = Vec::new();
         assert!(deliver_alarm_notices(&mut pending, clock.expired(deadline), false).is_empty());
@@ -250,8 +257,8 @@ mod tests {
     fn background_expiration_is_delivered_once_on_foreground_return() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
-        let first = clock.start(now, 1, None).unwrap();
-        let second = clock.start(now, 1, None).unwrap();
+        let first = clock.start(now, mins(1), None).unwrap();
+        let second = clock.start(now, mins(1), None).unwrap();
         let mut pending = Vec::new();
         let deadline = now + Duration::from_secs(60);
         for tick in [deadline, deadline + Duration::from_secs(1)] {
@@ -274,8 +281,8 @@ mod tests {
     fn alarm_already_ended_on_restore_says_so() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
-        clock.start(now, 1, Some("플라스크".into())).unwrap();
-        clock.start(now, 5, None).unwrap();
+        clock.start(now, mins(1), Some("플라스크".into())).unwrap();
+        clock.start(now, mins(5), None).unwrap();
         let saved = clock.saved(now, 1_000);
         let mut restored = AlarmClock::default();
         restored.restore(&saved, now, 1_060);
