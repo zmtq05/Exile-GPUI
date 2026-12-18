@@ -9,6 +9,9 @@ use crate::ui::{
     widgets::{self, ButtonKind, is_left_click},
 };
 
+/// 게임 설정 파일에서 대화 출력이 꺼져 있을 때만 보인다. 읽지 못하면 확인할 수 없으므로 숨긴다.
+const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
+
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
@@ -25,35 +28,38 @@ impl SettingsWindow {
             ))
             .child(
                 widgets::settings_card_rows(
-                        [
-                            (
-                                SettingKey::MapTrackerHideWhenPaused,
-                                settings.map_tracker.hide_when_paused,
-                            ),
-                            (
-                                SettingKey::MapTrackerTrackSideAreas,
-                                settings.map_tracker.track_side_areas,
-                            ),
-                        ]
-                        .map(|(key, checked)| {
-                            self.toggle_row_enabled(
-                                key,
-                                key.label(),
-                                checked,
-                                settings.map_tracker.enabled,
-                                scale,
-                                cx,
-                            )
-                        }).into_iter().chain([
-                            self.mechanic_chips_row(scale, cx),
-                            widgets::settings_card_row(theme, scale)
-                                .text_size(theme.px(theme::TEXT_MD, scale))
-                                .text_color(theme::DIM_TEXT)
-                                .child("콘텐츠 감지에는 production_Config.ini의 output_all_dialogue_to_chat=true 설정이 필요합니다."),
-                        ]),
-                        theme,
-                        scale,
-                    )
+                    [
+                        (
+                            SettingKey::MapTrackerHideWhenPaused,
+                            settings.map_tracker.hide_when_paused,
+                        ),
+                        (
+                            SettingKey::MapTrackerTrackSideAreas,
+                            settings.map_tracker.track_side_areas,
+                        ),
+                    ]
+                    .map(|(key, checked)| {
+                        self.toggle_row_enabled(
+                            key,
+                            key.label(),
+                            checked,
+                            settings.map_tracker.enabled,
+                            scale,
+                            cx,
+                        )
+                    })
+                    .into_iter()
+                    .chain([self.mechanic_chips_row(scale, cx)])
+                    .chain((self.dialogue_to_chat == Some(false)).then(|| {
+                        widgets::settings_card_row(theme, scale)
+                            .debug_selector(|| "settings-dialogue-to-chat-off".into())
+                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .text_color(theme::WARNING_TEXT)
+                            .child(DIALOGUE_TO_CHAT_OFF)
+                    })),
+                    theme,
+                    scale,
+                )
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
             .child(self.map_notes_card(scale, cx))
@@ -77,7 +83,11 @@ impl SettingsWindow {
                             "settings-open-map-runs",
                             |this, cx| {
                                 let home = this.game_home(cx)?;
-                                Ok(move || reveal_file_or_folder(&home.join("map-runs.csv"), &home))
+                                Ok(
+                                    move || {
+                                        reveal_file_or_folder(&home.join("map-runs.csv"), &home)
+                                    },
+                                )
                             },
                             scale,
                             cx,
