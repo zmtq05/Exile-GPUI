@@ -72,14 +72,14 @@ cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-
 
 ### UI 스크린샷
 
-게임 없이 주요 창을 그려 `target/ui-shots/out/*.png`로 저장합니다. 이름을 넘기면 그 장면만 그립니다. CI의 [UI 스크린샷](../.github/workflows/ui-shots.yml)도 같은 갤러리를 씁니다.
+게임 없이 주요 창을 그려 `target/ui-shots/out/*.png`로 저장합니다. Windows 스크립트는 시작할 때 이름이 `exile-gpui`인 프로세스를 모두 강제 종료하므로, 쓰고 있는 앱은 먼저 트레이의 `종료`로 끄세요(강제 종료는 저장 단계를 건너뛸 수 있습니다). 이름을 넘기면 그 장면만 그립니다. CI의 [UI 스크린샷](../.github/workflows/ui-shots.yml)도 같은 갤러리를 씁니다.
 
 ```powershell
 .\tools\ui-shots.ps1                 # Windows
 .\tools\ui-shots.ps1 -Only alarm     # 장면 하나만
 ```
 
-Linux에서는 `tools/ui-shots.sh [NAME...]`를 씁니다. Vulkan 드라이버(헤드리스 lavapipe 가능)가 필요하고 필요한 패키지는 워크플로 파일에 있습니다. 앱 크레이트의 단위·통합 테스트는 Windows에서만 실행됩니다.
+Linux에서는 `tools/ui-shots.sh [NAME...]`를 씁니다. Vulkan 드라이버(헤드리스 lavapipe 가능)가 필요하고 필요한 패키지는 워크플로 파일에 있습니다. 이 스크린샷 테스트(`exile-app`의 `ui_shots`)는 Linux에서도 돌지만, 그 밖의 앱 단위·통합 테스트는 Windows에서만 실행됩니다.
 
 ### 수동 플랫폼 시험 (`#[ignore]`)
 
