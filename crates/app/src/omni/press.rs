@@ -329,7 +329,7 @@ pub(crate) fn initial_link_set(
 }
 
 pub(super) struct OmniPress {
-    join: OmniJoin,
+    pub(super) join: OmniJoin,
     pressed_at: u32,
     cursor: Option<PhysicalPoint>,
     fallback: Fallback,
@@ -380,9 +380,14 @@ impl MenuState {
         id
     }
 
-    /// 결과를 고르기 직전의 Alt 상태. 상류도 Omni를 누르고 있는 동안 Alt를 본다.
-    pub fn set_omni_alt(&mut self, alt: bool) {
-        if let Some(press) = &mut self.omni {
+    /// Omni를 누를 때의 Alt 상태. 복사는 Alt를 뗀 뒤에야 끝나므로 결과를 고를 때가 아니라
+    /// 누를 때 기억한다. 그 누름으로 시작한 판정에만 적는다.
+    pub fn set_omni_alt(&mut self, generation: u64, alt: bool) {
+        if let Some(press) = self
+            .omni
+            .as_mut()
+            .filter(|press| press.join.generation == generation)
+        {
             press.join.alt = alt;
         }
     }
