@@ -146,6 +146,27 @@ impl Attached {
     }
 }
 
+impl super::AttachmentHealth {
+    fn reset_detached(&mut self) {
+        self.game_elevated = false;
+        self.game_exclusive_fullscreen = false;
+    }
+
+    fn record_hook_exit(&mut self, at: Instant) {
+        self.hook_reconnect_blocked = !hook_restart_allowed(&self.hook_restarts, at);
+        if !self.hook_reconnect_blocked {
+            if self.hook_restarts.len() == HOOK_RESTART_LIMIT {
+                self.hook_restarts.remove(0);
+            }
+            self.hook_restarts.push(at);
+        }
+    }
+
+    pub(super) fn blocks_reliable_attachment(&self) -> bool {
+        self.hook_reconnect_blocked || self.game_restart_failed
+    }
+}
+
 impl Coordinator {
     pub(super) fn poll_fallback_foreground(&mut self, cx: &mut AsyncApp) {
         let Some(current) = self.attached.as_ref().filter(|c| c.hook.is_none()) else {
@@ -186,7 +207,7 @@ impl Coordinator {
         cx: &mut AsyncApp,
         now: Instant,
     ) -> (bool, bool) {
-        let refresh_targets = now >= self.next_check;
+        let refresh_targets = now >= self.schedule.next_check;
         let mut guide_client_changed = false;
         if let Some(at) = self
             .attached
@@ -194,15 +215,9 @@ impl Coordinator {
             .and_then(|a| a.hook_feedback.as_ref()?.exited_at.take())
         {
             log::error!(target: LOG_TARGET, "훅 스레드가 종료 요청 없이 끝났습니다");
-            self.hook_reconnect_blocked = !hook_restart_allowed(&self.hook_restarts, at);
-            if !self.hook_reconnect_blocked {
-                if self.hook_restarts.len() == HOOK_RESTART_LIMIT {
-                    self.hook_restarts.remove(0);
-                }
-                self.hook_restarts.push(at);
-            }
+            self.health.record_hook_exit(at);
             self.detach_game(cx).await;
-            if self.hook_reconnect_blocked {
+            if self.health.hook_reconnect_blocked {
                 self.windows.notices.push(UiNotice::new(
                     "hook-dead",
                     crate::tray::TrayStatus::HookDead.text(),
@@ -210,8 +225,8 @@ impl Coordinator {
                 ));
             }
         }
-        if self.attached.is_some() && now >= self.next_check {
-            self.next_check = now + Duration::from_millis(250);
+        if self.attached.is_some() && now >= self.schedule.next_check {
+            self.schedule.next_check = now + Duration::from_millis(250);
             let alive = game::is_alive(&self.attached.as_ref().expect("attached").game);
             if let Some(feedback) = self
                 .attached
@@ -276,10 +291,10 @@ impl Coordinator {
         }
         self.poll_exclusive_fullscreen(now);
         if self.attached.is_none()
-            && !self.hook_reconnect_blocked
-            && now >= self.next_search
+            && !self.health.hook_reconnect_blocked
+            && now >= self.schedule.next_search
             && let Some(game) = {
-                self.next_search = now + Duration::from_secs(3);
+                self.schedule.next_search = now + Duration::from_secs(3);
                 game::find_game(&self.settings.paths.game_exe_names)
             }
             && let Ok(rect) = game::client_rect(game.hwnd)
@@ -294,19 +309,19 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref() else {
             return;
         };
-        if now < self.next_fullscreen_check {
+        if now < self.schedule.next_fullscreen_check {
             return;
         }
-        self.next_fullscreen_check = now + FULLSCREEN_CHECK_INTERVAL;
+        self.schedule.next_fullscreen_check = now + FULLSCREEN_CHECK_INTERVAL;
         if game::foreground_pid() != Some(current.game.pid) {
             return;
         }
         let exclusive = game::foreground_exclusive_fullscreen();
-        if exclusive != self.game_exclusive_fullscreen {
+        if exclusive != self.health.game_exclusive_fullscreen {
             log::info!(target: LOG_TARGET, "game exclusive fullscreen={exclusive}");
         }
         if let Some(notice) =
-            exclusive_fullscreen_notice(&mut self.game_exclusive_fullscreen, exclusive)
+            exclusive_fullscreen_notice(&mut self.health.game_exclusive_fullscreen, exclusive)
         {
             self.windows.notices.push(notice);
         }
@@ -318,8 +333,7 @@ impl Coordinator {
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.close_all(cx);
         let current = self.attached.take().expect("attached");
-        self.game_elevated = false;
-        self.game_exclusive_fullscreen = false;
+        self.health.reset_detached();
         self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
         let detached_id = current.attachment_id;
         let closed_at = Instant::now();
@@ -417,7 +431,7 @@ impl Coordinator {
             cx.notify();
         });
         log::info!(target: LOG_TARGET, "game detached; waiting");
-        self.next_search = Instant::now();
+        self.schedule.next_search = Instant::now();
     }
 
     async fn attach_game(
@@ -430,7 +444,7 @@ impl Coordinator {
         let detected_game = game.install_game_guess();
         if let Some(detected) = detected_game {
             let switching = detected != self.app_state.game;
-            if switching && self.game_restart_failed {
+            if switching && self.health.game_restart_failed {
                 return;
             }
             let path = AppDirs::last_game_path(&self.dirs.home);
@@ -447,7 +461,7 @@ impl Coordinator {
                 match game_switch_restart_notice(restart::spawn_without_settings()) {
                     Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
                     Err(notice) => {
-                        self.game_restart_failed = true;
+                        self.health.game_restart_failed = true;
                         log::error!(target: LOG_TARGET, "{}", notice.text);
                         self.windows.notices.push(notice);
                     }
@@ -457,7 +471,7 @@ impl Coordinator {
         }
         let scale = game::dpi_scale(game.hwnd);
         if !elevation::self_elevated() {
-            self.game_elevated = match elevation::is_elevated(game.pid) {
+            self.health.game_elevated = match elevation::is_elevated(game.pid) {
                 Ok(elevated) => elevated,
                 Err(error) if error.code().0 as u32 == 0x80070005 => true,
                 Err(_) => {
@@ -465,7 +479,7 @@ impl Coordinator {
                     false
                 }
             };
-            if self.game_elevated {
+            if self.health.game_elevated {
                 self.windows.notices.push(UiNotice::new(
                     "elevation",
                     "게임이 관리자 권한으로 실행 중이라 단축키, 붙여넣기가 막힙니다. Exile-GPUI도 관리자 권한으로 실행하세요",
@@ -631,9 +645,12 @@ impl Coordinator {
         if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
             self.load_rune_cache(cx);
         }
-        self.game_restart_failed =
-            restart_failure_after_attachment(self.game_restart_failed, detected_game, active_game);
-        self.next_check = now + Duration::from_millis(250);
+        self.health.game_restart_failed = restart_failure_after_attachment(
+            self.health.game_restart_failed,
+            detected_game,
+            active_game,
+        );
+        self.schedule.next_check = now + Duration::from_millis(250);
     }
 }
 

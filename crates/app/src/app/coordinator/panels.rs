@@ -93,8 +93,8 @@ impl Coordinator {
             )
         });
         let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
-        let view = crate::ui::anoints::AnointsView::new(game, db, self.anoints_stock.clone())
-            .with_inventory(pack, path, self.anoints_stock_status.clone());
+        let view = crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
+            .with_inventory(pack, path, self.qol.anoints_stock_status.clone());
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         match crate::ui::anoints::AnointsWindow::open(
@@ -123,7 +123,7 @@ impl Coordinator {
     pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
         if let Some(popup) = self.overlays.anoints.take_open() {
             if let Some(stock) = popup.stock(cx) {
-                self.anoints_stock = stock;
+                self.qol.anoints_stock = stock;
             }
             popup.close(cx);
         }
@@ -150,7 +150,7 @@ impl Coordinator {
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
         match CheatSheetWindow::open(
             cx,
-            CheatSheetView::new(game, self.last_cheatsheet_tab)
+            CheatSheetView::new(game, self.qol.last_cheatsheet_tab)
                 .with_user_dir(sheet_dir)
                 .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),
@@ -273,7 +273,7 @@ impl Coordinator {
             acquire_open: popup_open,
             has_pob_notes: self.windows.notes_size.is_some(),
             notepad_pinned: self.settings.qol.notepad_enabled
-                && self.notepad_visible
+                && self.qol.notepad_visible
                 && has_pins
                 && self
                     .attached
@@ -703,8 +703,8 @@ impl Coordinator {
     }
 
     pub(super) fn poll_debug_stats(&mut self, cx: &mut AsyncApp, now: Instant) {
-        if self.app_state.debug_open && now >= self.next_stats {
-            self.next_stats = now + Duration::from_millis(500);
+        if self.app_state.debug_open && now >= self.schedule.next_stats {
+            self.schedule.next_stats = now + Duration::from_millis(500);
             if let Some(current) = &self.attached
                 && let Some(hook) = &current.hook
             {
@@ -722,9 +722,9 @@ impl Coordinator {
         item_menu_waiting: bool,
     ) -> Duration {
         let deadline = if self.attached.is_some() {
-            Some(self.next_check)
+            Some(self.schedule.next_check)
         } else {
-            (!self.hook_reconnect_blocked).then_some(self.next_search)
+            (!self.health.hook_reconnect_blocked).then_some(self.schedule.next_search)
         };
         let mut delay = Duration::from_millis(100);
         if let Some(deadline) = deadline {
@@ -749,7 +749,11 @@ impl Coordinator {
             delay = delay.min(drag_delay);
         }
         if self.app_state.debug_open && self.attached.is_some() {
-            delay = delay.min(self.next_stats.saturating_duration_since(Instant::now()));
+            delay = delay.min(
+                self.schedule
+                    .next_stats
+                    .saturating_duration_since(Instant::now()),
+            );
         }
         if let Some(deadline) = self.windows.notices.deadline() {
             delay = delay.min(deadline.saturating_duration_since(Instant::now()));

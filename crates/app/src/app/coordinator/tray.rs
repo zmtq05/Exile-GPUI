@@ -107,14 +107,14 @@ impl Coordinator {
             .read_with(cx, |model, _| model.session.log_is_healthy());
         let status = tray_status(
             self.attached.is_some(),
-            self.hook_reconnect_blocked,
-            self.game_restart_failed,
-            self.game_elevated,
+            self.health.hook_reconnect_blocked,
+            self.health.game_restart_failed,
+            self.health.game_elevated,
             self.attached
                 .as_ref()
                 .is_some_and(|current| current.hook.is_some()),
             log_ok,
-            self.game_exclusive_fullscreen,
+            self.health.game_exclusive_fullscreen,
             self.paused,
         );
         self.tray.set_status(status, self.settings.game);
