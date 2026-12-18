@@ -16,10 +16,7 @@ use exile_core::{
     stash_ninja::{Price, PriceCache, Profile, SlotKind, active_profile, default_profiles, view},
 };
 use gpui::{AsyncApp, Task};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
 /// 상류 주 반복문의 커서 확인 간격과 비슷하게 둔다.
 const CURSOR_POLL: Duration = Duration::from_millis(30);
@@ -31,7 +28,7 @@ pub(super) struct StashState {
     cache: PriceCache,
     disk_request: u64,
     loading: bool,
-    fetching: BTreeSet<String>,
+    requests: view::Requests,
     /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 설정 저장은 다음 단계에서 붙인다.
     profiles: BTreeMap<String, usize>,
     next_id: u64,
@@ -89,31 +86,29 @@ impl Coordinator {
         }
     }
 
-    /// 리그 설정이 비었으면 마지막으로 받은 묶음의 리그로 찾는다.
-    fn stash_league(&self, group: &str) -> String {
-        let setting = self.settings.stash_ninja.league.trim();
-        if setting.is_empty() {
-            self.stash
-                .cache
-                .groups
-                .get(group)
-                .map(|g| g.league.clone())
-                .unwrap_or_default()
-        } else {
-            setting.into()
-        }
+    /// 캐시를 견줄 리그. 빈 설정은 이번 실행에서 자동으로 고른 리그다.
+    fn stash_league(&self) -> String {
+        self.stash
+            .requests
+            .league(&self.settings.stash_ninja.league)
     }
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
     fn refresh_stash_prices(&mut self, cx: &AsyncApp, group: &str, notify: bool) {
-        if self.stash.loading || self.stash.fetching.contains(group) {
+        if self.stash.loading {
             return;
         }
-        let league = self.stash_league(group);
+        let league = self.stash_league();
         if !league.is_empty() && !self.stash.cache.stale(group, &league, economy::unix()) {
             return;
         }
-        self.stash.fetching.insert(group.into());
+        if !self
+            .stash
+            .requests
+            .begin(group, &self.settings.stash_ninja.league)
+        {
+            return;
+        }
         if notify {
             self.windows.notices.push(UiNotice::new(
                 FETCH_NOTICE,
@@ -136,6 +131,7 @@ impl Coordinator {
                 };
                 let _ = tx.try_send(MenuInput::StashNinjaPrices {
                     group,
+                    setting,
                     league,
                     result,
                 });
@@ -147,13 +143,15 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         group: String,
+        setting: String,
         league: String,
         result: Result<BTreeMap<String, Price>, String>,
     ) {
-        if !self.stash.fetching.remove(&group) {
+        // 받는 동안 리그 설정이 바뀌었으면 옛 설정의 응답은 버린다. 새 설정의 요청이 따로 간다.
+        if !self.stash.requests.finish(&group, &setting, &league) {
             return;
         }
-        if self.stash.fetching.is_empty() {
+        if self.stash.requests.idle() {
             self.windows.notices.remove(FETCH_NOTICE);
         }
         let now = economy::unix();
@@ -356,7 +354,17 @@ impl Coordinator {
             self.stash.profiles.get(open.id()).copied().unwrap_or(0),
         );
         let group = open.group();
-        let league = self.stash_league(group);
+        // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
+        let league = match self.stash_league() {
+            league if league.is_empty() => self
+                .stash
+                .cache
+                .groups
+                .get(group)
+                .map(|g| g.league.clone())
+                .unwrap_or_default(),
+            league => league,
+        };
         let app_font = cx.update(|cx| cx.global::<theme::Theme>().font_size);
         view::frame(
             open,

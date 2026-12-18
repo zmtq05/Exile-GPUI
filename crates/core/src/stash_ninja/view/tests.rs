@@ -228,3 +228,45 @@ fn hover_needs_the_cursor_inside_the_stash_panel() {
     // 패널을 옮기면 같은 점이 패널 밖이 된다.
     assert_eq!(hover_at(&open.slots, inside, H, (stone.x + 10, 0)), None);
 }
+
+#[test]
+fn price_box_rounds_like_the_badge() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let stone = index_of(&open, "breachstone");
+    let prices = |id: &str| match id {
+        "breachstone" => price(5.125, 0.5, 0.25, &[]),
+        _ => Price::default(),
+    };
+    let s = StashNinjaSettings::default();
+    let frame = frame(&open, &profiles, Some(2), prices, Some(stone), "L", &s, 14);
+    let detail = frame.detail.unwrap();
+    assert_eq!(frame.badges[0].text.trim(), "5.13");
+    assert_eq!(detail.values[0].1, "5.13 ");
+}
+
+#[test]
+fn requests_follow_the_league_setting() {
+    let mut r = Requests::default();
+    // 빈 설정은 이번 실행에서 자동으로 고른 리그가 생기기 전까지 받아야 한다.
+    assert_eq!(r.league(""), "");
+    assert!(r.begin("currency", "Standard"));
+    assert!(!r.begin("currency", "Standard"));
+    assert!(r.finish("currency", "Standard", "Standard"));
+    assert!(r.idle());
+    assert_eq!(r.league(" Standard "), "Standard");
+    assert_eq!(r.league(""), "");
+
+    // A를 받는 중에 B로 바꾸면 B를 새로 받고, 늦게 온 A 응답은 버린다.
+    assert!(r.begin("currency", "A"));
+    assert!(r.begin("currency", "B"));
+    assert!(!r.finish("currency", "A", "A"));
+    assert!(!r.idle());
+    assert!(r.finish("currency", "B", "B"));
+    assert!(r.idle());
+
+    // 빈 설정으로 받은 리그는 이번 실행 동안 빈 설정의 리그가 된다.
+    assert!(r.begin("currency", ""));
+    assert!(r.finish("currency", "", "Fate"));
+    assert_eq!(r.league(""), "Fate");
+}
