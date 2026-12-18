@@ -1,0 +1,281 @@
+use super::*;
+
+fn placement(layout: &Layout, tab: &str, height: i32) -> Placement {
+    let t = &layout.tabs[layout.tab(tab).unwrap()];
+    Placement {
+        height,
+        gap: t.default_gap(height),
+        in_folder: false,
+        offset: (0, 0),
+    }
+}
+
+fn slot<'a>(slots: &'a [Slot], name: &str) -> &'a Slot {
+    slots
+        .iter()
+        .find(|s| s.item_name() == Some(name))
+        .unwrap_or_else(|| panic!("{name} 칸 없음"))
+}
+
+fn tab_slots(layout: &Layout, tab: &str, p: Placement) -> Vec<Slot> {
+    layout.tabs[layout.tab(tab).unwrap()].slots(p)
+}
+
+#[test]
+fn embedded_layout_has_all_poe2_tabs() {
+    let layout = Layout::poe2();
+    let mut ids: Vec<_> = layout.tabs.iter().map(|t| t.id.as_str()).collect();
+    ids.sort();
+    let mut expected: Vec<_> = POE2_TABS.iter().map(|(id, ..)| *id).collect();
+    expected.sort();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn zero_x_advances_by_box_and_gap_and_zero_y_keeps_previous() {
+    let layout = Layout::poe2();
+    let slots = tab_slots(&layout, "breach", placement(&layout, "breach", 1440));
+    let splinter = slot(&slots, "breach splinter");
+    assert_eq!((splinter.x, splinter.y, splinter.size), (364, 305, 72));
+    let stone = slot(&slots, "breachstone");
+    assert_eq!((stone.x, stone.y), (364 + 72 + 18, 305));
+}
+
+#[test]
+fn coordinates_scale_with_client_height() {
+    let layout = Layout::poe2();
+    let p = placement(&layout, "breach", 1080);
+    assert_eq!(p.gap, 14);
+    let slots = tab_slots(&layout, "breach", p);
+    assert_eq!(slot(&slots, "breach splinter").x, 273);
+    assert_eq!(slot(&slots, "breachstone").x, 273 + 54 + 14);
+    assert_eq!(slot(&slots, "breachstone").y, 228);
+}
+
+#[test]
+fn folder_tabs_move_down_by_47_reference_pixels() {
+    let layout = Layout::poe2();
+    let p = Placement {
+        in_folder: true,
+        ..placement(&layout, "breach", 1440)
+    };
+    let slots = tab_slots(&layout, "breach", p);
+    assert_eq!(slot(&slots, "breachstone").y, 305 + 47);
+}
+
+#[test]
+fn offsets_and_gap_setting_apply_to_every_slot() {
+    let layout = Layout::poe2();
+    let p = Placement {
+        gap: 0,
+        offset: (10, -5),
+        ..placement(&layout, "breach", 1440)
+    };
+    let slots = tab_slots(&layout, "breach", p);
+    assert_eq!(slot(&slots, "breach splinter").x, 374);
+    assert_eq!(
+        (slot(&slots, "breachstone").x, slot(&slots, "breachstone").y),
+        (364 + 72 + 10, 300)
+    );
+}
+
+#[test]
+fn duplicate_names_keep_the_last_slot_like_upstream() {
+    let layout = Layout::poe2();
+    let slots = tab_slots(&layout, "runes2", placement(&layout, "runes2", 1440));
+    let vitality: Vec<_> = slots
+        .iter()
+        .filter(|s| s.item_name() == Some("rune of vitality"))
+        .collect();
+    assert_eq!(vitality.len(), 1);
+    assert_eq!((vitality[0].x, vitality[0].y), (49, 637));
+}
+
+#[test]
+fn sub_tab_buttons_are_square_and_name_their_target() {
+    let layout = Layout::poe2();
+    let slots = tab_slots(&layout, "idols", placement(&layout, "idols", 1440));
+    let buttons: Vec<_> = slots
+        .iter()
+        .filter_map(|s| match &s.kind {
+            SlotKind::Button { tab } => Some((tab.as_str(), s.x, s.y, s.size)),
+            SlotKind::Item { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        buttons,
+        [
+            ("runes1", 243, 176, 72),
+            ("runes2", 326, 176, 72),
+            ("soulcores", 409, 176, 72),
+            // 상류는 x/1440을 소수 열 자리로 자른 뒤 곱해 내림하므로 491이 490이 된다.
+            ("idols", 490, 176, 72),
+        ]
+    );
+}
+
+#[test]
+fn pick_uses_cursor_to_tell_tabs_sharing_a_name_apart() {
+    let layout = Layout::poe2();
+    let place = |t: &TabLayout| Placement {
+        height: 1440,
+        gap: t.default_gap(1440),
+        in_folder: false,
+        offset: (0, 0),
+    };
+    let breach = layout.tab("breach").unwrap();
+    let fragments = layout.tab("fragments").unwrap();
+    let at = |x, y| PhysicalPoint { x, y };
+    assert_eq!(
+        layout.pick("Breach Splinter", at(400, 340), place),
+        Some(breach)
+    );
+    assert_eq!(
+        layout.pick("breach splinter", at(113, 430), place),
+        Some(fragments)
+    );
+    assert_eq!(layout.pick("Breach Splinter", at(700, 700), place), None);
+    assert_eq!(layout.pick("Breachstone", at(400, 340), place), None);
+    assert_eq!(layout.pick("Exalted Orb", at(400, 340), place), None);
+}
+
+#[test]
+fn slot_bounds_include_both_edges() {
+    let s = Slot {
+        kind: SlotKind::Button { tab: "x".into() },
+        x: 10,
+        y: 20,
+        size: 5,
+    };
+    let at = |x, y| PhysicalPoint { x, y };
+    assert!(s.contains(at(10, 20)) && s.contains(at(15, 25)));
+    assert!(!s.contains(at(16, 25)) && !s.contains(at(10, 19)));
+}
+
+#[test]
+fn price_groups_and_types_follow_upstream() {
+    assert_eq!(price_group("currency1"), "currency");
+    assert_eq!(price_group("runes2"), "runes");
+    assert_eq!(price_group("breach"), "fragments");
+    assert_eq!(price_group("idols"), "idols");
+    assert_eq!(fetch_types("fragments"), ["Fragments", "Breach", "Ritual"]);
+    for tab in Layout::poe2().tabs {
+        assert!(!fetch_types(price_group(&tab.id)).is_empty(), "{}", tab.id);
+    }
+    assert_eq!(
+        folder_group("idols"),
+        ["runes1", "runes2", "soulcores", "idols"]
+    );
+    assert_eq!(folder_group("breach"), ["breach"]);
+}
+
+#[test]
+fn panel_and_controller_geometry() {
+    assert_eq!(panel_width(1440), 888);
+    assert_eq!(controller_offset(1440), (346 - 48, 260 - 204));
+    assert_eq!(button_size(1080), 54);
+}
+
+fn price(units: [f64; 3], trend: &[f64]) -> Price {
+    Price {
+        units,
+        trend: trend.to_vec(),
+    }
+}
+
+#[test]
+fn profile_filter_matches_upstream_defaults() {
+    let p = |bot, top, unit| Profile { bot, top, unit };
+    let cheap = price([0.004, 0.0, 0.0], &[]);
+    assert!(p(None, Some(0.), Some(Unit::Chaos)).passes(&cheap));
+    assert!(!p(None, Some(0.), Some(Unit::Chaos)).passes(&price([0.006, 0., 0.], &[])));
+    assert!(p(Some(1.), Some(2.), Some(Unit::Divine)).passes(&price([0., 0., 2.0], &[])));
+    assert!(!p(Some(1.), None, Some(Unit::Divine)).passes(&price([0., 0., 0.994], &[])));
+    assert!(p(None, None, Some(Unit::Trend)).passes(&price([0.; 3], &[1., -50.])));
+    assert!(!p(None, Some(-60.), Some(Unit::Trend)).passes(&price([0.; 3], &[-50.])));
+    assert!(!p(None, None, None).passes(&cheap));
+}
+
+#[test]
+fn disabled_current_profile_falls_back_to_first_enabled() {
+    let mut profiles = default_profiles(Game::Poe2);
+    assert_eq!(active_profile(&profiles, 3), Some(3));
+    profiles[3].unit = None;
+    profiles[0].unit = None;
+    assert_eq!(active_profile(&profiles, 3), Some(1));
+    for p in &mut profiles {
+        p.unit = None;
+    }
+    assert_eq!(active_profile(&profiles, 0), None);
+}
+
+#[test]
+fn badge_text_rounds_like_upstream() {
+    let p = price([1234.56, 15.04, 0.123], &[3.5]);
+    assert_eq!(badge_text(&p, Unit::Chaos), "1235");
+    assert_eq!(badge_text(&p, Unit::Exalted), "15.0");
+    assert_eq!(badge_text(&p, Unit::Divine), "0.12");
+    assert_eq!(badge_text(&p, Unit::Trend), "3.5");
+}
+
+#[test]
+fn parse_overview_converts_primary_value_to_three_units() {
+    let json = r#"{
+        "core": {"primary": "exalted", "rates": {"chaos": 0.5, "divine": 0.01}},
+        "items": [{"id": "breachstone", "name": "Breachstone"}],
+        "lines": [
+            {"id": "breachstone", "primaryValue": 200, "sparkline": {"data": [1.5, null, -2]}},
+            {"id": "breach-splinter", "primaryValue": 2}
+        ]
+    }"#;
+    let prices = parse_overview(json).unwrap();
+    assert_eq!(
+        prices["breachstone"],
+        price([100., 200., 2.], &[1.5, 0., -2.])
+    );
+    assert_eq!(prices["breach-splinter"].trend, vec![0.; 7]);
+}
+
+#[test]
+fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
+    let mut cache = PriceCache::default();
+    assert!(cache.stale("runes", "A", 10_000));
+    let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
+    cache.store("runes", "A", 10_000, prices);
+    assert!(!cache.stale("runes", "A", 10_000 + PRICE_TTL_SECS - 1));
+    assert!(cache.stale("runes", "A", 10_000 + PRICE_TTL_SECS));
+    assert!(cache.stale("runes", "B", 10_001));
+    assert_eq!(cache.price("runes", "A", "x").units, [1., 2., 3.]);
+    assert_eq!(cache.price("runes", "B", "x"), Price::default());
+
+    cache.failed("runes", "A", 20_000);
+    assert_eq!(cache.price("runes", "A", "x").units, [1., 2., 3.]);
+    assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
+    assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
+
+    cache.failed("runes", "B", 30_000);
+    assert_eq!(cache.price("runes", "B", "x"), Price::default());
+}
+
+#[test]
+fn pick_refuses_when_two_tabs_have_the_name_under_the_cursor() {
+    let layout =
+        Layout::parse(r#"{"breach": [[100, 100, "x", "x"]], "fragments": [[100, 100, "x", "x"]]}"#)
+            .unwrap();
+    let place = |_: &TabLayout| Placement {
+        height: 1440,
+        gap: 0,
+        in_folder: false,
+        offset: (0, 0),
+    };
+    assert_eq!(
+        layout.pick("x", PhysicalPoint { x: 110, y: 110 }, place),
+        None
+    );
+}
+
+#[test]
+fn parse_rejects_tabs_missing_from_the_tab_table() {
+    assert!(Layout::parse(r#"{"scarabs": [[1, 1, "x", "x"]]}"#).is_err());
+    assert!(Layout::parse(r#"{"breach": [[1, 1]]}"#).is_err());
+}

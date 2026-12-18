@@ -292,6 +292,15 @@ SOFTWARE.
    limitations under the License.
 ```
 
+## Exile-UI (Stash-Ninja 배치)
+
+*   프로젝트: <https://github.com/Lailloken/Exile-UI>
+*   커밋: `1562a81f8ed7920fe245637d93ff6829a080b4ce`
+*   라이선스: MIT (전문과 원본 SHA-256은 [`crates/core/data/stash-ninja/NOTICE-Exile-UI-stash-ninja.txt`](crates/core/data/stash-ninja/NOTICE-Exile-UI-stash-ninja.txt))
+*   저작권: Copyright (c) 2022 Lailloken
+*   가져온 파일: `data/global/[stash-ninja] tabs 2.json` → `crates/core/data/stash-ninja/tabs-poe2.json`(바꾸지 않음). 앱 실행 파일에 들어간다.
+*   참고한 코드: `modules/stash-ninja.ahk`의 탭 표·좌표 규칙·프로필 기본값·시세 종류 표를 `crates/core/src/stash_ninja.rs`에 Rust로 옮겼다.
+
 ## GPUI(Zed)
 
 *   프로젝트: <https://github.com/zed-industries/zed>
