@@ -533,7 +533,7 @@ impl Coordinator {
             .as_ref()
             .is_some_and(|popup| popup.digits != 0 || popup.rank_hover().is_some());
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
-            self.last_cheatsheet_tab = tab;
+            self.qol.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         }
         if held_digits {

@@ -343,8 +343,8 @@ impl Coordinator {
                         debug_assert!(self.ready_menu.is_none());
                         self.ready_menu = Some(MenuInput::GuideReloadFailed);
                     }
-                    if let Some(tx) = &self.copy_tx {
-                        let _ = tx.try_send(CopyNoticeInput::Recheck);
+                    if let Some(pump) = &self.copy_pump {
+                        let _ = pump.tx.try_send(CopyNoticeInput::Recheck);
                     }
                     let _ = self.notice_tx.try_send(PublishedNotice::capture(notice));
                     self.yield_for_forced_redraw(cx).await;
@@ -443,8 +443,8 @@ impl Coordinator {
                     {
                         match action {
                             NoticeAction::GuideCopy(copy) => {
-                                if let Some(tx) = &self.copy_tx {
-                                    let _ = tx.try_send(CopyNoticeInput::Action(copy));
+                                if let Some(pump) = &self.copy_pump {
+                                    let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
                                 }
                             }
                             NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {

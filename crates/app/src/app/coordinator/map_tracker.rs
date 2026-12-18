@@ -351,7 +351,7 @@ impl Coordinator {
                 &mut self.map_tracker,
                 &self.map_runs_file,
                 queue,
-                self.settings.map_tracker.enabled && self.map_history_rx.is_none(),
+                self.settings.map_tracker.enabled && self.map_history.is_none(),
             );
         }
     }

@@ -81,6 +81,46 @@ use crate::{
 
 const LOG_TARGET: &str = module_path!();
 
+struct WatchPump {
+    _watcher: Watcher,
+    _task: Task<()>,
+}
+
+struct CopyPump {
+    tx: async_channel::Sender<CopyNoticeInput>,
+    task: Task<()>,
+}
+
+struct MapHistoryLoad {
+    task: Task<()>,
+    rx: async_channel::Receiver<(Vec<MapRunRecord>, MapHistoryStats)>,
+}
+
+struct AttachmentHealth {
+    game_elevated: bool,
+    /// 게임이 전경일 때 마지막으로 읽은 독점 전체 화면 여부. 오버레이가 가려질 수 있다.
+    game_exclusive_fullscreen: bool,
+    game_restart_failed: bool,
+    hook_restarts: Vec<Instant>,
+    hook_reconnect_blocked: bool,
+}
+
+struct TickSchedule {
+    next_fullscreen_check: Instant,
+    next_search: Instant,
+    next_check: Instant,
+    next_stats: Instant,
+    next_campaign_tick: Instant,
+}
+
+struct QolState {
+    last_cheatsheet_tab: SheetTab,
+    anoints_stock: Vec<u32>,
+    anoints_stock_status: exile_core::anoints::StockLoadStatus,
+    notepad_visible: bool,
+    pending_alarm_notices: Vec<crate::session::UiNotice>,
+}
+
 struct Coordinator {
     _subscriptions: Vec<Subscription>,
     dirs: AppDirs,
@@ -88,8 +128,7 @@ struct Coordinator {
     campaign_runs_file: PathBuf,
     map_runs_file: PathBuf,
     map_tracker: MapTracker,
-    map_history_rx: Option<async_channel::Receiver<(Vec<MapRunRecord>, MapHistoryStats)>>,
-    map_history_task: Option<Task<()>>,
+    map_history: Option<MapHistoryLoad>,
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
@@ -117,14 +156,10 @@ struct Coordinator {
     app_state: RuntimeAppState,
     windows: Windows,
     search: SearchStrings,
-    watcher: Option<Watcher>,
-    watch_task: Option<Task<()>>,
-    copy_tx: Option<async_channel::Sender<CopyNoticeInput>>,
-    copy_task: Option<Task<()>>,
+    watch_pump: Option<WatchPump>,
+    copy_pump: Option<CopyPump>,
     overlays: TransientOverlays,
-    last_cheatsheet_tab: SheetTab,
-    anoints_stock: Vec<u32>,
-    anoints_stock_status: exile_core::anoints::StockLoadStatus,
+    qol: QolState,
     lab: LabState,
     datapack_auto_restart: lifecycle::DatapackAutoRestart,
     detection_ticket: Option<u64>,
@@ -142,19 +177,8 @@ struct Coordinator {
     shown: PanelVisibility,
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
-    game_elevated: bool,
-    /// 게임이 전경일 때 마지막으로 읽은 독점 전체 화면 여부. 오버레이가 가려질 수 있다.
-    game_exclusive_fullscreen: bool,
-    next_fullscreen_check: Instant,
-    game_restart_failed: bool,
-    hook_restarts: Vec<Instant>,
-    hook_reconnect_blocked: bool,
-    next_search: Instant,
-    next_check: Instant,
-    next_stats: Instant,
-    next_campaign_tick: Instant,
-    notepad_visible: bool,
-    pending_alarm_notices: Vec<crate::session::UiNotice>,
+    health: AttachmentHealth,
+    schedule: TickSchedule,
     dev_reload: Option<crate::dev_reload::DevReload>,
 }
 
@@ -439,9 +463,11 @@ pub(super) fn start(
         datapack_update,
     } = startup;
     let (copy_tx, copy_rx) = async_channel::unbounded();
-    let copy_task = copy_files.map(|files| copy_notice_pump(cx, files, copy_rx, menu_tx.clone()));
-    let copy_tx = copy_task.as_ref().map(|_| copy_tx);
-    if let Some(tx) = &copy_tx {
+    let copy_pump = copy_files.map(|files| CopyPump {
+        tx: copy_tx,
+        task: copy_notice_pump(cx, files, copy_rx, menu_tx.clone()),
+    });
+    if let Some(CopyPump { tx, .. }) = &copy_pump {
         let _ = tx.try_send(CopyNoticeInput::Recheck);
     }
     let choice_tx = menu_tx.clone();
@@ -453,18 +479,10 @@ pub(super) fn start(
         });
     });
     let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
-    let (watcher, watch_task) = match watch {
-        Some((watcher, rx)) => (
-            Some(watcher),
-            Some(watch_pump(
-                cx,
-                rx,
-                menu_tx.clone(),
-                Arc::clone(&template_store),
-            )),
-        ),
-        None => (None, None),
-    };
+    let watch_pump = watch.map(|(watcher, rx)| WatchPump {
+        _watcher: watcher,
+        _task: watch_pump(cx, rx, menu_tx.clone(), Arc::clone(&template_store)),
+    });
     let presets = cx.new(|_| presets);
     let presets_changed = Rc::new(Cell::new(false));
     let changed = presets_changed.clone();
@@ -573,8 +591,10 @@ pub(super) fn start(
         campaign_runs_file,
         map_runs_file,
         map_tracker,
-        map_history_rx: map_tracker_enabled.then_some(map_history_rx),
-        map_history_task,
+        map_history: map_history_task.map(|task| MapHistoryLoad {
+            task,
+            rx: map_history_rx,
+        }),
         settings,
         tray,
         model,
@@ -626,10 +646,8 @@ pub(super) fn start(
             font_size: 14,
         },
         search,
-        watcher,
-        watch_task,
-        copy_tx,
-        copy_task,
+        watch_pump,
+        copy_pump,
         overlays: TransientOverlays {
             acquire: None,
             gem_links: None,
@@ -647,9 +665,13 @@ pub(super) fn start(
             guide_hint: Default::default(),
             tree,
         },
-        last_cheatsheet_tab,
-        anoints_stock,
-        anoints_stock_status,
+        qol: QolState {
+            last_cheatsheet_tab,
+            anoints_stock,
+            anoints_stock_status,
+            notepad_visible: true,
+            pending_alarm_notices: Vec::new(),
+        },
         lab,
         detection_ticket: None,
         ready_menu: None,
@@ -669,18 +691,20 @@ pub(super) fn start(
         settings_door: SettingsDoor::default(),
         datapack_auto_restart: Default::default(),
         paused: false,
-        game_elevated: false,
-        game_exclusive_fullscreen: false,
-        next_fullscreen_check: Instant::now(),
-        game_restart_failed: false,
-        hook_restarts: Vec::new(),
-        hook_reconnect_blocked: false,
-        next_search: now,
-        next_check: now,
-        next_stats: now,
-        next_campaign_tick: now,
-        notepad_visible: true,
-        pending_alarm_notices: Vec::new(),
+        health: AttachmentHealth {
+            game_elevated: false,
+            game_exclusive_fullscreen: false,
+            game_restart_failed: false,
+            hook_restarts: Vec::new(),
+            hook_reconnect_blocked: false,
+        },
+        schedule: TickSchedule {
+            next_fullscreen_check: Instant::now(),
+            next_search: now,
+            next_check: now,
+            next_stats: now,
+            next_campaign_tick: now,
+        },
         dev_reload: crate::dev_reload::DevReload::from_env(),
     };
     cx.spawn(async move |cx| {

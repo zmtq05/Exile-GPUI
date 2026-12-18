@@ -329,7 +329,7 @@ impl Coordinator {
                 if let Some(popup) = self.overlays.anoints.as_ref() {
                     match popup.set_stock(cx, tier, count) {
                         Some(Ok(stock)) => {
-                            self.anoints_stock = stock;
+                            self.qol.anoints_stock = stock;
                             let label = self.model.read_with(cx, |model, _| {
                                 let session = &model.session;
                                 exile_core::anoints::tier_names(session.pack(), session.game())

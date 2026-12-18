@@ -39,7 +39,7 @@ impl Coordinator {
         let notepad_enabled = attached && self.settings.qol.notepad_enabled && has_pinned_tab;
         self.tray.sync_qol(
             notepad_enabled,
-            notepad_enabled && self.notepad_visible,
+            notepad_enabled && self.qol.notepad_visible,
             attached && self.settings.qol.alarm_enabled,
             self.overlays.alarm.menu_state(attached),
         );
@@ -52,7 +52,7 @@ impl Coordinator {
                 .qol
                 .read_with(cx, |model, _| model.notes.has_pinned_tab())
         {
-            self.notepad_visible = !self.notepad_visible;
+            self.qol.notepad_visible = !self.qol.notepad_visible;
         }
     }
 
@@ -92,7 +92,8 @@ impl Coordinator {
 
     pub(super) fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
         let foreground = self.alarm_foreground(cx);
-        for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, Vec::new(), foreground)
+        for notice in
+            deliver_alarm_notices(&mut self.qol.pending_alarm_notices, Vec::new(), foreground)
         {
             self.windows.notices.push(notice);
         }
@@ -138,7 +139,9 @@ impl Coordinator {
                 .unwrap_or_default()
         });
         let foreground = self.alarm_foreground(cx);
-        for notice in deliver_alarm_notices(&mut self.pending_alarm_notices, expired, foreground) {
+        for notice in
+            deliver_alarm_notices(&mut self.qol.pending_alarm_notices, expired, foreground)
+        {
             self.windows.notices.push(notice);
         }
         if let Some(alarm) = self.overlays.alarm.as_ref() {

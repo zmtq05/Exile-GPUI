@@ -267,7 +267,7 @@ impl Coordinator {
             campaign_timer_running: self
                 .model
                 .read_with(cx, |model, _| model.session.campaign_timer_running()),
-            active_notices: !self.pending_alarm_notices.is_empty()
+            active_notices: !self.qol.pending_alarm_notices.is_empty()
                 || self.windows.notices.has_passive_notice_except(
                     can_show_notice,
                     is_datapack_notice,
@@ -395,7 +395,7 @@ impl Coordinator {
                 self.attached.is_some(),
                 minutes,
                 blocked,
-                self.hook_reconnect_blocked || self.game_restart_failed,
+                self.health.blocks_reliable_attachment(),
                 || game::is_process_running(&self.settings.paths.game_exe_names),
             ) {
                 log::info!(target: LOG_TARGET, "auto-close after {minutes}m disconnected");
@@ -443,7 +443,7 @@ impl Coordinator {
                 .read_with(cx, |model, _| model.notes.has_pinned_tab());
             let qol_key = (
                 has_pinned_tab,
-                self.notepad_visible,
+                self.qol.notepad_visible,
                 self.overlays.alarm.is_open(),
                 self.overlays.alarm.is_queued(),
             );
@@ -471,10 +471,10 @@ impl Coordinator {
 
     fn poll_campaign_timer(&mut self, cx: &mut AsyncApp) {
         let now = Instant::now();
-        if now < self.next_campaign_tick {
+        if now < self.schedule.next_campaign_tick {
             return;
         }
-        self.next_campaign_tick = now + Duration::from_secs(1);
+        self.schedule.next_campaign_tick = now + Duration::from_secs(1);
         self.tick_alarms(now, cx);
         if self.presets.read_with(cx, |p, _| p.has_due_retry(now))
             && let Some(queue) = self.queue.borrow().as_ref()
@@ -513,12 +513,18 @@ impl Coordinator {
         self.calibration.cancel(cx);
     }
 
+    fn clear_map_history_load(&mut self) {
+        if let Some(load) = self.map_history.take() {
+            drop(load.rx);
+            drop(load.task);
+        }
+    }
+
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
-        if let Some(rx) = &self.map_history_rx {
-            match rx.try_recv() {
+        if let Some(load) = &self.map_history {
+            match load.rx.try_recv() {
                 Ok((runs, stats)) => {
-                    self.map_history_rx = None;
-                    self.map_history_task = None;
+                    self.clear_map_history_load();
                     let recent = self.map_tracker.seed_history(runs);
                     let stats = self.map_tracker.seed_history_stats(stats);
                     self.flush_map_runs();
@@ -529,8 +535,7 @@ impl Coordinator {
                     }
                 }
                 Err(async_channel::TryRecvError::Closed) => {
-                    self.map_history_rx = None;
-                    self.map_history_task = None;
+                    self.clear_map_history_load();
                     self.flush_map_runs();
                 }
                 Err(async_channel::TryRecvError::Empty) => {}
@@ -651,9 +656,8 @@ impl Coordinator {
                 },
             mut settings_door,
             settings_wiring,
-            watcher,
-            watch_task,
-            copy_tx,
+            watch_pump,
+            copy_pump,
             worker,
             mut menu_state,
             mut paste_state,
@@ -661,19 +665,21 @@ impl Coordinator {
             capture_rx,
             attached,
             mut paused,
-            copy_task,
             queue,
             tracker,
             mut app_state,
-            last_cheatsheet_tab,
+            qol:
+                super::QolState {
+                    last_cheatsheet_tab,
+                    ..
+                },
             dirs,
             app_file,
             campaign_runs_file,
             map_runs_file,
             mut map_tracker,
             settings,
-            map_history_rx,
-            map_history_task,
+            map_history,
             done_rx,
             ready_menu,
             menu_rx,
@@ -728,12 +734,10 @@ impl Coordinator {
             game: None,
         };
         settings_door.close(&mut host, None);
-        drop(watcher);
-        drop(watch_task);
-        drop(map_history_task);
-        drop(map_history_rx);
-        if let Some(tx) = &copy_tx {
-            tx.close();
+        drop(watch_pump);
+        drop(map_history);
+        if let Some(pump) = &copy_pump {
+            pump.tx.close();
         }
         model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
         worker.set_foreground(false);
@@ -790,7 +794,7 @@ impl Coordinator {
         if let Some(save) = calibration.save {
             save.await;
         }
-        if let Some(task) = copy_task {
+        if let Some(super::CopyPump { task, .. }) = copy_pump {
             task.await;
         }
         SettingsStore::drain_saves(&settings_wiring.settings, cx).await;
