@@ -119,7 +119,7 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
     let source = model.clone();
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
     cx.simulate_resize(size(px(420.), px(360.)));
-    let click = |cx: &mut gpui::VisualTestContext, selector: &str| {
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
@@ -182,7 +182,8 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
         data.clock.active()[0].reading(std::time::Instant::now())
     });
     assert!(matches!(reading, Reading::Overtime(4..)));
-    click(cx, &format!("alarm-cancel-{ended}"));
+    assert_eq!(ended, 3);
+    click(cx, "alarm-cancel-3");
     assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 2);
 }
 
