@@ -1,4 +1,4 @@
-//! 게임 설정 파일(`production_Config.ini`)에서 앱이 따라야 할 게임 단축키를 읽는다.
+//! 게임 설정 파일(`production_Config.ini`)에서 앱이 따라야 할 게임 단축키와 설정을 읽는다.
 
 use std::path::{Path, PathBuf};
 
@@ -38,6 +38,17 @@ pub fn parse_game_keys(text: &str) -> GameKeys {
         portal: key("use_portal_scroll"),
         passive_tree: key("open_passive_skills_panel"),
     }
+}
+
+/// 콘텐츠 감지에 필요한 `output_all_dialogue_to_chat`이 켜져 있는지. 값이 없으면 꺼진 것으로 본다.
+pub fn dialogue_to_chat(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.split_once('=').is_some_and(|(name, value)| {
+            name.trim()
+                .eq_ignore_ascii_case("output_all_dialogue_to_chat")
+                && value.trim().eq_ignore_ascii_case("true")
+        })
+    })
 }
 
 /// 게임 키를 반영한 설정. 포털 키는 앱 설정이 비었을 때만, 패시브 트리 키는 늘 게임 값을 쓴다.

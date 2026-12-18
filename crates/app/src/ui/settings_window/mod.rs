@@ -310,6 +310,8 @@ pub struct SettingsWindow {
     modal_scroll: ScrollHandle,
     modal_active_slot: u8,
     poe1: bool,
+    /// 게임 설정의 `output_all_dialogue_to_chat`. 설정 파일을 읽지 못하면 `None`이다.
+    dialogue_to_chat: Option<bool>,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
     filtered_fonts: Vec<usize>,
@@ -413,6 +415,23 @@ impl SettingsWindow {
         let live = settings.read(cx).live().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
+        cx.spawn(async move |view, cx| {
+            let dialogue_to_chat = cx
+                .background_executor()
+                .spawn(async move {
+                    let documents = exile_platform::instance::documents_dir()?;
+                    let path = exile_core::game_config::config_path(&documents, game);
+                    let text = std::fs::read_to_string(path).ok()?;
+                    Some(exile_core::game_config::dialogue_to_chat(&text))
+                })
+                .await;
+            view.update(cx, |view, cx| {
+                view.dialogue_to_chat = dialogue_to_chat;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
         let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
         let size_input =
@@ -575,6 +594,7 @@ impl SettingsWindow {
             session,
             live,
             poe1,
+            dialogue_to_chat: None,
             fonts,
             font_search_keys,
             filtered_fonts,

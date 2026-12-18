@@ -2535,3 +2535,36 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "dialogue-to-chat", |_| Ok(()));
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session.clone(),
+            Vec::new(),
+            SettingsSection::MapTracker,
+            window,
+            cx,
+        )
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    for (state, shown) in [(None, false), (Some(true), false), (Some(false), true)] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.dialogue_to_chat = state;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("settings-dialogue-to-chat-off").is_some(),
+            shown,
+            "{state:?}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}

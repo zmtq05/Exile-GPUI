@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use exile_core::game::Game;
-use exile_core::game_config::{GameKeys, config_path, parse_game_keys, with_game_keys};
+use exile_core::game_config::{
+    GameKeys, config_path, dialogue_to_chat, parse_game_keys, with_game_keys,
+};
 use exile_core::settings::{Hotkey, Settings};
 
 fn key(text: &str) -> Option<Hotkey> {
@@ -89,5 +91,19 @@ fn config_paths_follow_each_game_folder() {
     assert_eq!(
         config_path(docs, Game::Poe2),
         Path::new("docs/My Games/Path of Exile 2/poe2_production_Config.ini")
+    );
+}
+
+#[test]
+fn dialogue_to_chat_is_on_only_when_the_game_says_true() {
+    assert!(dialogue_to_chat(
+        "\u{feff}[UI]\noutput_all_dialogue_to_chat=true\n"
+    ));
+    assert!(!dialogue_to_chat(
+        "[UI]\noutput_all_dialogue_to_chat=false\n"
+    ));
+    assert!(
+        !dialogue_to_chat("[UI]\nshow_chat=true\n"),
+        "값이 없으면 꺼진 것"
     );
 }
