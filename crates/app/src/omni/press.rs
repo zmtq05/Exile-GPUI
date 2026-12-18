@@ -4,6 +4,7 @@ use exile_core::{
     anoints::{AnointDatabase, anoint_notes, anointed_amulet},
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::CaptureContext,
+    essence::EssenceTable,
     game::Game,
     gem_links::{LinkSet, LinkTarget, links_for},
     geometry::PhysicalPoint,
@@ -75,8 +76,9 @@ pub(super) struct AnointsOmni<'a> {
 
 pub(super) enum Decision<C> {
     Wait,
-    WaitForGemHold,
+    WaitForHold,
     Gem(LinkTarget),
+    EssenceTable(EssenceTable),
     GemCut { kind: GemKind, level: Option<u32> },
     OpenAnoints,
     AnointsStock { tier: usize, count: u32 },
@@ -109,7 +111,7 @@ pub(super) fn decide_by<'p, C>(
             Ok((item, pack)) => {
                 if let Some(gem) = item.gem.as_ref() {
                     match join.hold {
-                        Hold::Down => return Decision::WaitForGemHold,
+                        Hold::Down => return Decision::WaitForHold,
                         Hold::Long => {
                             return match gem {
                                 GemItem::Cut(Some(gem)) => {
@@ -127,6 +129,16 @@ pub(super) fn decide_by<'p, C>(
                                 level: *level,
                             };
                         }
+                        Hold::Short => {}
+                    }
+                }
+                // 상류 omni-key.ahk:282는 Stash-Ninja를 켜 두면 ALT+Omni일 때만 이 표를 연다.
+                // PoE1 Stash-Ninja가 생기면 같은 조건을 여기에 둔다.
+                if essence_tooltip && let Some(table) = exile_core::essence::poe1_table(&item, pack)
+                {
+                    match join.hold {
+                        Hold::Down => return Decision::WaitForHold,
+                        Hold::Long => return Decision::EssenceTable(table),
                         Hold::Short => {}
                     }
                 }
@@ -497,9 +509,9 @@ impl MenuState {
             press.fallback,
             |_| (),
         );
-        if matches!(decision, Decision::Wait | Decision::WaitForGemHold) {
+        if matches!(decision, Decision::Wait | Decision::WaitForHold) {
             press.timer_armed = press.join.profile == OmniProfile::Immediate
-                && matches!(decision, Decision::WaitForGemHold);
+                && matches!(decision, Decision::WaitForHold);
             return MenuEffect::None;
         }
 
@@ -510,8 +522,9 @@ impl MenuState {
                 !capture_failed
             }
             Decision::Wait
-            | Decision::WaitForGemHold
+            | Decision::WaitForHold
             | Decision::Gem(_)
+            | Decision::EssenceTable(_)
             | Decision::GemCut { .. }
             | Decision::OpenAnoints
             | Decision::AnointsStock { .. }
@@ -556,6 +569,10 @@ impl MenuState {
                 target,
                 cursor: press.cursor,
             },
+            Decision::EssenceTable(table) => MenuEffect::EssenceTable {
+                table,
+                cursor: press.cursor,
+            },
             Decision::GemCut { kind, level } => MenuEffect::GemCut {
                 kind,
                 level,
@@ -585,7 +602,7 @@ impl MenuState {
                 let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
                 self.search_effect(context, result, press, search)
             }
-            Decision::Wait | Decision::WaitForGemHold => unreachable!(),
+            Decision::Wait | Decision::WaitForHold => unreachable!(),
         }
     }
 

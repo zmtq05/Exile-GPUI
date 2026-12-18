@@ -1,0 +1,284 @@
+//! PoE1 에센스 위에서 Omni를 누르는 동안 띄우는 장비별 효과 표.
+//! 상류 Exile-UI `qol tools.ahk:392` `EssenceTooltip`를 옮겼다. 칸 위에 커서를 두면 다음 등급
+//! 값을 한 줄 더 보이고, 다음 등급에만 있는 장비 줄은 흐리게 둔다(상류는 둘 다 라임색이지만
+//! 이 앱에서 라임은 선택·포커스에만 쓰므로 커서를 둔 줄에만 쓴다).
+
+use std::{cell::Cell, rc::Rc};
+
+use exile_core::{
+    essence::{EssenceRow, EssenceTable},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into, physical_height_ceil},
+};
+use exile_platform::{
+    Hwnd, game,
+    window::{self, WindowMode},
+};
+use gpui::{
+    AnyElement, App, AsyncApp, Bounds, Context, ElementId, Pixels, Render, Window, div, prelude::*,
+};
+
+use super::{
+    theme::{self, Theme},
+    widgets,
+};
+use crate::overlay::{
+    OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
+    place_overlay_and_measure, request_place,
+};
+
+/// 상류 자리: 커서 오른쪽으로 게임 창 폭의 1%, 세로로는 커서가 표 가운데에 오게 둔다.
+fn first_rect(client: PhysicalRect, cursor: PhysicalPoint, size: PhysicalSize) -> PhysicalRect {
+    clamp_into(
+        PhysicalRect {
+            x: cursor.x.saturating_add_unsigned(client.width / 100),
+            y: cursor.y.saturating_sub_unsigned(size.height / 2),
+            width: size.width,
+            height: size.height,
+        },
+        client,
+    )
+}
+
+/// 커서를 둔 줄이 늘어나 크기가 바뀌어도 상류처럼 자리를 지킨다.
+fn resized_rect(client: PhysicalRect, placed: PhysicalRect, size: PhysicalSize) -> PhysicalRect {
+    clamp_into(
+        PhysicalRect {
+            width: size.width,
+            height: size.height,
+            ..placed
+        },
+        client,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Placed {
+    hwnd: Hwnd,
+    client: PhysicalRect,
+    rect: PhysicalRect,
+}
+
+pub struct EssenceTableView {
+    rows: Vec<EssenceRow>,
+    hovered: Option<usize>,
+    scale: f32,
+    measured: Rc<Cell<PhysicalSize>>,
+    placed: Rc<Cell<Option<Placed>>>,
+}
+
+impl EssenceTableView {
+    pub fn new(table: EssenceTable, scale: f32) -> Self {
+        Self {
+            rows: table.rows,
+            hovered: None,
+            scale,
+            measured: Rc::default(),
+            placed: Rc::default(),
+        }
+    }
+
+    pub fn hover(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        let next = if hovered {
+            Some(index)
+        } else if self.hovered == Some(index) {
+            None
+        } else {
+            self.hovered
+        };
+        if next != self.hovered {
+            self.hovered = next;
+            cx.notify();
+        }
+    }
+
+    fn cells(
+        &self,
+        index: usize,
+        row: &EssenceRow,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> [AnyElement; 2] {
+        let scale = self.scale;
+        let cell = || {
+            div()
+                .px(theme.px(6., scale))
+                .py(theme.px(2., scale))
+                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::LINE)
+        };
+        let Some(current) = row.current.clone() else {
+            let next = row.next.clone().unwrap_or_default();
+            return [
+                cell()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme::DIM_TEXT)
+                    .child(row.label.clone())
+                    .into_any_element(),
+                cell()
+                    .text_color(theme::DIM_TEXT)
+                    .child(next)
+                    .into_any_element(),
+            ];
+        };
+        let expanded = self.hovered == Some(index);
+        let label = cell()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(row.label.clone());
+        let label = if row.next.is_some() {
+            label
+                .id(ElementId::NamedInteger("essence-row".into(), index as u64))
+                .debug_selector(move || format!("essence-row-{index}"))
+                .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                    view.hover(index, *hovered, cx);
+                }))
+                .into_any_element()
+        } else {
+            label.into_any_element()
+        };
+        let value = cell()
+            .flex()
+            .flex_col()
+            .child(current)
+            .when_some(row.next.clone().filter(|_| expanded), |value, next| {
+                value.child(div().text_color(theme::ACCENT_TEXT).child(next))
+            });
+        [label, value.into_any_element()]
+    }
+}
+
+impl Render for EssenceTableView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>();
+        let scale = self.scale;
+        let table = div().grid().grid_cols_max_content(2).children(
+            self.rows
+                .iter()
+                .enumerate()
+                .flat_map(|(index, row)| self.cells(index, row, theme, cx)),
+        );
+        let panel = widgets::panel_frame(theme, scale)
+            .gap_0()
+            .p(theme.px(4., scale))
+            .child(table);
+        let measured = Rc::clone(&self.measured);
+        let placed = Rc::clone(&self.placed);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, _, cx: &mut App| {
+                let Some(panel) = bounds.first() else { return };
+                let size = PhysicalSize {
+                    width: physical_height_ceil(panel.size.width.into(), scale),
+                    height: physical_height_ceil(panel.size.height.into(), scale),
+                };
+                measured.set(size);
+                if let Some(mut now) = placed.get() {
+                    let rect = resized_rect(now.client, now.rect, size);
+                    if rect != now.rect {
+                        now.rect = rect;
+                        placed.set(Some(now));
+                        request_place(cx, now.hwnd, rect);
+                    }
+                }
+            })
+            .child(panel)
+    }
+}
+
+pub(crate) struct EssenceTableWindow(OverlayWindow<EssenceTableView>);
+
+impl EssenceTableWindow {
+    /// 표를 열고 바로 보인다. 커서를 둔 칸을 알아야 하므로 마우스를 받는 창이다.
+    pub(crate) fn open(
+        cx: &mut AsyncApp,
+        view: EssenceTableView,
+        client: PhysicalRect,
+        scale: f32,
+        cursor: PhysicalPoint,
+        pid: u32,
+    ) -> anyhow::Result<Self> {
+        let measured = Rc::clone(&view.measured);
+        let placed = Rc::clone(&view.placed);
+        let opened = cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| view))?;
+        let hwnd = opened.hwnd();
+        let show = || -> anyhow::Result<()> {
+            adopt_overlay(hwnd, WindowMode::Interactive)?;
+            let size = measured.get();
+            anyhow::ensure!(size.height != 0, "에센스 표의 크기를 측정하지 못했습니다");
+            let rect = first_rect(client, cursor, size);
+            let measured_rect = place_overlay_and_measure(hwnd, rect);
+            anyhow::ensure!(
+                check_initial_overlay_placement(
+                    rect,
+                    measured_rect,
+                    game::foreground_pid() == Some(pid)
+                )?,
+                "게임 포커스 변경"
+            );
+            placed.set(Some(Placed { hwnd, client, rect }));
+            window::try_show(hwnd)?;
+            Ok(())
+        };
+        if let Err(error) = show() {
+            opened.close(cx);
+            return Err(error);
+        }
+        Ok(Self(opened))
+    }
+
+    pub(crate) fn close(self, cx: &mut AsyncApp) {
+        window::hide(self.0.hwnd());
+        self.0.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use exile_core::geometry::{PhysicalPoint, PhysicalRect, PhysicalSize};
+
+    use super::{first_rect, resized_rect};
+
+    const CLIENT: PhysicalRect = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 2000,
+        height: 1000,
+    };
+    const SIZE: PhysicalSize = PhysicalSize {
+        width: 300,
+        height: 200,
+    };
+
+    #[test]
+    fn table_opens_right_of_cursor_centered_vertically() {
+        let rect = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
+        assert_eq!((rect.x, rect.y), (520, 300));
+        let edge = first_rect(CLIENT, PhysicalPoint { x: 2050, y: 60 }, SIZE);
+        assert_eq!((edge.x, edge.y), (1800, 50));
+    }
+
+    #[test]
+    fn table_keeps_its_place_when_a_row_expands() {
+        let placed = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
+        let grown = resized_rect(
+            CLIENT,
+            placed,
+            PhysicalSize {
+                width: 340,
+                height: 230,
+            },
+        );
+        assert_eq!(
+            (grown.x, grown.y, grown.width, grown.height),
+            (520, 300, 340, 230)
+        );
+        let bottom = resized_rect(CLIENT, PhysicalRect { y: 900, ..placed }, SIZE);
+        assert_eq!(bottom.y, 850);
+    }
+}

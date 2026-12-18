@@ -581,6 +581,14 @@ impl Coordinator {
                     .and_then(GemLinksWindow::wheel_watch),
             );
         }
+        if self.overlays.essence_table.is_some()
+            && !self
+                .attached
+                .as_ref()
+                .is_some_and(|a| foreground && a.in_foreground())
+        {
+            self.overlays.close_essence_table(cx);
+        }
         let mut gem_cut_shown = false;
         if let Some(popup) = &mut self.overlays.gem_cut {
             let current = self.attached.as_ref().filter(|current| {
