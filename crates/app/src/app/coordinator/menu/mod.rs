@@ -624,6 +624,20 @@ impl Coordinator {
                     }
                     continue;
                 }
+                MenuInput::Hook {
+                    event: HookEvent::Mouse(MouseEvent::NotepadWheel { index, up }),
+                    generation,
+                } => {
+                    // 패널 높이는 다음 `sync_panels`가 바뀐 줄 수에 맞춘다.
+                    if self.foreground_epoch.accepts(generation) {
+                        self.settings_wiring.qol.update(cx, |model, cx| {
+                            if model.turn_page(index, up) {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    continue;
+                }
                 MenuInput::ToggleMenuWidget { generation } => {
                     if let Some(popup) = self.overlays.menu_widget.take() {
                         popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));

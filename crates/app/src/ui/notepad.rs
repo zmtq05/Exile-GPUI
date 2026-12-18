@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     path::PathBuf,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -28,6 +29,34 @@ pub struct QolModel {
     path: Option<PathBuf>,
     read_only: bool,
     pub(crate) load_warning: Option<String>,
+    /// 탭 순번별로 지금 보이는 고정 메모 페이지(0부터). 원본처럼 실행 중에만 기억하고,
+    /// 탭을 지우면 `forget_tab_page`로 순번을 옮긴다.
+    note_pages: HashMap<usize, usize>,
+}
+
+/// 고정 메모 하나가 지금 보여 줄 페이지.
+pub(crate) struct PinnedPage<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) lines: &'a [String],
+    pub(crate) page: usize,
+    pub(crate) pages: usize,
+    pub(crate) text_color: Option<&'a str>,
+    pub(crate) background: Option<&'a str>,
+}
+
+impl PinnedPage<'_> {
+    /// 제목 한 줄과 본문 줄 수.
+    pub(crate) fn rows(&self) -> usize {
+        self.lines.len() + 1
+    }
+
+    pub(crate) fn title_label(&self) -> String {
+        if self.pages > 1 {
+            format!("{} ({}/{}):", self.title, self.page + 1, self.pages)
+        } else {
+            self.title.to_owned()
+        }
+    }
 }
 
 impl QolModel {
@@ -45,7 +74,70 @@ impl QolModel {
                 .next()
                 .map(|notice| notice.message),
             clock,
+            note_pages: HashMap::new(),
         }
+    }
+
+    pub(crate) fn pinned_pages(&self) -> Vec<PinnedPage<'_>> {
+        self.notes
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.pinned)
+            .map(|(index, tab)| {
+                let pages = tab.pages();
+                let page = self
+                    .note_pages
+                    .get(&index)
+                    .copied()
+                    .unwrap_or(0)
+                    .min(pages.len() - 1);
+                PinnedPage {
+                    title: &tab.title,
+                    lines: pages[page],
+                    page,
+                    pages: pages.len(),
+                    text_color: tab.text_color.as_deref(),
+                    background: tab.background.as_deref(),
+                }
+            })
+            .collect()
+    }
+
+    /// 페이지가 여럿인 고정 메모 중 `paged`번째를 넘긴다. 휠 위는 앞 페이지다.
+    pub fn turn_page(&mut self, paged: usize, up: bool) -> bool {
+        let Some((index, page, pages)) = self
+            .notes
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.pinned)
+            .map(|(index, tab)| {
+                let pages = tab.pages().len();
+                let page = self.note_pages.get(&index).copied().unwrap_or(0);
+                (index, page.min(pages - 1), pages)
+            })
+            .filter(|&(_, _, pages)| pages > 1)
+            .nth(paged)
+        else {
+            return false;
+        };
+        let next = if up {
+            page.saturating_sub(1)
+        } else {
+            (page + 1).min(pages - 1)
+        };
+        self.note_pages.insert(index, next);
+        next != page
+    }
+
+    /// `index`번 탭을 지운 뒤 남은 메모가 보던 페이지를 그대로 따라가게 한다.
+    pub fn forget_tab_page(&mut self, index: usize) {
+        self.note_pages = std::mem::take(&mut self.note_pages)
+            .into_iter()
+            .filter(|&(tab, _)| tab != index)
+            .map(|(tab, page)| (if tab > index { tab - 1 } else { tab }, page))
+            .collect();
     }
 
     pub(crate) fn update_alarms<T>(
@@ -101,8 +193,8 @@ impl Render for PinnedNotepadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let notes = &self.model.read(cx).notes;
-        let pinned = notes.pinned_tabs().count();
+        let pages = self.model.read(cx).pinned_pages();
+        let pinned = pages.len();
         let pad = theme.px(8., scale);
         // 탭마다 기본 배경이나 지정 배경 중 하나만 칠해 불투명도 설정이 겹치지 않게 한다.
         // 탭이 붙어 있으므로 바깥 여백은 첫 탭 위, 마지막 탭 아래에 둔다.
@@ -113,16 +205,12 @@ impl Render for PinnedNotepadView {
             .text_color(theme::TEXT)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
-            .children(notes.pinned_tabs().enumerate().map(|(index, tab)| {
-                let text_color = tab.text_color.as_deref().and_then(parse_hex).map(rgb);
-                let background = tab
-                    .background
-                    .as_deref()
-                    .and_then(parse_hex)
-                    .map(|hex| Rgba {
-                        a: theme.background().a,
-                        ..rgb(hex)
-                    });
+            .children(pages.into_iter().enumerate().map(|(index, tab)| {
+                let text_color = tab.text_color.and_then(parse_hex).map(rgb);
+                let background = tab.background.and_then(parse_hex).map(|hex| Rgba {
+                    a: theme.background().a,
+                    ..rgb(hex)
+                });
                 let body = div().when_some(text_color, |body, color| {
                     body.text_color(color)
                         .debug_selector(|| "pinned-note-color".to_owned())
@@ -137,7 +225,7 @@ impl Render for PinnedNotepadView {
                     })
                     .child(
                         body.child(
-                            widgets::section_title(tab.title.clone(), theme, scale)
+                            widgets::section_title(tab.title_label(), theme, scale)
                                 .truncate()
                                 .text_size(theme.px(theme::FONT_SIZE, scale))
                                 .text_color(text_color.map_or(theme::BONE, Into::into))

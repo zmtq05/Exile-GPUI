@@ -30,12 +30,12 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
     let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
-pub(super) fn links_wheel_needs_mouse(s: &State) -> bool {
-    s.game_foreground && s.controls.links_wheel_active()
+pub(super) fn wheel_watch_needs_mouse(s: &State) -> bool {
+    s.game_foreground && (s.controls.links_wheel_active() || s.controls.notepad_wheel_active())
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
-    if !s.tree_mouse.needs_hook(Mode::Default) && !links_wheel_needs_mouse(s) {
+    if !s.tree_mouse.needs_hook(Mode::Default) && !wheel_watch_needs_mouse(s) {
         uninstall_mouse_hook(s);
     }
     publish_mouse_state(s);
@@ -175,6 +175,29 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                     }
                     return;
                 }
+            }
+        }
+        if message == WM_MOUSEWHEEL
+            && mode == Mode::Default
+            && s.game_foreground
+            && s.controls.notepad_wheel_active()
+        {
+            let delta = (mouse.mouseData >> 16) as u16 as i16;
+            if delta != 0
+                && s.dispatcher.modifier_bits() == 0
+                && !s.controls.links_wheel_covers(point)
+                && let Some(index) = s.controls.notepad_wheel_target(point)
+            {
+                consumed = s
+                    .event_retry
+                    .accepts_input(&s.tx, &s.stats, s.game_foreground);
+                if consumed {
+                    s.emit(HookEvent::Mouse(MouseEvent::NotepadWheel {
+                        index,
+                        up: delta > 0,
+                    }));
+                }
+                return;
             }
         }
         if message == WM_MOUSEWHEEL

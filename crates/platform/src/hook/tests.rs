@@ -71,6 +71,9 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
+                links_cover: Default::default(),
+                notepad_wheel_active: Default::default(),
+                notepad_wheel: Default::default(),
                 digits_rect: Default::default(),
                 bindings: Default::default(),
             }),
@@ -2483,6 +2486,134 @@ fn scrollable_gem_links_keeps_wheel_inside_the_window() {
     assert!(rx.try_recv().is_err());
     assert!(wheel_at(-120, 0, 0));
     assert_eq!(rx.try_recv(), links_wheel_event(false));
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    let second = PhysicalRect {
+        y: 400,
+        ..LINKS_RECT
+    };
+    assert!(state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
+    assert!(!state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    assert!(wheel_at(120, 150, 150));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: true
+        }))
+    );
+    assert!(wheel_at(-120, 150, 450));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 1,
+            up: false
+        }))
+    );
+    // 메모 밖의 휠과 Ctrl+휠은 게임 조작이다.
+    assert!(!wheel_at(120, 0, 0));
+    key_input(0x1D, true, 200);
+    while rx.try_recv().is_ok() {}
+    assert!(!wheel_at(120, 150, 150));
+    key_input(0x1D, false, 210);
+    while rx.try_recv().is_ok() {}
+    assert!(rx.try_recv().is_err());
+
+    assert!(controls.set_notepad_wheel(Vec::new()));
+    with_state(|s| {
+        sync_mode_at(s, tick_ms(), || panic!("notepad wheel is off"));
+        assert!(s.mouse_hook.is_none());
+    });
+    assert!(!wheel_at(120, 150, 150));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
+    for scrollable in [false, true] {
+        let (controls, rx) = links_wheel_state(scrollable);
+        let behind = PhysicalRect {
+            x: 50,
+            y: 150,
+            width: 400,
+            height: 100,
+        };
+        assert!(controls.set_notepad_wheel(vec![behind]));
+        // 겹친 곳은 앞의 젬 링크 창 몫이다.
+        assert_eq!(wheel_at(120, 150, 200), !scrollable);
+        if scrollable {
+            assert!(rx.try_recv().is_err());
+        } else {
+            assert_eq!(rx.try_recv(), links_wheel_event(true));
+        }
+        // 젬 링크 창 밖의 메모 부분은 메모 페이지를 넘긴다.
+        assert!(wheel_at(-120, 60, 200));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+                index: 0,
+                up: false
+            }))
+        );
+        STATE.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+#[test]
+fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    let behind = PhysicalRect {
+        x: 50,
+        y: 150,
+        width: 400,
+        height: 100,
+    };
+    assert!(state.controls.set_notepad_wheel(vec![behind]));
+    // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
+    state.controls.set_links_cover(Some(LINKS_RECT));
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    // 겹친 곳의 휠은 젬 링크 창이 스크롤하도록 넘긴다.
+    assert!(!wheel_at(120, 150, 200));
+    assert!(rx.try_recv().is_err());
+    // 젬 링크 창 밖의 메모 부분은 메모 페이지를 넘긴다.
+    assert!(wheel_at(-120, 60, 200));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: false
+        }))
+    );
+    // 창이 닫히면 겹쳤던 곳도 다시 메모 몫이다.
+    controls.set_links_cover(None);
+    assert!(wheel_at(120, 150, 200));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: true
+        }))
+    );
     STATE.with(|slot| *slot.borrow_mut() = None);
 }
 

@@ -20,6 +20,8 @@ pub const MAX_ALARM_SECS: u64 = 720 * 60;
 pub const DEFAULT_PRESETS: [u16; 4] = [1, 5, 10, 30];
 pub const MAX_SAVED_TIMERS: usize = 8;
 pub const MAX_TIMER_NAME_CHARS: usize = 24;
+/// 원본 Exile-UI처럼 이 글자만 있는 줄이 고정 메모의 페이지를 나눈다.
+pub const PAGE_BREAK: &str = "#";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteTab {
@@ -31,6 +33,23 @@ pub struct NoteTab {
     pub text_color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+}
+
+impl NoteTab {
+    /// 앞뒤에 다른 줄이 있는 `#` 줄에서 나눈 페이지들. 원본이 `\n#\n`을 찾아 나누듯
+    /// 첫 줄, 마지막 줄, 방금 나눈 자리 바로 뒤의 `#`은 글자로 남는다.
+    pub fn pages(&self) -> Vec<&[String]> {
+        let mut pages = Vec::new();
+        let mut start = 0;
+        for (index, line) in self.lines.iter().enumerate() {
+            if line == PAGE_BREAK && index > start && index + 1 < self.lines.len() {
+                pages.push(&self.lines[start..index]);
+                start = index + 1;
+            }
+        }
+        pages.push(&self.lines[start..]);
+        pages
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -897,6 +916,44 @@ mod tests {
             ),
             (None, Some("101010"))
         );
+    }
+
+    #[test]
+    fn hash_lines_split_pages_like_upstream() {
+        let tab = |lines: &[&str]| NoteTab {
+            title: "막".into(),
+            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            pinned: true,
+            text_color: None,
+            background: None,
+        };
+        let pages = |lines: &[&str]| -> Vec<Vec<String>> {
+            tab(lines)
+                .pages()
+                .into_iter()
+                .map(<[String]>::to_vec)
+                .collect()
+        };
+        let owned = |lines: &[&str]| {
+            lines
+                .iter()
+                .map(|line| (*line).to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            pages(&["1막", "#", "2막", "보스"]),
+            [owned(&["1막"]), owned(&["2막", "보스"])]
+        );
+        // 첫 줄과 마지막 줄의 `#`, 나눈 자리 바로 뒤의 `#`은 페이지를 나누지 않는다.
+        assert_eq!(pages(&["#", "a"]), [owned(&["#", "a"])]);
+        assert_eq!(pages(&["a", "#"]), [owned(&["a", "#"])]);
+        assert_eq!(
+            pages(&["a", "#", "#", "b"]),
+            [owned(&["a"]), owned(&["#", "b"])]
+        );
+        assert_eq!(pages(&["a", " # ", "b"]), [owned(&["a", " # ", "b"])]);
+        assert_eq!(pages(&[]), [Vec::<String>::new()]);
     }
 
     #[test]

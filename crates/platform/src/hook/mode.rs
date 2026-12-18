@@ -5,8 +5,8 @@ use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
 use super::dispatch::{EndedMode, HookEvent};
 use super::mouse::{
-    finish_mouse_install, install_mouse_hook, links_wheel_needs_mouse, publish_mouse_state,
-    remove_mouse_hook, uninstall_mouse_hook,
+    finish_mouse_install, install_mouse_hook, publish_mouse_state, remove_mouse_hook,
+    uninstall_mouse_hook, wheel_watch_needs_mouse,
 };
 use super::state::State;
 use super::thread::tick_ms;
@@ -66,7 +66,7 @@ pub(super) fn mouse_watchdog(
     let menu_active = s.controls.any_menu_active();
     let held_buttons = s.tree_mouse.needs_hook(Mode::Default);
     let wanted = held_buttons
-        || links_wheel_needs_mouse(s)
+        || wheel_watch_needs_mouse(s)
         || (s.game_foreground && (mode != Mode::Default || menu_active));
     if wanted
         && (s.mouse_hook.is_none()
@@ -112,7 +112,7 @@ pub(super) fn sync_mode_at(
     } else {
         s.wheel = None;
     }
-    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse && !links_wheel_needs_mouse(s) {
+    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse && !wheel_watch_needs_mouse(s) {
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
         finish_mouse_install(s, token, install());
@@ -192,6 +192,9 @@ mod tests {
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
+                links_cover: Default::default(),
+                notepad_wheel_active: Default::default(),
+                notepad_wheel: Default::default(),
                 digits_rect: Default::default(),
                 bindings: Default::default(),
             });

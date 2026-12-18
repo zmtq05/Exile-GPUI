@@ -165,6 +165,9 @@ impl HookThread {
             calibration: Default::default(),
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
+            links_cover: Default::default(),
+            notepad_wheel_active: Default::default(),
+            notepad_wheel: Default::default(),
             digits_rect: Default::default(),
             bindings: Default::default(),
         });
@@ -247,6 +250,18 @@ impl HookHandle {
     /// 다중 세트 젬 링크의 창 영역과 본문 스크롤 여부. 켜고 끌 때 마우스 훅을 맞춘다.
     pub fn set_links_wheel(&self, watch: Option<ScrollRegion>) {
         if self.controls.set_links_wheel(watch) {
+            self.post(WM_SYNC_MENUS, WPARAM(0));
+        }
+    }
+
+    /// 보이는 젬 링크 창의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
+    pub fn set_links_cover(&self, rect: Option<PhysicalRect>) {
+        self.controls.set_links_cover(rect);
+    }
+
+    /// 페이지가 여럿인 고정 메모의 영역들. 비면 휠을 지켜보지 않고 마우스 훅을 맞춘다.
+    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) {
+        if self.controls.set_notepad_wheel(pages) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
