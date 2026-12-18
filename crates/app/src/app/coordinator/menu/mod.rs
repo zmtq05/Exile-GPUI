@@ -278,6 +278,7 @@ impl Coordinator {
                         foreground,
                         input_age,
                     );
+                    self.handle_map_event_log(cx, &event, attachment_id);
                     let current = self
                         .attached
                         .as_ref()
@@ -672,6 +673,10 @@ impl Coordinator {
                 }
                 MenuInput::ToggleMapTracker => {
                     self.toggle_map_tracker(cx);
+                    continue;
+                }
+                MenuInput::MapEventDue(generation) => {
+                    self.handle_map_event_due(generation);
                     continue;
                 }
                 MenuInput::PortalReminder => {

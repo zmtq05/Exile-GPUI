@@ -82,6 +82,14 @@ hide_when_paused = false
 track_side_areas = true
 untracked_mechanics = []
 
+[map_events]           # PoE1 맵 이벤트 알림
+hideout = false
+hideout_t1 = true
+hideout_t2 = true
+hideout_t3 = true
+infamous = false
+graftblood = false
+
 [qol]
 notepad_enabled = true
 alarm_enabled = true

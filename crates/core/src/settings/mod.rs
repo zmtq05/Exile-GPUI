@@ -372,6 +372,43 @@ impl Default for MapTrackerSettings {
     }
 }
 
+/// PoE1 맵 이벤트 알림. 업스트림 `notifications.ini`의 events 절.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MapEventsSettings {
+    pub hideout: bool,
+    pub hideout_t1: bool,
+    pub hideout_t2: bool,
+    pub hideout_t3: bool,
+    pub infamous: bool,
+    pub graftblood: bool,
+}
+
+impl Default for MapEventsSettings {
+    fn default() -> Self {
+        Self {
+            hideout: false,
+            hideout_t1: true,
+            hideout_t2: true,
+            hideout_t3: true,
+            infamous: false,
+            graftblood: false,
+        }
+    }
+}
+
+impl MapEventsSettings {
+    /// 은신처 등급 1~3을 알릴지. 범위 밖 등급은 알리지 않는다.
+    pub fn tier(&self, tier: u8) -> bool {
+        match tier {
+            1 => self.hideout_t1,
+            2 => self.hideout_t2,
+            3 => self.hideout_t3,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CheatSheetsSettings {
@@ -468,6 +505,7 @@ pub struct Settings {
     pub chat_macros: ChatMacros,
     pub map_info: MapInfoSettings,
     pub map_tracker: MapTrackerSettings,
+    pub map_events: MapEventsSettings,
     pub cheatsheets: CheatSheetsSettings,
     pub anoints: AnointsSettings,
     pub qol: QolSettings,
@@ -493,6 +531,7 @@ impl Default for Settings {
             chat_macros: ChatMacros::default(),
             map_info: MapInfoSettings::default(),
             map_tracker: MapTrackerSettings::default(),
+            map_events: MapEventsSettings::default(),
             cheatsheets: CheatSheetsSettings::default(),
             anoints: AnointsSettings::default(),
             qol: QolSettings::default(),
@@ -522,6 +561,7 @@ impl Settings {
             chat_macros: _,
             map_info: _,
             map_tracker: _,
+            map_events: _,
             cheatsheets: _,
             anoints: _,
             qol: _,
@@ -653,7 +693,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 70] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 76] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -750,6 +790,14 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         MapTrackerTrackSideAreas => track_side_areas: Flag,
         MapTrackerUntrackedMechanics => untracked_mechanics: Strings,
     },
+    map_events {
+        MapEventHideout => hideout: Flag,
+        MapEventHideoutT1 => hideout_t1: Flag,
+        MapEventHideoutT2 => hideout_t2: Flag,
+        MapEventHideoutT3 => hideout_t3: Flag,
+        MapEventInfamous => infamous: Flag,
+        MapEventGraftblood => graftblood: Flag,
+    },
     qol {
         NotepadEnabled => notepad_enabled: Flag,
         AlarmEnabled => alarm_enabled: Flag,
@@ -804,6 +852,12 @@ impl SettingKey {
             Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
             Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
+            Self::MapEventHideout => "맵 이벤트 알림: 은신처",
+            Self::MapEventHideoutT1 => "은신처 1등급",
+            Self::MapEventHideoutT2 => "은신처 2등급",
+            Self::MapEventHideoutT3 => "은신처 3등급",
+            Self::MapEventInfamous => "악명 높은 용병",
+            Self::MapEventGraftblood => "이식 피 거의 참",
             Self::CheatSheetsEnabled => "치트시트",
             Self::NotepadEnabled => "메모장",
             Self::AlarmEnabled => "알람",

@@ -373,6 +373,41 @@ SOFTWARE.
 ```
 
 
+## Exile-UI
+
+*   프로젝트: <https://github.com/Lailloken/Exile-UI>
+*   커밋: `1562a81f8ed7920fe245637d93ff6829a080b4ce`
+*   라이선스: MIT (아래 전문, 원본 `LICENSE.md`)
+*   저작권: Copyright (c) 2022 Lailloken
+*   가져온 값: `modules/client log.ahk`의 맵 이벤트 판정 규칙과 은신처 맵 등급 표, `data/english/mercenaries.json`의 용병 첫 인사 문구(`crates/core/src/map_events.rs`)
+
+### MIT License
+
+```text
+MIT License
+
+Copyright (c) 2022 Lailloken
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+
 ## Rust 크레이트 의존성
 
 전체 Rust 크레이트 의존성 고지는 릴리스 패키징 시 다음 명령으로 생성합니다.

@@ -1,0 +1,362 @@
+//! PoE1 맵 이벤트 알림. 업스트림 Exile-UI `modules/notifications.ahk`와
+//! `modules/client log.ahk`의 map-event notifications를 옮겼다.
+//!
+//! 로그 줄은 [`crate::log::parse_line`]이 이 모듈의 문구 목록으로 판정하고
+//! 원문 없이 이벤트만 넘긴다. 문구를 고칠 때는 이 파일의 목록만 바꾸면 된다.
+
+use crate::{log::LogEvent, settings::MapEventsSettings};
+
+/// 은신처 줄을 본 뒤 같은 맵에 머무는지 확인하고 알릴 때까지의 시간. 업스트림 `SetTimer, Notification, -10000`.
+pub const HIDEOUT_DELAY_SECS: u64 = 10;
+
+/// 은신처가 생겼다는 디버그 줄의 시작. 언어와 무관한 영어 디버그 줄이다.
+pub const HIDEOUT_SPAWN_PREFIX: &str = "Spawning discoverable Hideout";
+
+/// 악명 높은 용병의 화자 이름에 붙는 가문 표시. 업스트림 `data/english/client.txt`의 `log_infamous`.
+///
+/// [미검증] 카카오 클라이언트의 한국어 표기는 확인하지 못했다. 소유자가 게임에서 확인하면 여기에 더한다.
+pub const INFAMOUS_SPEAKER_MARKS: &[&str] = &[
+    ", the Cyaxan",
+    ", the Keitan",
+    ", the Azadin",
+    ", the Bardiyan",
+];
+
+/// 용병이 처음 말을 걸 때의 대사. 업스트림 `data/english/mercenaries.json`.
+///
+/// [미검증] 카카오 클라이언트의 한국어 대사는 확인하지 못했다. 가문 표시와 함께 여기에 더한다.
+pub const MERCENARY_GREETINGS: &[&str] = &[
+    "'Scuse me - who are you?",
+    "Advance. I am ready for you.",
+    "Ah luen! Bororon! Bororon!",
+    "Ah! Hehehe, boro! Boro!",
+    "Ahahaha! Boro, boro boro, boro.",
+    "Ahhh hahahahaha! Uh, boro!",
+    "Ahhh... bororoen! Boray.",
+    "Bah! Another pig without a pen.",
+    "By the ire of Innocence, I denounce you!",
+    "Choose your next move... very carefully.",
+    "Death waits with open arms",
+    "Did House Cyaxan send you? No? Then begone!",
+    "Ha! You don't stand a chance.",
+    "Have we met before?",
+    "Hire me or move on. I charge by the minute.",
+    "Hold your tongue. I do not wish to hear your voice.",
+    "I am the judgment of Innocence, made manifest!",
+    "I don't deal in introductions. Just outcomes.",
+    "I gave up the cloth. Gave up on God. You should do the same.",
+    "I killed the ones who chained me. You're weaker still.",
+    "I survived the pits of Trarthus! I'll survive you.",
+    "I'll never wear chains again, Keitan or otherwise.",
+    "I'm ex-Trarthan militia. You're as good as dead.",
+    "I'm of House Cyaxan. That should be warning enough.",
+    "Just what I needed - more Wraeclast filth.",
+    "Ke un yaja? Eughahgo geoben!",
+    "Let me guess - House Azadi sent you to finish what they couldn't?",
+    "My gems and I'll make short work of you!",
+    "Ni nah guak! Guoah eyai?",
+    "Oh, I do so love a good murder. Care to oblige me?",
+    "Oi - Exile! Over here. Let's have a word, eh?",
+    "Oooh! Kin dan bi bi bah beh.",
+    "Think your god's watching? Then you're a greater fool than even I was.",
+    "This is not a challenge, but I welcome it nonetheless.",
+    "Tran dusan? Ik ti tcha beh.",
+    "Turn around. I won't ask twice.",
+    "Well, well... what have we got here?",
+    "Were we back in Trarthus, you'd already be dead!",
+    "Were we back in Trarthus, you'd already be dead! Ha!",
+    "Were we back in Trarthus, you'd already be dead! Haha!",
+    "You don't stand a chance.",
+    "You look soft. House Keita would've broken you by now.",
+    "You only get one first impression. Try not to ruin it.",
+    "You stain the ground with your presence!",
+    "You sure you want to do this?",
+    "You'll find no faith here. Keita made sure of that.",
+    "You'll see. I am not to be trifled with.",
+    "You're either a client or a target. I'll soon know which.",
+    "You're not Cyaxan, are you? I'd hate to have to be nice.",
+    "Your body is the canvas. My blade, the brush.",
+    "Your flesh begs to be studied.",
+    "Your skin... I shall wear it.",
+    "What are you doing here?",
+    "You lost or something?",
+    "Choose your next move carefully.",
+    "Who approaches?",
+    "Another child of the Well",
+    "I am a mere servant of Kulemak.",
+];
+
+/// 이식 피가 거의 찼다는 경고에 들어 있는 문구. 업스트림 `data/english/client.txt`의 `log_graftblood`.
+///
+/// [미검증] 카카오 클라이언트의 한국어 경고 문구는 확인하지 못했다. 소유자가 게임에서 확인하면 여기에 더한다.
+pub const GRAFTBLOOD_MARKS: &[&str] = &["Equipped Grafts"];
+
+/// 은신처가 나올 수 있는 맵과 그 은신처 등급. 업스트림 `Notification_Hideout`의 표.
+const HIDEOUT_MAPS: &[(&str, u8)] = &[
+    ("MapWorldsTerrace", 1),
+    ("MapWorldsHauntedMansion", 1),
+    ("MapWorldsMoonTemple", 1),
+    ("MapWorldsTortureChamber", 1),
+    ("MapWorldsDig", 1),
+    ("MapWorldsCrimsonTemple", 1),
+    ("MapWorldsSunkenCity", 1),
+    ("MapWorldsSummit", 2),
+    ("MapWorldsTower", 2),
+    ("MapWorldsIceberg", 2),
+    ("MapWorldsOrchard", 2),
+    ("MapWorldsArcade", 3),
+    ("MapWorldsPromenade", 3),
+    ("MapWorldsAtoll", 3),
+    ("MapWorldsMoonTempleUnique", 3),
+    ("MapWorldsAcademy", 3),
+    ("MapWorldsIvoryTemple", 3),
+    ("MapWorldsGraveyard", 3),
+];
+
+/// 맵 ID로 은신처 등급(1~3)을 찾는다. 업스트림처럼 대소문자를 가리지 않는다.
+pub fn hideout_tier(area: &str) -> Option<u8> {
+    HIDEOUT_MAPS
+        .iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(area))
+        .map(|&(_, tier)| tier)
+}
+
+/// 화자 이름에 가문 표시가 있고 대사가 첫 인사이면 악명 높은 용병이다.
+pub(crate) fn is_infamous_mercenary(speaker: &str, text: &str) -> bool {
+    INFAMOUS_SPEAKER_MARKS
+        .iter()
+        .any(|mark| speaker.contains(mark))
+        && MERCENARY_GREETINGS
+            .iter()
+            .any(|greeting| text.contains(greeting))
+}
+
+pub(crate) fn is_graftblood_warning(msg: &str) -> bool {
+    GRAFTBLOOD_MARKS.iter().any(|mark| msg.contains(mark))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapEvent {
+    Hideout { tier: u8 },
+    InfamousMercenary,
+    Graftblood,
+}
+
+impl MapEvent {
+    /// 같은 종류의 알림이 겹치지 않게 쓰는 키.
+    pub fn notice_key(self) -> &'static str {
+        match self {
+            Self::Hideout { .. } => "map-event-hideout",
+            Self::InfamousMercenary => "map-event-infamous",
+            Self::Graftblood => "map-event-graftblood",
+        }
+    }
+}
+
+/// [`MapEvents::on_log`]가 돌려주는 할 일.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapEventStep {
+    Show(MapEvent),
+    /// [`HIDEOUT_DELAY_SECS`] 뒤 [`MapEvents::hideout_due`]에 이 번호를 넘긴다.
+    CheckHideoutLater(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MapInstance {
+    area: String,
+    seed: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingHideout {
+    instance: MapInstance,
+    tier: u8,
+    generation: u64,
+}
+
+/// 맵 이벤트 감지 상태. 같은 맵(지역 ID와 시드)에서 은신처는 한 번만 알린다.
+#[derive(Debug, Default)]
+pub struct MapEvents {
+    current: Option<MapInstance>,
+    hideout: Option<PendingHideout>,
+    generation: u64,
+}
+
+impl MapEvents {
+    pub fn on_log(
+        &mut self,
+        event: &LogEvent,
+        settings: &MapEventsSettings,
+    ) -> Option<MapEventStep> {
+        match event {
+            LogEvent::AreaGenerated { area, seed, .. } => {
+                self.current = Some(MapInstance {
+                    area: area.0.clone(),
+                    seed: *seed,
+                });
+                None
+            }
+            LogEvent::HideoutSpawned => {
+                let instance = self.current.clone()?;
+                if !settings.hideout
+                    || self
+                        .hideout
+                        .as_ref()
+                        .is_some_and(|pending| pending.instance == instance)
+                {
+                    return None;
+                }
+                let tier = hideout_tier(&instance.area).filter(|&tier| settings.tier(tier))?;
+                self.generation += 1;
+                self.hideout = Some(PendingHideout {
+                    instance,
+                    tier,
+                    generation: self.generation,
+                });
+                Some(MapEventStep::CheckHideoutLater(self.generation))
+            }
+            LogEvent::InfamousMercenary => settings
+                .infamous
+                .then_some(MapEventStep::Show(MapEvent::InfamousMercenary)),
+            LogEvent::GraftbloodWarning => settings
+                .graftblood
+                .then_some(MapEventStep::Show(MapEvent::Graftblood)),
+            LogEvent::AreaEntered { .. }
+            | LogEvent::LevelUp { .. }
+            | LogEvent::PlayerDeath
+            | LogEvent::PermanentReward { .. }
+            | LogEvent::NpcDialogue { .. }
+            | LogEvent::WebRoot { .. } => None,
+        }
+    }
+
+    /// 예약한 확인 시각이 되면 부른다. 아직 같은 맵에 있으면 알릴 은신처를 돌려준다.
+    pub fn hideout_due(&mut self, generation: u64) -> Option<MapEvent> {
+        let pending = self
+            .hideout
+            .as_ref()
+            .filter(|pending| pending.generation == generation)?;
+        if self.current.as_ref() == Some(&pending.instance) {
+            return Some(MapEvent::Hideout { tier: pending.tier });
+        }
+        self.hideout = None;
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::AreaId;
+
+    fn area(id: &str, seed: u64) -> LogEvent {
+        LogEvent::AreaGenerated {
+            level: 83,
+            area: AreaId(id.into()),
+            seed: Some(seed),
+        }
+    }
+
+    fn enabled() -> MapEventsSettings {
+        MapEventsSettings {
+            hideout: true,
+            infamous: true,
+            graftblood: true,
+            ..MapEventsSettings::default()
+        }
+    }
+
+    #[test]
+    fn hideout_is_shown_once_per_map_after_the_check() {
+        let settings = enabled();
+        let mut events = MapEvents::default();
+        events.on_log(&area("MapWorldsSummit", 7), &settings);
+        let Some(MapEventStep::CheckHideoutLater(generation)) =
+            events.on_log(&LogEvent::HideoutSpawned, &settings)
+        else {
+            panic!("hideout check was not scheduled");
+        };
+        assert_eq!(events.on_log(&LogEvent::HideoutSpawned, &settings), None);
+        assert_eq!(
+            events.hideout_due(generation),
+            Some(MapEvent::Hideout { tier: 2 })
+        );
+    }
+
+    #[test]
+    fn hideout_is_dropped_when_the_map_changed_before_the_check() {
+        let settings = enabled();
+        let mut events = MapEvents::default();
+        events.on_log(&area("mapworldsgraveyard", 7), &settings);
+        let Some(MapEventStep::CheckHideoutLater(generation)) =
+            events.on_log(&LogEvent::HideoutSpawned, &settings)
+        else {
+            panic!("hideout check was not scheduled");
+        };
+        events.on_log(&area("HideoutFelled", 1), &settings);
+        assert_eq!(events.hideout_due(generation), None);
+        events.on_log(&area("MapWorldsGraveyard", 7), &settings);
+        assert!(matches!(
+            events.on_log(&LogEvent::HideoutSpawned, &settings),
+            Some(MapEventStep::CheckHideoutLater(next)) if next != generation
+        ));
+        assert_eq!(events.hideout_due(generation), None);
+    }
+
+    #[test]
+    fn hideout_respects_tiers_maps_and_switch() {
+        let mut settings = enabled();
+        settings.hideout_t3 = false;
+        let mut events = MapEvents::default();
+        for (map, expected) in [
+            ("MapWorldsAtoll", false),
+            ("MapWorldsBeach", false),
+            ("MapWorldsTerrace", true),
+        ] {
+            events.on_log(&area(map, 1), &settings);
+            assert_eq!(
+                events
+                    .on_log(&LogEvent::HideoutSpawned, &settings)
+                    .is_some(),
+                expected,
+                "{map}"
+            );
+        }
+        settings.hideout = false;
+        events.on_log(&area("MapWorldsSummit", 2), &settings);
+        assert_eq!(events.on_log(&LogEvent::HideoutSpawned, &settings), None);
+        assert_eq!(
+            MapEvents::default().on_log(&LogEvent::HideoutSpawned, &enabled()),
+            None
+        );
+    }
+
+    #[test]
+    fn mercenary_and_graftblood_follow_their_switches() {
+        let mut settings = enabled();
+        let mut events = MapEvents::default();
+        assert_eq!(
+            events.on_log(&LogEvent::InfamousMercenary, &settings),
+            Some(MapEventStep::Show(MapEvent::InfamousMercenary))
+        );
+        assert_eq!(
+            events.on_log(&LogEvent::GraftbloodWarning, &settings),
+            Some(MapEventStep::Show(MapEvent::Graftblood))
+        );
+        settings.infamous = false;
+        settings.graftblood = false;
+        assert_eq!(events.on_log(&LogEvent::InfamousMercenary, &settings), None);
+        assert_eq!(events.on_log(&LogEvent::GraftbloodWarning, &settings), None);
+    }
+
+    #[test]
+    fn infamous_needs_both_house_mark_and_first_greeting() {
+        let greeting = MERCENARY_GREETINGS[1];
+        assert!(is_infamous_mercenary("Example, the Keitan", greeting));
+        assert!(!is_infamous_mercenary("Example", greeting));
+        assert!(!is_infamous_mercenary(
+            "Example, the Keitan",
+            "Hello there."
+        ));
+    }
+}
