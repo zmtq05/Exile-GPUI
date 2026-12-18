@@ -51,8 +51,8 @@ toggle_alarm = ""
 toggle_map_tracker = ""
 map_info_recall = ""
 portal_reminder = ""     # 맵 안에서 누르면 감지한 콘텐츠를 알린다. 비우면 게임 설정의 포털 주문서 키
-fast_travel = ""
-custom_macros = ""
+fast_travel = "F5"
+custom_macros = "F9"
 
 [guide]
 enabled = true
