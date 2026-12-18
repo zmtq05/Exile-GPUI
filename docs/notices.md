@@ -22,7 +22,7 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 
 ## 앱에 들어 있는 게임 자료
 
-- **PoE1 에센스 장비별 효과 (`crates/core/data/essences-poe1.txt`):** [RePoE](https://github.com/repoe-fork/repoe-fork.github.io) 한국어 추출본(PoE 3.30)에서 `tools/essences/poe1.py`로 만들었습니다. 문구는 **Grinding Gear Games(GGG)** 게임 자료입니다. 표 구성은 [Exile-UI](https://github.com/Lailloken/Exile-UI)의 에센스 표(MIT)를 따릅니다.
+- **PoE1 에센스 장비별 효과 (`crates/core/data/essences-poe1.txt`):** [RePoE](https://github.com/repoe-fork/repoe-fork.github.io) 한국어 추출본(PoE 3.30, 커밋 `d106df2`)에서 `tools/essences/poe1.py`로 만들었습니다. 문구는 **Grinding Gear Games(GGG)** 게임 자료입니다. 표 구성은 [Exile-UI](https://github.com/Lailloken/Exile-UI)의 에센스 표(MIT)를 따릅니다.
 
 ## 제3자 크레이트 고지
 
