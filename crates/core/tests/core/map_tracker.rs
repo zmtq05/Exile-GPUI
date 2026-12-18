@@ -752,6 +752,22 @@ fn finished_csv_round_trips_with_bom_quotes_and_formula_guards() {
 }
 
 #[test]
+fn csv_keeps_a_leading_apostrophe_before_a_formula_character() {
+    let now = Instant::now();
+    for name in ["'=MapSynthetic", "' =MapSynthetic", "''@MapSynthetic"] {
+        let mut names = Names::default();
+        add_area(&mut names, MAP, name, false);
+        let mut tracker = MapTracker::new();
+        log(&mut tracker, &names, now, area(MAP, None));
+        assert!(tracker.finish_active(now, true, INPUT));
+        let row = tracker.take_finished_csv().remove(0).row;
+        let runs = parse_all_map_runs_csv(&row);
+        assert_eq!(runs.len(), 1, "{row}");
+        assert_eq!(runs[0].name, name, "{row}");
+    }
+}
+
+#[test]
 fn csv_skips_truncated_and_malformed_rows() {
     let csv = concat!(
         "MapSyntheticCut\",80,10,0,1\r\n",
