@@ -403,6 +403,7 @@ impl GuideHintPictures {
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("layout-key-{index}"))
                         .absolute()
                         .top(metrics.inset)
                         .left(metrics.inset)
@@ -462,10 +463,12 @@ impl GuideHintPictures {
                     ),
             ]
         });
+        // 번호는 왼쪽 위, 조작 버튼은 오른쪽 아래에 둔다. 큰 글꼴에서 한 줄에 두면 좁은 그림에서 겹친다.
         picture.child(
             div()
+                .debug_selector(move || format!("layout-controls-{index}"))
                 .absolute()
-                .top(metrics.inset)
+                .bottom(metrics.inset)
                 .right(metrics.inset)
                 .flex()
                 .gap(metrics.inset)
@@ -899,5 +902,38 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn key_and_turn_buttons_stay_apart_with_a_large_font() {
+        use gpui::TestAppContext;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("z 1.png");
+        image::RgbImage::new(100, 100).save(&path).unwrap();
+        let view = LayoutView {
+            shown: vec![shown(false, Some(1), Orientation::default())],
+            next: Vec::new(),
+            next_key: None,
+            changed: true,
+        };
+        let pictures = GuideHintPictures::layouts(&request(&path, view))
+            .unwrap()
+            .preview(1., 4., |_| {});
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 24,
+                overlay_opacity: 100,
+            })
+        });
+        let (_, cx) = app.add_window_view(|_, _| pictures);
+        cx.simulate_scale_factor_change(1.25);
+        cx.run_until_parked();
+        let key = cx.debug_bounds("layout-key-0").unwrap();
+        let controls = cx.debug_bounds("layout-controls-0").unwrap();
+        assert!(cx.debug_bounds("layout-reset").is_some());
+        assert!(!key.intersects(&controls), "{key:?} {controls:?}");
     }
 }
