@@ -177,6 +177,9 @@ pub(super) fn settings_events(
                 test: *test,
             });
         }
+        SettingsEvent::MapNote(action) => {
+            let _ = tx.try_send(MenuInput::MapNote(action.clone()));
+        }
         SettingsEvent::Close => {
             close_requested.set(true);
             let _ = tx.try_send(MenuInput::SettingsClose(id));

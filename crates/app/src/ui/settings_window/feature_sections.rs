@@ -56,6 +56,7 @@ impl SettingsWindow {
                     )
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
+            .child(self.map_notes_card(scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [

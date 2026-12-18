@@ -94,6 +94,7 @@ impl SettingsWindow {
             .chain(self.search.inputs())
             .chain(self.note_inputs.iter())
             .chain([&self.preset_input, &self.preset_name])
+            .chain(self.map_notes.inputs())
     }
 
     fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {

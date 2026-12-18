@@ -282,7 +282,6 @@ pub fn map_tracker() -> MapTrackerSnapshot {
                 exile_core::map_tracker::LeagueMechanic::Blight,
                 exile_core::map_tracker::LeagueMechanic::Expedition,
             ],
-            note: "북쪽 제단 확인".into(),
             active: true,
         }),
         stats: MapSessionStats {
@@ -338,6 +337,16 @@ pub fn map_tracker() -> MapTrackerSnapshot {
                 note: String::new(),
             }),
         ),
+        notes: vec![
+            exile_core::map_tracker::MapNote {
+                text: "북쪽 제단 확인".into(),
+                runs_left: None,
+            },
+            exile_core::map_tracker::MapNote {
+                text: "보스 처치".into(),
+                runs_left: Some(1),
+            },
+        ],
     }
 }
 

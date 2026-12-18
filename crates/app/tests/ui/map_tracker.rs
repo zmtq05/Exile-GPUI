@@ -10,7 +10,8 @@ use exile_app::ui::{
 use exile_core::{
     geometry::PhysicalRect,
     map_tracker::{
-        ActiveMapSnapshot, MapHistoryStats, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
+        ActiveMapSnapshot, MapHistoryStats, MapNote, MapRunRecord, MapSessionStats,
+        MapTrackerSnapshot,
     },
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
@@ -27,6 +28,7 @@ fn empty_snapshot() -> MapTrackerSnapshot {
         },
         recent_runs: Vec::new(),
         history: MapHistoryStats::default(),
+        notes: Vec::new(),
     }
 }
 
@@ -41,7 +43,6 @@ fn active_snapshot() -> MapTrackerSnapshot {
             deaths: 4,
             portals: 5,
             mechanics: Vec::new(),
-            note: String::new(),
             active: true,
         }),
         stats: MapSessionStats {
@@ -76,6 +77,7 @@ fn active_snapshot() -> MapTrackerSnapshot {
             },
         ],
         history: MapHistoryStats::default(),
+        notes: Vec::new(),
     }
 }
 
@@ -485,12 +487,21 @@ fn delta_formats_sign_minutes_and_zero_padded_seconds() {
 }
 
 #[test]
-fn map_tracker_shows_mechanics_and_emits_generation_scoped_note_actions() {
+fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
     let current = snapshot.current.as_mut().unwrap();
     current.mechanics = vec![exile_core::map_tracker::LeagueMechanic::Blight];
-    current.note = "견본 메모".into();
+    snapshot.notes = vec![
+        MapNote {
+            text: "키락 모드".into(),
+            runs_left: None,
+        },
+        MapNote {
+            text: "보스".into(),
+            runs_left: Some(2),
+        },
+    ];
     let (view, cx) = open(&mut app, snapshot.clone());
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
@@ -498,8 +509,15 @@ fn map_tracker_shows_mechanics_and_emits_generation_scoped_note_actions() {
         app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
     });
     assert!(cx.debug_bounds("map-tracker-current-mechanics").is_some());
-    assert!(cx.debug_bounds("map-tracker-current-note").is_some());
-    for selector in ["map-tracker-attach-note", "map-tracker-clear-note"] {
+    assert!(
+        cx.debug_bounds("map-tracker-notes:키락 모드 | 보스 (2판)")
+            .is_some()
+    );
+    for selector in [
+        "map-tracker-edit-notes",
+        "map-tracker-attach-note",
+        "map-tracker-clear-notes",
+    ] {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
         cx.run_until_parked();
@@ -507,13 +525,19 @@ fn map_tracker_shows_mechanics_and_emits_generation_scoped_note_actions() {
     assert_eq!(
         *events.borrow(),
         [
-            MapTrackerEvent::AttachClipboardNote(1),
-            MapTrackerEvent::ClearNote(1)
+            MapTrackerEvent::EditNotes,
+            MapTrackerEvent::AttachClipboardNote,
+            MapTrackerEvent::ClearNotes,
         ]
     );
-    snapshot.current.as_mut().unwrap().note.clear();
+    snapshot.notes.clear();
+    snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("map-tracker-current-note").is_none());
-    assert!(cx.debug_bounds("map-tracker-clear-note").is_none());
+    assert!(cx.debug_bounds("map-tracker-notes:메모 없음").is_some());
+    assert!(
+        cx.debug_bounds("map-tracker-edit-notes").is_some(),
+        "맵 밖에서도 입력"
+    );
+    assert!(cx.debug_bounds("map-tracker-clear-notes").is_none());
 }

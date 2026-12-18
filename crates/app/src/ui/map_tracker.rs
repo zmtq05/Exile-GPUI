@@ -8,7 +8,7 @@ use exile_core::{
     game::Game,
     geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{
-        LeagueMechanic, MapAreaStat, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
+        LeagueMechanic, MapAreaStat, MapNote, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
         estimated_waystone_tier, mechanic_stats,
     },
     timer::format_time,
@@ -32,10 +32,31 @@ use crate::overlay::{
 pub enum MapTrackerEvent {
     ResetSession,
     FinishCurrent(u64),
-    AttachClipboardNote(u64),
-    ClearNote(u64),
+    AttachClipboardNote,
+    ClearNotes,
+    /// 글자 입력은 포커스를 받는 설정 창에서 한다.
+    EditNotes,
     CopySession,
     Close,
+}
+
+/// 설정 창의 맵 메모 편집.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MapNoteAction {
+    Add(String),
+    Remove(String),
+    EditRun {
+        started_at: String,
+        area_id: String,
+        note: String,
+    },
+}
+
+pub(crate) fn note_label(note: &MapNote) -> String {
+    match note.runs_left {
+        Some(runs) => format!("{} ({runs}판)", note.text),
+        None => note.text.clone(),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -292,57 +313,83 @@ impl MapTrackerView {
                         })),
                 )
             })
-            .when(!current.note.is_empty(), |card| {
-                card.child(
-                    label(current.note.clone())
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme::DIM_TEXT)
-                        .debug_selector(|| "map-tracker-current-note".into()),
-                )
-            })
             .child(
-                metrics_row(theme, scale)
-                    .gap(theme.px(4., scale))
-                    .child(
-                        widgets::button(finish_label, finish_kind, theme, scale)
-                            .px(theme.px(8., scale))
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .id("map-tracker-finish-current")
-                            .debug_selector(|| "map-tracker-finish-current".into())
-                            .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                                if is_left_click(click) {
-                                    cx.stop_propagation();
-                                    if view.armed == Some(Armed::Finish) {
-                                        view.armed = None;
-                                        cx.emit(MapTrackerEvent::FinishCurrent(generation));
-                                    } else {
-                                        view.armed = Some(Armed::Finish);
-                                    }
-                                    cx.notify();
+                metrics_row(theme, scale).gap(theme.px(4., scale)).child(
+                    widgets::button(finish_label, finish_kind, theme, scale)
+                        .px(theme.px(8., scale))
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .id("map-tracker-finish-current")
+                        .debug_selector(|| "map-tracker-finish-current".into())
+                        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                            if is_left_click(click) {
+                                cx.stop_propagation();
+                                if view.armed == Some(Armed::Finish) {
+                                    view.armed = None;
+                                    cx.emit(MapTrackerEvent::FinishCurrent(generation));
+                                } else {
+                                    view.armed = Some(Armed::Finish);
                                 }
-                            })),
-                    )
-                    .child(note_button(
-                        "클립보드 메모",
-                        "map-tracker-attach-note",
-                        MapTrackerEvent::AttachClipboardNote(generation),
-                        theme,
-                        scale,
-                        cx,
-                    ))
-                    .when(!current.note.is_empty(), |row| {
-                        row.child(note_button(
-                            "지우기",
-                            "map-tracker-clear-note",
-                            MapTrackerEvent::ClearNote(generation),
-                            theme,
-                            scale,
-                            cx,
-                        ))
-                    }),
+                                cx.notify();
+                            }
+                        })),
+                ),
             )
+    }
+
+    fn notes_row(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
+        let notes = &self.snapshot.notes;
+        let text = if notes.is_empty() {
+            "메모 없음".to_owned()
+        } else {
+            notes.iter().map(note_label).collect::<Vec<_>>().join(" | ")
+        };
+        metrics_row(theme, scale)
+            .flex_shrink_0()
+            .items_center()
+            .gap(theme.px(4., scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(theme.px(80., scale))
+                    .truncate()
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(if notes.is_empty() {
+                        theme::MUTED_TEXT
+                    } else {
+                        theme::BODY_TEXT
+                    })
+                    .debug_selector({
+                        let text = text.clone();
+                        move || format!("map-tracker-notes:{text}")
+                    })
+                    .child(text),
+            )
+            .child(note_button(
+                "메모 입력",
+                "map-tracker-edit-notes",
+                MapTrackerEvent::EditNotes,
+                theme,
+                scale,
+                cx,
+            ))
+            .child(note_button(
+                "클립보드 메모",
+                "map-tracker-attach-note",
+                MapTrackerEvent::AttachClipboardNote,
+                theme,
+                scale,
+                cx,
+            ))
+            .when(!notes.is_empty(), |row| {
+                row.child(note_button(
+                    "지우기",
+                    "map-tracker-clear-notes",
+                    MapTrackerEvent::ClearNotes,
+                    theme,
+                    scale,
+                    cx,
+                ))
+            })
     }
 }
 
@@ -817,6 +864,7 @@ impl Render for MapTrackerView {
                 )
             })
             .child(self.current_card(theme, scale, cx))
+            .child(self.notes_row(theme, scale, cx))
             .when(self.tab == HistoryTab::Recent, |body| {
                 body.child(
                     div()

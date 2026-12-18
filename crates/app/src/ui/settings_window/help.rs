@@ -24,6 +24,7 @@ pub(super) fn section_help(
         SettingsSection::MapTracker => &[
             "게임 로그로 맵 입장 시간과 완료 기록을 남깁니다.",
             "진행 중인 맵 아래에 같은 맵의 최근 최고 시간을 보여 줍니다.",
+            "맵 메모는 끝나는 맵마다 기록 파일의 메모 칸에 붙습니다. 지난 기록 메모를 고치면 파일도 고칩니다.",
             "맵 기록 폴더 열기로 기록 파일을 확인합니다.",
         ],
         SettingsSection::CheatSheets => &[

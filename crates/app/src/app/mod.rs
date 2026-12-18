@@ -587,6 +587,7 @@ enum MenuInput {
         generation: u64,
         event: crate::ui::map_tracker::MapTrackerEvent,
     },
+    MapNote(crate::ui::map_tracker::MapNoteAction),
     Hook {
         event: HookEvent,
         generation: u64,

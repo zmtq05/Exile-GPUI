@@ -14,6 +14,8 @@ use crate::{
 pub const MAP_RUNS_CSV_HEADER: &str =
     "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n";
 pub const MAX_RECENT_RUNS: usize = 50;
+pub const MAX_MAP_NOTES: usize = 8;
+const MAX_NOTE_RUNS: u32 = 99;
 const MAX_FINISHED_SEEDED_INSTANCES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +203,70 @@ pub fn sanitize_map_note(raw: &str) -> Option<String> {
     (!note.is_empty()).then(|| note.to_owned())
 }
 
+/// 다음 맵 기록에 붙일 메모. 지울 때까지 남거나, `runs_left`판을 기록한 뒤 사라진다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapNote {
+    pub text: String,
+    pub runs_left: Option<u32>,
+}
+
+impl MapNote {
+    /// 첫 줄만 쓴다. `3#보스`처럼 앞에 붙인 `N#`(1~99)은 남은 판 수로 읽는다.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let line = sanitize_map_note(raw)?;
+        let tagged = line.split_once('#').and_then(|(count, text)| {
+            let runs = count
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| count.parse::<u32>().ok())
+                .flatten()
+                .filter(|runs| (1..=MAX_NOTE_RUNS).contains(runs))?;
+            let text = text.trim();
+            (!text.is_empty()).then(|| Self {
+                text: text.to_owned(),
+                runs_left: Some(runs),
+            })
+        });
+        Some(tagged.unwrap_or(Self {
+            text: line,
+            runs_left: None,
+        }))
+    }
+}
+
+/// 이미 파일에 쓴 맵 기록의 메모를 고친다. 시작 시각과 지역 ID로 행을 찾는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapRunNoteEdit {
+    pub started_at: String,
+    pub area_id: String,
+    pub note: String,
+}
+
+/// `text`(map-runs.csv 전체)에서 고칠 행을 뒤에서부터 찾아 바꾼 전체 내용을 돌려준다.
+/// 행이 없으면 `None`.
+pub fn replace_map_run_note(text: &str, edit: &MapRunNoteEdit) -> Option<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let index = lines.iter().rposition(|line| {
+        parse_map_run_row(line.trim_end_matches(['\r', '\n']))
+            .is_some_and(|run| run.started_at == edit.started_at && run.area_id == edit.area_id)
+    })?;
+    let line = lines[index];
+    let mut run = parse_map_run_row(line.trim_end_matches(['\r', '\n']))?;
+    run.note.clone_from(&edit.note);
+    let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
+    let row = map_run_row(&run);
+    let mut out = String::with_capacity(text.len() + row.len());
+    for line in &lines[..index] {
+        out.push_str(line);
+    }
+    out.push_str(row.trim_end_matches('\n'));
+    out.push_str(ending);
+    for line in &lines[index + 1..] {
+        out.push_str(line);
+    }
+    Some(out)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AreaKind {
     Hideout,
@@ -296,7 +362,6 @@ pub struct ActiveMapSnapshot {
     pub deaths: u32,
     pub portals: u32,
     pub mechanics: Vec<LeagueMechanic>,
-    pub note: String,
     pub active: bool,
 }
 
@@ -571,6 +636,7 @@ pub struct MapTrackerSnapshot {
     pub stats: MapSessionStats,
     pub recent_runs: Vec<MapRunRecord>,
     pub history: MapHistoryStats,
+    pub notes: Vec<MapNote>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -591,7 +657,6 @@ struct ActiveMap {
     deaths: u32,
     portals: u32,
     mechanics: Vec<LeagueMechanic>,
-    note: String,
     location: Location,
 }
 
@@ -612,6 +677,8 @@ pub struct MapTracker {
     history: MapHistoryStats,
     history_stats_seeded: bool,
     finished_csv: Vec<CampaignCsv>,
+    notes: Vec<MapNote>,
+    note_edits: Vec<MapRunNoteEdit>,
 }
 
 impl Default for MapTracker {
@@ -632,6 +699,8 @@ impl Default for MapTracker {
             history: MapHistoryStats::default(),
             history_stats_seeded: false,
             finished_csv: Vec::new(),
+            notes: Vec::new(),
+            note_edits: Vec::new(),
         }
     }
 }
@@ -682,34 +751,65 @@ impl MapTracker {
         Some(mechanics)
     }
 
-    pub fn set_active_note(&mut self, generation: u64, raw: &str) -> bool {
-        let Some(active) = self
-            .active
-            .as_mut()
-            .filter(|active| active.run_generation == generation)
-        else {
-            return false;
-        };
-        let Some(note) = sanitize_map_note(raw) else {
-            return false;
-        };
-        if active.note == note {
+    /// 같은 글의 메모가 있으면 남은 판 수만 바꾼다. 가득 차면 거부한다.
+    pub fn add_note(&mut self, note: MapNote) -> bool {
+        if let Some(existing) = self.notes.iter_mut().find(|n| n.text == note.text) {
+            if *existing == note {
+                return false;
+            }
+            *existing = note;
+            return true;
+        }
+        if self.notes.len() >= MAX_MAP_NOTES {
             return false;
         }
-        active.note = note;
+        self.notes.push(note);
         true
     }
 
-    pub fn clear_active_note(&mut self, generation: u64) -> bool {
-        let Some(active) = self
-            .active
-            .as_mut()
-            .filter(|active| active.run_generation == generation && !active.note.is_empty())
+    pub fn remove_note(&mut self, text: &str) -> bool {
+        let before = self.notes.len();
+        self.notes.retain(|note| note.text != text);
+        self.notes.len() != before
+    }
+
+    pub fn clear_notes(&mut self) -> bool {
+        let changed = !self.notes.is_empty();
+        self.notes.clear();
+        changed
+    }
+
+    /// 최근 기록의 메모를 바꾼다. 빈 글은 메모를 지운다.
+    pub fn edit_run_note(&mut self, started_at: &str, area_id: &str, raw: &str) -> bool {
+        let note = sanitize_map_note(raw).unwrap_or_default();
+        let Some(run) = self
+            .recent_runs
+            .iter_mut()
+            .find(|run| run.started_at == started_at && run.area_id == area_id)
         else {
             return false;
         };
-        active.note.clear();
+        if run.note == note {
+            return false;
+        }
+        let old_row = map_run_row(run);
+        run.note.clone_from(&note);
+        let new_row = map_run_row(run);
+        if let Some(pending) = self.finished_csv.iter_mut().find(|csv| csv.row == old_row) {
+            pending.row = new_row;
+        } else {
+            self.note_edits.push(MapRunNoteEdit {
+                started_at: started_at.to_owned(),
+                area_id: area_id.to_owned(),
+                note,
+            });
+        }
         true
+    }
+
+    /// `take_finished_csv`로 받은 행을 먼저 쓴 뒤에 적용한다.
+    pub fn take_note_edits(&mut self) -> Vec<MapRunNoteEdit> {
+        std::mem::take(&mut self.note_edits)
     }
 
     pub fn new() -> Self {
@@ -795,7 +895,6 @@ impl MapTracker {
                                 deaths: 0,
                                 portals: 1,
                                 mechanics: Vec::new(),
-                                note: String::new(),
                                 location: Location::InMap,
                             });
                             changed = true;
@@ -962,8 +1061,20 @@ impl MapTracker {
             deaths: active.deaths,
             portals: active.portals,
             mechanics: active.mechanics,
-            note: active.note,
+            note: self
+                .notes
+                .iter()
+                .map(|note| note.text.as_str())
+                .collect::<Vec<_>>()
+                .join("; "),
         };
+        self.notes.retain_mut(|note| match &mut note.runs_left {
+            Some(runs) => {
+                *runs -= 1;
+                *runs > 0
+            }
+            None => true,
+        });
         let stats = &mut self.stats;
         stats.completed_runs = stats.completed_runs.saturating_add(1);
         stats.total_secs = stats.total_secs.saturating_add(run.elapsed_secs);
@@ -972,24 +1083,7 @@ impl MapTracker {
         stats.total_portals = stats.total_portals.saturating_add(run.portals);
         self.finished_csv.push(CampaignCsv {
             header: MAP_RUNS_CSV_HEADER.to_owned(),
-            row: format!(
-                "\"{}\",\"{}\",\"{}\",{},{},{},{},\"{}\",\"{}\"\n",
-                escape_csv(&run.started_at),
-                escape_csv(&run.area_id),
-                escape_csv(&run.name),
-                run.level,
-                run.elapsed_secs,
-                run.deaths,
-                run.portals,
-                escape_csv(
-                    &run.mechanics
-                        .iter()
-                        .map(|mechanic| mechanic.label())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                escape_csv_note(&run.note),
-            ),
+            row: map_run_row(&run),
         });
         self.history.add(&run);
         self.recent_runs.insert(0, run);
@@ -1047,14 +1141,35 @@ impl MapTracker {
                 deaths: active.deaths,
                 portals: active.portals,
                 mechanics: active.mechanics.clone(),
-                note: active.note.clone(),
                 active: active.location != Location::Outside,
             }),
             stats: self.stats.clone(),
             recent_runs: self.recent_runs.clone(),
             history: self.history.clone(),
+            notes: self.notes.clone(),
         }
     }
+}
+
+fn map_run_row(run: &MapRunRecord) -> String {
+    format!(
+        "\"{}\",\"{}\",\"{}\",{},{},{},{},\"{}\",\"{}\"\n",
+        escape_csv(&run.started_at),
+        escape_csv(&run.area_id),
+        escape_csv(&run.name),
+        run.level,
+        run.elapsed_secs,
+        run.deaths,
+        run.portals,
+        escape_csv(
+            &run.mechanics
+                .iter()
+                .map(|mechanic| mechanic.label())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        escape_csv_note(&run.note),
+    )
 }
 
 fn escape_csv(text: &str) -> String {

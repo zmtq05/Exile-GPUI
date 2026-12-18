@@ -34,6 +34,7 @@ mod editing;
 mod feature_sections;
 mod frame;
 mod help;
+mod map_notes;
 mod persistence;
 mod qol;
 mod sections;
@@ -64,6 +65,7 @@ pub enum SettingsEvent {
         test: bool,
     },
     Changed(LiveSettings),
+    MapNote(super::map_tracker::MapNoteAction),
     Close,
 }
 
@@ -333,6 +335,7 @@ pub struct SettingsWindow {
     note_drafts: BTreeMap<usize, String>,
     preset_input: Entity<TextInput>,
     qol_error: Option<String>,
+    map_notes: map_notes::MapNotes,
     map_mod_query: String,
     hotkey: Option<Hotkey>,
     capslock: bool,
@@ -542,7 +545,9 @@ impl SettingsWindow {
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
         let preset_input = cx.new(|cx| TextInput::new("", cx));
+        let map_notes = map_notes::MapNotes::new(cx);
         let mut this = Self {
+            map_notes,
             presets: cx.new(|_| crate::presets::PresetModel::default()),
             preset_name,
             preset_draft: None,

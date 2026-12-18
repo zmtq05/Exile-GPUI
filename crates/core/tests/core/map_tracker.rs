@@ -4,10 +4,11 @@ use exile_core::{
     datapack::{AreaEntry, NameEntry, Names},
     log::LogEvent,
     map_tracker::{
-        ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_RECENT_RUNS,
-        MapAreaStat, MapHistoryStats, MapRunRecord, MapSessionStats, MapTracker,
-        MapTrackerSnapshot, MechanicStat, classify_area, mechanic_stats, parse_all_map_runs_csv,
-        parse_map_runs_csv, sanitize_map_note,
+        ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_MAP_NOTES,
+        MAX_RECENT_RUNS, MapAreaStat, MapHistoryStats, MapNote, MapRunNoteEdit, MapRunRecord,
+        MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, classify_area,
+        mechanic_stats, parse_all_map_runs_csv, parse_map_runs_csv, replace_map_run_note,
+        sanitize_map_note,
     },
 };
 
@@ -173,7 +174,6 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
             deaths: 2,
             portals: 2,
             mechanics: Vec::new(),
-            note: String::new(),
             active: true,
         })
     );
@@ -431,7 +431,7 @@ fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
 
     log(&mut tracker, &names, at(0), area(MAP, None));
     let first = tracker.snapshot().current.unwrap().generation;
-    assert!(tracker.set_active_note(first, "첫 지도"));
+    assert!(tracker.add_note(MapNote::parse("1#첫 지도").unwrap()));
     log(&mut tracker, &names, at(1), LogEvent::PlayerDeath);
     log(&mut tracker, &names, at(3), area(HIDEOUT, None));
     log(&mut tracker, &names, at(20), area(MAP, None));
@@ -445,7 +445,10 @@ fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
     let current = tracker.snapshot().current.unwrap();
     assert_ne!(current.generation, first);
     assert_eq!((current.level, current.portals, current.deaths), (79, 1, 0));
-    assert!(current.note.is_empty());
+    assert!(
+        tracker.snapshot().notes.is_empty(),
+        "1# 메모는 한 판 뒤 사라진다"
+    );
 
     assert!(tracker.finish_active(at(42), true, INPUT));
     let snapshot = tracker.snapshot();
@@ -1030,7 +1033,7 @@ fn portal_key_reminds_inside_the_map_and_again_only_for_new_mechanics() {
 }
 
 #[test]
-fn map_notes_are_single_line_generation_checked_and_round_trip_mixed_csv() {
+fn map_notes_are_single_line_and_round_trip_mixed_csv() {
     assert_eq!(sanitize_map_note(" \r\n  견본\t메모  \r\n건너뜀"), None);
     assert_eq!(
         sanitize_map_note("  견본\t메모  \r\n건너뜀").as_deref(),
@@ -1046,16 +1049,8 @@ fn map_notes_are_single_line_generation_checked_and_round_trip_mixed_csv() {
     log(&mut tracker, &names, now, area(MAP, Some(1)));
     log(&mut tracker, &names, now, dialogue("Fixture Agent"));
     log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
-    let generation = tracker.snapshot().current.unwrap().generation;
-    assert!(!tracker.set_active_note(generation + 1, "무시"));
-    assert!(tracker.set_active_note(generation, "견본"));
-    assert!(!tracker.set_active_note(generation, " \r\n둘째 줄 무시"));
-    assert_eq!(tracker.snapshot().current.unwrap().note, "견본");
-    assert!(!tracker.clear_active_note(generation + 1));
-    assert!(tracker.clear_active_note(generation));
-    assert!(!tracker.clear_active_note(generation));
     let note = "=견본, \"메모\"";
-    assert!(tracker.set_active_note(generation, &format!("{note}\n무시")));
+    assert!(tracker.add_note(MapNote::parse(&format!("1#{note}\n무시")).unwrap()));
     assert!(tracker.finish_active(now, true, INPUT));
     let mut csv = tracker.take_finished_csv().pop().unwrap();
     assert!(
@@ -1076,14 +1071,145 @@ fn map_notes_are_single_line_generation_checked_and_round_trip_mixed_csv() {
         .enumerate()
     {
         log(&mut tracker, &names, now, area(MAP, Some(10 + idx as u64)));
-        let generation = tracker.snapshot().current.unwrap().generation;
-        assert!(tracker.set_active_note(generation, quoted_note));
+        assert!(tracker.add_note(MapNote {
+            text: quoted_note.into(),
+            runs_left: Some(1),
+        }));
         assert!(tracker.finish_active(now, true, INPUT));
         let csv = tracker.take_finished_csv().pop().unwrap();
         let parsed = parse_map_runs_csv(&(csv.header + &csv.row));
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].note, quoted_note, "note={quoted_note:?}");
     }
+}
+
+#[test]
+fn map_note_tags_count_runs_from_one_to_ninety_nine() {
+    let tagged = |text: &str, runs| MapNote {
+        text: text.into(),
+        runs_left: runs,
+    };
+    assert_eq!(MapNote::parse("3#보스"), Some(tagged("보스", Some(3))));
+    assert_eq!(
+        MapNote::parse(" 2# 영웅 \n둘째"),
+        Some(tagged("영웅", Some(2)))
+    );
+    assert_eq!(MapNote::parse("99#a"), Some(tagged("a", Some(99))));
+    for plain in [
+        "0#보스",
+        "100#보스",
+        "a#보스",
+        "#보스",
+        "3#",
+        "3#  ",
+        "보스 3#x",
+    ] {
+        assert_eq!(
+            MapNote::parse(plain),
+            Some(tagged(plain.trim(), None)),
+            "{plain:?}"
+        );
+    }
+    assert_eq!(MapNote::parse(" \t"), None);
+}
+
+#[test]
+fn notes_apply_to_every_run_until_removed_or_their_runs_run_out() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    assert!(tracker.add_note(MapNote::parse("키락 모드").unwrap()));
+    assert!(tracker.add_note(MapNote::parse("2#보스").unwrap()));
+    assert!(
+        !tracker.add_note(MapNote::parse("2#보스").unwrap()),
+        "같은 메모"
+    );
+    assert!(
+        tracker.add_note(MapNote::parse("1#보스").unwrap()),
+        "남은 판만 바꾼다"
+    );
+    assert!(tracker.add_note(MapNote::parse("2#드롭").unwrap()));
+
+    let mut run = |seed| {
+        log(&mut tracker, &names, now, area(MAP, Some(seed)));
+        assert!(tracker.finish_active(now, true, INPUT));
+        tracker.snapshot().recent_runs[0].note.clone()
+    };
+    assert_eq!(run(1), "키락 모드; 보스; 드롭");
+    assert_eq!(run(2), "키락 모드; 드롭");
+    assert_eq!(run(3), "키락 모드");
+    assert_eq!(
+        tracker.snapshot().notes,
+        [MapNote {
+            text: "키락 모드".into(),
+            runs_left: None,
+        }]
+    );
+    assert!(!tracker.remove_note("없음"));
+    assert!(tracker.remove_note("키락 모드"));
+    log(&mut tracker, &names, now, area(MAP, Some(4)));
+    assert!(tracker.finish_active(now, true, INPUT));
+    assert_eq!(tracker.snapshot().recent_runs[0].note, "");
+
+    for idx in 0..MAX_MAP_NOTES {
+        assert!(tracker.add_note(MapNote::parse(&idx.to_string()).unwrap()));
+    }
+    assert!(!tracker.add_note(MapNote::parse("가득").unwrap()));
+}
+
+#[test]
+fn editing_a_run_note_rewrites_its_pending_row_or_queues_a_file_edit() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    let mut stamp = 0;
+    let mut run = |tracker: &mut MapTracker, seed| {
+        stamp += 1;
+        let started = format!("2026-01-01T00:00:0{stamp}Z");
+        tracker.on_log(&area(MAP, Some(seed)), &names, now, true, INPUT, || {
+            started.clone()
+        });
+        assert!(tracker.finish_active(now, true, INPUT));
+        started
+    };
+    let written = run(&mut tracker, 1);
+    let file = format!(
+        "\u{feff}{MAP_RUNS_CSV_HEADER}{}",
+        tracker.take_finished_csv().pop().unwrap().row
+    );
+    let pending = run(&mut tracker, 2);
+
+    assert!(!tracker.edit_run_note("없음", MAP, "x"));
+    assert!(tracker.edit_run_note(&pending, MAP, "고친 메모\n무시"));
+    assert!(!tracker.edit_run_note(&pending, MAP, "고친 메모"));
+    let row = tracker.take_finished_csv().pop().unwrap().row;
+    assert_eq!(parse_map_runs_csv(&row)[0].note, "고친 메모");
+    assert!(tracker.take_note_edits().is_empty(), "아직 쓰지 않은 행");
+
+    assert!(tracker.edit_run_note(&written, MAP, "=파일 메모"));
+    assert_eq!(tracker.snapshot().recent_runs[1].note, "=파일 메모");
+    let edits = tracker.take_note_edits();
+    assert_eq!(
+        edits,
+        [MapRunNoteEdit {
+            started_at: written.clone(),
+            area_id: MAP.into(),
+            note: "=파일 메모".into(),
+        }]
+    );
+    let edited = replace_map_run_note(&file, &edits[0]).unwrap();
+    assert!(edited.starts_with('\u{feff}'));
+    assert_eq!(parse_map_runs_csv(&edited)[0].note, "=파일 메모");
+    assert_eq!(edited.lines().count(), file.lines().count());
+
+    let crlf = format!("{}\r\nnext,MapX,X,80,1,0,1", file.trim_end());
+    let edited = replace_map_run_note(&crlf, &edits[0]).unwrap();
+    assert!(edited.contains("메모\"\r\nnext,") && edited.ends_with(",1"));
+    let missing = MapRunNoteEdit {
+        started_at: "없음".into(),
+        ..edits[0].clone()
+    };
+    assert_eq!(replace_map_run_note(&file, &missing), None);
 }
 
 fn run_with(elapsed_secs: u64, mechanics: &[LeagueMechanic]) -> MapRunRecord {
