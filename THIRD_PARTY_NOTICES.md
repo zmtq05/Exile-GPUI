@@ -58,7 +58,7 @@ SOFTWARE.
 | `platform/game_window.rs` | `crates/platform/src/game.rs` |
 | `platform/elevation.rs` | `crates/platform/src/elevation.rs` |
 | `platform/win32.rs` | `crates/platform/src/window.rs` |
-| `platform/clipboard_poll.rs` | `crates/platform/src/clipboard.rs` |
+| `platform/clipboard_poll.rs` | `crates/platform/src/clipboard/` |
 
 ### MIT License
 
