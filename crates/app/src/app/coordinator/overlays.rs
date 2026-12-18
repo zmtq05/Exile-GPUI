@@ -262,14 +262,22 @@ impl TransientOverlays {
 
 #[derive(Debug, PartialEq, Eq)]
 enum DigitsOwner {
+    StashNinja,
     Layouts,
     MapRank,
     CheatSheet,
     Acquire,
 }
 
-fn digits_owner(layout_keys: bool, map_rank_hovered: bool, cheatsheet_digits: bool) -> DigitsOwner {
-    if layout_keys {
+fn digits_owner(
+    stash_ninja: bool,
+    layout_keys: bool,
+    map_rank_hovered: bool,
+    cheatsheet_digits: bool,
+) -> DigitsOwner {
+    if stash_ninja {
+        DigitsOwner::StashNinja
+    } else if layout_keys {
         DigitsOwner::Layouts
     } else if map_rank_hovered {
         DigitsOwner::MapRank
@@ -609,10 +617,14 @@ impl Coordinator {
             .as_ref()
             .is_some_and(|popup| popup.rank_hover().is_some());
         match digits_owner(
+            self.stash.is_open(),
             layouts != 0,
             map_rank.is_some(),
             cheatsheet != 0 || cheatsheet_ranks,
         ) {
+            DigitsOwner::StashNinja => {
+                hook.set_acquire_digits(5, crate::stash_ninja::DIGITS, None);
+            }
             DigitsOwner::Layouts => {
                 hook.set_acquire_digits(layouts, LAYOUT_DIGITS, None);
             }
@@ -872,13 +884,29 @@ mod tests {
     #[test]
     fn layouts_keep_digits_while_shown_and_hand_them_back_on_release() {
         use super::{DigitsOwner, digits_owner};
-        assert_eq!(digits_owner(true, true, false), DigitsOwner::Layouts);
-        assert_eq!(digits_owner(true, false, true), DigitsOwner::Layouts);
-        assert_eq!(digits_owner(true, false, false), DigitsOwner::Layouts);
-        assert_eq!(digits_owner(false, true, false), DigitsOwner::MapRank);
-        assert_eq!(digits_owner(false, true, true), DigitsOwner::MapRank);
-        assert_eq!(digits_owner(false, false, true), DigitsOwner::CheatSheet);
-        assert_eq!(digits_owner(false, false, false), DigitsOwner::Acquire);
+        assert_eq!(digits_owner(false, true, true, false), DigitsOwner::Layouts);
+        assert_eq!(digits_owner(false, true, false, true), DigitsOwner::Layouts);
+        assert_eq!(
+            digits_owner(false, true, false, false),
+            DigitsOwner::Layouts
+        );
+        assert_eq!(
+            digits_owner(false, false, true, false),
+            DigitsOwner::MapRank
+        );
+        assert_eq!(digits_owner(false, false, true, true), DigitsOwner::MapRank);
+        assert_eq!(
+            digits_owner(false, false, false, true),
+            DigitsOwner::CheatSheet
+        );
+        assert_eq!(
+            digits_owner(false, false, false, false),
+            DigitsOwner::Acquire
+        );
+        assert_eq!(
+            digits_owner(true, true, true, true),
+            DigitsOwner::StashNinja
+        );
     }
 
     #[test]

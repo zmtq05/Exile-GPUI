@@ -369,6 +369,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn watch_overlay_escape(&self, _id: Option<u64>) {
+            match self.never {}
+        }
+
         pub fn watch_gem_cut(&self, _id: Option<u64>) {
             match self.never {}
         }

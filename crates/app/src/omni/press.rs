@@ -57,6 +57,7 @@ pub enum Fallback {
 
 pub(super) struct OmniJoin {
     pub(super) rune_enabled: bool,
+    pub(super) stash_enabled: bool,
     pub(super) id: u64,
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
@@ -75,16 +76,27 @@ pub(super) struct AnointsOmni<'a> {
 
 pub(super) enum Decision<C> {
     Wait,
-    WaitForGemHold,
+    WaitForHold,
     Gem(LinkTarget),
-    GemCut { kind: GemKind, level: Option<u32> },
+    GemCut {
+        kind: GemKind,
+        level: Option<u32>,
+    },
     OpenAnoints,
-    AnointsStock { tier: usize, count: u32 },
+    AnointsStock {
+        tier: usize,
+        count: u32,
+    },
     ItemMenu(ItemMenu),
-    MapInfo { report: MapReport, links: ItemMenu },
+    MapInfo {
+        report: MapReport,
+        links: ItemMenu,
+    },
     None,
     Tree,
     RuneNinja,
+    /// 배치 자료의 영어 이름.
+    StashNinja(String),
     Purchase,
     Search(C),
     GuideSelect,
@@ -109,7 +121,7 @@ pub(super) fn decide_by<'p, C>(
             Ok((item, pack)) => {
                 if let Some(gem) = item.gem.as_ref() {
                     match join.hold {
-                        Hold::Down => return Decision::WaitForGemHold,
+                        Hold::Down => return Decision::WaitForHold,
                         Hold::Long => {
                             return match gem {
                                 GemItem::Cut(Some(gem)) => {
@@ -130,14 +142,28 @@ pub(super) fn decide_by<'p, C>(
                         Hold::Short => {}
                     }
                 }
-                if anoints.enabled
-                    && let Some((tier, count)) = exile_core::anoints::clipboard_stock(clip, pack)
+                let stock = anoints
+                    .enabled
+                    .then(|| exile_core::anoints::clipboard_stock(clip, pack))
+                    .flatten();
+                if anoints.open
+                    && let Some((tier, count)) = stock
                 {
-                    return if anoints.open {
-                        Decision::AnointsStock { tier, count }
-                    } else {
-                        Decision::OpenAnoints
-                    };
+                    return Decision::AnointsStock { tier, count };
+                }
+                // 상류 omni-key.ahk 317~326행: 보관함 칸 이름이면 누르고 있는 동안 기다렸다가 연다.
+                if game == Game::Poe2
+                    && join.stash_enabled
+                    && let Some(name) = stash_name(&item, pack)
+                {
+                    match join.hold {
+                        Hold::Down => return Decision::WaitForHold,
+                        Hold::Long => return Decision::StashNinja(name),
+                        Hold::Short => {}
+                    }
+                }
+                if stock.is_some() {
+                    return Decision::OpenAnoints;
                 }
                 let parse_map_item = match game {
                     Game::Poe1 => parse_map,
@@ -171,6 +197,17 @@ pub(super) fn decide_by<'p, C>(
         }
     }
     decide_screen(game, join, fallback, search_result)
+}
+
+/// 이름에 베이스가 따로 없고(화폐 등) 배치 자료 어느 탭에든 칸이 있으면 그 영어 이름.
+fn stash_name(item: &ItemText, pack: &DataPack) -> Option<String> {
+    if item.base.as_ref().is_some_and(|base| *base != item.name) {
+        return None;
+    }
+    let name = exile_core::stash_ninja::english_name(&pack.items, &item.name);
+    crate::stash_ninja::layout()
+        .has_item(name)
+        .then(|| name.to_owned())
 }
 
 fn decide_screen<C>(
@@ -310,6 +347,7 @@ impl MenuState {
         self.omni = Some(OmniPress {
             join: OmniJoin {
                 rune_enabled: self.rune_target.is_some(),
+                stash_enabled: self.stash_ninja,
                 id,
                 generation,
                 profile,
@@ -497,9 +535,9 @@ impl MenuState {
             press.fallback,
             |_| (),
         );
-        if matches!(decision, Decision::Wait | Decision::WaitForGemHold) {
+        if matches!(decision, Decision::Wait | Decision::WaitForHold) {
             press.timer_armed = press.join.profile == OmniProfile::Immediate
-                && matches!(decision, Decision::WaitForGemHold);
+                && matches!(decision, Decision::WaitForHold);
             return MenuEffect::None;
         }
 
@@ -510,13 +548,14 @@ impl MenuState {
                 !capture_failed
             }
             Decision::Wait
-            | Decision::WaitForGemHold
+            | Decision::WaitForHold
             | Decision::Gem(_)
             | Decision::GemCut { .. }
             | Decision::OpenAnoints
             | Decision::AnointsStock { .. }
             | Decision::ItemMenu(_)
             | Decision::MapInfo { .. }
+            | Decision::StashNinja(_)
             | Decision::None => false,
         };
         if revalidate
@@ -575,6 +614,10 @@ impl MenuState {
                     capture,
                 }
             }
+            Decision::StashNinja(name) => MenuEffect::StashNinja {
+                name,
+                cursor: press.cursor,
+            },
             Decision::Tree => {
                 self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
                 MenuEffect::Tree
@@ -585,7 +628,7 @@ impl MenuState {
                 let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
                 self.search_effect(context, result, press, search)
             }
-            Decision::Wait | Decision::WaitForGemHold => unreachable!(),
+            Decision::Wait | Decision::WaitForHold => unreachable!(),
         }
     }
 

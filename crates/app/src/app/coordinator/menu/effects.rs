@@ -59,6 +59,7 @@ impl Coordinator {
             MenuEffect::Open(_)
                 | MenuEffect::Tree
                 | MenuEffect::RuneNinja { .. }
+                | MenuEffect::StashNinja { .. }
                 | MenuEffect::GuideSelect
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
@@ -74,6 +75,7 @@ impl Coordinator {
         if matches!(
             effect,
             MenuEffect::RuneNinja { .. }
+                | MenuEffect::StashNinja { .. }
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
@@ -427,6 +429,14 @@ impl Coordinator {
                 .slots
                 .borrow_mut()
                 .open(&mut self.menu_state, &mut self.paste_state),
+            MenuEffect::StashNinja { name, cursor } => {
+                self.paste_state.clear();
+                self.paste_state.popup = None;
+                if std::mem::take(&mut self.shown.search) {
+                    window::hide(self.menu_hwnd);
+                }
+                self.open_stash(cx, &name, cursor);
+            }
             MenuEffect::RuneNinja { id, capture } => {
                 self.paste_state.clear();
                 self.paste_state.popup = None;

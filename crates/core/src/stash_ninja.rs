@@ -1,9 +1,11 @@
 //! Exile-UI `modules/stash-ninja.ahk`(커밋 `1562a81`) 이식: 보관함 전용 탭 칸 좌표,
 //! 프로필 거름망, poe.ninja 탭별 시세.
 
-use crate::{game::Game, geometry::PhysicalPoint};
+use crate::{datapack::Items, game::Game, geometry::PhysicalPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub mod view;
 
 /// 상류 `data/global/[stash-ninja] tabs 2.json`. 출처와 라이선스는 같은 폴더의 NOTICE.
 pub const POE2_LAYOUT: &str = include_str!("../data/stash-ninja/tabs-poe2.json");
@@ -94,6 +96,76 @@ pub fn controller_offset(height: i32) -> (i32, i32) {
         (h * 173. / 720.).round() as i32 - (h / 30.).round() as i32,
         (h * 13. / 72.).round() as i32 - (h * 17. / 120.).round() as i32,
     )
+}
+
+/// 상류 주 반복문 989행: 커서가 보관함 패널(옮긴 양 포함) 안에 있을 때만 칸을 찾는다.
+pub fn in_panel(p: PhysicalPoint, height: i32, offset: (i32, i32)) -> bool {
+    (offset.0..=panel_width(height) + offset.0).contains(&p.x)
+        && (offset.1..=height + offset.1).contains(&p.y)
+}
+
+/// 상류 주 반복문 996~1011행: 커서 아래 첫 칸.
+pub fn hover(slots: &[Slot], p: PhysicalPoint) -> Option<usize> {
+    slots.iter().position(|slot| slot.contains(p))
+}
+
+/// 클립보드 이름을 배치 자료의 영어 이름으로 바꾼다. 한국어 클라이언트는 데이터 팩의
+/// 베이스 이름표로 찾고, 영어 이름이면 그대로 쓴다.
+pub fn english_name<'a>(items: &'a Items, name: &'a str) -> &'a str {
+    items
+        .bases
+        .values()
+        .find(|base| base.ko == name)
+        .map_or(name, |base| base.en.as_str())
+}
+
+/// 오버레이에 그릴 칸. 하위 탭 버튼은 늘 보이고, 아이템 칸은 프로필을 통과해야 한다.
+/// 커서가 아이템 칸 위에 있으면 그 칸만 남긴다(상류 `hidden`).
+pub fn visible_slots(
+    slots: &[Slot],
+    profile: Option<&Profile>,
+    price: impl Fn(&str) -> Price,
+    hover: Option<usize>,
+) -> Vec<usize> {
+    let hover_item = hover.filter(|&i| slots.get(i).is_some_and(|s| s.item_name().is_some()));
+    slots
+        .iter()
+        .enumerate()
+        .filter(|&(i, slot)| match &slot.kind {
+            SlotKind::Button { .. } => hover_item.is_none(),
+            SlotKind::Item { ninja_id, .. } => {
+                hover_item.is_none_or(|h| h == i)
+                    && profile.is_some_and(|p| p.passes(&price(ninja_id)))
+            }
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// 상류 `Stash_PriceHistory`의 오른쪽 숫자: 최고 상승, 마지막 값, 최저 하락(소수 한 자리).
+/// 상승이 없으면 최고는 0, 하락이 없으면 최저는 0이다.
+pub fn trend_summary(trend: &[f64]) -> [f64; 3] {
+    let up = trend.iter().copied().fold(0., f64::max);
+    let down = trend.iter().copied().fold(0., f64::min);
+    let last = trend.last().copied().unwrap_or(0.);
+    [round_to(up, 1), round_to(last, 1), round_to(down, 1)]
+}
+
+/// 상류는 0.0%인 최고·최저와 마지막 값과 같은 최고·최저를 비워 둔다.
+pub fn trend_labels(summary: [f64; 3]) -> [String; 3] {
+    let [up, last, down] = summary;
+    let text = |v: f64, hide: bool| {
+        if hide {
+            String::new()
+        } else {
+            format!("{v:.1}%")
+        }
+    };
+    [
+        text(up, up == 0. || up == last),
+        format!("{last:.1}%"),
+        text(down, down == 0. || down == last),
+    ]
 }
 
 /// 상류 하위 탭 버튼 크기(`vars.stash.buttons`, PoE2).

@@ -9,6 +9,7 @@ mod panels;
 mod qol;
 mod rune_ninja;
 mod settings_apply;
+mod stash_ninja;
 mod tray;
 
 use std::{
@@ -211,6 +212,7 @@ struct Coordinator {
     ready_menu: Option<MenuInput>,
     guide_mover: GuideMover,
     rune_ninja: crate::rune_ninja::RuneNinjaController,
+    stash: stash_ninja::StashState,
     menu_state: MenuState,
     paste_state: PasteState,
     attached: Option<Attached>,
@@ -730,6 +732,7 @@ pub(super) fn start(
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
         }),
+        stash: stash_ninja::StashState::default(),
         menu_state,
         paste_state: PasteState::default(),
         attached: None,

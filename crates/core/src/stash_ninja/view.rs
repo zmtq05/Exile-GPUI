@@ -1,0 +1,280 @@
+//! 열린 창고 탭 한 장면의 계산(상류 `Stash`, `Stash_PriceInfo`, `Stash_Hotkeys`).
+//! 좌표는 모두 게임 창 왼쪽 위 기준 물리 픽셀이다.
+
+use super::*;
+use crate::settings::StashNinjaSettings;
+
+/// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
+pub fn collect_group(
+    responses: Vec<(&str, Result<String, String>)>,
+) -> Result<BTreeMap<String, Price>, String> {
+    let mut prices = BTreeMap::new();
+    for (kind, response) in responses {
+        let rows = response
+            .and_then(|body| parse_overview(&body).map_err(|e| e.to_string()))
+            .map_err(|e| format!("{kind}: {e}"))?;
+        if rows.is_empty() {
+            return Err(format!("{kind}: 빈 응답"));
+        }
+        prices.extend(rows);
+    }
+    Ok(prices)
+}
+
+/// 커서가 보관함 패널 밖이면 칸을 찾지 않는다(상류 주 반복문 989행).
+pub fn hover_at(
+    slots: &[Slot],
+    point: PhysicalPoint,
+    height: i32,
+    offset: (i32, i32),
+) -> Option<usize> {
+    in_panel(point, height, offset)
+        .then(|| hover(slots, point))
+        .flatten()
+}
+
+/// 탭을 연 뒤 바뀌지 않는 값: 칸, 고른 프로필, 리그.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenTab {
+    pub tab: usize,
+    pub id: String,
+    pub slots: Vec<Slot>,
+    pub box_size: i32,
+    pub height: i32,
+    pub offset: (i32, i32),
+}
+
+impl OpenTab {
+    pub fn new(layout: &Layout, tab: usize, height: i32, controller: bool) -> Self {
+        let place = placement(&layout.tabs[tab], height, controller);
+        Self {
+            tab,
+            id: layout.tabs[tab].id.clone(),
+            slots: layout.tabs[tab].slots(place),
+            box_size: layout.tabs[tab].box_size(height),
+            height,
+            offset: place.offset,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn group(&self) -> &str {
+        price_group(&self.id)
+    }
+}
+
+/// 탭별 설정(간격·폴더)은 다음 단계에서 붙인다. 지금은 상류 기본값이다.
+pub fn placement(tab: &TabLayout, height: i32, controller: bool) -> Placement {
+    Placement {
+        height,
+        gap: tab.default_gap(height),
+        in_folder: false,
+        offset: if controller {
+            controller_offset(height)
+        } else {
+            (0, 0)
+        },
+    }
+}
+
+/// 옴니키를 누른 칸이 든 탭. 커서로 가리지 못하면 이름이 든 탭이 하나뿐일 때 그 탭을 연다.
+pub fn pick_tab(
+    layout: &Layout,
+    name: &str,
+    cursor: Option<PhysicalPoint>,
+    height: i32,
+    controller: bool,
+) -> Option<usize> {
+    cursor
+        .and_then(|p| layout.pick(name, p, |tab| placement(tab, height, controller)))
+        .or_else(|| {
+            let mut tabs = layout
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| tab.has_item(name));
+            let (index, _) = tabs.next()?;
+            tabs.next().is_none().then_some(index)
+        })
+}
+
+/// 배지 하나. 좌표는 게임 창 왼쪽 위 기준 물리 픽셀이다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Badge {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabButton {
+    pub x: i32,
+    pub y: i32,
+    pub size: i32,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileCell {
+    /// 1부터 센다. 숫자키와 같다.
+    pub number: usize,
+    pub unit: Unit,
+    pub top: Option<f64>,
+    pub bot: Option<f64>,
+    pub active: bool,
+}
+
+/// 커서 아래 아이템의 시세 상자(상류 `Stash_PriceInfo` 흐름 모드).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    pub x: i32,
+    pub y: i32,
+    pub name: String,
+    pub values: Vec<(Unit, String)>,
+    pub trend: Vec<f64>,
+    pub labels: [String; 3],
+}
+
+/// 창에 그릴 한 장면.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub badges: Vec<Badge>,
+    pub buttons: Vec<TabButton>,
+    pub profiles: Vec<ProfileCell>,
+    pub league: String,
+    pub detail: Option<Detail>,
+    pub height: i32,
+    pub offset: (i32, i32),
+    pub font: f32,
+}
+
+impl Frame {
+    /// 상류 `fSize2`.
+    pub fn small_font(&self) -> f32 {
+        (self.font - 3.).max(6.)
+    }
+
+    /// 상류 `fHeight2`: 작은 글자 줄 높이.
+    pub fn small_line(&self) -> i32 {
+        line_height(self.small_font())
+    }
+
+    pub fn line(&self) -> i32 {
+        line_height(self.font)
+    }
+}
+
+pub fn line_height(font: f32) -> i32 {
+    (font * 1.3).round() as i32
+}
+
+/// 상류 `Stash`와 `Stash_PriceInfo`를 한 장면으로 계산한다.
+#[allow(clippy::too_many_arguments)]
+pub fn frame(
+    open: &OpenTab,
+    profiles: &[Profile; 5],
+    current: Option<usize>,
+    prices: impl Fn(&str) -> Price,
+    hover: Option<usize>,
+    league: &str,
+    s: &StashNinjaSettings,
+    app_font: u32,
+) -> Frame {
+    let profile = current.and_then(|i| profiles.get(i));
+    let unit = profile.and_then(|p| p.unit).unwrap_or(Unit::Chaos);
+    let font = if s.font_size == 0 {
+        app_font
+    } else {
+        s.font_size
+    } as f32;
+    let small_line = line_height((font - 3.).max(6.));
+    let dbox = open.box_size;
+    let mut frame = Frame {
+        badges: Vec::new(),
+        buttons: Vec::new(),
+        profiles: Vec::new(),
+        league: league.into(),
+        detail: None,
+        height: open.height,
+        offset: open.offset,
+        font,
+    };
+    for i in visible_slots(&open.slots, profile, &prices, hover) {
+        let slot = &open.slots[i];
+        match &slot.kind {
+            SlotKind::Button { tab } => frame.buttons.push(TabButton {
+                x: slot.x,
+                y: slot.y,
+                size: slot.size,
+                active: tab == open.id(),
+            }),
+            SlotKind::Item { name, ninja_id } => {
+                let price = prices(ninja_id);
+                let badge = Badge {
+                    x: slot.x,
+                    y: slot.y + dbox - small_line,
+                    width: dbox,
+                    text: format!("{} ", badge_text(&price, unit)),
+                };
+                if hover == Some(i) {
+                    frame.detail = Some(detail(&badge, name, &price, s));
+                }
+                frame.badges.push(badge);
+            }
+        }
+    }
+    frame.profiles = profiles
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            Some(ProfileCell {
+                number: i + 1,
+                unit: p.unit?,
+                top: p.top,
+                bot: p.bot,
+                active: current == Some(i),
+            })
+        })
+        .collect();
+    frame
+}
+
+fn detail(badge: &Badge, name: &str, price: &Price, s: &StashNinjaSettings) -> Detail {
+    let values = [Unit::Chaos, Unit::Exalted, Unit::Divine]
+        .into_iter()
+        .filter(|&unit| unit != Unit::Exalted || s.show_exalt)
+        .map(|unit| (unit, format!("{:.2} ", price.value(unit))))
+        .collect();
+    let trend = if s.history {
+        price.trend.clone()
+    } else {
+        Vec::new()
+    };
+    Detail {
+        x: badge.x + badge.width,
+        y: badge.y,
+        name: name.into(),
+        values,
+        labels: trend_labels(trend_summary(&trend)),
+        trend,
+    }
+}
+
+/// 상류 `Stash_Hotkeys`: 켜진 프로필이고 지금과 다를 때만 바꾼다.
+pub fn digit_profile(
+    profiles: &[Profile; 5],
+    current: Option<usize>,
+    index: usize,
+) -> Option<usize> {
+    profiles
+        .get(index)
+        .filter(|p| p.unit.is_some() && current != Some(index))
+        .map(|_| index)
+}
+
+#[cfg(test)]
+mod tests;

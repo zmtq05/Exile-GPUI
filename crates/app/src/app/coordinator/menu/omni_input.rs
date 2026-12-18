@@ -41,6 +41,8 @@ impl Coordinator {
             self.rune_ninja.on_omni_press(input.generation, debug);
             let s = &self.settings.rune_ninja;
             self.menu_state.set_rune_ninja(s.enabled, s.controller_mode);
+            self.menu_state
+                .set_stash_ninja(self.settings.stash_ninja.enabled);
         } else if input.phase == ActionPhase::Release {
             self.rune_ninja.on_omni_release(cx, input.generation);
         }

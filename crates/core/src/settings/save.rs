@@ -125,6 +125,14 @@ color_stack = "FFFF00"
 color_unknown = "FF8000"
 autocorrect = ["ix ,lx =>1x ", "iox ,lox ,i0x ,l0x ,1ox =>10x ", "greatwolfs=>greatwolf's", "ofthe=>of the"]
 
+[stash_ninja]
+enabled = false
+league = ""         # 비우면 활성 리그 자동 선택
+controller_mode = false
+font_size = 0       # 0이면 앱 글자 크기
+history = true      # 7일 시세 흐름
+show_exalt = true   # 엑잘티드 오브 환산
+
 [app]
 auto_close_minutes = 0
 datapack_auto_restart = true  # 새 데이터 팩 자동 재시작

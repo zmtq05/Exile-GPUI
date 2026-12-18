@@ -161,6 +161,7 @@ impl HookThread {
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
+            overlay_escape: AtomicU64::default(),
             calibration: Default::default(),
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
@@ -299,6 +300,11 @@ impl HookHandle {
     /// 젬 세공 패널이 열려 있는 동안 키보드 훅에 패널 ID를 알린다.
     pub fn watch_gem_cut(&self, id: Option<u64>) {
         self.controls.watch_gem_cut(id);
+    }
+
+    /// ESC로 닫는 오버레이가 열려 있는 동안 키보드 훅에 그 ID를 알린다.
+    pub fn watch_overlay_escape(&self, id: Option<u64>) {
+        self.controls.watch_overlay_escape(id);
     }
 
     pub fn watch_calibration(&self, id: Option<u64>) {

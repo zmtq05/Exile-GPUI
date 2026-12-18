@@ -47,8 +47,6 @@ pub fn fetch_leagues(user_agent: &str) -> Result<Vec<NinjaLeague>, String> {
     parse_index_state_leagues(&body).map_err(|e| e.to_string())
 }
 pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, String> {
-    let _runtime = reqwest_client::runtime().enter();
-    let client = client(user_agent)?;
     let urls = POE2_EXCHANGE_CATEGORIES
         .iter()
         .map(|cat| {
@@ -60,11 +58,22 @@ pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, Str
             .map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let responses = block_on(futures::future::join_all(urls.iter().map(|(cat, url)| {
-        let client = &client;
-        async move { (*cat, get_async(client, url).await) }
-    })));
-    collect_prices(league, responses)
+    collect_prices(league, get_all(&urls, user_agent)?)
+}
+
+/// 주소들을 한꺼번에 받아 이름표와 함께 돌려준다.
+pub(crate) fn get_all<'a>(
+    urls: &[(&'a str, String)],
+    user_agent: &str,
+) -> Result<Vec<Fetched<'a>>, String> {
+    let _runtime = reqwest_client::runtime().enter();
+    let client = client(user_agent)?;
+    Ok(block_on(futures::future::join_all(urls.iter().map(
+        |(name, url)| {
+            let client = &client;
+            async move { (*name, get_async(client, url).await) }
+        },
+    ))))
 }
 #[test]
 fn empty_categories_fail() {
@@ -193,3 +202,6 @@ impl EconomyCache {
         }
     }
 }
+
+/// 주소 이름과 응답 본문 또는 오류.
+pub(crate) type Fetched<'a> = (&'a str, Result<String, String>);

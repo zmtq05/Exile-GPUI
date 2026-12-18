@@ -48,6 +48,7 @@ impl Coordinator {
         self.apply_log_path(cx).await;
         self.apply_map_tracker_switch(cx, previous.map_tracker.enabled);
         self.apply_rune_ninja(cx, &previous);
+        self.apply_stash_ninja(cx, &previous.stash_ninja);
         self.worker
             .set_paste_delay_ms(self.settings.timing.paste_delay_ms);
         let settings = &self.settings;

@@ -196,6 +196,7 @@ impl Coordinator {
         if changed {
             if !foreground {
                 self.rune_ninja.cancel(cx);
+                self.suspend_stash(cx);
             }
             self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
@@ -289,6 +290,7 @@ impl Coordinator {
                         current.rect = rect;
                         current.scale = scale;
                         log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
+                        self.close_stash(cx);
                     }
                 }
             }
@@ -336,6 +338,7 @@ impl Coordinator {
 
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.close_all(cx);
+        self.close_stash(cx);
         let current = self.attached.take().expect("attached");
         self.health.reset_detached();
         self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
@@ -610,6 +613,9 @@ impl Coordinator {
         }
         if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
             self.load_rune_cache(cx);
+        }
+        if active_game == GameKind::Poe2 && self.settings.stash_ninja.enabled {
+            self.load_stash_cache(cx);
         }
         self.health.game_restart_failed = restart_failure_after_attachment(
             self.health.game_restart_failed,

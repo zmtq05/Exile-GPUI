@@ -245,6 +245,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         } else {
             0
         };
+        let overlay_escape_id = if event.index == ESC_SCAN {
+            state.controls.overlay_escape_id()
+        } else {
+            0
+        };
         let was_alt_held =
             alt && gem_cut_id != 0 && state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
         let tree_close_pressed = mode == Mode::Default
@@ -265,7 +270,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 event,
                 state.game_foreground,
                 mode == Mode::Default && menu_id == 0,
-                escape_menu_id != 0 || gem_cut_id != 0,
+                escape_menu_id != 0 || gem_cut_id != 0 || overlay_escape_id != 0,
                 &mut accepts_input,
             ) {
             match effect {
@@ -277,6 +282,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 EscapeEffect::Open => state.emit(HookEvent::EscapeLongPress),
                 EscapeEffect::Dismiss if gem_cut_id != 0 => {
                     state.emit(HookEvent::GemCutEscape { id: gem_cut_id });
+                }
+                EscapeEffect::Dismiss if escape_menu_id == 0 => {
+                    state.emit(HookEvent::OverlayEscape {
+                        id: overlay_escape_id,
+                    });
                 }
                 EscapeEffect::Dismiss => {
                     state.emit(HookEvent::DismissEscapeMenu { id: escape_menu_id });

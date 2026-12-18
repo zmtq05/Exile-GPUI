@@ -21,6 +21,7 @@ mod preset_bar;
 mod reorder;
 mod rows;
 mod rune_ninja;
+mod stash_ninja;
 pub(super) use rune_ninja::RunePage;
 mod search;
 mod state;
@@ -258,6 +259,7 @@ impl SettingsWindow {
             SettingsSection::CheatSheets => !settings.cheatsheets.enabled,
             SettingsSection::Qol => !settings.qol.notepad_enabled && !settings.qol.alarm_enabled,
             SettingsSection::RuneNinja => !settings.rune_ninja.enabled,
+            SettingsSection::StashNinja => !settings.stash_ninja.enabled,
             SettingsSection::Anoints => !settings.anoints.enabled,
             SettingsSection::ChatMacros => !settings.chat_macros.enabled,
             _ => false,

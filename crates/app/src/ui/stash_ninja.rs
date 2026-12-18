@@ -1,0 +1,321 @@
+//! 창고 시세 오버레이: 게임 창 전체를 덮는 클릭 통과 창에 배지, 하위 탭 버튼, 프로필 막대,
+//! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
+
+use super::theme;
+use crate::overlay::{OverlayWindow, open_overlay};
+use exile_core::{
+    geometry::PhysicalRect,
+    stash_ninja::{
+        Unit,
+        view::{Detail, Frame, ProfileCell},
+    },
+};
+use exile_platform::window::WindowMode;
+use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Window, div, prelude::*, px};
+
+/// 단위 이름. 상류는 화폐 그림을 쓰지만 게임 그림을 싣지 않고 글자로 적는다.
+fn unit_label(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Chaos => "카오스",
+        Unit::Exalted => "엑잘",
+        Unit::Divine => "디바인",
+        Unit::Trend => "%",
+    }
+}
+
+struct View {
+    frame: Frame,
+    scale: f32,
+}
+
+impl View {
+    fn px(&self, v: i32) -> gpui::Pixels {
+        px(v as f32 / self.scale)
+    }
+
+    fn text(&self, size: f32) -> gpui::Pixels {
+        px(size / self.scale)
+    }
+
+    fn boxed(&self, x: i32, y: i32, w: i32, h: i32) -> gpui::Div {
+        div()
+            .absolute()
+            .left(self.px(x))
+            .top(self.px(y))
+            .w(self.px(w))
+            .h(self.px(h))
+            .border_1()
+    }
+
+    fn profile(&self, cell: &ProfileCell, x: i32, y: i32, w: i32) -> AnyElement {
+        let f = &self.frame;
+        let (text, fill) = if cell.active {
+            (theme::STASH_TEXT, theme::STASH_FILL)
+        } else {
+            (theme::STASH_WHITE, theme::INK)
+        };
+        let limit = |value: Option<f64>| {
+            value.map(|v| {
+                div()
+                    .px(self.px(2))
+                    .bg(theme::INK)
+                    .border_1()
+                    .border_color(theme::STASH_WHITE)
+                    .child(format!("{v}"))
+            })
+        };
+        div()
+            .absolute()
+            .left(self.px(x))
+            .top(self.px(y))
+            .w(self.px(w))
+            .child(
+                div()
+                    .h(self.px(f.line()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(fill)
+                    .text_color(text)
+                    .border_1()
+                    .border_color(theme::STASH_WHITE)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(self.text(f.font))
+                    .child(cell.number.to_string()),
+            )
+            .child(
+                div()
+                    .h(self.px(w))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .items_start()
+                    .bg(theme::INK)
+                    .border_1()
+                    .border_color(theme::STASH_WHITE)
+                    .text_size(self.text(f.small_font()))
+                    .child(limit(cell.top).unwrap_or_else(div))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .child(unit_label(cell.unit)),
+                    )
+                    .child(limit(cell.bot).unwrap_or_else(div)),
+            )
+            .into_any_element()
+    }
+
+    fn detail(&self, d: &Detail) -> AnyElement {
+        let f = &self.frame;
+        let pad = (f.font * 0.6).round() as i32;
+        let row = f.line();
+        let values = div()
+            .flex()
+            .flex_col()
+            .children(d.values.iter().map(|(unit, text)| {
+                div()
+                    .h(self.px(row))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(self.px(pad / 2))
+                    .child(text.clone())
+                    .child(div().text_color(theme::MUTED_TEXT).child(unit_label(*unit)))
+            }));
+        let mut body = div()
+            .flex()
+            .gap(self.px(pad))
+            .p(self.px(pad))
+            .bg(theme::INK)
+            .border_1()
+            .border_color(theme::STASH_WHITE)
+            .child(values);
+        if !d.trend.is_empty() {
+            let height = row * d.values.len() as i32 - pad;
+            body = body
+                .child(self.sparkline(&d.trend, height.max(row), pad))
+                .child(
+                    div().flex().flex_col().justify_between().children(
+                        d.labels
+                            .iter()
+                            .zip([
+                                theme::STASH_TREND_UP,
+                                theme::STASH_TREND_LAST,
+                                theme::STASH_TREND_DOWN,
+                            ])
+                            .map(|(label, color)| div().text_color(color).child(label.clone())),
+                    ),
+                );
+        }
+        div()
+            .absolute()
+            .left(self.px(d.x))
+            .top(self.px(d.y))
+            .flex()
+            .flex_col()
+            .text_color(theme::STASH_WHITE)
+            .text_size(self.text(f.font))
+            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .bg(theme::INK)
+                    .border_1()
+                    .border_color(theme::STASH_WHITE)
+                    .text_size(self.text(f.small_font()))
+                    .child(d.name.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// 상류 `Stash_PriceHistory`: 가운데 흰 선 위아래로 변동률 막대를 그린다.
+    fn sparkline(&self, data: &[f64], height: i32, slice: i32) -> AnyElement {
+        let max = data.iter().fold(0f64, |m, v| m.max(v.abs())).max(1.);
+        let half = height / 2;
+        let scaled = f64::from(half) / max;
+        let last = data.len() - 1;
+        let bar = |i: usize, value: f64| -> AnyElement {
+            let h = (value.abs() * scaled).round() as i32;
+            let color: Rgba = if i == last {
+                theme::STASH_TREND_LAST
+            } else if value >= 0. {
+                theme::STASH_TREND_UP
+            } else {
+                theme::STASH_TREND_DOWN
+            };
+            let top = if value < 0. { half + 1 } else { half - h };
+            div()
+                .absolute()
+                .left(self.px(i as i32 * slice))
+                .top(self.px(top))
+                .w(self.px(slice))
+                .h(self.px(h))
+                .bg(color)
+                .into_any_element()
+        };
+        div()
+            .relative()
+            .w(self.px(data.len() as i32 * slice))
+            .h(self.px(height))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(self.px(half - 1))
+                    .w_full()
+                    .h(self.px(2))
+                    .bg(theme::STASH_WHITE),
+            )
+            .children(data.iter().enumerate().map(|(i, &v)| bar(i, v)))
+            .into_any_element()
+    }
+}
+
+impl Render for View {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let f = &self.frame;
+        let small = f.small_line();
+        let width = exile_core::stash_ninja::panel_width(f.height);
+        let column = width / 10;
+        let count = f.profiles.len() as i32;
+        let bar_x = width / 2 - count * column / 2 + f.offset.0;
+        let bar_y = (f64::from(f.height) * 0.8) as i32 + f.offset.1 - column - f.line();
+        let mut root = div()
+            .size_full()
+            .relative()
+            .font_family(theme::FONT_FAMILY)
+            .text_color(theme::STASH_WHITE)
+            .text_size(self.text(f.small_font()));
+        for b in &f.buttons {
+            let inset = 4.min(b.size / 4);
+            root = root.child(
+                self.boxed(b.x, b.y, b.size, b.size)
+                    .border_color(theme::STASH_WHITE)
+                    .bg(if b.active {
+                        theme::STASH_FILL
+                    } else {
+                        theme::INK
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .left(self.px(inset))
+                            .top(self.px(inset))
+                            .w(self.px(b.size - inset * 2))
+                            .h(self.px(b.size - inset * 2))
+                            .border_1()
+                            .border_color(theme::STASH_WHITE),
+                    ),
+            );
+        }
+        for b in &f.badges {
+            root = root.child(
+                self.boxed(b.x, b.y, b.width, small)
+                    .border_color(theme::INK)
+                    .bg(theme::STASH_FILL)
+                    .text_color(theme::STASH_TEXT)
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .overflow_hidden()
+                    .child(b.text.clone()),
+            );
+        }
+        for (i, cell) in f.profiles.iter().enumerate() {
+            root = root.child(self.profile(cell, bar_x + i as i32 * column, bar_y, column));
+        }
+        root = root.child(
+            div()
+                .absolute()
+                .left(self.px(bar_x))
+                .top(self.px(bar_y + f.line() + column))
+                .px(self.px(4))
+                .bg(theme::INK)
+                .border_1()
+                .border_color(theme::STASH_WHITE)
+                .text_color(theme::STASH_TREND_UP)
+                .text_size(self.text(f.font))
+                .child(format!("리그: {}", f.league)),
+        );
+        if let Some(detail) = &f.detail {
+            root = root.child(self.detail(detail));
+        }
+        root
+    }
+}
+
+pub(crate) struct StashNinjaWindow(OverlayWindow<View>);
+
+impl StashNinjaWindow {
+    /// `client`는 게임 창 바깥 화면 물리 좌표다. 창은 클릭을 통과시킨다.
+    pub fn open(
+        cx: &mut AsyncApp,
+        client: PhysicalRect,
+        scale: f32,
+        frame: Frame,
+    ) -> anyhow::Result<Self> {
+        cx.update(|cx| {
+            open_overlay(cx, WindowMode::Passive, client, scale, true, |_, _| View {
+                frame,
+                scale,
+            })
+        })
+        .map(Self)
+    }
+
+    pub fn update(&self, cx: &mut AsyncApp, frame: Frame) {
+        let _ = self.0.handle().update(cx, |view, _, cx| {
+            if view.frame != frame {
+                view.frame = frame;
+                cx.notify();
+            }
+        });
+    }
+
+    pub fn close(self, cx: &mut AsyncApp) {
+        self.0.close(cx)
+    }
+}

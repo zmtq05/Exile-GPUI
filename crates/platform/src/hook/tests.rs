@@ -67,6 +67,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
+                overlay_escape: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
@@ -557,6 +558,28 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
     assert!(key_input(ESC_SCAN, true, 100));
     assert_eq!(rx.try_recv(), Ok(HookEvent::GemCutEscape { id: 72 }));
     controls.gem_cut.store(0, Ordering::Release);
+    assert!(key_input(ESC_SCAN, true, 120));
+    assert!(key_input(ESC_SCAN, false, 130));
+    with_state(|s| {
+        emit_deadlines(s, 400);
+        assert!(s.pending_key_taps.is_empty());
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn escape_closes_the_watched_overlay_after_the_escape_menu() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_overlay_escape(Some(41));
+    controls.escape_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    key_input(ESC_SCAN, false, 105);
+    controls.escape_menu.clear();
+    assert!(key_input(ESC_SCAN, true, 110));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
+    key_input(ESC_SCAN, false, 115);
+    controls.watch_overlay_escape(None);
     assert!(key_input(ESC_SCAN, true, 120));
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
