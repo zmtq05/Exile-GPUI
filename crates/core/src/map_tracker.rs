@@ -1015,7 +1015,10 @@ impl MapTracker {
             }
             LogEvent::PermanentReward { .. }
             | LogEvent::LevelUp { .. }
-            | LogEvent::WebRoot { .. } => false,
+            | LogEvent::WebRoot { .. }
+            | LogEvent::HideoutSpawned
+            | LogEvent::InfamousMercenary
+            | LogEvent::GraftbloodWarning => false,
         }
     }
 

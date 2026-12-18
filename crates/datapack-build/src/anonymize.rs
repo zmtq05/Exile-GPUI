@@ -124,7 +124,17 @@ pub fn anonymize_range(
                     write!(output, " with seed {seed}").expect("writing to String");
                 }
             }
-            LogEvent::NpcDialogue { .. } => continue,
+            LogEvent::HideoutSpawned => {
+                write!(
+                    output,
+                    "{header}] {}",
+                    exile_core::map_events::HIDEOUT_SPAWN_PREFIX
+                )
+                .expect("writing to String");
+            }
+            LogEvent::NpcDialogue { .. }
+            | LogEvent::InfamousMercenary
+            | LogEvent::GraftbloodWarning => continue,
             LogEvent::AreaEntered { .. } => continue,
             LogEvent::PlayerDeath | LogEvent::PermanentReward { .. } => continue,
         }

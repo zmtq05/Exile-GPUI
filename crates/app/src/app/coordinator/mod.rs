@@ -2,6 +2,7 @@ mod attachment;
 mod calibration;
 mod lab;
 mod lifecycle;
+mod map_events;
 mod map_tracker;
 mod menu;
 mod overlays;
@@ -180,6 +181,7 @@ struct Coordinator {
     app_file: PathBuf,
     campaign_runs_file: PathBuf,
     map: MapTracking,
+    map_events: exile_core::map_events::MapEvents,
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
@@ -640,6 +642,7 @@ pub(super) fn start(
             tracker: map_tracker,
             history: map_history,
         },
+        map_events: Default::default(),
         settings,
         tray,
         model,

@@ -489,6 +489,8 @@ enum MenuInput {
         input_age: Option<Duration>,
     },
     StartPatch(Option<String>),
+    /// 은신처 알림을 확인할 시각이 됐다. [`exile_core::map_events::MapEvents::hideout_due`]의 번호.
+    MapEventDue(u64),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
     GuideSize(PhysicalSize),
     GuideDragStart(PhysicalPoint),

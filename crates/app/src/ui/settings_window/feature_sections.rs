@@ -1,4 +1,6 @@
-use exile_core::{cheatsheets::SheetTab, map_tracker::LeagueMechanic, settings::SettingKey};
+use exile_core::{
+    cheatsheets::SheetTab, game::Game, map_tracker::LeagueMechanic, settings::SettingKey,
+};
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
 
@@ -9,6 +11,7 @@ use crate::ui::{
     widgets::{self, ButtonKind, is_left_click},
 };
 
+const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 이식 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 이식 피는 카카오 클라이언트의 로그 문구를 아직 확인하지 못해 알리지 못할 수 있습니다.";
 const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
 
 impl SettingsWindow {
@@ -61,6 +64,9 @@ impl SettingsWindow {
                 )
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
+            .when(self.edits.pending.game() == Game::Poe1, |section| {
+                section.child(self.map_events_card(scale, cx))
+            })
             .child(self.map_notes_card(scale, cx))
             .child(
                 widgets::settings_card_rows(
@@ -97,6 +103,45 @@ impl SettingsWindow {
                 )
                 .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
             )
+    }
+
+    /// 업스트림 map-event notifications. 맵핑 트래커를 꺼도 동작하므로 흐리게 하지 않는다.
+    fn map_events_card(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let events = &self.edits.pending.pending().map_events;
+        let hideout_tiers = [
+            (SettingKey::MapEventHideoutT1, events.hideout_t1),
+            (SettingKey::MapEventHideoutT2, events.hideout_t2),
+            (SettingKey::MapEventHideoutT3, events.hideout_t3),
+        ]
+        .map(|(key, checked)| {
+            self.toggle_row_enabled(key, key.label(), checked, events.hideout, scale, cx)
+        });
+        widgets::settings_card_rows(
+            [self.toggle_row(
+                SettingKey::MapEventHideout,
+                SettingKey::MapEventHideout.label(),
+                events.hideout,
+                scale,
+                cx,
+            )]
+            .into_iter()
+            .chain(hideout_tiers)
+            .chain(
+                [
+                    (SettingKey::MapEventInfamous, events.infamous),
+                    (SettingKey::MapEventGraftblood, events.graftblood),
+                ]
+                .map(|(key, checked)| self.toggle_row(key, key.label(), checked, scale, cx)),
+            )
+            .chain([widgets::settings_card_row(theme, scale)
+                .debug_selector(|| "settings-map-events-note".into())
+                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_color(theme::DIM_TEXT)
+                .child(MAP_EVENTS_NOTE)]),
+            theme,
+            scale,
+        )
     }
 
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {

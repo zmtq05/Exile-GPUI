@@ -437,3 +437,46 @@ fn generic_reward_notices_reject_zero_unknown_or_unnumbered_rewards() {
         );
     }
 }
+
+#[test]
+fn map_event_lines_become_events_without_their_text() {
+    use exile_core::map_events::{GRAFTBLOOD_MARKS, HIDEOUT_SPAWN_PREFIX, MERCENARY_GREETINGS};
+
+    let header = "2026/01/01 00:00:00 1 00000000";
+    assert_eq!(
+        parse_line(&format!(
+            "{header} [DEBUG Client 1] {HIDEOUT_SPAWN_PREFIX} SyntheticHideout"
+        )),
+        Some(LogEvent::HideoutSpawned)
+    );
+    assert_eq!(
+        parse_line(&format!(
+            "{header} [INFO Client 1] Example, the Bardiyan: {}",
+            MERCENARY_GREETINGS[0]
+        )),
+        Some(LogEvent::InfamousMercenary)
+    );
+    assert_eq!(
+        parse_line(&format!(
+            "{header} [INFO Client 1] Example: {}",
+            MERCENARY_GREETINGS[0]
+        )),
+        Some(LogEvent::NpcDialogue {
+            speaker: "Example".into()
+        })
+    );
+    assert_eq!(
+        parse_line(&format!(
+            "{header} [INFO Client 1] : Your {} are almost full.",
+            GRAFTBLOOD_MARKS[0]
+        )),
+        Some(LogEvent::GraftbloodWarning)
+    );
+    for chat in ["#", "@", "%", "&", "$"] {
+        let line = format!(
+            "{header} [INFO Client 1] {chat}Example: {}",
+            GRAFTBLOOD_MARKS[0]
+        );
+        assert_eq!(parse_line(&line), None, "{line}");
+    }
+}

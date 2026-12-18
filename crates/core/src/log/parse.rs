@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::{ids::AreaId, permanent_bonuses::RewardKind};
+use crate::{ids::AreaId, map_events, permanent_bonuses::RewardKind};
 
 /// 캐릭터명과 일반 채팅의 캐릭터명일 수 있는 `speaker`는 로그에 남기지 않는다.
 /// 이 필드들은 `Debug` 출력에서도 숨긴다.
@@ -31,6 +31,12 @@ pub enum LogEvent {
     WebRoot {
         patch: String,
     },
+    /// PoE1 맵에 은신처가 생겼다는 디버그 줄. 어느 맵인지는 직전 [`LogEvent::AreaGenerated`]로 안다.
+    HideoutSpawned,
+    /// 악명 높은 용병이 처음 말을 걸었다. 문구는 [`crate::map_events`]가 정한다.
+    InfamousMercenary,
+    /// 장착한 이식물의 이식 피가 거의 찼다는 경고. 문구는 [`crate::map_events`]가 정한다.
+    GraftbloodWarning,
 }
 
 impl std::fmt::Debug for LogEvent {
@@ -63,6 +69,9 @@ impl std::fmt::Debug for LogEvent {
                 .finish_non_exhaustive(),
             Self::NpcDialogue { .. } => f.debug_struct("NpcDialogue").finish_non_exhaustive(),
             Self::WebRoot { patch } => f.debug_struct("WebRoot").field("patch", patch).finish(),
+            Self::HideoutSpawned => f.write_str("HideoutSpawned"),
+            Self::InfamousMercenary => f.write_str("InfamousMercenary"),
+            Self::GraftbloodWarning => f.write_str("GraftbloodWarning"),
         }
     }
 }
@@ -81,6 +90,9 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
     let msg = suffix
         .strip_prefix(' ')
         .or_else(|| suffix.split_once("] ").map(|(_, msg)| msg))?;
+    if !msg.starts_with(CHAT_PREFIXES) && map_events::is_graftblood_warning(msg) {
+        return Some(LogEvent::GraftbloodWarning);
+    }
     match *msg.as_bytes().first()? {
         b'G' => parse_area(msg).or_else(|| parse_npc_dialogue(msg)),
         b':' => parse_notice(msg.strip_prefix(": ")?),
@@ -89,12 +101,16 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
                 patch: patch.to_owned(),
             })
             .or_else(|| parse_npc_dialogue(msg)),
+        b'S' if msg.starts_with(map_events::HIDEOUT_SPAWN_PREFIX) => Some(LogEvent::HideoutSpawned),
         _ => parse_npc_dialogue(msg),
     }
 }
 
+/// 채팅 채널 표시와 화자가 없는 줄의 첫 글자. 이런 줄은 NPC 대사나 게임 알림이 아니다.
+const CHAT_PREFIXES: [char; 7] = ['#', '@', '$', '%', '&', '[', '<'];
+
 fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
-    if msg.starts_with(['#', '@', '$', '%', '&', '[', '<']) {
+    if msg.starts_with(CHAT_PREFIXES) {
         return None;
     }
     const MAX_SPEAKER: usize = 64;
@@ -105,6 +121,9 @@ fn parse_npc_dialogue(msg: &str) -> Option<LogEvent> {
         || speaker.chars().any(char::is_control)
     {
         return None;
+    }
+    if map_events::is_infamous_mercenary(speaker, &msg[speaker.len() + 2..]) {
+        return Some(LogEvent::InfamousMercenary);
     }
     Some(LogEvent::NpcDialogue {
         speaker: speaker.to_owned(),

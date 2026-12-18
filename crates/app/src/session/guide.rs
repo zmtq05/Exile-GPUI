@@ -367,7 +367,11 @@ impl Session {
                 }
                 runtime.dirty = true;
             }
-            LogEvent::AreaEntered { .. } | LogEvent::NpcDialogue { .. } => {}
+            LogEvent::AreaEntered { .. }
+            | LogEvent::NpcDialogue { .. }
+            | LogEvent::HideoutSpawned
+            | LogEvent::InfamousMercenary
+            | LogEvent::GraftbloodWarning => {}
             LogEvent::PlayerDeath => {}
             LogEvent::PermanentReward {
                 character,
