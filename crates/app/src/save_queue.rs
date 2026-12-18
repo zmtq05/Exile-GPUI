@@ -56,7 +56,7 @@ struct CsvBatch {
     partial: Option<PartialCsvWrite>,
     header: String,
     rows: String,
-    /// Applied in order after `rows`, to rows still in memory or else to the file.
+    /// Applied in order to the file after `rows` are appended.
     edits: Vec<CsvEdit>,
 }
 
@@ -147,16 +147,6 @@ fn write_csv_batch(
 }
 
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
-    if batch.partial.is_none() {
-        let rows = &mut batch.rows;
-        batch.edits.retain(|edit| match edit(rows) {
-            Some(edited) => {
-                *rows = edited;
-                false
-            }
-            None => true,
-        });
-    }
     if batch.partial.is_some() || !batch.rows.is_empty() {
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -353,7 +343,7 @@ impl SaveQueue {
         self.enqueue(path, Operation::AppendCsv(CsvBatch::from_csv(csv)));
     }
 
-    /// Runs after every row appended before it. A row still queued is edited before it is written.
+    /// Rewrites the file after every row queued for it, including rows queued later, is appended.
     pub(crate) fn edit_csv(&self, path: PathBuf, edit: CsvEdit) {
         self.enqueue(
             path,
@@ -598,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn csv_edits_rewrite_queued_rows_before_writing_and_saved_rows_after() {
+    fn csv_edits_rewrite_the_file_after_queued_rows_are_appended() {
         let dir = TempDir::new();
         let path = dir.0.join("map-runs.csv");
         fs::write(&path, "\u{FEFF}date,total\nsaved,1:00\n").unwrap();
