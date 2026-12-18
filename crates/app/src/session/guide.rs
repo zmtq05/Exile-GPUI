@@ -274,7 +274,7 @@ impl Session {
         }
     }
 
-    fn observe_poe2_level(&mut self, character: &str, new_start: bool) {
+    fn observe_poe2_level(&mut self, character: &str, new_start: bool) -> bool {
         let bound = self.active_state().character_name.as_str();
         let will_bind = bound.is_empty();
         if new_start {
@@ -299,24 +299,22 @@ impl Session {
                     .as_ref()
                     .is_none_or(|area| !self.pack.names.areas.contains_key(area))
             {
-                return;
+                return false;
             }
             // Level notices do not say whether the name belongs to this client.
             if !will_bind
                 && character != bound
                 && !self.poe2_log_identity.known.contains_key(character)
             {
-                return;
+                return false;
             }
         }
         self.poe2_log_identity.observed = Some(character.to_owned());
         self.pending_character
             .take_if(|pending| pending.name != character);
+        !new_start
     }
 
-    // An anonymous event cannot identify a bound slot during a new-run offer or
-    // before the starting character's first level notice. A name can identify the old
-    // slot unless the waiting character has the same name.
     fn active_slot_tracks(&self, character: Option<&str>) -> bool {
         let bound = &self.active_state().character_name;
         match character {
@@ -330,6 +328,7 @@ impl Session {
             }
             None => {
                 self.pending_character.is_none()
+                    && !self.change_character_on_level
                     && (!self.awaiting_start_level || bound.is_empty())
                     && self
                         .poe2_log_identity
@@ -348,6 +347,30 @@ impl Session {
         self.poe2_log_identity.known.len() == 1
             && self.poe2_log_identity.known.contains_key(bound)
             && self.poe2_log_binding_matches(bound)
+    }
+
+    fn has_unlinked_poe2_character(&self) -> bool {
+        self.poe2_log_identity
+            .known
+            .values()
+            .any(|binding| matches!(binding, Poe2SlotBinding::Unlinked))
+    }
+
+    fn track_active_guide_area(&mut self, area: &AreaId, now: u32) {
+        if self.last_area() == Some(area) {
+            return;
+        }
+        let lookahead = self.lookahead;
+        self.navigate(|progress, view, pack| {
+            progress.on_area(area, now, view, &pack.names.areas, lookahead)
+        });
+        let runtime = self.bank.current_mut();
+        match &mut runtime.progress.last_area {
+            Some(last) if last == area => {}
+            Some(last) => last.0.clone_from(&area.0),
+            None => runtime.progress.last_area = Some(area.clone()),
+        }
+        runtime.dirty = true;
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
@@ -382,7 +405,8 @@ impl Session {
                 if !self.guide_enabled {
                     return;
                 }
-                let slot_follows = self.active_slot_tracks(None);
+                let slot_follows =
+                    self.active_slot_tracks(None) && !self.has_unlinked_poe2_character();
                 if slot_follows {
                     self.campaign_enter_area(area);
                 }
@@ -392,20 +416,9 @@ impl Session {
                 } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
                     self.vendor_visible_at = None;
                 }
-                if !slot_follows || self.last_area() == Some(area) {
-                    return;
+                if slot_follows {
+                    self.track_active_guide_area(area, now);
                 }
-                let lookahead = self.lookahead;
-                self.navigate(|progress, view, pack| {
-                    progress.on_area(area, now, view, &pack.names.areas, lookahead)
-                });
-                let runtime = self.bank.current_mut();
-                match &mut runtime.progress.last_area {
-                    Some(last) if last == area => {}
-                    Some(last) => last.0.clone_from(&area.0),
-                    None => runtime.progress.last_area = Some(area.clone()),
-                }
-                runtime.dirty = true;
             }
             LogEvent::AreaEntered { .. } | LogEvent::NpcDialogue { .. } => {}
             LogEvent::PlayerDeath => {}
@@ -429,11 +442,38 @@ impl Session {
                 let new_start = std::mem::take(&mut self.awaiting_start_level)
                     && self.guide_enabled
                     && matches!(*level, 1 | 2);
-                if new_start {
+                let manual = std::mem::take(&mut self.change_character_on_level)
+                    && self.bank.current().writable;
+                if manual
+                    && let Some((&slot, _)) = self.bank.entries.iter().find(|(slot, runtime)| {
+                        **slot != self.bank.active && runtime.state.character_name == *character
+                    })
+                {
+                    let epoch = self.bank.epoch(slot).expect("existing slot");
+                    self.poe2_log_identity
+                        .known
+                        .entry(character.clone())
+                        .or_insert(Poe2SlotBinding::BoundTo { slot, epoch });
+                    self.poe2_log_identity.observed = Some(character.clone());
+                    self.notices.push(UiNotice::new(
+                        "character-already-linked",
+                        format!(
+                            "이미 {slot}번 빌드에 연결된 캐릭터입니다. {}에서 그 빌드를 선택하세요",
+                            crate::copy::feature::GUIDE_SELECT
+                        ),
+                        NoticeLevel::Info,
+                    ));
+                    return;
+                }
+                if new_start || manual {
                     self.pending_character = None;
                 }
-                if self.game() == Game::Poe2 {
-                    self.observe_poe2_level(character, new_start);
+                let confirmed_area =
+                    self.game() == Game::Poe2 && self.observe_poe2_level(character, new_start);
+                if manual {
+                    self.other_characters.clear();
+                    self.clear_vendor_alert();
+                    self.bind_character(character, *level);
                 }
                 if let Some(pending) = self
                     .pending_character
@@ -446,7 +486,7 @@ impl Session {
                 // A new character on a slot that already has one: leave the slot as it is
                 // until the player restarts its build or picks another slot.
                 let unbound = self.active_state().character_name.is_empty();
-                if new_start && !unbound {
+                if new_start && !unbound && !manual {
                     self.offer_new_run(character.clone(), *level);
                     return;
                 }
@@ -477,6 +517,14 @@ impl Session {
                 runtime.dirty = true;
                 if let Some(notice) = pob_level_up(runtime, &self.pack, *level) {
                     self.notices.push(notice);
+                }
+                if self.guide_enabled
+                    && confirmed_area
+                    && self.has_unlinked_poe2_character()
+                    && self.active_slot_tracks(None)
+                    && let Some(area) = self.last_observed_area.clone()
+                {
+                    self.track_active_guide_area(&area, now);
                 }
                 if self.game() == Game::Poe2 {
                     self.vendor_level = Some(*level);

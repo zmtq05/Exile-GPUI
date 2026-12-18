@@ -284,6 +284,7 @@ pub struct Session {
     /// until the player restarts a build for it or picks a slot it can take.
     pending_character: Option<PendingCharacter>,
     pending_tokens: u64,
+    change_character_on_level: bool,
     poe2_log_identity: Poe2LogIdentity,
 }
 
@@ -426,6 +427,7 @@ impl Session {
             other_characters: Default::default(),
             pending_character: None,
             pending_tokens: 0,
+            change_character_on_level: false,
             poe2_log_identity: Poe2LogIdentity::default(),
         };
         session.refresh_guide_page_warning();
@@ -696,6 +698,7 @@ impl Session {
         if self.bank.active != slot {
             self.stop_campaign_timer();
             self.bank.active = slot;
+            self.change_character_on_level = false;
             self.vendor_level = None;
             self.current_area_level = None;
             self.awaiting_start_level = false;
@@ -878,6 +881,7 @@ impl Session {
         self.bank.entries.insert(token.slot, runtime);
         self.notices.extend(notices);
         if self.bank.active == token.slot {
+            self.change_character_on_level = false;
             self.refresh_guide_page_warning();
             self.advance_view();
             // The slot now holds another build, so an earlier restart offer must not reset it.
@@ -897,6 +901,7 @@ impl Session {
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
         if deleting_active {
+            self.change_character_on_level = false;
             self.vendor_level = None;
             self.current_area_level = None;
             self.awaiting_start_level = false;

@@ -1151,7 +1151,6 @@ fn rewards_resume_when_the_bound_character_levels_up_in_combat() {
     ] {
         let mut session = reward_test_waiting_for_slot("FixtureNext");
         let offer = session.pending_new_run_token().unwrap();
-        let last_area = session.last_area().cloned();
         assert_eq!(new_character_notices(&mut session).len(), 1);
         session.reset_log_status();
         reward_test_enter(&mut session, "G1_12");
@@ -1175,7 +1174,7 @@ fn rewards_resume_when_the_bound_character_levels_up_in_combat() {
             "FixtureOwner(Fixture) 님이 13레벨이 되었습니다",
         );
         assert_eq!(has_bonus(&session), initial, "no reward replay");
-        assert_eq!(session.last_area(), last_area.as_ref(), "no area replay");
+        assert_eq!(session.last_area(), Some(&AreaId::from("G1_12")));
 
         session.take_slot_saves();
         reward_test_notice(&mut session, notice);
@@ -1187,7 +1186,7 @@ fn rewards_resume_when_the_bound_character_levels_up_in_combat() {
             "the old offer is stale"
         );
         reward_test_enter(&mut session, "G1_2");
-        assert_eq!(session.last_area(), Some(&AreaId::from("G1_2")));
+        assert_eq!(session.last_area(), Some(&AreaId::from("G1_12")));
     }
 }
 
@@ -1566,7 +1565,7 @@ fn a_first_start_in_an_empty_slot_can_still_collide_with_an_inactive_name() {
 #[test]
 fn initial_unbound_slot_still_accepts_unnamed_rewards() {
     let mut session = reward_test_session();
-    session.unbind_character();
+    session.add_slot().unwrap();
     reward_test_enter(&mut session, "G1_12");
     reward_test_notice(&mut session, "You have gained 30 Spirit");
     assert!(
@@ -1969,10 +1968,9 @@ fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
     session.set_tree_stage(3).unwrap();
     session.take_slot_saves();
     session.unbind_character();
-    assert!(session.active_state().character_name.is_empty());
-    assert_eq!(session.active_state().last_level, None);
-    assert_eq!(session.vendor_level, None);
-    assert_eq!(session.take_slot_saves().len(), 1);
+    assert_eq!(session.active_state().character_name, "FixtureOwner");
+    assert_eq!(session.active_state().last_level, Some(12));
+    assert!(session.take_slot_saves().is_empty());
     session.apply_log(
         &LogEvent::LevelUp {
             character: "FixtureMain".into(),
@@ -2102,10 +2100,13 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
             "an unknown patch keeps the last league"
         );
 
-        // Unbinding or resetting forgets the character, so the league goes with it.
         session.unbind_character();
-        assert_eq!(session.active_state().last_league, None, "unbound");
-        assert_eq!(session.guide_slot_summaries()[0].league, None);
+        let expected = (game == Game::Poe2).then_some(league);
+        assert_eq!(session.active_state().last_league.as_deref(), expected);
+        assert_eq!(
+            session.guide_slot_summaries()[0].league.as_deref(),
+            expected
+        );
         session.apply_start_patch(Some(patch));
         session.apply_log(&level_up("FixtureCharacter", 13), 0);
         session.reset_progress(session.active_slot()).unwrap();
@@ -2412,4 +2413,159 @@ fn clearing_the_last_slot_does_not_bind_a_waiting_character() {
     assert_eq!(session.pending_new_run_token(), None);
     assert!(session.start_new_run(offer).is_err());
     assert_eq!(session.slot_delete_action(1), None);
+}
+
+#[test]
+fn an_unplaced_character_cannot_save_an_anonymous_area_to_the_owner_slot() {
+    let mut pack = mini_pack();
+    pack.meta.game = Game::Poe2;
+    for (id, act) in [("G1_2", 1), ("G1_12", 1), ("G1_8", 2)] {
+        pack.names.areas.insert(
+            id.into(),
+            exile_core::datapack::AreaEntry {
+                en: id.into(),
+                ko: id.into(),
+                act,
+                is_town: false,
+                level: None,
+            },
+        );
+    }
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    session.guide_enabled = true;
+    session.set_campaign_timer_enabled(true);
+    reward_test_level(&mut session, "FixtureOwner", 12);
+    reward_test_enter(&mut session, "G1_2");
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_level(&mut session, "FixtureNext", 2);
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureNext", 3);
+    reward_test_level(&mut session, "FixtureOwner", 13);
+    assert_eq!(session.last_area(), Some(&AreaId::from("G1_12")));
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+    assert!(
+        session
+            .toggle_campaign_timer(|| "2026-12-18T00:00:00Z".into())
+            .unwrap()
+    );
+    let timer = session.active_state().campaign_timer.clone();
+    session.take_slot_saves();
+
+    reward_test_enter(&mut session, "G1_8");
+    assert_eq!(session.last_area_for_omni(), Some(&AreaId::from("G1_8")));
+    assert_eq!(session.last_area(), Some(&AreaId::from("G1_12")));
+    assert!(session.take_slot_saves().is_empty());
+    reward_test_level(&mut session, "FixtureNext", 4);
+    assert!(session.take_slot_saves().is_empty());
+    reward_test_level(&mut session, "FixtureOwner", 14);
+    let saves = session.take_slot_saves();
+    assert_eq!(saves.len(), 1);
+    let saved: SlotState = serde_json::from_slice(&saves[0].bytes).unwrap();
+    assert_eq!(
+        saved.progress.unwrap().last_area,
+        Some(AreaId::from("G1_8"))
+    );
+    assert_eq!(saved.campaign_timer, timer);
+
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_level(&mut session, "FixtureNext", 2);
+    session.add_slot().unwrap();
+    reward_test_enter(&mut session, "G1_2");
+    assert_eq!(session.last_area(), Some(&AreaId::from("G1_2")));
+}
+
+#[test]
+fn a_manual_change_keeps_both_slots_when_the_next_character_is_already_linked() {
+    for loaded in [false, true] {
+        let mut session = if loaded {
+            let mut session = reward_test_session();
+            let slots = [("FixtureOwner", 12), ("FixtureNext", 3)]
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (name, level))| {
+                    (
+                        ix as u8 + 1,
+                        Loaded {
+                            value: SlotState {
+                                character_name: name.into(),
+                                last_level: Some(level),
+                                ..SlotState::default()
+                            },
+                            writable: true,
+                            notices: Vec::new(),
+                        },
+                    )
+                })
+                .collect();
+            session.bank = SlotBank::new(slots, 1, &session.pack, &session.guide).unwrap();
+            session.guide_enabled = true;
+            session
+        } else {
+            let mut session = reward_test_waiting_for_slot("FixtureNext");
+            session.add_slot().unwrap();
+            session.select_slot(1).unwrap();
+            session
+        };
+        let before: Vec<_> = session
+            .final_slot_saves()
+            .into_iter()
+            .map(|save| save.bytes)
+            .collect();
+        session.take_notices();
+
+        session.unbind_character();
+        assert_eq!(session.active_state().character_name, "FixtureOwner");
+        assert!(session.take_slot_saves().is_empty());
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        reward_test_level(&mut session, "FixtureNext", 4);
+        assert_eq!(session.active_slot(), 1);
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(session.take_slot_saves().is_empty());
+        let after: Vec<_> = session
+            .final_slot_saves()
+            .into_iter()
+            .map(|save| save.bytes)
+            .collect();
+        assert_eq!(before, after);
+        assert!(
+            session
+                .take_notices()
+                .iter()
+                .any(|notice| notice.text.contains("2번"))
+        );
+
+        reward_test_level(&mut session, "FixtureOwner", 13);
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(
+            session
+                .active_state()
+                .permanent_bonuses
+                .contains("gembloom")
+        );
+        session.select_slot(2).unwrap();
+        assert_eq!(session.active_state().character_name, "FixtureNext");
+    }
+}
+
+#[test]
+fn a_manual_change_does_not_follow_the_user_to_another_slot() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let next = session.add_slot().unwrap();
+    session.select_slot(1).unwrap();
+    session.unbind_character();
+    session.select_slot(next).unwrap();
+    session.select_slot(1).unwrap();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureOther", 4);
+    assert_eq!(session.active_state().character_name, "FixtureOwner");
 }

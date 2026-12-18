@@ -68,6 +68,11 @@ impl Session {
         if !runtime.writable || runtime.state.character_name.is_empty() {
             return;
         }
+        if self.pack.meta.game == exile_core::game::Game::Poe2 {
+            self.change_character_on_level = true;
+            self.pending_character = None;
+            return;
+        }
         runtime.state.character_name.clear();
         runtime.state.last_level = None;
         runtime.state.last_league = None;
@@ -116,6 +121,7 @@ impl Session {
             .take_if(|pending| pending.slot == slot);
         self.notices.extend(notices);
         if slot == self.bank.active {
+            self.change_character_on_level = false;
             self.refresh_guide_page_warning();
         }
         self.bank.invalidate_import(slot);
