@@ -1165,6 +1165,52 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
 }
 
 #[test]
+fn note_tab_colors_take_hex_and_reset_to_defaults() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+
+    opened.click("qol-note-color-0");
+    opened.cx.simulate_input("ff8800");
+    opened.click("qol-note-color-1");
+    opened.cx.simulate_input("녹색");
+    opened.click("qol-apply-note-colors");
+    assert!(!opened.shows("qol-note-color-saved-0:FF8800"));
+
+    opened.click("qol-note-color-1");
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    opened.cx.simulate_input("#102030");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-note-color-saved-0:FF8800"));
+    assert!(opened.shows("qol-note-color-saved-1:102030"));
+
+    opened.click("qol-reset-note-colors");
+    assert!(!opened.shows("qol-note-color-saved-0:FF8800"));
+    assert!(!opened.shows("qol-note-color-saved-1:102030"));
+}
+
+#[test]
+fn editing_lines_keeps_note_colors_typed_but_not_applied() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+
+    opened.click("qol-note-color-0");
+    opened.cx.simulate_input("ff8800");
+    opened.click("qol-add-line");
+    let added = (0..20)
+        .rev()
+        .find(|index| opened.shows(format!("qol-delete-line-{index}").leak()))
+        .expect("added line");
+    opened.click(format!("qol-delete-line-{added}").leak());
+    opened.click("qol-apply-note-colors");
+    assert!(opened.shows("qol-note-color-saved-0:FF8800"));
+}
+
+#[test]
 fn named_alarm_timers_are_saved_updated_and_deleted() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
