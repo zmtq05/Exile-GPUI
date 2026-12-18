@@ -3902,6 +3902,27 @@ fn map_mod_search_filters_committed_labels_ids_and_patterns_without_editing() {
 }
 
 #[test]
+fn build_dependent_map_mods_are_grouped_first_until_searching() {
+    const BUILD: &str = "settings-map-mod-heading:빌드마다 다른 모드";
+    const ALL: &str = "settings-map-mod-heading:모든 모드";
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    let build = opened.cx.debug_bounds(BUILD).unwrap();
+    let all = opened.cx.debug_bounds(ALL).unwrap();
+    let hexproof = opened.cx.debug_bounds("map-mod-chip-hexproof").unwrap();
+    let leech_cap = opened
+        .cx
+        .debug_bounds("map-mod-chip-less_leech_cap")
+        .unwrap();
+    assert!(build.bottom() <= hexproof.top() && hexproof.bottom() <= all.top());
+    assert!(all.bottom() <= leech_cap.top());
+
+    filter_map_mods(&mut opened, "reflect_");
+    assert!(!opened.shows(BUILD));
+    assert!(!opened.shows(ALL));
+    assert!(opened.shows(MAP_MOD_PHYS));
+}
+
+#[test]
 fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
     let (mut opened, _dir, _) = open_map_overrides();
     filter_map_mods(&mut opened, "reflect_");

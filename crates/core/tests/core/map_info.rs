@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use exile_core::game::Game;
 use exile_core::item_text::{ItemText, Rarity};
 use exile_core::map_info::{
-    MapInfoSettings, MapModOverrides, ModCategory, ModDanger, WaystoneRolls, cycle_danger,
-    default_danger, effective_danger, find_rule, parse_map, parse_waystone, rules,
+    MapInfoSettings, MapModOverrides, ModCategory, ModDanger, WaystoneRolls, build_dependent_rules,
+    cycle_danger, default_danger, effective_danger, find_rule, parse_map, parse_waystone, rules,
 };
 
 fn map() -> ItemText {
@@ -803,5 +803,28 @@ fn kakao_advanced_copy_waystone_sample() {
             "poe2_accuracy",
             "poe2_ground"
         ]
+    );
+}
+
+#[test]
+fn build_dependent_rules_name_existing_rules_of_their_game() {
+    let ids = |game| {
+        build_dependent_rules(game)
+            .map(|rule| rule.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(Game::Poe1),
+        [
+            "reflect_phys",
+            "reflect_ele",
+            "no_regen",
+            "no_leech",
+            "hexproof"
+        ]
+    );
+    assert_eq!(
+        ids(Game::Poe2),
+        ["poe2_less_cdr", "poe2_flask_charges", "poe2_less_curse"]
     );
 }

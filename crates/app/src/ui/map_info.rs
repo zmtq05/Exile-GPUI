@@ -378,6 +378,64 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
         )
 }
 
+/// 모드 하나를 칸 하나로 그려 지도 난이도를 한눈에 보여 준다.
+/// 위험한 칸이 왼쪽에 오고, 무해와 인식하지 못한 모드는 테두리만 그려 오른쪽 끝에 둔다.
+fn difficulty_bar(report: &MapReport, theme: &Theme, scale: f32) -> Option<Div> {
+    let count = |danger| report.mods.iter().filter(|m| m.danger == danger).count();
+    let segments = [
+        (
+            status::RISK_CRITICAL,
+            count(ModDanger::Critical),
+            theme::DANGER,
+            true,
+        ),
+        (
+            status::RISK_WARN,
+            count(ModDanger::Warn),
+            theme::WARNING,
+            true,
+        ),
+        (status::RISK_INFO, count(ModDanger::Info), theme::INFO, true),
+        (
+            status::RISK_SAFE,
+            count(ModDanger::Safe),
+            theme::DIM_TEXT,
+            false,
+        ),
+        ("미확인", report.unknown_mods.len(), theme::WARNING, false),
+    ];
+    if segments.iter().all(|(_, n, _, _)| *n == 0) {
+        return None;
+    }
+    let selector = segments
+        .iter()
+        .filter(|(_, n, _, _)| *n > 0)
+        .map(|(label, n, _, _)| format!("{label} {n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(
+        div()
+            .debug_selector(move || format!("map-info-difficulty:{selector}"))
+            .flex()
+            .flex_shrink_0()
+            .gap(theme.px(2., scale))
+            .h(theme.px(6., scale))
+            .children(
+                segments
+                    .into_iter()
+                    .flat_map(|(_, n, color, filled)| std::iter::repeat_n((color, filled), n))
+                    .map(|(color, filled)| {
+                        let cell = div()
+                            .flex_1()
+                            .rounded(theme.px(1., scale))
+                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_color(color);
+                        if filled { cell.bg(color) } else { cell }
+                    }),
+            ),
+    )
+}
+
 impl Render for MapInfoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Leaving the window refreshes it, so this also releases the keys then.
@@ -611,6 +669,7 @@ impl Render for MapInfoView {
                 ),
             ))
             .child(risk)
+            .children(difficulty_bar(report, theme, scale))
             .when(uncertain, |body| {
                 body.child(
                     widgets::warning_banner(theme, scale)

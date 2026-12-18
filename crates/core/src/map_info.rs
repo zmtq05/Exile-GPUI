@@ -994,6 +994,23 @@ pub fn rules(game: Game) -> &'static [MapModRule] {
     }
 }
 
+/// 빌드에 따라 위험도가 크게 달라지는 모드. 설정 화면에서 맨 위에 따로 모아 보여 준다.
+pub fn build_dependent_rules(game: Game) -> impl Iterator<Item = &'static MapModRule> {
+    let ids: &[&str] = match game {
+        Game::Poe1 => &[
+            "reflect_phys",
+            "reflect_ele",
+            "no_regen",
+            "no_leech",
+            "hexproof",
+        ],
+        Game::Poe2 => &["poe2_less_curse", "poe2_less_cdr", "poe2_flask_charges"],
+    };
+    rules(game)
+        .iter()
+        .filter(move |rule| ids.contains(&rule.id))
+}
+
 /// 설정 파일은 두 게임이 함께 쓰므로 어느 게임의 규칙이든 찾는다.
 pub fn find_rule(id: &str) -> Option<&'static MapModRule> {
     Game::ALL

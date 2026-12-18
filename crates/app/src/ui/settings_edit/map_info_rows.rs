@@ -1,6 +1,6 @@
 use crate::ui::settings_window::{ButtonPress, InputPress};
 use exile_core::{
-    map_info::{ModDanger, cycle_danger, effective_danger, rules},
+    map_info::{ModDanger, build_dependent_rules, cycle_danger, effective_danger, rules},
     settings::SettingKey::*,
 };
 use gpui::{Context, Div, MouseButton, SharedString, TextRun, container_query, div, prelude::*};
@@ -157,13 +157,21 @@ impl SettingsWindow {
                     .iter()
                     .position(|&g| g == game)
                     .unwrap_or(0)];
-                let rules = game_rules
+                let pinned: Vec<_> = build_dependent_rules(game).map(|rule| rule.id).collect();
+                let matching = game_rules
                     .iter()
                     .zip(search_fields.iter())
                     .filter(|(_, fields)| {
                         query.is_empty() || fields.iter().any(|text| text.contains(query))
                     })
                     .map(|(rule, _)| rule);
+                // 검색하지 않을 때는 빌드마다 다른 모드를 맨 위에 따로 모은다.
+                let sections: Vec<(Option<&'static str>, Vec<_>)> = if query.is_empty() {
+                    let (top, rest) = matching.partition(|rule| pinned.contains(&rule.id));
+                    vec![(Some("빌드마다 다른 모드"), top), (Some("모든 모드"), rest)]
+                } else {
+                    vec![(None, matching.collect())]
+                };
                 let chip = |rule: &exile_core::map_info::MapModRule| {
                     let id = rule.id;
                     let label = rule.label;
@@ -275,8 +283,7 @@ impl SettingsWindow {
                         },
                     )
                 };
-                let mut chips = rules.map(chip).peekable();
-                let empty = chips.peek().is_none();
+                let empty = sections.iter().all(|(_, rules)| rules.is_empty());
                 let gap = theme.px(8., scale);
                 let list = div()
                     .id("settings-map-mod-list")
@@ -301,16 +308,37 @@ impl SettingsWindow {
                                 .debug_selector(|| "settings-map_info-search-empty".into()),
                         )
                     })
-                    .children(std::iter::from_fn(|| {
-                        let first = chips.next()?;
-                        Some(
-                            div().flex().flex_shrink_0().gap(gap).child(first).child(
-                                chips
-                                    .next()
-                                    .map(IntoElement::into_any_element)
-                                    .unwrap_or_else(|| div().flex_1().min_w_0().into_any_element()),
-                            ),
-                        )
+                    .children(sections.into_iter().flat_map(|(heading, rules)| {
+                        let heading = heading.filter(|_| !rules.is_empty()).map(|heading| {
+                            widgets::settings_secondary(theme, scale)
+                                .flex_shrink_0()
+                                .debug_selector(move || {
+                                    format!("settings-map-mod-heading:{heading}")
+                                })
+                                .child(heading)
+                                .into_any_element()
+                        });
+                        let mut chips = rules.into_iter().map(&chip);
+                        let rows = std::iter::from_fn(move || {
+                            let first = chips.next()?;
+                            Some(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .gap(gap)
+                                    .child(first)
+                                    .child(
+                                        chips
+                                            .next()
+                                            .map(IntoElement::into_any_element)
+                                            .unwrap_or_else(|| {
+                                                div().flex_1().min_w_0().into_any_element()
+                                            }),
+                                    )
+                                    .into_any_element(),
+                            )
+                        });
+                        heading.into_iter().chain(rows).collect::<Vec<_>>()
                     }));
                 widgets::settings_card(theme, scale)
                     .debug_selector(|| "settings-map-mod-card".into())
