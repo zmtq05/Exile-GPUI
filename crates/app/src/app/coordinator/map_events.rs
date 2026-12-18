@@ -32,7 +32,9 @@ impl Coordinator {
         event: &LogEvent,
         attachment_id: u64,
     ) {
-        if self.settings.game != Game::Poe1
+        // 로그 감시를 멈춘 뒤 처리되는, 멈추기 전에 받은 줄로 새 예약을 만들지 않는다.
+        if self.paused
+            || self.settings.game != Game::Poe1
             || self.attached.as_ref().map(|a| a.attachment_id) != Some(attachment_id)
         {
             return;
@@ -59,10 +61,9 @@ impl Coordinator {
         let Some(event) = self.map_events.hideout_due(generation) else {
             return;
         };
-        let settings = &self.settings.map_events;
-        if let MapEvent::Hideout { tier } = event
-            && settings.hideout
-            && settings.tier(tier)
+        if !self.paused
+            && self.settings.game == Game::Poe1
+            && event.is_enabled(&self.settings.map_events)
         {
             self.show_map_event(event);
         }
@@ -71,12 +72,17 @@ impl Coordinator {
     /// 게임 연결이나 로그 감시가 바뀌면 부른다. 예약한 은신처 확인과 아직 남은 맵 이벤트 알림을 버린다.
     pub(super) fn reset_map_events(&mut self) {
         self.map_events.reset();
-        for event in [
-            MapEvent::Hideout { tier: 1 },
-            MapEvent::InfamousMercenary,
-            MapEvent::Graftblood,
-        ] {
+        for event in MapEvent::ALL {
             self.windows.notices.remove(event.notice_key());
+        }
+    }
+
+    /// 설정을 적용할 때 부른다. 꺼진 종류의 알림은 아직 보이기 전이라도 지운다.
+    pub(super) fn drop_disabled_map_event_notices(&mut self) {
+        for event in MapEvent::ALL {
+            if self.settings.game != Game::Poe1 || !event.is_enabled(&self.settings.map_events) {
+                self.windows.notices.remove(event.notice_key());
+            }
         }
     }
 
@@ -94,7 +100,7 @@ mod tests {
     #[test]
     fn notices_name_the_event_and_hideout_tier() {
         let hideout = map_event_notice(MapEvent::Hideout { tier: 3 });
-        assert_eq!(hideout.key, "map-event-hideout");
+        assert_eq!(hideout.key, "map-event-hideout-3");
         assert_eq!(hideout.text, "은신처 (3등급)");
         assert_eq!(
             map_event_notice(MapEvent::InfamousMercenary).text,
