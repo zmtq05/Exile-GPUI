@@ -243,7 +243,11 @@ impl SettingsWindow {
         let mut notes = self.qol.read(cx).notes.clone();
         let deleting_active = notes.active_tab == index;
         notes.delete_tab(index);
-        if self.save_qol(notes, cx) && deleting_active {
+        let deleted = self.save_qol(notes, cx);
+        if deleted {
+            self.qol.update(cx, |model, _| model.forget_tab_page(index));
+        }
+        if deleted && deleting_active {
             self.note_drafts.clear();
             self.qol_error = None;
             self.refresh_note_inputs(cx);
@@ -462,7 +466,15 @@ impl SettingsWindow {
                             this.refresh_note_line_inputs(cx);
                         }
                     },
-                )));
+                )))
+                .child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "qol-page-hint".to_owned())
+                        .child(
+                            "`#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                        ),
+                );
         }
         let presets = row()
             .flex_wrap()

@@ -70,6 +70,112 @@ fn pinned_note_uses_its_tab_colors_and_inline_color_marks() {
 }
 
 #[test]
+fn pinned_note_shows_one_page_at_a_time_and_the_wheel_turns_it() {
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        model.notes.add_tab();
+        model.notes.rename_tab("한 쪽");
+        model.notes.edit_line(0, "그대로");
+        model.notes.toggle_pin(model.notes.active_tab);
+        model.notes.add_tab();
+        model.notes.rename_tab("막");
+        for (index, line) in ["1막", "#", "2막"].into_iter().enumerate() {
+            if index > 0 {
+                model.notes.add_line();
+            }
+            model.notes.edit_line(index, line);
+        }
+        model.notes.toggle_pin(model.notes.active_tab);
+        model
+    });
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    cx.simulate_resize(size(px(300.), px(200.)));
+    assert!(cx.debug_bounds("pinned-line:1막").is_some());
+    assert!(cx.debug_bounds("pinned-line:2막").is_none());
+    assert!(cx.debug_bounds("pinned-line:#").is_none());
+    assert!(cx.debug_bounds("pinned-line:그대로").is_some());
+
+    // 휠 순번은 페이지가 여럿인 메모만 센다.
+    let turn = |cx: &mut gpui::VisualTestContext, up| {
+        let turned = model.update(cx, |model, cx| {
+            let turned = model.turn_page(0, up);
+            cx.notify();
+            turned
+        });
+        cx.run_until_parked();
+        turned
+    };
+    assert!(turn(cx, false));
+    assert!(cx.debug_bounds("pinned-line:2막").is_some());
+    assert!(cx.debug_bounds("pinned-line:1막").is_none());
+    assert!(!turn(cx, false));
+    assert!(turn(cx, true));
+    assert!(cx.debug_bounds("pinned-line:1막").is_some());
+    assert!(!turn(cx, true));
+    assert!(!model.update(cx, |model, _| model.turn_page(1, false)));
+}
+
+#[test]
+fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        for name in ["가", "나"] {
+            model.notes.add_tab();
+            model.notes.rename_tab(name);
+            for (index, line) in [format!("{name}1"), "#".into(), format!("{name}2")]
+                .iter()
+                .enumerate()
+            {
+                if index > 0 {
+                    model.notes.add_line();
+                }
+                model.notes.edit_line(index, line);
+            }
+            model.notes.toggle_pin(model.notes.active_tab);
+        }
+        model
+    });
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    cx.simulate_resize(size(px(300.), px(300.)));
+    let first = model.read_with(cx, |model, _| model.notes.tabs.len() - 2);
+    // 가만 2쪽으로 넘긴 뒤 가를 지우면 나는 1쪽에 남는다.
+    model.update(cx, |model, cx| {
+        assert!(model.turn_page(0, false));
+        model.notes.delete_tab(first);
+        model.forget_tab_page(first);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pinned-line:나1").is_some());
+    assert!(cx.debug_bounds("pinned-line:나2").is_none());
+
+    // 뒤의 다만 2쪽에 있을 때 앞의 나를 지워도 다는 2쪽에 남는다.
+    model.update(cx, |model, cx| {
+        model.notes.add_tab();
+        model.notes.rename_tab("다");
+        for (index, line) in ["다1", "#", "다2"].into_iter().enumerate() {
+            if index > 0 {
+                model.notes.add_line();
+            }
+            model.notes.edit_line(index, line);
+        }
+        model.notes.toggle_pin(model.notes.active_tab);
+        assert!(model.turn_page(1, false));
+        let second = model.notes.tabs.len() - 2;
+        model.notes.delete_tab(second);
+        model.forget_tab_page(second);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pinned-line:다2").is_some());
+    assert!(cx.debug_bounds("pinned-line:다1").is_none());
+}
+
+#[test]
 fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());

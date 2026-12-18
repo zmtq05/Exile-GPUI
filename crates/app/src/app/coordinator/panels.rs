@@ -20,7 +20,7 @@ use crate::{
         item_menu::ItemMenuPlacement,
         windows::{
             PANEL_GUIDE, PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH,
-            PanelVisibilityInput, notes_limits, panel_visibility,
+            PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
         },
     },
     capture_worker::CaptureResult,
@@ -257,15 +257,16 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
-        let (has_pins, rows) = self.settings_wiring.qol.read_with(cx, |data, _| {
+        let (has_pins, note_rows) = self.settings_wiring.qol.read_with(cx, |data, _| {
             (
                 data.notes.has_pinned_tab(),
-                data.notes
-                    .pinned_tabs()
-                    .map(|tab| tab.lines.len() + 1)
-                    .sum(),
+                data.pinned_pages()
+                    .iter()
+                    .map(|tab| (tab.rows(), tab.pages > 1))
+                    .collect::<Vec<_>>(),
             )
         });
+        let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
         let panel_input = PanelVisibilityInput {
             menu_open,
@@ -459,6 +460,19 @@ impl Coordinator {
             },
             |index| window::hide(hwnds[index]),
         );
+        let notepad_wheel = match &self.attached {
+            Some(current) if self.shown.notepad => notepad_page_rects(
+                self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    PANEL_NOTEPAD,
+                    desired.guide,
+                ),
+                &note_rows,
+                self.windows.font_size,
+            ),
+            _ => Vec::new(),
+        };
         let alarm_shown = if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
@@ -580,6 +594,13 @@ impl Coordinator {
                     .as_ref()
                     .and_then(GemLinksWindow::wheel_watch),
             );
+            hook.set_links_cover(
+                self.overlays
+                    .gem_links
+                    .as_ref()
+                    .and_then(GemLinksWindow::cover),
+            );
+            hook.set_notepad_wheel(notepad_wheel);
         }
         let mut gem_cut_shown = false;
         if let Some(popup) = &mut self.overlays.gem_cut {

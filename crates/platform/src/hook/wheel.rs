@@ -39,6 +39,12 @@ pub enum MouseEvent {
     LinksWheel {
         up: bool,
     },
+    /// 페이지가 여럿인 고정 메모 위에서 수정키 없는 휠로 페이지를 넘긴다.
+    /// `index`는 `set_notepad_wheel`에 넘긴 영역의 순번이다.
+    NotepadWheel {
+        index: usize,
+        up: bool,
+    },
     Button {
         button: MouseButton,
         down: bool,

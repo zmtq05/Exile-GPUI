@@ -294,6 +294,36 @@ fn notepad_rect(
     .expect("four notepad candidates")
 }
 
+/// 고정 메모 패널 안에서 메모마다 차지한 영역 중 페이지가 여럿인 메모의 것. `notes`는 메모마다
+/// (제목 포함 줄 수, 페이지가 여럿인지)다. 휠 훅이 순번으로 메모를 찾으므로 패널 밖으로 잘린
+/// 메모도 높이 0인 영역으로 자리를 지킨다.
+pub(super) fn notepad_page_rects(
+    panel: PhysicalRect,
+    notes: &[(usize, bool)],
+    font_size: u8,
+) -> Vec<PhysicalRect> {
+    // 화면은 줄 높이와 여백을 하나씩 물리 픽셀에 맞추므로(절반은 0 쪽으로), 같은 단위로 더한다.
+    let snapped = |base: f64| (base * f64::from(font_size) / 14. - 0.5).ceil().max(0.);
+    let row = snapped(20.);
+    let bottom = f64::from(panel.y) + f64::from(panel.height);
+    let mut top = f64::from(panel.y) + snapped(8.);
+    let mut rects = Vec::new();
+    for &(rows, paged) in notes {
+        let next = top + row * rows as f64;
+        if paged {
+            let (y, end) = (top.min(bottom), next.min(bottom));
+            rects.push(PhysicalRect {
+                x: panel.x,
+                y: y as i32,
+                width: panel.width,
+                height: (end - y).max(0.) as u32,
+            });
+        }
+        top = next;
+    }
+    rects
+}
+
 pub(super) struct Windows {
     pub(super) hwnds: [Hwnd; 7],
     pub(super) notices: NoticeWindows,
@@ -669,6 +699,51 @@ mod tests {
             }
             .holds_guide()
         );
+    }
+
+    #[test]
+    fn paged_note_wheel_areas_follow_the_pinned_rows_and_keep_their_order() {
+        let panel = PhysicalRect {
+            x: 24,
+            y: 124,
+            width: 300,
+            height: 200,
+        };
+        // 제목+2줄(한 페이지), 제목+3줄(여러 페이지), 패널 밖으로 잘린 여러 페이지 메모.
+        let rects = notepad_page_rects(panel, &[(3, false), (4, true), (5, true)], 14);
+        assert_eq!(
+            rects,
+            [
+                PhysicalRect {
+                    x: 24,
+                    y: 192,
+                    width: 300,
+                    height: 80
+                },
+                PhysicalRect {
+                    x: 24,
+                    y: 272,
+                    width: 300,
+                    height: 52
+                },
+            ]
+        );
+        let cut = notepad_page_rects(panel, &[(10, false), (2, true)], 14);
+        assert_eq!(cut[0].height, 0);
+    }
+
+    #[test]
+    fn paged_note_wheel_areas_add_rows_snapped_like_the_screen() {
+        let panel = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 2000,
+        };
+        // 글자 15px이면 줄 높이 21.43px는 화면에서 21px, 여백 8.57px는 9px이다.
+        let rects = notepad_page_rects(panel, &[(39, false), (2, true)], 15);
+        assert_eq!(rects[0].y, 9 + 39 * 21);
+        assert_eq!(rects[0].height, 2 * 21);
     }
 
     #[test]

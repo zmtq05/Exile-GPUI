@@ -574,9 +574,15 @@ impl GemLinksWindow {
             })
     }
 
+    /// 세트 수와 상관없이 지금 보이는 창의 화면 영역.
+    pub fn cover(&self) -> Option<PhysicalRect> {
+        self.placed
+    }
+
     pub fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if let Some(hook) = hook {
             hook.set_links_wheel(None);
+            hook.set_links_cover(None);
         }
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
