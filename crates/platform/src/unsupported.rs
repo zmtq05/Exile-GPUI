@@ -337,6 +337,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn set_essence_cover(&self, _rect: Option<PhysicalRect>) {
+            match self.never {}
+        }
+
         pub fn set_notepad_wheel(&self, _pages: Vec<PhysicalRect>) {
             match self.never {}
         }

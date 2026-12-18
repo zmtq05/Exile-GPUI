@@ -222,7 +222,10 @@ impl Render for EssenceTableView {
     }
 }
 
-pub(crate) struct EssenceTableWindow(OverlayWindow<EssenceTableView>);
+pub(crate) struct EssenceTableWindow {
+    window: OverlayWindow<EssenceTableView>,
+    placed: Rc<Cell<Option<Placed>>>,
+}
 
 impl EssenceTableWindow {
     /// 표를 열고 바로 보인다. 커서를 둔 칸을 알아야 하므로 마우스를 받는 창이다.
@@ -264,12 +267,20 @@ impl EssenceTableWindow {
             opened.close(cx);
             return Err(error);
         }
-        Ok(Self(opened))
+        Ok(Self {
+            window: opened,
+            placed,
+        })
+    }
+
+    /// 지금 보이는 표의 화면 영역. 뒤의 고정 메모가 표의 휠을 가져가지 않게 한다.
+    pub(crate) fn rect(&self) -> Option<PhysicalRect> {
+        self.placed.get().map(|placed| placed.rect)
     }
 
     pub(crate) fn close(self, cx: &mut AsyncApp) {
-        window::hide(self.0.hwnd());
-        self.0.close(cx);
+        window::hide(self.window.hwnd());
+        self.window.close(cx);
     }
 }
 

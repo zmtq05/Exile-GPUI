@@ -166,6 +166,7 @@ impl HookThread {
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
             links_cover: Default::default(),
+            essence_cover: Default::default(),
             notepad_wheel_active: Default::default(),
             notepad_wheel: Default::default(),
             digits_rect: Default::default(),
@@ -257,6 +258,11 @@ impl HookHandle {
     /// 보이는 젬 링크 창의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
     pub fn set_links_cover(&self, rect: Option<PhysicalRect>) {
         self.controls.set_links_cover(rect);
+    }
+
+    /// 열린 에센스 표의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
+    pub fn set_essence_cover(&self, rect: Option<PhysicalRect>) {
+        self.controls.set_essence_cover(rect);
     }
 
     /// 페이지가 여럿인 고정 메모의 영역들. 비면 휠을 지켜보지 않고 마우스 훅을 맞춘다.
