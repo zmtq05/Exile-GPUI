@@ -910,7 +910,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
-        image::RgbImage::new(100, 100).save(&path).unwrap();
+        // 리뷰에서 본 조건: 배율 125%에서 280px 타일.
+        image::RgbImage::new(350, 350).save(&path).unwrap();
         let view = LayoutView {
             shown: vec![shown(false, Some(1), Orientation::default())],
             next: Vec::new(),
