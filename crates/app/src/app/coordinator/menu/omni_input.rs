@@ -151,6 +151,8 @@ impl Coordinator {
             self.settings.anoints.enabled,
             self.overlays.anoints.is_open(),
         );
+        self.menu_state
+            .set_omni_alt(exile_platform::send::alt_held());
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
             self.menu_state

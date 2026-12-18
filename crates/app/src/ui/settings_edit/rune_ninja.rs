@@ -59,7 +59,7 @@ impl SettingsWindow {
         cx.notify();
         let task = cx.background_executor().spawn(async {
             let agent = http_identity::user_agent(env!("CARGO_PKG_VERSION")).ok()?;
-            crate::rune_ninja::economy::fetch_leagues(&agent)
+            crate::rune_ninja::economy::fetch_leagues(exile_core::game::Game::Poe2, &agent)
                 .ok()
                 .filter(|v| !v.is_empty())
         });

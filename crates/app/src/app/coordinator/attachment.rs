@@ -616,7 +616,7 @@ impl Coordinator {
         if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
             self.load_rune_cache(cx);
         }
-        if active_game == GameKind::Poe2 && self.settings.stash_ninja.enabled {
+        if self.settings.stash_ninja.enabled {
             self.load_stash_cache(cx);
         }
         self.health.game_restart_failed = restart_failure_after_attachment(

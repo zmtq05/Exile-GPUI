@@ -746,7 +746,7 @@ pub(super) fn start(
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
         }),
-        stash: stash_ninja::StashState::default(),
+        stash: stash_ninja::StashState::new(game),
         menu_state,
         paste_state: PasteState::default(),
         attached: None,

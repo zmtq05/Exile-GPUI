@@ -318,6 +318,7 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
         StashNinjaEnabled
         | StashNinjaLeague
+        | StashNinjaLeaguePoe1
         | StashNinjaControllerMode
         | StashNinjaFontSize
         | StashNinjaHistory

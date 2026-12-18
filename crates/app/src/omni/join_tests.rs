@@ -96,6 +96,7 @@ fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: 
     OmniJoin {
         rune_enabled: false,
         stash_enabled: false,
+        alt: false,
         id: 1,
         generation: 2,
         profile,
@@ -151,6 +152,32 @@ fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
         matches!(decide(Hold::Short, true), Decision::ItemMenu(menu) if !menu.notes.is_empty())
     );
     assert!(matches!(decide(Hold::Down, false), Decision::None));
+}
+
+#[test]
+fn poe1_stash_ninja_takes_long_omni_on_essences_unless_alt_is_held() {
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    let decide = |stash_enabled, alt| {
+        let mut request = join(OmniProfile::Immediate, Some(clip), tree(), Hold::Long);
+        request.stash_enabled = stash_enabled;
+        request.alt = alt;
+        decide_by(
+            Game::Poe1,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            true,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    assert!(matches!(
+        decide(true, false),
+        Decision::StashNinja(name) if name == "Shrieking Essence of Misery"
+    ));
+    assert!(matches!(decide(true, true), Decision::EssenceTable(_)));
+    assert!(matches!(decide(false, false), Decision::EssenceTable(_)));
 }
 
 #[test]
@@ -1373,13 +1400,13 @@ name='Legacy2'",
 }
 
 #[test]
-fn long_omni_on_a_stash_tab_item_opens_stash_prices_only_on_poe2_when_enabled() {
-    let mut pack = PACK.clone();
-    pack.meta.game = Game::Poe2;
+fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
     let clip =
         "아이템 종류: 화폐\n아이템 희귀도: 화폐\nOrb of Transmutation\n--------\n중첩 개수: 7/40\n";
-    let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
     let decide = |game, enabled, hold| {
+        let mut pack = PACK.clone();
+        pack.meta.game = game;
+        let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
         let mut request = join(OmniProfile::ShortLong, Some(clip), stash(), hold);
         request.stash_enabled = enabled;
         decide_by(
@@ -1393,18 +1420,21 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_only_on_poe2_when_enabled() 
             |_| (),
         )
     };
-    assert!(matches!(
-        decide(Game::Poe2, true, Hold::Down),
-        Decision::WaitForHold
-    ));
-    assert!(matches!(
-        decide(Game::Poe2, true, Hold::Long),
-        Decision::StashNinja(name) if name == "Orb of Transmutation"
-    ));
+    for game in Game::ALL {
+        assert!(matches!(
+            decide(game, true, Hold::Down),
+            Decision::WaitForHold
+        ));
+        // 두 게임 배치 자료 모두 화폐 탭에 변화의 오브가 있다.
+        assert!(matches!(
+            decide(game, true, Hold::Long),
+            Decision::StashNinja(name) if name == "Orb of Transmutation"
+        ));
+    }
     for (game, enabled, hold) in [
         (Game::Poe2, true, Hold::Short),
         (Game::Poe2, false, Hold::Long),
-        (Game::Poe1, true, Hold::Long),
+        (Game::Poe1, false, Hold::Long),
     ] {
         assert!(!matches!(
             decide(game, enabled, hold),

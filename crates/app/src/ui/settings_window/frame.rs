@@ -22,7 +22,7 @@ impl SettingsSection {
             Self::CheatSheets => "게임 내 참고표와 열기 단축키",
             Self::Qol => "고정 메모와 알람 프리셋",
             Self::RuneNinja => "PoE2 룬형성 시세와 문자 인식",
-            Self::StashNinja => "PoE2 창고 탭 칸 위에 poe.ninja 시세 표시",
+            Self::StashNinja => "창고 탭 칸 위에 poe.ninja 시세 표시",
             Self::Anoints => "보유 재고로 가능한 성유 / 감정 조합",
             Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
             Self::SearchStrings => "게임 검색창에 붙여넣을 문자열과 목록",

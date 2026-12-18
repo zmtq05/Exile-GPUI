@@ -50,6 +50,25 @@ fn rune_ninja_alt_omni() {
 }
 
 #[test]
+fn poe1_stash_ninja_binds_alt_omni_as_omni() {
+    let mut s = Settings::default();
+    let slot = |s: &Settings| build_tables(s, fake).unwrap()[0].get(0x3a, Modifiers::ALT);
+    assert_eq!(slot(&s), None);
+    s.stash_ninja.enabled = true;
+    let omni = build_tables(&s, fake).unwrap()[0].get(0x3a, 0);
+    assert_eq!(omni.unwrap().action, ActionKey::Omni);
+    assert_eq!(slot(&s), omni);
+    s.game = exile_core::game::Game::Poe2;
+    assert_eq!(slot(&s), None);
+    s.game = exile_core::game::Game::Poe1;
+    s.hotkeys.universal = Some(Hotkey {
+        modifiers: Modifiers(Modifiers::ALT),
+        key: KeyName::CapsLock,
+    });
+    assert_eq!(slot(&s).unwrap().action, ActionKey::Universal);
+}
+
+#[test]
 fn default_table_has_f3_f4() {
     let t = build_tables(&Settings::default(), fake).unwrap();
     let b = t[Mode::Default as usize].get(0x3E, 0).unwrap();
