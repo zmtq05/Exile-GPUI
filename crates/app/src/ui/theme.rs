@@ -25,7 +25,6 @@ pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
 pub const FILL: Rgba = Rgba { a: 0., ..BONE };
 pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
-pub const BUTTON_BORDER: Rgba = LINE_STRONG;
 
 // 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
 // 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
@@ -57,8 +56,6 @@ pub const DANGER_BORDER: Rgba = Rgba { a: 0.34, ..DANGER };
 /// 안내(청회색): 참고 문장, 알림. 행동을 요구하지 않는다.
 pub const INFO: Rgba = color(0x7FAAB5);
 pub const INFO_TEXT: Rgba = color(0x9CC0C9);
-pub const INFO_BG: Rgba = Rgba { a: 0.10, ..INFO };
-pub const INFO_BORDER: Rgba = Rgba { a: 0.28, ..INFO };
 
 pub const SCROLL_TRACK: Rgba = Rgba {
     a: 0x48 as f32 / 255.,
