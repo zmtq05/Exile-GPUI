@@ -1,13 +1,9 @@
 use exile_core::{detect::Image, rune_ninja::OcrLanguage};
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::Mutex;
 
 #[derive(Default)]
 pub struct OcrEngineCache {
     state: Mutex<Option<(OcrLanguage, OcrEngineHandle)>>,
-    clear_epoch: AtomicU64,
 }
 
 impl OcrEngineCache {
@@ -21,25 +17,12 @@ impl OcrEngineCache {
         lang: OcrLanguage,
         f: impl FnOnce(&OcrEngineHandle) -> Result<R, OcrError>,
     ) -> Result<R, OcrError> {
-        let epoch = self.clear_epoch.load(Ordering::Acquire);
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if guard.as_ref().is_none_or(|(cached, _)| *cached != lang) {
             *guard = None;
             *guard = Some((lang, OcrEngineHandle::new(lang)?));
         }
-        let result = f(&guard.as_ref().unwrap().1);
-        if self.clear_epoch.load(Ordering::Acquire) != epoch {
-            *guard = None;
-        }
-        result
-    }
-
-    /// 스캔 중이면 작업 스레드가 끝날 때 해제한다.
-    pub fn clear(&self) {
-        self.clear_epoch.fetch_add(1, Ordering::AcqRel);
-        if let Ok(mut guard) = self.state.try_lock() {
-            *guard = None;
-        }
+        f(&guard.as_ref().unwrap().1)
     }
 
     /// 잠겨 있거나 비어 있으면 None을 반환한다.
@@ -329,19 +312,31 @@ mod tests {
     }
 
     #[test]
-    fn clear_returns_before_scan_finishes() {
+    fn replacing_shared_cache_drops_old_engine_when_scan_finishes() {
+        use std::sync::{Arc, mpsc};
         if available_languages().is_empty() {
             return;
         }
-        let cache = OcrEngineCache::new();
-        cache
-            .with_engine(OcrLanguage::Auto, |_| {
-                std::thread::scope(|scope| scope.spawn(|| cache.clear()).join().unwrap());
-                assert!(cache.state.try_lock().is_err());
-                Ok(())
-            })
-            .unwrap();
-        assert!(cache.state.lock().unwrap().is_none());
+        let cache = Arc::new(OcrEngineCache::new());
+        let weak = Arc::downgrade(&cache);
+        let worker_cache = Arc::clone(&cache);
+        let (entered, started) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            worker_cache
+                .with_engine(OcrLanguage::Auto, |_| {
+                    entered.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap();
+        });
+        started.recv().unwrap();
+        drop(cache);
+        assert!(weak.upgrade().is_some());
+        resume.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

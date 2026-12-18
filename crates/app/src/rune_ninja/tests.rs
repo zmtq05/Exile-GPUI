@@ -3,6 +3,7 @@ use super::*;
 #[cfg(windows)]
 #[test]
 fn cancel_keeps_ocr_warm_until_clear_or_close() {
+    use std::sync::{Arc, mpsc};
     if exile_platform::ocr::available_languages().is_empty() {
         return;
     }
@@ -15,9 +16,28 @@ fn cancel_keeps_ocr_warm_until_clear_or_close() {
     assert_eq!(c.ocr.cached_language(), Some(lang));
     c.clear_ocr_cache();
     assert_eq!(c.ocr.cached_language(), None);
-    c.ocr.with_engine(lang, |_| Ok(())).unwrap();
+
+    // 스캔 도중 close_all이 호출돼도 전경을 기다리지 않고, 진행 중이던 캐시는 작업 종료와 함께 해제된다.
+    let old = Arc::downgrade(&c.ocr);
+    let worker_ocr = Arc::clone(&c.ocr);
+    let (entered, started) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        worker_ocr
+            .with_engine(lang, |_| {
+                entered.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            })
+            .unwrap();
+    });
+    started.recv().unwrap();
     c.close_all(&mut cx);
     assert_eq!(c.ocr.cached_language(), None);
+    assert!(old.upgrade().is_some());
+    resume.send(()).unwrap();
+    worker.join().unwrap();
+    assert!(old.upgrade().is_none());
 }
 
 #[cfg(windows)]
