@@ -621,6 +621,13 @@ impl Coordinator {
             if current.log.is_some() { "started" } else { "unavailable" }
         );
         self.attached = Some(current);
+        if let Some(input) = paused_attach_menu_input(
+            self.settings.guide.enabled,
+            self.model
+                .read_with(cx, |model, _| model.session.guide_paused()),
+        ) {
+            let _ = self.menu_tx.try_send(input);
+        }
         if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
             self.load_rune_cache(cx);
         }
@@ -628,6 +635,22 @@ impl Coordinator {
             restart_failure_after_attachment(self.game_restart_failed, detected_game, active_game);
         self.next_check = now + Duration::from_millis(250);
     }
+}
+
+fn paused_attach_menu_input(guide_enabled: bool, guide_paused: bool) -> Option<MenuInput> {
+    (guide_enabled && guide_paused).then_some(MenuInput::CoastEntered)
+}
+
+#[cfg(test)]
+#[test]
+fn paused_attach_requests_picker_only_for_enabled_paused_guide() {
+    assert!(matches!(
+        paused_attach_menu_input(true, true),
+        Some(MenuInput::CoastEntered)
+    ));
+    assert!(paused_attach_menu_input(true, false).is_none());
+    assert!(paused_attach_menu_input(false, true).is_none());
+    assert!(paused_attach_menu_input(false, false).is_none());
 }
 
 #[cfg(test)]

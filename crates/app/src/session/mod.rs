@@ -214,6 +214,7 @@ pub struct Session {
     notices: Vec<UiNotice>,
     pob_copy_notice: Option<UiNotice>,
     last_observed_area: Option<AreaId>,
+    last_observed_area_seed: Option<u64>,
     last_non_town_area: Option<AreaId>,
     vendor_alert: exile_core::settings::VendorAlert,
     vendor_alert_max_level: u32,
@@ -221,6 +222,8 @@ pub struct Session {
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
     guide_paused: bool,
+    slot_select_requested: bool,
+    slot_selection_generation: u64,
     current_area_safe: bool,
     vendor_pending: bool,
     vendor_visible_at: Option<u32>,
@@ -335,6 +338,7 @@ impl Session {
             notices,
             pob_copy_notice: None,
             last_observed_area: None,
+            last_observed_area_seed: None,
             last_non_town_area: None,
             vendor_alert: settings.vendor_alert,
             vendor_alert_max_level: settings.vendor_alert_max_level,
@@ -342,6 +346,8 @@ impl Session {
             guide_xp_penalty_enabled: settings.guide.enabled && settings.guide.guide_xp_penalty,
             current_area_level: None,
             guide_paused: false,
+            slot_select_requested: false,
+            slot_selection_generation: 0,
             current_area_safe: false,
             vendor_pending: false,
             vendor_visible_at: None,
@@ -583,6 +589,10 @@ impl Session {
         self.clear_pob_copy_notice();
     }
 
+    pub(crate) fn slot_selection_generation(&self) -> u64 {
+        self.slot_selection_generation
+    }
+
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
         if !self.bank.entries.contains_key(&slot) {
             return Err(UiNotice::new(
@@ -591,6 +601,7 @@ impl Session {
                 NoticeLevel::Error,
             ));
         }
+        self.slot_selection_generation += 1;
         if self.bank.active != slot {
             self.stop_campaign_timer();
             self.bank.active = slot;
@@ -794,6 +805,7 @@ impl Session {
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
         if deleting_active {
+            self.slot_selection_generation += 1;
             self.vendor_level = None;
             self.current_area_level = None;
             self.current_area_safe = false;
