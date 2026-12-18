@@ -154,8 +154,8 @@ impl Default for Hotkeys {
             toggle_map_tracker: None,
             map_info_recall: None,
             portal_reminder: None,
-            fast_travel: Some(plain(KeyName::F(5))),
-            custom_macros: Some(plain(KeyName::F(9))),
+            fast_travel: None,
+            custom_macros: None,
         }
     }
 }

@@ -306,10 +306,14 @@ fn hotkey_errors() {
 }
 
 #[test]
-fn default_text_equals_default_struct() {
+fn default_text_equals_default_struct_except_new_install_macro_keys() {
+    let mut expected = Settings::default();
+    expected.hotkeys.fast_travel = Hotkey::parse("F5").ok();
+    expected.hotkeys.custom_macros = Hotkey::parse("F9").ok();
     assert_eq!(
         Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap(),
-        Settings::default()
+        expected,
+        "새 설치 파일에만 채팅 매크로 키를 넣고, 기존 파일에서 생략한 키는 미지정으로 둔다"
     );
 }
 
@@ -384,8 +388,8 @@ fn enabled_settings_have_section_specific_labels() {
 #[test]
 fn chat_macros_default_and_hotkey_parsing() {
     let defaults = Settings::parse(Path::new("settings.toml"), "").unwrap();
-    assert_eq!(defaults.hotkeys.fast_travel, Hotkey::parse("F5").ok());
-    assert_eq!(defaults.hotkeys.custom_macros, Hotkey::parse("F9").ok());
+    assert_eq!(defaults.hotkeys.fast_travel, None);
+    assert_eq!(defaults.hotkeys.custom_macros, None);
     assert_eq!(
         defaults.chat_macros.fast_travel,
         [
@@ -1337,7 +1341,7 @@ fn explicit_game_controls_tree_binding_validation() {
 #[test]
 fn disabled_module_hotkeys_skip_registration_resolution_and_conflicts() {
     let file = Path::new("settings.toml");
-    let hotkey = Hotkey::parse("F8").unwrap();
+    let hotkey = Hotkey::parse("F9").unwrap();
     let resolved = resolve(&hotkey).unwrap();
     let reject_hotkey = |candidate: &Hotkey| {
         if *candidate == hotkey {
@@ -1358,7 +1362,7 @@ fn disabled_module_hotkeys_skip_registration_resolution_and_conflicts() {
         (SettingKey::ChatMacrosEnabled, SettingKey::CustomMacros),
     ] {
         let text = format!(
-            "[hotkeys]\n{} = 'F8'\n[{}]\nenabled = false\n",
+            "[hotkeys]\n{} = 'F9'\n[{}]\nenabled = false\n",
             key.name(),
             module.section()
         );
@@ -1591,11 +1595,11 @@ fn save_edits_refuses_unparsable_file() {
 fn save_settings_rejects_conflict_from_external_edit() {
     let dir = TestDir::new();
     let file = dir.file();
-    let before = "[hotkeys]\nguide_next = \"F6\"\n";
+    let before = "[hotkeys]\nguide_next = \"F5\"\n";
     fs::write(&file, before).unwrap();
     let base = Settings::default();
     let mut pending = base.clone();
-    pending.hotkeys.guide_prev = Hotkey::parse("F6").unwrap();
+    pending.hotkeys.guide_prev = Hotkey::parse("F5").unwrap();
     assert!(validate(&pending, None, resolve).is_empty());
     assert!(matches!(
         save_settings(&file, &base, &pending, resolve),

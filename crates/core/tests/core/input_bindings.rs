@@ -7,8 +7,6 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::F(2) => 0x3C,
         KeyName::F(3) => 0x3D,
         KeyName::F(4) => 0x3E,
-        KeyName::F(5) => 0x3F,
-        KeyName::F(9) => 0x43,
         KeyName::CapsLock => 0x3A,
         KeyName::Esc => 0x01,
         KeyName::Tab => 0x0F,
