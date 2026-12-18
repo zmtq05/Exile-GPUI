@@ -190,6 +190,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "custom_macros" => "사용자 매크로",
         "tree_q" => "트리 도식의 Q",
         "tree_e" => "트리 도식의 E",
+        "tree_w" => "트리 도식의 W",
         "tree_1" => "트리 도식의 1",
         "tree_2" => "트리 도식의 2",
         "tree_3" => "트리 도식의 3",

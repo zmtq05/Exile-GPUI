@@ -211,6 +211,7 @@ fn tree_table_adds_tree_keys_only_in_tree_mode() {
     for (scan, action) in [
         (0x10, ActionKey::TreePrev),
         (0x12, ActionKey::TreeNext),
+        (0x11, ActionKey::TreeOverview),
         (0x02, ActionKey::TreeAscendancy(1)),
         (0x03, ActionKey::TreeAscendancy(2)),
         (0x04, ActionKey::TreeAscendancy(3)),

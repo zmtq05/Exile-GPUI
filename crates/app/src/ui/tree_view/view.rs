@@ -24,6 +24,7 @@ const STRIP_BACKGROUND: Rgba = Rgba {
     ..theme::BACKGROUND
 };
 const HEADER_PADDING: f32 = 8.;
+const OVERVIEW_PADDING: f32 = 6.;
 
 impl TreeScreen {
     fn ascendancy_index(n: u8) -> Option<usize> {
@@ -183,31 +184,42 @@ impl TreeView {
         }
     }
 
-    fn screen(&self) -> TreeScreen {
+    pub(super) fn screen(&self) -> TreeScreen {
         self.held.last().copied().unwrap_or(TreeScreen::Main)
     }
 }
 
 impl Render for TreeView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let diagram = Rc::clone(match self.screen() {
-            TreeScreen::Main => &self.stage.main,
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let screen = self.screen();
+        let diagram = Rc::clone(match screen {
+            TreeScreen::Main | TreeScreen::Overview => &self.stage.main,
             TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)]
                 .as_ref()
                 .expect("선택한 전직 화면"),
         });
-        let phys_scale = Some(tree_physical_scale(self.client_height, self.tree_scale));
-        div()
-            .size_full()
-            .overflow_hidden()
-            .opacity(f32::from(self.opacity) / 100.)
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |area, (), window, cx| diagram.paint(area, window, cx, phys_scale),
-                )
-                .size_full(),
+        let overview = screen == TreeScreen::Overview;
+        // The overview window is sized to fit the stage, so the diagram fills it.
+        let phys_scale =
+            (!overview).then(|| tree_physical_scale(self.client_height, self.tree_scale));
+        let frame = div().size_full().overflow_hidden();
+        let frame = if overview {
+            let scale = window.scale_factor();
+            frame
+                .bg(theme::BACKGROUND)
+                .border(theme::px(2., scale))
+                .border_color(theme::BORDER)
+                .p(theme::px(OVERVIEW_PADDING, scale))
+        } else {
+            frame.opacity(f32::from(self.opacity) / 100.)
+        };
+        frame.child(
+            canvas(
+                |_, _, _| (),
+                move |area, (), window, cx| diagram.paint(area, window, cx, phys_scale),
             )
+            .size_full(),
+        )
     }
 }
 
@@ -236,6 +248,7 @@ impl TreeHeaderView {
     fn labels(tree: &TreeView, layout: HeaderLayout) -> impl Iterator<Item = HeaderLabel> {
         let mode = match tree.screen() {
             TreeScreen::Main => None,
+            TreeScreen::Overview => Some("전체"),
             TreeScreen::Ascendancy(n) => {
                 Some(["전직 1", "전직 2", "전직 3", "전직 4"][usize::from(n - 1)])
             }

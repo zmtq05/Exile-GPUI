@@ -146,6 +146,7 @@ enum Completion {
     Drag,
     TreeHide,
     TreeHold(u8),
+    TreeOverview,
     GemCutAlt,
 }
 
@@ -175,6 +176,14 @@ impl Completion {
                     },
                 ..
             } => Some(Self::TreeHold(row)),
+            HookEvent::Action {
+                action:
+                    Action {
+                        key: ActionKey::TreeOverview,
+                        phase: ActionPhase::Release,
+                    },
+                ..
+            } => Some(Self::TreeOverview),
             HookEvent::GemCutAlt { .. } => Some(Self::GemCutAlt),
             _ => None,
         }
@@ -184,9 +193,13 @@ impl Completion {
 const MODE_AND_DRAG_ENDINGS: usize = 3;
 const TREE_HIDE_RELEASES: usize = 2;
 const ASCENDANCY_RELEASES: usize = 4;
+const OVERVIEW_RELEASES: usize = 1;
 const GEM_CUT_ALT_SLOTS: usize = 1;
-const RETRY_SLOTS: usize =
-    MODE_AND_DRAG_ENDINGS + TREE_HIDE_RELEASES + ASCENDANCY_RELEASES + GEM_CUT_ALT_SLOTS;
+const RETRY_SLOTS: usize = MODE_AND_DRAG_ENDINGS
+    + TREE_HIDE_RELEASES
+    + ASCENDANCY_RELEASES
+    + OVERVIEW_RELEASES
+    + GEM_CUT_ALT_SLOTS;
 
 #[derive(Default)]
 pub(super) struct EventRetry {
@@ -881,6 +894,7 @@ mod tests {
             ActionKey::TreeAscendancy(1),
             ActionKey::TreeHide,
             ActionKey::TreeAscendancy(4),
+            ActionKey::TreeOverview,
         ]
         .into_iter()
         .enumerate()

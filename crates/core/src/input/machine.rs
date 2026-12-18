@@ -24,6 +24,7 @@ pub enum ActionKey {
     TreePrev,
     TreeNext,
     TreeAscendancy(u8),
+    TreeOverview,
     TreeHide,
     TreeClose,
     WheelExit,

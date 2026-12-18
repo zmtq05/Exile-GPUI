@@ -2,24 +2,24 @@ use std::time::{Duration, Instant};
 
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
-    state::DEFAULT_TREE_SCALE,
     tree::layout::Bounds as TreeBounds,
 };
 use exile_platform::{
     game,
-    hook::{MouseButton, right_button_held},
+    hook::right_button_held,
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
 use gpui::AsyncApp;
 
 use super::{
-    TreeButtonAction, TreeTarget,
+    TreeTarget,
     view::{TreeHeaderView, TreeView},
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure, tree_drag_rect,
-    tree_header_rect, tree_physical_scale, tree_rect_for_size, tree_window_size,
+    tree_header_rect, tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size,
+    tree_window_size,
 };
 
 pub(super) struct Drag {
@@ -30,40 +30,24 @@ pub(super) struct Drag {
 }
 
 impl Drag {
-    pub(super) fn button(
+    /// The window's new position once a right-button drag ends.
+    pub(super) fn right_button(
         active: &mut Option<Self>,
         rect: PhysicalRect,
-        button: MouseButton,
         down: bool,
         point: PhysicalPoint,
-        client: PhysicalRect,
-        default_size: (u32, u32),
-    ) -> Option<TreeButtonAction> {
-        match (button, down) {
-            (MouseButton::Right, true) => {
-                *active = Some(Self {
-                    start: point,
-                    rect,
-                    next: Instant::now() + Duration::from_millis(16),
-                    button_was_up: false,
-                });
-                None
-            }
-            (MouseButton::Right, false) => {
-                let drag = active.take()?;
-                Some(TreeButtonAction::Moved(tree_drag_rect(
-                    drag.rect, drag.start, point,
-                )))
-            }
-            (MouseButton::Middle, true) => {
-                *active = None;
-                Some(TreeButtonAction::Reset {
-                    rect: tree_rect_for_size(client, None, default_size),
-                    scale: DEFAULT_TREE_SCALE,
-                })
-            }
-            (MouseButton::Middle, false) => None,
+    ) -> Option<PhysicalRect> {
+        if down {
+            *active = Some(Self {
+                start: point,
+                rect,
+                next: Instant::now() + Duration::from_millis(16),
+                button_was_up: false,
+            });
+            return None;
         }
+        let drag = active.take()?;
+        Some(tree_drag_rect(drag.rect, drag.start, point))
     }
 
     fn poll(
@@ -105,6 +89,9 @@ pub(super) struct TreeWindow {
     visible: bool,
     pub(super) alt_held: bool,
     pub(super) drag: Option<Drag>,
+    /// `W` is held: the window shows the whole stage at the side of the client instead of
+    /// following the game tree.
+    pub(super) overview: bool,
 }
 
 impl TreeWindow {
@@ -157,6 +144,7 @@ impl TreeWindow {
             visible: false,
             alt_held: false,
             drag: None,
+            overview: false,
         };
         let hwnd = tree.window.hwnd();
         let header_hwnd = tree.header.hwnd();
@@ -312,7 +300,9 @@ impl TreeWindow {
     ) -> anyhow::Result<bool> {
         let layout_changed = self.update_layout(cx, target, target.tree_scale);
         let now = Instant::now();
-        let rect = if let Some((rect, start)) =
+        let rect = if self.overview {
+            overview_rect(target.client, self.bounds)
+        } else if let Some((rect, start)) =
             Drag::poll(&mut self.drag, now, || right_button_held(target.pid))
         {
             cursor_physical().map_or(self.rect, |cursor| tree_drag_rect(rect, start, cursor))
@@ -355,6 +345,68 @@ impl TreeWindow {
         self.hide();
         self.header.close(cx);
         self.window.close(cx);
+    }
+}
+
+/// The window rect that puts the stage's class start under `point` at the current scale, so a
+/// middle click on the game tree's start circle aligns the diagram after the game resets its view.
+pub(super) fn rect_centering_start(
+    bounds: Option<TreeBounds>,
+    anchor: Option<(f32, f32)>,
+    phys_scale: f32,
+    point: PhysicalPoint,
+) -> PhysicalRect {
+    let cursor = (point.x as f32, point.y as f32);
+    if let (Some(bounds), Some(anchor)) = (bounds, anchor) {
+        return tree_rect_for_anchor(bounds, phys_scale, anchor, cursor);
+    }
+    let (width, height) = tree_window_size(bounds, phys_scale);
+    let corner = |at: i32, size: u32| {
+        (i64::from(at) - i64::from(size / 2)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    PhysicalRect {
+        x: corner(point.x, width),
+        y: corner(point.y, height),
+        width,
+        height,
+    }
+}
+
+/// Where the `W` overview shows the whole stage: a wide build spans half the client's width at
+/// the bottom centre, a tall one fills 90% of the height (at most a third of the width) at the
+/// left edge, so the game tree stays visible beside it.
+pub(super) fn overview_rect(client: PhysicalRect, bounds: Option<TreeBounds>) -> PhysicalRect {
+    let (span_x, span_y) = bounds.map_or((4., 3.), |b| {
+        ((b.max_x - b.min_x).max(1.), (b.max_y - b.min_y).max(1.))
+    });
+    let (client_w, client_h) = (client.width as f32, client.height as f32);
+    let wide = span_x / span_y >= 1.25;
+    let scale = if wide {
+        client_w / 2. / span_x
+    } else {
+        (client_h * 0.9 / span_y).min(client_w / 3. / span_x)
+    };
+    let width = (span_x * scale).round().clamp(1., client_w.max(1.)) as u32;
+    let height = (span_y * scale).round().clamp(1., client_h.max(1.)) as u32;
+    let at = |origin: i32, offset: u32| {
+        (i64::from(origin) + i64::from(offset)).min(i64::from(i32::MAX)) as i32
+    };
+    let (x, y) = if wide {
+        (
+            at(client.x, client.width.saturating_sub(width) / 2),
+            at(client.y, client.height.saturating_sub(height)),
+        )
+    } else {
+        (
+            client.x,
+            at(client.y, client.height.saturating_sub(height) / 2),
+        )
+    };
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
     }
 }
 

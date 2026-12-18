@@ -8,8 +8,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     input::{Action, ActionKey, ActionPhase, Mode},
     state::{
-        DEFAULT_TREE_SCALE, TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN,
-        validate_tree_selection,
+        TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN, validate_tree_selection,
     },
     tree::{
         data::TreeData,
@@ -36,12 +35,13 @@ mod view;
 mod window;
 
 use view::TreeView;
-use window::{Drag, TreeWindow};
+use window::{Drag, TreeWindow, overview_rect, rect_centering_start};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TreeScreen {
     Main,
     Ascendancy(u8),
+    Overview,
 }
 
 const OPACITY_STEP: u8 = 5;
@@ -116,11 +116,6 @@ pub(crate) struct TreeTarget<'a> {
     pub opacity: u8,
     pub tree_scale: u8,
     pub font_size: u8,
-}
-
-pub(crate) enum TreeButtonAction {
-    Moved(PhysicalRect),
-    Reset { rect: PhysicalRect, scale: u8 },
 }
 
 struct PendingTree {
@@ -255,7 +250,12 @@ impl TreeOverlay {
             window.anchor = new_anchor;
             window.header_width = None;
             let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
-            let old_rect = window.rect;
+            let old_rect = if window.overview {
+                let size = tree_window_size(old_bounds, phys_scale);
+                tree_rect_for_size(target.client, target.saved, size)
+            } else {
+                window.rect
+            };
             let next_rect = match (old_bounds, old_anchor, new_bounds, new_anchor) {
                 (Some(ob), Some(oa), Some(nb), Some(na))
                     if (oa.0 - na.0).abs() < 1e-2 && (oa.1 - na.1).abs() < 1e-2 =>
@@ -268,6 +268,11 @@ impl TreeOverlay {
                     tree_rect_for_size(old_rect, None, size)
                 }
             };
+            if window.overview {
+                let shown = overview_rect(target.client, new_bounds);
+                window.place_final(cx, target, shown, target.tree_scale);
+                return Ok(Some(next_rect));
+            }
             Ok(window.place_final(cx, target, next_rect, target.tree_scale))
         } else {
             let view = model.read_with(cx, |m, _| {
@@ -293,6 +298,7 @@ impl TreeOverlay {
             ActionKey::TreePrev
                 | ActionKey::TreeNext
                 | ActionKey::TreeAscendancy(_)
+                | ActionKey::TreeOverview
                 | ActionKey::TreeHide
                 | ActionKey::TreeClose
         )
@@ -310,6 +316,7 @@ impl TreeOverlay {
         };
         let screen = match action.key {
             ActionKey::TreeAscendancy(n) => TreeScreen::Ascendancy(n),
+            ActionKey::TreeOverview => TreeScreen::Overview,
             ActionKey::TreeHide => {
                 match action.phase {
                     ActionPhase::Press => window.alt_held = true,
@@ -340,7 +347,7 @@ impl TreeOverlay {
             ActionKey::TreeClose => return Ok(None),
             _ => return Ok(None),
         };
-        let changed = window
+        let (changed, overview) = window
             .window
             .handle()
             .update(cx, |view, _, cx| {
@@ -348,11 +355,26 @@ impl TreeOverlay {
                 if changed {
                     cx.notify();
                 }
-                changed
+                (changed, view.screen() == TreeScreen::Overview)
             })
             .map_err(tree_notice)?;
         if changed {
             window.header_width = None;
+        }
+        if overview != window.overview {
+            window.overview = overview;
+            window.drag = None;
+            let rect = if overview {
+                overview_rect(target.client, window.bounds)
+            } else {
+                let phys = tree_physical_scale(target.client.height, target.tree_scale);
+                tree_rect_for_size(
+                    target.client,
+                    target.saved,
+                    tree_window_size(window.bounds, phys),
+                )
+            };
+            window.place_final(cx, target, rect, target.tree_scale);
         }
         Ok(None)
     }
@@ -364,41 +386,29 @@ impl TreeOverlay {
         down: bool,
         point: PhysicalPoint,
         target: &TreeTarget<'_>,
-    ) -> Option<TreeButtonAction> {
+    ) -> Option<PhysicalRect> {
         let window = self.window.as_mut()?;
-        let default_phys = tree_physical_scale(target.client.height, DEFAULT_TREE_SCALE);
-        let default_size = tree_window_size(window.bounds, default_phys);
-        let result = Drag::button(
-            &mut window.drag,
-            window.rect,
-            button,
-            down,
-            point,
-            target.client,
-            default_size,
-        )?;
-        match result {
-            TreeButtonAction::Moved(rect) => {
-                let phys = tree_physical_scale(target.client.height, target.tree_scale);
-                let (width, height) = tree_window_size(window.bounds, phys);
-                window
-                    .place_final(
-                        cx,
-                        target,
-                        PhysicalRect {
-                            width,
-                            height,
-                            ..rect
-                        },
-                        target.tree_scale,
-                    )
-                    .map(TreeButtonAction::Moved)
-            }
-            TreeButtonAction::Reset { rect, scale } => {
-                let rect = window.place_final(cx, target, rect, scale)?;
-                Some(TreeButtonAction::Reset { rect, scale })
-            }
+        if window.overview {
+            return None;
         }
+        let phys = tree_physical_scale(target.client.height, target.tree_scale);
+        let rect = match button {
+            MouseButton::Right => {
+                let moved = Drag::right_button(&mut window.drag, window.rect, down, point)?;
+                let (width, height) = tree_window_size(window.bounds, phys);
+                PhysicalRect {
+                    width,
+                    height,
+                    ..moved
+                }
+            }
+            MouseButton::Middle if down => {
+                window.drag = None;
+                rect_centering_start(window.bounds, window.anchor, phys, point)
+            }
+            MouseButton::Middle => return None,
+        };
+        window.place_final(cx, target, rect, target.tree_scale)
     }
 
     pub(crate) fn zoom(
@@ -408,7 +418,7 @@ impl TreeOverlay {
         up: bool,
     ) -> Option<(u8, PhysicalRect)> {
         let window = self.window.as_mut()?;
-        if window.drag.is_some() {
+        if window.drag.is_some() || window.overview {
             return None;
         }
         let next_scale = step_tree_scale(target.tree_scale, up);

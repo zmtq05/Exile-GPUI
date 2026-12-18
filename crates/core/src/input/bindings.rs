@@ -121,9 +121,10 @@ pub(crate) fn build_tables_focused(
         BindingScope::SharedFile { focus } => focus,
     };
     const COMMON_BINDINGS: usize = 18;
-    const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
+    const TREE_KEYS: [(&str, u8, u16, ActionKey); 7] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
+        ("tree_w", b'W', 0x11, ActionKey::TreeOverview),
         ("tree_1", b'1', 0x02, ActionKey::TreeAscendancy(1)),
         ("tree_2", b'2', 0x03, ActionKey::TreeAscendancy(2)),
         ("tree_3", b'3', 0x04, ActionKey::TreeAscendancy(3)),

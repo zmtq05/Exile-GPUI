@@ -6,7 +6,7 @@ use exile_platform::hook::{MouseButton, TreeWheel};
 use gpui::AsyncApp;
 
 use super::Coordinator;
-use crate::{tree_cache::TreeLoaded, ui::tree_view::TreeButtonAction};
+use crate::tree_cache::TreeLoaded;
 
 impl Coordinator {
     pub(super) fn handle_tree_mode_ended(&mut self, cx: &mut AsyncApp) {
@@ -97,26 +97,15 @@ impl Coordinator {
                 .attached
                 .as_ref()
                 .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
-                && let Some(change) = self.overlays.tree.button(cx, button, down, point, &target)
+                && let Some(rect) = self.overlays.tree.button(cx, button, down, point, &target)
             {
                 let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                self.placement_save = match change {
-                    TreeButtonAction::Moved(rect) => self.app_state.save_tree_rect(
-                        rect,
-                        active_slot,
-                        &self.app_file,
-                        self.queue.borrow().as_ref(),
-                    ),
-                    TreeButtonAction::Reset { rect, scale } => {
-                        self.app_state.save_tree_rect_and_scale(
-                            rect,
-                            scale,
-                            active_slot,
-                            &self.app_file,
-                            self.queue.borrow().as_ref(),
-                        )
-                    }
-                };
+                self.placement_save = self.app_state.save_tree_rect(
+                    rect,
+                    active_slot,
+                    &self.app_file,
+                    self.queue.borrow().as_ref(),
+                );
             }
         }
     }

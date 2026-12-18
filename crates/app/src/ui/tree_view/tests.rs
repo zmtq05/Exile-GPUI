@@ -9,16 +9,16 @@ use exile_core::{
     state::{TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN},
     tree::{data::TreeData, sets::TreeDiff},
 };
-use exile_platform::hook::MouseButton;
 use gpui::{AppContext, TestAppContext, VisualTestContext, px, size};
 
 use super::{
-    TreeButtonAction, TreeInput, TreeOverlay, TreeScreen, TreeTarget,
+    TreeInput, TreeOverlay, TreeScreen, TreeTarget,
     diagram::Diagram,
     selected_tree, step_tree_opacity, step_tree_scale,
     view::{TreeHeaderView, TreeView, header_warnings},
-    window::Drag,
+    window::{Drag, overview_rect, rect_centering_start},
 };
+use crate::overlay::{tree_anchor_screen, tree_window_size};
 use crate::{session::Session, ui::SessionModel};
 
 fn spec(nodes: &[u32]) -> TreeSpec {
@@ -285,12 +285,6 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
 
 #[test]
 fn queued_drag_uses_button_points_not_later_cursor() {
-    let client = PhysicalRect {
-        x: 0,
-        y: 0,
-        width: 800,
-        height: 600,
-    };
     let rect = PhysicalRect {
         x: 100,
         y: 100,
@@ -299,29 +293,119 @@ fn queued_drag_uses_button_points_not_later_cursor() {
     };
     let mut drag = None;
     for (down, x, y) in [(true, 10, 50), (false, 40, 110)] {
-        let result = Drag::button(
-            &mut drag,
-            rect,
-            MouseButton::Right,
-            down,
-            PhysicalPoint { x, y },
-            client,
-            (320, 320),
-        );
+        let result = Drag::right_button(&mut drag, rect, down, PhysicalPoint { x, y });
         if down {
             assert!(result.is_none());
         } else {
-            assert!(matches!(
+            assert_eq!(
                 result,
-                Some(TreeButtonAction::Moved(PhysicalRect {
+                Some(PhysicalRect {
                     x: 130,
                     y: 160,
                     width: 320,
                     height: 320,
-                }))
-            ));
+                })
+            );
         }
     }
+}
+
+#[test]
+fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
+    use exile_core::tree::layout::Bounds;
+    let bounds = Bounds {
+        min_x: -4000.,
+        min_y: -1000.,
+        max_x: 2000.,
+        max_y: 3000.,
+    };
+    let anchor = (-1500., 500.);
+    let cursor = PhysicalPoint { x: 1234, y: 567 };
+    for phys in [0.0216, 0.03] {
+        let rect = rect_centering_start(Some(bounds), Some(anchor), phys, cursor);
+        assert_eq!(
+            (rect.width, rect.height),
+            tree_window_size(Some(bounds), phys)
+        );
+        let (x, y) = tree_anchor_screen(rect, bounds, phys, anchor);
+        assert!(
+            (x - 1234.).abs() <= 1. && (y - 567.).abs() <= 1.,
+            "{x}, {y}"
+        );
+    }
+
+    let rect = rect_centering_start(None, None, 0.02, cursor);
+    assert_eq!(
+        rect,
+        PhysicalRect {
+            x: 1234 - 512,
+            y: 567 - 384,
+            width: 1024,
+            height: 768,
+        }
+    );
+}
+
+#[test]
+fn overview_sits_beside_the_game_tree_inside_the_client() {
+    use exile_core::tree::layout::Bounds;
+    let client = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 1920,
+        height: 1080,
+    };
+    let wide = Bounds {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 2000.,
+        max_y: 1000.,
+    };
+    assert_eq!(
+        overview_rect(client, Some(wide)),
+        PhysicalRect {
+            x: 100 + 480,
+            y: 50 + 1080 - 480,
+            width: 960,
+            height: 480,
+        }
+    );
+    let tall = Bounds {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 1000.,
+        max_y: 1000.,
+    };
+    assert_eq!(
+        overview_rect(client, Some(tall)),
+        PhysicalRect {
+            x: 100,
+            y: 50 + 220,
+            width: 640,
+            height: 640,
+        }
+    );
+    let narrow = Bounds {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 100.,
+        max_y: 1000.,
+    };
+    let rect = overview_rect(client, Some(narrow));
+    assert_eq!((rect.x, rect.height), (100, 972));
+    assert_eq!(rect.y, 50 + 54);
+}
+
+#[test]
+fn held_overview_shows_and_releasing_it_returns_to_the_stage() {
+    let session = session_for("asc");
+    let (pair, tref) = selected_tree(&session, None).unwrap();
+    let data = TreeData::from_json(br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#).unwrap();
+    let mut view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
+    assert!(view.hold(TreeScreen::Overview, ActionPhase::Press));
+    assert_eq!(view.screen(), TreeScreen::Overview);
+    assert!(view.hold(TreeScreen::Overview, ActionPhase::Release));
+    assert_eq!(view.screen(), TreeScreen::Main);
 }
 
 #[test]
