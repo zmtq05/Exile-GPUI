@@ -28,6 +28,8 @@ pub(crate) fn io_reason(kind: std::io::ErrorKind) -> &'static str {
         NotFound => "파일 없음",
         PermissionDenied => "접근 거부",
         InvalidData => "UTF-8 텍스트가 아님",
+        InvalidFilename => "잘못된 경로",
+        NotADirectory => "폴더가 아님",
         _ => "입출력 오류",
     }
 }
