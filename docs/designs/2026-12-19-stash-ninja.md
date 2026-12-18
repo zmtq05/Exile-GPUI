@@ -23,7 +23,7 @@ Exile-UI `modules/stash-ninja.ahk`(커밋 `1562a81`) 이식. 소유자 결정(12
 ## 구조
 
 ```rust
-// datapack-build: tools/datapack/stash-ninja/poe2/(tabs.json, MIT NOTICE) → vendor 그대로 복사
+// core/data/stash-ninja/(tabs-poe2.json, MIT NOTICE)를 include_str!로 넣는다(데이터 팩은 패치 때만 배포)
 // core/src/stash_ninja.rs
 pub struct Layouts { tabs: Vec<Tab> }        // 원본 [x, y, name, id], 좌표 계산은 실행 때
 pub struct TabSpec { pub denom: u32, pub gap_den: u32 } // AHK 74행
