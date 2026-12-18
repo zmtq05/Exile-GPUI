@@ -259,7 +259,11 @@ pub(crate) fn apply_guide_reload(
                 NoticeLevel::Error,
             ),
         },
-        Err(errors) => (failure.to_owned(), errors, NoticeLevel::Error),
+        Err(errors) => (
+            format!("{failure}. 아래 오류를 고쳐 저장하면 다시 읽습니다"),
+            errors,
+            NoticeLevel::Error,
+        ),
     };
     for diagnostic in &diagnostics {
         log::warn!(

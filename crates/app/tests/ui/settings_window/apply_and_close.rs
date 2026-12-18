@@ -215,7 +215,7 @@ fn apply_failure_shows_error_in_band_and_no_event() {
     assert!(opened.view.read_with(opened.cx, |view, _| {
         view.apply_save_error()
             .unwrap()
-            .starts_with("설정 파일을 해석하지 못했습니다 (")
+            .starts_with("settings.toml 1행 ")
     }));
     assert!(opened.events.borrow().is_empty());
     assert!(matches!(
