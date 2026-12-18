@@ -924,6 +924,17 @@ fn shortlong_omni_emits_pending_then_long_then_release() {
 }
 
 #[test]
+fn shortlong_omni_released_before_its_timer_emits_long_then_release() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    assert!(key_input(0x3a, false, 301));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn deadline_checks_foreground_when_win_event_hook_is_unavailable() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, tick_ms().wrapping_sub(200)));
