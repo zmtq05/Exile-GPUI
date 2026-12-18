@@ -296,7 +296,7 @@ fn notepad_rect(
 
 /// 고정 메모 패널 안에서 메모마다 차지한 영역 중 페이지가 여럿인 메모의 것. `notes`는 메모마다
 /// (제목 포함 줄 수, 페이지가 여럿인지)다. 휠 훅이 순번으로 메모를 찾으므로 패널 밖으로 잘린
-/// 메모도 높이 0인 영역으로 자리를 지킨다. `scale`은 패널 창의 DPI 배율이다.
+/// 메모도 높이 0인 영역으로 자리를 지킨다. `scale`은 메모 창 자체의 DPI 배율이다.
 pub(super) fn notepad_page_rects(
     panel: PhysicalRect,
     notes: &[(usize, bool)],

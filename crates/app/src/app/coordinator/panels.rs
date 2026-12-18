@@ -470,7 +470,8 @@ impl Coordinator {
                 ),
                 &note_rows,
                 self.windows.font_size,
-                game::dpi_scale(current.game.hwnd),
+                // 메모 창이 다른 모니터에 있으면 게임 창이 아니라 메모 창의 배율로 그려진다.
+                game::dpi_scale(hwnds[PANEL_NOTEPAD]),
             ),
             _ => Vec::new(),
         };
