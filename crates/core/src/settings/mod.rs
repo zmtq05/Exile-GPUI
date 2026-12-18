@@ -510,18 +510,18 @@ impl Default for Settings {
 
 impl Settings {
     /// `next`를 실행 중인 앱에 바로 반영할 수 없으면 `true`.
-    /// 경로는 데이터 팩·가이드·게임 감지를, 가이드·맵 트래커 켜기는 시작할 때 만든 상태를,
-    /// 룬 닌자는 게임에 붙을 때 만든 인식기를 바꾼다. 나머지는 저장한 뒤 바로 반영한다.
+    /// 게임 종류와 데이터 팩·가이드 폴더는 시작할 때 읽은 데이터 전체를 바꾼다.
+    /// 나머지는 저장한 뒤 바로 반영한다.
     pub fn needs_restart(&self, next: &Settings) -> bool {
         let Settings {
-            rune_ninja,
+            rune_ninja: _,
             game,
             paths,
             hotkeys: _,
-            guide,
+            guide: _,
             chat_macros: _,
             map_info: _,
-            map_tracker,
+            map_tracker: _,
             cheatsheets: _,
             anoints: _,
             qol: _,
@@ -534,11 +534,16 @@ impl Settings {
             vendor_alert: _,
             vendor_alert_max_level: _,
         } = self;
-        *rune_ninja != next.rune_ninja
-            || *game != next.game
-            || *paths != next.paths
-            || guide.enabled != next.guide.enabled
-            || map_tracker.enabled != next.map_tracker.enabled
+        let Paths {
+            game_dir: _,
+            log_file: _,
+            datapack_dir,
+            guide_dir,
+            game_exe_names: _,
+        } = paths;
+        *game != next.game
+            || *datapack_dir != next.paths.datapack_dir
+            || *guide_dir != next.paths.guide_dir
     }
 
     pub fn live_settings(&self) -> LiveSettings {

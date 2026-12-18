@@ -274,10 +274,7 @@ fn adding_and_reordering_an_executable_keeps_its_comma_on_apply() {
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.game_exe_names, ["게임,테스트.exe", "first.exe"]);
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
-    );
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
 }
 
 #[test]

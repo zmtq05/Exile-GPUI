@@ -20,7 +20,7 @@ pub(super) struct MapNotes {
     run_input: Entity<TextInput>,
     /// 메모를 고치는 기록의 (시작 시각, 지역 ID).
     editing: Option<(String, String)>,
-    /// 실행 중인 트래커가 메모를 받는지. 저장만 하고 재시작하지 않은 설정은 따르지 않는다.
+    /// 실행 중인 트래커가 메모를 받는지. 편집 중인 값이 아니라 적용한 설정을 따른다.
     accepting: bool,
 }
 

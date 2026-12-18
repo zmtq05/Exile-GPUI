@@ -621,22 +621,25 @@ fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
     std::fs::remove_file(path).unwrap();
 }
 
-/// 재시작이 필요한 맵핑 트래커 켜기를 끄고 적용한 뒤 창을 닫는다.
+/// 재시작이 필요한 데이터 팩 폴더를 바꿔 적용한 뒤 창을 닫는다.
 fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    for id in [
-        "settings-section-맵핑 트래커",
-        "settings-map_tracker-enabled",
-        "settings-apply",
-    ] {
-        let center = cx.debug_bounds(id).unwrap().center();
-        cx.simulate_click(center, Modifiers::default());
-    }
+    handle
+        .update(cx, |view, _, cx| {
+            let input = view.edit_input(SettingKey::DatapackDir).unwrap().clone();
+            input.update(cx, |input, cx| input.set_text(RESTART_PACK, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let center = cx.debug_bounds("settings-apply").unwrap().center();
+    cx.simulate_click(center, Modifiers::default());
     cx.update(|window, _| window.remove_window());
 }
 
-const RESTART_SAVED: &str = "[timing]\ncopy_wait_ms = 100\n[map_tracker]\nenabled = false\n";
+const RESTART_PACK: &str = "restart-pack";
+const RESTART_SAVED: &str =
+    "[timing]\ncopy_wait_ms = 100\n[paths]\ndatapack_dir = \"restart-pack\"\n";
 
 #[test]
 fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
@@ -676,7 +679,7 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         assert_eq!(drained.get(), quit);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), RESTART_SAVED);
         settings.read_with(&app, |settings, _| {
-            assert!(!settings.base.map_tracker.enabled);
+            assert_eq!(settings.base.paths.datapack_dir, RESTART_PACK);
             assert!(!settings.is_applying());
         });
         if !quit {
@@ -752,7 +755,7 @@ fn quit_after_background_save_prevents_restart() {
     });
     settings.update(&mut app, |settings, cx| {
         let mut pending = settings.base.clone();
-        pending.map_tracker.enabled = false;
+        pending.paths.datapack_dir = RESTART_PACK.into();
         let pack = session.read(cx).session.pack().clone();
         settings.submit_apply(&pending, pack, SettingsSection::Advanced, cx);
     });

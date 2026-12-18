@@ -128,6 +128,23 @@ impl Session {
         Ok(())
     }
 
+    /// 디스크에서 새로 읽은 `guide`로 가이드를 켠다. 꺼진 동안의 파일 변경은 반영하지 않았으므로
+    /// 다시 읽기와 같은 검사를 거친다. 실패하면 가이드는 꺼진 채로 남는다.
+    pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
+        self.reload_guide(guide)?;
+        self.guide_enabled = true;
+        self.advance_view();
+        Ok(())
+    }
+
+    /// 가이드를 끈다. 캠페인 타이머와 경험치 경고도 함께 멈춘다.
+    pub(crate) fn disable_guide(&mut self) {
+        self.guide_enabled = false;
+        self.set_campaign_timer_enabled(false);
+        self.guide_xp_penalty_enabled = false;
+        self.advance_view();
+    }
+
     pub(super) fn refresh_guide_page_warning(&mut self) {
         const KEY: &str = "guide-page-too-long";
         self.notices.retain(|notice| notice.key != KEY);
