@@ -504,7 +504,10 @@ fn capture_ui() -> Result<()> {
                         exile_core::essence::poe1_table_for("Shrieking Essence of Zeal").unwrap(),
                         1.,
                     )
-                    .with_max_height(150)
+                    .with_max_size(PhysicalSize {
+                        width: 240,
+                        height: 150,
+                    })
                 })
                 .await;
             let item_menu = ItemMenuWindow::new(vec![
