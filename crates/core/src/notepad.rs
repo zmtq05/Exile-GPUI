@@ -1,4 +1,5 @@
 use std::{
+    ops::Range,
     path::Path,
     time::{Duration, Instant},
 };
@@ -25,6 +26,11 @@ pub struct NoteTab {
     pub title: String,
     pub lines: Vec<String>,
     pub pinned: bool,
+    /// 원본처럼 탭마다 고르는 글자색과 배경색(`RRGGBB`). 없으면 기본색이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +106,53 @@ impl Default for NotepadStore {
         store.add_tab();
         store
     }
+}
+
+/// `RRGGBB`(앞의 `#`은 있어도 됨)를 읽는다.
+pub fn parse_hex(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let text = text.strip_prefix('#').unwrap_or(text);
+    (text.len() == 6 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(text, 16).ok())
+        .flatten()
+}
+
+pub fn hex_label(rgb: u32) -> String {
+    format!("{:06X}", rgb & 0xFF_FFFF)
+}
+
+/// 원본 메모 위젯의 줄 안 색 표시 `§RRGGBB: 글자§`를 풀어, 보일 글자와 색을 칠할 바이트
+/// 범위를 돌려준다. `§` 뒤에 16진수 여섯 자리와 `: `가 오고 뒤에 닫는 `§`가 있는 구간만
+/// 표시로 읽는다. 그 밖의 `§`와 글자는 예전 메모가 그대로 보이도록 남긴다.
+pub fn colored_line(line: &str) -> (String, Vec<(Range<usize>, u32)>) {
+    let chars = line.chars().collect::<Vec<_>>();
+    let mut text = String::new();
+    let mut colors = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let open = chars[index] == '§' && chars.get(index + 7..index + 9) == Some(&[':', ' '][..]);
+        let color = open
+            .then(|| parse_hex(&chars[index + 1..index + 7].iter().collect::<String>()))
+            .flatten();
+        let close = color.and_then(|_| {
+            chars[index + 9..]
+                .iter()
+                .position(|&c| c == '§')
+                .map(|at| index + 9 + at)
+        });
+        if let (Some(rgb), Some(close)) = (color, close) {
+            let start = text.len();
+            text.extend(&chars[index + 9..close]);
+            if start < text.len() {
+                colors.push((start..text.len(), rgb));
+            }
+            index = close + 1;
+            continue;
+        }
+        text.push(chars[index]);
+        index += 1;
+    }
+    (text, colors)
 }
 
 pub fn single_line(text: &str) -> String {
@@ -197,6 +250,9 @@ impl NotepadStore {
             for line in &mut tab.lines {
                 *line = single_line(line);
             }
+            for color in [&mut tab.text_color, &mut tab.background] {
+                *color = color.as_deref().and_then(parse_hex).map(hex_label);
+            }
         }
         self.active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
         self.alarm_presets_mins.retain(|&mins| valid_preset(mins));
@@ -230,6 +286,8 @@ impl NotepadStore {
                 title: "새 메모".into(),
                 lines: vec![String::new()],
                 pinned: false,
+                text_color: None,
+                background: None,
             });
             self.active_tab = self.tabs.len() - 1;
         }
@@ -260,6 +318,14 @@ impl NotepadStore {
     pub fn toggle_pin(&mut self, index: usize) {
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.pinned = !tab.pinned;
+        }
+    }
+
+    /// 지금 탭의 글자색과 배경색. `None`은 기본색으로 되돌린다.
+    pub fn set_tab_colors(&mut self, text: Option<u32>, background: Option<u32>) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.text_color = text.map(hex_label);
+            tab.background = background.map(hex_label);
         }
     }
 
@@ -783,6 +849,57 @@ mod tests {
     }
 
     #[test]
+    fn inline_colors_read_like_upstream_markup() {
+        assert_eq!(
+            colored_line("보스 §FF0000: 불 저항§ 확인"),
+            ("보스 불 저항 확인".to_owned(), vec![(7..17, 0xFF0000)])
+        );
+        assert_eq!(
+            colored_line("§00ff00: 초록§§0000FF: 파랑§"),
+            (
+                "초록파랑".to_owned(),
+                vec![(0..6, 0x00FF00), (6..12, 0x0000FF)]
+            )
+        );
+        // 표시 규칙에 맞지 않으면 글자 그대로 둔다.
+        for plain in ["§FF0000 빨강§", "§FF00: 짧음§", "가격 100§", "§"] {
+            assert_eq!(colored_line(plain), (plain.to_owned(), Vec::new()));
+        }
+        // 닫히지 않은 색과 읽을 수 없는 색은 예전 메모처럼 글자 그대로 남는다.
+        for plain in [
+            "§FF0000: 끝",
+            "a §FF0000: 끝",
+            "§GGGGGG: 틀림§",
+            "조항 §123456: 담당자",
+        ] {
+            assert_eq!(colored_line(plain), (plain.to_owned(), Vec::new()));
+        }
+        // 제대로 닫힌 구간만 칠하고 뒤의 짝 없는 `§`는 남긴다.
+        assert_eq!(
+            colored_line("§FF0000: 빨강§ 가격 100§"),
+            ("빨강 가격 100§".to_owned(), vec![(0..6, 0xFF0000)])
+        );
+    }
+
+    #[test]
+    fn tab_colors_are_saved_as_hex_and_cleared_to_defaults() {
+        let mut notes = NotepadStore::default();
+        notes.set_tab_colors(Some(0xFF8800), None);
+        assert_eq!(notes.tabs[0].text_color.as_deref(), Some("FF8800"));
+        assert_eq!(notes.tabs[0].background, None);
+        assert_eq!(parse_hex(" #ff8800 "), Some(0xFF8800));
+        assert_eq!(parse_hex("FF880"), None);
+        notes.set_tab_colors(None, Some(0x101010));
+        assert_eq!(
+            (
+                notes.tabs[0].text_color.as_deref(),
+                notes.tabs[0].background.as_deref()
+            ),
+            (None, Some("101010"))
+        );
+    }
+
+    #[test]
     fn edits_enforce_note_limits_and_support_empty_store() {
         let mut notes = NotepadStore::default();
         for _ in 0..MAX_NOTE_TABS {
@@ -824,7 +941,9 @@ mod tests {
                 NoteTab {
                     title: "예\r\n시".into(),
                     lines: vec!["한\n".repeat(210); 42],
-                    pinned: true
+                    pinned: true,
+                    text_color: Some("#ff8800".into()),
+                    background: Some("검정".into()),
                 };
                 9
             ],
@@ -867,6 +986,8 @@ mod tests {
         assert_eq!(notes.tabs[0].title, "예시");
         assert_eq!(notes.tabs[0].lines.len(), MAX_NOTE_LINES);
         assert_eq!(notes.tabs[0].lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
+        assert_eq!(notes.tabs[0].text_color.as_deref(), Some("FF8800"));
+        assert_eq!(notes.tabs[0].background, None);
         assert_eq!(notes.alarm_presets_mins, [1, 25, 720]);
         assert_eq!(notes.alarms.len(), MAX_ACTIVE_ALARMS);
         assert_eq!(notes.alarms[0].label, "알람");

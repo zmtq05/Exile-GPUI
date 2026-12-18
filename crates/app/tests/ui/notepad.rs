@@ -45,6 +45,31 @@ fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
 }
 
 #[test]
+fn pinned_note_uses_its_tab_colors_and_inline_color_marks() {
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        model.notes.rename_tab("색");
+        model.notes.edit_line(0, "보스 §FF0000: 불 저항§ 확인");
+        model.notes.toggle_pin(model.notes.active_tab);
+        model
+    });
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    cx.simulate_resize(size(px(300.), px(100.)));
+    assert!(cx.debug_bounds("pinned-line-colored").is_some());
+    assert!(cx.debug_bounds("pinned-note-color").is_none());
+    assert!(cx.debug_bounds("pinned-note-background").is_none());
+    model.update(cx, |model, cx| {
+        model.notes.set_tab_colors(Some(0xFFD700), Some(0x202020));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("pinned-note-color").is_some());
+    assert!(cx.debug_bounds("pinned-note-background").is_some());
+}
+
+#[test]
 fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());

@@ -32,14 +32,33 @@ impl SettingsWindow {
     }
 
     fn refresh_note_inputs(&mut self, cx: &mut Context<Self>) {
+        self.refresh_note_color_inputs(cx);
+        self.refresh_note_line_inputs(cx);
+    }
+
+    /// 색 입력칸을 저장된 색으로 다시 만든다. 탭 전환이나 색 적용·초기화 때만 부른다.
+    fn refresh_note_color_inputs(&mut self, cx: &mut Context<Self>) {
+        self.note_color_inputs.clear();
+        let notes = &self.qol.read(cx).notes;
+        let Some(tab) = notes.tabs.get(notes.active_tab) else {
+            return;
+        };
+        let colors = [tab.text_color.clone(), tab.background.clone()];
+        for color in colors {
+            let input = cx.new(|cx| TextInput::new(color.unwrap_or_default(), cx));
+            cx.subscribe(&input, |this, _, event, cx| match event {
+                TextInputEvent::Submit => this.apply_note_colors(cx),
+            })
+            .detach();
+            self.note_color_inputs.push(input);
+        }
+    }
+
+    /// 제목과 줄 입력칸만 다시 만든다. 같은 탭의 줄 편집은 적용 전 색 입력을 남긴다.
+    fn refresh_note_line_inputs(&mut self, cx: &mut Context<Self>) {
         self.note_inputs.clear();
-        let Some(tab) = self
-            .qol
-            .read(cx)
-            .notes
-            .tabs
-            .get(self.qol.read(cx).notes.active_tab)
-        else {
+        let notes = &self.qol.read(cx).notes;
+        let Some(tab) = notes.tabs.get(notes.active_tab) else {
             return;
         };
         let fields = std::iter::once(&tab.title)
@@ -97,6 +116,32 @@ impl SettingsWindow {
         }) {
             self.preset_input
                 .update(cx, |input, cx| input.set_text("", cx));
+        }
+    }
+
+    /// 비운 칸은 기본색이다. 원본의 색 고르기 창 대신 `RRGGBB`를 입력한다.
+    fn apply_note_colors(&mut self, cx: &mut Context<Self>) {
+        if !self.edits.pending.pending().qol.notepad_enabled || self.any_composing(cx) {
+            return;
+        }
+        let mut colors = [None, None];
+        for (color, input) in colors.iter_mut().zip(&self.note_color_inputs) {
+            let text = input.read(cx).text().trim();
+            if text.is_empty() {
+                continue;
+            }
+            let Some(rgb) = notepad::parse_hex(text) else {
+                self.qol_error = Some(
+                    "색은 RRGGBB처럼 16진수 여섯 자리로 입력하세요. 비우면 기본색입니다.".into(),
+                );
+                cx.notify();
+                return;
+            };
+            *color = Some(rgb);
+        }
+        let [text, background] = colors;
+        if self.edit_qol(cx, |notes| notes.set_tab_colors(text, background)) {
+            self.refresh_note_inputs(cx);
         }
     }
 
@@ -307,6 +352,76 @@ impl SettingsWindow {
                 .child(row().when_some(self.note_inputs.first(), |row, input| {
                     row.child(self.qol_input("qol-title".into(), input, notepad, scale, cx))
                 }))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .children(
+                            self.note_color_inputs
+                                .iter()
+                                .zip(["글자색", "배경색"])
+                                .zip([&tab.text_color, &tab.background])
+                                .enumerate()
+                                .map(|(index, ((input, label), saved))| {
+                                    row()
+                                        .child(label)
+                                        .child(
+                                            div()
+                                                .size(theme.px(18., scale))
+                                                .flex_shrink_0()
+                                                .rounded(theme.px(3., scale))
+                                                .border_1()
+                                                .border_color(theme::BORDER)
+                                                .when_some(saved.clone(), |swatch, hex| {
+                                                    swatch.debug_selector(move || {
+                                                        format!(
+                                                            "qol-note-color-saved-{index}:{hex}"
+                                                        )
+                                                    })
+                                                })
+                                                .bg(saved
+                                                    .as_deref()
+                                                    .and_then(notepad::parse_hex)
+                                                    .map_or_else(
+                                                        || {
+                                                            if index == 0 {
+                                                                theme::TEXT
+                                                            } else {
+                                                                theme.background()
+                                                            }
+                                                        },
+                                                        rgb,
+                                                    )),
+                                        )
+                                        .child(div().w(theme.px(90., scale)).child(self.qol_input(
+                                            format!("qol-note-color-{index}"),
+                                            input,
+                                            notepad,
+                                            scale,
+                                            cx,
+                                        )))
+                                }),
+                        )
+                        .child(self.settings_button(
+                            "qol-apply-note-colors",
+                            "색 적용",
+                            notepad,
+                            scale,
+                            cx,
+                            Self::apply_note_colors,
+                        ))
+                        .child(self.settings_button(
+                            "qol-reset-note-colors",
+                            "기본색",
+                            notepad && (tab.text_color.is_some() || tab.background.is_some()),
+                            scale,
+                            cx,
+                            |this, cx| {
+                                if this.edit_qol(cx, |notes| notes.set_tab_colors(None, None)) {
+                                    this.refresh_note_inputs(cx);
+                                }
+                            },
+                        )),
+                )
                 .children(
                     self.note_inputs
                         .iter()
@@ -330,7 +445,7 @@ impl SettingsWindow {
                                     cx,
                                     move |this, cx| {
                                         if this.edit_qol(cx, |notes| notes.delete_line(index)) {
-                                            this.refresh_note_inputs(cx);
+                                            this.refresh_note_line_inputs(cx);
                                         }
                                     },
                                 ))
@@ -344,7 +459,7 @@ impl SettingsWindow {
                     cx,
                     |this, cx| {
                         if this.edit_qol(cx, NotepadStore::add_line) {
-                            this.refresh_note_inputs(cx);
+                            this.refresh_note_line_inputs(cx);
                         }
                     },
                 )));
