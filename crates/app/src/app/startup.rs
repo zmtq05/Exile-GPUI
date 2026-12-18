@@ -24,7 +24,7 @@ use crate::{
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
-    startup_messages::settings_parse_error,
+    startup_messages::{io_reason, settings_parse_error, settings_read_error},
 };
 
 pub(crate) const FORMAT_NOTICE: &str = "datapack-format";
@@ -124,13 +124,17 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
     let parsed = std::fs::read_to_string(path)
         .map_err(|error| {
             format!(
-                "settings.toml: 설정 파일을 읽지 못했습니다 ({:?})",
-                error.kind()
+                "{}. 트레이 메뉴의 설정 폴더 열기로 파일을 확인한 뒤 재시작하세요",
+                settings_read_error(error.kind())
             )
         })
         .and_then(|text| {
-            Settings::parse_with_warning(path, &text)
-                .map_err(|d| settings_parse_error(d.line, d.column))
+            Settings::parse_with_warning(path, &text).map_err(|d| {
+                format!(
+                    "{}. 그 줄을 고친 뒤 재시작하세요",
+                    settings_parse_error(d.line, d.column)
+                )
+            })
         });
     match parsed {
         Ok((settings, warning)) => {
@@ -142,7 +146,7 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
         Err(error) => {
             notices.push(UiNotice::new(
                 "settings",
-                format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
+                format!("기본 설정으로 시작했습니다\n{error}"),
                 NoticeLevel::Error,
             ));
             Settings::default()
@@ -167,8 +171,8 @@ pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Resu
     let file = AppDirs::settings_path(home);
     std::fs::create_dir_all(home).map_err(|error| {
         PublicStartupError(format!(
-            "settings.toml: 설정 폴더 생성 실패 ({:?})",
-            error.kind()
+            "설정 폴더를 만들지 못했습니다 ({}). 폴더 쓰기 권한과 백신 차단을 확인하세요",
+            io_reason(error.kind())
         ))
     })?;
     let initial_font_size = exile_platform::window::settings_work_area(None)
@@ -293,7 +297,7 @@ fn launch_pack(
 fn pack_source(pack_dir: &Path, exe_dir: &Path, home: &Path, game: Game) -> &'static str {
     let folder = paths::datapack_dir_name(game);
     if pack_dir == exe_dir.join(folder) {
-        "번들"
+        "실행 파일 옆 폴더"
     } else if pack_dir == home.join(folder) {
         "사용자 폴더"
     } else {
@@ -353,43 +357,54 @@ pub(super) fn startup_pack_error(
 ) -> PublicStartupError {
     let source = pack_source(pack_dir, exe_dir, home, game);
     let reason = pack_load_failure(&error, pack_dir);
+    let folder = paths::datapack_dir_name(game);
+    let bundled = exe_dir.join(folder);
     let advice = match error {
-        LoadError::Missing { .. } => {
-            let folder = paths::datapack_dir_name(game);
-            let bundled = exe_dir.join(folder);
-            let advice = if pack_dir == bundled {
-                let mut advice = format!(
-                    "실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
-                );
-                if override_dir == Some(bundled.as_path()) {
-                    advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
-                }
-                advice
-            } else {
-                let mut advice = format!(
-                    "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요",
-                );
-                if override_dir.is_some() {
-                    advice.push_str(". [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요");
-                } else if pack_dir == home.join(folder) {
-                    advice = format!(
-                        "앱을 다시 실행하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {advice}"
-                    );
-                }
-                advice
-            };
-            Some(advice)
-        }
-        LoadError::NewerFormat { .. } => Some(
+        LoadError::NewerFormat { .. } => {
             "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
-                .to_owned(),
-        ),
-        _ => None,
+                .to_owned()
+        }
+        LoadError::Io { .. } => {
+            "백신이나 다른 프로그램이 데이터 팩 파일을 막고 있는지 확인한 뒤 다시 실행하세요"
+                .to_owned()
+        }
+        _ if pack_dir == bundled => {
+            let mut advice = format!(
+                "실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
+            );
+            if override_dir == Some(bundled.as_path()) {
+                advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
+            }
+            advice
+        }
+        LoadError::Missing { .. } => {
+            let advice = format!(
+                "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요",
+            );
+            if override_dir.is_some() {
+                format!(
+                    "{advice}. [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요"
+                )
+            } else if pack_dir == home.join(folder) {
+                format!(
+                    "앱을 다시 실행하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {advice}"
+                )
+            } else {
+                advice
+            }
+        }
+        LoadError::Parse { .. } | LoadError::Invalid { .. } | LoadError::GameMismatch { .. } => {
+            if override_dir.is_some() {
+                "[paths] datapack_dir에 지정한 폴더를 새 데이터 팩으로 통째로 바꾸거나 설정을 비우세요"
+                    .to_owned()
+            } else {
+                format!(
+                    "사용자 폴더의 {folder} 폴더를 지운 뒤 앱을 다시 실행하면 데이터 팩을 새로 받습니다"
+                )
+            }
+        }
     };
-    PublicStartupError(match advice {
-        Some(advice) => format!("{advice}: {reason} ({source})"),
-        None => format!("{reason} ({source})"),
-    })
+    PublicStartupError(format!("{reason} ({source}). {advice}"))
 }
 
 pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
@@ -426,12 +441,13 @@ mod tests {
         assert!(
             notices[0]
                 .text
-                .contains("settings.toml: 설정 파일을 읽지 못했습니다 (NotFound)")
+                .contains("settings.toml을 읽지 못했습니다 (파일 없음)")
         );
-        assert!(notices[1].text.contains("settings.toml:2:"));
+        assert!(notices[1].text.contains("settings.toml 2행 "));
+        assert!(notices[1].text.contains("그 줄을 고친 뒤 재시작하세요"));
         for notice in notices {
             assert_eq!(notice.key, "settings");
-            assert!(notice.text.contains("기본값을 사용합니다"));
+            assert!(notice.text.starts_with("기본 설정으로 시작했습니다\n"));
             assert!(!notice.text.contains("private-dir-xyz"));
             assert!(!notice.text.contains("secret-macro-val"));
         }
@@ -489,7 +505,7 @@ mod tests {
         let bundled_dir = exe_dir.join(folder);
         let home_dir = home.join(folder);
         for (pack_dir, source) in [
-            (&bundled_dir, "번들"),
+            (&bundled_dir, "실행 파일 옆 폴더"),
             (&home_dir, "사용자 폴더"),
             (&override_dir, "[paths] datapack_dir"),
         ] {
@@ -536,6 +552,55 @@ mod tests {
         let warning = pack_load_failure(&mismatch, &override_dir);
         assert!(warning.contains("meta.json"));
         assert!(!warning.contains("private-"));
+    }
+
+    #[test]
+    fn broken_pack_startup_failures_say_what_to_do_for_each_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_dir = dir.path().join("exe");
+        let home = dir.path().join("home");
+        let override_dir = dir.path().join("override");
+        let game = Game::Poe1;
+        let folder = paths::datapack_dir_name(game);
+        let broken = |pack_dir: &Path| LoadError::Parse {
+            file: pack_dir.join("meta.json"),
+            line: 1,
+            column: 2,
+            message: String::new(),
+        };
+        let text = |pack_dir: &Path, override_dir: Option<&Path>| {
+            startup_pack_error(
+                broken(pack_dir),
+                pack_dir,
+                &exe_dir,
+                &home,
+                game,
+                override_dir,
+            )
+            .to_string()
+        };
+
+        let bundled = text(&exe_dir.join(folder), None);
+        assert!(bundled.starts_with("데이터 팩 JSON이 올바르지 않습니다 (meta.json:1:2)"));
+        assert!(bundled.contains("통째로 바꾸거나 지우세요"));
+        let managed = text(&home.join(folder), None);
+        assert!(managed.contains(&format!("사용자 폴더의 {folder} 폴더를 지운 뒤")));
+        let configured = text(&override_dir, Some(&override_dir));
+        assert!(configured.contains("[paths] datapack_dir에 지정한 폴더를"));
+
+        let io = LoadError::Io {
+            file: override_dir.join("meta.json"),
+            message: String::new(),
+        };
+        let locked = startup_pack_error(
+            io,
+            &override_dir,
+            &exe_dir,
+            &home,
+            game,
+            Some(&override_dir),
+        );
+        assert!(locked.to_string().contains("백신이나 다른 프로그램이"));
     }
 
     fn copy_dir(from: &Path, to: &Path) {
