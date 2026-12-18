@@ -1,5 +1,5 @@
 use super::*;
-use exile_core::stash_ninja::config::{Config, Edit, ProfileText, Scope};
+use exile_core::stash_ninja::config::{Config, Edit, Field, ProfileText, Scope};
 
 fn open_stash() -> (Opened, tempfile::TempDir) {
     let source = "[stash_ninja]\nenabled = true\n";
@@ -231,4 +231,38 @@ fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
     applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
     set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
     assert_eq!(sent(&opened), [top20, back.clone(), back]);
+}
+
+#[test]
+fn stash_profile_waits_for_composition_even_on_a_reply() {
+    let (mut opened, _dir) = open_stash();
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.stash_profile_input(1, Field::Top).unwrap().clone()
+    });
+    opened.click("stash-profile-2-Top");
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "15", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    // 앞선 변경의 반영 응답이 와도 조합 중인 15는 보내지 않는다.
+    let mut applied = Config::default();
+    applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
+    set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
+    assert!(edits(&opened).is_empty());
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    assert_eq!(
+        edits(&opened),
+        [Edit::Profile {
+            scope: Scope::Tab("ritual".into()),
+            index: 1,
+            text: text("c", "15", "10"),
+        }]
+    );
 }
