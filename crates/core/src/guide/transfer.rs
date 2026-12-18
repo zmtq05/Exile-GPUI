@@ -1,8 +1,9 @@
 //! 가이드를 막 파일을 이어 붙인 텍스트 하나로 주고받는다.
 //!
-//! 내보낸 텍스트는 `act-N.toml` 파일마다 [`SEPARATOR`]로 시작하는 주석 줄을 앞에 붙여
-//! 막 순서로 이어 붙인 것이다. 가져올 때는 그 줄에서 나누고, 파싱한 `meta.act`로 막을 정한다.
-//! 구분 줄이 없으면 막 파일 하나로 보므로 막 파일 하나를 그대로 복사해도 가져올 수 있다.
+//! 내보낸 텍스트는 `act-N.toml` 파일마다 막 번호와 줄 수를 적은 구분 줄
+//! (`# ==== exile-gpui guide act-N.toml lines=K ====`)을 앞에 붙여 막 순서로 이어 붙인 것이다.
+//! 가져올 때는 줄 수대로 자르므로 본문과 경계가 섞이지 않는다. 첫 줄이 구분 줄이 아니면
+//! 막 파일 하나로 보므로 막 파일 하나를 그대로 복사해도 가져올 수 있다.
 
 use std::{
     fmt, fs,
@@ -17,7 +18,7 @@ use crate::datapack::DataPack;
 use crate::state::{guide_copies::GuideCopies, store::update_atomic};
 use crate::{Diagnostic, Severity};
 
-/// 내보낸 텍스트에서 각 막 파일 앞에 붙는 구분 줄의 시작. TOML 주석이라 파일 내용과 섞여도 뜻이 없다.
+/// 내보낸 텍스트에서 각 막 파일 앞에 붙는 구분 줄의 시작.
 pub const SEPARATOR: &str = "# ==== exile-gpui guide ";
 
 #[derive(Debug)]
@@ -39,7 +40,7 @@ impl fmt::Display for ImportError {
             Self::DuplicateAct(act) => write!(f, "{act}막이 두 번 들어 있습니다"),
             Self::InvalidAct => f.write_str("막 번호는 1 이상이어야 합니다"),
             Self::Separators => f.write_str(
-                "구분 줄의 막 번호가 내용과 맞지 않습니다. 내보낸 텍스트를 고치지 말고 그대로 붙여 넣으세요",
+                "구분 줄의 막 번호나 줄 수가 내용과 맞지 않습니다. 내보낸 텍스트를 고치지 말고 그대로 붙여 넣으세요",
             ),
             Self::Diagnostics(diagnostics) => write!(f, "가이드 오류 {}개", diagnostics.len()),
             Self::Io(error) => f.write_str(error),
@@ -57,9 +58,12 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, String> {
     for file in files {
         let body =
             fs::read_to_string(&file.path).map_err(|error| format!("{}: {error}", file.name))?;
-        text.push_str(&format!("{SEPARATOR}{} ====\n", file.name));
-        text.push_str(body.trim_start_matches('\u{feff}').trim_end());
-        text.push('\n');
+        let body = format!("{}\n", body.trim_start_matches('\u{feff}').trim_end());
+        let count = body.split_inclusive('\n').count();
+        text.push_str(&format!(
+            "{SEPARATOR}{} lines={count} ====\n{body}",
+            file.name
+        ));
     }
     Ok(text)
 }
@@ -80,24 +84,25 @@ pub fn import_text(
     let target_dir = dirs.guide_dir.unwrap_or(dirs.user_dir);
     let mut imported: Vec<(GuideFile, &str)> = Vec::new();
     let mut diagnostics = Vec::new();
-    let chunks = match split_acts(text) {
-        Ok(chunks) => chunks,
-        Err(bad) if bad.is_empty() => return Err(ImportError::Separators),
-        Err(bad) => {
-            for chunk in bad {
-                let path = target_dir.join(match peek_act(chunk) {
-                    Some(act) => format!("act-{act}.toml"),
-                    None => "가져온 가이드".to_owned(),
-                });
-                diagnostics.extend(parse_file(&path, chunk).err().unwrap_or_default());
+    for (header, chunk) in split_acts(text).ok_or(ImportError::Separators)? {
+        let act = header.or_else(|| peek_act(chunk));
+        let path = target_dir.join(match act {
+            Some(act) => format!("act-{act}.toml"),
+            None => "가져온 가이드".to_owned(),
+        });
+        let mut file = match parse_file(&path, chunk) {
+            Ok(file) => file,
+            Err(errors) => {
+                diagnostics.extend(errors);
+                continue;
             }
-            return Err(ImportError::Diagnostics(diagnostics));
-        }
-    };
-    for (mut file, chunk) in chunks {
+        };
         let act = file.meta.act;
         if act == 0 {
             return Err(ImportError::InvalidAct);
+        }
+        if header.is_some_and(|header| header != act) {
+            return Err(ImportError::Separators);
         }
         if imported.iter().any(|(other, _)| other.meta.act == act) {
             return Err(ImportError::DuplicateAct(act));
@@ -187,90 +192,50 @@ fn rollback(written: &[(&Path, Option<&Path>)], error: String) -> String {
     }
 }
 
-/// 내보낸 텍스트를 구분 줄로 나눠 막 파일과 그 원문을 돌려준다.
+/// 내보낸 텍스트를 구분 줄에 적힌 줄 수대로 잘라 (구분 줄의 막 번호, 막 파일 원문)을 돌려준다.
 ///
-/// 구분 줄은 `{SEPARATOR}act-N.toml ====` 전체가 한 줄인 것만 후보로 본다. 각 조각이 가이드로
-/// 파싱되고 `meta.act`가 앞 구분 줄의 `N`과 같도록 나누는 방법을 찾으므로, 문자열이나 주석에
-/// 같은 줄이 있어도 막 내용이 다른 막으로 옮겨지지 않는다. 첫 구분 줄 앞에 내용이 있거나
-/// 구분 줄이 없으면 텍스트 전체를 막 파일 하나로 본다.
-///
-/// 실패하면 구분 줄마다 나눈 조각 가운데 파싱되지 않는 것을 `Err`로 돌려준다. 모두 파싱되면
-/// 막 번호가 맞지 않는 것이므로 빈 목록이다.
-fn split_acts(text: &str) -> Result<Vec<(GuideFile, &str)>, Vec<&str>> {
-    let mut marks = Vec::new();
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        if let Some(act) = separator_act(line) {
-            marks.push((offset, offset + line.len(), act));
-        }
-        offset += line.len();
-    }
-    if marks
-        .first()
-        .is_none_or(|&(first, _, _)| !text[..first].trim().is_empty())
-    {
-        if text.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        return match parse_file(Path::new(""), text) {
-            Ok(file) => Ok(vec![(file, text)]),
-            Err(_) => Err(vec![text]),
-        };
-    }
-    let mut failed = vec![false; marks.len()];
-    if let Some(chunks) = partition(text, &marks, 0, &mut failed) {
-        return Ok(chunks);
-    }
-    let ends = marks.iter().skip(1).map(|&(start, _, _)| start);
-    let bad: Vec<&str> = marks
-        .iter()
-        .zip(ends.chain([text.len()]))
-        .map(|(&(_, body, _), end)| &text[body..end])
-        .filter(|chunk| parse_file(Path::new(""), chunk).is_err())
-        .collect();
-    Err(bad)
-}
-
-/// `marks[from]`부터 끝까지 나누는 방법을 찾는다. 실패한 시작점은 `failed`에 기억한다.
-fn partition<'a>(
-    text: &'a str,
-    marks: &[(usize, usize, u8)],
-    from: usize,
-    failed: &mut [bool],
-) -> Option<Vec<(GuideFile, &'a str)>> {
-    if from == marks.len() {
+/// 줄 수로 자르므로 막 파일 안에 구분 줄과 같은 줄이 있어도 경계로 보지 않는다. 첫 내용 줄이
+/// 구분 줄이 아니면 텍스트 전체를 막 파일 하나로 본다. 줄 수가 맞지 않으면 `None`이다.
+fn split_acts(text: &str) -> Option<Vec<(Option<u8>, &str)>> {
+    if text.trim().is_empty() {
         return Some(Vec::new());
     }
-    if failed[from] {
-        return None;
+    let mut lines = text.split_inclusive('\n').peekable();
+    let mut offset = 0;
+    while let Some(line) = lines.next_if(|line| line.trim().is_empty()) {
+        offset += line.len();
     }
-    let (_, body, act) = marks[from];
-    // 막 둘이 한 조각에 들어가면 [meta]가 겹쳐 파싱되지 않으므로, 긴 조각부터 보면 막 파일 하나 전체를 고른다.
-    for next in (from + 1..=marks.len()).rev() {
-        let end = marks.get(next).map_or(text.len(), |&(start, _, _)| start);
-        let chunk = &text[body..end];
-        let Ok(file) = parse_file(Path::new(""), chunk) else {
-            continue;
+    if lines.peek().and_then(|line| separator(line)).is_none() {
+        return Some(vec![(None, text)]);
+    }
+    let mut chunks = Vec::new();
+    while let Some(line) = lines.next() {
+        offset += line.len();
+        let Some((act, count)) = separator(line) else {
+            return (line.trim().is_empty() && lines.all(|line| line.trim().is_empty()))
+                .then_some(chunks);
         };
-        if file.meta.act != act {
-            continue;
+        let start = offset;
+        for _ in 0..count {
+            offset += lines.next()?.len();
         }
-        if let Some(mut rest) = partition(text, marks, next, failed) {
-            rest.insert(0, (file, chunk));
-            return Some(rest);
-        }
+        chunks.push((Some(act), &text[start..offset]));
     }
-    failed[from] = true;
-    None
+    Some(chunks)
 }
 
-/// `{SEPARATOR}act-N.toml ====` 한 줄이면 `N`을 돌려준다.
-fn separator_act(line: &str) -> Option<u8> {
-    let name = line
+/// `{SEPARATOR}act-N.toml lines=K ====` 한 줄이면 `(N, K)`를 돌려준다.
+fn separator(line: &str) -> Option<(u8, usize)> {
+    let rest = line
         .trim_end()
         .strip_prefix(SEPARATOR)?
         .strip_suffix(" ====")?;
-    act_number(name).filter(|act| *act > 0)
+    let (name, count) = rest.split_once(" lines=")?;
+    let act = act_number(name).filter(|act| *act > 0)?;
+    if count.is_empty() || count.starts_with('0') || !count.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((act, count.parse().ok()?))
 }
 
 /// 문법 오류가 있어도 진단에 막 파일 이름을 붙이도록 `[meta]` 바로 아래의 `act = N`을 찾는다.
@@ -325,32 +290,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn separator_needs_the_whole_line_and_a_positive_act() {
+    fn separator_needs_the_whole_line_act_and_count() {
         assert_eq!(
-            separator_act(&format!("{SEPARATOR}act-12.toml ====\r\n")),
-            Some(12)
+            separator(&format!("{SEPARATOR}act-12.toml lines=3 ====\r\n")),
+            Some((12, 3))
         );
         for line in [
-            format!("{SEPARATOR}act-1.toml ==== 메모"),
-            format!("{SEPARATOR}정리"),
-            format!("{SEPARATOR}act-0.toml ===="),
-            format!("{SEPARATOR}act-01.toml ===="),
+            format!("{SEPARATOR}act-1.toml ===="),
+            format!("{SEPARATOR}act-1.toml lines=3 ==== 메모"),
+            format!("{SEPARATOR}act-0.toml lines=3 ===="),
+            format!("{SEPARATOR}act-1.toml lines=03 ===="),
+            format!("{SEPARATOR}act-1.toml lines= ===="),
         ] {
-            assert_eq!(separator_act(&line), None, "{line}");
+            assert_eq!(separator(&line), None, "{line}");
         }
     }
 
     #[test]
-    fn unparsable_text_reports_each_separated_chunk() {
-        let text =
-            format!("\n{SEPARATOR}act-1.toml ====\nact = 1\n{SEPARATOR}act-2.toml ====\nact = 2\n");
-        assert_eq!(split_acts(&text).unwrap_err(), ["act = 1\n", "act = 2\n"]);
-        assert!(split_acts(" \n").unwrap().is_empty());
-        assert_eq!(
-            split_acts("[meta]\n[meta]\n").unwrap_err(),
-            ["[meta]\n[meta]\n"],
-            "without separators the text is one file"
+    fn splits_by_counted_lines() {
+        let inner = format!("{SEPARATOR}act-2.toml lines=1 ====");
+        let text = format!(
+            "\n{SEPARATOR}act-1.toml lines=2 ====\n{inner}\nb\n{SEPARATOR}act-2.toml lines=1 ====\nc\n\n"
         );
+        assert_eq!(
+            split_acts(&text).unwrap(),
+            [
+                (Some(1), format!("{inner}\nb\n").as_str()),
+                (Some(2), "c\n")
+            ]
+        );
+        assert_eq!(split_acts("a\n").unwrap(), [(None, "a\n")]);
+        assert!(split_acts(" \n").unwrap().is_empty());
+        let short = format!("{SEPARATOR}act-1.toml lines=3 ====\na\n");
+        assert_eq!(split_acts(&short), None);
+        let trailing = format!("{SEPARATOR}act-1.toml lines=1 ====\na\nextra\n");
+        assert_eq!(split_acts(&trailing), None);
     }
 
     #[test]
