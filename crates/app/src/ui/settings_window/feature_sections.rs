@@ -52,13 +52,17 @@ impl SettingsWindow {
                     })
                     .into_iter()
                     .chain([self.mechanic_chips_row(scale, cx)])
-                    .chain((self.dialogue_to_chat == Some(false)).then(|| {
-                        widgets::settings_card_row(theme, scale)
-                            .debug_selector(|| "settings-dialogue-to-chat-off".into())
-                            .text_size(theme.px(theme::TEXT_MD, scale))
-                            .text_color(theme::WARNING_TEXT)
-                            .child(DIALOGUE_TO_CHAT_OFF)
-                    })),
+                    .chain(
+                        self.game_ini
+                            .is_some_and(|ini| !ini.dialogue_to_chat)
+                            .then(|| {
+                                widgets::settings_card_row(theme, scale)
+                                    .debug_selector(|| "settings-dialogue-to-chat-off".into())
+                                    .text_size(theme.px(theme::TEXT_MD, scale))
+                                    .text_color(theme::WARNING_TEXT)
+                                    .child(DIALOGUE_TO_CHAT_OFF)
+                            }),
+                    ),
                     theme,
                     scale,
                 )

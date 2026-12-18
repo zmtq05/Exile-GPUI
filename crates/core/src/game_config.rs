@@ -51,13 +51,34 @@ pub fn dialogue_to_chat(text: &str) -> bool {
     })
 }
 
+/// 채팅 매크로 키와 겹쳐 매크로 키를 밀어내는 게임 키.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameKey {
+    Portal,
+    PassiveTree,
+}
+
+impl GameKeys {
+    /// 매크로 키가 게임 키와 같으면 그 게임 키를 돌려준다. 이때 매크로 키는 빠진다.
+    pub fn clash(self, macro_key: Option<Hotkey>) -> Option<GameKey> {
+        let macro_key = macro_key?;
+        if self.portal == Some(macro_key) {
+            Some(GameKey::Portal)
+        } else if self.passive_tree == Some(macro_key) {
+            Some(GameKey::PassiveTree)
+        } else {
+            None
+        }
+    }
+}
+
 /// 게임 키를 반영한 설정. 포털 키는 앱 설정이 비었을 때만, 패시브 트리 키는 늘 게임 값을 쓴다.
 /// 채팅 매크로 키가 게임 키와 같으면 매크로 키를 빼서 게임 입력을 지킨다.
 pub fn with_game_keys(settings: &Settings, keys: GameKeys) -> Settings {
     let mut settings = settings.clone();
     let hotkeys = &mut settings.hotkeys;
     for macro_key in [&mut hotkeys.fast_travel, &mut hotkeys.custom_macros] {
-        if macro_key.is_some() && [keys.portal, keys.passive_tree].contains(macro_key) {
+        if keys.clash(*macro_key).is_some() {
             *macro_key = None;
         }
     }
