@@ -567,8 +567,8 @@ fn run_row(
                     details.child(
                         label(summary)
                             .truncate()
-                            .text_size(theme.px(theme::TEXT_XS, scale))
-                            .text_color(theme::DIM_TEXT),
+                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_color(theme::MUTED_TEXT),
                     )
                 }),
         )
@@ -638,8 +638,8 @@ fn map_stat_header(theme: &Theme, scale: f32) -> Div {
     .pb(theme.px(3., scale))
     .border_b(theme::px(theme::BORDER_WIDTH, scale))
     .border_color(theme::LINE)
-    .text_size(theme.px(theme::TEXT_XS, scale))
-    .text_color(theme::DIM_TEXT)
+    .text_size(theme.px(theme::TEXT_SM, scale))
+    .text_color(theme::MUTED_TEXT)
 }
 
 fn map_stat_row(

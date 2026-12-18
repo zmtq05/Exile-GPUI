@@ -12,8 +12,8 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, IntoElement, MouseButton, Render, RenderImage, Rgba, SharedString,
-    Styled, Window, div, img, prelude::*, px,
+    AsyncApp, Context, Div, IntoElement, MouseButton, Pixels, Render, RenderImage, Rgba,
+    SharedString, Styled, Window, div, img, prelude::*, px,
 };
 
 use crate::ui::theme::{self, Theme};
@@ -318,17 +318,49 @@ impl GuideHintPictures {
     }
 }
 
-fn pill(label: impl Into<SharedString>, color: Rgba, background: Rgba) -> Div {
+/// 배치도 위 표시의 크기. 글자처럼 글자 크기 단계와 창 배율을 따른다.
+#[derive(Clone, Copy)]
+struct PillMetrics {
+    pad_x: Pixels,
+    pad_y: Pixels,
+    radius: Pixels,
+    border: Pixels,
+    inset: Pixels,
+}
+
+impl PillMetrics {
+    fn new(theme: &Theme, scale: f32) -> Self {
+        Self {
+            pad_x: theme.px(5., scale),
+            pad_y: theme.px(1., scale),
+            radius: theme.px(3., scale),
+            border: theme::px(theme::BORDER_WIDTH, scale),
+            inset: theme.px(4., scale),
+        }
+    }
+}
+
+fn pill(
+    metrics: PillMetrics,
+    label: impl Into<SharedString>,
+    color: Rgba,
+    background: Rgba,
+) -> Div {
     div()
         .flex_none()
-        .px(px(5.))
-        .py(px(1.))
-        .rounded(px(3.))
-        .border_1()
+        .px(metrics.pad_x)
+        .py(metrics.pad_y)
+        .rounded(metrics.radius)
+        .border(metrics.border)
         .border_color(theme::LINE_STRONG)
         .bg(background)
         .text_color(color)
         .child(label.into())
+}
+
+/// 번호 키 표시. 라임은 선택에만 쓰므로(theme.rs) 색 없이 밝기를 뒤집어 다른 표시와 구분한다.
+fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
+    pill(metrics, label, theme::INK, theme::BONE)
 }
 
 const PILL_BG: Rgba = Rgba {
@@ -343,7 +375,14 @@ impl GuideHintPictures {
         }
     }
 
-    fn picture(&self, index: usize, item: &Item, to_logical: f32, cx: &mut Context<Self>) -> Div {
+    fn picture(
+        &self,
+        index: usize,
+        item: &Item,
+        to_logical: f32,
+        metrics: PillMetrics,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let interactive = self.on_action.is_some();
         let picture = div()
             .relative()
@@ -362,14 +401,16 @@ impl GuideHintPictures {
                     MouseButton::Left,
                     cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
                 )
-                .child(div().absolute().top(px(4.)).left(px(4.)).child(pill(
-                    key.to_string(),
-                    theme::INK,
-                    theme::ACCENT,
-                )))
+                .child(
+                    div()
+                        .absolute()
+                        .top(metrics.inset)
+                        .left(metrics.inset)
+                        .child(key_pill(metrics, key.to_string())),
+                )
         });
         let reset = (index == 0 && self.changed).then(|| {
-            pill("처음부터", theme::BONE, PILL_BG)
+            pill(metrics, "처음부터", theme::BONE, PILL_BG)
                 .cursor_pointer()
                 .debug_selector(|| "layout-reset".into())
                 .on_mouse_down(
@@ -384,7 +425,7 @@ impl GuideHintPictures {
             let rotate = variant.clone();
             let rotate_back = variant.clone();
             [
-                pill("회전", theme::BONE, PILL_BG)
+                pill(metrics, "회전", theme::BONE, PILL_BG)
                     .cursor_pointer()
                     .debug_selector(move || format!("layout-rotate-{index}"))
                     .on_mouse_down(
@@ -407,7 +448,7 @@ impl GuideHintPictures {
                             });
                         }),
                     ),
-                pill("반전", theme::BONE, PILL_BG)
+                pill(metrics, "반전", theme::BONE, PILL_BG)
                     .cursor_pointer()
                     .debug_selector(move || format!("layout-mirror-{index}"))
                     .on_mouse_down(
@@ -424,10 +465,10 @@ impl GuideHintPictures {
         picture.child(
             div()
                 .absolute()
-                .top(px(4.))
-                .right(px(4.))
+                .top(metrics.inset)
+                .right(metrics.inset)
                 .flex()
-                .gap(px(4.))
+                .gap(metrics.inset)
                 .children(reset)
                 .children(turns.into_iter().flatten()),
         )
@@ -442,11 +483,12 @@ impl Render for GuideHintPictures {
         let theme = cx.global::<Theme>();
         let font = theme.font();
         let text_size = theme.px(theme::FONT_SIZE, scale);
+        let metrics = PillMetrics::new(theme, scale);
         let pictures: Vec<_> = self
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| self.picture(index, item, to_logical, cx))
+            .map(|(index, item)| self.picture(index, item, to_logical, metrics, cx))
             .collect();
         let next_key = self.next.key;
         let interactive = self.on_action.is_some();
@@ -485,11 +527,13 @@ impl Render for GuideHintPictures {
                                 MouseButton::Left,
                                 cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
                             )
-                            .child(div().absolute().top(px(4.)).left(px(4.)).child(pill(
-                                format!("{key} 다음"),
-                                theme::INK,
-                                theme::ACCENT,
-                            )))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(metrics.inset)
+                                    .left(metrics.inset)
+                                    .child(key_pill(metrics, format!("{key} 다음"))),
+                            )
                     })
                 })
         });

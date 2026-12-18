@@ -68,12 +68,13 @@ pub fn mod_rows(mods: &[ItemMod]) -> Vec<ModRow> {
     rows
 }
 
-/// 1등급이 가장 좋다. 등급이 없는 고정·고유 속성은 흐리게 두지 않는다.
+/// 1등급이 가장 좋다. 등급은 색 역할(theme.rs)대로 색 없이 밝기로만 나누고, 1등급은 굵게 둔다.
+/// 등급이 없는 고정·고유 속성은 흐리게 두지 않는다.
 fn tier_color(tier: Option<u32>) -> gpui::Rgba {
     match tier {
-        Some(1) => theme::ACCENT_TEXT,
-        Some(2) => theme::POSITIVE_TEXT,
-        Some(3) => theme::INFO_TEXT,
+        Some(1) => theme::BONE,
+        Some(2) => theme::TEXT,
+        Some(3) => theme::BODY_TEXT,
         Some(_) => theme::DIM_TEXT,
         None => theme::MUTED_TEXT,
     }
@@ -264,8 +265,11 @@ impl Render for ItemMenuWindow {
                         div()
                             .w(theme.px(52., scale))
                             .flex_shrink_0()
-                            .text_size(theme.px(theme::TEXT_XS, scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .text_color(tier_color(row.tier))
+                            .when(row.tier == Some(1), |badge| {
+                                badge.font_weight(FontWeight::BOLD)
+                            })
                             .child(row.badge.clone()),
                     )
                     .child(
@@ -284,9 +288,7 @@ impl Render for ItemMenuWindow {
                     .debug_selector(move || format!("item-stat-value-{index}"))
                     .child(stat.value.clone());
                 let value = if stat.emphasis {
-                    value
-                        .text_color(theme::ACCENT_TEXT)
-                        .font_weight(FontWeight::BOLD)
+                    value.text_color(theme::BONE).font_weight(FontWeight::BOLD)
                 } else {
                     value.text_color(theme::TEXT)
                 };
