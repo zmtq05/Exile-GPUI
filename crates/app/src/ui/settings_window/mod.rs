@@ -23,6 +23,8 @@ use super::{
     character_settings::{CharacterMenuRequest, CharacterModal, CharacterSettings},
     hotkey_record::gpui_key_name,
     text_input::{TextInput, TextInputEvent},
+    theme::Theme,
+    widgets::{self, ButtonKind},
 };
 
 #[cfg(test)]
@@ -666,6 +668,41 @@ impl SettingsWindow {
         this.rebuild_note_inputs(cx);
         window.focus(&this.focus_handle, cx);
         this
+    }
+
+    fn settings_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl gpui::IntoElement {
+        let kind = ButtonKind::Normal.enabled(enabled);
+        self.settings_button_kind(id, label, kind, scale, cx, action)
+    }
+
+    fn settings_button_kind(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        kind: ButtonKind,
+        scale: f32,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl gpui::IntoElement {
+        use gpui::prelude::*;
+        let id = id.into();
+        Self::bind_button(
+            widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
+                .id(id.clone())
+                .debug_selector(move || id.to_string()),
+            kind.interactive(),
+            ButtonPress::Left,
+            cx,
+            action,
+        )
     }
 
     fn bind_button(
