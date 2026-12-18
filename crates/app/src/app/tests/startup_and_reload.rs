@@ -244,7 +244,7 @@ fn missing_home_pack_error_explains_automatic_and_manual_install() {
         let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
         let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
         let text = format!("{error:#}");
-        assert!(text.starts_with("앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
+        assert!(text.starts_with("사용자 폴더: 데이터 팩 파일이 없습니다 (meta.json). 앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
         assert!(text.contains(&format!(
             "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요"
         )));
@@ -265,9 +265,10 @@ fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
     let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
     let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
     let text = format!("{error:#}");
-    assert!(text.starts_with(
-        "실행 파일 옆 datapack 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요: ",
-    ));
+    assert_eq!(
+        text,
+        "실행 파일 옆 폴더: 데이터 팩 파일이 없습니다 (meta.json). 실행 파일 옆 datapack 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
+    );
     assert!(!text.contains(&bundled.display().to_string()));
 }
 
@@ -290,8 +291,8 @@ fn newer_startup_pack_error_recommends_updating_the_program() {
         game,
         None,
     );
-    assert!(format!("{error:#}").starts_with(
-        "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요: "
+    assert!(format!("{error:#}").ends_with(
+        ". 이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
     ));
 }
 
