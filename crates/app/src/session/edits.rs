@@ -72,6 +72,7 @@ impl Session {
         runtime.state.last_level = None;
         runtime.state.last_league = None;
         runtime.dirty = true;
+        self.slot_selection_generation += 1;
         self.resume_guide();
         self.vendor_level = None;
         self.clear_vendor_alert();
@@ -114,6 +115,7 @@ impl Session {
         runtime.dirty = true;
         self.notices.extend(notices);
         if slot == self.bank.active {
+            self.slot_selection_generation += 1;
             self.resume_guide();
             self.refresh_guide_page_warning();
         }
