@@ -155,6 +155,7 @@ fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
         "치명 1",
         "주의 1",
         "위험도 미확인",
+        "map-info-difficulty:치명 1 주의 1 참고 1 무해 1 미확인 2",
         "몬스터",
         "플레이어",
         "map-info-uncertain",
@@ -609,4 +610,21 @@ fn many_long_preset_chips_wrap_inside_the_panel() {
         rows.insert(chip.top().to_string());
     }
     assert!(rows.len() >= 2, "{rows:?}");
+}
+
+#[test]
+fn difficulty_bar_has_one_cell_per_mod_without_unknown_mods() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers().to_vec(),
+            ..report()
+        },
+        false,
+    );
+    assert!(
+        cx.debug_bounds("map-info-difficulty:치명 1 주의 1 참고 1 무해 1")
+            .is_some()
+    );
 }
