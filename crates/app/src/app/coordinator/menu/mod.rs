@@ -233,6 +233,7 @@ impl Coordinator {
                 if let Err(error) = result {
                     self.windows.notices.push(settings_open_failed(error));
                 }
+                self.sync_map_tracker_view(cx);
                 continue;
             }
             if self.settings.guide.enabled
@@ -664,6 +665,10 @@ impl Coordinator {
                     event,
                 } => {
                     self.handle_map_tracker_event(cx, window_id, generation, event);
+                    continue;
+                }
+                MenuInput::MapNote(action) => {
+                    self.handle_map_note(cx, &action);
                     continue;
                 }
                 MenuInput::MapInfo {

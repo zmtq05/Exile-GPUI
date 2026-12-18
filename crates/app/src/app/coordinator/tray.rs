@@ -69,6 +69,7 @@ impl Coordinator {
         if let Err(error) = self.settings_door.open(&mut host, section) {
             self.windows.notices.push(settings_open_failed(error));
         }
+        self.sync_map_tracker_view(cx);
     }
 
     pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {

@@ -7,7 +7,7 @@ use std::{
 use exile_core::{
     datapack::Names,
     log::LogEvent,
-    map_tracker::{LeagueMechanic, MapTracker, sanitize_map_note},
+    map_tracker::{LeagueMechanic, MapNote, MapTracker, replace_map_run_note},
 };
 use exile_platform::keys::last_input_age;
 use gpui::{AsyncApp, WindowId};
@@ -18,7 +18,10 @@ use crate::{
     copy::feature,
     save_queue::SaveQueue,
     session::{NoticeLevel, UiNotice},
-    ui::map_tracker::{MapTrackerEvent, MapTrackerWindow, session_summary},
+    ui::{
+        map_tracker::{MapNoteAction, MapTrackerEvent, MapTrackerWindow, session_summary},
+        settings_window::SettingsSection,
+    },
 };
 
 pub(super) fn enqueue_map_runs(
@@ -32,6 +35,32 @@ pub(super) fn enqueue_map_runs(
     }
     for csv in tracker.take_finished_csv() {
         queue.append_csv(path.to_owned(), csv);
+    }
+    for edit in tracker.take_note_edits() {
+        queue.edit_csv(
+            path.to_owned(),
+            Box::new(move |text| replace_map_run_note(text, &edit)),
+        );
+    }
+}
+
+/// 클립보드 글은 보통 그 판의 드롭이라 태그가 없으면 한 판만 남긴다.
+fn clipboard_note(text: &str) -> Option<MapNote> {
+    MapNote::parse(text).map(|note| MapNote {
+        runs_left: note.runs_left.or(Some(1)),
+        ..note
+    })
+}
+
+fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
+    match action {
+        MapNoteAction::Add(text) => MapNote::parse(text).is_some_and(|note| tracker.add_note(note)),
+        MapNoteAction::Remove(text) => tracker.remove_note(text),
+        MapNoteAction::EditRun {
+            started_at,
+            area_id,
+            note,
+        } => tracker.edit_run_note(started_at, area_id, note),
     }
 }
 
@@ -168,10 +197,11 @@ fn apply_tracker_action(
             tracker.reset_session(now, true, input_age);
             true
         }
-        MapTrackerEvent::ClearNote(run_generation) => tracker.clear_active_note(run_generation),
+        MapTrackerEvent::ClearNotes => tracker.clear_notes(),
         MapTrackerEvent::Close
         | MapTrackerEvent::CopySession
-        | MapTrackerEvent::AttachClipboardNote(_) => false,
+        | MapTrackerEvent::EditNotes
+        | MapTrackerEvent::AttachClipboardNote => false,
     }
 }
 
@@ -281,9 +311,22 @@ impl Coordinator {
         }
     }
 
-    fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
+    pub(super) fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
+        let snapshot = self.map_tracker.snapshot();
+        if let Some((_, settings)) = self.settings_door.open.as_ref() {
+            let _ = settings.handle().update(cx, |view, _, cx| {
+                view.set_map_notes(snapshot.notes.clone(), snapshot.recent_runs.clone(), cx);
+            });
+        }
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
-            popup.sync_snapshot(cx, self.map_tracker.snapshot());
+            popup.sync_snapshot(cx, snapshot);
+        }
+    }
+
+    pub(super) fn handle_map_note(&mut self, cx: &mut AsyncApp, action: &MapNoteAction) {
+        if self.settings.map_tracker.enabled && apply_note_action(&mut self.map_tracker, action) {
+            self.flush_map_runs();
+            self.sync_map_tracker_view(cx);
         }
     }
 
@@ -400,14 +443,26 @@ impl Coordinator {
                 session_summary(&self.map_tracker.snapshot().stats),
                 "세션 요약을",
             );
-        } else if let MapTrackerEvent::AttachClipboardNote(run_generation) = event {
+        } else if event == MapTrackerEvent::EditNotes {
+            let game = self.attached.as_ref().map(|current| current.game.hwnd);
+            self.open_settings(cx, SettingsSection::MapTracker, game);
+            if let Some((_, settings)) = self.settings_door.open.as_ref() {
+                let _ = settings
+                    .handle()
+                    .update(cx, |view, window, cx| view.show_map_notes(window, cx));
+            }
+        } else if event == MapTrackerEvent::AttachClipboardNote {
             let message = match exile_platform::clipboard::try_read_text() {
-                Ok((_, Some(text))) if sanitize_map_note(&text).is_some() => {
-                    if self.map_tracker.set_active_note(run_generation, &text) {
-                        self.sync_map_tracker_view(cx);
+                Ok((_, Some(text))) => match clipboard_note(&text) {
+                    Some(note) => {
+                        if self.map_tracker.add_note(note) {
+                            self.sync_map_tracker_view(cx);
+                            return;
+                        }
+                        "메모가 가득 찼거나 이미 있습니다. 메모 입력에서 정리하세요"
                     }
-                    return;
-                }
+                    None => "클립보드에 메모로 사용할 텍스트가 없습니다",
+                },
                 Ok(_) => "클립보드에 메모로 사용할 텍스트가 없습니다",
                 Err(_) => "클립보드 텍스트를 읽지 못했습니다",
             };
@@ -706,8 +761,9 @@ mod tests {
             MapTrackerEvent::FinishCurrent(1),
             MapTrackerEvent::ResetSession,
             MapTrackerEvent::CopySession,
-            MapTrackerEvent::AttachClipboardNote(1),
-            MapTrackerEvent::ClearNote(1),
+            MapTrackerEvent::AttachClipboardNote,
+            MapTrackerEvent::ClearNotes,
+            MapTrackerEvent::EditNotes,
         ] {
             assert!(!tracker_event_allowed(true, true, event, || false));
             assert!(tracker_event_allowed(true, true, event, || true));

@@ -48,11 +48,16 @@ impl PartialCsvWrite {
     }
 }
 
+/// Rewrites a whole CSV text, or returns `None` when its target row is not there.
+pub(crate) type CsvEdit = Box<dyn Fn(&str) -> Option<String> + Send>;
+
 #[derive(Default)]
 struct CsvBatch {
     partial: Option<PartialCsvWrite>,
     header: String,
     rows: String,
+    /// Applied in order after `rows`, to rows still in memory or else to the file.
+    edits: Vec<CsvEdit>,
 }
 
 impl CsvBatch {
@@ -61,12 +66,14 @@ impl CsvBatch {
             partial: None,
             header: csv.header,
             rows: csv.row,
+            edits: Vec::new(),
         }
     }
 
     fn append_newer(&mut self, newer: CsvBatch) {
         debug_assert!(newer.partial.is_none());
         self.rows.push_str(&newer.rows);
+        self.edits.extend(newer.edits);
     }
 
     fn pending_write(&mut self, file: &mut fs::File) -> io::Result<PartialCsvWrite> {
@@ -140,13 +147,49 @@ fn write_csv_batch(
 }
 
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)?;
-    let pending = batch.pending_write(&mut file)?;
-    write_csv_batch(&mut file, pending, batch)
+    if batch.partial.is_none() {
+        let rows = &mut batch.rows;
+        batch.edits.retain(|edit| match edit(rows) {
+            Some(edited) => {
+                *rows = edited;
+                false
+            }
+            None => true,
+        });
+    }
+    if batch.partial.is_some() || !batch.rows.is_empty() {
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(path)?;
+        let pending = batch.pending_write(&mut file)?;
+        write_csv_batch(&mut file, pending, batch)?;
+        batch.rows.clear();
+    }
+    if batch.edits.is_empty() {
+        return Ok(());
+    }
+    let mut text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let mut changed = false;
+    for edit in &batch.edits {
+        match edit(&text) {
+            Some(edited) => {
+                text = edited;
+                changed = true;
+            }
+            None => log::warn!("고칠 CSV 행을 찾지 못해 건너뜁니다: {}", path.display()),
+        }
+    }
+    if changed {
+        save_atomic_bytes(path, text.as_bytes()).map_err(io::Error::other)?;
+    }
+    batch.edits.clear();
+    Ok(())
 }
 
 #[derive(Default)]
@@ -308,6 +351,17 @@ impl SaveQueue {
 
     pub(crate) fn append_csv(&self, path: PathBuf, csv: CampaignCsv) {
         self.enqueue(path, Operation::AppendCsv(CsvBatch::from_csv(csv)));
+    }
+
+    /// Runs after every row appended before it. A row still queued is edited before it is written.
+    pub(crate) fn edit_csv(&self, path: PathBuf, edit: CsvEdit) {
+        self.enqueue(
+            path,
+            Operation::AppendCsv(CsvBatch {
+                edits: vec![edit],
+                ..CsvBatch::default()
+            }),
+        );
     }
 
     /// A remove supersedes a pending write and follows any in-flight operation.
@@ -537,6 +591,52 @@ mod tests {
             assert_eq!(times, [23, 21], "line ending: {ending:?}");
             assert_eq!(contents, format!("{first}{expected}{second}"));
         }
+    }
+
+    fn replace(from: &'static str, to: &'static str) -> CsvEdit {
+        Box::new(move |text| text.contains(from).then(|| text.replace(from, to)))
+    }
+
+    #[test]
+    fn csv_edits_rewrite_queued_rows_before_writing_and_saved_rows_after() {
+        let dir = TempDir::new();
+        let path = dir.0.join("map-runs.csv");
+        fs::write(&path, "\u{FEFF}date,total\nsaved,1:00\n").unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let paused = PausedQueue::start(tx);
+        paused.queue.request(dir.0.join("slot.json"), Vec::new());
+        paused.wait_for_write();
+        paused
+            .queue
+            .append_csv(path.clone(), campaign_csv("queued,2:00\n"));
+        paused
+            .queue
+            .edit_csv(path.clone(), replace("queued", "edited"));
+        paused
+            .queue
+            .edit_csv(path.clone(), replace("saved", "fixed"));
+        paused.queue.edit_csv(path.clone(), replace("missing", "x"));
+        paused
+            .queue
+            .append_csv(path.clone(), campaign_csv("later,3:00\n"));
+        drop(paused);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "\u{FEFF}date,total\nfixed,1:00\nedited,2:00\nlater,3:00\n"
+        );
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|done| done.result.is_ok()));
+    }
+
+    #[test]
+    fn csv_edit_of_a_missing_file_is_dropped_without_creating_it() {
+        let dir = TempDir::new();
+        let path = dir.0.join("map-runs.csv");
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.edit_csv(path.clone(), replace("a", "b"));
+        assert!(rx.recv_blocking().unwrap().result.is_ok());
+        queue.shutdown();
+        assert!(!path.exists());
     }
 
     struct ShortWriter {

@@ -694,7 +694,9 @@ impl Opened {
             .iter()
             .filter_map(|event| match event {
                 SettingsEvent::Changed(live) => Some(live.clone()),
-                SettingsEvent::Close | SettingsEvent::Calibrate { .. } => None,
+                SettingsEvent::Close
+                | SettingsEvent::Calibrate { .. }
+                | SettingsEvent::MapNote(_) => None,
             })
             .collect()
     }
@@ -2803,6 +2805,86 @@ fn map_tracker_display_and_tracking_toggles_save() {
     assert!(saved.map_tracker.hide_when_paused);
     assert!(!saved.map_tracker.track_side_areas);
     assert_eq!(saved.map_tracker.untracked_mechanics, ["harvest"]);
+}
+
+#[test]
+fn map_notes_card_adds_removes_and_edits_past_run_notes() {
+    use exile_app::ui::map_tracker::MapNoteAction;
+    use exile_core::map_tracker::{MapNote, MapRunRecord};
+
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    assert!(opened.shows("settings-map-notes"));
+    let run = |started_at: &str, note: &str| MapRunRecord {
+        started_at: started_at.into(),
+        area_id: "MapSynthetic".into(),
+        name: "견본 지도".into(),
+        level: 80,
+        elapsed_secs: 75,
+        deaths: 0,
+        portals: 1,
+        mechanics: Vec::new(),
+        note: note.into(),
+    };
+    let view = opened.view.clone();
+    opened.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_map_notes(
+                vec![MapNote {
+                    text: "키락".into(),
+                    runs_left: None,
+                }],
+                vec![
+                    run("2026-01-01T00:00:02Z", ""),
+                    run("2026-01-01T00:00:01Z", "보스"),
+                ],
+                cx,
+            )
+        })
+    });
+    opened.cx.run_until_parked();
+    let notes = |opened: &Opened| -> Vec<MapNoteAction> {
+        opened
+            .events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                SettingsEvent::MapNote(action) => Some(action.clone()),
+                SettingsEvent::Changed(_)
+                | SettingsEvent::Close
+                | SettingsEvent::Calibrate { .. } => None,
+            })
+            .collect()
+    };
+
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("2#보스");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    opened.click("settings-map-note-remove:키락");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-map-run-input"));
+    opened.click("settings-map-run-edit-1");
+    opened.cx.run_until_parked();
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_keystrokes("end");
+    opened.cx.simulate_input(" 처치");
+    opened.click("settings-map-run-save");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-map-run-input"));
+    assert_eq!(
+        notes(&opened),
+        [
+            MapNoteAction::Add("2#보스".into()),
+            MapNoteAction::Remove("키락".into()),
+            MapNoteAction::EditRun {
+                started_at: "2026-01-01T00:00:01Z".into(),
+                area_id: "MapSynthetic".into(),
+                note: "보스 처치".into(),
+            },
+        ]
+    );
+    assert!(opened.changes().is_empty(), "메모는 설정 변경이 아니다");
 }
 
 #[test]

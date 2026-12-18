@@ -151,7 +151,6 @@ fn current_map() -> ActiveMapSnapshot {
         deaths: 0,
         portals: 1,
         mechanics: Vec::new(),
-        note: String::new(),
         active: true,
     }
 }
@@ -410,7 +409,6 @@ fn reset_requires_two_clicks_and_disarms_on_other_clicks_or_snapshot_change() {
             deaths: 0,
             portals: 1,
             mechanics: Vec::new(),
-            note: String::new(),
             active: true,
         }),
         ..Default::default()
