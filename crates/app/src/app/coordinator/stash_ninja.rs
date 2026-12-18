@@ -22,6 +22,8 @@ use std::{collections::BTreeMap, time::Duration};
 const CURSOR_POLL: Duration = Duration::from_millis(30);
 
 const FETCH_NOTICE: &str = "stash-prices";
+/// 진행 알림과 따로 둔다. 버린 옛 응답이 진행 알림을 지울 때 지금 조회의 오류까지 지우지 않는다.
+const ERROR_NOTICE: &str = "stash-prices-error";
 
 #[derive(Default)]
 pub(super) struct StashState {
@@ -183,12 +185,15 @@ impl Coordinator {
             return;
         }
         match result {
-            Ok(prices) => self.stash.cache.store(&group, &league, now, prices),
+            Ok(prices) => {
+                self.stash.cache.store(&group, &league, now, prices);
+                self.windows.notices.remove(ERROR_NOTICE);
+            }
             Err(e) => {
                 log::warn!("창고 시세 {group}: {e}");
                 self.stash.cache.failed(&group, &league, now);
                 self.windows.notices.push(UiNotice::new(
-                    FETCH_NOTICE,
+                    ERROR_NOTICE,
                     format!("창고 시세를 받지 못했습니다: {e}"),
                     NoticeLevel::Error,
                 ));
