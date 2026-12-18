@@ -60,9 +60,13 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, String> {
             fs::read_to_string(&file.path).map_err(|error| format!("{}: {error}", file.name))?;
         let body = format!("{}\n", body.trim_start_matches('\u{feff}').trim_end());
         let count = body.split_inclusive('\n').count();
+        // 앱은 파일 이름이 아니라 `meta.act`로 막을 정하므로 제목도 그 번호를 쓴다.
+        let act = parse_file(&file.path, &body)
+            .map_err(|_| format!("{}: 가이드 파일을 읽을 수 없습니다", file.name))?
+            .meta
+            .act;
         text.push_str(&format!(
-            "{SEPARATOR}{} lines={count} ====\n{body}",
-            file.name
+            "{SEPARATOR}act-{act}.toml lines={count} ====\n{body}"
         ));
     }
     Ok(text)

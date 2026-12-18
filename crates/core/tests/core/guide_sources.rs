@@ -939,6 +939,26 @@ mod transfer {
     }
 
     #[test]
+    fn export_titles_each_act_by_its_meta_act() {
+        let from = Temp::new("renamed-export");
+        from.put("user/act-3.toml", &valid(2));
+        let text = export_text(&from.dirs(false)).unwrap();
+        assert!(
+            text.starts_with(&format!("{SEPARATOR}act-2.toml lines=")),
+            "{text}"
+        );
+        let to = Temp::new("renamed-import");
+        assert_eq!(import(&to, false, &text).unwrap(), [2]);
+
+        from.put("user/act-4.toml", "[[[");
+        assert!(
+            export_text(&from.dirs(false))
+                .unwrap_err()
+                .starts_with("act-4.toml: ")
+        );
+    }
+
+    #[test]
     fn export_needs_a_guide_file() {
         assert!(export_text(&Temp::new("export-empty").dirs(false)).is_err());
     }
