@@ -15,6 +15,7 @@ class CiPolicyTest(unittest.TestCase):
             ([b"docs/usage.md"], (False, False, False)),
             ([b"guide/route.json"], (True, False, False)),
             ([b"crates/datapack-build/Cargo.toml"], (True, True, False)),
+            ([b"crates/datapack-build/tests/fixtures/cargo_page.json"], (True, False, False)),
             ([b"tools/extract/src/tables.ts"], (False, False, True)),
             ([b"tools/extract/vendor/db.json"], (True, True, True)),
             ([b"crates/app/src/app.rs", b"docs/usage.md"], (True, True, False)),
@@ -24,6 +25,19 @@ class CiPolicyTest(unittest.TestCase):
         ]:
             with self.subTest(paths=paths):
                 self.assertEqual(classify(paths), dict(zip(("rust", "app", "extract"), expected)))
+
+    def test_datapack_build_code_selects_windows(self):
+        for paths in [
+            [b"crates/datapack-build/src/staging.rs"],
+            [b"crates/datapack-build/tests/datapack/pack.rs"],
+            [b"crates/datapack-build/tests/windows\ncase.rs"],
+            [b"crates/datapack-build/src/wiki/mod.rs", b"guide/route.json"],
+        ]:
+            with self.subTest(paths=paths):
+                self.assertEqual(classify(paths), {"rust": True, "app": True, "extract": False})
+        for paths in [[b"tools/datapack/config.toml"], [b"tools/replay/run.json"], [b"guide-poe2/acts.json"]]:
+            with self.subTest(paths=paths):
+                self.assertEqual(classify(paths), {"rust": True, "app": False, "extract": False})
 
     def test_rename_from_app_to_docs_selects_windows(self):
         script = Path(__file__).resolve().with_name("ci_policy.py")
