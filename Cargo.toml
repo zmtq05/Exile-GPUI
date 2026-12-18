@@ -46,6 +46,11 @@ url = "2.5"
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 panic = "unwind"
 # 배포 PDB에 줄 정보를 남겨 패닉 백트레이스와 크래시 분석에 쓴다. 줄 정보는 실행 파일이 아니라 PDB에 들어간다.
 debug = "line-tables-only"
+
+# 앱 크레이트는 병렬 코드 생성을 유지해 재빌드 시간을 줄인다. GPUI 업스트림(Zed)의 release 프로필과 같은 구성이다.
+[profile.release.package.exile-app]
+codegen-units = 16
