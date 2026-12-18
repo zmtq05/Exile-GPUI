@@ -242,8 +242,7 @@ impl PasteBackend for Win32Backend {
         ours: &str,
         seq: u32,
     ) -> Result<bool, clipboard::ClipboardError> {
-        clipboard::restore_if_unchanged(saved, ours, seq)
-            .map(|result| result == clipboard::Restore::Restored)
+        clipboard::restore_if_unchanged(saved, ours, seq).map(clipboard::Restore::is_restored)
     }
 
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
@@ -1105,7 +1104,7 @@ mod tests {
                 _: &Self::Saved,
                 _: u32,
             ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
-                Ok(clipboard::Restore::Restored)
+                Ok(clipboard::Restore::Restored(None))
             }
         }
 

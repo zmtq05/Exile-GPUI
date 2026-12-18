@@ -197,11 +197,19 @@ fn publish_private(saved: &Saved, saved_seq: u32, text: &str) -> u32 {
 }
 
 fn restore_if_unchanged(saved: &Saved, ours: &str, seq: u32) -> Result<Restore, ClipboardError> {
-    exile_platform::clipboard::restore_if_unchanged(saved, ours, seq)
+    let result = exile_platform::clipboard::restore_if_unchanged(saved, ours, seq)?;
+    if let Some(restored_seq) = result.sequence() {
+        note_sequence(restored_seq);
+    }
+    Ok(result)
 }
 
 fn restore_copy(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError> {
-    restore_if_sequence(saved, seq)
+    let result = restore_if_sequence(saved, seq)?;
+    if let Some(restored_seq) = result.sequence() {
+        note_sequence(restored_seq);
+    }
+    Ok(result)
 }
 
 fn ensure_restorable_start() -> Result<(), String> {
@@ -305,6 +313,17 @@ fn restore_guard_restores_starting_text_and_preserves_a_later_external_write() {
         let (_, restored_text) = try_read_text().unwrap();
         assert_eq!(restored_text.as_deref(), Some("guard start"));
 
+        write_public("guard start");
+        let guard = RestoreGuard(Saved::capture().unwrap());
+        write_public("guard temp");
+        let (inner_saved, inner_seq) = Saved::capture_with_sequence().unwrap();
+        let published = publish_private(&inner_saved, inner_seq, "우리 내용");
+        let restored = restore_if_unchanged(&inner_saved, "우리 내용", published).unwrap();
+        assert!(restored.sequence().is_some());
+        drop(guard);
+        assert_eq!(read_text().as_deref(), Some("guard start"));
+
+        write_public("guard start");
         let guard = RestoreGuard(Saved::capture().unwrap());
         write_public("guard publication");
         let published = LAST_TEST_SEQUENCE.get();
@@ -325,9 +344,8 @@ fn clipboard_public_write_and_privacy_aware_read() {
         assert_eq!(try_read_text().unwrap(), (sequence(), None));
 
         let text = "가😀나";
-        let published = write_text(text).unwrap();
-        assert_ne!(published, 0);
-        note_sequence(published);
+        assert_ne!(write_text(text).unwrap(), 0);
+        let published = sequence();
         assert_eq!(try_read_text().unwrap(), (published, Some(text.into())));
 
         assert!(matches!(write_text("a\0b"), Err(ClipboardError::Write)));
@@ -339,9 +357,10 @@ fn clipboard_public_write_and_privacy_aware_read() {
         assert_eq!(try_read_text().unwrap(), (published, Some(text.into())));
         let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
         let seq = publish_private(&saved, saved_seq, "우리 내용");
-        assert_eq!(
-            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
-            Restore::Restored
+        assert!(
+            restore_if_unchanged(&saved, "우리 내용", seq)
+                .unwrap()
+                .is_restored()
         );
         assert_eq!(try_read_text().unwrap().1.as_deref(), Some(text));
     });
@@ -397,9 +416,10 @@ fn round_trip_formats(formats: &[(u32, &[u8])]) {
     }
     let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
     let seq = publish_private(&saved, saved_seq, "시험용 덮어쓰기");
-    assert_eq!(
-        restore_if_unchanged(&saved, "시험용 덮어쓰기", seq).unwrap(),
-        Restore::Restored
+    assert!(
+        restore_if_unchanged(&saved, "시험용 덮어쓰기", seq)
+            .unwrap()
+            .is_restored()
     );
     let _open = Clipboard::open();
     let mut previous = 0;
@@ -425,9 +445,10 @@ fn round_trip_restores_text() {
     let seq = publish_private(&saved, saved_seq, "우리 내용");
     assert_ne!(sequence(), saved_seq);
     assert_eq!(read_text().as_deref(), Some("우리 내용"));
-    assert_eq!(
-        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
-        Restore::Restored
+    assert!(
+        restore_if_unchanged(&saved, "우리 내용", seq)
+            .unwrap()
+            .is_restored()
     );
     assert_eq!(read_text().as_deref(), Some("원래 내용 🦀\r\n두 번째 줄"));
 }
@@ -518,7 +539,7 @@ fn copy_read_checks_sequence_before_and_after_delayed_render() {
     if rendered != replacement {
         assert_eq!(restore_copy(&saved, replacement).unwrap(), Restore::Skipped);
     }
-    assert_eq!(restore_copy(&saved, rendered).unwrap(), Restore::Restored);
+    assert!(restore_copy(&saved, rendered).unwrap().is_restored());
 }
 
 unsafe extern "system" fn render_copy_text(
@@ -555,7 +576,7 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
     write_public("게임 복사 내용");
     let (copied_seq, text) = read_text_with_sequence(sequence(), |_| true).unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
-    assert_eq!(restore_copy(&saved, copied_seq).unwrap(), Restore::Restored);
+    assert!(restore_copy(&saved, copied_seq).unwrap().is_restored());
     let _open = Clipboard::open();
     unsafe {
         SetLastError(ERROR_SUCCESS);
@@ -659,9 +680,10 @@ fn private_clipboard_not_saved() {
         write_public_with("저장하면 안 되는 시험 내용", &[(format(name), &mark)]);
         let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
         let seq = publish_private(&saved, saved_seq, "우리 내용");
-        assert_eq!(
-            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
-            Restore::Restored
+        assert!(
+            restore_if_unchanged(&saved, "우리 내용", seq)
+                .unwrap()
+                .is_restored()
         );
         assert!(read_text().is_none());
         let _open = Clipboard::open();
@@ -676,9 +698,10 @@ fn private_clipboard_not_saved() {
     );
     let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
     let seq = publish_private(&saved, saved_seq, "우리 내용");
-    assert_eq!(
-        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
-        Restore::Restored
+    assert!(
+        restore_if_unchanged(&saved, "우리 내용", seq)
+            .unwrap()
+            .is_restored()
     );
     assert_eq!(try_read_text().unwrap().1.as_deref(), Some("공개 내용"));
 }
@@ -722,9 +745,10 @@ fn dibv5_round_trip() {
     write_public_with("이미지와 글자", &[(CF_DIBV5.0.into(), &dib)]);
     let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
     let seq = publish_private(&saved, saved_seq, "우리 내용");
-    assert_eq!(
-        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
-        Restore::Restored
+    assert!(
+        restore_if_unchanged(&saved, "우리 내용", seq)
+            .unwrap()
+            .is_restored()
     );
     assert_eq!(read_text().as_deref(), Some("이미지와 글자"));
     let _open = Clipboard::open();

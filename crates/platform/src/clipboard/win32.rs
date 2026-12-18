@@ -113,6 +113,32 @@ impl Clipboard {
         OUR_SEQUENCE.store(seq, Ordering::Release);
         Ok(seq)
     }
+
+    pub(super) fn finish_restore(mut self) -> Option<u32> {
+        // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
+        if unsafe { CloseClipboard() }.is_err() {
+            return None;
+        }
+        self.opened = false;
+        let mut locked = Self::lock(self.hwnd);
+        for delay in RECOVERY_DELAYS_MS {
+            if locked.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(u64::from(delay)));
+            locked = Self::lock(self.hwnd);
+        }
+        if locked.is_err() {
+            return None;
+        }
+        self.opened = true;
+        // SAFETY: 다시 열린 구간에서 창 소유자가 여전히 우리 창인지 확인한 뒤 번호를 읽는다.
+        if unsafe { GetClipboardOwner().ok() } != Some(self.hwnd) {
+            return None;
+        }
+        let seq = sequence();
+        (seq != 0).then_some(seq)
+    }
 }
 impl Drop for Clipboard {
     fn drop(&mut self) {
