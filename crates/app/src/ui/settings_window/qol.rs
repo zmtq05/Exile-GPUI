@@ -420,7 +420,7 @@ impl SettingsWindow {
             )
             .child(row().flex_wrap().children(notes.timers.iter().map(|timer| {
                 let name = timer.name.clone();
-                self.qol_button(
+                self.settings_button(
                     format!("qol-delete-timer-{name}"),
                     format!(
                         "{name} {} {}",
@@ -456,7 +456,7 @@ impl SettingsWindow {
                         scale,
                         cx,
                     ))
-                    .child(self.qol_button(
+                    .child(self.settings_button(
                         "qol-add-timer",
                         action::ADD,
                         alarm,
