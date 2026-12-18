@@ -142,6 +142,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/platform/src/hook/keyboard.rs",
         "crates/platform/src/hook/state.rs",
         "crates/platform/src/hook/dispatch.rs",
+        "crates/platform/src/hook/wheel.rs",
         "crates/platform/src/capture/wgc.rs",
         "crates/app/src/app/coordinator/panels.rs",
         "crates/app/src/ui/gem_links.rs",
@@ -222,7 +223,7 @@ def find_drift(
     return drifted
 
 
-def changed_files_from_git(repo_root: Path, base: str) -> list[str]:
+def changed_files_from_git(repo_root: Path, base: str) -> list[str] | None:
     diff = subprocess.run(
         ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
         cwd=repo_root,
@@ -230,7 +231,7 @@ def changed_files_from_git(repo_root: Path, base: str) -> list[str]:
         stderr=subprocess.PIPE,
     )
     if diff.returncode != 0:
-        return []
+        return None
     return [
         entry.decode("utf-8", errors="replace")
         for entry in diff.stdout.split(b"\0")[:-1]
@@ -268,6 +269,12 @@ def main(argv: list[str]) -> int:
 
     if os.getenv("GITHUB_EVENT_NAME") == "pull_request" and (base := os.getenv("BASE_SHA")):
         changed = changed_files_from_git(repo_root, base)
+        if changed is None:
+            print(
+                f"::warning title=Formal model drift check skipped::"
+                f"git diff failed against base {base}; could not inspect changed files for model drift"
+            )
+            return 0
         drifted = find_drift(changed)
         if drifted:
             for skill, files in drifted:
