@@ -150,40 +150,6 @@ impl SettingsWindow {
         }
     }
 
-    fn qol_button(
-        &self,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        enabled: bool,
-        scale: f32,
-        cx: &Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let kind = ButtonKind::Normal.enabled(enabled);
-        self.qol_button_kind(id, label, kind, scale, cx, action)
-    }
-
-    fn qol_button_kind(
-        &self,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        kind: ButtonKind,
-        scale: f32,
-        cx: &Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let id = id.into();
-        Self::bind_button(
-            widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
-                .id(id.clone())
-                .debug_selector(move || id.to_string()),
-            kind.interactive(),
-            ButtonPress::Left,
-            cx,
-            action,
-        )
-    }
-
     fn qol_input(
         &self,
         id: String,
@@ -258,7 +224,7 @@ impl SettingsWindow {
                         },
                     ))
             }))
-            .child(self.qol_button(
+            .child(self.settings_button(
                 "qol-add-tab",
                 format!("{} 탭 추가", theme::glyph::PLUS),
                 notepad && notes.tabs.len() < MAX_NOTE_TABS,
@@ -271,7 +237,7 @@ impl SettingsWindow {
                 },
             ))
             .when(!self.note_drafts.is_empty(), |tabs| {
-                tabs.child(self.qol_button(
+                tabs.child(self.settings_button(
                     "qol-retry-note",
                     "메모 다시 저장",
                     true,
@@ -301,7 +267,7 @@ impl SettingsWindow {
                                     scale,
                                     cx,
                                 ))
-                                .child(self.qol_button_kind(
+                                .child(self.settings_button_kind(
                                     format!("qol-delete-line-{index}"),
                                     theme::glyph::CLOSE,
                                     ButtonKind::Danger.enabled(notepad),
@@ -315,7 +281,7 @@ impl SettingsWindow {
                                 ))
                         }),
                 )
-                .child(row().child(self.qol_button(
+                .child(row().child(self.settings_button(
                     "qol-add-line",
                     format!("{} 줄 추가", theme::glyph::PLUS),
                     notepad && tab.lines.len() < MAX_NOTE_LINES,
@@ -331,7 +297,7 @@ impl SettingsWindow {
         let presets = row()
             .flex_wrap()
             .children(notes.alarm_presets_mins.iter().map(|&mins| {
-                self.qol_button(
+                self.settings_button(
                     format!("qol-delete-preset-{mins}"),
                     format!(
                         "{} {}",
@@ -376,7 +342,7 @@ impl SettingsWindow {
                         scale,
                         cx,
                     ))
-                    .child(self.qol_button(
+                    .child(self.settings_button(
                         "qol-add-preset",
                         action::ADD,
                         alarm,
@@ -384,7 +350,7 @@ impl SettingsWindow {
                         cx,
                         Self::add_alarm_preset,
                     ))
-                    .child(self.qol_button(
+                    .child(self.settings_button(
                         "qol-reset-presets",
                         action::RESTORE_DEFAULTS,
                         alarm,

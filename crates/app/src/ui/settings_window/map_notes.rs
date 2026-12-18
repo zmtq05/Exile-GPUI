@@ -136,28 +136,6 @@ impl SettingsWindow {
         }));
     }
 
-    fn map_note_button(
-        &self,
-        id: impl Into<gpui::SharedString>,
-        label: impl Into<gpui::SharedString>,
-        enabled: bool,
-        scale: f32,
-        cx: &Context<Self>,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let id = id.into();
-        let kind = ButtonKind::Normal.enabled(enabled);
-        Self::bind_button(
-            widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
-                .id(id.clone())
-                .debug_selector(move || id.to_string()),
-            kind.interactive(),
-            ButtonPress::Left,
-            cx,
-            action,
-        )
-    }
-
     fn map_note_input(
         &self,
         id: &'static str,
@@ -205,7 +183,7 @@ impl SettingsWindow {
         } else {
             row().children(state.notes.iter().map(|note| {
                 let text = note.text.clone();
-                self.map_note_button(
+                self.settings_button(
                     format!("settings-map-note-remove:{}", note.text),
                     format!("{} {}", note_label(note), theme::glyph::CLOSE),
                     enabled,
@@ -245,7 +223,7 @@ impl SettingsWindow {
                     scale,
                     cx,
                 ))
-                .child(self.map_note_button(
+                .child(self.settings_button(
                     "settings-map-run-save",
                     "저장",
                     enabled,
@@ -253,7 +231,7 @@ impl SettingsWindow {
                     cx,
                     Self::save_run_note,
                 ))
-                .child(self.map_note_button(
+                .child(self.settings_button(
                     "settings-map-run-cancel",
                     "취소",
                     true,
@@ -282,7 +260,7 @@ impl SettingsWindow {
                             run.note.clone()
                         }),
                 )
-                .child(self.map_note_button(
+                .child(self.settings_button(
                     format!("settings-map-run-edit-{index}"),
                     "편집",
                     enabled,
@@ -301,7 +279,7 @@ impl SettingsWindow {
                 scale,
                 cx,
             ))
-            .child(self.map_note_button(
+            .child(self.settings_button(
                 "settings-map-note-add",
                 crate::copy::action::ADD,
                 enabled && state.notes.len() < MAX_MAP_NOTES,
