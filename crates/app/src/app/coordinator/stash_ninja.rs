@@ -3,11 +3,11 @@
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::MenuInput,
-    copy::feature,
+    copy::{feature, notice},
     rune_ninja::economy,
     session::{NoticeLevel, UiNotice},
     stash_ninja::{self as sn, Frame, OpenTab},
-    ui::{stash_ninja::StashNinjaWindow, theme},
+    ui::{stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme},
 };
 use exile_core::{
     game::Game,
@@ -623,28 +623,26 @@ impl Coordinator {
                 .iter()
                 .map(|n| exile_core::stash_ninja::local_name(&pack.items, n)),
         );
-        // 다른 프로그램이 클립보드를 잡고 있으면 실패할 수 있어 결과를 받아 알린다.
+        // 설정 창의 복사와 같은 작업자에 넣어 요청 순서대로 쓴다. 먼저 고른 묶음이 늦게 끝나
+        // 나중 묶음을 덮지 않는다. 다른 프로그램이 클립보드를 잡고 있으면 실패할 수 있다.
+        let written = cx.update(|cx| TextInputClipboard::copy_text(regex, cx));
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let result = exile_platform::clipboard::write_text(&regex)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string());
-                let _ = tx.try_send(MenuInput::StashNinjaRegexCopied(result));
+                let copied = written.await;
+                let _ = tx.try_send(MenuInput::StashNinjaRegexCopied(copied));
             })
             .detach();
     }
 
-    pub(super) fn handle_stash_regex_copied(&mut self, result: Result<(), String>) {
-        let (text, level) = match result {
-            Ok(()) => (
-                "북마크 정규식을 클립보드에 복사했습니다.".to_owned(),
+    pub(super) fn handle_stash_regex_copied(&mut self, copied: bool) {
+        let (text, level) = if copied {
+            (
+                "북마크 정규식을 클립보드에 복사했습니다.",
                 NoticeLevel::Info,
-            ),
-            Err(e) => (
-                format!("북마크 정규식을 복사하지 못했습니다: {e}"),
-                NoticeLevel::Error,
-            ),
+            )
+        } else {
+            (notice::COPY_FAILED, NoticeLevel::Error)
         };
         self.windows
             .notices
