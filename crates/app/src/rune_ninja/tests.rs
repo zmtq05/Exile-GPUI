@@ -73,9 +73,14 @@ fn language_change_cancels_pending_capture_before_populating_new_cache() {
     c.reset_scan(&mut cx);
     c.clear_ocr_cache();
     let image = Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap();
-    c.on_region_captured(&mut cx, Some(target), CaptureResult::Region(image), |_, _| {
-        panic!("stale capture should not run OCR after language change");
-    });
+    c.on_region_captured(
+        &mut cx,
+        Some(target),
+        CaptureResult::Region(image),
+        |_, _| {
+            panic!("stale capture should not run OCR after language change");
+        },
+    );
     app.executor().run_until_parked();
     assert_eq!(c.ocr.cached_language(), None);
 }
