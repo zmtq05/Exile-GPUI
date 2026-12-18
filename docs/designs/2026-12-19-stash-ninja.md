@@ -26,7 +26,7 @@ Exile-UI `modules/stash-ninja.ahk`(커밋 `1562a81`) 이식. 소유자 결정(12
 // core/data/stash-ninja/(tabs-poe2.json, MIT NOTICE)를 include_str!로 넣는다(데이터 팩은 패치 때만 배포)
 // core/src/stash_ninja.rs
 pub struct Layouts { tabs: Vec<Tab> }        // 원본 [x, y, name, id], 좌표 계산은 실행 때
-pub struct TabSpec { pub denom: u32, pub gap_den: u32 } // AHK 74행
+pub struct TabSpec { pub denom: u32, pub gap_num: u32, pub gap_den: u32 } // AHK 74행, 섬망은 7/480
 impl Layouts {
     pub fn place(&self, tab: usize, h: i32, gap: i32, in_folder: bool) -> Vec<Slot>;
     /// 커서가 이 이름 칸 위에 있는 탭이 하나일 때만 Some.
@@ -34,7 +34,8 @@ impl Layouts {
 }
 pub struct Profile { pub bot: Option<f64>, pub top: Option<f64>, pub unit: Unit } // Chaos|Exalted|Divine|Trend
 pub struct Price { pub units: [f64; 3], pub trend: [f64; 7] }
-pub fn fetch_types(tab: &str) -> &'static [&'static str];
+pub fn price_group(tab: &str) -> &str;       // breach→fragments처럼 상류 153~166행 변환
+pub fn fetch_types(group: &str) -> &'static [&'static str]; // 변환한 키로 찾는다
 pub fn parse_overview(json: &str) -> Result<BTreeMap<String, Price>>; // ninja id 기준
 ```
 
