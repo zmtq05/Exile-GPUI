@@ -270,6 +270,7 @@ impl Coordinator {
                     current.scale,
                     cursor,
                     current.game.pid,
+                    current.hook.as_ref(),
                 ) {
                     Ok(popup) => self.overlays.essence_table = Some(popup),
                     Err(error) => {

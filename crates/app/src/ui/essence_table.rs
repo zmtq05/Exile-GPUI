@@ -3,7 +3,10 @@
 //! 값을 한 줄 더 보이고, 다음 등급에만 있는 장비 줄은 흐리게 둔다(상류는 둘 다 라임색이지만
 //! 이 앱에서 라임은 선택·포커스에만 쓰므로 커서를 둔 줄에만 쓴다).
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
 
 use exile_core::{
     essence::{EssenceRow, EssenceTable},
@@ -11,6 +14,7 @@ use exile_core::{
 };
 use exile_platform::{
     Hwnd, game,
+    hook::HookHandle,
     window::{self, WindowMode},
 };
 use gpui::{
@@ -24,7 +28,7 @@ use super::{
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
-    place_overlay_and_measure, request_place,
+    place_overlay_and_measure,
 };
 
 /// 상류 자리: 커서 오른쪽으로 게임 창 폭의 1%, 세로로는 커서가 표 가운데에 오게 둔다.
@@ -52,6 +56,23 @@ fn resized_rect(client: PhysicalRect, placed: PhysicalRect, size: PhysicalSize) 
     )
 }
 
+/// 화면에 실제로 놓인 표의 영역. 훅에도 같은 영역을 알려 뒤의 고정 메모가 표 위 휠을
+/// 가져가지 않게 한다.
+#[derive(Default)]
+struct Cover {
+    applied: Cell<Option<PhysicalRect>>,
+    hook: Weak<HookHandle>,
+}
+
+impl Cover {
+    fn set(&self, rect: Option<PhysicalRect>) {
+        self.applied.set(rect);
+        if let Some(hook) = self.hook.upgrade() {
+            hook.set_essence_cover(rect);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Placed {
     hwnd: Hwnd,
@@ -68,6 +89,7 @@ pub struct EssenceTableView {
     scroll: ScrollHandle,
     measured: Rc<Cell<PhysicalSize>>,
     placed: Rc<Cell<Option<Placed>>>,
+    cover: Rc<Cover>,
 }
 
 impl EssenceTableView {
@@ -80,6 +102,7 @@ impl EssenceTableView {
             scroll: ScrollHandle::new(),
             measured: Rc::default(),
             placed: Rc::default(),
+            cover: Rc::default(),
         }
     }
 
@@ -197,6 +220,7 @@ impl Render for EssenceTableView {
             ));
         let measured = Rc::clone(&self.measured);
         let placed = Rc::clone(&self.placed);
+        let cover = Rc::clone(&self.cover);
         div()
             .size_full()
             .flex()
@@ -214,7 +238,20 @@ impl Render for EssenceTableView {
                     if rect != now.rect {
                         now.rect = rect;
                         placed.set(Some(now));
-                        request_place(cx, now.hwnd, rect);
+                        // SetWindowPos는 App 대여 밖에서 부른다. 적용된 뒤에만 휠 영역을 바꾸고,
+                        // 그 사이 표가 닫혔으면(배치 기록이 지워짐) 영역을 되살리지 않는다.
+                        let placed = Rc::clone(&placed);
+                        let cover = Rc::clone(&cover);
+                        cx.spawn(async move |_| {
+                            if placed.get().is_none_or(|latest| latest.rect != rect) {
+                                return;
+                            }
+                            match window::place_now(now.hwnd, rect) {
+                                Ok(()) => cover.set(Some(rect)),
+                                Err(error) => log::warn!("에센스 표 배치 실패: {error}"),
+                            }
+                        })
+                        .detach();
                     }
                 }
             })
@@ -225,6 +262,7 @@ impl Render for EssenceTableView {
 pub(crate) struct EssenceTableWindow {
     window: OverlayWindow<EssenceTableView>,
     placed: Rc<Cell<Option<Placed>>>,
+    cover: Rc<Cover>,
 }
 
 impl EssenceTableWindow {
@@ -236,13 +274,19 @@ impl EssenceTableWindow {
         scale: f32,
         cursor: PhysicalPoint,
         pid: u32,
+        hook: Option<&Rc<HookHandle>>,
     ) -> anyhow::Result<Self> {
-        let view = view.with_max_size(PhysicalSize {
+        let mut view = view.with_max_size(PhysicalSize {
             width: client.width,
             height: client.height,
         });
+        view.cover = Rc::new(Cover {
+            applied: Cell::new(None),
+            hook: hook.map_or_else(Weak::new, Rc::downgrade),
+        });
         let measured = Rc::clone(&view.measured);
         let placed = Rc::clone(&view.placed);
+        let cover = Rc::clone(&view.cover);
         let opened = cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| view))?;
         let hwnd = opened.hwnd();
         let show = || -> anyhow::Result<()> {
@@ -261,24 +305,30 @@ impl EssenceTableWindow {
             );
             placed.set(Some(Placed { hwnd, client, rect }));
             window::try_show(hwnd)?;
+            cover.set(Some(rect));
             Ok(())
         };
         if let Err(error) = show() {
+            placed.set(None);
+            cover.set(None);
             opened.close(cx);
             return Err(error);
         }
         Ok(Self {
             window: opened,
             placed,
+            cover,
         })
     }
 
-    /// 지금 보이는 표의 화면 영역. 뒤의 고정 메모가 표의 휠을 가져가지 않게 한다.
+    /// 화면에 적용된 표의 영역. 뒤의 고정 메모가 표의 휠을 가져가지 않게 한다.
     pub(crate) fn rect(&self) -> Option<PhysicalRect> {
-        self.placed.get().map(|placed| placed.rect)
+        self.cover.applied.get()
     }
 
     pub(crate) fn close(self, cx: &mut AsyncApp) {
+        self.placed.set(None);
+        self.cover.set(None);
         window::hide(self.window.hwnd());
         self.window.close(cx);
     }
