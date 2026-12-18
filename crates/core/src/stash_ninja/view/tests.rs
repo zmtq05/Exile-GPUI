@@ -5,7 +5,7 @@ const H: i32 = 1440;
 fn open(tab: &str) -> (Layout, OpenTab) {
     let layout = Layout::poe2();
     let index = layout.tab(tab).unwrap();
-    let open = OpenTab::new(&layout, index, H, false);
+    let open = OpenTab::new(&layout, index, H, false, &TabConfig::default());
     (layout, open)
 }
 
@@ -55,21 +55,45 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
     let currency = layout.tab("currency1").unwrap();
     // 한 탭에만 있는 이름은 커서 없이도 연다.
     assert_eq!(
-        pick_tab(&layout, "Orb of Transmutation", None, H, false),
+        pick_tab(
+            &layout,
+            "Orb of Transmutation",
+            None,
+            H,
+            false,
+            &Config::default()
+        ),
         Some(currency)
     );
     // 두 탭에 있는 이름은 커서 없이 고르지 않는다.
-    assert_eq!(pick_tab(&layout, "breachstone", None, H, false), None);
-    let in_breach = OpenTab::new(&layout, breach, H, false);
+    assert_eq!(
+        pick_tab(&layout, "breachstone", None, H, false, &Config::default()),
+        None
+    );
+    let in_breach = OpenTab::new(&layout, breach, H, false, &TabConfig::default());
     let stone = &in_breach.slots[index_of(&in_breach, "breachstone")];
     let point = PhysicalPoint {
         x: stone.x + 1,
         y: stone.y + 1,
     };
-    let picked = pick_tab(&layout, "breachstone", Some(point), H, false);
+    let picked = pick_tab(
+        &layout,
+        "breachstone",
+        Some(point),
+        H,
+        false,
+        &Config::default(),
+    );
     assert!(picked == Some(breach) || picked == Some(fragments));
     assert_eq!(
-        pick_tab(&layout, "no such item", Some(point), H, false),
+        pick_tab(
+            &layout,
+            "no such item",
+            Some(point),
+            H,
+            false,
+            &Config::default()
+        ),
         None
     );
 }
@@ -80,7 +104,16 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     // 프로필 2: 카오스 10 이상.
-    let frame = frame(&open, &profiles, Some(1), breach_prices, None, "L", &s, 14);
+    let frame = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        None,
+        "L",
+        &s,
+        14,
+    );
     assert_eq!(frame.badges.len(), 1);
     let stone = &open.slots[index_of(&open, "breachstone")];
     let badge = &frame.badges[0];
@@ -116,7 +149,7 @@ fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
     let frame = frame(
         &open,
         &profiles,
-        Some(0),
+        Mode::Prices(Some(0)),
         |_| Price::default(),
         None,
         "",
@@ -148,7 +181,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     let frame = frame(
         &open,
         &profiles,
-        Some(1),
+        Mode::Prices(Some(1)),
         breach_prices,
         Some(stone),
         "L",
@@ -174,7 +207,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     let detail = super::frame(
         &open,
         &profiles,
-        Some(1),
+        Mode::Prices(Some(1)),
         breach_prices,
         Some(stone),
         "L",
@@ -194,11 +227,30 @@ fn font_size_zero_follows_the_app_font() {
     let profiles = default_profiles(crate::game::Game::Poe2);
     let mut s = StashNinjaSettings::default();
     assert_eq!(
-        frame(&open, &profiles, Some(0), breach_prices, None, "", &s, 16).font,
+        frame(
+            &open,
+            &profiles,
+            Mode::Prices(Some(0)),
+            breach_prices,
+            None,
+            "",
+            &s,
+            16
+        )
+        .font,
         16.
     );
     s.font_size = 20;
-    let f = frame(&open, &profiles, Some(0), breach_prices, None, "", &s, 16);
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        None,
+        "",
+        &s,
+        16,
+    );
     assert_eq!(f.font, 20.);
     assert_eq!(f.small_font(), 17.);
 }
@@ -239,7 +291,16 @@ fn price_box_rounds_like_the_badge() {
         _ => Price::default(),
     };
     let s = StashNinjaSettings::default();
-    let frame = frame(&open, &profiles, Some(2), prices, Some(stone), "L", &s, 14);
+    let frame = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(2)),
+        prices,
+        Some(stone),
+        "L",
+        &s,
+        14,
+    );
     let detail = frame.detail.unwrap();
     assert_eq!(frame.badges[0].text.trim(), "5.13");
     assert_eq!(detail.values[0].1, "5.13 ");
@@ -289,4 +350,140 @@ fn requests_follow_the_league_setting() {
     assert!(r.begin("fragments", ""));
     assert!(r.finish("fragments", "", "", "Fate", None, 2000));
     assert_eq!(r.league(""), "Fate");
+}
+
+#[test]
+fn numbers_mode_labels_every_item_slot_in_layout_order() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let stone = index_of(&open, "breachstone");
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Numbers,
+        breach_prices,
+        Some(stone),
+        "L",
+        &s,
+        14,
+    );
+    let items = open
+        .slots
+        .iter()
+        .filter(|s| s.item_name().is_some())
+        .count();
+    assert_eq!(f.badges.len(), items, "프로필과 커서를 보지 않고 모든 칸");
+    let texts: Vec<_> = f.badges.iter().map(|b| b.text.trim().to_owned()).collect();
+    let expected: Vec<_> = (1..=items).map(|n| n.to_string()).collect();
+    assert_eq!(texts, expected);
+    assert!(f.detail.is_none());
+    assert!(
+        f.profiles.iter().all(|p| !p.active),
+        "시험 표시에는 고른 프로필이 없다"
+    );
+}
+
+#[test]
+fn colors_come_from_the_settings() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let mut s = StashNinjaSettings::default();
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!((f.text_color, f.fill_color), (0x000000, 0x00CC00));
+    s.text_color = "FFFFFF".into();
+    s.background_color = "#123456".into();
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!((f.text_color, f.fill_color), (0xFFFFFF, 0x123456));
+}
+
+#[test]
+fn tab_config_moves_the_slots() {
+    let layout = Layout::poe2();
+    let breach = layout.tab("breach").unwrap();
+    let base = OpenTab::new(&layout, breach, H, false, &TabConfig::default());
+    let wide = TabConfig {
+        gap: Some(base_gap(&layout, breach) + 5),
+        ..TabConfig::default()
+    };
+    let folder = TabConfig {
+        in_folder: true,
+        ..TabConfig::default()
+    };
+    let wide = OpenTab::new(&layout, breach, H, false, &wide);
+    let folder = OpenTab::new(&layout, breach, H, false, &folder);
+    let moved = |other: &OpenTab| {
+        base.slots
+            .iter()
+            .zip(&other.slots)
+            .map(|(a, b)| (b.x - a.x, b.y - a.y))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        moved(&wide).iter().any(|&(dx, dy)| dx > 0 && dy == 0),
+        "간격은 x만 늘린다"
+    );
+    assert!(moved(&wide).iter().all(|&(_, dy)| dy == 0));
+    assert!(
+        moved(&folder).iter().all(|&(dx, dy)| dx == 0 && dy == 47),
+        "1440p 폴더는 47 아래"
+    );
+}
+
+#[test]
+fn pick_tab_uses_each_tab_config() {
+    let layout = Layout::poe2();
+    let breach = layout.tab("breach").unwrap();
+    let mut config = Config::default();
+    config.tabs.insert(
+        "breach".into(),
+        TabConfig {
+            in_folder: true,
+            ..TabConfig::default()
+        },
+    );
+    let moved = OpenTab::new(&layout, breach, H, false, &config.tab("breach"));
+    let stone = &moved.slots[index_of(&moved, "breachstone")];
+    let below = PhysicalPoint {
+        x: stone.x + 1,
+        y: stone.y + stone.size - 1,
+    };
+    // 폴더로 내려간 칸 아래쪽은 기본 배치의 균열 칸 밖이다.
+    assert_eq!(
+        pick_tab(&layout, "breachstone", Some(below), H, false, &config),
+        Some(breach)
+    );
+    assert_ne!(
+        pick_tab(
+            &layout,
+            "breachstone",
+            Some(below),
+            H,
+            false,
+            &Config::default()
+        ),
+        Some(breach)
+    );
+}
+
+fn base_gap(layout: &Layout, tab: usize) -> i32 {
+    layout.tabs[tab].default_gap(H)
 }

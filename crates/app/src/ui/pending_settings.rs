@@ -76,6 +76,8 @@ impl PendingSettings {
             SettingKey::RuneNinjaColorHigh
                 | SettingKey::RuneNinjaColorStack
                 | SettingKey::RuneNinjaColorUnknown
+                | SettingKey::StashNinjaTextColor
+                | SettingKey::StashNinjaBackgroundColor
         ) && let PendingValue::Text(text) = &value
             && exile_core::rune_ninja::parse_hex_rgb(text).is_none()
         {
@@ -103,6 +105,10 @@ impl PendingSettings {
         if let Ok(value) = text.trim().parse() {
             if key == RuneNinjaFontSize && !(10..=48).contains(&value) {
                 self.set_invalid_text(key, "10~48 사이여야 합니다".into());
+                return;
+            }
+            if key == StashNinjaFontSize && value != 0 && !(8..=48).contains(&value) {
+                self.set_invalid_text(key, "0 또는 8~48 사이여야 합니다".into());
                 return;
             }
             if matches!(
@@ -263,6 +269,8 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (StashNinjaFontSize, Number(v)) => pending.stash_ninja.font_size = v,
         (StashNinjaHistory, Bool(v)) => pending.stash_ninja.history = v,
         (StashNinjaShowExalt, Bool(v)) => pending.stash_ninja.show_exalt = v,
+        (StashNinjaTextColor, Text(v)) => pending.stash_ninja.text_color = v,
+        (StashNinjaBackgroundColor, Text(v)) => pending.stash_ninja.background_color = v,
         (GameDir, Text(path)) => pending.paths.game_dir = path,
         (LogFile, Text(path)) => pending.paths.log_file = path,
         (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,

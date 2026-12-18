@@ -1,13 +1,422 @@
-use super::SettingsWindow;
+use super::{SettingsWindow, rows::edit_button};
 use crate::ui::{
+    pending_settings::PendingValue,
+    settings_window::{ButtonPress, InputPress, SettingsEvent},
+    text_input::TextInput,
     theme::{self, Theme},
     widgets,
 };
-use exile_core::settings::SettingKey::*;
-use gpui::{Context, Div, div, prelude::*};
+use exile_core::{
+    rune_ninja::parse_hex_rgb,
+    settings::{SettingKey::*, StashNinjaSettings},
+    stash_ninja::{
+        Profile,
+        config::{Config, Edit, Field, Scope, edit_profile, field_text},
+    },
+};
+use gpui::{Context, Div, Entity, Subscription, div, prelude::*};
+
+/// 상류 프로필 입력란의 순서: 단위, 상한, 하한.
+const FIELDS: [(Field, &str); 3] = [
+    (Field::Unit, "단위 (c, e, d, %)"),
+    (Field::Top, "상한"),
+    (Field::Bot, "하한"),
+];
+
+const EMPTY: Profile = Profile {
+    bot: None,
+    top: None,
+    unit: None,
+};
+
+/// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
+/// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
+pub(in crate::ui::settings_window) struct StashPage {
+    /// 앱이 아직 설정 파일을 읽지 않았으면 `None`이고 고칠 수 없다.
+    config: Option<Config>,
+    /// 열린 탭과 지금 칸 간격.
+    tab: Option<(String, i32)>,
+    /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
+    scope: Option<Scope>,
+    inputs: Vec<ProfileInput>,
+}
+
+struct ProfileInput {
+    index: usize,
+    field: Field,
+    entity: Entity<TextInput>,
+    sent: String,
+    _observer: Subscription,
+}
+
+impl StashPage {
+    pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
+        let inputs = (0..5)
+            .flat_map(|index| FIELDS.map(|(field, _)| (index, field)))
+            .map(|(index, field)| {
+                let entity = cx.new(|cx| TextInput::new("", cx));
+                let observer = cx.observe(&entity, move |view, entity, cx| {
+                    view.stash_profile_typed(index, field, &entity, cx);
+                });
+                ProfileInput {
+                    index,
+                    field,
+                    entity,
+                    sent: String::new(),
+                    _observer: observer,
+                }
+            })
+            .collect();
+        Self {
+            config: None,
+            tab: None,
+            scope: None,
+            inputs,
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn inputs(
+        &self,
+    ) -> impl Iterator<Item = &Entity<TextInput>> {
+        self.inputs.iter().map(|input| &input.entity)
+    }
+
+    fn scope(&self) -> Option<Scope> {
+        let config = self.config.as_ref()?;
+        if config.use_global {
+            Some(Scope::Global)
+        } else {
+            self.tab.as_ref().map(|(id, _)| Scope::Tab(id.clone()))
+        }
+    }
+
+    fn profiles(&self, scope: &Scope) -> Option<[Profile; 5]> {
+        let config = self.config.as_ref()?;
+        Some(match scope {
+            Scope::Global => config.global,
+            Scope::Tab(id) => config.tab(id).profiles,
+        })
+    }
+}
+
+/// 설정 창에 보일 탭 이름.
+fn tab_label(id: &str) -> &str {
+    match id {
+        "currency1" => "화폐",
+        "runes1" => "룬 1",
+        "runes2" => "룬 2",
+        "soulcores" => "영혼핵",
+        "idols" => "우상",
+        "essences" => "에센스",
+        "breach" => "균열",
+        "delirium" => "환영",
+        "ritual" => "의식",
+        "expedition" => "탐험",
+        "abyss" => "심연",
+        "fragments" => "조각",
+        other => other,
+    }
+}
 
 impl SettingsWindow {
-    /// 상류 `stash-ninja` 설정의 [settings] 칸. 탭별 간격·프로필은 다음 단계에서 붙인다.
+    /// 앱이 반영한 탭 설정. `tab`은 열렸거나 게임 창이 뒤로 가서 접힌 탭과 지금 간격이다.
+    pub fn set_stash_config(
+        &mut self,
+        config: Option<Config>,
+        tab: Option<(String, i32)>,
+        cx: &mut Context<Self>,
+    ) {
+        let page = &mut self.stash;
+        if page.config == config && page.tab == tab {
+            return;
+        }
+        page.config = config;
+        page.tab = tab;
+        let scope = page.scope();
+        if scope != page.scope {
+            page.scope = scope.clone();
+            let profiles = scope.as_ref().and_then(|s| page.profiles(s));
+            for input in &mut page.inputs {
+                let text = profiles
+                    .map(|p| field_text(&p[input.index], input.field))
+                    .unwrap_or_default();
+                input.sent = text.clone();
+                input
+                    .entity
+                    .update(cx, |entity, cx| entity.set_text(text, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 받을 수 없으면 빨간 테두리만 보인다.
+    fn stash_profile_typed(
+        &mut self,
+        index: usize,
+        field: Field,
+        entity: &Entity<TextInput>,
+        cx: &mut Context<Self>,
+    ) {
+        let entity = entity.read(cx);
+        if entity.is_composing() {
+            return;
+        }
+        let text = entity.text().to_owned();
+        let page = &mut self.stash;
+        let Some(scope) = page.scope.clone() else {
+            return;
+        };
+        let profiles = page.profiles(&scope);
+        let Some(input) = page
+            .inputs
+            .iter_mut()
+            .find(|i| i.index == index && i.field == field)
+        else {
+            return;
+        };
+        if input.sent == text {
+            return;
+        }
+        input.sent = text.clone();
+        let valid = profiles.is_some_and(|p| edit_profile(&p[index], field, &text).is_some());
+        if valid {
+            cx.emit(SettingsEvent::StashNinja(Edit::Profile {
+                scope,
+                index,
+                field,
+                text,
+            }));
+        }
+        cx.notify();
+    }
+
+    fn stash_edit_button(
+        &self,
+        label: &'static str,
+        id: &'static str,
+        edit: Edit,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        edit_button(
+            label,
+            id.into(),
+            true,
+            cx.global::<Theme>(),
+            scale,
+            cx,
+            move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
+        )
+    }
+
+    fn stash_toggle(
+        &self,
+        id: &'static str,
+        checked: bool,
+        edit: Edit,
+        cx: &Context<Self>,
+        scale: f32,
+    ) -> gpui::Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        Self::bind_button(
+            widgets::settings_control_hover(widgets::settings_toggle(checked, theme, scale), false)
+                .id(id)
+                .debug_selector(move || format!("{id}:{checked}")),
+            true,
+            ButtonPress::Left,
+            cx,
+            move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
+        )
+    }
+
+    fn stash_row(
+        &self,
+        label: &'static str,
+        control: impl IntoElement,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(self.setting_label(label, None, theme, scale))
+                .child(control),
+        )
+    }
+
+    fn stash_note(text: &'static str, theme: &Theme, scale: f32) -> Div {
+        widgets::settings_card_row(theme, scale)
+            .child(widgets::settings_secondary(theme, scale).child(text))
+    }
+
+    /// 상류 `Settings_stash_profiles`: 다섯 칸마다 단위, 상한, 하한.
+    fn stash_profiles(&self, scope: &Scope, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let page = &self.stash;
+        let profiles = page.profiles(scope).unwrap_or([EMPTY; 5]);
+        let width = theme.px(64., scale);
+        let label_width = theme.px(110., scale);
+        let cell = |input: &ProfileInput| {
+            let text = input.entity.read(cx).text();
+            let valid = edit_profile(&profiles[input.index], input.field, text).is_some();
+            let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
+            div()
+                .w(width)
+                .flex()
+                .border_1()
+                .border_color(if valid {
+                    theme::SETTINGS_CONTROL_BORDER
+                } else {
+                    theme::DANGER
+                })
+                .debug_selector(move || format!("{name}{}", if valid { "" } else { "-invalid" }))
+                .child(
+                    widgets::input_with_placeholder(input.entity.clone(), None, theme, scale)
+                        .capture_any_mouse_down(Self::input_press(
+                            &input.entity,
+                            InputPress::Left,
+                            cx,
+                        )),
+                )
+        };
+        let header = div()
+            .flex()
+            .gap(theme.px(6., scale))
+            .child(div().w(label_width).child("프로필"))
+            .children((1..=5).map(|n| div().w(width).flex().justify_center().child(n.to_string())));
+        let rows = FIELDS.map(|(field, label)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(6., scale))
+                .child(div().w(label_width).child(label))
+                .children(page.inputs.iter().filter(|i| i.field == field).map(cell))
+        });
+        widgets::settings_card_row(theme, scale).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.px(4., scale))
+                .child(header)
+                .children(rows)
+                .child(widgets::settings_secondary(theme, scale).child(
+                    "단위를 비우면 그 프로필은 꺼집니다. 오버레이에서 숫자키 1~5로 프로필을 고릅니다.",
+                )),
+        )
+    }
+
+    /// 상류 `Settings_stash`의 아래쪽: 공통 프로필과 열린 탭 설정. 고치는 즉시 반영한다.
+    fn stash_tab_settings(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
+        let page = &self.stash;
+        let Some(config) = &page.config else {
+            return card(vec![
+                Self::stash_note(
+                    "게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "stash-config-unloaded".into()),
+            ]);
+        };
+        let global = self.stash_toggle(
+            "stash-use-global",
+            config.use_global,
+            Edit::UseGlobal(!config.use_global),
+            cx,
+            scale,
+        );
+        let mut common = vec![self.stash_row("모든 탭에 공통 프로필 쓰기", global, scale, cx)];
+        if config.use_global {
+            common.push(self.stash_profiles(&Scope::Global, scale, cx));
+        }
+        let mut tab_rows = Vec::new();
+        match &page.tab {
+            None => tab_rows.push(
+                Self::stash_note(
+                    "열린 탭: 없음. 창고 탭의 아이템 위에서 Omni 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "stash-tab-none".into()),
+            ),
+            Some((id, gap)) => {
+                let tab = config.tab(id);
+                tab_rows.push(
+                    widgets::settings_card_row(theme, scale)
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("stash-tab:{id}")
+                        })
+                        .child(format!("열린 탭: {}", tab_label(id))),
+                );
+                let gap = *gap;
+                let step = |label, name, wider| {
+                    self.stash_edit_button(
+                        label,
+                        name,
+                        Edit::Gap {
+                            tab: id.clone(),
+                            wider,
+                        },
+                        scale,
+                        cx,
+                    )
+                };
+                let stepper = widgets::number_stepper(
+                    step("-", "stash-gap-minus", false),
+                    widgets::settings_stepper_value(theme, scale)
+                        .debug_selector(move || format!("stash-gap:{gap}"))
+                        .child(gap.to_string()),
+                    step("+", "stash-gap-plus", true),
+                    theme,
+                    scale,
+                );
+                tab_rows.push(self.stash_row(
+                    "칸 간격 (px)",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(6., scale))
+                        .child(stepper)
+                        .child(self.stash_edit_button(
+                            "기본값",
+                            "stash-gap-reset",
+                            Edit::GapReset(id.clone()),
+                            scale,
+                            cx,
+                        )),
+                    scale,
+                    cx,
+                ));
+                tab_rows.push(Self::stash_note(
+                    "간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다.",
+                    theme,
+                    scale,
+                ));
+                let folder = self.stash_toggle(
+                    "stash-in-folder",
+                    tab.in_folder,
+                    Edit::Folder(id.clone()),
+                    cx,
+                    scale,
+                );
+                tab_rows.push(self.stash_row("폴더 안의 탭", folder, scale, cx));
+                if !config.use_global {
+                    tab_rows.push(self.stash_profiles(&Scope::Tab(id.clone()), scale, cx));
+                }
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(card(common))
+            .child(card(tab_rows))
+    }
+
+    /// 상류 `stash-ninja` 설정. 위쪽은 저장해야 반영되는 설정이고, 아래쪽 탭 설정은 즉시 반영한다.
     pub(in crate::ui::settings_window) fn stash_section(
         &self,
         scale: f32,
@@ -21,28 +430,26 @@ impl SettingsWindow {
         }
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = s.enabled;
-        let league = if enabled {
-            self.text_field(
-                StashNinjaLeague,
-                Some("비우면 활성 리그 자동 선택"),
-                scale,
-                cx,
-            )
-        } else {
-            div().flex_1().min_w_0().child(widgets::read_only_field(
-                self.edit_input(StashNinjaLeague)
-                    .expect("리그 입력 칸")
-                    .read(cx)
-                    .text()
-                    .to_owned(),
-                theme,
-                scale,
-            ))
+        let ready = enabled && !self.edits.is_saving();
+        let field = |key, placeholder| {
+            if enabled {
+                self.text_field(key, placeholder, scale, cx)
+            } else {
+                div().flex_1().min_w_0().child(widgets::read_only_field(
+                    self.edit_input(key)
+                        .expect("입력 칸")
+                        .read(cx)
+                        .text()
+                        .to_owned(),
+                    theme,
+                    scale,
+                ))
+            }
         };
         let mut rows = vec![self.field_row(
             StashNinjaLeague,
             Some(StashNinjaLeague.label()),
-            league,
+            field(StashNinjaLeague, Some("비우면 활성 리그 자동 선택")),
             scale,
             cx,
         )];
@@ -56,15 +463,91 @@ impl SettingsWindow {
                 self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
             }),
         );
+        let mut display = vec![
+            self.field_row(
+                StashNinjaFontSize,
+                Some(super::STASH_FONT.label),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .child(self.number_control(&super::STASH_FONT, enabled, scale, cx))
+                    .child(edit_button(
+                        "앱 글자 크기",
+                        "stash-font-reset".into(),
+                        ready && s.font_size != 0,
+                        theme,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            this.edits.set(StashNinjaFontSize, PendingValue::Number(0));
+                            this.edits
+                                .field_mut(StashNinjaFontSize)
+                                .reset("0".into(), cx);
+                            cx.notify();
+                        },
+                    )),
+                scale,
+                cx,
+            ),
+        ];
+        let defaults = StashNinjaSettings::default();
+        for (key, value, default) in [
+            (StashNinjaTextColor, &s.text_color, defaults.text_color),
+            (
+                StashNinjaBackgroundColor,
+                &s.background_color,
+                defaults.background_color,
+            ),
+        ] {
+            display.push(
+                self.field_row(
+                    key,
+                    Some(key.label()),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(6., scale))
+                        .w(theme.px(215., scale))
+                        .child(
+                            div()
+                                .size(theme.px(18., scale))
+                                .flex_shrink_0()
+                                .rounded(theme.px(3., scale))
+                                .bg(gpui::rgb(parse_hex_rgb(value).unwrap_or_default())),
+                        )
+                        .child(field(key, Some("RRGGBB")))
+                        .child(edit_button(
+                            "기본값",
+                            format!("stash-reset-{}", key.name()),
+                            ready,
+                            theme,
+                            scale,
+                            cx,
+                            move |this, cx| {
+                                this.edits.field_mut(key).reset(default.clone(), cx);
+                                this.edits.set(key, PendingValue::Text(default.clone()));
+                                cx.notify();
+                            },
+                        )),
+                    scale,
+                    cx,
+                ),
+            );
+        }
+        let dim = |card: Div| {
+            card.flex_shrink_0()
+                .when(!enabled, |card| card.opacity(0.55))
+        };
         div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(StashNinjaEnabled, enabled, scale, cx))
-            .child(
-                widgets::settings_card_rows(rows, theme, scale)
-                    .flex_shrink_0()
-                    .when(!enabled, |card| card.opacity(0.55)),
-            )
+            .child(dim(widgets::settings_card_rows(rows, theme, scale)))
+            .child(dim(widgets::settings_card_rows(display, theme, scale)))
+            .when(self.edits.pending.base().stash_ninja.enabled, |section| {
+                section.child(self.stash_tab_settings(scale, cx))
+            })
     }
 }

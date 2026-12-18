@@ -246,6 +246,7 @@ impl Coordinator {
                     self.windows.notices.push(settings_open_failed(error));
                 }
                 self.sync_map_tracker_view(cx);
+                self.sync_stash_settings(cx);
                 continue;
             }
             if self.settings.guide.enabled
@@ -742,8 +743,12 @@ impl Coordinator {
                     self.handle_rank_digit(cx, id, index, generation);
                     continue;
                 }
-                MenuInput::StashNinjaDisk(id, cache) => {
-                    self.handle_stash_disk(cx, id, cache);
+                MenuInput::StashNinjaDisk(id, cache, config) => {
+                    self.handle_stash_disk(cx, id, cache, config);
+                    continue;
+                }
+                MenuInput::StashNinjaEdit(edit) => {
+                    self.handle_stash_edit(cx, &edit);
                     continue;
                 }
                 MenuInput::StashNinjaPrices {

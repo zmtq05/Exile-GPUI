@@ -3,7 +3,7 @@
 use crate::rune_ninja::economy;
 use exile_core::{
     geometry::PhysicalPoint,
-    stash_ninja::{view::collect_group, *},
+    stash_ninja::{config::Config, view::collect_group, *},
     state::store::save_atomic,
 };
 use std::{collections::BTreeMap, path::Path, sync::LazyLock};
@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 pub(crate) use exile_core::stash_ninja::view::{Frame, OpenTab};
 
 const PRICES: &str = "stash_ninja_prices.json";
+/// 상류 `stash-ninja.ini`의 탭별 값과 공통 프로필.
+const CONFIG: &str = "stash_ninja.json";
 
 /// 훅이 숫자키를 돌려줄 때 쓰는 고정 번호. 배치 자료·치트시트 번호와 겹치지 않는다.
 pub(crate) const DIGITS: u64 = (u64::MAX >> 4) - 2;
@@ -31,6 +33,32 @@ pub(crate) fn load_cache(dir: &Path) -> PriceCache {
 pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
     if let Err(e) = save_atomic(&dir.join(PRICES), cache) {
         log::warn!("창고 시세 저장: {e}");
+    }
+}
+
+/// 없거나 읽지 못하면 기본값이다. 해석하지 못한 파일은 다음 저장에 덮이지 않게 옆으로 옮긴다.
+pub(crate) fn load_config(dir: &Path) -> Config {
+    let path = dir.join(CONFIG);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Config::default(),
+        Err(e) => {
+            log::warn!("창고 시세 설정 읽기: {e}");
+            return Config::default();
+        }
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+        log::warn!("창고 시세 설정 해석: {e}");
+        if let Err(e) = std::fs::rename(&path, path.with_extension("json.bad")) {
+            log::warn!("창고 시세 설정 옮기기: {e}");
+        }
+        Config::default()
+    })
+}
+
+pub(crate) fn save_config(dir: &Path, config: &Config) {
+    if let Err(e) = save_atomic(&dir.join(CONFIG), config) {
+        log::warn!("창고 시세 설정 저장: {e}");
     }
 }
 
@@ -75,6 +103,36 @@ pub(crate) fn pick_tab(
     cursor: Option<PhysicalPoint>,
     height: i32,
     controller: bool,
+    config: &Config,
 ) -> Option<usize> {
-    view::pick_tab(layout(), name, cursor, height, controller)
+    view::pick_tab(layout(), name, cursor, height, controller, config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_round_trips_and_moves_a_broken_file_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load_config(dir.path()), Config::default());
+
+        let config = Config {
+            use_global: true,
+            ..Config::default()
+        };
+        save_config(dir.path(), &config);
+        assert_eq!(load_config(dir.path()), config);
+
+        std::fs::write(dir.path().join(CONFIG), "{").unwrap();
+        assert_eq!(load_config(dir.path()), Config::default());
+        assert!(
+            !dir.path().join(CONFIG).exists(),
+            "다음 저장이 덮지 않게 옮긴다"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("stash_ninja.json.bad")).unwrap(),
+            "{"
+        );
+    }
 }

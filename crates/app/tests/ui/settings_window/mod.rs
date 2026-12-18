@@ -4,6 +4,7 @@ mod hotkeys_and_macros;
 mod maps_and_presets;
 mod search_and_menus;
 mod sections_and_guide;
+mod stash_ninja;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
 
@@ -308,7 +309,8 @@ impl Opened {
                 SettingsEvent::Changed(live) => Some(live.clone()),
                 SettingsEvent::Close
                 | SettingsEvent::Calibrate { .. }
-                | SettingsEvent::MapNote(_) => None,
+                | SettingsEvent::MapNote(_)
+                | SettingsEvent::StashNinja(_) => None,
             })
             .collect()
     }

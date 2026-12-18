@@ -23,6 +23,7 @@ mod rows;
 mod rune_ninja;
 mod stash_ninja;
 pub(super) use rune_ninja::RunePage;
+pub(super) use stash_ninja::StashPage;
 mod search;
 mod state;
 
@@ -149,9 +150,17 @@ const RUNE_FONT: NumberField = NumberField {
     step: 1,
     value: |s| s.rune_ninja.font_size,
 };
-const OTHER_NUMBERS: [NumberField; 6] = {
+/// 0이면 앱 글자 크기를 따른다. 단추로 0에서 올리면 8이 된다.
+const STASH_FONT: NumberField = NumberField {
+    key: StashNinjaFontSize,
+    label: "글자 크기 (px, 0이면 앱 글자 크기)",
+    range: 8..=48,
+    step: 1,
+    value: |s| s.stash_ninja.font_size,
+};
+const OTHER_NUMBERS: [NumberField; 7] = {
     let [q, r, p] = MAP_THRESHOLDS;
-    [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p, RUNE_FONT]
+    [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p, RUNE_FONT, STASH_FONT]
 };
 
 type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);

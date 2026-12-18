@@ -465,7 +465,13 @@ enum MenuInput {
     RuneNinjaLeaguesLoaded(u64, Vec<exile_core::rune_ninja::NinjaLeague>),
     RuneNinjaDisk(u64, crate::rune_ninja::economy::EconomyCache),
     RuneNinjaDebugClose(u64),
-    StashNinjaDisk(u64, exile_core::stash_ninja::PriceCache),
+    StashNinjaDisk(
+        u64,
+        exile_core::stash_ninja::PriceCache,
+        exile_core::stash_ninja::config::Config,
+    ),
+    /// 설정 창에서 고친 창고 시세 탭 설정. 상류처럼 바로 반영하고 저장한다.
+    StashNinjaEdit(exile_core::stash_ninja::config::Edit),
     StashNinjaPrices {
         group: String,
         /// 요청할 때의 리그 설정. 응답이 지금 설정의 것인지 가린다.
