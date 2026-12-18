@@ -1,8 +1,12 @@
 use std::{path::PathBuf, sync::Arc};
 
 use exile_core::{
+    Diagnostic,
     game::Game,
-    guide::sources::{SourceDirs, load_guide},
+    guide::{
+        Guide,
+        sources::{SourceDirs, load_guide},
+    },
     map_tracker::LeagueMechanic,
     settings::Settings,
 };
@@ -11,11 +15,13 @@ use gpui::AsyncApp;
 use super::{
     Coordinator, CopyPump, LOG_TARGET, MapHistoryLoad,
     attachment::{game_key_tables, read_game_keys},
-    map_tracker::enqueue_map_runs,
-    new_map_tracker, sync_guide_switches,
+    sync_guide_switches,
 };
 use crate::{
-    app::pumps::{CopyNoticeInput, sample_campaign_timer},
+    app::{
+        MenuInput,
+        pumps::{CopyNoticeInput, sample_campaign_timer},
+    },
     session::{NoticeLevel, UiNotice},
     watch::diagnostics_text,
 };
@@ -111,6 +117,15 @@ impl Coordinator {
         if let Some(old) = &old {
             old.request_stop();
         }
+        // 펌프를 버려 이전 파일에서 받아 둔 메시지를 처리하지 않고, 이미 넘긴 메시지도 걷어 낸다.
+        // 같은 게임 연결이라 연결 ID로는 이전 파일의 메시지를 가를 수 없다.
+        drop(current.log_pump.take());
+        let pending: Vec<_> = std::iter::from_fn(|| self.menu_rx.try_recv().ok()).collect();
+        for input in pending {
+            if !matches!(input, MenuInput::Log { .. } | MenuInput::StartPatch(_)) {
+                let _ = self.menu_tx.try_send(input);
+            }
+        }
         self.start_log_reader(cx, &mut current, path);
         self.attached = Some(current);
         if let Some(old) = old {
@@ -124,8 +139,7 @@ impl Coordinator {
         }
     }
 
-    /// 가이드를 끄면 바로 멈춘다. 켜면 가이드 파일을 새로 읽어 모든 슬롯에 보일 단계가 있을 때만 켠다.
-    /// 켜지 못하면 실행 중인 값을 꺼진 채로 두어 다음 적용 때 다시 시도한다.
+    /// 가이드를 끄면 바로 멈춘다. 켜기는 가이드 파일을 새로 읽어 모든 슬롯에 보일 단계가 있을 때만 확정한다.
     async fn apply_guide_switch(&mut self, cx: &mut AsyncApp, was_enabled: bool) {
         if self.settings.guide.enabled == was_enabled {
             return;
@@ -139,6 +153,7 @@ impl Coordinator {
             self.windows.notices.reconcile_copies(Vec::new(), None);
             return;
         }
+        self.settings.guide.enabled = false;
         let guide_dir = (!self.settings.paths.guide_dir.is_empty())
             .then(|| PathBuf::from(&self.settings.paths.guide_dir));
         let user_dir = self.dirs.user_guide.clone();
@@ -156,6 +171,24 @@ impl Coordinator {
                 load_guide(&dirs, &pack)
             })
             .await;
+        self.try_enable_guide(cx, loaded);
+    }
+
+    /// 적용한 설정은 가이드를 켜라는데 아직 켜지 못했는지. 가이드 파일이 바뀌면 다시 시도한다.
+    pub(super) fn guide_enable_waiting(&self, cx: &AsyncApp) -> bool {
+        !self.settings.guide.enabled
+            && self
+                .settings_wiring
+                .settings
+                .read_with(cx, |store, _| store.running().guide.enabled)
+    }
+
+    /// 새로 읽은 가이드로 켜 본다. 켰으면 `true`. 못 켜면 까닭을 알리고 꺼진 채로 둔다.
+    pub(super) fn try_enable_guide(
+        &mut self,
+        cx: &mut AsyncApp,
+        loaded: Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>,
+    ) -> bool {
         let live = self
             .settings_wiring
             .settings
@@ -181,39 +214,40 @@ impl Coordinator {
         });
         match enabled {
             Ok(()) => {
+                self.settings.guide.enabled = true;
                 if let Some(CopyPump { tx, .. }) = &self.copy_pump {
                     let _ = tx.try_send(CopyNoticeInput::Recheck);
                 }
+                true
             }
             Err(reason) => {
-                self.settings.guide.enabled = false;
                 self.windows.notices.push(UiNotice::new(
                     "guide-enable",
-                    format!("가이드를 켜지 못했습니다\n{reason}"),
+                    format!("가이드를 켜지 못했습니다. 가이드 파일을 고치면 다시 켭니다\n{reason}"),
                     NoticeLevel::Error,
                 ));
+                false
             }
         }
     }
 
-    /// 맵 트래커를 끄면 진행 중인 판과 세션 기록을 버리고, 켜면 저장한 기록을 다시 읽는다.
+    /// 맵 트래커를 끄면 진행 중인 판만 버린다. 끝난 판과 기록 목록은 남아 다시 켜면 이어서 보인다.
+    /// 꺼 둔 채 시작했다면 켤 때 저장한 맵 기록을 읽는다. 그동안 끝난 판이 없으므로 쓰기와 겹치지 않는다.
     fn apply_map_tracker_switch(&mut self, cx: &mut AsyncApp, was_enabled: bool) {
         if self.settings.map_tracker.enabled == was_enabled {
             return;
         }
-        self.clear_map_history_load();
         if self.settings.map_tracker.enabled {
-            self.map.history = Some(MapHistoryLoad::spawn(
-                cx.background_executor(),
-                self.map.runs_file.clone(),
-            ));
+            if self.map.history.is_none() && !self.map.tracker.history_seeded() {
+                self.map.history = Some(MapHistoryLoad::spawn(
+                    cx.background_executor(),
+                    self.map.runs_file.clone(),
+                ));
+            }
             return;
         }
-        // 끝난 판은 버리지 않는다. 기록을 다시 읽을 때 함께 읽히므로 두 번 세지 않는다.
-        if let Some(queue) = self.saves.queue.borrow().as_ref() {
-            enqueue_map_runs(&mut self.map.tracker, &self.map.runs_file, queue, true);
-        }
-        self.map.tracker = new_map_tracker(self.app_state.game, &self.settings);
+        self.map.tracker.discard_active();
+        self.flush_map_runs();
         self.overlays.map_tracker.cancel_queued();
         self.close_map_tracker(cx);
     }
@@ -224,6 +258,10 @@ impl Coordinator {
         if !next.enabled {
             if previous.rune_ninja.enabled {
                 self.rune_ninja.cancel(cx);
+                // 앞서 보낸 디스크·시세 조회 결과가 새 조회를 시작하지 않게 한다.
+                self.rune_ninja.request += 1;
+                self.rune_ninja.loading = false;
+                self.rune_ninja.cache.in_flight = false;
             }
             return;
         }
@@ -236,7 +274,7 @@ impl Coordinator {
     }
 
     /// 게임에 붙어 있으면 훅의 단축키 표와 시간을 바꾼다. 붙어 있지 않으면 다음 연결 때 새 값으로 만든다.
-    async fn apply_hotkeys(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn apply_hotkeys(&mut self, cx: &mut AsyncApp) {
         if self.attached.as_ref().is_none_or(|a| a.hook.is_none()) {
             return;
         }

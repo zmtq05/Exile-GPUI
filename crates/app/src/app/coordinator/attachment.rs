@@ -503,6 +503,7 @@ impl Coordinator {
             hook_feedback: None,
             log: None,
             log_path: PathBuf::new(),
+            log_pump: None,
             pumps: Vec::new(),
             capture: None,
         };
@@ -654,7 +655,7 @@ impl Coordinator {
             Ok(reader) => {
                 reader.set_paused(self.paused);
                 current.log = Some(reader);
-                current.pumps.push(cx.update(|cx| {
+                current.log_pump = Some(cx.update(|cx| {
                     log_pump(
                         cx,
                         self.model.clone(),

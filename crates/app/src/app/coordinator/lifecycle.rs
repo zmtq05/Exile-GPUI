@@ -518,7 +518,7 @@ impl Coordinator {
         self.calibration.cancel(cx);
     }
 
-    pub(super) fn clear_map_history_load(&mut self) {
+    fn clear_map_history_load(&mut self) {
         if let Some(load) = self.map.history.take() {
             drop(load.rx);
             drop(load.task);
@@ -832,12 +832,8 @@ impl Coordinator {
             })
         });
         if let Some(queue) = &queue {
-            enqueue_map_runs(
-                &mut map_tracker,
-                &map_runs_file,
-                queue,
-                settings.map_tracker.enabled,
-            );
+            // 맵 트래커를 끈 뒤에도 기록을 읽기 전이라 붙잡아 둔 판이 남을 수 있다.
+            enqueue_map_runs(&mut map_tracker, &map_runs_file, queue, true);
         }
         cx.background_executor()
             .spawn(async move {

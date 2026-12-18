@@ -335,6 +335,15 @@ impl Coordinator {
                 }
                 MenuInput::GuideReload(result) => {
                     if !self.settings.guide.enabled {
+                        if self.guide_enable_waiting(cx) && self.try_enable_guide(cx, result) {
+                            self.windows.notices.push(crate::session::UiNotice::new(
+                                "guide-enable",
+                                "고친 가이드 파일로 가이드를 켰습니다",
+                                crate::session::NoticeLevel::Info,
+                            ));
+                            self.apply_hotkeys(cx).await;
+                            self.sync_tray_overlay_labels();
+                        }
                         continue;
                     }
                     let (notice, applied) = self.model.update(cx, |model, cx| {

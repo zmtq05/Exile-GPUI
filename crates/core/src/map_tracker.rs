@@ -844,6 +844,20 @@ impl MapTracker {
         }
     }
 
+    /// 진행 중인 판을 기록하지 않고 버린다. 끝난 판, 세션 통계, 저장한 기록, 메모는 그대로 둔다.
+    pub fn discard_active(&mut self) -> bool {
+        self.clock.stop();
+        self.clock = CampaignClock::default();
+        self.awaiting_name_generation = None;
+        self.reminded = None;
+        self.active.take().is_some()
+    }
+
+    /// 저장한 맵 기록의 통계를 이미 받았는지.
+    pub fn history_seeded(&self) -> bool {
+        self.history_stats_seeded
+    }
+
     pub fn has_active(&self) -> bool {
         self.active.is_some()
     }

@@ -442,6 +442,8 @@ pub(super) struct Attached {
     pub(super) log: Option<LogReaderHandle>,
     /// 지금 읽는 게임 로그. 설정을 바꿔 경로가 달라지면 읽기를 다시 시작한다.
     pub(super) log_path: std::path::PathBuf,
+    /// 로그 메시지를 세션으로 넘기는 펌프. 로그 경로를 바꾸면 버려 남은 메시지를 처리하지 않는다.
+    pub(super) log_pump: Option<Task<()>>,
     pub(super) pumps: Vec<Task<()>>,
     pub(super) capture: Option<CaptureWorker>,
 }
@@ -502,6 +504,9 @@ impl Attached {
                 }
             })
             .await;
+        if let Some(pump) = self.log_pump {
+            pump.await;
+        }
         for pump in self.pumps {
             pump.await;
         }
