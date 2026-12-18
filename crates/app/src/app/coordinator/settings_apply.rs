@@ -102,7 +102,7 @@ impl Coordinator {
         self.sync_map_tracker_view(cx);
     }
 
-    /// 로그 경로·게임 폴더·실행 파일 이름을 바꿔 읽을 로그가 달라졌으면 읽기를 다시 시작한다.
+    /// 로그 경로·게임 폴더·실행 파일 이름을 바꿔 읽을 로그가 달라졌으면 새로 읽는다.
     async fn apply_log_path(&mut self, cx: &mut AsyncApp) {
         let Some(mut current) = self.attached.take() else {
             return;
@@ -112,7 +112,7 @@ impl Coordinator {
             self.attached = Some(current);
             return;
         }
-        log::info!(target: LOG_TARGET, "설정한 게임 로그로 읽기를 다시 시작합니다");
+        log::info!(target: LOG_TARGET, "설정한 게임 로그를 새로 읽습니다");
         let old = current.log.take();
         if let Some(old) = &old {
             old.request_stop();
