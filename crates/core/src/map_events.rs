@@ -143,12 +143,32 @@ pub enum MapEvent {
 }
 
 impl MapEvent {
+    /// 알림 키마다 하나씩. 은신처는 등급마다 따로 끌 수 있어 등급별로 둔다.
+    pub const ALL: [MapEvent; 5] = [
+        Self::Hideout { tier: 1 },
+        Self::Hideout { tier: 2 },
+        Self::Hideout { tier: 3 },
+        Self::InfamousMercenary,
+        Self::Graftblood,
+    ];
+
     /// 같은 종류의 알림이 겹치지 않게 쓰는 키.
     pub fn notice_key(self) -> &'static str {
         match self {
-            Self::Hideout { .. } => "map-event-hideout",
+            Self::Hideout { tier: 1 } => "map-event-hideout-1",
+            Self::Hideout { tier: 2 } => "map-event-hideout-2",
+            Self::Hideout { .. } => "map-event-hideout-3",
             Self::InfamousMercenary => "map-event-infamous",
             Self::Graftblood => "map-event-graftblood",
+        }
+    }
+
+    /// 지금 설정으로 이 알림을 보여도 되는지.
+    pub fn is_enabled(self, settings: &MapEventsSettings) -> bool {
+        match self {
+            Self::Hideout { tier } => settings.hideout && settings.tier(tier),
+            Self::InfamousMercenary => settings.infamous,
+            Self::Graftblood => settings.graftblood,
         }
     }
 }
@@ -329,6 +349,30 @@ mod tests {
             Some(MapEventStep::CheckHideoutLater(next)) if next != generation
         ));
         assert_eq!(events.hideout_due(generation), None);
+    }
+
+    #[test]
+    fn each_event_follows_its_own_switch_and_has_its_own_key() {
+        let mut settings = enabled();
+        settings.hideout_t2 = false;
+        let shown: Vec<_> = MapEvent::ALL
+            .into_iter()
+            .filter(|event| event.is_enabled(&settings))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                MapEvent::Hideout { tier: 1 },
+                MapEvent::Hideout { tier: 3 },
+                MapEvent::InfamousMercenary,
+                MapEvent::Graftblood,
+            ]
+        );
+        settings.hideout = false;
+        assert!(!MapEvent::Hideout { tier: 1 }.is_enabled(&settings));
+        let mut keys: Vec<_> = MapEvent::ALL.map(MapEvent::notice_key).to_vec();
+        keys.dedup();
+        assert_eq!(keys.len(), MapEvent::ALL.len());
     }
 
     #[test]

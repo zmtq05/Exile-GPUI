@@ -47,6 +47,7 @@ impl Coordinator {
         self.apply_hotkeys(cx).await;
         self.apply_log_path(cx).await;
         self.apply_map_tracker_switch(cx, previous.map_tracker.enabled);
+        self.drop_disabled_map_event_notices();
         self.apply_rune_ninja(cx, &previous);
         self.worker
             .set_paste_delay_ms(self.settings.timing.paste_delay_ms);
