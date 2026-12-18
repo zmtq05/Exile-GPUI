@@ -372,6 +372,12 @@ pub(super) fn startup_pack_error(
             "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
                 .to_owned()
         }
+        LoadError::Io {
+            kind: std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::NotADirectory,
+            ..
+        } if override_dir.is_some() => {
+            "[paths] datapack_dir 경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요".to_owned()
+        }
         // 내용이 깨진 경우(UTF-8 아님)만 교체 대상이다. 나머지는 OS가 읽기를 막은 경우다.
         // Windows 공유 위반은 PermissionDenied가 아니라 Uncategorized로 온다.
         LoadError::Io { kind, .. } if kind != std::io::ErrorKind::InvalidData => {
@@ -636,6 +642,15 @@ mod tests {
         );
         assert!(shared.contains(fix));
         assert!(!shared.contains("통째로 바꾸거나"));
+        let bad_path = text(
+            io(std::io::ErrorKind::InvalidFilename),
+            &override_dir,
+            Some(&override_dir),
+            false,
+        );
+        assert!(bad_path.contains(", 잘못된 경로)"));
+        assert!(bad_path.contains("경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요"));
+        assert!(!bad_path.contains(fix));
         let not_text = text(io(std::io::ErrorKind::InvalidData), &home_dir, None, true);
         assert!(not_text.contains("(meta.json, UTF-8 텍스트가 아님)"));
         assert!(!not_text.contains("백신"));
