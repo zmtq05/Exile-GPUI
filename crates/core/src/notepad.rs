@@ -81,6 +81,9 @@ pub struct SavedAlarm {
     /// Countdown: when it reads 0:00. Stopwatch: when it started.
     pub at_unix_secs: u64,
     pub notified: bool,
+    /// The saved timer this alarm was started from. Older files have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<String>,
 }
 
 impl Versioned for NotepadStore {}
@@ -203,6 +206,7 @@ impl NotepadStore {
         self.alarms.truncate(MAX_ACTIVE_ALARMS);
         for alarm in &mut self.alarms {
             alarm.label = single_line(&alarm.label);
+            alarm.timer = alarm.timer.as_deref().map(timer_name);
         }
         for timer in &mut self.timers {
             timer.name = timer_name(&timer.name);
@@ -345,6 +349,9 @@ pub struct ActiveAlarm {
     pub notified: bool,
     /// Restored with its end already past, so it had ended by the time the app started again.
     pub missed: bool,
+    /// The saved timer this alarm was started from. A label alone never says this, since a
+    /// timer may be named like a plain alarm.
+    pub timer: Option<String>,
 }
 
 /// What an alarm row shows, in whole seconds.
@@ -406,18 +413,30 @@ impl AlarmClock {
             at,
             notified: false,
             missed: false,
+            timer: None,
         });
         Some(self.next_id)
     }
 
-    /// Starts a countdown under `label`, replacing a running alarm with the same label. Upstream
-    /// restarts a named timer this way instead of running it twice.
-    pub fn restart(&mut self, now: Instant, kind: AlarmKind, label: String) -> Option<u64> {
+    /// Starts the saved timer `name`, replacing the alarm it started before. Upstream restarts a
+    /// named timer this way instead of running it twice. Other alarms stay even when their label
+    /// reads the same.
+    pub fn restart(&mut self, now: Instant, kind: AlarmKind, name: String) -> Option<u64> {
         let mut next = self.clone();
-        next.active.retain(|alarm| alarm.label != label);
-        let id = next.start(now, kind, Some(label))?;
+        next.active
+            .retain(|alarm| alarm.timer.as_deref() != Some(name.as_str()));
+        let id = next.start(now, kind, Some(name.clone()))?;
+        if let Some(alarm) = next.active.iter_mut().find(|alarm| alarm.id == id) {
+            alarm.timer = Some(name);
+        }
         *self = next;
         Some(id)
+    }
+
+    pub fn runs_timer(&self, name: &str) -> bool {
+        self.active
+            .iter()
+            .any(|alarm| alarm.timer.as_deref() == Some(name))
     }
 
     fn insert(&mut self, alarm: ActiveAlarm) {
@@ -470,6 +489,7 @@ impl AlarmClock {
                 at,
                 notified,
                 missed: countdown && !notified && at_unix <= now_unix,
+                timer: alarm.timer.clone(),
             });
         }
     }
@@ -487,6 +507,7 @@ impl AlarmClock {
                     }
                 },
                 notified: alarm.notified,
+                timer: alarm.timer.clone(),
             })
             .collect()
     }
@@ -694,12 +715,14 @@ mod tests {
                     kind: mins(1),
                     at_unix_secs: 1_030,
                     notified: false,
+                    timer: None,
                 },
                 SavedAlarm {
                     label: "5분 알람".into(),
                     kind: mins(5),
                     at_unix_secs: 1_270,
                     notified: false,
+                    timer: None,
                 },
             ]
         );
@@ -744,12 +767,14 @@ mod tests {
                 kind: mins(10),
                 at_unix_secs: 1_600,
                 notified: false,
+                timer: None,
             },
             SavedAlarm {
                 label: "빠름".into(),
                 kind: mins(1),
                 at_unix_secs: 1_060,
                 notified: false,
+                timer: None,
             },
         ];
         let mut restored = AlarmClock::default();
@@ -813,6 +838,7 @@ mod tests {
                     kind,
                     at_unix_secs: 1,
                     notified: false,
+                    timer: None,
                 })
                 .collect(),
             timers: vec![
@@ -891,6 +917,7 @@ mod tests {
             kind: mins(1),
             at_unix_secs: 1_000,
             notified: true,
+            timer: None,
         }];
         let mut restored = AlarmClock::default();
         restored.restore(&saved, now, 900);
@@ -988,10 +1015,31 @@ mod tests {
     #[test]
     fn restarting_a_named_timer_replaces_the_running_one() {
         let now = Instant::now();
+        let later = now + Duration::from_secs(120);
+        // 이름이 같은 일반 알람은 저장 타이머가 아니므로 남는다.
         let mut clock = AlarmClock::default();
         clock.restart(now, mins(5), "오니".into()).unwrap();
+        clock.start(now, mins(1), Some("오니".into())).unwrap();
+        clock.start(now, mins(1), None).unwrap();
+        clock.restart(now, mins(5), "1분 알람".into()).unwrap();
+        assert!(clock.restart(later, mins(5), "1분 알람".into()).is_some());
+        assert!(clock.restart(later, mins(5), "오니".into()).is_some());
+        let count = |clock: &AlarmClock, label: &str| {
+            clock
+                .active()
+                .iter()
+                .filter(|alarm| alarm.label == label)
+                .count()
+        };
+        assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
+        assert_eq!((count(&clock, "오니"), count(&clock, "1분 알람")), (2, 2));
+        let saved = clock.saved(now, 1_000);
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 1_000);
+        assert!(restored.runs_timer("오니") && restored.runs_timer("1분 알람"));
+        clock = AlarmClock::default();
+        clock.restart(now, mins(5), "오니".into()).unwrap();
         clock.start(now, mins(1), Some("다른".into())).unwrap();
-        let later = now + Duration::from_secs(120);
         let id = clock.restart(later, mins(5), "오니".into()).unwrap();
         assert_eq!(labels(&clock), ["다른", "오니"]);
         assert_eq!(clock.active()[1].id, id);
