@@ -28,7 +28,7 @@ use super::{
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
-    place_overlay_and_measure, request_place,
+    place_overlay_and_measure,
 };
 
 /// 상류 자리: 커서 오른쪽으로 게임 창 폭의 1%, 세로로는 커서가 표 가운데에 오게 둔다.
@@ -236,22 +236,28 @@ impl Render for EssenceTableView {
                     if rect != now.rect {
                         now.rect = rect;
                         placed.set(Some(now));
-                        request_place(cx, now.hwnd, rect);
-                        // 미룬 배치가 적용된 뒤 실제 창 영역을 휠 영역으로 알린다. 배치가 실패하면
-                        // 이전 영역이 남고, 그 사이 표가 닫혔으면(배치 기록이 지워짐) 건너뛴다.
                         let placed = Rc::clone(&placed);
                         let cover = Rc::clone(&cover);
-                        cx.spawn(async move |_| {
-                            if placed.get().is_some() {
-                                cover.set(window::outer_rect(now.hwnd));
-                            }
-                        })
-                        .detach();
+                        cx.spawn(async move |_| apply_resize(&placed, &cover, now.hwnd, rect))
+                            .detach();
                     }
                 }
             })
             .child(panel)
     }
+}
+
+/// 커진 표를 App 대여 밖에서 배치하고, 같은 자리에서 실제 창 영역을 휠 영역으로 알린다.
+/// 배치가 실패하면 실제 영역이 이전 그대로라 휠 영역도 보이는 표와 맞는다. 그 사이 표가
+/// 닫혔거나 더 새 크기가 요청됐으면 건너뛴다.
+fn apply_resize(placed: &Cell<Option<Placed>>, cover: &Cover, hwnd: Hwnd, rect: PhysicalRect) {
+    if placed.get().is_none_or(|latest| latest.rect != rect) {
+        return;
+    }
+    if let Err(error) = window::place_now(hwnd, rect) {
+        log::warn!("에센스 표 배치 실패: {error}");
+    }
+    cover.set(window::outer_rect(hwnd));
 }
 
 pub(crate) struct EssenceTableWindow {
