@@ -775,7 +775,18 @@ impl Dispatcher {
                 let consume = std::mem::take(&mut self.blocked[slot]);
                 if binding.kind != BindingKind::HoldTap {
                     let action = self.feed(binding, false, ev.time);
-                    return Self::verdict(ev, consume, action);
+                    let mut verdict = Self::verdict(ev, consume, action)?;
+                    // 기한 타이머보다 긴 떼기가 먼저 오면 Omni는 길게 누름과 떼기를 함께
+                    // 알린다. 누르는 동안만 보이는 에센스 표가 남지 않게 한다.
+                    if binding.action == ActionKey::Omni
+                        && action.is_some_and(|action| action.phase == ActionPhase::Long)
+                    {
+                        verdict.trailing_action = Some(Action {
+                            key: ActionKey::Omni,
+                            phase: ActionPhase::Release,
+                        });
+                    }
+                    return Some(verdict);
                 }
                 let machine = self.machine(binding.action)?;
                 let was_open = machine.is_hold_open();
@@ -975,6 +986,37 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::{input::build_tables, settings::Settings};
+
+    #[test]
+    fn shortlong_omni_released_past_threshold_before_the_timer_closes_right_after_long() {
+        let tables = build_tables(&Settings::default(), crate::keys::resolve).unwrap();
+        let mut dispatcher = Dispatcher::new(tables, 1000, 200, 200);
+        let mut key = |pressed, time| {
+            let ev = KeyEvent {
+                index: 0x3a,
+                pressed,
+                time,
+                injected: false,
+                ours: false,
+            };
+            dispatcher
+                .on_key(ev, true, Mode::Default, OmniProfile::ShortLong, || true)
+                .unwrap()
+        };
+        let omni = |phase| {
+            Some(Action {
+                key: ActionKey::Omni,
+                phase,
+            })
+        };
+
+        assert_eq!(key(true, 100).action, omni(ActionPhase::Pending));
+        // 기한 타이머가 돌기 전에 기준 시간을 넘긴 떼기가 먼저 온다.
+        let up = key(false, 301);
+        assert_eq!(up.action, omni(ActionPhase::Long));
+        assert_eq!(up.trailing_action, omni(ActionPhase::Release));
+    }
 
     #[test]
     fn full_queue_preserves_both_tree_hide_releases_and_each_tree_hold_release() {

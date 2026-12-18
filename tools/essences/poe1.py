@@ -2,8 +2,9 @@
 
 Usage: python3 tools/essences/poe1.py <repoe data dir> > crates/core/data/essences-poe1.txt
 
-The data dir is repoe-fork.github.io/data (needs essences.json and
-Korean/{essences,mods,item_classes}.json). Upstream Exile-UI ships the same
+The data dir is repoe-fork.github.io/data inside its git checkout (needs
+essences.json and Korean/{essences,mods,item_classes}.json); the header records
+the checkout's commit so a later update can diff against the same source. Upstream Exile-UI ships the same
 table in English only (data/english/essences.json); this keeps its shape:
 one row per group of item classes that share the same text at every tier.
 """
@@ -11,6 +12,7 @@ one row per group of item classes that share the same text at every tier.
 import collections
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -86,7 +88,12 @@ def main():
         families.setdefault(family, {})[TIERS.index(tier)] = essence["mods"]
 
     print("# PoE1 에센스 장비별 효과. tools/essences/poe1.py로 생성, 직접 고치지 않는다.")
+    commit = subprocess.run(
+        ["git", "-C", str(data), "log", "-1", "--format=%h (%cs)"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
     print("# 출처: RePoE 한국어 추출본(게임 데이터 Grinding Gear Games 소유).")
+    print(f"# RePoE 커밋: {commit}")
     print("# @영어 계열 이름, 그 아래 '장비|1등급|...|7등급' (빈 칸은 그 등급에 없음).")
     for family in sorted(families):
         tiers = families[family]
