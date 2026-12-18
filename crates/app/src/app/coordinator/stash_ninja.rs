@@ -99,7 +99,13 @@ impl Coordinator {
             return;
         }
         let league = self.stash_league();
-        if !league.is_empty() && !self.stash.cache.stale(group, &league, economy::unix()) {
+        let now = economy::unix();
+        let fresh = if league.is_empty() {
+            self.stash.requests.waiting(group, now)
+        } else {
+            !self.stash.cache.stale(group, &league, now)
+        };
+        if fresh {
             return;
         }
         if !self
@@ -160,18 +166,22 @@ impl Coordinator {
         result: Result<BTreeMap<String, Price>, String>,
     ) {
         // 받는 동안 리그 설정이 바뀌었으면 옛 설정의 응답은 버린다. 새 설정은 따로 받거나 캐시가 이미 신선하다.
-        if !self.stash.requests.finish(
+        // 확인한 자동 리그와 다른 대체 응답도 버린다.
+        let now = economy::unix();
+        let current = self.stash.requests.finish(
             &group,
             &setting,
             &self.settings.stash_ninja.league,
+            &league,
             confirmed.then_some(league.as_str()),
-        ) {
-            return;
-        }
+            now,
+        );
         if self.stash.requests.idle() {
             self.windows.notices.remove(FETCH_NOTICE);
         }
-        let now = economy::unix();
+        if !current {
+            return;
+        }
         match result {
             Ok(prices) => self.stash.cache.store(&group, &league, now, prices),
             Err(e) => {

@@ -280,6 +280,8 @@ pub fn digit_profile(
 #[derive(Debug, Default)]
 pub struct Requests {
     pending: BTreeMap<String, String>,
+    /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 수 있는 시각.
+    retry_at: BTreeMap<String, u64>,
     /// 빈 설정으로 받아 이번 실행에서 자동으로 고른 리그.
     auto: Option<String>,
 }
@@ -303,14 +305,18 @@ impl Requests {
         true
     }
 
-    /// 요청할 때의 설정이 지금 설정과 같을 때만 `true`. 옛 설정의 응답은 요청만 끝내고 버린다.
-    /// `confirmed`는 빈 설정으로 리그 목록에서 확인한 리그다. 목록을 못 받아 대신 쓴 리그는 넘기지 않는다.
+    /// 요청할 때의 설정이 지금 설정과 같고 받은 리그가 지금 볼 리그와 맞을 때만 `true`.
+    /// 옛 설정의 응답이나 이미 확인한 자동 리그와 다른 대체 응답은 요청만 끝내고 버린다.
+    /// `confirmed`는 빈 설정으로 리그 목록에서 확인한 리그다. 목록을 못 받았으면 `None`이고,
+    /// 그 묶음은 실패한 시세처럼 11분 뒤에 다시 묻는다.
     pub fn finish(
         &mut self,
         group: &str,
         setting: &str,
         current: &str,
+        league: &str,
         confirmed: Option<&str>,
+        now: u64,
     ) -> bool {
         let setting = setting.trim();
         if self.pending.get(group).is_none_or(|s| s != setting) {
@@ -320,12 +326,25 @@ impl Requests {
         if setting != current.trim() {
             return false;
         }
-        if setting.is_empty()
-            && let Some(league) = confirmed.filter(|l| !l.is_empty())
-        {
-            self.auto = Some(league.into());
+        if setting.is_empty() {
+            match confirmed.filter(|l| !l.is_empty()) {
+                Some(found) => {
+                    self.auto = Some(found.into());
+                    self.retry_at.remove(group);
+                }
+                None => {
+                    self.retry_at
+                        .insert(group.into(), now + PRICE_TTL_SECS - FAILED_AGE_SECS);
+                }
+            }
         }
-        true
+        let want = self.league(current);
+        want.is_empty() || want == league
+    }
+
+    /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 때를 기다리는지.
+    pub fn waiting(&self, group: &str, now: u64) -> bool {
+        self.retry_at.get(group).is_some_and(|&at| now < at)
     }
 
     pub fn idle(&self) -> bool {
