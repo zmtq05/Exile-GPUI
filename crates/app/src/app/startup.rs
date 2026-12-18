@@ -372,11 +372,12 @@ pub(super) fn startup_pack_error(
             "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
                 .to_owned()
         }
-        LoadError::Io {
-            kind: std::io::ErrorKind::PermissionDenied,
-            ..
-        } => "백신이나 다른 프로그램이 데이터 팩 파일을 막고 있는지 확인한 뒤 다시 실행하세요"
-            .to_owned(),
+        // 내용이 깨진 경우(UTF-8 아님)만 교체 대상이다. 나머지는 OS가 읽기를 막은 경우다.
+        // Windows 공유 위반은 PermissionDenied가 아니라 Uncategorized로 온다.
+        LoadError::Io { kind, .. } if kind != std::io::ErrorKind::InvalidData => {
+            "다른 프로그램(백신 등)이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요"
+                .to_owned()
+        }
         _ if pack_dir == bundled => {
             let mut advice = format!(
                 "실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
@@ -617,14 +618,24 @@ mod tests {
             kind,
             message: String::new(),
         };
-        let locked = text(
+        let fix = "그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요";
+        let denied = text(
             io(std::io::ErrorKind::PermissionDenied),
             &home_dir,
             None,
             true,
         );
-        assert!(locked.contains("(meta.json, 접근 거부)"));
-        assert!(locked.contains("백신이나 다른 프로그램이"));
+        assert!(denied.contains("(meta.json, 접근 거부)"));
+        assert!(denied.contains(fix));
+        // Windows ERROR_SHARING_VIOLATION arrives as Uncategorized, which tests cannot build.
+        let shared = text(
+            io(std::io::ErrorKind::Other),
+            &override_dir,
+            Some(&override_dir),
+            false,
+        );
+        assert!(shared.contains(fix));
+        assert!(!shared.contains("통째로 바꾸거나"));
         let not_text = text(io(std::io::ErrorKind::InvalidData), &home_dir, None, true);
         assert!(not_text.contains("(meta.json, UTF-8 텍스트가 아님)"));
         assert!(!not_text.contains("백신"));
