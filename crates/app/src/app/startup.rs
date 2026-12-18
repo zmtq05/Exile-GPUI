@@ -404,7 +404,7 @@ pub(super) fn startup_pack_error(
             }
         }
     };
-    PublicStartupError(format!("{reason} ({source}). {advice}"))
+    PublicStartupError(format!("{source}: {reason}. {advice}"))
 }
 
 pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
@@ -581,7 +581,9 @@ mod tests {
         };
 
         let bundled = text(&exe_dir.join(folder), None);
-        assert!(bundled.starts_with("데이터 팩 JSON이 올바르지 않습니다 (meta.json:1:2)"));
+        assert!(bundled.starts_with(
+            "실행 파일 옆 폴더: 데이터 팩 JSON이 올바르지 않습니다 (meta.json:1:2). "
+        ));
         assert!(bundled.contains("통째로 바꾸거나 지우세요"));
         let managed = text(&home.join(folder), None);
         assert!(managed.contains(&format!("사용자 폴더의 {folder} 폴더를 지운 뒤")));
