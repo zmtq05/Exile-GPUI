@@ -1167,6 +1167,8 @@ fn recovering_with_keys_up_releases_held_tree_screens() {
     with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150));
     expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Release);
     expect_action(&rx, ActionKey::TreeOverview, ActionPhase::Release);
+    // Recovery always ends by publishing the Alt (hide) state.
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
     assert!(rx.is_empty());
 
     assert!(key_input(0x11, true, 151));
