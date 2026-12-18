@@ -15,6 +15,7 @@ pub const MAX_NOTE_TABS: usize = 8;
 pub const MAX_NOTE_LINES: usize = 40;
 pub const MAX_NOTE_LINE_CHARS: usize = 200;
 pub const MAX_ACTIVE_ALARMS: usize = 4;
+pub const MAX_ALARM_SECS: u64 = 720 * 60;
 pub const DEFAULT_PRESETS: [u16; 4] = [1, 5, 10, 30];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,11 +34,30 @@ pub struct NotepadStore {
     pub alarms: Vec<SavedAlarm>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AlarmKind {
+    Countdown { total_secs: u64, repeat: bool },
+    Stopwatch,
+}
+
+impl AlarmKind {
+    fn is_valid(self) -> bool {
+        match self {
+            Self::Countdown { total_secs, .. } => (1..=MAX_ALARM_SECS).contains(&total_secs),
+            Self::Stopwatch => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedAlarm {
     pub label: String,
-    pub total_secs: u64,
-    pub ends_at_unix_secs: u64,
+    #[serde(flatten)]
+    pub kind: AlarmKind,
+    /// Countdown: when it reads 0:00. Stopwatch: when it started.
+    pub at_unix_secs: u64,
+    pub notified: bool,
 }
 
 impl Versioned for NotepadStore {}
@@ -62,17 +82,28 @@ pub fn single_line(text: &str) -> String {
         .collect()
 }
 
-/// An alarm length as people say it: `5분`, `2시간`, `1시간 30분`.
-pub fn alarm_length_label(mins: u16) -> String {
-    match (mins / 60, mins % 60) {
-        (0, mins) => format!("{mins}분"),
-        (hours, 0) => format!("{hours}시간"),
-        (hours, mins) => format!("{hours}시간 {mins}분"),
+/// An alarm length as people say it: `45초`, `5분`, `1시간 30분`, `1분 30초`.
+pub fn duration_label(secs: u64) -> String {
+    let parts = [
+        (secs / 3600, "시간"),
+        (secs / 60 % 60, "분"),
+        (secs % 60, "초"),
+    ];
+    let label = parts
+        .iter()
+        .filter(|(value, _)| *value != 0)
+        .map(|(value, unit)| format!("{value}{unit}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if label.is_empty() {
+        "0초".to_owned()
+    } else {
+        label
     }
 }
 
-/// Time left on a running alarm: `mm:ss`, or `h:mm:ss` from an hour up.
-pub fn format_remaining(secs: u64) -> String {
+/// A stopwatch-style reading: `mm:ss`, or `h:mm:ss` from an hour up.
+pub fn format_clock(secs: u64) -> String {
     let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
     if hours == 0 {
         format!("{mins:02}:{secs:02}")
@@ -111,6 +142,7 @@ impl NotepadStore {
         self.alarm_presets_mins.retain(|&mins| valid_preset(mins));
         self.alarm_presets_mins.sort_unstable();
         self.alarm_presets_mins.dedup();
+        self.alarms.retain(|alarm| alarm.kind.is_valid());
         self.alarms.truncate(MAX_ACTIVE_ALARMS);
         for alarm in &mut self.alarms {
             alarm.label = single_line(&alarm.label);
@@ -212,17 +244,38 @@ impl NotepadStore {
 pub struct ActiveAlarm {
     pub id: u64,
     pub label: String,
-    pub total_secs: u64,
-    pub deadline: Instant,
+    pub kind: AlarmKind,
+    /// Countdown: the moment it reads 0:00. Stopwatch: the moment it started.
+    pub at: Instant,
+    /// A countdown that announced its end and now counts overtime.
     pub notified: bool,
     /// Restored with its end already past, so it had ended by the time the app started again.
     pub missed: bool,
 }
 
+/// What an alarm row shows, in whole seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Remaining(u64),
+    Overtime(u64),
+    Elapsed(u64),
+}
+
 impl ActiveAlarm {
-    pub fn remaining_secs(&self, now: Instant) -> u64 {
-        let remaining = self.deadline.saturating_duration_since(now);
-        remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0)
+    pub fn reading(&self, now: Instant) -> Reading {
+        let since = now.saturating_duration_since(self.at).as_secs();
+        match self.kind {
+            AlarmKind::Stopwatch => Reading::Elapsed(since),
+            AlarmKind::Countdown { .. } if now < self.at => {
+                let remaining = self.at - now;
+                Reading::Remaining(remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0))
+            }
+            AlarmKind::Countdown { .. } => Reading::Overtime(since),
+        }
+    }
+
+    fn sort_key(&self) -> (bool, Instant) {
+        (self.kind == AlarmKind::Stopwatch, self.at)
     }
 }
 
@@ -230,7 +283,6 @@ impl ActiveAlarm {
 pub struct ExpiredAlarm {
     pub id: u64,
     pub label: String,
-    pub total_secs: u64,
     pub missed: bool,
 }
 
@@ -241,18 +293,23 @@ pub struct AlarmClock {
 }
 
 impl AlarmClock {
-    pub fn start(&mut self, now: Instant, mins: u16, label: Option<String>) -> Option<u64> {
-        if mins == 0 || self.active.len() >= MAX_ACTIVE_ALARMS {
+    pub fn start(&mut self, now: Instant, kind: AlarmKind, label: Option<String>) -> Option<u64> {
+        if !kind.is_valid() || self.active.len() >= MAX_ACTIVE_ALARMS {
             return None;
         }
-        let total_secs = u64::from(mins) * 60;
-        let deadline = now.checked_add(Duration::from_secs(total_secs))?;
+        let (at, default_label) = match kind {
+            AlarmKind::Countdown { total_secs, .. } => (
+                now.checked_add(Duration::from_secs(total_secs))?,
+                format!("{} 알람", duration_label(total_secs)),
+            ),
+            AlarmKind::Stopwatch => (now, "스톱워치".to_owned()),
+        };
         self.next_id = self.next_id.checked_add(1)?;
         self.insert(ActiveAlarm {
             id: self.next_id,
-            label: label.unwrap_or_else(|| format!("{} 알람", alarm_length_label(mins))),
-            total_secs,
-            deadline,
+            label: label.unwrap_or(default_label),
+            kind,
+            at,
             notified: false,
             missed: false,
         });
@@ -262,7 +319,7 @@ impl AlarmClock {
     fn insert(&mut self, alarm: ActiveAlarm) {
         let at = self
             .active
-            .partition_point(|other| other.deadline <= alarm.deadline);
+            .partition_point(|other| other.sort_key() <= alarm.sort_key());
         self.active.insert(at, alarm);
     }
 
@@ -278,23 +335,30 @@ impl AlarmClock {
 
     pub fn restore(&mut self, saved: &[SavedAlarm], now: Instant, now_unix: u64) {
         for alarm in saved {
-            if self.active.len() >= MAX_ACTIVE_ALARMS {
-                break;
+            if self.active.len() >= MAX_ACTIVE_ALARMS || !alarm.kind.is_valid() {
+                continue;
             }
-            let remaining = Duration::from_secs(alarm.ends_at_unix_secs.saturating_sub(now_unix));
-            let (Some(deadline), Some(id)) =
-                (now.checked_add(remaining), self.next_id.checked_add(1))
-            else {
+            let at = if alarm.at_unix_secs >= now_unix {
+                now.checked_add(Duration::from_secs(alarm.at_unix_secs - now_unix))
+            } else {
+                // An `Instant` cannot reach before boot; such a stopwatch restarts from now.
+                Some(
+                    now.checked_sub(Duration::from_secs(now_unix - alarm.at_unix_secs))
+                        .unwrap_or(now),
+                )
+            };
+            let (Some(at), Some(id)) = (at, self.next_id.checked_add(1)) else {
                 break;
             };
             self.next_id = id;
+            let countdown = matches!(alarm.kind, AlarmKind::Countdown { .. });
             self.insert(ActiveAlarm {
                 id,
                 label: alarm.label.clone(),
-                total_secs: alarm.total_secs,
-                deadline,
-                notified: false,
-                missed: alarm.ends_at_unix_secs <= now_unix,
+                kind: alarm.kind,
+                at,
+                notified: countdown && alarm.notified,
+                missed: countdown && !alarm.notified && alarm.at_unix_secs <= now_unix,
             });
         }
     }
@@ -304,26 +368,53 @@ impl AlarmClock {
             .iter()
             .map(|alarm| SavedAlarm {
                 label: alarm.label.clone(),
-                total_secs: alarm.total_secs,
-                ends_at_unix_secs: now_unix.saturating_add(alarm.remaining_secs(now)),
+                kind: alarm.kind,
+                at_unix_secs: match alarm.reading(now) {
+                    Reading::Remaining(secs) => now_unix.saturating_add(secs),
+                    Reading::Overtime(secs) | Reading::Elapsed(secs) => {
+                        now_unix.saturating_sub(secs)
+                    }
+                },
+                notified: alarm.notified,
             })
             .collect()
     }
 
+    /// Countdowns that reached 0:00 since the last call. A repeating one starts its next
+    /// round; any other stays listed and counts overtime until it is cancelled.
     pub fn expired(&mut self, now: Instant) -> Vec<ExpiredAlarm> {
         let mut expired = Vec::new();
-        self.active.retain_mut(|alarm| {
-            if alarm.deadline <= now && !alarm.notified {
-                alarm.notified = true;
-                expired.push(ExpiredAlarm {
-                    id: alarm.id,
-                    label: std::mem::take(&mut alarm.label),
-                    total_secs: alarm.total_secs,
-                    missed: alarm.missed,
-                });
+        for alarm in &mut self.active {
+            let AlarmKind::Countdown { total_secs, repeat } = alarm.kind else {
+                continue;
+            };
+            if alarm.notified || alarm.at > now {
+                continue;
             }
-            !alarm.notified
-        });
+            expired.push(ExpiredAlarm {
+                id: alarm.id,
+                label: alarm.label.clone(),
+                missed: alarm.missed,
+            });
+            let rounds = (now - alarm.at).as_secs() / total_secs + 1;
+            match repeat
+                .then(|| {
+                    alarm
+                        .at
+                        .checked_add(Duration::from_secs(rounds * total_secs))
+                })
+                .flatten()
+            {
+                Some(next) => {
+                    alarm.at = next;
+                    alarm.missed = false;
+                }
+                None => alarm.notified = true,
+            }
+        }
+        if !expired.is_empty() {
+            self.active.sort_by_key(ActiveAlarm::sort_key);
+        }
         expired
     }
 }
@@ -332,43 +423,160 @@ impl AlarmClock {
 mod tests {
     use super::*;
 
+    fn countdown(total_secs: u64, repeat: bool) -> AlarmKind {
+        AlarmKind::Countdown { total_secs, repeat }
+    }
+
+    fn stopwatch() -> AlarmKind {
+        AlarmKind::Stopwatch
+    }
+
+    fn mins(mins: u64) -> AlarmKind {
+        countdown(mins * 60, false)
+    }
+
+    fn labels(clock: &AlarmClock) -> Vec<String> {
+        clock
+            .active()
+            .iter()
+            .map(|alarm| alarm.label.clone())
+            .collect()
+    }
+
     #[test]
-    fn alarm_lengths_read_in_hours_from_an_hour_up() {
-        assert_eq!(alarm_length_label(5), "5분");
-        assert_eq!(alarm_length_label(59), "59분");
-        assert_eq!(alarm_length_label(60), "1시간");
-        assert_eq!(alarm_length_label(90), "1시간 30분");
-        assert_eq!(alarm_length_label(720), "12시간");
+    fn alarm_lengths_read_as_people_say_them() {
+        assert_eq!(duration_label(45), "45초");
+        assert_eq!(duration_label(300), "5분");
+        assert_eq!(duration_label(90), "1분 30초");
+        assert_eq!(duration_label(3600), "1시간");
+        assert_eq!(duration_label(5400), "1시간 30분");
+        assert_eq!(duration_label(3605), "1시간 5초");
+        assert_eq!(duration_label(MAX_ALARM_SECS), "12시간");
 
-        assert_eq!(format_remaining(0), "00:00");
-        assert_eq!(format_remaining(3599), "59:59");
-        assert_eq!(format_remaining(3600), "1:00:00");
-        assert_eq!(format_remaining(720 * 60), "12:00:00");
+        assert_eq!(format_clock(0), "00:00");
+        assert_eq!(format_clock(3599), "59:59");
+        assert_eq!(format_clock(3600), "1:00:00");
+        assert_eq!(format_clock(MAX_ALARM_SECS), "12:00:00");
 
+        let now = Instant::now();
         let mut clock = AlarmClock::default();
-        clock.start(Instant::now(), 90, None).unwrap();
-        assert_eq!(clock.active()[0].label, "1시간 30분 알람");
+        clock.start(now, mins(90), None).unwrap();
+        clock.start(now, countdown(90, true), None).unwrap();
+        clock.start(now, stopwatch(), None).unwrap();
+        assert_eq!(
+            labels(&clock),
+            ["1분 30초 알람", "1시간 30분 알람", "스톱워치"]
+        );
+        assert!(
+            clock
+                .start(now, countdown(MAX_ALARM_SECS + 1, false), None)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn countdown_counts_overtime_after_zero_until_cancelled() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        let id = clock.start(now, countdown(10, false), None).unwrap();
+        let deadline = now + Duration::from_secs(10);
+        assert_eq!(
+            clock.active()[0].reading(deadline - Duration::from_millis(1)),
+            Reading::Remaining(1)
+        );
+        assert_eq!(clock.expired(deadline).len(), 1);
+        assert_eq!(clock.active()[0].reading(deadline), Reading::Overtime(0));
+        let later = deadline + Duration::from_millis(65_500);
+        assert_eq!(clock.active()[0].reading(later), Reading::Overtime(65));
+        assert!(clock.expired(later).is_empty());
+
+        let saved = clock.saved(later, 1_000);
+        assert_eq!(saved[0].at_unix_secs, 935);
+        assert!(saved[0].notified);
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 1_010);
+        assert!(restored.expired(now).is_empty());
+        assert_eq!(restored.active()[0].reading(now), Reading::Overtime(75));
+
+        assert!(clock.cancel(id));
+        assert!(clock.active().is_empty());
+    }
+
+    #[test]
+    fn repeating_countdown_rearms_and_skips_rounds_missed_while_closed() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock
+            .start(now, countdown(10, true), Some("버프".into()))
+            .unwrap();
+        clock.start(now, mins(1), None).unwrap();
+        let first = now + Duration::from_secs(10);
+        assert_eq!(clock.expired(first).len(), 1);
+        assert!(clock.expired(first).is_empty());
+        assert_eq!(clock.active()[0].reading(first), Reading::Remaining(10));
+        let late = now + Duration::from_secs(25);
+        assert_eq!(clock.expired(late).len(), 1);
+        assert_eq!(clock.active()[0].reading(late), Reading::Remaining(5));
+
+        let saved = clock.saved(late, 1_000);
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 1_032);
+        assert_eq!(
+            restored.expired(now),
+            [ExpiredAlarm {
+                id: 1,
+                label: "버프".into(),
+                missed: true,
+            }]
+        );
+        assert_eq!(restored.active()[0].reading(now), Reading::Remaining(3));
+        let next = now + Duration::from_secs(3);
+        assert!(!restored.expired(next)[0].missed);
+    }
+
+    #[test]
+    fn stopwatch_counts_up_and_survives_a_restart() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, stopwatch(), None).unwrap();
+        clock.start(now, mins(5), None).unwrap();
+        let later = now + Duration::from_millis(61_900);
+        assert_eq!(labels(&clock), ["5분 알람", "스톱워치"]);
+        assert_eq!(clock.active()[1].reading(later), Reading::Elapsed(61));
+        assert!(clock.expired(now + Duration::from_secs(3600)).len() == 1);
+
+        let saved = clock.saved(later, 1_000);
+        assert_eq!(saved[1].at_unix_secs, 939);
+        let restart = Instant::now();
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, restart, 1_100);
+        let watch = &restored.active()[1];
+        assert_eq!(watch.kind, stopwatch());
+        assert!(!watch.missed && !watch.notified);
+        assert_eq!(watch.reading(restart), Reading::Elapsed(161));
     }
 
     #[test]
     fn saved_alarms_restore_remaining_time_and_fire_if_ended_while_closed() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
-        clock.start(now, 5, None).unwrap();
-        clock.start(now, 1, Some("플라스크".into())).unwrap();
+        clock.start(now, mins(5), None).unwrap();
+        clock.start(now, mins(1), Some("플라스크".into())).unwrap();
         let saved = clock.saved(now + Duration::from_secs(30), 1_000);
         assert_eq!(
             saved,
             [
                 SavedAlarm {
                     label: "플라스크".into(),
-                    total_secs: 60,
-                    ends_at_unix_secs: 1_030
+                    kind: mins(1),
+                    at_unix_secs: 1_030,
+                    notified: false,
                 },
                 SavedAlarm {
                     label: "5분 알람".into(),
-                    total_secs: 300,
-                    ends_at_unix_secs: 1_270
+                    kind: mins(5),
+                    at_unix_secs: 1_270,
+                    notified: false,
                 },
             ]
         );
@@ -376,48 +584,49 @@ mod tests {
         let later = Instant::now();
         let mut restored = AlarmClock::default();
         restored.restore(&saved, later, 1_100);
-        assert_eq!(restored.active()[1].remaining_secs(later), 170);
+        assert_eq!(restored.active()[1].reading(later), Reading::Remaining(170));
         assert_eq!(
             restored.expired(later),
             [ExpiredAlarm {
                 id: 1,
                 label: "플라스크".into(),
-                total_secs: 60,
                 missed: true,
             }]
         );
-        assert_eq!(restored.active().len(), 1);
+        assert_eq!(restored.active()[0].reading(later), Reading::Overtime(70));
     }
 
     #[test]
-    fn running_alarms_list_the_soonest_first() {
+    fn running_alarms_list_overtime_then_soonest_then_stopwatches() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
-        clock.start(now, 30, Some("30".into())).unwrap();
-        clock.start(now, 5, Some("5a".into())).unwrap();
+        clock.start(now, stopwatch(), Some("워치".into())).unwrap();
+        clock.start(now, mins(30), Some("30".into())).unwrap();
+        clock.start(now, mins(5), Some("5a".into())).unwrap();
         clock
-            .start(now + Duration::from_secs(60), 10, Some("10".into()))
+            .start(now + Duration::from_secs(60), mins(10), Some("10".into()))
             .unwrap();
-        clock.start(now, 5, Some("5b".into())).unwrap();
-        let labels = |clock: &AlarmClock| -> Vec<String> {
-            clock
-                .active()
-                .iter()
-                .map(|alarm| alarm.label.clone())
-                .collect()
-        };
-        assert_eq!(labels(&clock), ["5a", "5b", "10", "30"]);
+        assert_eq!(labels(&clock), ["5a", "10", "30", "워치"]);
+        clock.cancel(3);
+        clock
+            .start(now, countdown(20, true), Some("반복".into()))
+            .unwrap();
+        let tick = now + Duration::from_secs(20);
+        clock.expired(tick);
+        assert_eq!(labels(&clock), ["반복", "10", "30", "워치"]);
 
         let saved = [
             SavedAlarm {
                 label: "늦음".into(),
-                total_secs: 600,
-                ends_at_unix_secs: 1_600,
+                kind: mins(10),
+                at_unix_secs: 1_600,
+                notified: false,
             },
             SavedAlarm {
                 label: "빠름".into(),
-                total_secs: 60,
-                ends_at_unix_secs: 1_060,
+                kind: mins(1),
+                at_unix_secs: 1_060,
+                notified: false,
             },
         ];
         let mut restored = AlarmClock::default();
@@ -473,16 +682,16 @@ mod tests {
             ],
             active_tab: 100,
             alarm_presets_mins: vec![720, 0, 25, 721, 25, 1],
-            alarms: vec![
-                SavedAlarm {
-                    label: "알
-람"
-                    .into(),
-                    total_secs: 60,
-                    ends_at_unix_secs: 1,
-                };
-                MAX_ACTIVE_ALARMS + 1
-            ],
+            alarms: [countdown(0, false), stopwatch()]
+                .into_iter()
+                .chain([countdown(60, false); MAX_ACTIVE_ALARMS])
+                .map(|kind| SavedAlarm {
+                    label: "알\n람".into(),
+                    kind,
+                    at_unix_secs: 1,
+                    notified: false,
+                })
+                .collect(),
         };
         store::save_atomic(&path, &untrusted).unwrap();
         let mut notes = NotepadStore::load(&path).value;
@@ -494,6 +703,7 @@ mod tests {
         assert_eq!(notes.alarm_presets_mins, [1, 25, 720]);
         assert_eq!(notes.alarms.len(), MAX_ACTIVE_ALARMS);
         assert_eq!(notes.alarms[0].label, "알람");
+        assert_eq!(notes.alarms[0].kind, stopwatch());
         assert!(!notes.add_preset(25));
         assert!(!notes.add_preset(721));
         assert!(notes.add_preset(5));
@@ -507,29 +717,28 @@ mod tests {
     fn deadline_expiration_is_exact_and_emitted_once() {
         let now = Instant::now();
         let mut clock = AlarmClock::default();
-        assert!(clock.start(now, 0, None).is_none());
-        let first = clock.start(now, 1, Some("예시".into())).unwrap();
-        let cancelled = clock.start(now, 1, None).unwrap();
-        clock.start(now, 5, None).unwrap();
-        clock.start(now, 10, None).unwrap();
-        assert!(clock.start(now, 30, None).is_none());
+        assert!(clock.start(now, mins(0), None).is_none());
+        let first = clock.start(now, mins(1), Some("예시".into())).unwrap();
+        let cancelled = clock.start(now, mins(1), None).unwrap();
+        clock.start(now, mins(5), None).unwrap();
+        clock.start(now, stopwatch(), None).unwrap();
+        assert!(clock.start(now, mins(30), None).is_none());
         assert!(clock.cancel(cancelled));
         assert!(!clock.cancel(cancelled));
-        assert!(clock.start(now, 30, None).is_some());
+        assert!(clock.start(now, mins(30), None).is_some());
         let deadline = now + Duration::from_secs(60);
         let before = deadline - Duration::from_millis(1);
-        assert_eq!(clock.active()[0].remaining_secs(before), 1);
+        assert_eq!(clock.active()[0].reading(before), Reading::Remaining(1));
         assert!(clock.expired(before).is_empty());
         assert_eq!(
             clock.expired(deadline),
             [ExpiredAlarm {
                 id: first,
                 label: "예시".into(),
-                total_secs: 60,
                 missed: false,
             }]
         );
         assert!(clock.expired(deadline).is_empty());
-        assert_eq!(clock.active().len(), 3);
+        assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
     }
 }

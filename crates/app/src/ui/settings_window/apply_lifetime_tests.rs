@@ -1194,7 +1194,16 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
             view.qol.update(cx, |model, _| {
                 let now = std::time::Instant::now();
                 model
-                    .update_alarms(now, |clock| clock.start(now, 5, None))
+                    .update_alarms(now, |clock| {
+                        clock.start(
+                            now,
+                            exile_core::notepad::AlarmKind::Countdown {
+                                total_secs: 300,
+                                repeat: false,
+                            },
+                            None,
+                        )
+                    })
                     .unwrap();
             });
         })

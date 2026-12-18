@@ -50,14 +50,20 @@ fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
-    cx.simulate_resize(size(px(380.), px(260.)));
+    cx.simulate_resize(size(px(420.), px(360.)));
     let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
     cx.simulate_click(preset, Modifiers::default());
     cx.run_until_parked();
     model.read_with(cx, |data, _| {
         let active = data.clock.active();
         assert_eq!(active.len(), 1);
-        assert_eq!(active[0].total_secs, 300);
+        assert_eq!(
+            active[0].kind,
+            exile_core::notepad::AlarmKind::Countdown {
+                total_secs: 300,
+                repeat: false
+            }
+        );
         assert_eq!(active[0].label, "5분 알람");
     });
     let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
@@ -73,7 +79,7 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
-    cx.simulate_resize(size(px(380.), px(260.)));
+    cx.simulate_resize(size(px(420.), px(360.)));
     assert!(cx.debug_bounds("진행 중인 알람 없음").is_some());
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
 
@@ -86,7 +92,11 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
     model.update(cx, |data, cx| {
         let now = std::time::Instant::now();
         for mins in [1, 10, 30] {
-            data.clock.start(now, mins, None);
+            let kind = exile_core::notepad::AlarmKind::Countdown {
+                total_secs: mins * 60,
+                repeat: false,
+            };
+            data.clock.start(now, kind, None);
         }
         cx.notify();
     });
@@ -94,10 +104,86 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
     assert!(
         cx.debug_bounds(
-            "alarm-running-count:진행 중 4/4 | 하나를 취소해야 새로 시작할 수 있습니다"
+            "alarm-running-count:진행 중 4/4 | 하나를 끄거나 취소해야 새로 시작할 수 있습니다"
         )
         .is_some()
     );
+}
+
+#[test]
+fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
+    use exile_core::notepad::{AlarmKind, Reading};
+
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_resize(size(px(420.), px(360.)));
+    let click = |cx: &mut gpui::VisualTestContext, selector: &str| {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+
+    click(cx, "alarm-draft-start");
+    assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+    for selector in [
+        "alarm-draft-add-60",
+        "alarm-draft-add-10",
+        "alarm-draft-add-10",
+    ] {
+        click(cx, selector);
+    }
+    assert!(cx.debug_bounds("alarm-draft:01:20").is_some());
+    click(cx, "alarm-repeat:false");
+    assert!(cx.debug_bounds("alarm-repeat:true").is_some());
+    click(cx, "alarm-draft-start");
+    assert!(cx.debug_bounds("alarm-draft:00:00").is_some());
+    click(cx, "alarm-stopwatch");
+    model.read_with(cx, |data, _| {
+        let [countdown, watch] = data.clock.active() else {
+            panic!("expected a countdown and a stopwatch");
+        };
+        assert_eq!(
+            countdown.kind,
+            AlarmKind::Countdown {
+                total_secs: 80,
+                repeat: true
+            }
+        );
+        assert_eq!(countdown.label, "1분 20초 알람");
+        assert_eq!(watch.kind, AlarmKind::Stopwatch);
+        assert_eq!(watch.label, "스톱워치");
+    });
+    assert!(
+        cx.debug_bounds("alarm-label-1:1분 20초 알람 | 반복")
+            .is_some()
+    );
+
+    let ended = model.update(cx, |data, cx| {
+        let ago = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        let id = data
+            .clock
+            .start(
+                ago,
+                AlarmKind::Countdown {
+                    total_secs: 1,
+                    repeat: false,
+                },
+                None,
+            )
+            .unwrap();
+        data.clock.expired(std::time::Instant::now());
+        cx.notify();
+        id
+    });
+    cx.run_until_parked();
+    let reading = model.read_with(cx, |data, _| {
+        data.clock.active()[0].reading(std::time::Instant::now())
+    });
+    assert!(matches!(reading, Reading::Overtime(4..)));
+    click(cx, &format!("alarm-cancel-{ended}"));
+    assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 2);
 }
 
 #[test]
