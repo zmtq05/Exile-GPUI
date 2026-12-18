@@ -34,6 +34,7 @@ pub mod replay;
 pub mod rune_ninja;
 pub mod search_strings;
 pub mod settings;
+pub mod stash_ninja;
 pub mod state;
 pub mod timer;
 pub mod tree;
