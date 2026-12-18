@@ -171,7 +171,7 @@ impl OpenItemMenu {
 
     fn open(
         cx: &mut AsyncApp,
-        menu: ItemMenuWindow,
+        mut menu: ItemMenuWindow,
         choices: Vec<ItemMenuChoice>,
         current: &Attached,
         generation: u64,
@@ -182,7 +182,7 @@ impl OpenItemMenu {
             .as_deref()
             .context("선택 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
-        let layout = menu.layout();
+        let layout = cx.update(|cx| menu.layout(cx, current.rect.width));
         let mut subscription = None;
         let opened = cx.update(|cx| {
             let font_size = cx.global::<theme::Theme>().font_size;

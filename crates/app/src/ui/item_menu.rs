@@ -1,6 +1,6 @@
 use gpui::{
-    ClickEvent, Context, Div, EventEmitter, FontWeight, ScrollHandle, SharedString, Window, div,
-    prelude::*,
+    App, ClickEvent, Context, Div, EventEmitter, FontWeight, IndentAdjustment, LineFragment,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 
 use exile_core::item_info::{ItemMod, ModKind};
@@ -86,12 +86,15 @@ pub struct ItemMenuWindow {
     mods: Vec<ModRow>,
     labels: Vec<SharedString>,
     notes: Vec<SharedString>,
+    /// 설명 글마다 화면 줄. [`ItemMenuWindow::layout`]이 창 폭에 맞춰 나눈다.
+    note_lines: Vec<Vec<SharedString>>,
     icon_row: bool,
     scroll: ScrollHandle,
 }
 
 const ROW_HEIGHT: f32 = 34.;
 const STAT_ROW_HEIGHT: f32 = 24.;
+const NOTE_PADDING_X: f32 = 10.;
 /// 정보 칸과 링크 줄 사이 구분선의 위아래 여백.
 const STAT_GAP: f32 = 6.;
 const ICON_CELL: f32 = 34.;
@@ -110,6 +113,7 @@ impl ItemMenuWindow {
             mods: Vec::new(),
             labels,
             notes: Vec::new(),
+            note_lines: Vec::new(),
             icon_row: false,
             scroll: ScrollHandle::new(),
         }
@@ -145,32 +149,70 @@ impl ItemMenuWindow {
     }
 
     pub fn with_notes(mut self, notes: Vec<SharedString>) -> Self {
+        self.note_lines = notes.iter().map(|note| vec![note.clone()]).collect();
         self.notes = notes;
         self
     }
 
-    pub fn layout(&self) -> MenuLayout {
+    /// 창 크기를 정하는 줄 수. 창 높이를 그리기 전에 정하므로, 긴 설명 글은 여기서 창 폭에 맞춰
+    /// 줄을 나눠 두고 그릴 때도 그 줄대로 그린다.
+    pub fn layout(&mut self, cx: &App, client_width: u32) -> MenuLayout {
         if self.icon_row {
-            MenuLayout::Icons(self.labels.len())
-        } else {
-            MenuLayout::Rows {
-                stats: self.stats.len(),
-                mods: self.mods.len(),
-                rows: self.notes.len() + self.labels.len(),
+            return MenuLayout::Icons(self.labels.len());
+        }
+        let theme = cx.global::<Theme>();
+        let width = MenuLayout::rows_width(self.mods.len(), theme.font_size, client_width);
+        let scale = f32::from(theme.font_size) / theme::FONT_SIZE;
+        // 창 테두리, 패널 안쪽 여백, 설명 줄 좌우 여백을 뺀 글자 폭.
+        let text_width = width as f32
+            - 2. * theme::BORDER_WIDTH
+            - 2. * (theme::PADDING + NOTE_PADDING_X) * scale;
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(theme.font(), px(theme::TEXT_SM * scale));
+        self.note_lines.clear();
+        for text in &self.notes {
+            let mut lines = Vec::new();
+            let mut start = 0;
+            for boundary in wrapper.wrap_line(
+                &[LineFragment::text(text)],
+                px(text_width.max(1.)),
+                IndentAdjustment::NoIndent,
+            ) {
+                lines.push(SharedString::from(
+                    text[start..boundary.ix].trim().to_owned(),
+                ));
+                start = boundary.ix;
             }
+            lines.push(text[start..].trim().to_owned().into());
+            self.note_lines.push(lines);
+        }
+        MenuLayout::Rows {
+            stats: self.stats.len(),
+            mods: self.mods.len(),
+            rows: self.notes.len() + self.labels.len(),
+            wrapped_lines: self.note_lines.iter().map(|lines| lines.len() - 1).sum(),
         }
     }
 
     /// 창의 물리 크기.
-    pub fn physical_size(&self, font_size: u8, client_width: u32) -> (u32, u32) {
-        self.layout().physical_size(font_size, client_width)
+    pub fn physical_size(&mut self, cx: &App, client_width: u32) -> (u32, u32) {
+        let font_size = cx.global::<Theme>().font_size;
+        self.layout(cx, client_width)
+            .physical_size(font_size, client_width)
     }
 
     fn width_for(base: u32, font_size: u8, client_width: u32) -> u32 {
         (base * u32::from(font_size)).div_ceil(14).min(client_width)
     }
 
-    pub fn height(stats: usize, mods: usize, rows: usize, font_size: u8) -> u32 {
+    pub fn height(
+        stats: usize,
+        mods: usize,
+        rows: usize,
+        wrapped_lines: usize,
+        font_size: u8,
+    ) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
         let block = |count: usize| {
             if count == 0 {
@@ -183,6 +225,7 @@ impl ItemMenuWindow {
             + block(stats)
             + block(mods)
             + rows as f32 * ROW_HEIGHT
+            + wrapped_lines as f32 * theme::LINE_HEIGHT
             + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
     }
@@ -194,20 +237,27 @@ pub enum MenuLayout {
         stats: usize,
         mods: usize,
         rows: usize,
+        /// 설명 글이 창 폭을 넘어 더 쓴 줄 수.
+        wrapped_lines: usize,
     },
     Icons(usize),
 }
 
 impl MenuLayout {
+    fn rows_width(mods: usize, font_size: u8, client_width: u32) -> u32 {
+        ItemMenuWindow::width_for(if mods == 0 { 240 } else { 380 }, font_size, client_width)
+    }
+
     pub fn physical_size(self, font_size: u8, client_width: u32) -> (u32, u32) {
         match self {
-            Self::Rows { stats, mods, rows } => (
-                ItemMenuWindow::width_for(
-                    if mods == 0 { 240 } else { 380 },
-                    font_size,
-                    client_width,
-                ),
-                ItemMenuWindow::height(stats, mods, rows, font_size),
+            Self::Rows {
+                stats,
+                mods,
+                rows,
+                wrapped_lines,
+            } => (
+                Self::rows_width(mods, font_size, client_width),
+                ItemMenuWindow::height(stats, mods, rows, wrapped_lines, font_size),
             ),
             Self::Icons(count) => icon_row_size(count, font_size),
         }
@@ -308,17 +358,25 @@ impl Render for ItemMenuWindow {
                     .child(value)
             }))
         });
-        let notes = self.notes.iter().enumerate().map(|(index, note)| {
+        let notes = self.note_lines.iter().enumerate().map(|(index, lines)| {
+            let wrapped = (lines.len() - 1) as f32 * theme::LINE_HEIGHT;
             div()
                 .debug_selector(move || format!("item-note-{index}"))
-                .h(theme.px(ROW_HEIGHT, scale))
+                .h(theme.px(ROW_HEIGHT + wrapped, scale))
                 .flex_shrink_0()
                 .flex()
-                .items_center()
-                .px(theme.px(10., scale))
+                .flex_col()
+                .justify_center()
+                .px(theme.px(NOTE_PADDING_X, scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
+                .line_height(theme.px(theme::LINE_HEIGHT, scale))
                 .text_color(theme::INFO_TEXT)
-                .child(note.clone())
+                .children(lines.iter().enumerate().map(move |(line_index, line)| {
+                    div()
+                        .debug_selector(move || format!("item-note-{index}-line-{line_index}"))
+                        .whitespace_nowrap()
+                        .child(line.clone())
+                }))
         });
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
@@ -448,14 +506,41 @@ mod tests {
     fn stats_add_their_rows_and_divider_to_the_height() {
         let links = ItemMenuWindow::new(vec!["a".into(), "b".into()]);
         assert_eq!(links.title, ItemMenuWindow::LINK_TITLE);
-        let plain = links.physical_size(14, 1920).1;
         let info = ItemMenuWindow::new(vec!["a".into(), "b".into()]).with_stats(vec![StatRow {
             label: "DPS".into(),
             value: "1.0".into(),
             emphasis: true,
         }]);
         assert_eq!(info.title, ItemMenuWindow::INFO_TITLE);
+        let height = |stats| {
+            MenuLayout::Rows {
+                stats,
+                mods: 0,
+                rows: 2,
+                wrapped_lines: 0,
+            }
+            .physical_size(14, 1920)
+            .1
+        };
         let extra = STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH;
-        assert_eq!(info.physical_size(14, 1920).1, plain + extra.ceil() as u32);
+        assert_eq!(height(1), height(0) + extra.ceil() as u32);
+    }
+
+    #[test]
+    fn wrapped_note_lines_add_one_line_height_each() {
+        let height = |wrapped_lines| {
+            MenuLayout::Rows {
+                stats: 0,
+                mods: 0,
+                rows: 2,
+                wrapped_lines,
+            }
+            .physical_size(14, 1920)
+            .1
+        };
+        assert_eq!(
+            height(2),
+            height(0) + (2. * theme::LINE_HEIGHT).ceil() as u32
+        );
     }
 }

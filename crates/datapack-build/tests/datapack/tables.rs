@@ -1591,7 +1591,7 @@ fn poe2_tables_export_currency_bases_and_plain_descriptions() {
             "Omen of Sinistral Exaltation",
             "좌측 찬미의 징조",
             "While this item is active in your inventory\n<enchanted>{Exalted Orbs} add only prefixes",
-            "이 아이템이 소지품에서 활성화되어 있을 때\n<enchanted>{엑잘티드 오브}를 사용하면 접두어 속성만 추가됩니다.",
+            "이 아이템이 [Inventory|소지품]에서 활성화되어 있을 때\n<enchanted>{엑잘티드 오브}를 사용하면 [Prefix|접두어] 속성만 추가됩니다.",
         ),
         (
             "CurrencyEmptyDescription",
