@@ -2,16 +2,20 @@ use super::*;
 use exile_core::stash_ninja::config::{Config, Edit, Field, ProfileText, Scope};
 
 fn open_stash() -> (Opened, tempfile::TempDir) {
+    open_stash_for(Game::Poe2)
+}
+
+fn open_stash_for(game: Game) -> (Opened, tempfile::TempDir) {
     let source = "[stash_ninja]\nenabled = true\n";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, source).unwrap();
     let mut base = Settings::parse(&path, source).unwrap();
-    base.game = Game::Poe2;
+    base.game = game;
     let settings = SettingsStore::new(base, path, dir.path().join("search_strings.toml"), |_| {
         Ok(())
     });
-    let opened = open_configured_for_game(settings, SettingsSection::StashNinja, Game::Poe2);
+    let opened = open_configured_for_game(settings, SettingsSection::StashNinja, game);
     let size = gpui::size(gpui::px(1400.), gpui::px(2400.));
     opened.cx.simulate_resize(size);
     opened.cx.run_until_parked();
@@ -285,4 +289,26 @@ fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
     assert!(opened.shows("stash-bookmarking:true"));
     assert!(opened.shows("settings-bookmark_text_color"));
     assert!(opened.shows("settings-bookmark_background_color"));
+}
+
+#[test]
+fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
+    let (mut opened, _dir) = open_stash_for(Game::Poe1);
+    assert!(opened.shows("settings-league_poe1"));
+    assert!(!opened.shows("settings-league"));
+    assert!(!opened.shows("settings-show_exalt"));
+    set_config(
+        &mut opened,
+        Ok(Some(Config::new(Game::Poe1))),
+        Some(("delve", 18)),
+    );
+    // 상류 PoE1 프로필은 엑잘 단위가 없다.
+    type_into(&mut opened, "stash-profile-1-Unit", "e");
+    assert!(opened.shows("stash-profile-1-Unit-invalid"));
+    type_into(&mut opened, "stash-profile-1-Unit", "c");
+    assert!(opened.shows("stash-profile-1-Unit-valid"));
+
+    let (mut opened, _dir) = open_stash();
+    assert!(opened.shows("settings-league"));
+    assert!(opened.shows("settings-show_exalt"));
 }

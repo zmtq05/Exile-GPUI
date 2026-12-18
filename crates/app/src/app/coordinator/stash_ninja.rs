@@ -74,6 +74,14 @@ struct OpenStash {
 }
 
 impl StashState {
+    /// 상태 폴더처럼 게임마다 따로다. 읽기 전에도 그 게임의 기본 프로필로 그린다.
+    pub(super) fn new(game: Game) -> Self {
+        Self {
+            config: Config::new(game),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -85,13 +93,14 @@ impl Coordinator {
         let id = self.stash.disk_request;
         self.stash.loading = true;
         let dir = self.dirs.state.clone();
+        let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
                 let _ = tx.try_send(MenuInput::StashNinjaDisk(
                     id,
                     sn::load_cache(&dir),
-                    sn::load_config(&dir),
+                    sn::load_config(&dir, game),
                 ));
             })
             .detach();
@@ -142,9 +151,16 @@ impl Coordinator {
 
     /// 캐시를 견줄 리그. 빈 설정은 이번 실행에서 자동으로 고른 리그다.
     fn stash_league(&self) -> String {
-        self.stash
-            .requests
-            .league(&self.settings.stash_ninja.league)
+        self.stash.requests.league(self.stash_league_setting())
+    }
+
+    /// 설정 파일은 두 게임이 함께 쓰므로 리그 설정이 게임마다 따로다.
+    fn stash_league_setting(&self) -> &str {
+        let s = &self.settings.stash_ninja;
+        match self.app_state.game {
+            Game::Poe1 => &s.league_poe1,
+            Game::Poe2 => &s.league,
+        }
     }
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
@@ -162,11 +178,8 @@ impl Coordinator {
         if fresh {
             return;
         }
-        if !self
-            .stash
-            .requests
-            .begin(group, &self.settings.stash_ninja.league)
-        {
+        let setting = self.stash_league_setting().to_owned();
+        if !self.stash.requests.begin(group, &setting) {
             return;
         }
         if notify {
@@ -176,10 +189,10 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         }
-        let setting = self.settings.stash_ninja.league.clone();
         // 설정값이나 이번 실행에서 확인한 리그가 있으면 목록을 다시 받지 않는다.
         let known = league;
         let group = group.to_owned();
+        let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
@@ -187,14 +200,14 @@ impl Coordinator {
                     match http_identity::user_agent(env!("CARGO_PKG_VERSION")) {
                         Ok(agent) => {
                             let (league, confirmed) = if known.is_empty() {
-                                match sn::active_league(&agent) {
+                                match sn::active_league(game, &agent) {
                                     Some(league) => (league, true),
                                     None => ("Standard".to_owned(), false),
                                 }
                             } else {
                                 (known, false)
                             };
-                            let result = sn::fetch_group(&group, &league, &agent);
+                            let result = sn::fetch_group(game, &group, &league, &agent);
                             (league, confirmed, result)
                         }
                         Err(e) => (known, false, Err(e.to_string())),
@@ -222,10 +235,11 @@ impl Coordinator {
         // 받는 동안 리그 설정이 바뀌었으면 옛 설정의 응답은 버린다. 새 설정은 따로 받거나 캐시가 이미 신선하다.
         // 확인한 자동 리그와 다른 대체 응답도 버린다.
         let now = economy::unix();
+        let current_setting = self.stash_league_setting().to_owned();
         let current = self.stash.requests.finish(
             &group,
             &setting,
-            &self.settings.stash_ninja.league,
+            &current_setting,
             &league,
             confirmed.then_some(league.as_str()),
             now,
@@ -299,6 +313,7 @@ impl Coordinator {
         });
         let controller = self.settings.stash_ninja.controller_mode;
         match sn::pick_tab(
+            self.app_state.game,
             name,
             client,
             rect.height as i32,
@@ -325,11 +340,14 @@ impl Coordinator {
             return;
         };
         let open = OpenTab::new(
-            sn::layout(),
+            sn::layout(self.app_state.game),
             tab,
             rect.height as i32,
             self.settings.stash_ninja.controller_mode,
-            &self.stash.config.tab(&sn::layout().tabs[tab].id),
+            &self
+                .stash
+                .config
+                .tab(&sn::layout(self.app_state.game).tabs[tab].id),
         );
         self.refresh_stash_prices(cx, open.group(), true);
         let frame = self.stash_frame(cx, &open, None);
@@ -433,7 +451,7 @@ impl Coordinator {
             && let Some(i) = hover
             && let SlotKind::Button { tab } = &open.tab.slots[i].kind
             && tab != open.tab.id()
-            && let Some(next) = sn::layout().tab(tab)
+            && let Some(next) = sn::layout(self.app_state.game).tab(tab)
         {
             self.stash.numbers = false;
             self.show_stash_tab(cx, next);
@@ -676,7 +694,7 @@ impl Coordinator {
         };
         let height = self.attached.as_ref().map(|a| a.rect.height as i32);
         let tab = self.stash_settings_tab().zip(height).map(|(tab, height)| {
-            let layout = &sn::layout().tabs[tab];
+            let layout = &sn::layout(self.app_state.game).tabs[tab];
             let gap = self
                 .stash
                 .config
@@ -704,7 +722,7 @@ impl Coordinator {
         let Some(height) = self.attached.as_ref().map(|a| a.rect.height as i32) else {
             return;
         };
-        let layout = sn::layout();
+        let layout = sn::layout(self.app_state.game);
         let default_gap = |id: &str| {
             layout
                 .tab(id)
@@ -787,7 +805,7 @@ impl Coordinator {
         if next == previous {
             return;
         }
-        if !previous.enabled && self.attached.is_some() && self.app_state.game == Game::Poe2 {
+        if !previous.enabled && self.attached.is_some() {
             self.load_stash_cache(cx);
         }
         if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {

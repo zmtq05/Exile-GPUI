@@ -267,6 +267,7 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (RuneNinjaColorUnknown, Text(v)) => pending.rune_ninja.color_unknown = v,
         (StashNinjaEnabled, Bool(v)) => pending.stash_ninja.enabled = v,
         (StashNinjaLeague, Text(v)) => pending.stash_ninja.league = v,
+        (StashNinjaLeaguePoe1, Text(v)) => pending.stash_ninja.league_poe1 = v,
         (StashNinjaControllerMode, Bool(v)) => pending.stash_ninja.controller_mode = v,
         (StashNinjaFontSize, Number(v)) => pending.stash_ninja.font_size = v,
         (StashNinjaHistory, Bool(v)) => pending.stash_ninja.history = v,

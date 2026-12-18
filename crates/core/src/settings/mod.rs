@@ -497,8 +497,10 @@ impl Default for RuneNinjaSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct StashNinjaSettings {
     pub enabled: bool,
-    /// 비우면 poe.ninja의 첫 경제 리그를 쓴다.
+    /// PoE2 리그. 비우면 poe.ninja의 첫 경제 리그를 쓴다.
     pub league: String,
+    /// PoE1 리그. 설정 파일은 두 게임이 함께 쓰므로 따로 둔다.
+    pub league_poe1: String,
     /// 상류 `settings.general.input_method`: 컨트롤러 화면이면 칸 좌표를 옮긴다.
     pub controller_mode: bool,
     /// 0이면 상류처럼 앱 글자 크기를 따른다.
@@ -522,6 +524,7 @@ impl Default for StashNinjaSettings {
         Self {
             enabled: false,
             league: String::new(),
+            league_poe1: String::new(),
             controller_mode: false,
             font_size: 0,
             history: true,
@@ -738,7 +741,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 86] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 87] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -785,6 +788,7 @@ RuneNinjaAutocorrect => autocorrect: Strings,
     stash_ninja {
         StashNinjaEnabled => enabled: Flag,
         StashNinjaLeague => league: Text,
+        StashNinjaLeaguePoe1 => league_poe1: Text,
         StashNinjaControllerMode => controller_mode: Flag,
         StashNinjaFontSize => font_size: Number,
         StashNinjaHistory => history: Flag,
@@ -899,6 +903,7 @@ impl SettingKey {
             Self::RuneNinjaAutocorrect => "자동 교정 사전",
             Self::StashNinjaEnabled => "창고 시세",
             Self::StashNinjaLeague => "리그",
+            Self::StashNinjaLeaguePoe1 => "리그",
             Self::StashNinjaControllerMode => "컨트롤러 화면",
             Self::StashNinjaFontSize => "글자 크기 (px, 0이면 앱 글자 크기)",
             Self::StashNinjaHistory => "7일 시세 흐름 표시",

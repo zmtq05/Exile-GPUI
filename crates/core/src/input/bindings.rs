@@ -370,6 +370,16 @@ pub(crate) fn build_tables_focused(
         }
         return Ok([default, tree, wheel]);
     }
+    // 상류 omni-key.ahk:282: PoE1 Stash-Ninja를 켜 두면 Alt+Omni로 정수 표를 연다.
+    // 상류 Omni는 수정키와 상관없이 눌리므로 Alt를 더한 자리에도 같은 Omni를 둔다.
+    if settings.stash_ninja.enabled && settings.hotkeys.omni.modifiers.0 & Modifiers::ALT == 0 {
+        let key = resolve_setting("omni", &settings.hotkeys.omni)?;
+        if let Some(omni) = default.get(key.index(), key.modifiers)
+            && let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT)
+        {
+            slot.get_or_insert(omni);
+        }
+    }
     for (setting, vk, scan, action) in TREE_KEYS {
         insert(
             &mut tree,

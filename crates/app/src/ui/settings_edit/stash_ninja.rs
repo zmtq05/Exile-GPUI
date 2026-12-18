@@ -314,7 +314,13 @@ impl SettingsWindow {
             .gap(theme.px(6., scale))
             .child(div().w(label_width).child("프로필"))
             .children((1..=5).map(|n| div().w(width).flex().justify_center().child(n.to_string())));
+        let game = page.game();
         let rows = FIELDS.map(|(field, label)| {
+            // 상류 PoE1 프로필은 엑잘 단위를 받지 않는다.
+            let label = match (field, game) {
+                (Field::Unit, Game::Poe1) => "단위 (c, d, %)",
+                _ => label,
+            };
             div()
                 .flex()
                 .items_center()
@@ -477,11 +483,6 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        if self.poe1 {
-            return widgets::settings_card_row(theme, scale)
-                .debug_selector(|| "stash-poe2-only".into())
-                .child("PoE2 전용 기능입니다.");
-        }
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = s.enabled;
         let ready = enabled && !self.edits.is_saving();
@@ -500,23 +501,30 @@ impl SettingsWindow {
                 ))
             }
         };
+        // 설정 파일은 두 게임이 함께 쓰므로 리그는 게임마다 따로 고른다.
+        let league = if self.poe1 {
+            StashNinjaLeaguePoe1
+        } else {
+            StashNinjaLeague
+        };
         let mut rows = vec![self.field_row(
-            StashNinjaLeague,
-            Some(StashNinjaLeague.label()),
-            field(StashNinjaLeague, Some("비우면 활성 리그 자동 선택")),
+            league,
+            Some(league.label()),
+            field(league, Some("비우면 활성 리그 자동 선택")),
             scale,
             cx,
         )];
-        rows.extend(
-            [
-                (StashNinjaControllerMode, s.controller_mode),
-                (StashNinjaHistory, s.history),
-                (StashNinjaShowExalt, s.show_exalt),
-            ]
-            .map(|(key, value)| {
-                self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
-            }),
-        );
+        let mut toggles = vec![
+            (StashNinjaControllerMode, s.controller_mode),
+            (StashNinjaHistory, s.history),
+        ];
+        // 상류 PoE1은 엑잘 환산을 보이지 않는다.
+        if !self.poe1 {
+            toggles.push((StashNinjaShowExalt, s.show_exalt));
+        }
+        rows.extend(toggles.into_iter().map(|(key, value)| {
+            self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
+        }));
         let mut display = vec![
             self.field_row(
                 StashNinjaFontSize,

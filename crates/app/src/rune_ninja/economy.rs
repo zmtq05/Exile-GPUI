@@ -1,4 +1,4 @@
-use exile_core::{rune_ninja::*, state::store::save_atomic};
+use exile_core::{game::Game, rune_ninja::*, state::store::save_atomic};
 use futures::{AsyncReadExt, executor::block_on};
 use http_client::{AsyncBody, HttpClient, HttpRequestExt, Request};
 use reqwest_client::ReqwestClient;
@@ -37,13 +37,12 @@ async fn get_async(client: &ReqwestClient, url: &str) -> Result<String, String> 
         .map_err(|e| e.to_string())?;
     Ok(body)
 }
-pub fn fetch_leagues(user_agent: &str) -> Result<Vec<NinjaLeague>, String> {
+/// poe.ninja의 그 게임 경제 리그 목록.
+pub fn fetch_leagues(game: Game, user_agent: &str) -> Result<Vec<NinjaLeague>, String> {
     let _runtime = reqwest_client::runtime().enter();
     let client = client(user_agent)?;
-    let body = block_on(get_async(
-        &client,
-        "https://poe.ninja/poe2/api/data/index-state",
-    ))?;
+    let url = format!("https://poe.ninja/{}/api/data/index-state", game.token());
+    let body = block_on(get_async(&client, &url))?;
     parse_index_state_leagues(&body).map_err(|e| e.to_string())
 }
 pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, String> {
