@@ -22,6 +22,7 @@ impl SettingsSection {
             Self::CheatSheets => "게임 내 참고표와 열기 단축키",
             Self::Qol => "고정 메모와 알람 프리셋",
             Self::RuneNinja => "PoE2 룬형성 시세와 문자 인식",
+            Self::StashNinja => "PoE2 창고 탭 칸 위에 poe.ninja 시세 표시",
             Self::Anoints => "보유 재고로 가능한 성유 / 감정 조합",
             Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
             Self::SearchStrings => "게임 검색창에 붙여넣을 문자열과 목록",
@@ -333,6 +334,7 @@ impl Render for SettingsWindow {
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
             SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
             SettingsSection::RuneNinja => self.rune_section(scale, cx),
+            SettingsSection::StashNinja => self.stash_section(scale, cx),
             SettingsSection::Anoints => self.anoints_section(scale, cx),
             SettingsSection::Qol => self.qol_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
@@ -852,6 +854,11 @@ fn paint_section_icon(
                 true,
             );
             line(&mut stroke, (8., 4.), (8., 12.));
+        }
+        SettingsSection::StashNinja => {
+            rounded_rect(&mut stroke, 2.0, 2.0, 12.0, 12.0, 1.3);
+            line(&mut stroke, (2.0, 6.0), (14.0, 6.0));
+            line(&mut stroke, (6.0, 6.0), (6.0, 14.0));
         }
         SettingsSection::Anoints => {
             poly(

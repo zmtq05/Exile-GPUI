@@ -319,3 +319,80 @@ fn empty_price_list_keeps_old_prices_and_retries_like_a_failure() {
     assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
     assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
 }
+
+#[test]
+fn hover_needs_the_cursor_inside_the_panel_and_a_slot() {
+    let layout = Layout::poe2();
+    let p = placement(&layout, "breach", 1440);
+    let slots = layout.tabs[layout.tab("breach").unwrap()].slots(p);
+    let hit = hover(&slots, PhysicalPoint { x: 400, y: 340 }).unwrap();
+    assert_eq!(slots[hit].item_name(), Some("breach splinter"));
+    assert_eq!(hover(&slots, PhysicalPoint { x: 10, y: 10 }), None);
+    assert!(in_panel(PhysicalPoint { x: 888, y: 1440 }, 1440, (0, 0)));
+    assert!(!in_panel(PhysicalPoint { x: 889, y: 10 }, 1440, (0, 0)));
+    assert!(in_panel(PhysicalPoint { x: 889, y: 10 }, 1440, (5, 0)));
+}
+
+#[test]
+fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
+    let layout = Layout::poe2();
+    let p = placement(&layout, "runes1", 1440);
+    let slots = layout.tabs[layout.tab("runes1").unwrap()].slots(p);
+    let profile = Profile {
+        bot: Some(0.),
+        top: None,
+        unit: Some(Unit::Chaos),
+    };
+    let price = |_: &str| Price {
+        units: [1., 0., 0.],
+        trend: vec![],
+    };
+    let all = visible_slots(&slots, Some(&profile), price, None);
+    assert_eq!(all.len(), slots.len());
+    let item = slots.iter().position(|s| s.item_name().is_some()).unwrap();
+    assert_eq!(
+        visible_slots(&slots, Some(&profile), price, Some(item)),
+        [item]
+    );
+    let button = slots
+        .iter()
+        .position(|s| matches!(s.kind, SlotKind::Button { .. }))
+        .unwrap();
+    assert_eq!(
+        visible_slots(&slots, Some(&profile), price, Some(button)),
+        all
+    );
+    let buttons = slots
+        .iter()
+        .filter(|s| matches!(s.kind, SlotKind::Button { .. }))
+        .count();
+    assert_eq!(visible_slots(&slots, None, price, None).len(), buttons);
+}
+
+#[test]
+fn trend_summary_matches_upstream_history_labels() {
+    assert_eq!(trend_summary(&[1.25, -3.04, 2.0]), [2.0, 2.0, -3.0]);
+    assert_eq!(trend_labels([2.0, 2.0, -3.0]), ["", "2.0%", "-3.0%"]);
+    assert_eq!(trend_summary(&[]), [0., 0., 0.]);
+    assert_eq!(trend_labels([0., 0., 0.]), ["", "0.0%", ""]);
+    assert_eq!(trend_labels([5., 1., -1.]), ["5.0%", "1.0%", "-1.0%"]);
+}
+
+#[test]
+fn english_name_falls_back_to_the_clipboard_name() {
+    use crate::datapack::{BaseEntry, Items};
+    let mut items = Items::default();
+    items.bases.insert(
+        "Metadata/Items/Currency/BreachSplinter".into(),
+        BaseEntry {
+            en: "Breach Splinter".into(),
+            ko: "균열 파편".into(),
+            class: crate::ids::ItemClassId("StackableCurrency".into()),
+            armour: false,
+            evasion: false,
+            energy_shield: false,
+        },
+    );
+    assert_eq!(english_name(&items, "균열 파편"), "Breach Splinter");
+    assert_eq!(english_name(&items, "Breach Splinter"), "Breach Splinter");
+}

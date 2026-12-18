@@ -871,6 +871,7 @@ impl SettingsWindow {
                 | GameExeNames
                 | MapTrackerUntrackedMechanics
                 | RuneNinjaLeague
+                | StashNinjaLeague
                 | RuneNinjaAutocorrect
         ) {
             div()

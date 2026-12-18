@@ -48,6 +48,9 @@ pub enum HookEvent {
     GemCutEscape {
         id: u64,
     },
+    OverlayEscape {
+        id: u64,
+    },
     GemCutAlt {
         id: u64,
         held: bool,

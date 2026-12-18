@@ -169,3 +169,4 @@ mod tests {
 }
 
 pub(crate) mod rune_ninja;
+pub(crate) mod stash_ninja;

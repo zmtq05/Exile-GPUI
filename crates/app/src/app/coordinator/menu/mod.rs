@@ -151,6 +151,14 @@ impl Coordinator {
                 continue;
             }
             if let MenuInput::Hook {
+                event: HookEvent::OverlayEscape { id },
+                ..
+            } = event
+            {
+                self.handle_stash_escape(cx, id);
+                continue;
+            }
+            if let MenuInput::Hook {
                 event: HookEvent::Action { action, .. },
                 generation,
             } = &event
@@ -732,6 +740,26 @@ impl Coordinator {
                     generation,
                 } => {
                     self.handle_rank_digit(cx, id, index, generation);
+                    continue;
+                }
+                MenuInput::StashNinjaDisk(id, cache) => {
+                    self.handle_stash_disk(cx, id, cache);
+                    continue;
+                }
+                MenuInput::StashNinjaPrices {
+                    group,
+                    league,
+                    result,
+                } => {
+                    self.handle_stash_prices(cx, group, league, result);
+                    continue;
+                }
+                MenuInput::StashNinjaCursor { id, point, down } => {
+                    self.handle_stash_cursor(cx, id, point, down);
+                    continue;
+                }
+                MenuInput::StashNinjaDigit { index } => {
+                    self.handle_stash_digit(cx, index);
                     continue;
                 }
                 event => {

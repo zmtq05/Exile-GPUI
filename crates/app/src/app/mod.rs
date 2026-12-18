@@ -465,6 +465,21 @@ enum MenuInput {
     RuneNinjaLeaguesLoaded(u64, Vec<exile_core::rune_ninja::NinjaLeague>),
     RuneNinjaDisk(u64, crate::rune_ninja::economy::EconomyCache),
     RuneNinjaDebugClose(u64),
+    StashNinjaDisk(u64, exile_core::stash_ninja::PriceCache),
+    StashNinjaPrices {
+        group: String,
+        league: String,
+        result: Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>,
+    },
+    /// 화면 물리 좌표와 왼쪽 버튼.
+    StashNinjaCursor {
+        id: u64,
+        point: Option<PhysicalPoint>,
+        down: bool,
+    },
+    StashNinjaDigit {
+        index: usize,
+    },
     PresetsChanged,
     DatapackReady {
         patch: String,

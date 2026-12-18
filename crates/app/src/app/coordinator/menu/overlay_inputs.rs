@@ -151,11 +151,13 @@ impl Coordinator {
         }
         if foreground {
             self.sync_pending_map_tracker_open(cx);
+            self.resume_stash(cx);
         }
     }
 
     pub(super) fn handle_foreground_lost(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.cancel(cx);
+        self.suspend_stash(cx);
         self.map_tracker_foreground_lost(cx);
         if self.overlays.anoints.as_ref().is_some_and(|popup| {
             popup.generation != self.foreground_epoch.current()

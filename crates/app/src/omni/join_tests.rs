@@ -95,6 +95,7 @@ const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: Hold) -> OmniJoin {
     OmniJoin {
         rune_enabled: false,
+        stash_enabled: false,
         id: 1,
         generation: 2,
         profile,
@@ -350,7 +351,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             Fallback::Search,
             |_| ()
         ),
-        Decision::WaitForGemHold
+        Decision::WaitForHold
     ));
     request.hold = hold_after(100, 299, true, 200);
     assert!(matches!(
@@ -470,7 +471,7 @@ fn gem_waits_for_hold() {
         let request = join(profile, Some(GEM), tree(), Hold::Down);
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
-            Decision::WaitForGemHold
+            Decision::WaitForHold
         ));
     }
 }
@@ -773,7 +774,7 @@ fn gem_class_without_id_waits_then_menu_or_nothing() {
                 Fallback::Search,
             )
         };
-        assert!(matches!(decision(Hold::Down), Decision::WaitForGemHold));
+        assert!(matches!(decision(Hold::Down), Decision::WaitForHold));
         assert!(matches!(
             decision(Hold::Short),
             Decision::ItemMenu(ItemMenu { entries, .. }) if entries[0].label == "wiki: skill gems"
@@ -1343,4 +1344,67 @@ name='Legacy2'",
             }
         }
     }
+}
+
+#[test]
+fn long_omni_on_a_stash_tab_item_opens_stash_prices_only_on_poe2_when_enabled() {
+    let mut pack = PACK.clone();
+    pack.meta.game = Game::Poe2;
+    let clip =
+        "아이템 종류: 화폐\n아이템 희귀도: 화폐\nOrb of Transmutation\n--------\n중첩 개수: 7/40\n";
+    let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
+    let decide = |game, enabled, hold| {
+        let mut request = join(OmniProfile::ShortLong, Some(clip), stash(), hold);
+        request.stash_enabled = enabled;
+        decide_by(
+            game,
+            &request,
+            parse,
+            &MapInfoSettings::default(),
+            true,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    assert!(matches!(
+        decide(Game::Poe2, true, Hold::Down),
+        Decision::WaitForHold
+    ));
+    assert!(matches!(
+        decide(Game::Poe2, true, Hold::Long),
+        Decision::StashNinja(name) if name == "Orb of Transmutation"
+    ));
+    for (game, enabled, hold) in [
+        (Game::Poe2, true, Hold::Short),
+        (Game::Poe2, false, Hold::Long),
+        (Game::Poe1, true, Hold::Long),
+    ] {
+        assert!(!matches!(
+            decide(game, enabled, hold),
+            Decision::StashNinja(_) | Decision::WaitForHold
+        ));
+    }
+}
+
+#[test]
+fn stash_prices_skip_items_whose_base_differs_from_the_name() {
+    let mut pack = PACK.clone();
+    pack.meta.game = Game::Poe2;
+    let mut request = join(OmniProfile::ShortLong, Some(RING), stash(), Hold::Long);
+    request.stash_enabled = true;
+    let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
+    assert!(!matches!(
+        decide_by(
+            Game::Poe2,
+            &request,
+            parse,
+            &MapInfoSettings::default(),
+            true,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| (),
+        ),
+        Decision::StashNinja(_) | Decision::WaitForHold
+    ));
 }

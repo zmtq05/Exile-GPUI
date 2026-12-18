@@ -36,3 +36,4 @@ pub mod ui;
 pub mod watch;
 
 pub mod rune_ninja;
+pub mod stash_ninja;

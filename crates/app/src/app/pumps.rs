@@ -466,6 +466,8 @@ pub(super) fn hook_pump(
                                 MenuInput::LayoutAction(LayoutAction::Key(row))
                             } else if id == CHEATSHEET_DIGITS {
                                 MenuInput::CheatSheetDigit { index, generation }
+                            } else if id == crate::stash_ninja::DIGITS {
+                                MenuInput::StashNinjaDigit { index }
                             } else {
                                 MenuInput::Acquire {
                                     id,
@@ -495,6 +497,7 @@ pub(super) fn hook_pump(
                         | HookEvent::DismissEscapeMenu { .. }
                         | HookEvent::GemCutEscape { .. }
                         | HookEvent::GemCutAlt { .. }
+                        | HookEvent::OverlayEscape { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::Calibration { .. }
                         | HookEvent::ModeEnded(_) => {
