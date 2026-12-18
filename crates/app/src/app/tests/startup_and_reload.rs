@@ -14,7 +14,8 @@ fn initial_search_file_creation_is_queued_for_reload() {
     assert!(!dirs.search_strings_file.exists());
 
     let (startup, guide) = load_startup_files(&dirs, &pack, None, false, Vec::new(), None).unwrap();
-    assert!(startup.copy_files.is_none());
+    // 꺼 둔 가이드를 재시작 없이 켤 수 있어 사본 알림 파일은 만들어 둔다.
+    assert!(startup.copy_files.is_some());
     assert!(!guide.files.is_empty());
     let (_watcher, results) = startup.watch.expect("시작 시 파일 감시가 필요합니다");
     let deadline = Instant::now() + Duration::from_secs(5);
