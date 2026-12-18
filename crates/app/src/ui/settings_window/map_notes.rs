@@ -20,6 +20,8 @@ pub(super) struct MapNotes {
     run_input: Entity<TextInput>,
     /// 메모를 고치는 기록의 (시작 시각, 지역 ID).
     editing: Option<(String, String)>,
+    /// 실행 중인 트래커가 메모를 받는지. 저장만 하고 재시작하지 않은 설정은 따르지 않는다.
+    accepting: bool,
 }
 
 impl MapNotes {
@@ -40,6 +42,7 @@ impl MapNotes {
             add_input,
             run_input,
             editing: None,
+            accepting: false,
         }
     }
 
@@ -49,17 +52,20 @@ impl MapNotes {
 }
 
 impl SettingsWindow {
+    /// `accepting`은 실행 중인 맵 트래커가 켜져 있는지다.
     pub fn set_map_notes(
         &mut self,
+        accepting: bool,
         notes: Vec<MapNote>,
         mut runs: Vec<MapRunRecord>,
         cx: &mut Context<Self>,
     ) {
         runs.truncate(EDITABLE_RUNS);
         let state = &mut self.map_notes;
-        if state.notes == notes && state.runs == runs {
+        if state.accepting == accepting && state.notes == notes && state.runs == runs {
             return;
         }
+        state.accepting = accepting;
         if let Some((started_at, area_id)) = &state.editing
             && !runs
                 .iter()
@@ -81,13 +87,12 @@ impl SettingsWindow {
         cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
     }
 
-    /// 실행 중인 트래커 기준이다. 적용 전 초안에서 켠 트래커는 메모를 받지 않는다.
-    fn map_notes_enabled(&self, cx: &gpui::App) -> bool {
-        self.settings.read(cx).base.map_tracker.enabled
+    fn map_notes_enabled(&self) -> bool {
+        self.map_notes.accepting
     }
 
     fn add_map_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled(cx) || self.any_composing(cx) {
+        if !self.map_notes_enabled() || self.any_composing(cx) {
             return;
         }
         let input = self.map_notes.add_input.clone();
@@ -109,7 +114,7 @@ impl SettingsWindow {
     }
 
     fn save_run_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled(cx) || self.any_composing(cx) {
+        if !self.map_notes_enabled() || self.any_composing(cx) {
             return;
         }
         let Some((started_at, area_id)) = self.map_notes.editing.take() else {
@@ -180,7 +185,7 @@ impl SettingsWindow {
 
     pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.map_notes_enabled(cx);
+        let enabled = self.map_notes_enabled();
         let state = &self.map_notes;
         let row = || {
             div()

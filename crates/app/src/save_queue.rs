@@ -48,7 +48,7 @@ impl PartialCsvWrite {
     }
 }
 
-/// Rewrites a whole CSV text, or returns `None` when its target row is not there.
+/// Rewrites a whole CSV text, or returns `None` when it cannot pick its one target row.
 pub(crate) type CsvEdit = Box<dyn Fn(&str) -> Option<String> + Send>;
 
 #[derive(Default)]
@@ -146,7 +146,11 @@ fn write_csv_batch(
     Err(error)
 }
 
-fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
+/// `SaveDone` error when at least one edit found no single target row. Such edits are dropped, not retried.
+pub(crate) const CSV_EDIT_SKIPPED: &str = "고칠 행을 하나로 찾지 못함";
+
+/// Returns how many edits were skipped because their target row was missing or ambiguous.
+fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
     if batch.partial.is_some() || !batch.rows.is_empty() {
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -158,7 +162,7 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
         batch.rows.clear();
     }
     if batch.edits.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let mut text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -166,20 +170,27 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let mut changed = false;
+    let mut skipped = 0;
     for edit in &batch.edits {
         match edit(&text) {
             Some(edited) => {
                 text = edited;
                 changed = true;
             }
-            None => log::warn!("고칠 CSV 행을 찾지 못해 건너뜁니다: {}", path.display()),
+            None => {
+                log::warn!(
+                    "고칠 CSV 행을 하나로 찾지 못해 건너뜁니다: {}",
+                    path.display()
+                );
+                skipped += 1;
+            }
         }
     }
     if changed {
         save_atomic_bytes(path, text.as_bytes()).map_err(io::Error::other)?;
     }
     batch.edits.clear();
-    Ok(())
+    Ok(skipped)
 }
 
 #[derive(Default)]
@@ -281,7 +292,8 @@ impl SaveQueue {
                         write(&path, &bytes).map_err(|_| "파일 저장 실패".into())
                     }
                     Operation::AppendCsv(mut batch) => match append_csv(&path, &mut batch) {
-                        Ok(()) => Ok(()),
+                        Ok(0) => Ok(()),
+                        Ok(_) => Err(CSV_EDIT_SKIPPED.into()),
                         Err(_) => {
                             let mut pending = lock.lock().expect("save queue mutex poisoned");
                             let superseded = pending
@@ -614,17 +626,24 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "\u{FEFF}date,total\nfixed,1:00\nedited,2:00\nlater,3:00\n"
         );
-        assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|done| done.result.is_ok()));
+        let csv_results: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|done| done.path == path)
+            .map(|done| done.result)
+            .collect();
+        assert_eq!(csv_results, [Err(CSV_EDIT_SKIPPED.into())]);
     }
 
     #[test]
-    fn csv_edit_of_a_missing_file_is_dropped_without_creating_it() {
+    fn csv_edit_of_a_missing_file_is_reported_without_creating_it() {
         let dir = TempDir::new();
         let path = dir.0.join("map-runs.csv");
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         queue.edit_csv(path.clone(), replace("a", "b"));
-        assert!(rx.recv_blocking().unwrap().result.is_ok());
+        assert_eq!(
+            rx.recv_blocking().unwrap().result,
+            Err(CSV_EDIT_SKIPPED.into())
+        );
         queue.shutdown();
         assert!(!path.exists());
     }

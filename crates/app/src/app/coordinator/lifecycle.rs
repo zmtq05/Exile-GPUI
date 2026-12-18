@@ -21,7 +21,7 @@ use crate::{
     datapack_update::{UPDATE_NOTICE, UpdateState},
     presets::PresetSaveFollowUp,
     restart,
-    save_queue::SaveQueue,
+    save_queue::{CSV_EDIT_SKIPPED, SaveQueue},
     session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
     ui::{
         guide_select,
@@ -564,7 +564,17 @@ impl Coordinator {
                 continue;
             }
             if done.path == self.map_runs_file {
-                if let Err(error) = done.result {
+                if done
+                    .result
+                    .as_ref()
+                    .is_err_and(|error| error == CSV_EDIT_SKIPPED)
+                {
+                    self.windows.notices.push(UiNotice::new(
+                        "map-tracker-run-note",
+                        "map-runs.csv에서 고칠 기록 행을 하나로 찾지 못해 파일의 메모를 바꾸지 않았습니다. 화면의 메모는 앱을 다시 켜면 파일 내용으로 돌아갑니다",
+                        NoticeLevel::Error,
+                    ));
+                } else if let Err(error) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-save",
                         format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {error}"),
