@@ -1,7 +1,7 @@
 use std::fs;
 use std::process::Command;
 
-use datapack_build::anonymize::{AnonymizeError, anonymize, anonymize_range};
+use datapack_build::anonymize::{AnonymizeError, anonymize_range};
 use exile_core::log::{LogEvent, parse_line};
 
 const SAMPLE: &str = include_str!("../fixtures/log_sample.txt");
@@ -44,14 +44,14 @@ fn cli_anonymize_requires_a_fresh_output_file() {
     );
     assert_eq!(
         fs::read_to_string(fresh).unwrap(),
-        anonymize(SAMPLE).unwrap()
+        anonymize_range(SAMPLE, None, None).unwrap()
     );
     assert_eq!(fs::read(input).unwrap(), SAMPLE.as_bytes());
 }
 
 #[test]
 fn keeps_only_allowlisted() {
-    let output = anonymize(SAMPLE).unwrap();
+    let output = anonymize_range(SAMPLE, None, None).unwrap();
     assert_eq!(output.lines().count(), 6);
     assert!(output.lines().all(|line| parse_line(line).is_some()));
 }
@@ -59,17 +59,20 @@ fn keeps_only_allowlisted() {
 #[test]
 fn npc_dialogue_never_reaches_anonymized_output() {
     let input = format!("{SAMPLE}{HEADER} GFixtureSpeaker: Fixture dialogue\n");
-    assert_eq!(anonymize(&input).unwrap(), anonymize(SAMPLE).unwrap());
+    assert_eq!(
+        anonymize_range(&input, None, None).unwrap(),
+        anonymize_range(SAMPLE, None, None).unwrap()
+    );
 }
 
 #[test]
 fn names_replaced_in_order() {
-    let output = anonymize(SAMPLE).unwrap();
+    let output = anonymize_range(SAMPLE, None, None).unwrap();
     assert!(output.contains(": 캐릭터1(위치)"));
     assert!(output.contains(": 캐릭터2(머라우더)"));
     let repeated = format!("{SAMPLE}{HEADER} : 가짜하나(위치) 님이 4레벨이 되었습니다.\n");
     assert!(
-        anonymize(&repeated)
+        anonymize_range(&repeated, None, None)
             .unwrap()
             .contains(": 캐릭터1(위치) 님이 4레벨")
     );
@@ -77,7 +80,7 @@ fn names_replaced_in_order() {
 
 #[test]
 fn no_collected_name_left() {
-    let output = anonymize(SAMPLE).unwrap();
+    let output = anonymize_range(SAMPLE, None, None).unwrap();
     for name in ["가짜하나", "가짜둘", "가짜셋"] {
         assert!(!output.contains(name));
     }
@@ -122,7 +125,7 @@ fn rejects_nonstandard_headers() {
         "2026/11/09 12:34:56 100 a1b2 [INFO Client 가짜하나]",
     ] {
         let input = format!("{header} : 가짜하나(위치) 님이 2레벨이 되었습니다.\n");
-        assert_eq!(anonymize(&input).unwrap(), "", "{header}");
+        assert_eq!(anonymize_range(&input, None, None).unwrap(), "", "{header}");
     }
 }
 
@@ -134,7 +137,7 @@ fn rebuilds_web_root_with_only_the_validated_patch() {
          {HEADER} Web root: https://private.example/account/patch/3/\n\
          {HEADER} Web root: https://private.example/account/patch/3.4294967296/\n"
     );
-    let output = anonymize(&input).unwrap();
+    let output = anonymize_range(&input, None, None).unwrap();
     assert_eq!(
         output,
         format!("{HEADER} Web root: https://patch.example/patch/3.29.3.4/\n")
@@ -199,6 +202,6 @@ fn mutated_logs_never_panic() {
             input.extend(chars);
             input.push('\n');
         }
-        let _ = anonymize(&input);
+        let _ = anonymize_range(&input, None, None);
     }
 }

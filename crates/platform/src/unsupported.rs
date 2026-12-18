@@ -12,7 +12,7 @@ fn unsupported() -> io::Error {
 pub mod capture {
     use std::convert::Infallible;
 
-    use exile_core::detect::{CaptureMethod, Image};
+    use exile_core::detect::Image;
 
     use crate::{Hwnd, PhysicalRect};
 
@@ -37,10 +37,6 @@ pub mod capture {
     impl Capturer {
         pub fn new() -> Result<Self, CaptureError> {
             Err(CaptureError::Unsupported("Windows 밖의 게임 창 캡처"))
-        }
-
-        pub fn method(&self) -> CaptureMethod {
-            match self.never {}
         }
 
         pub fn capture(
@@ -84,17 +80,11 @@ pub mod clipboard {
         }
     }
 
-    pub struct Saved {
-        private: bool,
-    }
+    pub struct Saved;
 
     impl Saved {
         pub fn private() -> Self {
-            Self { private: true }
-        }
-
-        pub fn is_private(&self) -> bool {
-            self.private
+            Self
         }
 
         pub fn capture() -> Result<Self, ClipboardError> {
@@ -150,10 +140,6 @@ pub mod clipboard {
         Err(ClipboardError::Open)
     }
 
-    pub fn set_private_text(_saved: &Saved, _text: &str) -> Result<u32, ClipboardError> {
-        Err(ClipboardError::Open)
-    }
-
     pub fn set_private_text_if_sequence(
         _saved: &Saved,
         _text: &str,
@@ -172,10 +158,6 @@ pub mod clipboard {
 
     pub fn restore_if_sequence(_saved: &Saved, _seq: u32) -> Result<Restore, ClipboardError> {
         Ok(Restore::Skipped)
-    }
-
-    pub fn read_image() -> Option<ClipboardImage> {
-        None
     }
 
     pub fn try_read_image() -> Result<(u32, Option<ClipboardImage>), ClipboardError> {

@@ -1250,10 +1250,11 @@ mod quest_anchor {
     }
 
     #[test]
-    #[ignore = "approved local dist pack needed"]
+    #[ignore = "set EXILE_APPROVED_PACK_DIR to the approved data pack directory"]
     fn approved_pack_a6q4_vendor_gems_land_on_the_act_6_quest_step() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let pack = DataPack::load(&root.join("dist/exile-gpui-data-3.29.3.4"), Game::Poe1).unwrap();
+        let dir = std::env::var_os("EXILE_APPROVED_PACK_DIR")
+            .expect("set EXILE_APPROVED_PACK_DIR to the approved data pack directory");
+        let pack = DataPack::load(&PathBuf::from(dir), Game::Poe1).unwrap();
         let a6q4 = QuestId::from("a6q4");
         assert!(
             pack.quest_rewards

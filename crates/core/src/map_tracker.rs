@@ -404,12 +404,6 @@ pub struct MapRunRecord {
     pub note: String,
 }
 
-pub fn parse_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
-    let mut runs = parse_all_map_runs_csv(text);
-    runs.truncate(MAX_RECENT_RUNS);
-    runs
-}
-
 /// Every valid row, newest first.
 pub fn parse_all_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
     text.strip_prefix('\u{feff}')

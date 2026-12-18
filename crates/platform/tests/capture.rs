@@ -3,7 +3,7 @@
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
-use exile_core::detect::{CaptureMethod, Image};
+use exile_core::detect::Image;
 use exile_platform::capture::{Capturer, hdr_active};
 use exile_platform::{Hwnd, PhysicalRect};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -181,7 +181,6 @@ fn wgc_reads_cropped_quadrants() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = TestWindow::new(true);
     let mut capturer = Capturer::new().unwrap();
-    assert_eq!(capturer.method(), CaptureMethod::GraphicsCapture);
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
 }
 

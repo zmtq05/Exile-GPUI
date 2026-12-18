@@ -49,10 +49,6 @@ fn split_standard_header(line: &str) -> Option<(&str, &str)> {
     .then_some((header, message))
 }
 
-pub fn anonymize(input: &str) -> Result<String, AnonymizeError> {
-    anonymize_range(input, None, None)
-}
-
 /// 1부터 세는 양 끝 포함 범위. 이름 유출 검사는 범위 밖 시스템 메시지도 포함한다.
 pub fn anonymize_range(
     input: &str,
@@ -153,7 +149,7 @@ mod tests {
         let generated = "2026/01/01 00:00:00 1 a [DEBUG Client 1] Generating level 5 area \"MockArea\" with seed 1\n";
         let entered = "2026/01/01 00:00:01 2 a [INFO Client 1] : 가상의 회랑에 진입했습니다.\n";
         assert_eq!(
-            anonymize(&format!("{generated}{entered}")).unwrap(),
+            anonymize_range(&format!("{generated}{entered}"), None, None).unwrap(),
             generated
         );
     }

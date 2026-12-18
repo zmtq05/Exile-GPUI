@@ -30,10 +30,9 @@ mod snapshot;
 mod transaction;
 mod win32;
 
-pub use image::{read_image, try_read_image};
+pub use image::try_read_image;
 pub use transaction::{
-    restore_if_sequence, restore_if_unchanged, set_private_text, set_private_text_if_sequence,
-    write_text,
+    restore_if_sequence, restore_if_unchanged, set_private_text_if_sequence, write_text,
 };
 
 use std::collections::hash_map::RandomState;
@@ -85,7 +84,6 @@ impl ClipboardError {
 /// 공개 형식을 열거 순서대로 보관한다. 개인정보의 원문은 보관하지 않는다.
 pub struct Saved {
     formats: Vec<SavedFormat>,
-    private: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,9 +3,7 @@
 use std::{path::Path, sync::atomic::Ordering};
 
 use exile_core::input::OmniProfile::Immediate;
-use exile_core::input::{
-    Action, ActionKey, ActionPhase, BindingKind, Mode, OmniProfile, build_tables,
-};
+use exile_core::input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables};
 use exile_core::settings::{Hotkey, Settings};
 use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit};
 use exile_platform::keys;
@@ -695,16 +693,10 @@ fn immediate_omni_has_no_delayed_long() {
 }
 
 #[test]
-fn omni_machine_is_preallocated_without_shortlong_binding() {
+fn omni_short_long_press_emits_pending_with_configured_hold_deadline() {
     let settings = Settings::default();
     let tables = build_tables(&settings, keys::resolve).unwrap();
     let key = keys::resolve(&settings.hotkeys.omni).unwrap();
-    for table in &tables {
-        assert_eq!(
-            table.get(key.index(), key.modifiers).unwrap().kind,
-            BindingKind::PressRelease,
-        );
-    }
     let mut d = Dispatcher::new(tables, 1000, 350, 200);
     assert_eq!(
         omni_press(

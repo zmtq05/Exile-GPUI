@@ -476,13 +476,7 @@ fn name_comments_replace_control_characters_except_tab() {
 #[test]
 fn all_real_converted_guides_parse() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/datapack/converted");
-    if !dir.exists() {
-        eprintln!(
-            "SKIP: real converted guides folder is missing: {}",
-            dir.display()
-        );
-        return;
-    }
+    assert!(dir.is_dir(), "missing converted guides: {}", dir.display());
     for act in 1..=10 {
         let path = dir.join(format!("act-{act}.toml"));
         let text = std::fs::read_to_string(&path).unwrap();

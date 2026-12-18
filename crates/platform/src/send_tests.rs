@@ -1,44 +1,29 @@
 use super::*;
 use std::cell::RefCell;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 
 #[test]
-fn paste_steps_match_design_order() {
+fn paste_steps_match_design_order_for_each_delay() {
     use Step::{Down, Up, Wait};
-    assert_eq!(
-        paste_steps(100),
-        vec![
-            Down(0x11),
-            Down(0x46),
-            Up(0x46),
-            Wait(10),
-            Up(0x11),
-            Wait(100),
-            Down(0x2E),
-            Up(0x2E),
-            Down(0x11),
-            Down(0x56),
-            Up(0x56),
-            Wait(10),
-            Up(0x11),
-        ]
-    );
-}
-
-#[test]
-fn paste_steps_never_send_enter() {
     for delay in [0, 100, 250] {
-        assert!(
-            paste_steps(delay).iter().all(|step| {
-                !matches!(step, Step::Down(vk) | Step::Up(vk) if *vk == VK_RETURN.0)
-            })
+        assert_eq!(
+            paste_steps(delay),
+            [
+                Down(0x11),
+                Down(0x46),
+                Up(0x46),
+                Wait(10),
+                Up(0x11),
+                Wait(delay),
+                Down(0x2E),
+                Up(0x2E),
+                Down(0x11),
+                Down(0x56),
+                Up(0x56),
+                Wait(10),
+                Up(0x11),
+            ],
         );
     }
-}
-
-#[test]
-fn paste_delay_is_configurable() {
-    assert_eq!(paste_steps(250)[5], Step::Wait(250));
 }
 
 #[test]
