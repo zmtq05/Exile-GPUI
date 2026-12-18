@@ -104,6 +104,22 @@ impl TextInputClipboard {
             }
         }
     }
+
+    pub(super) fn read_text(cx: &mut App) -> impl Future<Output = Option<String>> + use<> {
+        let read = if let Some(io) = cx.try_global::<Self>() {
+            let (result, text) = oneshot::channel();
+            io.submit(ClipboardJob::Read(result), cx);
+            Err(text)
+        } else {
+            Ok(cx.read_from_clipboard().and_then(|item| item.text()))
+        };
+        async move {
+            match read {
+                Ok(text) => text,
+                Err(text) => text.await.ok().flatten(),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

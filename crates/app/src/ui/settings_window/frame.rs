@@ -55,6 +55,7 @@ impl SettingsWindow {
             self.refresh_user_sheets(cx);
         }
         self.diagnostics_feedback.clear();
+        self.guide_transfer_done = None;
         self.shortcut_error = None;
         self.font_open = false;
         self.pending_input_focus = None;

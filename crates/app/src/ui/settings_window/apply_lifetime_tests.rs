@@ -2465,3 +2465,63 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
         })
         .unwrap();
 }
+
+#[test]
+fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
+    let mut app = TestAppContext::single();
+    let (path, _, session) = setup(&mut app, "guide-transfer", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    let search_strings = home.path().join("search_strings.toml");
+    let settings = app.new(|_| {
+        SettingsStore::new(
+            Settings::default(),
+            path.clone(),
+            search_strings,
+            |_| Ok(()),
+        )
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let act2 = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../core/tests/fixtures/guide/valid/act-2.toml"),
+    )
+    .unwrap();
+    let transfer = |app: &mut TestAppContext, clipboard: &str, import: bool| {
+        app.write_to_clipboard(ClipboardItem::new_string(clipboard.into()));
+        handle
+            .update(app, |view, _, cx| view.transfer_guide(import, cx))
+            .unwrap();
+        app.run_until_parked();
+        handle
+            .update(app, |view, _, _| {
+                assert!(view.shortcut_task.is_none());
+                (
+                    view.guide_transfer_done.clone(),
+                    view.shortcut_error.clone(),
+                )
+            })
+            .unwrap()
+    };
+
+    let (done, error) = transfer(&mut app, &act2, true);
+    assert_eq!((done.as_deref(), error), (Some("2막을 가져왔습니다"), None));
+    let written = home.path().join("guide/act-2.toml");
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
+
+    let (done, error) = transfer(&mut app, "sentinel", false);
+    assert_eq!(
+        (done.as_deref(), error),
+        (Some("가이드를 클립보드에 복사했습니다"), None)
+    );
+    let exported = app
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap();
+    assert!(exported.contains(act2.trim_end()));
+
+    let (done, error) = transfer(&mut app, "가이드가 아닌 글", true);
+    assert_eq!(done, None);
+    assert!(error.unwrap().starts_with("클립보드에서 가져오기 실패: "));
+    assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
+    std::fs::remove_file(path).unwrap();
+}
