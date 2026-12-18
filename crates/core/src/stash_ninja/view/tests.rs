@@ -252,7 +252,7 @@ fn requests_follow_the_league_setting() {
     assert_eq!(r.league(""), "");
     assert!(r.begin("currency", "Standard"));
     assert!(!r.begin("currency", "Standard"));
-    assert!(r.finish("currency", "Standard", "Standard", None));
+    assert!(r.finish("currency", "Standard", "Standard", "Standard", None, 0));
     assert!(r.idle());
     assert_eq!(r.league(" Standard "), "Standard");
     assert_eq!(r.league(""), "");
@@ -260,26 +260,33 @@ fn requests_follow_the_league_setting() {
     // A를 받는 중에 B로 바꾸면 B를 새로 받고, 늦게 온 A 응답은 버린다.
     assert!(r.begin("currency", "A"));
     assert!(r.begin("currency", "B"));
-    assert!(!r.finish("currency", "A", "B", None));
+    assert!(!r.finish("currency", "A", "B", "A", None, 0));
     assert!(!r.idle());
-    assert!(r.finish("currency", "B", "B", None));
+    assert!(r.finish("currency", "B", "B", "B", None, 0));
     assert!(r.idle());
 
     // B 캐시가 아직 신선해 B를 따로 받지 않아도, 늦게 온 A 응답은 B를 덮지 않는다.
     assert!(r.begin("currency", "A"));
-    assert!(!r.finish("currency", "A", "B", None));
+    assert!(!r.finish("currency", "A", "B", "A", None, 0));
     assert!(r.idle());
 
-    // 리그 목록을 못 받아 대신 쓴 리그는 빈 설정의 리그로 남기지 않는다.
+    // 리그 목록을 못 받아 대신 쓴 리그는 빈 설정의 리그로 남기지 않고, 그 묶음은 11분 뒤에 다시 묻는다.
     assert!(r.begin("fragments", ""));
-    assert!(r.finish("fragments", "", "", None));
+    assert!(r.finish("fragments", "", "", "Standard", None, 1000));
     assert_eq!(r.league(""), "");
+    assert!(r.waiting("fragments", 1000 + 10 * 60));
+    assert!(!r.waiting("fragments", 1000 + 11 * 60));
+    assert!(!r.waiting("currency", 1000));
 
     // 목록에서 확인한 리그는 이번 실행 동안 빈 설정의 리그가 되고, 다른 묶음도 그대로 쓴다.
+    // 두 묶음을 함께 물었을 때 한쪽이 확인한 리그와 다른 늦은 대체 응답은 버린다.
     assert!(r.begin("currency", ""));
-    assert!(r.finish("currency", "", "", Some("Fate")));
+    assert!(r.begin("runes", ""));
+    assert!(r.finish("currency", "", "", "Fate", Some("Fate"), 2000));
     assert_eq!(r.league(""), "Fate");
+    assert!(!r.finish("runes", "", "", "Standard", None, 2000));
+    assert!(r.idle());
     assert!(r.begin("fragments", ""));
-    assert!(r.finish("fragments", "", "", None));
+    assert!(r.finish("fragments", "", "", "Fate", None, 2000));
     assert_eq!(r.league(""), "Fate");
 }
