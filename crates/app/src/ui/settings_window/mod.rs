@@ -310,7 +310,6 @@ pub struct SettingsWindow {
     modal_scroll: ScrollHandle,
     modal_active_slot: u8,
     poe1: bool,
-    /// 게임 설정의 `output_all_dialogue_to_chat`. 설정 파일을 읽지 못하면 `None`이다.
     dialogue_to_chat: Option<bool>,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,

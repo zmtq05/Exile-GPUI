@@ -9,7 +9,6 @@ use crate::ui::{
     widgets::{self, ButtonKind, is_left_click},
 };
 
-/// 게임 설정 파일에서 대화 출력이 꺼져 있을 때만 보인다. 읽지 못하면 확인할 수 없으므로 숨긴다.
 const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
 
 impl SettingsWindow {

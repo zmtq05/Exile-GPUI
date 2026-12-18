@@ -40,7 +40,7 @@ pub fn parse_game_keys(text: &str) -> GameKeys {
     }
 }
 
-/// 콘텐츠 감지에 필요한 `output_all_dialogue_to_chat`이 켜져 있는지. 값이 없으면 꺼진 것으로 본다.
+/// `output_all_dialogue_to_chat=true`가 있으면 `true`다. 키가 없으면 `false`다.
 pub fn dialogue_to_chat(text: &str) -> bool {
     text.lines().any(|line| {
         line.split_once('=').is_some_and(|(name, value)| {
