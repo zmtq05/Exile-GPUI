@@ -693,10 +693,17 @@ mod transfer {
         fs::read_to_string(fixture(&format!("guide/valid/act-{act}.toml"))).unwrap()
     }
 
+    fn parse_ok(text: &str) -> bool {
+        exile_core::guide::parse_file(Path::new("act.toml"), text).is_ok()
+    }
+
     fn bundle(files: &[(u8, &str)]) -> String {
         files
             .iter()
-            .map(|(act, body)| format!("{SEPARATOR}act-{act}.toml ====\n{body}"))
+            .map(|(act, body)| {
+                let lines = body.split_inclusive('\n').count();
+                format!("{SEPARATOR}act-{act}.toml lines={lines} ====\n{body}")
+            })
             .collect()
     }
 
@@ -852,19 +859,37 @@ mod transfer {
                 1,
             )
         };
-        for act1 in [
-            marker(&format!("{SEPARATOR}정리")),
-            marker(&format!("{SEPARATOR}act-2.toml ====")),
-            marker(&format!("{SEPARATOR}act-1.toml ====")),
-        ] {
-            assert_ne!(act1, valid(1));
+        // 2막: 마을 구간을 [meta]보다 앞에 두고 그 사이에 구분 줄과 같은 주석을 둔다.
+        let town_first = {
+            let act2 = valid(2);
+            let section = act2.find("[[section]]").unwrap();
+            format!(
+                "{}{SEPARATOR}act-2.toml lines=1 ====\n{}",
+                &act2[section..],
+                &act2[..section]
+            )
+        };
+        assert!(parse_ok(&town_first), "the reordered act 2 is a valid file");
+        let cases = [
+            (marker(&format!("{SEPARATOR}정리")), valid(2)),
+            (
+                marker(&format!("{SEPARATOR}act-2.toml lines=3 ====")),
+                valid(2),
+            ),
+            (
+                marker(&format!("{SEPARATOR}act-1.toml lines=1 ====")),
+                valid(2),
+            ),
+            (valid(1), town_first),
+        ];
+        for (act1, act2) in cases {
             let from = Temp::new("separator-comment");
             from.put("user/act-1.toml", &act1);
-            from.put("user/act-2.toml", &valid(2));
+            from.put("user/act-2.toml", &act2);
             let to = Temp::new("separator-comment-import");
             let text = export_text(&from.dirs(false)).unwrap();
             assert_eq!(import(&to, false, &text).unwrap(), [1, 2], "{text}");
-            for (act, body) in [(1, &act1), (2, &valid(2))] {
+            for (act, body) in [(1, &act1), (2, &act2)] {
                 let written = fs::read_to_string(to.2.join(format!("act-{act}.toml"))).unwrap();
                 assert_eq!(written.trim_end(), body.trim_end());
             }
@@ -874,11 +899,15 @@ mod transfer {
     #[test]
     fn mismatched_separator_act_is_rejected() {
         let temp = Temp::new("separator-mismatch");
-        let text = format!("{SEPARATOR}act-3.toml ====\n{}", valid(1));
-        assert!(matches!(
-            import(&temp, false, &text),
-            Err(ImportError::Separators)
-        ));
+        for text in [
+            bundle(&[(3, &valid(1))]),
+            format!("{SEPARATOR}act-1.toml lines=2 ====\n{}", valid(1)),
+        ] {
+            assert!(matches!(
+                import(&temp, false, &text),
+                Err(ImportError::Separators)
+            ));
+        }
         assert!(!temp.2.join("act-1.toml").exists());
     }
 
