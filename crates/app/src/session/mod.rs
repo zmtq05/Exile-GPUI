@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -284,6 +284,18 @@ pub struct Session {
     /// until the player restarts a build for it or picks a slot it can take.
     pending_character: Option<PendingCharacter>,
     pending_tokens: u64,
+    poe2_log_identity: Poe2LogIdentity,
+}
+
+#[derive(Default)]
+struct Poe2LogIdentity {
+    known: HashMap<String, Poe2SlotBinding>,
+    observed: Option<String>,
+}
+
+enum Poe2SlotBinding {
+    Unlinked,
+    BoundTo { slot: u8, epoch: u64 },
 }
 
 struct PendingCharacter {
@@ -414,6 +426,7 @@ impl Session {
             other_characters: Default::default(),
             pending_character: None,
             pending_tokens: 0,
+            poe2_log_identity: Poe2LogIdentity::default(),
         };
         session.refresh_guide_page_warning();
         Ok(session)
@@ -948,12 +961,36 @@ impl Session {
     }
 
     fn bind_character(&mut self, name: &str, level: u32) {
+        if self.game() == Game::Poe2 {
+            self.record_poe2_slot_binding(name, true);
+            self.poe2_log_identity.observed = Some(name.to_owned());
+        }
         let league = self.log_league.clone();
         let runtime = self.bank.current_mut();
         runtime.state.character_name = name.to_owned();
         runtime.state.last_level = Some(level);
         runtime.state.last_league = league;
         runtime.dirty = true;
+    }
+
+    fn record_poe2_slot_binding(&mut self, name: &str, explicit: bool) {
+        let Some(identity) = self.poe2_log_identity.known.get_mut(name) else {
+            return;
+        };
+        if !explicit
+            && let Poe2SlotBinding::BoundTo { slot, epoch } = identity
+            && self.bank.epoch(*slot) == Some(*epoch)
+            && self
+                .bank
+                .entries
+                .get(slot)
+                .is_some_and(|runtime| runtime.state.character_name == name)
+        {
+            return;
+        }
+        let slot = self.bank.active;
+        let epoch = self.bank.epoch(slot).expect("active slot exists");
+        *identity = Poe2SlotBinding::BoundTo { slot, epoch };
     }
 
     pub fn build_plan(&self) -> Option<&BuildPlan> {

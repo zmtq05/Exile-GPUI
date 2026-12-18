@@ -31,7 +31,7 @@ use crate::{
     watch::diagnostics_text,
 };
 
-use super::{NoticeLevel, PatchState, Session, UiNotice, pob_level::pob_level_up};
+use super::{NoticeLevel, PatchState, Poe2SlotBinding, Session, UiNotice, pob_level::pob_level_up};
 
 /// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
 #[derive(Debug, Clone, PartialEq)]
@@ -264,6 +264,56 @@ impl Session {
         )
     }
 
+    fn poe2_log_binding_matches(&self, name: &str) -> bool {
+        match self.poe2_log_identity.known.get(name) {
+            Some(Poe2SlotBinding::Unlinked) => false,
+            Some(Poe2SlotBinding::BoundTo { slot, epoch }) => {
+                *slot == self.bank.active && self.bank.epoch(*slot) == Some(*epoch)
+            }
+            None => true,
+        }
+    }
+
+    fn observe_poe2_level(&mut self, character: &str, new_start: bool) {
+        let bound = self.active_state().character_name.as_str();
+        let will_bind = bound.is_empty();
+        if new_start {
+            if !will_bind {
+                let previous = bound.to_owned();
+                let slot = self.bank.active;
+                let epoch = self.bank.epoch(slot).expect("active slot exists");
+                self.poe2_log_identity
+                    .known
+                    .entry(previous)
+                    .or_insert(Poe2SlotBinding::BoundTo { slot, epoch });
+            }
+            self.poe2_log_identity
+                .known
+                .insert(character.to_owned(), Poe2SlotBinding::Unlinked);
+        } else {
+            if self.poe2_log_identity.known.is_empty()
+                || self.current_area_level.is_none()
+                || self.current_area_safe
+                || self
+                    .last_observed_area
+                    .as_ref()
+                    .is_none_or(|area| !self.pack.names.areas.contains_key(area))
+            {
+                return;
+            }
+            // Level notices do not say whether the name belongs to this client.
+            if !will_bind
+                && character != bound
+                && !self.poe2_log_identity.known.contains_key(character)
+            {
+                return;
+            }
+        }
+        self.poe2_log_identity.observed = Some(character.to_owned());
+        self.pending_character
+            .take_if(|pending| pending.name != character);
+    }
+
     // An anonymous event cannot identify a bound slot during a new-run offer or
     // before the starting character's first level notice. A name can identify the old
     // slot unless the waiting character has the same name.
@@ -272,15 +322,32 @@ impl Session {
         match character {
             Some(name) => {
                 name == bound
+                    && self.poe2_log_binding_matches(name)
                     && self
                         .pending_character
                         .as_ref()
                         .is_none_or(|pending| pending.name != name)
             }
             None => {
-                self.pending_character.is_none() && (!self.awaiting_start_level || bound.is_empty())
+                self.pending_character.is_none()
+                    && (!self.awaiting_start_level || bound.is_empty())
+                    && self
+                        .poe2_log_identity
+                        .observed
+                        .as_deref()
+                        .is_none_or(|name| name == bound && self.poe2_log_binding_matches(name))
             }
         }
+    }
+
+    fn poe2_has_unnamed_reward_owner(&self) -> bool {
+        if self.poe2_log_identity.observed.is_some() || self.poe2_log_identity.known.is_empty() {
+            return true;
+        }
+        let bound = &self.active_state().character_name;
+        self.poe2_log_identity.known.len() == 1
+            && self.poe2_log_identity.known.contains_key(bound)
+            && self.poe2_log_binding_matches(bound)
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
@@ -350,6 +417,7 @@ impl Session {
             } => {
                 if self.game() == Game::Poe2
                     && self.active_slot_tracks(character.as_deref())
+                    && (character.is_some() || self.poe2_has_unnamed_reward_owner())
                     && let Some(area) = &self.last_observed_area
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)
@@ -364,6 +432,9 @@ impl Session {
                 if new_start {
                     self.pending_character = None;
                 }
+                if self.game() == Game::Poe2 {
+                    self.observe_poe2_level(character, new_start);
+                }
                 if let Some(pending) = self
                     .pending_character
                     .as_mut()
@@ -374,16 +445,17 @@ impl Session {
                 }
                 // A new character on a slot that already has one: leave the slot as it is
                 // until the player restarts its build or picks another slot.
-                if new_start && !self.active_state().character_name.is_empty() {
+                let unbound = self.active_state().character_name.is_empty();
+                if new_start && !unbound {
                     self.offer_new_run(character.clone(), *level);
                     return;
                 }
+                if unbound && self.game() == Game::Poe2 {
+                    self.record_poe2_slot_binding(character, false);
+                }
+                let binding_matches = self.poe2_log_binding_matches(character);
                 let runtime = self.bank.current_mut();
-                if runtime.state.character_name.is_empty() || new_start {
-                    runtime.state.character_name.clone_from(character);
-                    // A new character must not inherit the previous one's league.
-                    runtime.state.last_league = None;
-                } else if runtime.state.character_name != *character {
+                if !binding_matches || (!unbound && runtime.state.character_name != *character) {
                     if self.other_characters.insert(character.clone()) {
                         self.notices.push(UiNotice::new(
                             "different-character",
@@ -392,15 +464,11 @@ impl Session {
                         ));
                     }
                     return;
-                } else if self.pack.meta.game == Game::Poe2
-                    && self.pending_character.is_some()
-                    && self.current_area_level.is_some()
-                    && !self.current_area_safe
-                    && let Some(area) = &self.last_observed_area
-                    && self.pack.names.areas.contains_key(area)
-                {
-                    // An unknown area might be safe, so it cannot confirm the owner's return.
-                    self.pending_character = None;
+                }
+                if unbound {
+                    runtime.state.character_name.clone_from(character);
+                    // A new character must not inherit the previous one's league.
+                    runtime.state.last_league = None;
                 }
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {
@@ -757,6 +825,7 @@ impl Session {
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.poe2_log_identity.observed = None;
         self.awaiting_start_level = false;
         self.last_non_town_area = None;
         self.vendor_level = None;

@@ -1094,6 +1094,13 @@ fn named_reward_gain_and_loss_only_apply_to_the_active_character() {
     );
 }
 
+fn reward_test_level(session: &mut Session, character: &str, level: u32) {
+    reward_test_notice(
+        session,
+        &format!("{character}(Fixture) 님이 {level}레벨이 되었습니다"),
+    );
+}
+
 fn reward_test_waiting_for_slot(character: &str) -> Session {
     let mut session = reward_test_session();
     session.guide_enabled = true;
@@ -1182,6 +1189,392 @@ fn rewards_resume_when_the_bound_character_levels_up_in_combat() {
         reward_test_enter(&mut session, "G1_2");
         assert_eq!(session.last_area(), Some(&AreaId::from("G1_2")));
     }
+}
+
+#[test]
+fn resumed_unlinked_character_blocks_unnamed_reward_gain_and_loss() {
+    let mut outcomes = Vec::new();
+    for (initial, notice) in [
+        (false, "You have gained 30 Spirit"),
+        (true, "You have lost 30 Spirit"),
+    ] {
+        let mut session = reward_test_session();
+        session.guide_enabled = true;
+        reward_test_enter(&mut session, "G1_1");
+        reward_test_level(&mut session, "FixtureNext", 1);
+        let offer = session.pending_new_run_token().unwrap();
+        assert_eq!(new_character_notices(&mut session).len(), 1);
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_level(&mut session, "FixtureNext", 3);
+        assert_eq!(session.pending_new_run_token(), Some(offer));
+
+        reward_test_level(&mut session, "FixtureOwner", 13);
+        assert_eq!(session.pending_new_run_token(), None);
+        session.set_permanent_bonus("gembloom", initial).unwrap();
+        reward_test_level(&mut session, "FixtureNext", 4);
+        session.take_slot_saves();
+        reward_test_notice(&mut session, notice);
+        outcomes.push((
+            session
+                .active_state()
+                .permanent_bonuses
+                .contains("gembloom"),
+            session.take_slot_saves().len(),
+        ));
+        assert_eq!(session.active_state().character_name, "FixtureOwner");
+        assert_eq!(
+            session.pending_new_run_token(),
+            None,
+            "do not reopen the offer"
+        );
+    }
+    assert_eq!(outcomes, [(false, 0), (true, 0)]);
+}
+
+#[test]
+fn an_unrecognized_leveler_does_not_block_anonymous_rewards_for_the_owner() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    reward_test_level(&mut session, "FixtureOwner", 13);
+    assert_eq!(session.pending_new_run_token(), None);
+    reward_test_level(&mut session, "FixtureParty", 14);
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+}
+
+#[test]
+fn a_known_return_retires_a_different_offer_without_advancing_its_slot() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let previous_area = session.last_area().cloned();
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_level(&mut session, "FixtureThird", 2);
+    let stale = session.pending_new_run_token().unwrap();
+    for area in ["FixtureTown", "FixtureHideout", "G_fixture_unknown"] {
+        reward_test_enter(&mut session, area);
+        reward_test_level(&mut session, "FixtureNext", 4);
+        assert_eq!(session.pending_new_run_token(), Some(stale), "{area}");
+    }
+
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureParty", 15);
+    assert_eq!(session.pending_new_run_token(), Some(stale));
+    reward_test_level(&mut session, "FixtureNext", 5);
+    assert_eq!(session.pending_new_run_token(), None);
+    assert!(session.start_new_run(stale).is_err());
+
+    reward_test_enter(&mut session, "G1_12");
+    assert_eq!(session.last_area(), previous_area.as_ref());
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+
+    reward_test_level(&mut session, "FixtureOwner", 13);
+    assert!(
+        session.active_state().permanent_bonuses.is_empty(),
+        "no replay"
+    );
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    reward_test_level(&mut session, "FixtureThird", 3);
+    reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+    assert_eq!(session.pending_new_run_token(), None);
+}
+
+#[test]
+fn a_reused_name_requires_its_own_slot_even_after_the_offer_goes_away() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let old_slot = session.active_slot();
+    reward_test_level(&mut session, "FixtureOwner", 13);
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_level(&mut session, "FixtureOwner", 2);
+    let stale = session.pending_new_run_token().unwrap();
+
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureNext", 4);
+    assert_eq!(session.pending_new_run_token(), None);
+    assert!(session.start_new_run(stale).is_err());
+    session.take_slot_saves();
+    reward_test_level(&mut session, "FixtureOwner", 3);
+    assert_eq!(session.active_state().last_level, Some(13));
+    assert!(session.take_slot_saves().is_empty());
+    for notice in [
+        "FixtureOwner님이 정신력 +30을 획득했습니다",
+        "You have gained 30 Spirit",
+    ] {
+        reward_test_notice(&mut session, notice);
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{notice}"
+        );
+    }
+
+    let new_slot = session.add_slot().unwrap();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureOwner", 4);
+    assert_eq!(session.active_state().last_level, Some(4));
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+
+    session.select_slot(old_slot).unwrap();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureOwner", 5);
+    assert_eq!(session.active_state().last_level, Some(13));
+    for notice in [
+        "FixtureOwner님이 정신력 +30을 획득했습니다",
+        "You have gained 30 Spirit",
+    ] {
+        reward_test_notice(&mut session, notice);
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{notice}"
+        );
+    }
+    session.select_slot(new_slot).unwrap();
+    reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
+fn an_owner_is_remembered_after_a_later_character_chooses_another_slot() {
+    for first_start in [true, false] {
+        let mut session = reward_test_session();
+        session.guide_enabled = true;
+        if first_start {
+            session.unbind_character();
+            reward_test_enter(&mut session, "G1_1");
+            reward_test_level(&mut session, "FixtureOwner", 2);
+        }
+        reward_test_enter(&mut session, "G1_1");
+        reward_test_level(&mut session, "FixtureNext", 2);
+        assert!(session.pending_new_run_token().is_some());
+        session.add_slot().unwrap();
+
+        session.reset_log_status();
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "two possible owners"
+        );
+
+        reward_test_level(&mut session, "FixtureNext", 3);
+        reward_test_level(&mut session, "FixtureOwner", 13);
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{first_start}"
+        );
+    }
+}
+
+#[test]
+fn a_known_unlinked_character_can_bind_before_the_next_area_is_observed() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    reward_test_level(&mut session, "FixtureOwner", 13);
+    reward_test_level(&mut session, "FixtureNext", 4);
+    assert_eq!(session.pending_new_run_token(), None);
+    session.add_slot().unwrap();
+    session.reset_log_status();
+    reward_test_level(&mut session, "FixtureNext", 5);
+    assert_eq!(session.active_state().character_name, "FixtureNext");
+    assert_eq!(session.active_state().last_level, Some(5));
+
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session.active_state().permanent_bonuses.is_empty(),
+        "observation is still unknown"
+    );
+
+    reward_test_level(&mut session, "FixtureNext", 6);
+    assert_eq!(session.active_state().last_level, Some(6));
+    for (notice, acquired) in [
+        ("You have gained 30 Spirit", true),
+        ("You have lost 30 Spirit", false),
+    ] {
+        reward_test_notice(&mut session, notice);
+        assert_eq!(
+            session
+                .active_state()
+                .permanent_bonuses
+                .contains("gembloom"),
+            acquired,
+            "{notice}"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_binding_cannot_take_over_a_live_same_name_slot() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let chosen = session.add_slot().unwrap();
+    session.add_slot().unwrap();
+    reward_test_enter(&mut session, "G1_12");
+    session.take_slot_saves();
+    reward_test_level(&mut session, "FixtureNext", 4);
+    assert!(session.active_state().character_name.is_empty());
+    assert_eq!(session.active_state().last_level, None);
+    assert!(session.take_slot_saves().is_empty());
+    for notice in [
+        "FixtureNext님이 정신력 +30을 획득했습니다",
+        "You have gained 30 Spirit",
+    ] {
+        reward_test_notice(&mut session, notice);
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{notice}"
+        );
+    }
+    session.select_slot(chosen).unwrap();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureNext", 5);
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+}
+
+#[test]
+fn a_reused_slot_number_needs_a_fresh_binding_for_rewards() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    let slot = session.add_slot().unwrap();
+    let old_epoch = session.slot_epoch(slot);
+    session.delete_slot(slot).unwrap();
+    assert_eq!(session.add_slot().unwrap(), slot);
+    assert_ne!(session.slot_epoch(slot), old_epoch);
+
+    session.reset_log_status();
+    reward_test_enter(&mut session, "FixtureTown");
+    reward_test_level(&mut session, "FixtureNext", 4);
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    reward_test_level(&mut session, "FixtureNext", 5);
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+
+    session.unbind_character();
+    reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+    reward_test_level(&mut session, "FixtureNext", 6);
+    reward_test_notice(&mut session, "You have lost 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
+fn a_log_reset_does_not_unlock_unnamed_rewards_for_a_known_other_character() {
+    let mut session = reward_test_waiting_for_slot("FixtureNext");
+    reward_test_level(&mut session, "FixtureOwner", 13);
+    reward_test_level(&mut session, "FixtureNext", 4);
+    session.reset_log_status();
+    reward_test_level(&mut session, "FixtureOwner", 14);
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    reward_test_level(&mut session, "FixtureOwner", 15);
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+}
+
+#[test]
+fn an_ordinary_first_character_still_tracks_rewards_after_a_log_reset() {
+    let mut session = reward_test_session();
+    session.unbind_character();
+    session.guide_enabled = true;
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_level(&mut session, "FixtureOwner", 2);
+    assert_eq!(session.active_state().character_name, "FixtureOwner");
+    assert_eq!(session.pending_new_run_token(), None);
+
+    session.reset_log_status();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+}
+
+#[test]
+fn a_first_start_in_an_empty_slot_can_still_collide_with_an_inactive_name() {
+    let mut session = reward_test_session();
+    let old_slot = session.active_slot();
+    session.guide_enabled = true;
+    session.add_slot().unwrap();
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_level(&mut session, "FixtureOwner", 2);
+    assert_eq!(session.active_state().character_name, "FixtureOwner");
+    assert_eq!(session.pending_new_run_token(), None);
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
+
+    session.select_slot(old_slot).unwrap();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_level(&mut session, "FixtureOwner", 3);
+    assert_eq!(session.active_state().last_level, Some(12));
+    for notice in [
+        "FixtureOwner님이 정신력 +30을 획득했습니다",
+        "You have gained 30 Spirit",
+    ] {
+        reward_test_notice(&mut session, notice);
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{notice}"
+        );
+    }
+}
+
+#[test]
+fn initial_unbound_slot_still_accepts_unnamed_rewards() {
+    let mut session = reward_test_session();
+    session.unbind_character();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    assert!(
+        session
+            .active_state()
+            .permanent_bonuses
+            .contains("gembloom")
+    );
 }
 
 #[test]
