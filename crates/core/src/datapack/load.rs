@@ -24,7 +24,11 @@ pub enum LoadError {
     #[error("데이터 팩 파일이 없습니다: {}", file.display())]
     Missing { file: PathBuf },
     #[error("데이터 팩 파일을 읽을 수 없습니다: {} ({message})", file.display())]
-    Io { file: PathBuf, message: String },
+    Io {
+        file: PathBuf,
+        kind: ErrorKind,
+        message: String,
+    },
     #[error("데이터 팩 JSON이 깨졌습니다: {}:{line}:{column} ({message})", file.display())]
     Parse {
         file: PathBuf,
@@ -147,8 +151,9 @@ fn read_text(file: &Path) -> Result<String, LoadError> {
         ErrorKind::NotFound => LoadError::Missing {
             file: file.to_owned(),
         },
-        _ => LoadError::Io {
+        kind => LoadError::Io {
             file: file.to_owned(),
+            kind,
             message: e.to_string(),
         },
     })

@@ -62,7 +62,7 @@ use crate::{
     save_queue::{SaveQueue, SaveTracker},
     session::{CopyNoticeAction, DisplayedStep, NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
-    startup_messages::guide_startup_error,
+    startup_messages::{GuideErrorSource, guide_startup_error},
     tree_cache::TreeLoaded,
     ui::{
         acquire_popup::Input as AcquireInput,
@@ -913,9 +913,15 @@ fn load_startup_files(
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
         Err(diagnostics) if guide_enabled => {
-            return Err(
-                guide_startup_error(&diagnostics_text(&diagnostics), guide_dir.is_some()).into(),
-            );
+            let user_copy = diagnostics
+                .iter()
+                .any(|d| d.file.starts_with(&dirs.user_guide));
+            let source = GuideErrorSource {
+                custom_dir: guide_dir.is_some(),
+                user_copy,
+                pack: !user_copy || diagnostics.iter().any(|d| d.file.starts_with(&pack.dir)),
+            };
+            return Err(guide_startup_error(&diagnostics_text(&diagnostics), source).into());
         }
         Err(diagnostics) => {
             log::warn!(

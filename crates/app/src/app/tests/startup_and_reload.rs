@@ -242,7 +242,15 @@ fn missing_home_pack_error_explains_automatic_and_manual_install() {
     for (game, folder) in [(Game::Poe1, "datapack"), (Game::Poe2, "datapack-poe2")] {
         let default_dir = paths::datapack_dir(&exe_dir, &home, game);
         let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
-        let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
+        let error = startup_pack_error(
+            pack.unwrap_err(),
+            pack_dir,
+            &exe_dir,
+            &home,
+            game,
+            None,
+            true,
+        );
         let text = format!("{error:#}");
         assert!(text.starts_with("사용자 폴더: 데이터 팩 파일이 없습니다 (meta.json). 앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
         assert!(text.contains(&format!(
@@ -263,7 +271,15 @@ fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
     std::fs::create_dir_all(&bundled).unwrap();
     let default_dir = paths::datapack_dir(&exe_dir, &home, game);
     let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
-    let error = startup_pack_error(pack.unwrap_err(), pack_dir, &exe_dir, &home, game, None);
+    let error = startup_pack_error(
+        pack.unwrap_err(),
+        pack_dir,
+        &exe_dir,
+        &home,
+        game,
+        None,
+        false,
+    );
     let text = format!("{error:#}");
     assert_eq!(
         text,
@@ -290,6 +306,7 @@ fn newer_startup_pack_error_recommends_updating_the_program() {
         temp.path(),
         game,
         None,
+        false,
     );
     assert!(format!("{error:#}").ends_with(
         ". 이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
