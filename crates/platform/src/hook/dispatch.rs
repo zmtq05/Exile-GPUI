@@ -577,7 +577,17 @@ impl Dispatcher {
         match binding.kind {
             BindingKind::ShortLong | BindingKind::HoldTap => {
                 let raw = if pressed { RawKey::Down } else { RawKey::Up };
-                let result = self.machine(binding.action)?.on_event(raw, time);
+                let machine = self.machine(binding.action)?;
+                // 길게 누름이 이미 나간 Omni는 떼기도 알린다. 누르는 동안만 보이는
+                // 에센스 표(상류 `omni-key.ahk:62`)가 마을·은신처에서도 닫혀야 한다.
+                if !pressed && binding.action == ActionKey::Omni && machine.is_hold_open() {
+                    machine.reset();
+                    return Some(Action {
+                        key: ActionKey::Omni,
+                        phase: ActionPhase::Release,
+                    });
+                }
+                let result = machine.on_event(raw, time);
                 if pressed && binding.action == ActionKey::Omni {
                     Some(Action {
                         key: ActionKey::Omni,

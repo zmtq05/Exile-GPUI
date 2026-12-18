@@ -180,6 +180,79 @@ fn poe2_notes(korean: &str, english: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// PoE1 에센스 장비별 효과. `tools/essences/poe1.py`가 RePoE 한국어 추출본에서 만든다.
+const POE1_TABLE: &str = include_str!("../data/essences-poe1.txt");
+
+/// PoE1 에센스 위에서 Omni를 누르는 동안 띄우는 표 한 줄. 상류 `EssenceTooltip`처럼
+/// 지금 등급 효과를 보이고, 다음 등급에만 있는 장비 줄은 `current`가 비어 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EssenceRow {
+    pub label: String,
+    pub current: Option<String>,
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EssenceTable {
+    pub rows: Vec<EssenceRow>,
+}
+
+fn poe1_english<'a>(item: &'a ItemText, pack: &'a DataPack) -> &'a str {
+    pack.base_by_ko(&item.name)
+        .or_else(|| item.base.as_deref().and_then(|name| pack.base_by_ko(name)))
+        .map_or(item.name.as_str(), |base| base.en.as_str())
+}
+
+/// 상류 `omni-key.ahk:282`·`qol tools.ahk:392`의 PoE1 에센스 표. 등급이 붙은 계열만 표가 있고
+/// 특수 에센스와 타락의 잔재는 상류처럼 없다.
+pub fn poe1_table(item: &ItemText, pack: &DataPack) -> Option<EssenceTable> {
+    match pack.meta.game {
+        Game::Poe1 => poe1_table_for(poe1_english(item, pack)),
+        Game::Poe2 => None,
+    }
+}
+
+/// 영어 이름(`Wailing Essence of Hatred`)으로 표를 찾는다.
+pub fn poe1_table_for(english: &str) -> Option<EssenceTable> {
+    let lower = english.trim().to_ascii_lowercase();
+    let (tier, family) = lower.split_once(" essence of ")?;
+    let tier = TIERS
+        .iter()
+        .position(|label| label.eq_ignore_ascii_case(tier))?;
+    let lines = POE1_TABLE
+        .lines()
+        .skip_while(|line| {
+            !line
+                .strip_prefix('@')
+                .is_some_and(|name| name.eq_ignore_ascii_case(family))
+        })
+        .skip(1)
+        .take_while(|line| !line.starts_with('@'));
+    let text = |fields: &[&str], index: usize| {
+        fields
+            .get(index + 1)
+            .filter(|text| !text.is_empty())
+            .map(|text| (*text).to_owned())
+    };
+    let rows: Vec<EssenceRow> = lines
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('|').collect();
+            let current = text(&fields, tier);
+            let next = text(&fields, tier + 1);
+            (current.is_some() || next.is_some()).then(|| EssenceRow {
+                label: fields[0].to_owned(),
+                current,
+                next,
+            })
+        })
+        .collect();
+    // 상류처럼 지금 등급 줄을 먼저, 다음 등급에만 있는 줄을 그 뒤에 둔다.
+    let (mut rows, added): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(|row| row.current.is_some());
+    rows.extend(added);
+    (!rows.is_empty()).then_some(EssenceTable { rows })
+}
+
 pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
     match pack.meta.game {
         Game::Poe1 => {}
@@ -189,10 +262,7 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
             return poe2_notes(korean, english);
         }
     }
-    let name = pack
-        .base_by_ko(&item.name)
-        .or_else(|| item.base.as_deref().and_then(|name| pack.base_by_ko(name)))
-        .map_or(item.name.as_str(), |base| base.en.as_str());
+    let name = poe1_english(item, pack);
     if name.eq_ignore_ascii_case("Remnant of Corruption") {
         return vec![
             "에센스에 갇힌 몬스터를 타락시키던 화폐입니다.".into(),
@@ -236,7 +306,72 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::poe2_notes;
+    use super::{EssenceRow, EssenceTable, POE1_TABLE, TIERS, poe1_table_for, poe2_notes};
+
+    fn row(label: &str, current: Option<&str>, next: Option<&str>) -> EssenceRow {
+        EssenceRow {
+            label: label.into(),
+            current: current.map(Into::into),
+            next: next.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn poe1_table_shows_current_tier_and_next_tier_per_slot() {
+        let table = poe1_table_for("Wailing Essence of Hatred").expect("증오 표");
+        assert_eq!(table.rows.len(), 4);
+        assert_eq!(
+            table.rows[2],
+            row(
+                "방어구, 화살통, 허리띠",
+                Some("냉기 저항 +(24-29)%"),
+                Some("냉기 저항 +(36-41)%"),
+            )
+        );
+        let top = poe1_table_for("DEAFENING ESSENCE OF HATRED").expect("최고 등급");
+        assert!(top.rows.iter().all(|row| row.next.is_none()));
+    }
+
+    #[test]
+    fn poe1_table_puts_next_tier_only_slots_last() {
+        // 열성 계열은 Wailing 등급부터 있다.
+        let table = poe1_table_for("Weeping Essence of Zeal").expect("열성 표");
+        assert!(table.rows.iter().all(|row| row.current.is_none()));
+        let EssenceTable { rows } = poe1_table_for("Wailing Essence of Zeal").expect("열성 표");
+        assert_eq!(
+            rows[0],
+            row(
+                "활, 마법봉",
+                Some("공격 속도 (11-12)% 증가"),
+                Some("공격 속도 (13-14)% 증가")
+            )
+        );
+    }
+
+    #[test]
+    fn poe1_table_skips_specials_remnant_and_unknown_names() {
+        for name in [
+            "Essence of Hysteria",
+            "Remnant of Corruption",
+            "Loud Essence of Hatred",
+            "Deafening Essence of Nothing",
+        ] {
+            assert_eq!(poe1_table_for(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn poe1_table_data_has_seven_tiers_per_row() {
+        let mut families = 0;
+        for line in POE1_TABLE.lines().filter(|line| !line.starts_with('#')) {
+            if line.starts_with('@') {
+                families += 1;
+            } else {
+                assert_eq!(line.split('|').count(), TIERS.len() + 1, "{line}");
+            }
+        }
+        assert_eq!(families, 20);
+    }
 
     #[test]
     fn poe2_essence_preserves_english_aliases_and_first_matching_row() {

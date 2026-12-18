@@ -717,6 +717,8 @@ pub(super) fn start(
             acquire: None,
             gem_links: None,
             gem_links_seen: Default::default(),
+            essence_table: None,
+            omni_down: false,
             gem_cut: None,
             item_menu: None,
             map_info: None,
