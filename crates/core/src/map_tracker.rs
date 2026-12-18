@@ -1142,12 +1142,14 @@ impl MapTracker {
         self.history_seeded_or_reset = true;
     }
 
-    pub fn seed_history(&mut self, mut runs: Vec<MapRunRecord>) -> bool {
-        if self.history_seeded_or_reset || !self.recent_runs.is_empty() || runs.is_empty() {
+    /// 저장한 기록을 최근 목록 뒤에 붙인다. 기록을 읽는 동안 끝낸 판은 파일에 아직 쓰지 않았으므로
+    /// 앞에 그대로 두어도 겹치지 않는다. 세션을 초기화한 뒤에는 붙이지 않는다.
+    pub fn seed_history(&mut self, runs: Vec<MapRunRecord>) -> bool {
+        if self.history_seeded_or_reset || runs.is_empty() {
             return false;
         }
-        runs.truncate(MAX_RECENT_RUNS);
-        self.recent_runs = runs;
+        self.recent_runs.extend(runs);
+        self.recent_runs.truncate(MAX_RECENT_RUNS);
         self.history_seeded_or_reset = true;
         true
     }
