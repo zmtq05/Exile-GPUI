@@ -14,7 +14,8 @@ use exile_platform::{
     window::{self, WindowMode},
 };
 use gpui::{
-    AnyElement, App, AsyncApp, Bounds, Context, ElementId, Pixels, Render, Window, div, prelude::*,
+    AnyElement, App, AsyncApp, Bounds, Context, ElementId, Pixels, Render, ScrollHandle, Window,
+    div, prelude::*,
 };
 
 use super::{
@@ -62,6 +63,9 @@ pub struct EssenceTableView {
     rows: Vec<EssenceRow>,
     hovered: Option<usize>,
     scale: f32,
+    /// 표 높이의 상한(물리 픽셀). 게임보다 큰 표는 스크롤한다.
+    max_height: Option<u32>,
+    scroll: ScrollHandle,
     measured: Rc<Cell<PhysicalSize>>,
     placed: Rc<Cell<Option<Placed>>>,
 }
@@ -72,9 +76,16 @@ impl EssenceTableView {
             rows: table.rows,
             hovered: None,
             scale,
+            max_height: None,
+            scroll: ScrollHandle::new(),
             measured: Rc::default(),
             placed: Rc::default(),
         }
+    }
+
+    pub fn with_max_height(mut self, max_height: u32) -> Self {
+        self.max_height = Some(max_height);
+        self
     }
 
     pub fn hover(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
@@ -117,6 +128,7 @@ impl EssenceTableView {
                     .child(row.label.clone())
                     .into_any_element(),
                 cell()
+                    .debug_selector(move || format!("essence-value-{index}"))
                     .text_color(theme::DIM_TEXT)
                     .child(next)
                     .into_any_element(),
@@ -140,6 +152,7 @@ impl EssenceTableView {
             label.into_any_element()
         };
         let value = cell()
+            .debug_selector(move || format!("essence-value-{index}"))
             .flex()
             .flex_col()
             .child(current)
@@ -160,10 +173,26 @@ impl Render for EssenceTableView {
                 .enumerate()
                 .flat_map(|(index, row)| self.cells(index, row, theme, cx)),
         );
+        let body = div()
+            .id("essence-table-scroll")
+            .debug_selector(|| "essence-table-scroll".into())
+            .child(table);
+        // 창이 표 크기로 줄어들어도 표가 따라 눌리지 않아야 커진 줄을 잴 수 있다.
         let panel = widgets::panel_frame(theme, scale)
+            .debug_selector(|| "essence-table".into())
+            .flex_shrink_0()
             .gap_0()
             .p(theme.px(4., scale))
-            .child(table);
+            .pr(theme::px(widgets::TRACK_WIDTH, scale))
+            .when_some(self.max_height, |panel, height| {
+                panel.max_h(theme::px(height as f32, scale))
+            })
+            .child(widgets::scroll_area_in_gutter(
+                body,
+                &self.scroll,
+                "essence-table",
+                scale,
+            ));
         let measured = Rc::clone(&self.measured);
         let placed = Rc::clone(&self.placed);
         div()
@@ -203,6 +232,7 @@ impl EssenceTableWindow {
         cursor: PhysicalPoint,
         pid: u32,
     ) -> anyhow::Result<Self> {
+        let view = view.with_max_height(client.height);
         let measured = Rc::clone(&view.measured);
         let placed = Rc::clone(&view.placed);
         let opened = cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| view))?;
@@ -240,9 +270,51 @@ impl EssenceTableWindow {
 
 #[cfg(test)]
 mod tests {
-    use exile_core::geometry::{PhysicalPoint, PhysicalRect, PhysicalSize};
+    use exile_core::{
+        essence::poe1_table_for,
+        geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
+    };
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
-    use super::{first_rect, resized_rect};
+    use super::{EssenceTableView, first_rect, resized_rect};
+    use crate::ui::theme::{self, Theme};
+
+    #[test]
+    fn table_taller_than_the_game_scrolls_to_its_last_row() {
+        let app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 48,
+                overlay_opacity: 100,
+            })
+        });
+        let table = poe1_table_for("Shrieking Essence of Zeal").unwrap();
+        assert_eq!(table.rows.len(), 11);
+        let last = "essence-value-10";
+        let mut app = app;
+        let (_, cx) =
+            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_height(300));
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("essence-table").unwrap();
+        let list = cx.debug_bounds("essence-table-scroll").unwrap();
+        let track = cx.debug_bounds("essence-table-scrollbar").unwrap();
+        let is_visible = |cx: &mut VisualTestContext| {
+            cx.debug_bounds(last)
+                .is_some_and(|row| list.contains(&row.center()))
+        };
+        assert!(panel.size.height <= px(300.));
+        assert!(track.right() <= panel.right());
+        assert!(!is_visible(cx));
+
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert!(is_visible(cx));
+    }
 
     const CLIENT: PhysicalRect = PhysicalRect {
         x: 100,
