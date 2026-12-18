@@ -72,6 +72,9 @@ impl CsvBatch {
 
     fn append_newer(&mut self, newer: CsvBatch) {
         debug_assert!(newer.partial.is_none());
+        if self.header.is_empty() {
+            self.header = newer.header;
+        }
         self.rows.push_str(&newer.rows);
         self.edits.extend(newer.edits);
     }
@@ -631,6 +634,25 @@ mod tests {
             .map(|done| done.result)
             .collect();
         assert_eq!(csv_results, [Err(CSV_EDIT_SKIPPED.into())]);
+    }
+
+    #[test]
+    fn rows_queued_after_an_edit_keep_their_header_for_a_new_file() {
+        let dir = TempDir::new();
+        let path = dir.0.join("map-runs.csv");
+        let (tx, _rx) = async_channel::unbounded();
+        let paused = PausedQueue::start(tx);
+        paused.queue.request(dir.0.join("slot.json"), Vec::new());
+        paused.wait_for_write();
+        paused.queue.edit_csv(path.clone(), replace("missing", "x"));
+        paused
+            .queue
+            .append_csv(path.clone(), campaign_csv("new,1:00\n"));
+        drop(paused);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "\u{FEFF}date,total\nnew,1:00\n"
+        );
     }
 
     #[test]
