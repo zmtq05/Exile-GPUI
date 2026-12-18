@@ -243,7 +243,6 @@ pub(super) fn apply_sampled_log_event(
     sample: Option<(Instant, bool, Option<Duration>)>,
 ) -> bool {
     let area_logged = matches!(event, LogEvent::AreaGenerated { .. });
-    let was_start = session.in_start_area();
     if area_logged && let Some((at, foreground, input_age)) = sample {
         session.sample_campaign_timer(at, foreground, input_age);
     }
@@ -256,7 +255,7 @@ pub(super) fn apply_sampled_log_event(
         "log applied: max={max} display={display} area={}",
         session.last_area().map_or("-", |a| a.0.as_str())
     );
-    area_logged && !was_start && session.in_start_area() && session.guide_paused()
+    session.take_slot_select_request()
 }
 
 pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) -> bool {

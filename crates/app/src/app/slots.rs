@@ -29,6 +29,7 @@ pub enum ImportOrigin {
 struct ImportJob {
     token: ImportToken,
     origin: ImportOrigin,
+    selection_generation: u64,
     _task: Task<()>,
 }
 
@@ -173,6 +174,7 @@ impl SlotOverlay {
         *job = Some(ImportJob {
             token,
             origin,
+            selection_generation: session.slot_selection_generation(),
             _task: spawn(token),
         });
         Ok(token)
@@ -192,7 +194,12 @@ impl SlotOverlay {
         else {
             return Ok(None);
         };
-        let Some(ImportJob { origin, .. }) = job.take_if(|job| job.token == token) else {
+        let Some(ImportJob {
+            origin,
+            selection_generation,
+            ..
+        }) = job.take_if(|job| job.token == token)
+        else {
             return Ok(None);
         };
         if !session.import_is_current(token) {
@@ -211,7 +218,11 @@ impl SlotOverlay {
             Ok(imported) => Ok(imported),
         };
         let summary = session.try_finish_import(token, import, stamp)?;
-        if origin == ImportOrigin::Guide && token.is_new && summary.is_some() {
+        if origin == ImportOrigin::Guide
+            && token.is_new
+            && summary.is_some()
+            && selection_generation == session.slot_selection_generation()
+        {
             session.select_slot(token.slot)?;
             self.close(session);
         }

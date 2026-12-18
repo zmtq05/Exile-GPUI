@@ -3803,6 +3803,112 @@ fn start_area_signal_requires_bound_slot_and_fresh_entry() {
     }
 }
 
+fn resumed_start_session() -> Session {
+    let (mut pack, guide) = app_fixtures();
+    Arc::get_mut(&mut pack).unwrap().meta.game = Game::Poe2;
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "Owner".into(),
+            level: 5,
+        },
+        0,
+    );
+    assert!(sample_area(&mut session, "G1_1", 1));
+    session.select_slot(1).unwrap();
+    assert!(!session.guide_paused());
+    session
+}
+
+fn sample_area(session: &mut Session, area: &str, seed: u64) -> bool {
+    apply_sampled_log_event(
+        session,
+        &LogEvent::AreaGenerated {
+            area: area.into(),
+            level: 1,
+            seed: Some(seed),
+        },
+        0,
+        None,
+        None,
+    )
+}
+
+#[test]
+fn start_area_mismatch_protects_resumed_owner() {
+    let mut session = resumed_start_session();
+    session.set_campaign_timer_enabled(true);
+    assert!(session.toggle_campaign_timer(|| "fixture".into()).unwrap());
+    let owner = session.active_state().clone();
+    let last_area = session.last_area().cloned();
+    let requested = apply_sampled_log_event(
+        &mut session,
+        &LogEvent::LevelUp {
+            character: "Next".into(),
+            level: 2,
+        },
+        0,
+        None,
+        None,
+    );
+    assert!(
+        session
+            .take_notices()
+            .iter()
+            .any(|notice| notice.key == "different-character")
+    );
+    assert!(requested);
+    assert!(session.guide_paused());
+    assert!(!sample_area(&mut session, "1_2_town", 2));
+    assert_eq!(session.last_area(), last_area.as_ref());
+    assert_eq!(session.active_state(), &owner);
+}
+
+#[test]
+fn start_area_changed_seed_reopens_picker() {
+    let mut session = resumed_start_session();
+    assert!(!sample_area(&mut session, "G1_1", 1));
+    assert!(!session.guide_paused());
+    assert!(sample_area(&mut session, "G1_1", 2));
+    assert!(session.guide_paused());
+}
+
+#[test]
+fn late_guide_import_preserves_newer_selection() {
+    let mut session = reconnect_session(SlotState::default());
+    let mut imports = SlotOverlay::default();
+    imports.open(&mut MenuState::default(), &mut PasteState::default());
+    let token = imports
+        .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
+            gpui::Task::ready(())
+        })
+        .unwrap();
+    assert_eq!(token.slot, 3);
+    session.select_slot(2).unwrap();
+    let selected = session.active_state().clone();
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    assert!(
+        imports
+            .finish_import(
+                &mut session,
+                token,
+                Ok(ImportedPob {
+                    raw: raw.into(),
+                    pob
+                }),
+                "fixture"
+            )
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(session.raw_pob(3), Some(raw));
+    assert_eq!(session.active_slot(), 2);
+    assert_eq!(session.active_state(), &selected);
+    assert!(imports.is_open());
+}
+
 #[test]
 fn paused_picker_resumes_only_after_successful_guide_import() {
     let mut session = reconnect_session(SlotState {

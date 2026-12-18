@@ -198,14 +198,20 @@ impl Session {
         self.guide_paused
     }
 
+    pub(crate) fn take_slot_select_request(&mut self) -> bool {
+        std::mem::take(&mut self.slot_select_requested)
+    }
+
     fn pause_guide(&mut self) {
         self.stop_campaign_timer();
         self.clear_vendor_alert();
         self.guide_paused = true;
+        self.slot_select_requested = true;
     }
 
     pub(super) fn resume_guide(&mut self) {
         self.guide_paused = false;
+        self.slot_select_requested = false;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -289,10 +295,12 @@ impl Session {
                 || (self.guide_enabled && !self.active_state().character_name.is_empty())
         );
         match e {
-            LogEvent::AreaGenerated { area, level, .. } => {
+            LogEvent::AreaGenerated { area, level, seed } => {
                 self.area_generation += 1;
                 let entering_start = Self::is_start_area(self.game(), area)
-                    && self.last_observed_area.as_ref() != Some(area);
+                    && (self.last_observed_area.as_ref() != Some(area)
+                        || (seed.is_some() && self.last_observed_area_seed != *seed));
+                self.last_observed_area_seed = *seed;
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
@@ -378,6 +386,9 @@ impl Session {
                             "다른 캐릭터가 레벨업했습니다",
                             NoticeLevel::Info,
                         ));
+                    }
+                    if self.guide_enabled && self.in_start_area() {
+                        self.pause_guide();
                     }
                     return;
                 }
@@ -740,6 +751,8 @@ impl Session {
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.last_observed_area_seed = None;
+        self.slot_select_requested = false;
         self.last_non_town_area = None;
         self.vendor_level = None;
         self.current_area_level = None;
