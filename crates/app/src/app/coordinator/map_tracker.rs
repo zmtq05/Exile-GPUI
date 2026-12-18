@@ -28,9 +28,9 @@ pub(super) fn enqueue_map_runs(
     tracker: &mut MapTracker,
     path: &Path,
     queue: &SaveQueue,
-    enabled: bool,
+    history_read: bool,
 ) {
-    if !enabled {
+    if !history_read {
         return;
     }
     for csv in tracker.take_finished_csv() {
@@ -345,13 +345,14 @@ impl Coordinator {
     }
 
     /// Holds finished rows until the saved history is read, so no row is counted twice.
+    /// Rows finished before the tracker was turned off are still written.
     pub(super) fn flush_map_runs(&mut self) {
         if let Some(queue) = self.saves.queue.borrow().as_ref() {
             enqueue_map_runs(
                 &mut self.map.tracker,
                 &self.map.runs_file,
                 queue,
-                self.settings.map_tracker.enabled && self.map.history.is_none(),
+                self.map.history.is_none(),
             );
         }
     }

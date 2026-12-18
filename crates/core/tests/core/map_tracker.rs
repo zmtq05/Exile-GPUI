@@ -1411,3 +1411,30 @@ fn saved_history_stats_merge_with_runs_finished_before_loading() {
     assert!(tracker.finish_active(now, true, INPUT));
     assert_eq!(tracker.snapshot().history.areas[1].runs, 2);
 }
+
+#[test]
+fn discarding_the_active_run_keeps_finished_runs_and_writes_nothing() {
+    let mut names = Names::default();
+    add_area(&mut names, MAP, "가짜데이터팩맵", false);
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let mut tracker = MapTracker::new();
+
+    assert!(log(&mut tracker, &names, at(0), area(MAP, Some(1))));
+    assert!(log(&mut tracker, &names, at(60), area(MAP, Some(2))));
+    let finished = tracker.take_finished_csv();
+    assert_eq!(finished.len(), 1);
+    let before = tracker.snapshot();
+    assert!(before.current.is_some());
+
+    assert!(tracker.discard_active());
+    assert!(!tracker.has_active());
+    assert!(!tracker.is_ticking());
+    assert!(!tracker.discard_active());
+    let after = tracker.snapshot();
+    assert!(after.current.is_none());
+    assert_eq!(after.recent_runs, before.recent_runs);
+    assert_eq!(after.stats, before.stats);
+    assert!(!tracker.finish_active(at(120), true, INPUT));
+    assert!(tracker.take_finished_csv().is_empty());
+}

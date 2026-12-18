@@ -24,7 +24,6 @@ use std::{
 use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
-    game::Game,
     geometry::{PhysicalRect, PhysicalSize},
     map_tracker::{
         LeagueMechanic, MAX_RECENT_RUNS, MapHistoryStats, MapRunRecord, MapTracker,
@@ -112,21 +111,6 @@ impl MapHistoryLoad {
         });
         Self { task, rx }
     }
-}
-
-/// 진행 중인 판도 기록도 없는 새 맵 트래커를 설정대로 만든다.
-fn new_map_tracker(game: Game, settings: &Settings) -> MapTracker {
-    let mut tracker = MapTracker::for_game(game);
-    tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
-    tracker.set_untracked_mechanics(
-        settings
-            .map_tracker
-            .untracked_mechanics
-            .iter()
-            .filter_map(|id| LeagueMechanic::from_id(id))
-            .collect(),
-    );
-    tracker
 }
 
 struct AttachmentHealth {
@@ -635,7 +619,16 @@ pub(super) fn start(
     let mut menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
     menu_state
         .set_essence_tooltip(settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip);
-    let map_tracker = new_map_tracker(game, &settings);
+    let mut map_tracker = MapTracker::for_game(game);
+    map_tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
+    map_tracker.set_untracked_mechanics(
+        settings
+            .map_tracker
+            .untracked_mechanics
+            .iter()
+            .filter_map(|id| LeagueMechanic::from_id(id))
+            .collect(),
+    );
     let build_coordinator = move |hwnds: [Hwnd; 7], tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
