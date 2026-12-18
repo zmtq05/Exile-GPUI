@@ -51,8 +51,13 @@ impl SettingsWindow {
             ),
             LoadState::Broken { message } => content
                 .child(
-                    ui.error(message.clone())
-                        .debug_selector(|| "search-broken".into()),
+                    widgets::settings_notice(false, ui.theme, ui.scale)
+                        .debug_selector(|| "search-broken".into())
+                        .child(
+                            div()
+                                .debug_selector(|| format!("search-broken-message:{message}"))
+                                .child(message.clone()),
+                        ),
                 )
                 .child(ui.row().child(ui.button(
                     "search-reload",

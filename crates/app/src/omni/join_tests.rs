@@ -913,7 +913,7 @@ fn shortlong_waits_for_short_or_long_when_not_item_or_tree() {
 }
 
 #[test]
-fn coast_fallback_opens_guide_select() {
+fn guide_select_fallback_opens_guide_select_after_no_match() {
     let request = join(
         OmniProfile::Immediate,
         None,

@@ -297,17 +297,10 @@ fn quick_add_creates_and_reuses_the_universal_list() {
 fn broken_file_displays_diagnostic_and_can_reload() {
     let broken = "[[list]]\nid = [";
     let mut editor = Editor::open(Some(broken));
-    let diagnostic = SearchStrings::parse(&editor.path, broken).unwrap_err();
     assert!(editor.shows("search-broken"));
-    editor.view.read_with(editor.cx, |view, _| {
-        assert_eq!(
-            view.search_load_error().unwrap(),
-            format!(
-                "search_strings.toml:{}:{} {}",
-                diagnostic.line, diagnostic.column, diagnostic.message,
-            )
-        );
-    });
+    assert!(
+        editor.shows("search-broken-message:search_strings.toml:2:7 unclosed array, expected `]`")
+    );
     assert!(!editor.shows("search-save"));
     assert!(!editor.shows("search-add-list"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), broken);

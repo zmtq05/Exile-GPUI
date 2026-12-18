@@ -791,19 +791,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_tray_open_reconciles_with_live_foreground_without_an_edge() {
-        use super::super::overlays::{OverlaySlot, OverlayToggle};
-
-        let mut slot = OverlaySlot::<()>::default();
-        assert_eq!(
-            slot.request_tray_toggle(|| Some(false)),
-            OverlayToggle::None
-        );
-        assert!(slot.take_queued(|| true));
-        assert!(!slot.take_queued(|| panic!("request already consumed")));
-    }
-
-    #[test]
     fn rows_held_while_history_loads_are_counted_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");

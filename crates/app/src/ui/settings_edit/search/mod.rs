@@ -1054,13 +1054,6 @@ impl SettingsWindow {
             .map(|field| &self.search.inputs[field as usize].entity)
     }
 
-    pub fn search_load_error(&self) -> Option<&str> {
-        match &self.search.state {
-            LoadState::Broken { message } => Some(message),
-            _ => None,
-        }
-    }
-
     pub fn rendered_text_input(&self) -> Option<&Entity<TextInput>> {
         self.rendered_text_input.as_ref()
     }

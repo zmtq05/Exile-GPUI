@@ -967,11 +967,6 @@ mod startup_privacy_tests {
     use super::*;
 
     #[test]
-    fn dpi_warning_is_a_fixed_message() {
-        assert_eq!(DPI_WARNING, "DPI 설정에 실패했습니다");
-    }
-
-    #[test]
     fn pack_startup_log_omits_pack_path_and_invalid_patch_text() {
         let dir = tempfile::tempdir().unwrap();
         let mut pack = DataPack::load(

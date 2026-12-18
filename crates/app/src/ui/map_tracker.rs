@@ -161,14 +161,6 @@ impl MapTrackerView {
         }
     }
 
-    pub fn show_map_stats(&mut self, cx: &mut Context<Self>) {
-        if self.tab != HistoryTab::Maps {
-            self.tab = HistoryTab::Maps;
-            self.scroll.set_offset(gpui::Point::default());
-            cx.notify();
-        }
-    }
-
     pub fn snapshot(&self) -> &MapTrackerSnapshot {
         &self.snapshot
     }

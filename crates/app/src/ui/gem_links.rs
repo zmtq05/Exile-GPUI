@@ -594,7 +594,6 @@ mod tests {
         for (height, limit, many_sets, max_height, interactive) in [
             (500, 600, false, None, false),
             (500, 360, false, Some(360), true),
-            (500, 600, false, None, false),
             (900, 600, false, Some(600), true),
             (900, 360, false, Some(360), true),
             (500, 600, true, None, true),

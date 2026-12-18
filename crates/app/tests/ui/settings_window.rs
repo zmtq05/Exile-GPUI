@@ -860,11 +860,21 @@ fn missing_font_shows_an_error_without_changing_anything() {
 
 #[test]
 fn font_rows_are_sorted_and_unique() {
-    let (opened, _dir) = open(live("Gulim", 14));
-    let rows = opened
-        .view
-        .read_with(opened.cx, |view, _| view.font_names().to_vec());
-    assert_eq!(rows, ["Batang", "Gulim", "굴림", "굴림체"]);
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    let rows = [
+        "settings-font-row:Batang",
+        "settings-font-row:Gulim",
+        "settings-font-row:굴림",
+        "settings-font-row:굴림체",
+    ]
+    .map(|selector| opened.cx.debug_bounds(selector).unwrap());
+    assert_eq!(rows[0].top(), list.top());
+    for pair in rows.windows(2) {
+        assert_eq!(pair[0].bottom(), pair[1].top());
+    }
+    assert!(rows[3].bottom() <= list.bottom());
 }
 
 #[test]

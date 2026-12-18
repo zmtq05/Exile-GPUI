@@ -270,7 +270,7 @@ fn gem_pob_prompt_clears_when_guide_is_disabled_but_plain_notice_remains() {
 }
 
 #[test]
-fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
+fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_in_start_area() {
     let (pack, guide) = app_fixtures();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut settings = Settings::default();
@@ -373,13 +373,13 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
 }
 
 #[test]
-fn saved_coast_routes_omni_before_the_first_log() {
+fn saved_start_area_routes_omni_to_guide_select_before_the_first_log() {
     let session = reconnect_session(slot_with_saved_area("1_1_1"));
     assert_eq!(omni_fallback(&session), omni::Fallback::GuideSelect);
 }
 
 #[test]
-fn coast_log_opens_once_per_entry_across_attachments_and_stays_open_on_departure() {
+fn start_area_log_opens_guide_select_once_per_entry_and_keeps_it_open_on_departure() {
     let mut app = gpui::TestAppContext::single();
     let model = app.new(|_| SessionModel {
         session: reconnect_session(SlotState {
@@ -4110,7 +4110,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
 }
 
 #[test]
-fn rune_ninja_debug_chord_skips_copy_after_alt_up() {
+fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
     let input = OmniInput {
         phase: ActionPhase::Press,
         at: 13,

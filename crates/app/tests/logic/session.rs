@@ -5,7 +5,7 @@ use std::{
 };
 
 use exile_app::{
-    session::{NoticeLevel, PatchState, Session, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
 };
 use exile_core::{
@@ -148,15 +148,15 @@ fn area_event_moves() {
 #[test]
 fn patch_warnings() {
     let mut s = session(true);
-    assert_eq!(s.patch_state(), &PatchState::Unknown);
+    assert!(s.guide_warning().is_none());
     s.apply_start_patch(Some("3.29.3.4"));
-    assert_eq!(s.patch_state(), &PatchState::Same);
+    assert!(s.guide_warning().is_none());
     assert!(s.take_notices().is_empty());
     let hotfix = LogEvent::WebRoot {
         patch: "3.29.3.1.4".into(),
     };
     s.apply_log(&hotfix, 0);
-    assert_eq!(s.patch_state(), &PatchState::Same);
+    assert!(s.guide_warning().is_none());
     assert!(s.take_notices().is_empty());
     s.apply_log(
         &LogEvent::WebRoot {
@@ -164,13 +164,7 @@ fn patch_warnings() {
         },
         0,
     );
-    assert_eq!(
-        s.patch_state(),
-        &PatchState::DifferentMinor {
-            pack: "3.29.3.4".into(),
-            log: "3.28.0".into()
-        }
-    );
+    assert_eq!(s.guide_warning().as_deref(), Some("다른 리그 팩"));
 }
 
 #[test]

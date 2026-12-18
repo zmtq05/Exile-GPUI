@@ -8,10 +8,11 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 
 #[test]
 fn item_menu_width_scales_up_to_the_client_width() {
-    assert_eq!(ItemMenuWindow::width(14, 1000), 240);
-    assert_eq!(ItemMenuWindow::width(15, 1000), 258);
-    assert_eq!(ItemMenuWindow::width(28, 1000), 480);
-    assert_eq!(ItemMenuWindow::width(28, 400), 400);
+    let layout = ItemMenuWindow::new(vec!["fixture".into()]).layout();
+    assert_eq!(layout.physical_size(14, 1000).0, 240);
+    assert_eq!(layout.physical_size(15, 1000).0, 258);
+    assert_eq!(layout.physical_size(28, 1000).0, 480);
+    assert_eq!(layout.physical_size(28, 400).0, 400);
 }
 
 fn set_theme(app: &mut TestAppContext) {
