@@ -910,8 +910,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
-        // 리뷰에서 본 조건: 배율 125%에서 280px 타일.
-        image::RgbImage::new(350, 350).save(&path).unwrap();
+        // 배율 125%에서 160×280px. 시험용 글자 폭으로는 번호와 조작 버튼을 한 줄에 둘 수 없는 폭이다.
+        image::RgbImage::new(200, 350).save(&path).unwrap();
         let view = LayoutView {
             shown: vec![shown(false, Some(1), Orientation::default())],
             next: Vec::new(),
