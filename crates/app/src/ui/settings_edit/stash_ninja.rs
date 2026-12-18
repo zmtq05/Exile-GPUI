@@ -35,6 +35,9 @@ pub(in crate::ui::settings_window) struct StashPage {
     /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
     scope: Option<Scope>,
     inputs: Vec<ProfileInput>,
+    /// 칸마다 앱이 아직 반영을 알리지 않은 마지막으로 보낸 값. 빠르게 되돌린 입력도 보내려고
+    /// 저장값 대신 이것과 견준다. 앱의 반영 응답이 오면 비우고 입력과 다시 맞춘다.
+    sent: [Option<Profile>; 5],
 }
 
 struct ProfileInput {
@@ -69,6 +72,7 @@ impl StashPage {
             tab: None,
             scope: None,
             inputs,
+            sent: [None; 5],
         }
     }
 
@@ -141,11 +145,20 @@ impl SettingsWindow {
         if page.config == config && page.error == error && page.tab == tab {
             return;
         }
+        let config_changed = page.config != config;
         page.config = config;
         page.error = error;
         page.tab = tab;
+        page.sent = [None; 5];
         let scope = page.scope();
-        if scope != page.scope {
+        if scope == page.scope {
+            // 보낸 뒤 더 고친 입력이 반영과 다르면 다시 보낸다.
+            if config_changed {
+                for index in 0..5 {
+                    self.stash_profile_typed(index, cx);
+                }
+            }
+        } else {
             page.scope = scope.clone();
             let profiles = scope.as_ref().and_then(|s| page.profiles(s));
             for input in &page.inputs {
@@ -168,10 +181,11 @@ impl SettingsWindow {
             return;
         };
         let text = page.text(index, cx);
-        let saved = page.profiles(&scope).map(|p| p[index]);
+        let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
         if let Some(profile) = text.parse()
-            && saved != Some(profile)
+            && last != Some(profile)
         {
+            self.stash.sent[index] = Some(profile);
             cx.emit(SettingsEvent::StashNinja(Edit::Profile {
                 scope,
                 index,

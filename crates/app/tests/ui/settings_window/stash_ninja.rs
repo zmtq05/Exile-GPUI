@@ -141,15 +141,10 @@ fn stash_profile_input_sends_only_valid_text() {
             Edit::Profile {
                 scope: scope(),
                 index: 0,
-                text: text("", "", "1"),
-            },
-            Edit::Profile {
-                scope: scope(),
-                index: 0,
                 text: text("c", "", "1"),
             },
         ],
-        "'x'는 보내지 않고, 단위를 지운 빈 칸(두 번 지움)과 'c'는 보낸다. 앱이 없어 저장값은 그대로다"
+        "'x'는 보내지 않고, 단위를 지운 빈 칸과 'c'는 보낸다. 같은 빈 칸은 두 번 보내지 않는다"
     );
 }
 
@@ -196,4 +191,44 @@ fn stash_global_profiles_replace_the_tab_profiles() {
             text: text("c", "", "3"),
         })
     );
+}
+
+#[test]
+fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
+    let (mut opened, _dir) = open_stash();
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    let scope = || Scope::Tab("ritual".into());
+    let top20 = text("c", "20", "10");
+    let back = text("c", "", "10");
+    // 기본 프로필 2는 카오스 10 이상, 상한 없음. 20으로 올렸다가 반영 전에 비운다.
+    type_into(&mut opened, "stash-profile-2-Top", "20");
+    type_into(&mut opened, "stash-profile-2-Top", "");
+    let sent = |opened: &Opened| -> Vec<ProfileText> {
+        edits(opened)
+            .into_iter()
+            .filter_map(|edit| match edit {
+                Edit::Profile {
+                    scope: s,
+                    index: 1,
+                    text,
+                } if s == scope() => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        sent(&opened),
+        [top20.clone(), back.clone()],
+        "되돌린 입력도 보낸다"
+    );
+
+    // 앱이 첫 요청(상한 20)만 반영해 알리면 입력과 다시 맞춘다.
+    let mut applied = Config::default();
+    applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
+    set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
+    assert_eq!(sent(&opened), [top20, back.clone(), back]);
 }
