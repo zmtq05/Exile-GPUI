@@ -280,24 +280,28 @@ impl SettingsWindow {
         let cell = |input: &ProfileInput| {
             let valid = !texts[input.index].invalid(input.field);
             let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
-            div()
-                .w(width)
-                .flex()
-                .border_1()
-                .border_color(if valid {
-                    theme::SETTINGS_CONTROL_BORDER
-                } else {
-                    theme::DANGER
-                })
-                .debug_selector(move || format!("{name}{}", if valid { "" } else { "-invalid" }))
-                .child(
-                    widgets::input_with_placeholder(input.entity.clone(), None, theme, scale)
-                        .capture_any_mouse_down(Self::input_press(
-                            &input.entity,
-                            InputPress::Left,
-                            cx,
-                        )),
-                )
+            let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
+            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
+            div().w(width).flex().debug_selector(move || name).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .border_1()
+                    .border_color(if valid {
+                        theme::SETTINGS_CONTROL_BORDER
+                    } else {
+                        theme::DANGER
+                    })
+                    .debug_selector(move || state)
+                    .child(
+                        widgets::input_with_placeholder(input.entity.clone(), None, theme, scale)
+                            .capture_any_mouse_down(Self::input_press(
+                                &input.entity,
+                                InputPress::Left,
+                                cx,
+                            )),
+                    ),
+            )
         };
         let header = div()
             .flex()

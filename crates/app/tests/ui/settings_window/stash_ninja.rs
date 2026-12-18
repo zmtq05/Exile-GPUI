@@ -128,7 +128,7 @@ fn stash_profile_input_sends_only_valid_text() {
     type_into(&mut opened, "stash-profile-1-Unit", "x");
     assert!(opened.shows("stash-profile-1-Unit-invalid"));
     type_into(&mut opened, "stash-profile-1-Unit", "c");
-    assert!(opened.shows("stash-profile-1-Unit"));
+    assert!(opened.shows("stash-profile-1-Unit-valid"));
     let scope = || Scope::Tab("ritual".into());
     assert_eq!(
         edits(&opened),
@@ -162,7 +162,7 @@ fn stash_profile_range_is_sent_once_it_fits() {
     assert!(opened.shows("stash-profile-2-Bot-invalid"));
     assert!(edits(&opened).is_empty());
     type_into(&mut opened, "stash-profile-2-Top", "20");
-    assert!(opened.shows("stash-profile-2-Bot"));
+    assert!(opened.shows("stash-profile-2-Bot-valid"));
     assert_eq!(
         edits(&opened).last(),
         Some(&Edit::Profile {
