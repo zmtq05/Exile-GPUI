@@ -73,7 +73,7 @@ impl Session {
         &mut self,
         stamp: impl FnOnce() -> String,
     ) -> Result<bool, UiNotice> {
-        if !self.campaign_timer_enabled {
+        if self.guide_paused || !self.campaign_timer_enabled {
             return Ok(false);
         }
         if !self.bank.current().writable {
@@ -105,7 +105,7 @@ impl Session {
     }
 
     pub(crate) fn reset_campaign_timer(&mut self) -> Result<bool, UiNotice> {
-        if !self.campaign_timer_enabled {
+        if self.guide_paused || !self.campaign_timer_enabled {
             return Ok(false);
         }
         if !self.bank.current().writable {

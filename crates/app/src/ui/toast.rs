@@ -186,23 +186,6 @@ impl NoticeQueue {
         }
     }
 
-    /// Drops new character offers other than `current`, so a stale button cannot restart a
-    /// build and an answered offer doesn't linger.
-    pub(crate) fn sync_new_run(&mut self, current: Option<u64>) {
-        self.items.retain(|entry| {
-            !entry.notice.actions.iter().any(|action| match action {
-                NoticeAction::StartNewRun { token } | NoticeAction::SwitchSlot { token } => {
-                    Some(*token) != current
-                }
-                NoticeAction::GuideCopy(_)
-                | NoticeAction::RestartDatapack
-                | NoticeAction::DismissDatapack
-                | NoticeAction::OpenSlotSelect
-                | NoticeAction::DismissMissingPob => false,
-            })
-        });
-    }
-
     pub fn choose(&mut self, id: NoticeId, action: NoticeAction) -> Option<NoticeAction> {
         let index = self
             .items
@@ -461,11 +444,6 @@ impl NoticeWindows {
         }
     }
 
-    /// Call before [`Self::sync`], which then closes the windows of offers that went stale.
-    pub(crate) fn sync_new_run(&mut self, current: Option<u64>) {
-        self.queue.sync_new_run(current);
-    }
-
     pub(crate) fn sync(
         &mut self,
         cx: &mut AsyncApp,
@@ -693,8 +671,6 @@ pub struct NoticeView {
     life: NoticeLife,
     level: NoticeLevel,
     actions: Vec<NoticeAction>,
-    /// A two-step action after its first click: the next click chooses it.
-    armed: Option<NoticeAction>,
     on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
     viewport: (u32, u32),
     measured: MeasuredSize,
@@ -722,7 +698,6 @@ impl NoticeView {
             life: Rc::default(),
             level: notice.level,
             actions: notice.actions.clone(),
-            armed: None,
             on_choice,
             viewport,
             measured,
@@ -847,28 +822,15 @@ impl Render for NoticeView {
                         .gap(theme.px(theme::GAP, scale))
                         .children(self.actions.iter().enumerate().map(|(index, &action)| {
                             let on_choice = Rc::clone(on_choice);
-                            let (label, kind) = match action.confirm_label() {
-                                Some(confirm) if self.armed == Some(action) => {
-                                    (confirm, ButtonKind::DangerConfirm)
-                                }
-                                Some(_) | None => (action.label(), ButtonKind::Normal),
-                            };
-                            widgets::button(label, kind, theme, scale)
+                            widgets::button(action.label(), ButtonKind::Normal, theme, scale)
                                 .id(("notice-action", index))
                                 .debug_selector(move || format!("notice-button:{}", action.label()))
-                                .on_click(cx.listener(move |view, click, _, cx| {
+                                .on_click(move |click, _, _| {
                                     if !is_left_click(click) {
                                         return;
                                     }
-                                    if action.confirm_label().is_some()
-                                        && view.armed != Some(action)
-                                    {
-                                        view.armed = Some(action);
-                                        cx.notify();
-                                        return;
-                                    }
                                     on_choice(ChoiceClick { id, action });
-                                }))
+                                })
                         })),
                 );
         } else {

@@ -192,10 +192,9 @@ impl SlotOverlay {
         else {
             return Ok(None);
         };
-        if job.as_ref().is_none_or(|job| job.token != token) {
+        let Some(ImportJob { origin, .. }) = job.take_if(|job| job.token == token) else {
             return Ok(None);
-        }
-        *job = None;
+        };
         if !session.import_is_current(token) {
             return Ok(None);
         }
@@ -211,7 +210,12 @@ impl SlotOverlay {
             Err(SlotImportError::Pob(error)) => Err(error),
             Ok(imported) => Ok(imported),
         };
-        session.try_finish_import(token, import, stamp)
+        let summary = session.try_finish_import(token, import, stamp)?;
+        if origin == ImportOrigin::Guide && token.is_new && summary.is_some() {
+            session.select_slot(token.slot)?;
+            self.close(session);
+        }
+        Ok(summary)
     }
 
     pub(super) fn cancel_stale_imports(&mut self, session: &Session) {

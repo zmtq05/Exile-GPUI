@@ -35,14 +35,15 @@ impl Coordinator {
                         .is_some_and(|hook| hook.mode() == Mode::Default)
             })
         {
-            let (campaign_timer, timer_running) = self.model.read_with(cx, |m, _| {
+            let (campaign_timer, timer_running, guide) = self.model.read_with(cx, |m, _| {
                 (
                     m.session.campaign_timer_enabled(),
                     m.session.campaign_timer_running(),
+                    self.app_state.guide_visible(&m.session),
                 )
             });
             let active = WidgetActive {
-                guide: self.app_state.guide_open,
+                guide,
                 campaign_timer: timer_running,
                 cheatsheets: self.overlays.cheatsheet.is_open(),
                 anoints: self.overlays.anoints.is_open(),

@@ -58,14 +58,6 @@ pub enum NoticeAction {
     DismissDatapack,
     OpenSlotSelect,
     DismissMissingPob,
-    /// Resets the active slot's progress for the waiting character offered as `token`.
-    StartNewRun {
-        token: u64,
-    },
-    /// Opens the slot list for the waiting character offered as `token`.
-    SwitchSlot {
-        token: u64,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,22 +87,7 @@ impl NoticeAction {
             Self::RestartDatapack
             | Self::DismissDatapack
             | Self::OpenSlotSelect
-            | Self::DismissMissingPob
-            | Self::StartNewRun { .. }
-            | Self::SwitchSlot { .. } => None,
-        }
-    }
-
-    /// The label a two-step action shows once armed. The first click only arms it.
-    pub fn confirm_label(self) -> Option<&'static str> {
-        match self {
-            Self::StartNewRun { .. } => Some("정말 새로 시작"),
-            Self::GuideCopy(_)
-            | Self::RestartDatapack
-            | Self::DismissDatapack
-            | Self::OpenSlotSelect
-            | Self::DismissMissingPob
-            | Self::SwitchSlot { .. } => None,
+            | Self::DismissMissingPob => None,
         }
     }
 
@@ -121,8 +98,6 @@ impl NoticeAction {
             Self::DismissDatapack => "나중에",
             Self::OpenSlotSelect => feature::SLOT_SELECT,
             Self::DismissMissingPob => action::CLOSE,
-            Self::StartNewRun { .. } => "이 슬롯에서 새로 시작",
-            Self::SwitchSlot { .. } => "다른 슬롯 선택",
         }
     }
 }
@@ -143,7 +118,6 @@ pub struct UiNotice {
 }
 
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
-pub const NEW_CHARACTER_KEY: &str = "new-character";
 
 impl UiNotice {
     pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
@@ -170,27 +144,6 @@ impl UiNotice {
                 NoticeAction::DismissMissingPob,
             ];
         }
-        notice
-    }
-
-    pub(crate) fn new_character(
-        token: u64,
-        character: &str,
-        level: u32,
-        slot: &str,
-        can_restart: bool,
-    ) -> Self {
-        let mut notice = Self::new(
-            NEW_CHARACTER_KEY,
-            format!("현재 캐릭터: {character} (Lv.{level})"),
-            NoticeLevel::Info,
-        )
-        .with_detail(format!("사용 중인 슬롯: {slot}"));
-        notice.actions = can_restart
-            .then_some(NoticeAction::StartNewRun { token })
-            .into_iter()
-            .chain([NoticeAction::SwitchSlot { token }])
-            .collect();
         notice
     }
 
@@ -267,7 +220,7 @@ pub struct Session {
     vendor_level: Option<u32>,
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
-    awaiting_start_level: bool,
+    guide_paused: bool,
     current_area_safe: bool,
     vendor_pending: bool,
     vendor_visible_at: Option<u32>,
@@ -278,15 +231,6 @@ pub struct Session {
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
     other_characters: std::collections::HashSet<String>,
-    pending_character: Option<PendingCharacter>,
-    pending_tokens: u64,
-}
-
-struct PendingCharacter {
-    token: u64,
-    slot: u8,
-    name: String,
-    level: u32,
 }
 
 fn import_summary(
@@ -397,7 +341,7 @@ impl Session {
             vendor_level: None,
             guide_xp_penalty_enabled: settings.guide.enabled && settings.guide.guide_xp_penalty,
             current_area_level: None,
-            awaiting_start_level: false,
+            guide_paused: false,
             current_area_safe: false,
             vendor_pending: false,
             vendor_visible_at: None,
@@ -408,8 +352,6 @@ impl Session {
             campaign_runs: Vec::new(),
             campaign_best: None,
             other_characters: Default::default(),
-            pending_character: None,
-            pending_tokens: 0,
         };
         session.refresh_guide_page_warning();
         Ok(session)
@@ -548,31 +490,6 @@ impl Session {
             })
     }
 
-    fn active_slot_line(&self) -> String {
-        let entry = self.bank.current();
-        let state = &entry.state;
-        let mut parts = Vec::new();
-        if !state.guide_name.is_empty() {
-            parts.push(state.guide_name.clone());
-        } else if let Some(pob) = &entry.pob {
-            parts.extend(
-                pob.main_skill(&self.pack)
-                    .and_then(|gem| self.pack.names.gems.get(gem))
-                    .map(|name| name.ko.clone()),
-            );
-            parts.extend(self.profession(pob).map(str::to_owned));
-        } else if !state.character_name.is_empty() {
-            parts.push(state.character_name.clone());
-        }
-        if parts.is_empty() {
-            parts.push(UNNAMED_BUILD.into());
-        }
-        if !self.guide_missing() {
-            parts.push(format!("{}막", entry.progress.display.act));
-        }
-        parts.join("  ")
-    }
-
     fn build_title(&self, entry: &RuntimeSlot) -> String {
         let state = &entry.state;
         if !state.guide_name.is_empty() {
@@ -679,12 +596,10 @@ impl Session {
             self.bank.active = slot;
             self.vendor_level = None;
             self.current_area_level = None;
-            self.awaiting_start_level = false;
             self.current_area_safe = false;
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
             self.advance_view();
-            self.place_pending_character();
             if let Some(detail) = self.guide_location_detail() {
                 self.notices.push(
                     UiNotice::new(
@@ -696,6 +611,11 @@ impl Session {
                 );
             }
         }
+        self.resume_guide();
+        debug_assert!(
+            !self.guide_paused
+                || (self.guide_enabled && !self.active_state().character_name.is_empty())
+        );
         Ok(())
     }
 
@@ -861,7 +781,6 @@ impl Session {
         if self.bank.active == token.slot {
             self.refresh_guide_page_warning();
             self.advance_view();
-            self.reissue_pending_character_offer();
             if let Some(detail) = self.guide_location_detail() {
                 summary = summary.with_detail(detail);
             }
@@ -877,78 +796,17 @@ impl Session {
         if deleting_active {
             self.vendor_level = None;
             self.current_area_level = None;
-            self.awaiting_start_level = false;
             self.current_area_safe = false;
             self.clear_vendor_alert();
             self.campaign_clock.stop();
             self.campaign_since_save = Duration::ZERO;
             self.refresh_guide_page_warning();
-            if clearing_last {
-                self.pending_character = None;
-            } else {
-                self.place_pending_character();
+            if clearing_last || self.active_state().character_name.is_empty() {
+                self.resume_guide();
             }
         }
         self.advance_view();
         Ok(())
-    }
-
-    /// The offer the new character notice answers, while a character waits for a slot.
-    pub(crate) fn pending_new_run_token(&self) -> Option<u64> {
-        self.pending_character.as_ref().map(|pending| pending.token)
-    }
-
-    /// Offers the active slot to a new character found on a slot bound to another one.
-    fn offer_new_run(&mut self, name: String, level: u32) {
-        self.stop_campaign_timer();
-        self.pending_tokens += 1;
-        self.pending_character = Some(PendingCharacter {
-            token: self.pending_tokens,
-            slot: self.bank.active,
-            name,
-            level,
-        });
-        self.notices.extend(self.pending_new_run_notice());
-    }
-
-    fn reissue_pending_character_offer(&mut self) {
-        if let Some(pending) = self.pending_character.take() {
-            self.offer_new_run(pending.name, pending.level);
-        }
-    }
-
-    pub(crate) fn pending_new_run_notice(&self) -> Option<UiNotice> {
-        let pending = self.pending_character.as_ref()?;
-        Some(UiNotice::new_character(
-            pending.token,
-            &pending.name,
-            pending.level,
-            &self.active_slot_line(),
-            self.bank.current().writable,
-        ))
-    }
-
-    /// After a slot change, binds the waiting character to the new active slot when that
-    /// slot is free or already theirs, and otherwise offers that slot instead.
-    fn place_pending_character(&mut self) {
-        let Some(pending) = self.pending_character.take() else {
-            return;
-        };
-        let bound = &self.active_state().character_name;
-        if bound.is_empty() || *bound == pending.name {
-            self.bind_character(&pending.name, pending.level);
-        } else {
-            self.offer_new_run(pending.name, pending.level);
-        }
-    }
-
-    fn bind_character(&mut self, name: &str, level: u32) {
-        let league = self.log_league.clone();
-        let runtime = self.bank.current_mut();
-        runtime.state.character_name = name.to_owned();
-        runtime.state.last_level = Some(level);
-        runtime.state.last_league = league;
-        runtime.dirty = true;
     }
 
     pub fn build_plan(&self) -> Option<&BuildPlan> {
