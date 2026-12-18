@@ -33,6 +33,7 @@ const PANEL_CALIBRATE: usize = 3;
 pub(super) const PANEL_GUIDE_SELECT: usize = 4;
 pub(super) const PANEL_NOTEPAD: usize = 5;
 pub(super) const PANEL_NOTES: usize = 6;
+pub(super) const PANEL_QUICK_NOTE: usize = 7;
 const NOTES_GAP: i64 = 4;
 
 pub(super) fn notes_rect(
@@ -133,6 +134,7 @@ pub struct PanelVisibilityInput {
     pub acquire_open: bool,
     pub notepad_pinned: bool,
     pub has_pob_notes: bool,
+    pub quick_note: bool,
 }
 
 impl PanelVisibilityInput {
@@ -151,10 +153,11 @@ pub struct PanelVisibility {
     pub acquire: bool,
     pub notepad: bool,
     pub pob_notes: bool,
+    pub quick_note: bool,
 }
 
 impl PanelVisibility {
-    pub(super) fn window_flags(self) -> [bool; 7] {
+    pub(super) fn window_flags(self) -> [bool; 8] {
         [
             self.guide,
             self.debug,
@@ -163,6 +166,7 @@ impl PanelVisibility {
             self.guide_select,
             self.notepad,
             self.pob_notes,
+            self.quick_note,
         ]
     }
 
@@ -190,6 +194,7 @@ impl PanelVisibility {
             guide_select,
             notepad,
             pob_notes,
+            quick_note,
         ] = std::array::from_fn(|index| {
             let was_shown = previous[index];
             let shown = desired[index] && place(index, was_shown);
@@ -206,6 +211,7 @@ impl PanelVisibility {
             guide_select,
             notepad,
             pob_notes,
+            quick_note,
             acquire: self.acquire,
         }
     }
@@ -222,7 +228,35 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         acquire: visible && input.acquire_open,
         notepad: visible && input.notepad_pinned,
         pob_notes: visible && input.guide_open && input.has_pob_notes,
+        quick_note: visible && input.quick_note,
     }
+}
+
+/// 원본 빠른 메모처럼 게임 화면 위쪽 가운데에 글 길이만큼의 한 줄 창을 둔다.
+/// 창이 글자를 재지 않으므로 넓은 글자(한글·한자)는 넉넉히, 나머지는 반쯤으로 어림한다.
+pub(super) fn quick_note_rect(client: PhysicalRect, note: &str, font_size: u8) -> PhysicalRect {
+    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let text: u32 = note.chars().map(|c| if is_wide(c) { 19 } else { 11 }).sum();
+    let padding = crate::ui::notepad::QUICK_NOTE_PADDING as u32;
+    let width = scaled(text + 2 * padding).min(client.width);
+    let height = scaled(40).min(client.height);
+    clamp_into(
+        PhysicalRect {
+            x: client.x.saturating_add(((client.width - width) / 2) as i32),
+            y: client.y,
+            width,
+            height,
+        },
+        client,
+    )
+}
+
+fn is_wide(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6
+    )
 }
 
 fn notepad_rect(
@@ -331,13 +365,14 @@ pub(super) fn notepad_page_rects(
 }
 
 pub(super) struct Windows {
-    pub(super) hwnds: [Hwnd; 7],
+    pub(super) hwnds: [Hwnd; 8],
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) guide_preview: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
+    pub(super) quick_note: Option<String>,
     pub(super) select_size: (u32, u32),
     pub(super) notes_size: Option<PhysicalSize>,
     pub(super) menu_rect: PhysicalRect,
@@ -373,6 +408,11 @@ impl Windows {
                     width: 1,
                     height: 1,
                 }),
+            ),
+            PANEL_QUICK_NOTE => quick_note_rect(
+                client,
+                self.quick_note.as_deref().unwrap_or_default(),
+                self.font_size,
             ),
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
@@ -680,6 +720,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quick_note_sits_at_the_top_center_and_grows_with_its_text() {
+        let client = PhysicalRect {
+            x: -800,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        let short = quick_note_rect(client, "포탈", 14);
+        assert_eq!((short.y, short.height), (100, 40));
+        assert_eq!(short.width, 2 * 19 + 24);
+        assert_eq!(short.x - client.x, (800 - short.width as i32) / 2);
+        let latin = quick_note_rect(client, "ab", 14);
+        assert!(latin.width < short.width);
+        let large = quick_note_rect(client, "포탈", 28);
+        assert_eq!((large.width, large.height), (2 * short.width, 80));
+        let long = quick_note_rect(client, &"가".repeat(100), 14);
+        assert_eq!((long.x, long.width), (client.x, client.width));
+        for quick_note in [false, true] {
+            let shown = panel_visibility(PanelVisibilityInput {
+                attached: true,
+                foreground: true,
+                quick_note,
+                ..Default::default()
+            });
+            assert_eq!(shown.quick_note, quick_note);
+        }
+        assert!(
+            !panel_visibility(PanelVisibilityInput {
+                attached: true,
+                quick_note: true,
+                ..Default::default()
+            })
+            .quick_note
+        );
+    }
+
+    #[test]
     fn pinned_notes_require_attach_and_foreground_and_never_hold_guide() {
         for attached in [false, true] {
             for foreground in [false, true] {
@@ -799,7 +876,8 @@ mod tests {
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), left.into());
         let windows = Windows {
-            hwnds: [Hwnd(0); 7],
+            hwnds: [Hwnd(0); 8],
+            quick_note: None,
             notices: NoticeWindows::default(),
             guide_size: PhysicalSize {
                 width: 440,

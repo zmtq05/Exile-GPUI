@@ -114,6 +114,9 @@ pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
 pub const STASH_TREND_UP: Rgba = color(0x00FF00);
 pub const STASH_TREND_DOWN: Rgba = color(0xFF0000);
 pub const STASH_WHITE: Rgba = color(0xFFFFFF);
+/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
+pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
+pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
 pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;

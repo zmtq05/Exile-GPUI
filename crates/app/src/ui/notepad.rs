@@ -8,7 +8,7 @@ use exile_core::{
     geometry::{PhysicalRect, clamp_into},
     notepad::{
         AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_ALARM_SECS, NotepadStore, Reading,
-        colored_line, duration_label, format_clock, parse_hex,
+        colored_line, duration_label, format_clock, parse_hex, single_line,
     },
     state::store::StoreError,
 };
@@ -29,6 +29,8 @@ pub struct QolModel {
     path: Option<PathBuf>,
     read_only: bool,
     pub(crate) load_warning: Option<String>,
+    /// 게임 위 가운데 위쪽에 띄우는 빠른 한 줄 메모. 원본처럼 저장하지 않는다.
+    pub quick_note: Option<String>,
     /// 탭 순번별로 지금 보이는 고정 메모 페이지(0부터). 원본처럼 실행 중에만 기억하고,
     /// 탭을 지우면 `forget_tab_page`로 순번을 옮긴다.
     note_pages: HashMap<usize, usize>,
@@ -60,6 +62,17 @@ impl PinnedPage<'_> {
 }
 
 impl QolModel {
+    /// 빈 글이면 빠른 메모를 내린다. 바뀌었으면 true.
+    pub fn set_quick_note(&mut self, text: &str) -> bool {
+        let line = single_line(text);
+        let next = Some(line.trim().to_owned()).filter(|line| !line.is_empty());
+        if self.quick_note == next {
+            return false;
+        }
+        self.quick_note = next;
+        true
+    }
+
     pub(crate) fn load(path: PathBuf) -> Self {
         let loaded = NotepadStore::load(&path);
         let mut clock = AlarmClock::default();
@@ -74,6 +87,7 @@ impl QolModel {
                 .next()
                 .map(|notice| notice.message),
             clock,
+            quick_note: None,
             note_pages: HashMap::new(),
         }
     }
@@ -260,6 +274,43 @@ impl Render for PinnedNotepadView {
             }))
     }
 }
+
+/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자로 한 줄을 보여 준다.
+pub struct QuickNoteView {
+    model: Entity<QolModel>,
+}
+
+impl QuickNoteView {
+    pub fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        Self { model }
+    }
+}
+
+impl Render for QuickNoteView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        let note = self.model.read(cx).quick_note.clone().unwrap_or_default();
+        div()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::QUICK_NOTE_BACKGROUND)
+            .font(theme.font())
+            .text_color(theme::QUICK_NOTE_TEXT)
+            .text_size(theme.px(theme::TEXT_LG, scale))
+            .px(theme.px(QUICK_NOTE_PADDING, scale))
+            .debug_selector(|| format!("quick-note:{note}"))
+            // 창 폭은 어림이라 게임 창보다 긴 글은 끝을 말줄임표로 보인다.
+            .child(div().min_w_0().truncate().child(note))
+    }
+}
+
+/// 빠른 메모 좌우 여백(14px 글꼴 기준).
+pub(crate) const QUICK_NOTE_PADDING: f32 = 12.;
 
 pub(crate) struct AlarmClose;
 

@@ -29,6 +29,7 @@ pub(crate) mod feature {
     pub const CHEAT_SHEETS: &str = "치트시트";
     pub const ANOINTS: &str = "성유 / 감정";
     pub const NOTEPAD: &str = "고정 메모";
+    pub const QUICK_NOTE: &str = "빠른 메모";
     pub const ALARM: &str = "알람";
     pub const FAST_TRAVEL: &str = "빠른 이동";
     pub const SEARCH_LISTS: &str = "검색 목록";

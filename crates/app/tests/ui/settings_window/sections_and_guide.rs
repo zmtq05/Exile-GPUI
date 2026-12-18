@@ -1211,6 +1211,60 @@ fn editing_lines_keeps_note_colors_typed_but_not_applied() {
 }
 
 #[test]
+fn quick_note_is_shown_with_enter_and_taken_down_again() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    assert!(opened.shows("qol-quick-note-hint"));
+
+    opened.click("qol-quick-note-input");
+    opened.cx.simulate_input("  포탈 열기 ");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
+
+    // 입력칸은 비워지고, 다시 띄우면 새 글로 바뀐다.
+    opened.cx.simulate_input("상인 들르기");
+    opened.click("qol-show-quick-note");
+    assert!(opened.shows("qol-quick-note-shown:상인 들르기"));
+    assert!(!opened.shows("qol-quick-note-shown:포탈 열기"));
+
+    opened.click("qol-clear-quick-note");
+    assert!(opened.shows("qol-quick-note-hint"));
+
+    // 빈 글로 Enter를 눌러도 내린다.
+    opened.click("qol-quick-note-input");
+    opened.cx.simulate_input("다시");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-quick-note-shown:다시"));
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-quick-note-hint"));
+}
+
+#[test]
+fn quick_note_waits_until_the_notepad_switch_is_applied() {
+    let source = DEFAULT_SETTINGS_TOML.replace("notepad_enabled = true", "notepad_enabled = false");
+    assert_ne!(source, DEFAULT_SETTINGS_TOML);
+    let (mut opened, _dir, _) = open_pending_on(&source, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+
+    // 스위치만 켜고 적용하지 않았으면 띄우지 않고 먼저 적용하라고 알린다.
+    opened.click("settings-notepad_enabled");
+    opened.click("qol-quick-note-input");
+    opened.cx.simulate_input("포탈 열기");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-error"));
+    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(!opened.shows("qol-quick-note-shown:포탈 열기"));
+}
+
+#[test]
 fn named_alarm_timers_are_saved_updated_and_deleted() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
