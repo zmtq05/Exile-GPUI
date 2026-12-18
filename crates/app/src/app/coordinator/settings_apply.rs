@@ -265,6 +265,11 @@ impl Coordinator {
     /// 룬 닌자를 켜거나 리그를 바꾸면 PoE2에 붙어 있을 때 시세를 다시 불러온다. 끄면 진행 중인 인식을 멈춘다.
     fn apply_rune_ninja(&mut self, cx: &mut AsyncApp, previous: &Settings) {
         let next = &self.settings.rune_ninja;
+        if (!next.enabled && previous.rune_ninja.enabled)
+            || previous.rune_ninja.ocr_language != next.ocr_language
+        {
+            self.rune_ninja.clear_ocr_cache();
+        }
         if !next.enabled {
             if previous.rune_ninja.enabled {
                 self.rune_ninja.cancel(cx);
