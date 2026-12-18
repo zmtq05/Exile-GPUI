@@ -901,13 +901,16 @@ fn load_startup_files(
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
         Err(diagnostics) if guide_enabled => {
-            let user_copy = diagnostics
-                .iter()
-                .any(|d| d.file.starts_with(&dirs.user_guide));
+            let errors = || {
+                diagnostics
+                    .iter()
+                    .filter(|d| d.severity == exile_core::Severity::Error)
+            };
+            let user_copy = errors().any(|d| d.file.starts_with(&dirs.user_guide));
             let source = GuideErrorSource {
                 custom_dir: guide_dir.is_some(),
                 user_copy,
-                pack: !user_copy || diagnostics.iter().any(|d| d.file.starts_with(&pack.dir)),
+                pack: !user_copy || errors().any(|d| d.file.starts_with(&pack.dir)),
             };
             return Err(guide_startup_error(&diagnostics_text(&diagnostics), source).into());
         }
