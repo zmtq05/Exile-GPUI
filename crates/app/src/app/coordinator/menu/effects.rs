@@ -427,7 +427,7 @@ impl Coordinator {
                 .slots
                 .borrow_mut()
                 .open(&mut self.menu_state, &mut self.paste_state),
-            MenuEffect::RuneNinja { id, image } => {
+            MenuEffect::RuneNinja { id, capture } => {
                 self.paste_state.clear();
                 self.paste_state.popup = None;
                 if std::mem::take(&mut self.shown.search) {
@@ -441,7 +441,7 @@ impl Coordinator {
                         cx,
                         target,
                         id,
-                        image,
+                        capture,
                         &self.settings.rune_ninja,
                         move |id, result| {
                             let _ = tx.try_send(MenuInput::RuneNinjaScanned(id, result));

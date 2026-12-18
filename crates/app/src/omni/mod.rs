@@ -132,7 +132,7 @@ pub enum MenuEffect {
     Tree,
     RuneNinja {
         id: u64,
-        image: exile_core::detect::Image,
+        capture: crate::capture_worker::RuneCapture,
     },
     GemLinks {
         target: LinkTarget,

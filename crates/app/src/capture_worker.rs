@@ -25,7 +25,7 @@ pub struct DetectTarget {
     pub template: Arc<Image>,
 }
 impl DetectTarget {
-    fn rune_rect(&self, size: (u32, u32)) -> Option<PhysicalRect> {
+    fn rune_rect(&self, size: (u32, u32)) -> Option<(PhysicalRect, bool)> {
         use exile_core::rune_ninja::{
             RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID, RuneshapeGeometry,
         };
@@ -34,8 +34,16 @@ impl DetectTarget {
             RUNESHAPING_CONTROLLER_ID => true,
             _ => return None,
         };
-        Some(RuneshapeGeometry::capture_rect(size, controller))
+        Some((
+            RuneshapeGeometry::capture_rect(size, controller),
+            controller,
+        ))
     }
+}
+#[derive(Debug)]
+pub struct RuneCapture {
+    pub image: Image,
+    pub controller_mode: bool,
 }
 pub enum CaptureJob {
     Detect {
@@ -50,7 +58,7 @@ pub enum CaptureJob {
 pub enum CaptureResult {
     Detected { list_id: String },
     NoMatch,
-    RuneNinja(Image),
+    RuneNinja(RuneCapture),
     FullClient(Image),
     Error(String),
 }
@@ -235,7 +243,9 @@ fn perform(
             });
             let Some(bounds) = targets
                 .iter()
-                .flat_map(|t| std::iter::once(t.rect).chain(t.rune_rect(client_size)))
+                .flat_map(|t| {
+                    std::iter::once(t.rect).chain(t.rune_rect(client_size).map(|(rect, _)| rect))
+                })
                 .reduce(covering_rect)
             else {
                 return Some(CaptureResult::NoMatch);
@@ -271,14 +281,17 @@ fn perform(
                     find(&target.template, &frame, tolerance)
                 };
                 if found.is_some() {
-                    if let Some(rect) = target.rune_rect(client_size) {
+                    if let Some((rect, controller_mode)) = target.rune_rect(client_size) {
                         return Some(
                             match frame.crop(PhysicalRect {
                                 x: rect.x - bounds.x,
                                 y: rect.y - bounds.y,
                                 ..rect
                             }) {
-                                Ok(image) => CaptureResult::RuneNinja(image),
+                                Ok(image) => CaptureResult::RuneNinja(RuneCapture {
+                                    image,
+                                    controller_mode,
+                                }),
                                 Err(error) => CaptureResult::Error(error.to_string()),
                             },
                         );
@@ -400,9 +413,10 @@ fn detect_crops_runeshaping_from_one_frame() {
             .frame
             .crop(RuneshapeGeometry::capture_rect(size, controller))
             .unwrap();
-        let CaptureResult::RuneNinja(image) = result else {
+        let CaptureResult::RuneNinja(capture) = result else {
             panic!("missing OCR crop")
         };
-        assert_eq!(image, expected);
+        assert_eq!(capture.controller_mode, controller);
+        assert_eq!(capture.image, expected);
     }
 }
