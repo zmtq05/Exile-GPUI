@@ -63,8 +63,8 @@ pub struct EssenceTableView {
     rows: Vec<EssenceRow>,
     hovered: Option<usize>,
     scale: f32,
-    /// 표 높이의 상한(물리 픽셀). 게임보다 큰 표는 스크롤한다.
-    max_height: Option<u32>,
+    /// 표 크기의 상한(물리 픽셀). 게임보다 넓으면 값 열을 줄바꿈하고, 높으면 스크롤한다.
+    max_size: Option<PhysicalSize>,
     scroll: ScrollHandle,
     measured: Rc<Cell<PhysicalSize>>,
     placed: Rc<Cell<Option<Placed>>>,
@@ -76,15 +76,15 @@ impl EssenceTableView {
             rows: table.rows,
             hovered: None,
             scale,
-            max_height: None,
+            max_size: None,
             scroll: ScrollHandle::new(),
             measured: Rc::default(),
             placed: Rc::default(),
         }
     }
 
-    pub fn with_max_height(mut self, max_height: u32) -> Self {
-        self.max_height = Some(max_height);
+    pub fn with_max_size(mut self, max_size: PhysicalSize) -> Self {
+        self.max_size = Some(max_size);
         self
     }
 
@@ -184,8 +184,10 @@ impl Render for EssenceTableView {
             .gap_0()
             .p(theme.px(4., scale))
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .when_some(self.max_height, |panel, height| {
-                panel.max_h(theme::px(height as f32, scale))
+            .when_some(self.max_size, |panel, max| {
+                panel
+                    .max_w(theme::px(max.width as f32, scale))
+                    .max_h(theme::px(max.height as f32, scale))
             })
             .child(widgets::scroll_area_in_gutter(
                 body,
@@ -232,7 +234,10 @@ impl EssenceTableWindow {
         cursor: PhysicalPoint,
         pid: u32,
     ) -> anyhow::Result<Self> {
-        let view = view.with_max_height(client.height);
+        let view = view.with_max_size(PhysicalSize {
+            width: client.width,
+            height: client.height,
+        });
         let measured = Rc::clone(&view.measured);
         let placed = Rc::clone(&view.placed);
         let opened = cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| view))?;
@@ -279,8 +284,12 @@ mod tests {
     use super::{EssenceTableView, first_rect, resized_rect};
     use crate::ui::theme::{self, Theme};
 
-    #[test]
-    fn table_taller_than_the_game_scrolls_to_its_last_row() {
+    const MAX: PhysicalSize = PhysicalSize {
+        width: 600,
+        height: 300,
+    };
+
+    fn large_font_app() -> TestAppContext {
         let app = TestAppContext::single();
         app.update(|cx| {
             cx.set_global(Theme {
@@ -289,12 +298,33 @@ mod tests {
                 overlay_opacity: 100,
             })
         });
+        app
+    }
+
+    #[test]
+    fn table_wider_than_the_game_wraps_its_values_inside_the_width_cap() {
+        let mut app = large_font_app();
+        let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
+        let (_, cx) =
+            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_size(MAX));
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("essence-table").unwrap();
+        assert!(panel.size.width <= px(600.));
+        // 가장 긴 값(방어구 줄)도 패널 안에서 줄바꿈된다.
+        let value = cx.debug_bounds("essence-value-2").unwrap();
+        assert!(value.right() <= panel.right());
+    }
+
+    #[test]
+    fn table_taller_than_the_game_scrolls_to_its_last_row() {
+        let app = large_font_app();
         let table = poe1_table_for("Shrieking Essence of Zeal").unwrap();
         assert_eq!(table.rows.len(), 11);
         let last = "essence-value-10";
         let mut app = app;
         let (_, cx) =
-            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_height(300));
+            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_size(MAX));
         cx.simulate_resize(size(px(1200.), px(800.)));
         cx.run_until_parked();
         let panel = cx.debug_bounds("essence-table").unwrap();
