@@ -12,7 +12,7 @@ use super::{
     is_our_current_write, matches_write_sequence, may_read_current, sequence,
 };
 
-/// Publishes ordinary clipboard text and confirms its sequence after Windows adds derived formats.
+/// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
 pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
     let text = allocate(&unicode_text(text)?)?;
     let mut open = Clipboard::open()?;
@@ -22,10 +22,11 @@ pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
     if !open.publish(CF_UNICODETEXT.0.into(), text) {
         return Err(ClipboardError::MutatedNotRestored);
     }
-    // SAFETY: The clipboard is locked and the text handle was just published above.
-    let expected = unsafe { GetClipboardData(CF_UNICODETEXT.0.into()) }
-        .map_err(|_| ClipboardError::PublishedWrite)?;
-    open.finish_write(expected)
+    let seq = sequence();
+    if seq == 0 {
+        return Err(ClipboardError::PublishedWrite);
+    }
+    Ok(seq)
 }
 
 /// 저장 시점의 번호가 그대로일 때만 게시한다. 현재 번호가 바뀌었거나 확인할 수 없으면 `Ok(None)`.
@@ -126,7 +127,7 @@ pub fn restore_if_unchanged(
         if !is_current_text(ours)? {
             return Ok(Restore::Skipped);
         }
-        restore_saved(&open, saved)
+        restore_saved(open, saved)
     })
 }
 
@@ -148,7 +149,7 @@ fn is_current_text(ours: &str) -> Result<bool, ClipboardError> {
 /// 호출자가 본 내용이 바뀌었거나 번호가 없으면 현재 내용은 건드리지 않는다.
 pub fn restore_if_sequence(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError> {
     let open = Clipboard::open()?;
-    restore_when_current(sequence(), seq, || restore_saved(&open, saved))
+    restore_when_current(sequence(), seq, || restore_saved(open, saved))
 }
 
 fn restore_when_current(
@@ -163,7 +164,7 @@ fn restore_when_current(
     }
 }
 
-fn restore_saved(_open: &Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
+fn restore_saved(open: Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
     let mut formats = Vec::new();
     formats
         .try_reserve_exact(saved.formats.len())
@@ -176,7 +177,7 @@ fn restore_saved(_open: &Clipboard, saved: &Saved) -> Result<Restore, ClipboardE
     for (format, memory) in formats {
         memory.publish(format)?;
     }
-    Ok(Restore::Restored)
+    Ok(Restore::Restored(open.finish_restore()))
 }
 
 impl Board for Clipboard {
@@ -216,7 +217,7 @@ mod tests {
     #[test]
     fn restore_only_runs_for_the_sequence_observed_by_the_request() {
         for (current, expected, result) in [
-            (6, 6, Restore::Restored),
+            (6, 6, Restore::Restored(Some(7))),
             (7, 6, Restore::Skipped),
             (0, 0, Restore::Skipped),
         ] {
@@ -224,12 +225,12 @@ mod tests {
             assert_eq!(
                 restore_when_current(current, expected, || {
                     restored = true;
-                    Ok(Restore::Restored)
+                    Ok(Restore::Restored(Some(7)))
                 })
                 .unwrap(),
                 result
             );
-            assert_eq!(restored, result == Restore::Restored);
+            assert_eq!(restored, result.is_restored());
         }
     }
 

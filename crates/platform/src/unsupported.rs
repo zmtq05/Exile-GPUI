@@ -98,8 +98,21 @@ pub mod clipboard {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Restore {
-        Restored,
+        Restored(Option<u32>),
         Skipped,
+    }
+
+    impl Restore {
+        pub fn is_restored(self) -> bool {
+            matches!(self, Self::Restored(_))
+        }
+
+        pub fn sequence(self) -> Option<u32> {
+            match self {
+                Self::Restored(seq) => seq,
+                Self::Skipped => None,
+            }
+        }
     }
 
     #[derive(Debug, PartialEq, Eq)]

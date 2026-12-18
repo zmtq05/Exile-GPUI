@@ -322,7 +322,7 @@ impl PasteBackend for Fake {
             self.image.lock().unwrap().take();
             self.privacy_mark.store(false, Ordering::SeqCst);
             *self.clipboard.lock().unwrap() = *saved;
-            Restore::Restored
+            Restore::Restored(None)
         } else {
             Restore::Skipped
         };
@@ -630,7 +630,7 @@ fn copy_reads_new_text_and_restores_previous() {
             Call::Copy(copy_steps(), GAME),
             Call::Sequence(6),
             Call::ReadPublic,
-            Call::RestoreSequence(6, Restore::Restored),
+            Call::RestoreSequence(6, Restore::Restored(None)),
         ]
     );
 }
@@ -654,7 +654,7 @@ fn copy_restores_using_the_sequence_from_the_read_session() {
     assert!(calls.lock().unwrap().ends_with(&[
         Call::Sequence(6),
         Call::ReadPublic,
-        Call::RestoreSequence(8, Restore::Restored),
+        Call::RestoreSequence(8, Restore::Restored(None)),
     ]));
 }
 
@@ -926,7 +926,7 @@ fn private_clipboard_is_not_read() {
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     assert!(calls.lock().unwrap().ends_with(&[
         Call::ReadPublic,
-        Call::RestoreSequence(6, Restore::Restored),
+        Call::RestoreSequence(6, Restore::Restored(None)),
     ]));
 }
 
