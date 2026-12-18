@@ -1,0 +1,611 @@
+use super::*;
+
+#[test]
+fn detach_replays_the_ready_area_before_queued_foreground_loss() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let before = session.area_generation();
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(campaign_foreground_loss(lost_at)).unwrap();
+    let pending = drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        Some(act_change),
+        &rx,
+        lost_at + Duration::from_secs(1),
+        Some(Duration::from_secs(5)),
+    );
+    assert!(matches!(
+        pending.as_slice(),
+        [MenuInput::Log { .. }, MenuInput::TrackerForeground { .. }]
+    ));
+    assert!(rx.is_empty());
+    assert_eq!(session.area_generation(), before + 1);
+    assert_campaign_split_trace(&session);
+}
+
+#[test]
+fn quit_replays_queued_area_and_foreground_before_closing_campaign_clock() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let before = session.area_generation();
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(act_change).unwrap();
+    tx.try_send(campaign_foreground_loss(lost_at)).unwrap();
+    drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        None,
+        &rx,
+        lost_at + Duration::from_secs(1),
+        Some(Duration::from_secs(5)),
+    );
+    assert!(rx.is_empty());
+    assert_eq!(session.area_generation(), before + 1);
+    assert_campaign_split_trace(&session);
+}
+
+#[test]
+fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
+    for join_delay in [Duration::ZERO, Duration::from_secs(5)] {
+        let (mut session, act_change, closed_at) = campaign_before_queued_act_change();
+        let (tx, rx) = async_channel::unbounded();
+        tx.try_send(act_change).unwrap();
+        drain_departing_campaign(
+            &mut session,
+            Some(SPLIT_ATTACHMENT),
+            None,
+            &rx,
+            closed_at,
+            Some(Duration::from_secs(4)),
+        );
+
+        tx.try_send(campaign_foreground_loss(closed_at + join_delay))
+            .unwrap();
+        drain_departing_campaign(
+            &mut session,
+            None,
+            None,
+            &rx,
+            closed_at,
+            Some(Duration::from_secs(4)),
+        );
+
+        assert!(rx.is_empty());
+        assert_campaign_split_trace(&session);
+    }
+}
+
+#[test]
+fn campaign_departure_ignores_samples_observed_after_cutoff() {
+    for late_area in [false, true] {
+        let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+        let (_tx, rx) = async_channel::unbounded();
+        let late = if late_area {
+            act_change
+        } else {
+            campaign_foreground_loss(lost_at)
+        };
+        let closed_at = lost_at - Duration::from_secs(2);
+        drain_departing_campaign(
+            &mut session,
+            Some(SPLIT_ATTACHMENT),
+            Some(late),
+            &rx,
+            closed_at,
+            Some(Duration::from_secs(2)),
+        );
+        assert_eq!(session.campaign_timer_display().unwrap().total, 2);
+        if late_area {
+            assert_eq!(
+                session.active_state().campaign_timer.cumulative_splits(),
+                [2]
+            );
+        }
+    }
+}
+
+#[test]
+fn departure_replays_log_pause_before_the_act_split_and_preserves_the_toggle() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let start = lost_at - Duration::from_secs(4);
+    let pause_at = start + Duration::from_secs(2);
+    let cutoff = start + Duration::from_secs(5);
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(act_change).unwrap();
+    tx.try_send(MenuInput::ToggleTrackerLogPause {
+        observed_at: cutoff + Duration::from_secs(1),
+        foreground: true,
+        input_age: Some(Duration::ZERO),
+    })
+    .unwrap();
+    let pending = drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        Some(MenuInput::ToggleTrackerLogPause {
+            observed_at: pause_at,
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        }),
+        &rx,
+        cutoff,
+        Some(Duration::ZERO),
+    );
+    assert!(matches!(
+        pending.as_slice(),
+        [
+            MenuInput::ToggleTrackerLogPause { .. },
+            MenuInput::Log { .. },
+            MenuInput::ToggleTrackerLogPause { .. },
+        ]
+    ));
+    assert!(session.campaign_log_paused());
+    assert_eq!(session.campaign_timer_display().unwrap().total, 2);
+    assert_eq!(
+        session.active_state().campaign_timer.cumulative_splits(),
+        [2]
+    );
+}
+
+#[test]
+fn departure_replays_log_resume_before_foreground_and_keeps_the_existing_split() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let (tx, rx) = async_channel::unbounded();
+    let at = |secs| lost_at + Duration::from_secs(secs);
+    for secs in [0, 3] {
+        tx.try_send(MenuInput::ToggleTrackerLogPause {
+            observed_at: at(secs),
+            foreground: true,
+            input_age: Some(Duration::ZERO),
+        })
+        .unwrap();
+    }
+    tx.try_send(MenuInput::TrackerForeground {
+        attachment_id: SPLIT_ATTACHMENT,
+        on: true,
+        observed_at: at(4),
+        input_age: Some(Duration::ZERO),
+    })
+    .unwrap();
+    drain_departing_campaign(
+        &mut session,
+        Some(SPLIT_ATTACHMENT),
+        Some(act_change),
+        &rx,
+        at(6),
+        Some(Duration::ZERO),
+    );
+    assert!(!session.campaign_log_paused());
+    assert_eq!(session.campaign_timer_display().unwrap().total, 6);
+    assert_eq!(
+        session.active_state().campaign_timer.cumulative_splits(),
+        [3]
+    );
+}
+
+#[test]
+fn campaign_log_pause_closes_the_interval_and_resumes_with_a_fresh_sample() {
+    let (mut session, _, lost_at) = campaign_before_queued_act_change();
+    let at = |seconds| lost_at + Duration::from_secs(seconds);
+    session.set_campaign_log_paused(true, at(0), Some(Duration::ZERO));
+    let paused_total = session.campaign_timer_display().unwrap().total;
+    assert_eq!(paused_total, 4);
+    assert!(!session.sample_campaign_timer(at(1), true, Some(Duration::ZERO)));
+    assert!(!session.sample_campaign_timer(at(2), false, Some(Duration::ZERO)));
+    assert_eq!(
+        session.campaign_timer_display().unwrap().total,
+        paused_total
+    );
+    session.set_campaign_log_paused(false, at(3), Some(Duration::ZERO));
+    assert!(!session.sample_campaign_timer(at(3), true, Some(Duration::ZERO)));
+    assert!(session.sample_campaign_timer(at(4), true, Some(Duration::ZERO)));
+    assert_eq!(
+        session.campaign_timer_display().unwrap().total,
+        paused_total + 1
+    );
+}
+
+#[test]
+fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
+    let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(act_change).unwrap();
+    let mut foreground = true;
+    let mut poll = || {
+        queue_fallback_foreground(
+            &tx,
+            &mut foreground,
+            SPLIT_ATTACHMENT,
+            false,
+            lost_at,
+            Some(Duration::from_secs(4)),
+        )
+    };
+    assert!(poll());
+    assert!(!poll());
+    assert!(!foreground);
+    assert_eq!(rx.len(), 2);
+
+    let mut ready = None;
+    while let Some(input) = take_menu_input(&mut ready, &rx, None, || false) {
+        match input {
+            MenuInput::Log {
+                event,
+                observed_at,
+                foreground,
+                input_age,
+                ..
+            } => {
+                apply_sampled_log_event(
+                    &mut session,
+                    &event,
+                    0,
+                    None,
+                    Some((observed_at, foreground, input_age)),
+                );
+            }
+            input @ MenuInput::TrackerForeground { .. } => {
+                assert!(sample_queued_foreground(
+                    &mut session,
+                    Some(SPLIT_ATTACHMENT),
+                    &input,
+                ));
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert_campaign_split_trace(&session);
+}
+
+#[test]
+fn log_timestamp_invalidates_only_debug_unless_status_changes() {
+    use crate::ui::{DebugPanel, GuidePanel, icon_set::IconSet, theme::Theme};
+    use exile_core::log::LogTime;
+    use exile_platform::log_reader::LogStatus;
+    use gpui::TestAppContext;
+
+    let session = reconnect_session(SlotState::default());
+    let mut cx = TestAppContext::single();
+    cx.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        });
+        cx.set_global(IconSet::load(&session.pack().dir));
+    });
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (guide, _) = cx.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (debug, _) = cx.add_window_view(|_, cx| DebugPanel::new(model.clone(), cx));
+    cx.run_until_parked();
+
+    let guide_updates = Rc::new(Cell::new(0));
+    let debug_updates = Rc::new(Cell::new(0));
+    let _guide_observation = cx.update(|cx| {
+        let count = Rc::clone(&guide_updates);
+        cx.observe(&guide, move |_, _| count.set(count.get() + 1))
+    });
+    let _debug_observation = cx.update(|cx| {
+        let count = Rc::clone(&debug_updates);
+        cx.observe(&debug, move |_, _| count.set(count.get() + 1))
+    });
+
+    let (logs, log_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (notices, _notice_rx) = async_channel::unbounded();
+    let _pump = cx.update(|cx| log_pump(cx, model.clone(), 1, 0, log_rx, notices, menus));
+    let time = |second| LogTime {
+        year: 2026,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second,
+    };
+    let timestamp = |second| logs.try_send(LogMessage::LastLine(time(second))).unwrap();
+    let counts = || (guide_updates.get(), debug_updates.get());
+
+    timestamp(1);
+    cx.run_until_parked();
+    assert_eq!(counts(), (0, 1));
+    timestamp(1);
+    cx.run_until_parked();
+    assert_eq!(counts(), (0, 1));
+
+    let entered = LogEvent::AreaEntered {
+        name: "가상의 회랑".into(),
+    };
+    logs.try_send(LogMessage::Event(entered.clone())).unwrap();
+    timestamp(2);
+    timestamp(3);
+    cx.run_until_parked();
+    assert_eq!(counts(), (0, 2));
+    assert!(matches!(
+        menu_rx.try_recv().unwrap(),
+        MenuInput::Log { attachment_id: 1, event, .. } if event == entered
+    ));
+    assert_eq!(
+        model.read_with(&cx, |model, _| model.debug.last_log_line),
+        Some(time(3))
+    );
+
+    timestamp(4);
+    logs.try_send(LogMessage::Status(LogStatus::Stale {
+        path: PathBuf::from("synthetic.log"),
+    }))
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(counts(), (1, 3));
+    assert_eq!(
+        model.read_with(&cx, |model, _| (
+            model.debug.last_log_line,
+            model.session.log_status_label()
+        )),
+        (Some(time(4)), "오래된 파일")
+    );
+
+    model.update(&mut cx, |model, _| model.force_redraw = true);
+    timestamp(5);
+    cx.run_until_parked();
+    assert_eq!(counts(), (2, 4));
+    timestamp(5);
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    assert_eq!(counts(), (2, 4));
+}
+
+#[test]
+fn hidden_guide_keeps_log_progress() {
+    use exile_core::input::Action;
+    use gpui::TestAppContext;
+    let key = |phase| HookEvent::Action {
+        action: Action {
+            key: ActionKey::ToggleGuide,
+            phase,
+        },
+        at: 0,
+    };
+    let (pack, guide) = app_fixtures();
+    let home = std::env::temp_dir().join(format!("guide-toggle-{}", std::process::id()));
+    let path = home.join("state/app.json");
+    let restore = || {
+        restore_startup_session(
+            &home,
+            &path,
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap()
+    };
+    let (mut state, session) = restore();
+    let mut cx = TestAppContext::single();
+    let model = cx.new(|_| SessionModel {
+        session,
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (hooks, hook_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (logs, log_rx) = async_channel::unbounded();
+    let (notices, _notices_rx) = async_channel::unbounded();
+    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let _hook_task = cx.update(|cx| {
+        hook_pump(
+            cx,
+            model.clone(),
+            hook_rx,
+            menus.clone(),
+            Rc::new(worker),
+            epoch.clone(),
+            unused_hook_feedback(),
+        )
+    });
+    let _log_task =
+        cx.update(|cx| log_pump(cx, model.clone(), 1, 0, log_rx, notices, menus.clone()));
+    let mut observe = |state: &mut RuntimeAppState| {
+        cx.run_until_parked();
+        let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
+        while let Some(event) = state.next_menu_input(
+            || menu_rx.try_recv().ok(),
+            true,
+            &epoch,
+            || foreground,
+            None,
+            false,
+        ) {
+            match event {
+                MenuInput::Log { event, .. } => {
+                    model.update(&mut cx, |m, _| {
+                        apply_log_event(&mut m.session, &event, tick_ms(), None);
+                    });
+                }
+                MenuInput::Hook {
+                    event: HookEvent::Action { action, .. },
+                    ..
+                } => {
+                    model.update(&mut cx, |m, _| m.session.apply_action(action, tick_ms()));
+                }
+                _ => {}
+            }
+        }
+        let visible = panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground,
+            guide_open: state.guide_open,
+            ..Default::default()
+        });
+        visible
+            .guide
+            .then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
+    };
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    assert_eq!(observe(&mut state).as_deref(), Some("a1-001"));
+    menus
+        .try_send(MenuInput::Hook {
+            event: key(ActionPhase::Press),
+            generation: epoch.current().wrapping_sub(1),
+        })
+        .unwrap();
+    assert_eq!(
+        observe(&mut state).as_deref(),
+        Some("a1-001"),
+        "stale press must not hide"
+    );
+    hooks.try_send(key(ActionPhase::Press)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    hooks.try_send(key(ActionPhase::Release)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    logs.try_send(LogMessage::Event(LogEvent::AreaGenerated {
+        area: "1_1_town".into(),
+        level: 1,
+        seed: None,
+    }))
+    .unwrap();
+    assert_eq!(observe(&mut state), None);
+    hooks.try_send(key(ActionPhase::Press)).unwrap();
+    assert_eq!(observe(&mut state).as_deref(), Some("a1-003"));
+    hooks.try_send(key(ActionPhase::Press)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    drop((hooks, logs));
+    cx.run_until_parked();
+
+    let (done, done_rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    cx.update(|cx| {
+        model.update(cx, |m, _| {
+            state.enqueue_shutdown(
+                &mut m.session,
+                &home,
+                &path,
+                &queue,
+                &mut SaveTracker::default(),
+            )
+        })
+    });
+    queue.shutdown();
+    while let Ok(done) = done_rx.try_recv() {
+        done.result.unwrap();
+    }
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        to_json_bytes(&AppState::default())
+    );
+    let (fresh, resumed) = restore();
+    assert!(
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: fresh.guide_open,
+            ..Default::default()
+        })
+        .guide
+    );
+    assert_eq!(resumed.displayed().step_id, "a1-003");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn fresh_hook_uses_saved_area_before_first_log() {
+    let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
+    let hook = connect_recording_hook(&session);
+    assert_eq!(*hook.0.borrow(), [OmniProfile::ShortLong]);
+
+    session.select_slot(2).unwrap();
+    let hook = connect_recording_hook(&session);
+    assert_eq!(*hook.0.borrow(), [OmniProfile::Immediate]);
+}
+
+#[test]
+fn last_logged_area_not_displayed_act_controls_profile() {
+    let (pack, guide) = app_fixtures();
+    let second_act_town = StepPos {
+        step: StepId("a2-001".into()),
+        act: 2,
+    };
+    let loaded = Loaded {
+        value: SlotState {
+            progress: Some(SlotProgress {
+                max: second_act_town.clone(),
+                display: second_act_town,
+                last_area: None,
+            }),
+            ..SlotState::default()
+        },
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let shown = session.displayed();
+    assert_eq!(shown.act, 2);
+    assert_eq!(shown.step_id, "a2-001");
+    assert!(shown.area.is_some());
+    assert_eq!(
+        omni::omni_profile(
+            Game::Poe1,
+            Some(&AreaId("1_2_town".into())),
+            &session.pack().names,
+        ),
+        OmniProfile::ShortLong,
+    );
+
+    for (time, id, expected) in [
+        (1000, "1_1_9a", OmniProfile::Immediate),
+        (1001, "1_3_17_1", OmniProfile::ShortLong),
+    ] {
+        let area = AreaId(id.into());
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 1,
+                area: area.clone(),
+                seed: None,
+            },
+            time,
+        );
+        assert_eq!(session.last_area(), Some(&area));
+        assert_eq!(session.displayed().step_id, "a2-001");
+        restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
+    }
+}
+
+#[test]
+fn reconnect_keeps_observed_town_after_slot_selection() {
+    check_reconnect_after_slot_edit(|session| {
+        session.select_slot(2).unwrap();
+        assert_eq!(session.last_area().unwrap().as_str(), "1_1_9a");
+    });
+}
+
+#[test]
+fn reconnect_keeps_observed_town_after_conditions_reset() {
+    use exile_core::guide::Conditions;
+
+    check_reconnect_after_slot_edit(|session| {
+        session
+            .set_conditions(Conditions {
+                library: true,
+                ..Conditions::default()
+            })
+            .unwrap();
+        assert!(session.last_area().is_none());
+    });
+}
+
+#[test]
+fn reconnect_keeps_observed_town_after_current_slot_import() {
+    check_reconnect_after_slot_edit(|session| {
+        let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
+        let imported = ImportedPob {
+            raw: raw.into(),
+            pob: exile_core::pob::parse(raw, session.pack()).unwrap(),
+        };
+        let before = session.last_area().cloned();
+        let token = session.begin_import(ImportTarget::Current).unwrap();
+        assert!(session.finish_import(token, Ok(imported), "synthetic"));
+        assert_eq!(session.last_area(), before.as_ref());
+    });
+}
