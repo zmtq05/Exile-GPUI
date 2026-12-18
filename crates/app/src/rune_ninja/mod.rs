@@ -286,7 +286,14 @@ impl RuneNinjaController {
         let task = cx.background_executor().spawn(async move {
             done(
                 scan.token,
-                scan::run_ocr_scan(image, scan.client_rect.height, controller, lang, &ocr),
+                scan::run_ocr_scan(
+                    image,
+                    scan.client_rect.height,
+                    controller,
+                    scan.debug,
+                    lang,
+                    &ocr,
+                ),
             )
         });
         self.hold = RuneNinjaHoldState::WaitingOcr { scan, _task: task };
@@ -334,14 +341,14 @@ impl RuneNinjaController {
             }
         };
         let priced = self.price(&output.rows);
-        if scan.debug {
+        if let Some(debug) = output.debug {
             self.close_debug_if_open(cx);
             let window = RuneNinjaDebugWindow::open(
                 cx,
                 t.rect,
                 t.scale,
                 t.pid,
-                output,
+                debug,
                 priced,
                 close.clone(),
             )?;

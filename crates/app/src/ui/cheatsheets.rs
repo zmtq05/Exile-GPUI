@@ -793,8 +793,8 @@ fn sheet_row(
                 .when(!row.subtitle.is_empty(), |col| {
                     col.child(
                         div()
-                            .text_size(theme.px(theme::TEXT_XS, scale))
-                            .text_color(theme::DIM_TEXT)
+                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_color(theme::MUTED_TEXT)
                             .child(row.subtitle),
                     )
                 }),
@@ -1101,9 +1101,9 @@ impl Render for CheatSheetView {
                             .pb(theme.px(5., scale))
                             .border_b(theme::px(theme::BORDER_WIDTH, scale))
                             .border_color(theme::LINE_STRONG)
-                            .text_size(theme.px(theme::TEXT_XS, scale))
+                            .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::DIM_TEXT)
+                            .text_color(theme::MUTED_TEXT)
                             .child(div().w(name_width).flex_shrink_0().child(
                                 if tab == SheetTab::Betrayal {
                                     "구성원"

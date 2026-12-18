@@ -12,8 +12,8 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, IntoElement, MouseButton, Render, RenderImage, Rgba, SharedString,
-    Styled, Window, div, img, prelude::*, px,
+    AsyncApp, Context, Div, IntoElement, MouseButton, Pixels, Render, RenderImage, Rgba,
+    SharedString, Styled, Window, div, img, prelude::*, px,
 };
 
 use crate::ui::theme::{self, Theme};
@@ -318,17 +318,49 @@ impl GuideHintPictures {
     }
 }
 
-fn pill(label: impl Into<SharedString>, color: Rgba, background: Rgba) -> Div {
+/// 배치도 위 표시의 크기. 글자처럼 글자 크기 단계와 창 배율을 따른다.
+#[derive(Clone, Copy)]
+struct PillMetrics {
+    pad_x: Pixels,
+    pad_y: Pixels,
+    radius: Pixels,
+    border: Pixels,
+    inset: Pixels,
+}
+
+impl PillMetrics {
+    fn new(theme: &Theme, scale: f32) -> Self {
+        Self {
+            pad_x: theme.px(5., scale),
+            pad_y: theme.px(1., scale),
+            radius: theme.px(3., scale),
+            border: theme::px(theme::BORDER_WIDTH, scale),
+            inset: theme.px(4., scale),
+        }
+    }
+}
+
+fn pill(
+    metrics: PillMetrics,
+    label: impl Into<SharedString>,
+    color: Rgba,
+    background: Rgba,
+) -> Div {
     div()
         .flex_none()
-        .px(px(5.))
-        .py(px(1.))
-        .rounded(px(3.))
-        .border_1()
+        .px(metrics.pad_x)
+        .py(metrics.pad_y)
+        .rounded(metrics.radius)
+        .border(metrics.border)
         .border_color(theme::LINE_STRONG)
         .bg(background)
         .text_color(color)
         .child(label.into())
+}
+
+/// 번호 키 표시. 라임은 선택에만 쓰므로(theme.rs) 색 없이 밝기를 뒤집어 다른 표시와 구분한다.
+fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
+    pill(metrics, label, theme::INK, theme::BONE)
 }
 
 const PILL_BG: Rgba = Rgba {
@@ -343,9 +375,17 @@ impl GuideHintPictures {
         }
     }
 
-    fn picture(&self, index: usize, item: &Item, to_logical: f32, cx: &mut Context<Self>) -> Div {
+    fn picture(
+        &self,
+        index: usize,
+        item: &Item,
+        to_logical: f32,
+        metrics: PillMetrics,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let interactive = self.on_action.is_some();
         let picture = div()
+            .debug_selector(move || format!("layout-picture-{index}"))
             .relative()
             .flex_none()
             .w(px(item.size.0 * to_logical))
@@ -362,14 +402,17 @@ impl GuideHintPictures {
                     MouseButton::Left,
                     cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
                 )
-                .child(div().absolute().top(px(4.)).left(px(4.)).child(pill(
-                    key.to_string(),
-                    theme::INK,
-                    theme::ACCENT,
-                )))
+                .child(
+                    div()
+                        .debug_selector(move || format!("layout-key-{index}"))
+                        .absolute()
+                        .top(metrics.inset)
+                        .left(metrics.inset)
+                        .child(key_pill(metrics, key.to_string())),
+                )
         });
         let reset = (index == 0 && self.changed).then(|| {
-            pill("처음부터", theme::BONE, PILL_BG)
+            pill(metrics, "처음부터", theme::BONE, PILL_BG)
                 .cursor_pointer()
                 .debug_selector(|| "layout-reset".into())
                 .on_mouse_down(
@@ -384,7 +427,7 @@ impl GuideHintPictures {
             let rotate = variant.clone();
             let rotate_back = variant.clone();
             [
-                pill("회전", theme::BONE, PILL_BG)
+                pill(metrics, "회전", theme::BONE, PILL_BG)
                     .cursor_pointer()
                     .debug_selector(move || format!("layout-rotate-{index}"))
                     .on_mouse_down(
@@ -407,7 +450,7 @@ impl GuideHintPictures {
                             });
                         }),
                     ),
-                pill("반전", theme::BONE, PILL_BG)
+                pill(metrics, "반전", theme::BONE, PILL_BG)
                     .cursor_pointer()
                     .debug_selector(move || format!("layout-mirror-{index}"))
                     .on_mouse_down(
@@ -421,13 +464,19 @@ impl GuideHintPictures {
                     ),
             ]
         });
+        // 번호는 왼쪽 위, 조작 버튼은 오른쪽 아래에 둔다. 큰 글꼴에서 한 줄에 두면 좁은 그림에서 겹친다.
+        // 버튼 줄이 그림보다 넓으면 위로 접어 그림(창) 밖으로 나가지 않게 한다.
         picture.child(
             div()
+                .debug_selector(move || format!("layout-controls-{index}"))
                 .absolute()
-                .top(px(4.))
-                .right(px(4.))
+                .bottom(metrics.inset)
+                .left(metrics.inset)
+                .right(metrics.inset)
                 .flex()
-                .gap(px(4.))
+                .flex_wrap()
+                .justify_end()
+                .gap(metrics.inset)
                 .children(reset)
                 .children(turns.into_iter().flatten()),
         )
@@ -442,11 +491,12 @@ impl Render for GuideHintPictures {
         let theme = cx.global::<Theme>();
         let font = theme.font();
         let text_size = theme.px(theme::FONT_SIZE, scale);
+        let metrics = PillMetrics::new(theme, scale);
         let pictures: Vec<_> = self
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| self.picture(index, item, to_logical, cx))
+            .map(|(index, item)| self.picture(index, item, to_logical, metrics, cx))
             .collect();
         let next_key = self.next.key;
         let interactive = self.on_action.is_some();
@@ -485,11 +535,13 @@ impl Render for GuideHintPictures {
                                 MouseButton::Left,
                                 cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
                             )
-                            .child(div().absolute().top(px(4.)).left(px(4.)).child(pill(
-                                format!("{key} 다음"),
-                                theme::INK,
-                                theme::ACCENT,
-                            )))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(metrics.inset)
+                                    .left(metrics.inset)
+                                    .child(key_pill(metrics, format!("{key} 다음"))),
+                            )
                     })
                 })
         });
@@ -855,5 +907,49 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn key_and_turn_buttons_stay_apart_with_a_large_font() {
+        use gpui::TestAppContext;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("z 1.png");
+        // 배율 125%에서 160×280px. 시험용 글자 폭으로는 번호와 조작 버튼을, 버튼끼리도 한 줄에 둘 수 없는 폭이다.
+        image::RgbImage::new(200, 350).save(&path).unwrap();
+        let view = LayoutView {
+            shown: vec![shown(false, Some(1), Orientation::default())],
+            next: Vec::new(),
+            next_key: None,
+            changed: true,
+        };
+        let pictures = GuideHintPictures::layouts(&request(&path, view))
+            .unwrap()
+            .preview(1., 4., |_| {});
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 24,
+                overlay_opacity: 100,
+            })
+        });
+        let (_, cx) = app.add_window_view(|_, _| pictures);
+        cx.simulate_scale_factor_change(1.25);
+        cx.run_until_parked();
+        let picture = cx.debug_bounds("layout-picture-0").unwrap();
+        let key = cx.debug_bounds("layout-key-0").unwrap();
+        let reset = cx.debug_bounds("layout-reset").unwrap();
+        let rotate = cx.debug_bounds("layout-rotate-0").unwrap();
+        let mirror = cx.debug_bounds("layout-mirror-0").unwrap();
+        for button in [reset, rotate, mirror] {
+            assert!(!key.intersects(&button), "{key:?} {button:?}");
+            assert!(
+                button.left() >= picture.left() && button.right() <= picture.right(),
+                "{picture:?} {button:?}"
+            );
+        }
+        // 한 줄에 들어가지 않는 폭이라 버튼 줄이 접혔다.
+        assert!(reset.bottom() <= mirror.top());
     }
 }

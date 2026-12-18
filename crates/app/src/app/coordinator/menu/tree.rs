@@ -1,6 +1,7 @@
 use exile_core::{
     geometry::PhysicalPoint,
     input::{Action, Mode},
+    state::AppState,
 };
 use exile_platform::hook::{MouseButton, TreeWheel};
 use gpui::AsyncApp;
@@ -31,13 +32,9 @@ impl Coordinator {
         }) {
             match self.overlays.tree.loaded(cx, &self.model, data, &target) {
                 Ok(Some(rect)) => {
-                    let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                    self.saves.placement_save = self.app_state.save_tree_rect(
-                        rect,
-                        active_slot,
-                        &self.app_file,
-                        self.saves.queue.borrow().as_ref(),
-                    );
+                    self.save_tree(cx, |saved| {
+                        saved.window_rects.insert("tree".into(), rect.into());
+                    });
                 }
                 Ok(None) => {}
                 Err(notice) => self.windows.notices.push(notice),
@@ -65,13 +62,9 @@ impl Coordinator {
             {
                 match self.overlays.tree.action(cx, &self.model, action, &target) {
                     Ok(Some(rect)) => {
-                        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                        self.saves.placement_save = self.app_state.save_tree_rect(
-                            rect,
-                            active_slot,
-                            &self.app_file,
-                            self.saves.queue.borrow().as_ref(),
-                        );
+                        self.save_tree(cx, |saved| {
+                            saved.window_rects.insert("tree".into(), rect.into());
+                        });
                     }
                     Ok(None) => {}
                     Err(notice) => self.windows.notices.push(notice),
@@ -99,13 +92,9 @@ impl Coordinator {
                 .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
                 && let Some(rect) = self.overlays.tree.button(cx, button, down, point, &target)
             {
-                let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                self.saves.placement_save = self.app_state.save_tree_rect(
-                    rect,
-                    active_slot,
-                    &self.app_file,
-                    self.saves.queue.borrow().as_ref(),
-                );
+                self.save_tree(cx, |saved| {
+                    saved.window_rects.insert("tree".into(), rect.into());
+                });
             }
         }
     }
@@ -128,32 +117,31 @@ impl Coordinator {
                         a.tree_target(&self.app_state.saved.value, font_size, generation)
                     }) && let Some((scale, rect)) = self.overlays.tree.zoom(cx, &target, up)
                     {
-                        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                        self.saves.placement_save = self.app_state.save_tree_rect_and_scale(
-                            rect,
-                            scale,
-                            active_slot,
-                            &self.app_file,
-                            self.saves.queue.borrow().as_ref(),
-                        );
+                        self.save_tree(cx, |saved| {
+                            saved.window_rects.insert("tree".into(), rect.into());
+                            saved.tree_scale = scale;
+                        });
                     }
                 }
                 TreeWheel::Opacity => {
                     if self.attached.as_ref().is_some_and(|a| a.in_foreground()) {
                         let opacity = self.app_state.saved.value.tree_opacity;
                         if let Some(next) = self.overlays.tree.set_opacity(cx, opacity, up) {
-                            let active_slot =
-                                self.model.read_with(cx, |m, _| m.session.active_slot());
-                            self.saves.placement_save = self.app_state.save_tree_opacity(
-                                next,
-                                active_slot,
-                                &self.app_file,
-                                self.saves.queue.borrow().as_ref(),
-                            );
+                            self.save_tree(cx, |saved| saved.tree_opacity = next);
                         }
                     }
                 }
             }
         }
+    }
+
+    fn save_tree(&mut self, cx: &mut AsyncApp, edit: impl FnOnce(&mut AppState)) {
+        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+        edit(&mut self.app_state.saved.value);
+        self.saves.placement_save = self.app_state.save_placement(
+            active_slot,
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        );
     }
 }

@@ -77,6 +77,23 @@ pub fn clamp_into(rect: PhysicalRect, client: PhysicalRect) -> PhysicalRect {
     }
 }
 
+/// `rect`를 `start`에서 `cursor`까지 끈 만큼 옮긴 뒤 `client` 안에 가둔다.
+pub fn drag_into(
+    rect: PhysicalRect,
+    start: PhysicalPoint,
+    cursor: PhysicalPoint,
+    client: PhysicalRect,
+) -> PhysicalRect {
+    clamp_into(
+        PhysicalRect {
+            x: rect.x.saturating_add(cursor.x.saturating_sub(start.x)),
+            y: rect.y.saturating_add(cursor.y.saturating_sub(start.y)),
+            ..rect
+        },
+        client,
+    )
+}
+
 pub fn physical_height_ceil(logical: f32, scale: f32) -> u32 {
     (logical * scale).ceil() as u32
 }

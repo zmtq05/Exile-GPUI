@@ -11,7 +11,7 @@ use crate::{
     save_queue::SaveQueue,
 };
 use exile_core::{
-    geometry::{PhysicalPoint, PhysicalRect, clamp_into, physical_height_ceil},
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
     guide::SpanKind,
     state::{AppState, Loaded, to_json_bytes},
 };
@@ -86,23 +86,6 @@ struct Drag {
     released: Option<PhysicalPoint>,
 }
 impl Drag {
-    fn at(self, cursor: PhysicalPoint, client: PhysicalRect) -> PhysicalRect {
-        clamp_into(
-            PhysicalRect {
-                x: self
-                    .rect
-                    .x
-                    .saturating_add(cursor.x.saturating_sub(self.start.x)),
-                y: self
-                    .rect
-                    .y
-                    .saturating_add(cursor.y.saturating_sub(self.start.y)),
-                ..self.rect
-            },
-            client,
-        )
-    }
-
     fn sample(
         drag: &mut Option<Self>,
         client: PhysicalRect,
@@ -110,7 +93,7 @@ impl Drag {
         down: bool,
     ) -> Option<(PhysicalRect, bool)> {
         let initial = (*drag)?;
-        let rect = initial.at(cursor, client);
+        let rect = drag_into(initial.rect, initial.start, cursor, client);
         if !down {
             *drag = None;
         }

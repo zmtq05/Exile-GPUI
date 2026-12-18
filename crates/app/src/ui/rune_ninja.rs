@@ -5,7 +5,7 @@ use crate::{
         OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
         place_overlay_and_measure,
     },
-    rune_ninja::scan::RuneNinjaScanOutput,
+    rune_ninja::scan::DebugScan,
 };
 use exile_core::{geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSettings};
 use exile_platform::{
@@ -223,7 +223,7 @@ impl RuneNinjaDebugWindow {
         client: PhysicalRect,
         scale: f32,
         pid: u32,
-        scan: RuneNinjaScanOutput,
+        scan: DebugScan,
         rows: Vec<PricedRow>,
         close: impl Fn() + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
@@ -237,10 +237,8 @@ impl RuneNinjaDebugWindow {
         };
         // GPUI RenderImage consumes BGRA bytes directly.
         let images = scan
-            .rows
+            .images
             .into_iter()
-            .map(|r| r.strip)
-            .chain(rows.is_empty().then_some(scan.full_capture))
             .filter_map(|im| image::RgbaImage::from_raw(im.width, im.height, im.bgra))
             .map(|im| Arc::new(RenderImage::new([image::Frame::new(im)])))
             .collect();

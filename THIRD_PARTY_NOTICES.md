@@ -292,6 +292,39 @@ SOFTWARE.
    limitations under the License.
 ```
 
+## Exile-UI (Stash-Ninja 배치)
+
+*   프로젝트: <https://github.com/Lailloken/Exile-UI>
+*   커밋: `1562a81f8ed7920fe245637d93ff6829a080b4ce`
+*   라이선스: MIT (전문은 아래. 원본 파일 SHA-256 `97ad363797885428a90e3b4f93c39b3546a5b03c29390d0bdc68618ed7f7f84c`)
+*   저작권: Copyright (c) 2022 Lailloken
+*   가져온 파일: `data/global/[stash-ninja] tabs 2.json` → `crates/core/data/stash-ninja/tabs-poe2.json`(바꾸지 않음). 앱 실행 파일에 들어간다.
+*   참고한 코드: `modules/stash-ninja.ahk`의 탭 표·좌표 규칙·프로필 기본값·시세 종류 표를 `crates/core/src/stash_ninja.rs`에 Rust로 옮겼다.
+
+```text
+MIT License
+
+Copyright (c) 2022 Lailloken
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## GPUI(Zed)
 
 *   프로젝트: <https://github.com/zed-industries/zed>
