@@ -69,7 +69,10 @@ fn language_change_cancels_pending_ocr_before_populating_new_cache() {
         &cx,
         target,
         1,
-        Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap(),
+        RuneCapture {
+            image: Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap(),
+            controller_mode: false,
+        },
         &settings,
         |_, _| panic!("stale OCR"),
     );
@@ -141,7 +144,10 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
         &cx,
         target,
         2,
-        image(255),
+        RuneCapture {
+            image: image(255),
+            controller_mode: false,
+        },
         &RuneNinjaSettings {
             enabled: true,
             hold_ctrl: false,
@@ -341,4 +347,44 @@ fn drain_ctrl_release_without_menu() {
     ));
     assert!(!ctrl.held);
     assert_eq!(attempts, 3);
+}
+
+#[test]
+fn mismatched_controller_mode_skips_ctrl_and_ocr() {
+    let app = gpui::TestAppContext::single();
+    let cx = app.to_async();
+    for controller_mode in [false, true] {
+        let mut c = RuneNinjaController::default();
+        c.on_omni_press(1, false);
+        // Entering the Ctrl hold path clears the pending release retry even when PID 0 cannot receive input.
+        c.retry = Some(Task::ready(()));
+        let target = Target {
+            generation: 1,
+            rect: PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 900,
+                height: 700,
+            },
+            scale: 1.,
+            pid: 0,
+        };
+        let capture = RuneCapture {
+            image: exile_core::detect::Image::new(1, 1, vec![0; 4]).unwrap(),
+            controller_mode,
+        };
+        let settings = RuneNinjaSettings {
+            enabled: true,
+            hold_ctrl: true,
+            controller_mode: !controller_mode,
+            ..Default::default()
+        };
+        c.start(&cx, target, 1, capture, &settings, |_, _| {
+            panic!("unexpected OCR")
+        });
+        assert!(c.retry.is_some());
+        assert!(!c.ctrl.is_held());
+        assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
+        app.executor().run_until_parked();
+    }
 }

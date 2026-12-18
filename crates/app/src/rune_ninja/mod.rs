@@ -2,10 +2,9 @@ pub mod economy;
 pub mod scan;
 #[cfg(test)]
 mod tests;
+use crate::capture_worker::RuneCapture;
 use crate::ui::rune_ninja::{RuneNinjaDebugWindow, RuneNinjaOverlayWindow};
-use exile_core::{
-    detect::Image, geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSettings,
-};
+use exile_core::{geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSettings};
 use exile_platform::send;
 use gpui::{AsyncApp, Task};
 use scan::RuneNinjaScanOutput;
@@ -254,12 +253,15 @@ impl RuneNinjaController {
         cx: &AsyncApp,
         target: Target,
         id: u64,
-        image: Image,
+        capture: RuneCapture,
         s: &RuneNinjaSettings,
         done: impl FnOnce(u64, Result<RuneNinjaScanOutput, String>) + Send + 'static,
     ) {
         let debug = self.debug_requested(s.troubleshoot);
-        if !s.enabled || (!debug && self.omni_held_generation != Some(target.generation)) {
+        if capture.controller_mode != s.controller_mode
+            || !s.enabled
+            || (!debug && self.omni_held_generation != Some(target.generation))
+        {
             return;
         }
         self.omni_alt_chord = false;
@@ -276,7 +278,10 @@ impl RuneNinjaController {
             debug,
         };
         let lang = OcrLanguage::parse(&self.settings.ocr_language).unwrap_or(OcrLanguage::Auto);
-        let controller = self.settings.controller_mode;
+        let RuneCapture {
+            image,
+            controller_mode: controller,
+        } = capture;
         let ocr = std::sync::Arc::clone(&self.ocr);
         let task = cx.background_executor().spawn(async move {
             done(

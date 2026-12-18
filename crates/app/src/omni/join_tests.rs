@@ -1271,7 +1271,14 @@ name='Legacy2'",
             let request = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
             pending_capture(&mut menu, request);
             let image = exile_core::detect::Image::new(2, 1, vec![42; 8]).unwrap();
-            assert!(menu.complete_capture(request, 1, CaptureResult::RuneNinja(image.clone())));
+            assert!(menu.complete_capture(
+                request,
+                1,
+                CaptureResult::RuneNinja(crate::capture_worker::RuneCapture {
+                    image: image.clone(),
+                    controller_mode: controller
+                })
+            ));
             assert!(menu.omni_copy(request, 1, None));
             let effect = menu.omni_effect(
                 Default::default(),
@@ -1292,11 +1299,12 @@ name='Legacy2'",
                 assert!(!matches!(effect, MenuEffect::RuneNinja { .. }));
                 continue;
             }
-            let MenuEffect::RuneNinja { id, image: crop } = effect else {
+            let MenuEffect::RuneNinja { id, capture } = effect else {
                 panic!("missing Rune Ninja effect")
             };
             assert_eq!(id, request);
-            assert_eq!(crop, image);
+            assert_eq!(capture.image, image);
+            assert_eq!(capture.controller_mode, controller);
             let app = gpui::TestAppContext::single();
             let cx = app.to_async();
             let mut ninja = crate::rune_ninja::RuneNinjaController::default();
@@ -1316,7 +1324,7 @@ name='Legacy2'",
                     pid: 0,
                 },
                 id,
-                crop,
+                capture,
                 &exile_core::settings::RuneNinjaSettings {
                     enabled: true,
                     controller_mode: controller,

@@ -567,12 +567,12 @@ impl MenuState {
             Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
             Decision::None => MenuEffect::None,
             Decision::RuneNinja => {
-                let Some(CaptureResult::RuneNinja(image)) = press.join.capture else {
+                let Some(CaptureResult::RuneNinja(capture)) = press.join.capture else {
                     unreachable!("missing runeshaping image")
                 };
                 MenuEffect::RuneNinja {
                     id: press.join.id,
-                    image,
+                    capture,
                 }
             }
             Decision::Tree => {
