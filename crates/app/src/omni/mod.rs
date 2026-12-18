@@ -4,6 +4,7 @@ use exile_core::{
     anoints::AnointDatabase,
     datapack::GemKind,
     detect::CaptureContext,
+    essence::EssenceTable,
     game::Game,
     gem_links::LinkTarget,
     geometry::{PhysicalPoint, PhysicalRect},
@@ -142,6 +143,10 @@ pub enum MenuEffect {
     },
     GemLinks {
         target: LinkTarget,
+        cursor: Option<PhysicalPoint>,
+    },
+    EssenceTable {
+        table: EssenceTable,
         cursor: Option<PhysicalPoint>,
     },
     GemCut {

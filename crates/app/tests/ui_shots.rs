@@ -19,6 +19,7 @@ use exile_app::{
         DebugPanel, GuidePanel,
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
+        essence_table::EssenceTableView,
         gem_links::GemLinksView,
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
@@ -477,6 +478,24 @@ fn capture_ui() -> Result<()> {
                         click(cx, "map-tracker-tab-maps");
                         assert!(cx.debug_bounds("map-tracker-maps-header").is_some());
                     },
+                )
+                .await;
+            let essence = || {
+                exile_core::essence::poe1_table_for("Wailing Essence of Hatred")
+                    .expect("증오 에센스 표")
+            };
+            gallery
+                .shot(cx, "essence-table", (720, 200), move |_, _| {
+                    EssenceTableView::new(essence(), 1.)
+                })
+                .await;
+            gallery
+                .prepared_shot(
+                    cx,
+                    "essence-table-hover",
+                    (720, 220),
+                    move |_, _| EssenceTableView::new(essence(), 1.),
+                    |view, _, cx| view.update(cx, |view, cx| view.hover(2, true, cx)),
                 )
                 .await;
             let item_menu = ItemMenuWindow::new(vec![

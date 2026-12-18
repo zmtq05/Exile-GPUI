@@ -4,6 +4,7 @@ use exile_core::{
     anoints::{AnointDatabase, anoint_notes, anointed_amulet},
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::CaptureContext,
+    essence::EssenceTable,
     game::Game,
     gem_links::{LinkSet, LinkTarget, links_for},
     geometry::PhysicalPoint,
@@ -78,6 +79,7 @@ pub(super) enum Decision<C> {
     Wait,
     WaitForHold,
     Gem(LinkTarget),
+    EssenceTable(EssenceTable),
     GemCut {
         kind: GemKind,
         level: Option<u32>,
@@ -139,6 +141,16 @@ pub(super) fn decide_by<'p, C>(
                                 level: *level,
                             };
                         }
+                        Hold::Short => {}
+                    }
+                }
+                // 상류 omni-key.ahk:282는 Stash-Ninja를 켜 두면 ALT+Omni일 때만 이 표를 연다.
+                // PoE1 Stash-Ninja가 생기면 같은 조건을 여기에 둔다.
+                if essence_tooltip && let Some(table) = exile_core::essence::poe1_table(&item, pack)
+                {
+                    match join.hold {
+                        Hold::Down => return Decision::WaitForHold,
+                        Hold::Long => return Decision::EssenceTable(table),
                         Hold::Short => {}
                     }
                 }
@@ -550,6 +562,7 @@ impl MenuState {
             Decision::Wait
             | Decision::WaitForHold
             | Decision::Gem(_)
+            | Decision::EssenceTable(_)
             | Decision::GemCut { .. }
             | Decision::OpenAnoints
             | Decision::AnointsStock { .. }
@@ -593,6 +606,10 @@ impl MenuState {
         match decision {
             Decision::Gem(target) => MenuEffect::GemLinks {
                 target,
+                cursor: press.cursor,
+            },
+            Decision::EssenceTable(table) => MenuEffect::EssenceTable {
+                table,
                 cursor: press.cursor,
             },
             Decision::GemCut { kind, level } => MenuEffect::GemCut {
