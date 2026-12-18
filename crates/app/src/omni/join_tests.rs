@@ -128,6 +128,32 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
 }
 
 #[test]
+fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    let decide = |hold, enabled| {
+        decide_by(
+            Game::Poe1,
+            &join(OmniProfile::Immediate, Some(clip), tree(), hold),
+            item,
+            &MapInfoSettings::default(),
+            enabled,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    assert!(matches!(decide(Hold::Down, true), Decision::WaitForHold));
+    assert!(matches!(
+        decide(Hold::Long, true),
+        Decision::EssenceTable(table) if table.rows.iter().all(|row| row.current.is_some())
+    ));
+    assert!(
+        matches!(decide(Hold::Short, true), Decision::ItemMenu(menu) if !menu.notes.is_empty())
+    );
+    assert!(matches!(decide(Hold::Down, false), Decision::None));
+}
+
+#[test]
 fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
     let poe1_clip =
         "아이템 종류: 화폐\n아이템 희귀도: 화폐\nSepia Oil\n--------\n중첩 개수: 12/5000\n";

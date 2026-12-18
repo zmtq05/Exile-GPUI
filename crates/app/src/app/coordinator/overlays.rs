@@ -29,6 +29,7 @@ use super::{
 use crate::ui::{
     acquire_popup::AcquireWindow,
     cheatsheets::CheatSheetWindow,
+    essence_table::EssenceTableWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
     guide_hint::{
@@ -188,6 +189,9 @@ pub(super) struct TransientOverlays {
     pub(super) gem_links: Option<GemLinksWindow>,
     pub(super) gem_links_seen: GemLinksSeen,
     pub(super) gem_cut: Option<GemCutWindow>,
+    pub(super) essence_table: Option<EssenceTableWindow>,
+    /// Omni 키가 눌려 있는지. 에센스 표는 누르는 동안에만 보인다(상류 `omni-key.ahk:62`).
+    pub(super) omni_down: bool,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
     pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
@@ -219,6 +223,12 @@ impl TransientOverlays {
         Some(links)
     }
 
+    pub(super) fn close_essence_table(&mut self, cx: &mut AsyncApp) {
+        if let Some(popup) = self.essence_table.take() {
+            popup.close(cx);
+        }
+    }
+
     fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
         let popup = self.cheatsheet.take_open()?;
         let tab = popup.active_tab(cx);
@@ -234,6 +244,7 @@ impl TransientOverlays {
         if let Some(popup) = self.map_tracker.take_open() {
             popup.close(cx);
         }
+        self.close_essence_table(cx);
         let Self {
             tree,
             gem_cut,

@@ -910,7 +910,7 @@ fn shortlong_omni_emits_pending_then_short() {
 }
 
 #[test]
-fn shortlong_omni_emits_pending_then_long() {
+fn shortlong_omni_emits_pending_then_long_then_release() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, 100));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
@@ -919,6 +919,7 @@ fn shortlong_omni_emits_pending_then_long() {
     with_state(|s| emit_deadlines(s, 300));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
     assert!(key_input(0x3a, false, 301));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
     assert!(rx.try_recv().is_err());
 }
 

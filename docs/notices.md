@@ -20,6 +20,10 @@ Exile-GPUI 자체 소스 코드는 `MIT OR Apache-2.0`으로 배포합니다. [L
 - **캠페인 가이드 · 그림 힌트 · 지역 배치도:** [Exile-UI](https://github.com/Lailloken/Exile-UI) 및 u/xebtria 자료(MIT)를 바탕으로 하며, `NOTICE-Exile-UI.txt`·`NOTICE-Exile-UI-hints.txt`·`NOTICE-Exile-UI-layouts.txt`·`NOTICE-exile-leveling.txt`를 데이터 팩 루트에 포함합니다.
 - **성유·감정 조합.** [Exile-UI](https://github.com/Lailloken/Exile-UI)의 조합 자료(MIT)를 `vendor/anoints.json`에 싣습니다. 출처와 라이선스는 `vendor/NOTICE-Exile-UI-anoints.txt`에 포함합니다.
 
+## 앱에 들어 있는 게임 자료
+
+- **PoE1 에센스 장비별 효과 (`crates/core/data/essences-poe1.txt`):** [RePoE](https://github.com/repoe-fork/repoe-fork.github.io) 한국어 추출본(PoE 3.30)에서 `tools/essences/poe1.py`로 만들었습니다. 문구는 **Grinding Gear Games(GGG)** 게임 자료입니다. 표 구성은 [Exile-UI](https://github.com/Lailloken/Exile-UI)의 에센스 표(MIT)를 따릅니다.
+
 ## 제3자 크레이트 고지
 
 저장소의 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)에는 직접 차용한 소스 코드의 고지가 들어 있습니다.
