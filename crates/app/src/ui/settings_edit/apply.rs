@@ -316,6 +316,12 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | RuneNinjaColorStack
         | RuneNinjaColorUnknown
         | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
+        StashNinjaEnabled
+        | StashNinjaLeague
+        | StashNinjaControllerMode
+        | StashNinjaFontSize
+        | StashNinjaHistory
+        | StashNinjaShowExalt => SettingsSection::StashNinja,
         Universal => SettingsSection::SearchStrings,
     }
 }

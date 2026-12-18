@@ -81,7 +81,7 @@ fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui:
     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
     window.draw(cx).clear(cx);
 }
-const SETTINGS: [SettingsSection; 10] = [
+const SETTINGS: [SettingsSection; 11] = [
     SettingsSection::General,
     SettingsSection::Advanced,
     SettingsSection::Guide,
@@ -89,6 +89,7 @@ const SETTINGS: [SettingsSection; 10] = [
     SettingsSection::MapTracker,
     SettingsSection::CheatSheets,
     SettingsSection::Anoints,
+    SettingsSection::StashNinja,
     SettingsSection::Qol,
     SettingsSection::ChatMacros,
     SettingsSection::SearchStrings,

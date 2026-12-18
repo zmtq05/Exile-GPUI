@@ -7,7 +7,7 @@ use exile_core::{
     geometry::{PhysicalRect, clamp_into},
     notepad::{
         AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_ALARM_SECS, NotepadStore, Reading,
-        duration_label, format_clock,
+        colored_line, duration_label, format_clock, parse_hex,
     },
     state::store::StoreError,
 };
@@ -102,34 +102,73 @@ impl Render for PinnedNotepadView {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let notes = &self.model.read(cx).notes;
+        let pinned = notes.pinned_tabs().count();
+        let pad = theme.px(8., scale);
+        // 탭마다 기본 배경이나 지정 배경 중 하나만 칠해 불투명도 설정이 겹치지 않게 한다.
+        // 탭이 붙어 있으므로 바깥 여백은 첫 탭 위, 마지막 탭 아래에 둔다.
         div()
             .size_full()
             .overflow_hidden()
-            .bg(theme.background())
             .font(theme.font())
             .text_color(theme::TEXT)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
-            .p(theme.px(8., scale))
-            .children(notes.pinned_tabs().map(|tab| {
+            .children(notes.pinned_tabs().enumerate().map(|(index, tab)| {
+                let text_color = tab.text_color.as_deref().and_then(parse_hex).map(rgb);
+                let background = tab
+                    .background
+                    .as_deref()
+                    .and_then(parse_hex)
+                    .map(|hex| Rgba {
+                        a: theme.background().a,
+                        ..rgb(hex)
+                    });
+                let body = div().when_some(text_color, |body, color| {
+                    body.text_color(color)
+                        .debug_selector(|| "pinned-note-color".to_owned())
+                });
                 div()
+                    .px(pad)
+                    .when(index == 0, |tab| tab.pt(pad))
+                    .when(index + 1 == pinned, |tab| tab.pb(pad))
+                    .bg(background.unwrap_or(theme.background()))
+                    .when(background.is_some(), |tab| {
+                        tab.debug_selector(|| "pinned-note-background".to_owned())
+                    })
                     .child(
-                        widgets::section_title(tab.title.clone(), theme, scale)
-                            .truncate()
-                            .text_size(theme.px(theme::FONT_SIZE, scale))
-                            .text_color(theme::BONE)
-                            .debug_selector(|| format!("pinned-note:{}", tab.title)),
-                    )
-                    .children(tab.lines.iter().map(|line| {
-                        div()
-                            .truncate()
-                            .debug_selector(|| format!("pinned-line:{line}"))
-                            .child(if line.is_empty() {
+                        body.child(
+                            widgets::section_title(tab.title.clone(), theme, scale)
+                                .truncate()
+                                .text_size(theme.px(theme::FONT_SIZE, scale))
+                                .text_color(text_color.map_or(theme::BONE, Into::into))
+                                .debug_selector(|| format!("pinned-note:{}", tab.title)),
+                        )
+                        .children(tab.lines.iter().map(|line| {
+                            let (text, colors) = colored_line(line);
+                            let text = if text.is_empty() {
                                 " ".to_owned()
                             } else {
-                                line.clone()
-                            })
-                    }))
+                                text
+                            };
+                            div()
+                                .truncate()
+                                .debug_selector(|| format!("pinned-line:{line}"))
+                                .when(!colors.is_empty(), |line| {
+                                    line.debug_selector(|| "pinned-line-colored".to_owned())
+                                })
+                                .child(StyledText::new(text).with_highlights(
+                                    colors.into_iter().map(|(range, hex)| {
+                                        (
+                                            range,
+                                            HighlightStyle {
+                                                color: Some(rgb(hex).into()),
+                                                ..Default::default()
+                                            },
+                                        )
+                                    }),
+                                ))
+                        })),
+                    )
             }))
     }
 }

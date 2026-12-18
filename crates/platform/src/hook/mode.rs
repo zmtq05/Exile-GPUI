@@ -188,6 +188,7 @@ mod tests {
                 item_menu: Default::default(),
                 escape_menu: Default::default(),
                 gem_cut: Default::default(),
+                overlay_escape: Default::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),

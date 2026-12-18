@@ -1,0 +1,292 @@
+use super::*;
+
+const H: i32 = 1440;
+
+fn open(tab: &str) -> (Layout, OpenTab) {
+    let layout = Layout::poe2();
+    let index = layout.tab(tab).unwrap();
+    let open = OpenTab::new(&layout, index, H, false);
+    (layout, open)
+}
+
+fn index_of(open: &OpenTab, name: &str) -> usize {
+    open.slots
+        .iter()
+        .position(|s| s.item_name() == Some(name))
+        .unwrap()
+}
+
+fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
+    Price {
+        units: [chaos, exalt, divine],
+        trend: trend.to_vec(),
+    }
+}
+
+fn breach_prices(id: &str) -> Price {
+    match id {
+        "breachstone" => price(40., 4., 2., &[1., 3., -2., 5.]),
+        "breach-splinter" => price(0.5, 0.05, 0.001, &[]),
+        _ => Price::default(),
+    }
+}
+
+#[test]
+fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
+    let ok = r#"{"core": {"primary": "exalted", "rates": {"chaos": 1, "divine": 1}},
+        "items": [], "lines": [{"id": "a", "primaryValue": 2}]}"#;
+    let empty = r#"{"core": {"primary": "exalted", "rates": {}}, "items": [], "lines": []}"#;
+    let merged = collect_group(vec![("A", Ok(ok.into()))]).unwrap();
+    assert_eq!(merged["a"].units[1], 2.);
+    let failed = collect_group(vec![("A", Ok(ok.into())), ("B", Err("timeout".into()))]);
+    assert_eq!(failed, Err("B: timeout".into()));
+    assert_eq!(
+        collect_group(vec![("A", Ok(ok.into())), ("B", Ok(empty.into()))]),
+        Err("B: 빈 응답".into())
+    );
+    assert!(collect_group(vec![("A", Ok("{".into()))]).is_err());
+}
+
+#[test]
+fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
+    let layout = Layout::poe2();
+    let fragments = layout.tab("fragments").unwrap();
+    let breach = layout.tab("breach").unwrap();
+    let currency = layout.tab("currency1").unwrap();
+    // 한 탭에만 있는 이름은 커서 없이도 연다.
+    assert_eq!(
+        pick_tab(&layout, "Orb of Transmutation", None, H, false),
+        Some(currency)
+    );
+    // 두 탭에 있는 이름은 커서 없이 고르지 않는다.
+    assert_eq!(pick_tab(&layout, "breachstone", None, H, false), None);
+    let in_breach = OpenTab::new(&layout, breach, H, false);
+    let stone = &in_breach.slots[index_of(&in_breach, "breachstone")];
+    let point = PhysicalPoint {
+        x: stone.x + 1,
+        y: stone.y + 1,
+    };
+    let picked = pick_tab(&layout, "breachstone", Some(point), H, false);
+    assert!(picked == Some(breach) || picked == Some(fragments));
+    assert_eq!(
+        pick_tab(&layout, "no such item", Some(point), H, false),
+        None
+    );
+}
+
+#[test]
+fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    // 프로필 2: 카오스 10 이상.
+    let frame = frame(&open, &profiles, Some(1), breach_prices, None, "L", &s, 14);
+    assert_eq!(frame.badges.len(), 1);
+    let stone = &open.slots[index_of(&open, "breachstone")];
+    let badge = &frame.badges[0];
+    assert_eq!(badge.x, stone.x);
+    assert_eq!(badge.width, open.box_size);
+    assert_eq!(badge.y, stone.y + open.box_size - frame.small_line());
+    assert_eq!(
+        badge.text,
+        format!(
+            "{} ",
+            badge_text(&breach_prices("breachstone"), Unit::Chaos)
+        )
+    );
+    assert!(frame.detail.is_none());
+    assert_eq!(frame.league, "L");
+    let numbers: Vec<_> = frame
+        .profiles
+        .iter()
+        .map(|p| (p.number, p.active))
+        .collect();
+    assert_eq!(
+        numbers,
+        [(1, false), (2, true), (3, false), (4, false), (5, false)]
+    );
+    assert!(frame.buttons.is_empty());
+}
+
+#[test]
+fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
+    let (_, open) = open("runes2");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let frame = frame(
+        &open,
+        &profiles,
+        Some(0),
+        |_| Price::default(),
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert!(frame.badges.is_empty());
+    assert!(frame.buttons.len() > 1);
+    let active: Vec<_> = open
+        .slots
+        .iter()
+        .filter_map(|slot| match &slot.kind {
+            SlotKind::Button { tab } => Some(tab.as_str()),
+            SlotKind::Item { .. } => None,
+        })
+        .zip(&frame.buttons)
+        .filter(|(_, b)| b.active)
+        .map(|(tab, _)| tab)
+        .collect();
+    assert_eq!(active, ["runes2"]);
+}
+
+#[test]
+fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let stone = index_of(&open, "breachstone");
+    let mut s = StashNinjaSettings::default();
+    let frame = frame(
+        &open,
+        &profiles,
+        Some(1),
+        breach_prices,
+        Some(stone),
+        "L",
+        &s,
+        14,
+    );
+    assert_eq!(frame.badges.len(), 1);
+    assert!(frame.buttons.is_empty());
+    let detail = frame.detail.unwrap();
+    assert_eq!(detail.name, "breachstone");
+    assert_eq!(detail.x, frame.badges[0].x + frame.badges[0].width);
+    let units: Vec<_> = detail.values.iter().map(|(u, _)| *u).collect();
+    assert_eq!(units, [Unit::Chaos, Unit::Exalted, Unit::Divine]);
+    assert_eq!(detail.values[0].1, "40.00 ");
+    assert_eq!(detail.trend, [1., 3., -2., 5.]);
+    assert_eq!(
+        detail.labels,
+        ["".to_string(), "5.0%".into(), "-2.0%".into()]
+    );
+
+    s.show_exalt = false;
+    s.history = false;
+    let detail = super::frame(
+        &open,
+        &profiles,
+        Some(1),
+        breach_prices,
+        Some(stone),
+        "L",
+        &s,
+        14,
+    )
+    .detail
+    .unwrap();
+    let units: Vec<_> = detail.values.iter().map(|(u, _)| *u).collect();
+    assert_eq!(units, [Unit::Chaos, Unit::Divine]);
+    assert!(detail.trend.is_empty());
+}
+
+#[test]
+fn font_size_zero_follows_the_app_font() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let mut s = StashNinjaSettings::default();
+    assert_eq!(
+        frame(&open, &profiles, Some(0), breach_prices, None, "", &s, 16).font,
+        16.
+    );
+    s.font_size = 20;
+    let f = frame(&open, &profiles, Some(0), breach_prices, None, "", &s, 16);
+    assert_eq!(f.font, 20.);
+    assert_eq!(f.small_font(), 17.);
+}
+
+#[test]
+fn digits_switch_only_to_an_enabled_different_profile() {
+    let mut profiles = default_profiles(crate::game::Game::Poe2);
+    profiles[3].unit = None;
+    assert_eq!(digit_profile(&profiles, Some(0), 2), Some(2));
+    assert_eq!(digit_profile(&profiles, Some(2), 2), None);
+    assert_eq!(digit_profile(&profiles, Some(0), 3), None);
+    assert_eq!(digit_profile(&profiles, Some(0), 5), None);
+}
+
+#[test]
+fn hover_needs_the_cursor_inside_the_stash_panel() {
+    let (_, open) = open("breach");
+    let stone = &open.slots[index_of(&open, "breachstone")];
+    let inside = PhysicalPoint {
+        x: stone.x + 1,
+        y: stone.y + 1,
+    };
+    assert_eq!(
+        hover_at(&open.slots, inside, H, (0, 0)),
+        Some(index_of(&open, "breachstone"))
+    );
+    // 패널을 옮기면 같은 점이 패널 밖이 된다.
+    assert_eq!(hover_at(&open.slots, inside, H, (stone.x + 10, 0)), None);
+}
+
+#[test]
+fn price_box_rounds_like_the_badge() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let stone = index_of(&open, "breachstone");
+    let prices = |id: &str| match id {
+        "breachstone" => price(5.125, 0.5, 0.25, &[]),
+        _ => Price::default(),
+    };
+    let s = StashNinjaSettings::default();
+    let frame = frame(&open, &profiles, Some(2), prices, Some(stone), "L", &s, 14);
+    let detail = frame.detail.unwrap();
+    assert_eq!(frame.badges[0].text.trim(), "5.13");
+    assert_eq!(detail.values[0].1, "5.13 ");
+}
+
+#[test]
+fn requests_follow_the_league_setting() {
+    let mut r = Requests::default();
+    // 빈 설정은 이번 실행에서 자동으로 고른 리그가 생기기 전까지 받아야 한다.
+    assert_eq!(r.league(""), "");
+    assert!(r.begin("currency", "Standard"));
+    assert!(!r.begin("currency", "Standard"));
+    assert!(r.finish("currency", "Standard", "Standard", "Standard", None, 0));
+    assert!(r.idle());
+    assert_eq!(r.league(" Standard "), "Standard");
+    assert_eq!(r.league(""), "");
+
+    // A를 받는 중에 B로 바꾸면 B를 새로 받고, 늦게 온 A 응답은 버린다.
+    assert!(r.begin("currency", "A"));
+    assert!(r.begin("currency", "B"));
+    assert!(!r.finish("currency", "A", "B", "A", None, 0));
+    assert!(!r.idle());
+    assert!(r.finish("currency", "B", "B", "B", None, 0));
+    assert!(r.idle());
+
+    // B 캐시가 아직 신선해 B를 따로 받지 않아도, 늦게 온 A 응답은 B를 덮지 않는다.
+    assert!(r.begin("currency", "A"));
+    assert!(!r.finish("currency", "A", "B", "A", None, 0));
+    assert!(r.idle());
+
+    // 리그 목록을 못 받아 대신 쓴 리그는 빈 설정의 리그로 남기지 않고, 그 묶음은 11분 뒤에 다시 묻는다.
+    assert!(r.begin("fragments", ""));
+    assert!(r.finish("fragments", "", "", "Standard", None, 1000));
+    assert_eq!(r.league(""), "");
+    assert!(r.waiting("fragments", 1000 + 10 * 60));
+    assert!(!r.waiting("fragments", 1000 + 11 * 60));
+    assert!(!r.waiting("currency", 1000));
+
+    // 목록에서 확인한 리그는 이번 실행 동안 빈 설정의 리그가 되고, 다른 묶음도 그대로 쓴다.
+    // 두 묶음을 함께 물었을 때 한쪽이 확인한 리그와 다른 늦은 대체 응답은 버린다.
+    assert!(r.begin("currency", ""));
+    assert!(r.begin("runes", ""));
+    assert!(r.finish("currency", "", "", "Fate", Some("Fate"), 2000));
+    assert_eq!(r.league(""), "Fate");
+    assert!(!r.finish("runes", "", "", "Standard", None, 2000));
+    assert!(r.idle());
+    assert!(r.begin("fragments", ""));
+    assert!(r.finish("fragments", "", "", "Fate", None, 2000));
+    assert_eq!(r.league(""), "Fate");
+}

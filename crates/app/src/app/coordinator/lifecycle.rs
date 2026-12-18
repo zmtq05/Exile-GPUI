@@ -511,6 +511,7 @@ impl Coordinator {
 
     pub(super) fn close_transient_overlays(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.cancel(cx);
+        self.close_stash(cx);
         self.close_cheatsheet(cx);
         self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());

@@ -39,6 +39,14 @@ pub(super) fn ocr_language<'de, D: Deserializer<'de>>(d: D) -> Result<String, D:
 pub(super) fn rune_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     in_range(d, 10..=48)
 }
+pub(super) fn stash_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(d)?;
+    if value == 0 || (8..=48).contains(&value) {
+        Ok(value)
+    } else {
+        Err(de::Error::custom("0 또는 8~48 사이여야 합니다"))
+    }
+}
 pub(super) fn hex_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
     crate::rune_ninja::parse_hex_rgb(&s)

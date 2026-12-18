@@ -106,6 +106,14 @@ pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 pub(super) const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub(super) const MENU_WIDTH: f32 = 248.;
 pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
+/// 상류 Exile-UI 창고 시세 기본 글자·바탕(`000000`, `00CC00`).
+pub const STASH_TEXT: Rgba = color(0x000000);
+pub const STASH_FILL: Rgba = color(0x00CC00);
+/// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
+pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
+pub const STASH_TREND_UP: Rgba = color(0x00FF00);
+pub const STASH_TREND_DOWN: Rgba = color(0xFF0000);
+pub const STASH_WHITE: Rgba = color(0xFFFFFF);
 pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;

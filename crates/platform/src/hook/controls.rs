@@ -37,6 +37,8 @@ pub(super) struct Controls {
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
+    /// ESC로 닫는 오버레이(창고 시세). 0이면 없다.
+    pub(super) overlay_escape: AtomicU64,
     pub(super) calibration: AtomicU64,
     pub(super) links_wheel_active: AtomicBool,
     pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
@@ -149,6 +151,15 @@ impl Controls {
 
     pub(super) fn watch_gem_cut(&self, id: Option<u64>) {
         self.gem_cut.store(id.unwrap_or(0), Ordering::Release);
+    }
+
+    pub(super) fn overlay_escape_id(&self) -> u64 {
+        self.overlay_escape.load(Ordering::Acquire)
+    }
+
+    pub(super) fn watch_overlay_escape(&self, id: Option<u64>) {
+        self.overlay_escape
+            .store(id.unwrap_or(0), Ordering::Release);
     }
 
     pub(super) fn calibration_id(&self) -> u64 {

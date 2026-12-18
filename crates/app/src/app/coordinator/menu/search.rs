@@ -62,6 +62,7 @@ impl Coordinator {
                     self.calibration.pending = None;
                 }
                 self.rune_ninja.cancel(cx);
+                self.close_stash(cx);
                 self.foreground_epoch.foreground(false);
                 self.menu_state
                     .capture

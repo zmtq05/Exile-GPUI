@@ -16,6 +16,7 @@
 
 pub(crate) mod feature {
     pub const RUNE_NINJA: &str = "룬 닌자";
+    pub const STASH_NINJA: &str = "창고 시세";
     pub const SETTINGS: &str = "설정";
     pub const GUIDE: &str = "가이드";
     pub const SLOT_SELECT: &str = "슬롯 선택";

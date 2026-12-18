@@ -67,6 +67,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
+                overlay_escape: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
@@ -562,6 +563,34 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
     with_state(|s| {
         emit_deadlines(s, 400);
         assert!(s.pending_key_taps.is_empty());
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn escape_closes_the_watched_overlay_after_the_escape_menu() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_overlay_escape(Some(41));
+    controls.escape_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    key_input(ESC_SCAN, false, 105);
+    controls.escape_menu.clear();
+    assert!(key_input(ESC_SCAN, true, 110));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
+    key_input(ESC_SCAN, false, 115);
+    // 감시를 끄면 짧은 Esc는 다른 창이 없을 때처럼 게임에 한 번 다시 보낸다.
+    controls.watch_overlay_escape(None);
+    assert!(key_input(ESC_SCAN, true, 120));
+    assert!(key_input(ESC_SCAN, false, 130));
+    with_state(|s| {
+        assert_eq!(
+            s.pending_key_taps,
+            [ReplayTap {
+                scan: ESC_SCAN,
+                modifiers: 0
+            }]
+        )
     });
     assert!(rx.try_recv().is_err());
 }

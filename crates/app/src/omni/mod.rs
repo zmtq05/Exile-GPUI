@@ -68,6 +68,7 @@ pub struct LastDetect {
 pub struct MenuState {
     game: Game,
     rune_target: Option<(&'static str, &'static str)>,
+    stash_ninja: bool,
     map_info_settings: MapInfoSettings,
     essence_tooltip: bool,
     anoints_enabled: bool,
@@ -134,6 +135,11 @@ pub enum MenuEffect {
         id: u64,
         capture: crate::capture_worker::RuneCapture,
     },
+    /// 보관함 칸 이름과 누른 곳(화면 물리 좌표).
+    StashNinja {
+        name: String,
+        cursor: Option<PhysicalPoint>,
+    },
     GemLinks {
         target: LinkTarget,
         cursor: Option<PhysicalPoint>,
@@ -171,6 +177,7 @@ impl MenuEffect {
                 | Self::GuideSelect
                 | Self::Tree
                 | Self::RuneNinja { .. }
+                | Self::StashNinja { .. }
                 | Self::OpenAnoints
                 | Self::AnointsStock { .. }
         )
@@ -184,6 +191,9 @@ impl MenuState {
 
     pub(crate) fn set_rune_ninja(&mut self, enabled: bool, controller: bool) {
         self.rune_target = enabled.then_some(search::RUNE_TARGETS[usize::from(controller)]);
+    }
+    pub(crate) fn set_stash_ninja(&mut self, enabled: bool) {
+        self.stash_ninja = enabled;
     }
     pub(crate) fn set_map_info_settings(&mut self, settings: MapInfoSettings) {
         self.map_info_settings = settings;

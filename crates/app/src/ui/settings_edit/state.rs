@@ -23,10 +23,11 @@ fn path_text(settings: &Settings, key: SettingKey) -> String {
     }
 }
 
-fn rune_texts(s: &Settings) -> [(SettingKey, String); 4] {
+fn ninja_texts(s: &Settings) -> [(SettingKey, String); 5] {
     let r = &s.rune_ninja;
     [
         (RuneNinjaLeague, r.league.clone()),
+        (StashNinjaLeague, s.stash_ninja.league.clone()),
         (RuneNinjaColorHigh, r.color_high.clone()),
         (RuneNinjaColorStack, r.color_stack.clone()),
         (RuneNinjaColorUnknown, r.color_unknown.clone()),
@@ -128,7 +129,7 @@ pub(super) struct DeletedMacroRow {
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
-    rune_texts: [EditInput; 4],
+    ninja_texts: [EditInput; 5],
     list_drafts: [EditInput; 3],
     timings: [EditInput; TIMINGS.len()],
     other_numbers: [EditInput; OTHER_NUMBERS.len()],
@@ -157,8 +158,8 @@ impl SettingsEdits {
         };
         let timings = TIMINGS.map(&mut numbers);
         let other_numbers = OTHER_NUMBERS.map(numbers);
-        let rune_texts =
-            rune_texts(shown).map(|(key, value)| EditInput::new(key, value, false, cx));
+        let ninja_texts =
+            ninja_texts(shown).map(|(key, value)| EditInput::new(key, value, false, cx));
         let mut pending = PendingSettings::new_for_game(base, game);
         if let Some(draft) = draft {
             pending.restore(draft);
@@ -167,7 +168,7 @@ impl SettingsEdits {
             changed: pending.changed_count(),
             pending,
             paths,
-            rune_texts,
+            ninja_texts,
             list_drafts,
             timings,
             other_numbers,
@@ -240,7 +241,7 @@ impl SettingsEdits {
     pub(super) fn fields(&self) -> impl Iterator<Item = &EditInput> {
         self.paths
             .iter()
-            .chain(&self.rune_texts)
+            .chain(&self.ninja_texts)
             .chain(&self.list_drafts)
             .chain(&self.timings)
             .chain(&self.other_numbers)
@@ -249,7 +250,7 @@ impl SettingsEdits {
     pub(super) fn field_mut(&mut self, key: SettingKey) -> &mut EditInput {
         self.paths
             .iter_mut()
-            .chain(&mut self.rune_texts)
+            .chain(&mut self.ninja_texts)
             .chain(&mut self.list_drafts)
             .chain(&mut self.timings)
             .chain(&mut self.other_numbers)
@@ -336,8 +337,8 @@ impl SettingsEdits {
         self.set(RuneNinjaFontSize, PendingValue::Number(font_size));
         self.field_mut(RuneNinjaFontSize)
             .reset(font_size.to_string(), cx);
-        for (key, text) in rune_texts(self.pending.pending()) {
-            if key != RuneNinjaLeague {
+        for (key, text) in ninja_texts(self.pending.pending()) {
+            if !matches!(key, RuneNinjaLeague | StashNinjaLeague) {
                 self.set(key, PendingValue::Text(text.clone()));
                 self.field_mut(key).reset(text, cx);
             }
@@ -349,7 +350,7 @@ impl SettingsEdits {
         self.pending.revert();
         self.after_edit();
         self.cancel_recording();
-        for (key, value) in rune_texts(self.pending.base()) {
+        for (key, value) in ninja_texts(self.pending.base()) {
             self.field_mut(key).reset(value, cx);
         }
         for input in &mut self.list_drafts {
