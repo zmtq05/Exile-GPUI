@@ -846,7 +846,13 @@ impl Dispatcher {
         }
     }
 
-    pub(super) fn reconcile_held_keys(&mut self, mut is_down: impl FnMut(u16) -> Option<bool>) {
+    /// Drops keys that were released while the hook missed it. A tree hold screen (`1`~`4`, `W`)
+    /// stays on until its release arrives, so its release goes to `release`.
+    pub(super) fn reconcile_held_keys(
+        &mut self,
+        mut is_down: impl FnMut(u16) -> Option<bool>,
+        mut release: impl FnMut(Action),
+    ) {
         for slot in 0..KEYS {
             match is_down(slot as u16) {
                 Some(true) if !self.blocked[slot] && self.latched[slot].is_none() => {
@@ -855,9 +861,19 @@ impl Dispatcher {
                 Some(false) => {
                     self.passed[slot] = false;
                     self.blocked[slot] = false;
-                    if let Some((binding, _)) = self.latched[slot].take()
-                        && let Some(machine) = self.machine(binding.action)
-                    {
+                    let Some((binding, _)) = self.latched[slot].take() else {
+                        continue;
+                    };
+                    if matches!(
+                        binding.action,
+                        ActionKey::TreeAscendancy(_) | ActionKey::TreeOverview
+                    ) {
+                        release(Action {
+                            key: binding.action,
+                            phase: ActionPhase::Release,
+                        });
+                    }
+                    if let Some(machine) = self.machine(binding.action) {
                         machine.reset();
                     }
                 }

@@ -12,6 +12,7 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Tab => 0x0F,
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'P') => 0x19,
+        KeyName::Letter(b'W') => 0x11,
         _ => return Err("no".into()),
     };
     Ok(ResolvedKey {
@@ -248,6 +249,21 @@ fn tree_close_keys_are_observed() {
 
     let [_, tree, _] = configured_tables("[hotkeys]\ngame_passive_tree = 'Esc'\n").unwrap();
     assert_eq!(tree.get(0x01, 0), close);
+}
+
+#[test]
+fn tree_overview_yields_w_to_settings_that_already_use_it() {
+    for (text, scan, action) in [
+        ("[hotkeys]\nomni = 'W'\n", 0x11, ActionKey::Omni),
+        (
+            "[hotkeys]\ngame_passive_tree = 'W'\n",
+            0x11,
+            ActionKey::TreeClose,
+        ),
+    ] {
+        let [_, tree, _] = configured_tables(text).unwrap();
+        assert_eq!(tree.get(scan, 0).map(|b| b.action), Some(action), "{text}");
+    }
 }
 
 #[test]

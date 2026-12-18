@@ -350,26 +350,31 @@ impl TreeWindow {
 
 /// The window rect that puts the stage's class start under `point` at the current scale, so a
 /// middle click on the game tree's start circle aligns the diagram after the game resets its view.
+/// A click outside the game client (another monitor) moves nothing.
 pub(super) fn rect_centering_start(
+    client: PhysicalRect,
     bounds: Option<TreeBounds>,
     anchor: Option<(f32, f32)>,
     phys_scale: f32,
     point: PhysicalPoint,
-) -> PhysicalRect {
+) -> Option<PhysicalRect> {
+    if !client.contains(point) {
+        return None;
+    }
     let cursor = (point.x as f32, point.y as f32);
     if let (Some(bounds), Some(anchor)) = (bounds, anchor) {
-        return tree_rect_for_anchor(bounds, phys_scale, anchor, cursor);
+        return Some(tree_rect_for_anchor(bounds, phys_scale, anchor, cursor));
     }
     let (width, height) = tree_window_size(bounds, phys_scale);
     let corner = |at: i32, size: u32| {
         (i64::from(at) - i64::from(size / 2)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     };
-    PhysicalRect {
+    Some(PhysicalRect {
         x: corner(point.x, width),
         y: corner(point.y, height),
         width,
         height,
-    }
+    })
 }
 
 /// Where the `W` overview shows the whole stage: a wide build spans half the client's width at
