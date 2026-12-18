@@ -69,12 +69,76 @@ pub enum Edit {
     GapReset(String),
     /// 그 탭이 든 폴더 묶음을 모두 바꾼다.
     Folder(String),
+    /// 프로필 한 칸의 세 입력란. 하한과 상한을 함께 검사해 받을 수 있을 때만 보낸다.
     Profile {
         scope: Scope,
         index: usize,
-        field: Field,
-        text: String,
+        text: ProfileText,
     },
+}
+
+/// 프로필 한 칸의 입력란 글(상류 `limits`의 bot·top·cur).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileText {
+    pub unit: String,
+    pub top: String,
+    pub bot: String,
+}
+
+impl ProfileText {
+    /// 저장한 값을 입력란 글로 쓴다. 상류처럼 소수 끝의 0을 지운다.
+    pub fn of(profile: &Profile) -> Self {
+        let limit = |v: Option<f64>| v.map(|v| format!("{v}")).unwrap_or_default();
+        Self {
+            unit: profile.unit.map_or("", Unit::letter).into(),
+            top: limit(profile.top),
+            bot: limit(profile.bot),
+        }
+    }
+
+    pub fn get(&self, field: Field) -> &str {
+        match field {
+            Field::Unit => &self.unit,
+            Field::Top => &self.top,
+            Field::Bot => &self.bot,
+        }
+    }
+
+    pub fn set(&mut self, field: Field, text: String) {
+        match field {
+            Field::Unit => self.unit = text,
+            Field::Top => self.top = text,
+            Field::Bot => self.bot = text,
+        }
+    }
+
+    /// 상류 `Settings_stash2`의 `limits` 검사. 쉼표는 마침표로 읽고, 빈 칸은 값이 없다.
+    /// 하한은 상한보다 클 수 없다. 하나라도 받을 수 없으면 `None`이다.
+    pub fn parse(&self) -> Option<Profile> {
+        let profile = Profile {
+            unit: parse_unit(&self.unit)?,
+            top: parse_limit(&self.top)?,
+            bot: parse_limit(&self.bot)?,
+        };
+        match (profile.bot, profile.top) {
+            (Some(bot), Some(top)) if bot > top => None,
+            _ => Some(profile),
+        }
+    }
+
+    /// 빨간 테두리로 보일 칸. 하한이 상한보다 크면 둘 다다.
+    pub fn invalid(&self, field: Field) -> bool {
+        match field {
+            Field::Unit => parse_unit(&self.unit).is_none(),
+            Field::Top | Field::Bot => {
+                let (Some(top), Some(bot)) = (parse_limit(&self.top), parse_limit(&self.bot))
+                else {
+                    return parse_limit(self.get(field)).is_none();
+                };
+                matches!((bot, top), (Some(bot), Some(top)) if bot > top)
+            }
+        }
+    }
 }
 
 impl Config {
@@ -117,23 +181,17 @@ impl Config {
                 }
                 true
             }
-            Edit::Profile {
-                scope,
-                index,
-                field,
-                text,
-            } => {
+            Edit::Profile { scope, index, text } => {
+                let Some(next) = text.parse() else {
+                    return false;
+                };
                 let profiles = match scope {
                     Scope::Global => &mut self.global,
                     Scope::Tab(tab) => &mut self.tabs.entry(tab.clone()).or_default().profiles,
                 };
-                let Some(profile) = profiles.get_mut(*index) else {
-                    return false;
-                };
-                match edit_profile(profile, *field, text) {
-                    Some(next) => replace(profile, next),
-                    None => false,
-                }
+                profiles
+                    .get_mut(*index)
+                    .is_some_and(|profile| replace(profile, next))
             }
         }
     }
@@ -147,30 +205,8 @@ fn replace<T: PartialEq>(slot: &mut T, value: T) -> bool {
     true
 }
 
-/// 상류 `Settings_stash2`의 `limits` 검사. 받을 수 없는 입력이면 `None`이고 저장하지 않는다.
-/// 쉼표는 마침표로 읽고, 빈 칸은 값을 지운다. 하한은 상한보다 클 수 없다.
-pub fn edit_profile(profile: &Profile, field: Field, text: &str) -> Option<Profile> {
-    let text = text.trim().replace(',', ".");
-    let mut next = *profile;
-    match field {
-        Field::Unit => next.unit = parse_unit(&text)?,
-        Field::Bot | Field::Top => {
-            let value = parse_limit(&text)?;
-            match field {
-                Field::Bot => next.bot = value,
-                _ => next.top = value,
-            }
-            if let (Some(bot), Some(top)) = (next.bot, next.top)
-                && bot > top
-            {
-                return None;
-            }
-        }
-    }
-    Some(next)
-}
-
 fn parse_limit(text: &str) -> Option<Option<f64>> {
+    let text = text.trim().replace(',', ".");
     if text.is_empty() {
         return Some(None);
     }
@@ -181,7 +217,7 @@ fn parse_limit(text: &str) -> Option<Option<f64>> {
 }
 
 fn parse_unit(text: &str) -> Option<Option<Unit>> {
-    match text.to_ascii_lowercase().as_str() {
+    match text.trim().to_ascii_lowercase().as_str() {
         "" => Some(None),
         "c" => Some(Some(Unit::Chaos)),
         "e" => Some(Some(Unit::Exalted)),
@@ -201,19 +237,6 @@ impl Unit {
             Unit::Trend => "%",
         }
     }
-}
-
-/// 프로필 입력란에 보일 글. 상류처럼 소수 끝의 0을 지운다.
-pub fn field_text(profile: &Profile, field: Field) -> String {
-    match field {
-        Field::Unit => profile.unit.map_or("", Unit::letter).into(),
-        Field::Bot => profile.bot.map(limit_text).unwrap_or_default(),
-        Field::Top => profile.top.map(limit_text).unwrap_or_default(),
-    }
-}
-
-fn limit_text(value: f64) -> String {
-    format!("{value}")
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use exile_core::{
     settings::{SettingKey::*, StashNinjaSettings},
     stash_ninja::{
         Profile,
-        config::{Config, Edit, Field, Scope, edit_profile, field_text},
+        config::{Config, Edit, Field, ProfileText, Scope},
     },
 };
 use gpui::{Context, Div, Entity, Subscription, div, prelude::*};
@@ -23,17 +23,13 @@ const FIELDS: [(Field, &str); 3] = [
     (Field::Bot, "하한"),
 ];
 
-const EMPTY: Profile = Profile {
-    bot: None,
-    top: None,
-    unit: None,
-};
-
 /// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
 /// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
 pub(in crate::ui::settings_window) struct StashPage {
-    /// 앱이 아직 설정 파일을 읽지 않았으면 `None`이고 고칠 수 없다.
+    /// 앱이 아직 설정 파일을 읽지 않았거나 읽지 못했으면 `None`이고 고칠 수 없다.
     config: Option<Config>,
+    /// 설정 파일을 읽지 못한 까닭.
+    error: Option<String>,
     /// 열린 탭과 지금 칸 간격.
     tab: Option<(String, i32)>,
     /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
@@ -45,7 +41,6 @@ struct ProfileInput {
     index: usize,
     field: Field,
     entity: Entity<TextInput>,
-    sent: String,
     _observer: Subscription,
 }
 
@@ -56,19 +51,21 @@ impl StashPage {
             .map(|(index, field)| {
                 let entity = cx.new(|cx| TextInput::new("", cx));
                 let observer = cx.observe(&entity, move |view, entity, cx| {
-                    view.stash_profile_typed(index, field, &entity, cx);
+                    if !entity.read(cx).is_composing() {
+                        view.stash_profile_typed(index, cx);
+                    }
                 });
                 ProfileInput {
                     index,
                     field,
                     entity,
-                    sent: String::new(),
                     _observer: observer,
                 }
             })
             .collect();
         Self {
             config: None,
+            error: None,
             tab: None,
             scope: None,
             inputs,
@@ -88,6 +85,15 @@ impl StashPage {
         } else {
             self.tab.as_ref().map(|(id, _)| Scope::Tab(id.clone()))
         }
+    }
+
+    /// 한 프로필 칸의 세 입력란 글.
+    fn text(&self, index: usize, cx: &gpui::App) -> ProfileText {
+        let mut text = ProfileText::default();
+        for input in self.inputs.iter().filter(|i| i.index == index) {
+            text.set(input.field, input.entity.read(cx).text().to_owned());
+        }
+        text
     }
 
     fn profiles(&self, scope: &Scope) -> Option<[Profile; 5]> {
@@ -119,28 +125,33 @@ fn tab_label(id: &str) -> &str {
 }
 
 impl SettingsWindow {
-    /// 앱이 반영한 탭 설정. `tab`은 열렸거나 게임 창이 뒤로 가서 접힌 탭과 지금 간격이다.
+    /// 앱이 반영한 탭 설정. `Ok(None)`은 아직 읽지 않았고 `Err`는 읽지 못했다.
+    /// `tab`은 열렸거나 게임 창이 뒤로 가서 접힌 탭과 지금 간격이다.
     pub fn set_stash_config(
         &mut self,
-        config: Option<Config>,
+        config: Result<Option<Config>, String>,
         tab: Option<(String, i32)>,
         cx: &mut Context<Self>,
     ) {
+        let (config, error) = match config {
+            Ok(config) => (config, None),
+            Err(e) => (None, Some(e)),
+        };
         let page = &mut self.stash;
-        if page.config == config && page.tab == tab {
+        if page.config == config && page.error == error && page.tab == tab {
             return;
         }
         page.config = config;
+        page.error = error;
         page.tab = tab;
         let scope = page.scope();
         if scope != page.scope {
             page.scope = scope.clone();
             let profiles = scope.as_ref().and_then(|s| page.profiles(s));
-            for input in &mut page.inputs {
+            for input in &page.inputs {
                 let text = profiles
-                    .map(|p| field_text(&p[input.index], input.field))
+                    .map(|p| ProfileText::of(&p[input.index]).get(input.field).to_owned())
                     .unwrap_or_default();
-                input.sent = text.clone();
                 input
                     .entity
                     .update(cx, |entity, cx| entity.set_text(text, cx));
@@ -149,41 +160,21 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 받을 수 없으면 빨간 테두리만 보인다.
-    fn stash_profile_typed(
-        &mut self,
-        index: usize,
-        field: Field,
-        entity: &Entity<TextInput>,
-        cx: &mut Context<Self>,
-    ) {
-        let entity = entity.read(cx);
-        if entity.is_composing() {
-            return;
-        }
-        let text = entity.text().to_owned();
-        let page = &mut self.stash;
+    /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
+    /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 세 칸을 함께 보낸다.
+    fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
+        let page = &self.stash;
         let Some(scope) = page.scope.clone() else {
             return;
         };
-        let profiles = page.profiles(&scope);
-        let Some(input) = page
-            .inputs
-            .iter_mut()
-            .find(|i| i.index == index && i.field == field)
-        else {
-            return;
-        };
-        if input.sent == text {
-            return;
-        }
-        input.sent = text.clone();
-        let valid = profiles.is_some_and(|p| edit_profile(&p[index], field, &text).is_some());
-        if valid {
+        let text = page.text(index, cx);
+        let saved = page.profiles(&scope).map(|p| p[index]);
+        if let Some(profile) = text.parse()
+            && saved != Some(profile)
+        {
             cx.emit(SettingsEvent::StashNinja(Edit::Profile {
                 scope,
                 index,
-                field,
                 text,
             }));
         }
@@ -250,15 +241,14 @@ impl SettingsWindow {
     }
 
     /// 상류 `Settings_stash_profiles`: 다섯 칸마다 단위, 상한, 하한.
-    fn stash_profiles(&self, scope: &Scope, scale: f32, cx: &Context<Self>) -> Div {
+    fn stash_profiles(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let page = &self.stash;
-        let profiles = page.profiles(scope).unwrap_or([EMPTY; 5]);
+        let texts: Vec<_> = (0..5).map(|i| page.text(i, cx)).collect();
         let width = theme.px(64., scale);
         let label_width = theme.px(110., scale);
         let cell = |input: &ProfileInput| {
-            let text = input.entity.read(cx).text();
-            let valid = edit_profile(&profiles[input.index], input.field, text).is_some();
+            let valid = !texts[input.index].invalid(input.field);
             let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
             div()
                 .w(width)
@@ -310,6 +300,15 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
         let page = &self.stash;
+        if let Some(error) = &page.error {
+            return card(vec![
+                widgets::settings_card_row(theme, scale)
+                    .debug_selector(|| "stash-config-failed".into())
+                    .child(widgets::settings_secondary(theme, scale).child(format!(
+                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 파일을 고친 뒤 앱을 다시 시작하세요. ({error})"
+                    ))),
+            ]);
+        }
         let Some(config) = &page.config else {
             return card(vec![
                 Self::stash_note(
@@ -329,7 +328,7 @@ impl SettingsWindow {
         );
         let mut common = vec![self.stash_row("모든 탭에 공통 프로필 쓰기", global, scale, cx)];
         if config.use_global {
-            common.push(self.stash_profiles(&Scope::Global, scale, cx));
+            common.push(self.stash_profiles(scale, cx));
         }
         let mut tab_rows = Vec::new();
         match &page.tab {
@@ -404,7 +403,7 @@ impl SettingsWindow {
                 );
                 tab_rows.push(self.stash_row("폴더 안의 탭", folder, scale, cx));
                 if !config.use_global {
-                    tab_rows.push(self.stash_profiles(&Scope::Tab(id.clone()), scale, cx));
+                    tab_rows.push(self.stash_profiles(scale, cx));
                 }
             }
         }

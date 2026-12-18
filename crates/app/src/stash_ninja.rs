@@ -36,24 +36,26 @@ pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
     }
 }
 
-/// 없거나 읽지 못하면 기본값이다. 해석하지 못한 파일은 다음 저장에 덮이지 않게 옆으로 옮긴다.
-pub(crate) fn load_config(dir: &Path) -> Config {
+/// 파일이 없으면 기본값이다. 해석하지 못한 파일은 `stash_ninja.json.bad`로 옮기고 기본값을 쓴다.
+/// 읽거나 옮기지 못하면 `Err`이고, 원본을 덮지 않게 부르는 쪽이 고치기를 막는다.
+pub(crate) fn load_config(dir: &Path) -> Result<Config, String> {
     let path = dir.join(CONFIG);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Config::default(),
-        Err(e) => {
-            log::warn!("창고 시세 설정 읽기: {e}");
-            return Config::default();
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(format!("{CONFIG}을 읽지 못했습니다: {e}")),
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-        log::warn!("창고 시세 설정 해석: {e}");
-        if let Err(e) = std::fs::rename(&path, path.with_extension("json.bad")) {
-            log::warn!("창고 시세 설정 옮기기: {e}");
+    match serde_json::from_slice(&bytes) {
+        Ok(config) => Ok(config),
+        Err(parse) => {
+            let bad = path.with_extension("json.bad");
+            std::fs::rename(&path, &bad).map_err(|e| {
+                format!("{CONFIG}을 해석하지 못했고({parse}) 옆으로 옮기지도 못했습니다: {e}")
+            })?;
+            log::warn!("창고 시세 설정 해석: {parse}. stash_ninja.json.bad로 옮김");
+            Ok(Config::default())
         }
-        Config::default()
-    })
+    }
 }
 
 pub(crate) fn save_config(dir: &Path, config: &Config) {
@@ -115,17 +117,17 @@ mod tests {
     #[test]
     fn config_round_trips_and_moves_a_broken_file_aside() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(load_config(dir.path()), Config::default());
+        assert_eq!(load_config(dir.path()), Ok(Config::default()));
 
         let config = Config {
             use_global: true,
             ..Config::default()
         };
         save_config(dir.path(), &config);
-        assert_eq!(load_config(dir.path()), config);
+        assert_eq!(load_config(dir.path()), Ok(config));
 
         std::fs::write(dir.path().join(CONFIG), "{").unwrap();
-        assert_eq!(load_config(dir.path()), Config::default());
+        assert_eq!(load_config(dir.path()), Ok(Config::default()));
         assert!(
             !dir.path().join(CONFIG).exists(),
             "다음 저장이 덮지 않게 옮긴다"
@@ -134,5 +136,14 @@ mod tests {
             std::fs::read_to_string(dir.path().join("stash_ninja.json.bad")).unwrap(),
             "{"
         );
+    }
+
+    #[test]
+    fn unreadable_config_is_an_error_and_stays_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        // 폴더는 파일로 읽을 수 없다. 읽기 실패를 흉내 낸다.
+        std::fs::create_dir(dir.path().join(CONFIG)).unwrap();
+        assert!(load_config(dir.path()).is_err());
+        assert!(dir.path().join(CONFIG).is_dir(), "원본을 건드리지 않는다");
     }
 }
