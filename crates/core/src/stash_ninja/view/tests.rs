@@ -36,15 +36,21 @@ fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
     let ok = r#"{"core": {"primary": "exalted", "rates": {"chaos": 1, "divine": 1}},
         "items": [], "lines": [{"id": "a", "primaryValue": 2}]}"#;
     let empty = r#"{"core": {"primary": "exalted", "rates": {}}, "items": [], "lines": []}"#;
-    let merged = collect_group(vec![("A", Ok(ok.into()))]).unwrap();
+    let merged = collect_group(Game::Poe2, vec![("A", Ok(ok.into()))]).unwrap();
     assert_eq!(merged["a"].units[1], 2.);
-    let failed = collect_group(vec![("A", Ok(ok.into())), ("B", Err("timeout".into()))]);
+    let failed = collect_group(
+        Game::Poe2,
+        vec![("A", Ok(ok.into())), ("B", Err("timeout".into()))],
+    );
     assert_eq!(failed, Err("B: timeout".into()));
     assert_eq!(
-        collect_group(vec![("A", Ok(ok.into())), ("B", Ok(empty.into()))]),
+        collect_group(
+            Game::Poe2,
+            vec![("A", Ok(ok.into())), ("B", Ok(empty.into()))]
+        ),
         Err("B: 빈 응답".into())
     );
-    assert!(collect_group(vec![("A", Ok("{".into()))]).is_err());
+    assert!(collect_group(Game::Poe2, vec![("A", Ok("{".into()))]).is_err());
 }
 
 #[test]
@@ -119,8 +125,8 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
     let stone = &open.slots[index_of(&open, "breachstone")];
     let badge = &frame.badges[0];
     assert_eq!(badge.x, stone.x);
-    assert_eq!(badge.width, open.box_size);
-    assert_eq!(badge.y, stone.y + open.box_size - frame.small_line());
+    assert_eq!(badge.width, stone.width);
+    assert_eq!(badge.y, stone.y + stone.height - frame.small_line());
     assert_eq!(
         badge.text,
         format!(
@@ -474,7 +480,7 @@ fn pick_tab_uses_each_tab_config() {
     let stone = &moved.slots[index_of(&moved, "breachstone")];
     let below = PhysicalPoint {
         x: stone.x + 1,
-        y: stone.y + stone.size - 1,
+        y: stone.y + stone.height - 1,
     };
     // 폴더로 내려간 칸 아래쪽은 기본 배치의 균열 칸 밖이다.
     assert_eq!(
@@ -674,4 +680,40 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let last = p.y + f.line() + f.small_line() * p.rows.len() as i32;
     assert!(last + f.small_line() >= H);
     assert!(p.total.is_none() && p.regex.is_none());
+}
+
+#[test]
+fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
+    let layout = Layout::poe1();
+    let delve = layout.tab("delve").unwrap();
+    let open = OpenTab::new(&layout, delve, H, false, &TabConfig::new(Game::Poe1));
+    assert_eq!(open.group(), "delve");
+    let prime = index_of(&open, "prime chaotic resonator");
+    let s = StashNinjaSettings {
+        show_exalt: true,
+        ..StashNinjaSettings::default()
+    };
+    let frame = super::frame(
+        &open,
+        &default_profiles(Game::Poe1),
+        Mode::Prices(Some(2)),
+        |_| price(12., 0., 0.06, &[]),
+        None,
+        Some(prime),
+        "L",
+        &s,
+        14,
+    );
+    let slot = &open.slots[prime];
+    let badge = &frame.badges[0];
+    assert_eq!(badge.width, slot.width);
+    assert_eq!(badge.y, slot.y + slot.height - frame.small_line());
+    let units: Vec<_> = frame
+        .detail
+        .unwrap()
+        .values
+        .iter()
+        .map(|(u, _)| *u)
+        .collect();
+    assert_eq!(units, [Unit::Chaos, Unit::Divine]);
 }

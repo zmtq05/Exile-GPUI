@@ -6,12 +6,13 @@ use crate::{rune_ninja::parse_hex_rgb, settings::StashNinjaSettings};
 
 /// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
 pub fn collect_group(
+    game: Game,
     responses: Vec<(&str, Result<String, String>)>,
 ) -> Result<BTreeMap<String, Price>, String> {
     let mut prices = BTreeMap::new();
     for (kind, response) in responses {
         let rows = response
-            .and_then(|body| parse_overview(&body).map_err(|e| e.to_string()))
+            .and_then(|body| parse_overview(&body, game).map_err(|e| e.to_string()))
             .map_err(|e| format!("{kind}: {e}"))?;
         if rows.is_empty() {
             return Err(format!("{kind}: 빈 응답"));
@@ -38,8 +39,8 @@ pub fn hover_at(
 pub struct OpenTab {
     pub tab: usize,
     pub id: String,
+    pub game: Game,
     pub slots: Vec<Slot>,
-    pub box_size: i32,
     pub height: i32,
     pub offset: (i32, i32),
 }
@@ -56,8 +57,8 @@ impl OpenTab {
         Self {
             tab,
             id: layout.tabs[tab].id.clone(),
+            game: layout.game,
             slots: layout.tabs[tab].slots(place),
-            box_size: layout.tabs[tab].box_size(height),
             height,
             offset: place.offset,
         }
@@ -68,7 +69,7 @@ impl OpenTab {
     }
 
     pub fn group(&self) -> &str {
-        price_group(&self.id)
+        price_group(self.game, &self.id)
     }
 }
 
@@ -175,7 +176,8 @@ impl Rect {
 pub struct TabButton {
     pub x: i32,
     pub y: i32,
-    pub size: i32,
+    pub width: i32,
+    pub height: i32,
     pub active: bool,
 }
 
@@ -275,7 +277,6 @@ pub fn frame(
         s.font_size
     } as f32;
     let small_line = line_height((font - 3.).max(6.));
-    let dbox = open.box_size;
     let mut frame = Frame {
         badges: Vec::new(),
         buttons: Vec::new(),
@@ -304,7 +305,8 @@ pub fn frame(
             SlotKind::Button { tab } => frame.buttons.push(TabButton {
                 x: slot.x,
                 y: slot.y,
-                size: slot.size,
+                width: slot.width,
+                height: slot.height,
                 active: tab == open.id(),
             }),
             SlotKind::Item { name, ninja_id } => {
@@ -317,13 +319,14 @@ pub fn frame(
                 };
                 let badge = Badge {
                     x: slot.x,
-                    y: slot.y + dbox - small_line,
-                    width: dbox,
+                    y: slot.y + slot.height - small_line,
+                    width: slot.width,
                     text: format!("{text} "),
                     bookmarked: !numbers && marked(name),
                 };
                 if !numbers && hover == Some(i) {
-                    frame.detail = Some(detail(&badge, name, &price, s));
+                    let exalt = open.game == Game::Poe2 && s.show_exalt;
+                    frame.detail = Some(detail(&badge, name, &price, exalt, s));
                 }
                 frame.badges.push(badge);
             }
@@ -427,10 +430,11 @@ fn bookmark_panel(
     }
 }
 
-fn detail(badge: &Badge, name: &str, price: &Price, s: &StashNinjaSettings) -> Detail {
+/// 엑잘 환산은 PoE2에서 설정을 켰을 때만 보인다(상류 PoE1 `show_exalt`는 늘 0).
+fn detail(badge: &Badge, name: &str, price: &Price, exalt: bool, s: &StashNinjaSettings) -> Detail {
     let values = [Unit::Chaos, Unit::Exalted, Unit::Divine]
         .into_iter()
-        .filter(|&unit| unit != Unit::Exalted || s.show_exalt)
+        .filter(|&unit| unit != Unit::Exalted || exalt)
         .map(|unit| (unit, format!("{:.2} ", round_to(price.value(unit), 2))))
         .collect();
     let trend = if s.history {

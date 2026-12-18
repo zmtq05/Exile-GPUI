@@ -82,7 +82,8 @@ pub(crate) fn fetch_group(
     league: &str,
     agent: &str,
 ) -> Result<BTreeMap<String, Price>, String> {
-    let urls = fetch_types(group)
+    let game = layout().game;
+    let urls = fetch_types(game, group)
         .iter()
         .map(|kind| {
             url::Url::parse_with_params(
@@ -96,7 +97,7 @@ pub(crate) fn fetch_group(
     if urls.is_empty() {
         return Err(format!("시세 종류가 없는 묶음: {group}"));
     }
-    collect_group(economy::get_all(&urls, agent)?)
+    collect_group(game, economy::get_all(&urls, agent)?)
 }
 
 /// 옴니키를 누른 칸이 든 탭(내장 배치 자료).

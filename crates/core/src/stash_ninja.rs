@@ -10,24 +10,48 @@ pub mod view;
 
 /// 상류 `data/global/[stash-ninja] tabs 2.json`. 출처와 라이선스는 같은 폴더의 NOTICE.
 pub const POE2_LAYOUT: &str = include_str!("../data/stash-ninja/tabs-poe2.json");
+/// 상류 `data/global/[stash-ninja] tabs.json`(PoE1).
+pub const POE1_LAYOUT: &str = include_str!("../data/stash-ninja/tabs-poe1.json");
 
-/// 상류 `Init_stash`의 PoE2 탭 표(74행): 칸 = 높이 / `denom`, 기본 간격 = 높이 × `gap_num` / `gap_den`.
-const POE2_TABS: &[(&str, i32, i32, i32)] = &[
-    ("abyss", 20, 1, 90),
-    ("breach", 20, 1, 80),
-    ("currency1", 20, 1, 160),
-    ("delirium", 20, 7, 480),
-    ("essences", 24, 1, 120),
-    ("fragments", 20, 1, 80),
-    ("idols", 20, 1, 80),
-    ("ritual", 20, 1, 160),
-    ("runes1", 20, 1, 180),
-    ("runes2", 20, 1, 80),
-    ("expedition", 20, 1, 80),
-    ("soulcores", 20, 1, 80),
+/// 기본 칸 간격. 상류는 대부분 창 높이에 비례하지만 PoE1 정수 탭은 4픽셀로 고정이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    /// 높이 × 분자 / 분모를 반올림한다.
+    Ratio(i32, i32),
+    Pixels(i32),
+}
+
+/// 상류 `Init_stash`의 PoE2 탭 표(74행): 칸 = 높이 / 분모와 기본 간격.
+const POE2_TABS: &[(&str, i32, Gap)] = &[
+    ("abyss", 20, Gap::Ratio(1, 90)),
+    ("breach", 20, Gap::Ratio(1, 80)),
+    ("currency1", 20, Gap::Ratio(1, 160)),
+    ("delirium", 20, Gap::Ratio(7, 480)),
+    ("essences", 24, Gap::Ratio(1, 120)),
+    ("fragments", 20, Gap::Ratio(1, 80)),
+    ("idols", 20, Gap::Ratio(1, 80)),
+    ("ritual", 20, Gap::Ratio(1, 160)),
+    ("runes1", 20, Gap::Ratio(1, 180)),
+    ("runes2", 20, Gap::Ratio(1, 80)),
+    ("expedition", 20, Gap::Ratio(1, 80)),
+    ("soulcores", 20, Gap::Ratio(1, 80)),
 ];
 
-/// 상류 `Settings_stash2`의 PoE2 "폴더 안" 묶음. 한 탭을 바꾸면 묶음 전체가 바뀐다.
+/// 상류 `Init_stash`의 PoE1 탭 표(69~72행).
+const POE1_TABS: &[(&str, i32, Gap)] = &[
+    ("delve", 20, Gap::Ratio(1, 80)),
+    ("essences", 24, Gap::Pixels(4)),
+    ("fragments", 24, Gap::Ratio(1, 72)),
+    ("threads", 20, Gap::Ratio(1, 72)),
+    ("currency1", 24, Gap::Ratio(1, 90)),
+    ("currency2", 24, Gap::Ratio(1, 90)),
+    ("currency3", 24, Gap::Ratio(1, 90)),
+    ("blight", 24, Gap::Ratio(1, 60)),
+    ("delirium", 20, Gap::Ratio(1, 72)),
+    ("ultimatum", 20, Gap::Ratio(1, 90)),
+];
+
+/// 상류 `Settings_stash2`의 "폴더 안" 묶음. 한 탭을 바꾸면 묶음 전체가 바뀐다.
 const POE2_FOLDER_GROUPS: &[&[&str]] = &[
     &["currency1"],
     &["delirium"],
@@ -39,8 +63,17 @@ const POE2_FOLDER_GROUPS: &[&[&str]] = &[
     &["expedition"],
     &["breach"],
 ];
+const POE1_FOLDER_GROUPS: &[&[&str]] = &[
+    &["fragments", "threads"],
+    &["currency1", "currency2", "currency3"],
+    &["delve"],
+    &["blight"],
+    &["delirium"],
+    &["essences"],
+    &["ultimatum"],
+];
 
-/// 상류 `Stash_PriceFetch`의 PoE2 종류 표. 열쇠는 시세 묶음(`price_group`).
+/// 상류 `Stash_PriceFetch`의 종류 표. 열쇠는 시세 묶음(`price_group`).
 const POE2_TYPES: &[(&str, &[&str])] = &[
     ("abyss", &["Fragments", "Abyss", "Ritual"]),
     ("currency", &["Currency"]),
@@ -53,33 +86,64 @@ const POE2_TYPES: &[(&str, &[&str])] = &[
     ("runes", &["Runes"]),
     ("soulcores", &["SoulCores"]),
 ];
+/// PoE1. 상류는 정수 탭의 시뮬라크룸을 fragments 묶음에서, 조각 탭의 현실 조각 같은 칸을
+/// currency 묶음에서 읽는다(`exceptions`). 여기서는 탭 묶음이 그 종류까지 함께 받는다.
+const POE1_TYPES: &[(&str, &[&str])] = &[
+    (
+        "currency",
+        &[
+            "Currency",
+            "Astrolabe",
+            "EnshroudingCrystal",
+            "Fragment",
+            "AllflameEmber",
+        ],
+    ),
+    ("fragments", &["Fragment", "Currency"]),
+    ("delve", &["Fossil", "Resonator"]),
+    ("essences", &["Essence"]),
+    ("blight", &["Oil"]),
+    ("delirium", &["DeliriumOrb", "Fragment"]),
+];
 
 /// 상류는 61분이 지나면 다시 받는다(`now >= 61`, 분 단위 내림).
 pub const PRICE_TTL_SECS: u64 = 61 * 60;
 /// 실패하면 받은 시각을 50분 전으로 적어 11분 뒤에 다시 받는다.
 pub const FAILED_AGE_SECS: u64 = 50 * 60;
 
-/// 탭 하나의 시세를 받는 묶음. 화폐는 `currency`, 룬 두 탭은 `runes`, 균열은 `fragments`를 쓴다.
-pub fn price_group(tab: &str) -> &str {
-    match tab {
-        "currency1" => "currency",
-        "runes1" | "runes2" => "runes",
-        "breach" => "fragments",
-        other => other,
+/// 탭 하나의 시세를 받는 묶음. PoE2는 화폐가 `currency`, 룬 두 탭이 `runes`, 균열이
+/// `fragments`를 쓴다. PoE1은 화폐 세 탭과 촉매 탭이 `currency`를 쓴다. 상류에서 종류 표가
+/// 없는 PoE1 실 탭은 같은 폴더의 `fragments`를 쓴다.
+pub fn price_group(game: Game, tab: &str) -> &str {
+    match (game, tab) {
+        (Game::Poe2, "currency1") => "currency",
+        (Game::Poe2, "runes1" | "runes2") => "runes",
+        (Game::Poe2, "breach") => "fragments",
+        (Game::Poe1, "currency1" | "currency2" | "currency3" | "ultimatum") => "currency",
+        (Game::Poe1, "threads") => "fragments",
+        (_, other) => other,
     }
 }
 
 /// 시세 묶음 하나가 poe.ninja에 묻는 종류들.
-pub fn fetch_types(group: &str) -> &'static [&'static str] {
-    POE2_TYPES
+pub fn fetch_types(game: Game, group: &str) -> &'static [&'static str] {
+    let types = match game {
+        Game::Poe1 => POE1_TYPES,
+        Game::Poe2 => POE2_TYPES,
+    };
+    types
         .iter()
         .find(|(id, _)| *id == group)
         .map_or(&[], |(_, types)| types)
 }
 
 /// 같은 폴더 묶음에 든 탭들. 표에 없는 탭은 자기만 든다.
-pub fn folder_group(tab: &str) -> Vec<&str> {
-    POE2_FOLDER_GROUPS
+pub fn folder_group(game: Game, tab: &str) -> Vec<&str> {
+    let groups = match game {
+        Game::Poe1 => POE1_FOLDER_GROUPS,
+        Game::Poe2 => POE2_FOLDER_GROUPS,
+    };
+    groups
         .iter()
         .find(|group| group.contains(&tab))
         .map_or_else(|| vec![tab], |group| group.to_vec())
@@ -179,9 +243,24 @@ pub fn trend_labels(summary: [f64; 3]) -> [String; 3] {
     ]
 }
 
-/// 상류 하위 탭 버튼 크기(`vars.stash.buttons`, PoE2).
-pub fn button_size(height: i32) -> i32 {
-    (f64::from(height) / 20.).round() as i32
+/// 상류 하위 탭 버튼 크기(너비, 높이). PoE2는 높이/20 정사각형이다. PoE1 화폐 탭 버튼은
+/// 높이/36에 너비가 4.5배, 조각·실 탭 버튼은 높이×19/720에 너비가 4배다.
+pub fn button_size(game: Game, button: &str, height: i32) -> (i32, i32) {
+    let h = f64::from(height);
+    match game {
+        Game::Poe2 => {
+            let size = (h / 20.).round() as i32;
+            (size, size)
+        }
+        Game::Poe1 if button.contains("currency") => {
+            let size = (h / 36.).round() as i32;
+            (size * 9 / 2, size)
+        }
+        Game::Poe1 => {
+            let size = (h * 19. / 720.).round() as i32;
+            (size * 4, size)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +269,7 @@ pub enum SlotKind {
         name: String,
         ninja_id: String,
     },
-    /// 룬1·룬2·영혼핵·우상 하위 탭 버튼. 누르면 `tab`으로 바뀐다.
+    /// 하위 탭 버튼(PoE2 룬1·룬2·영혼핵·우상, PoE1 화폐 1~3과 조각·실). 누르면 `tab`으로 바뀐다.
     Button {
         tab: String,
     },
@@ -202,13 +281,15 @@ pub struct Slot {
     pub kind: SlotKind,
     pub x: i32,
     pub y: i32,
-    pub size: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 impl Slot {
     /// 상류 `LLK_IsBetween`처럼 양 끝을 포함한다.
     pub fn contains(&self, p: PhysicalPoint) -> bool {
-        (self.x..=self.x + self.size).contains(&p.x) && (self.y..=self.y + self.size).contains(&p.y)
+        (self.x..=self.x + self.width).contains(&p.x)
+            && (self.y..=self.y + self.height).contains(&p.y)
     }
 
     pub fn item_name(&self) -> Option<&str> {
@@ -239,9 +320,9 @@ struct Entry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabLayout {
     pub id: String,
+    game: Game,
     denom: i32,
-    gap_num: i32,
-    gap_den: i32,
+    gap: Gap,
     entries: Vec<Entry>,
 }
 
@@ -251,7 +332,12 @@ impl TabLayout {
     }
 
     pub fn default_gap(&self, height: i32) -> i32 {
-        (f64::from(height) * f64::from(self.gap_num) / f64::from(self.gap_den)).round() as i32
+        match self.gap {
+            Gap::Ratio(num, den) => {
+                (f64::from(height) * f64::from(num) / f64::from(den)).round() as i32
+            }
+            Gap::Pixels(px) => px,
+        }
     }
 
     /// 상류 `Init_stash` 118~135행. `x=0`이면 앞 x + 칸 + 간격, `y=0`이면 앞 y.
@@ -272,14 +358,17 @@ impl TabLayout {
                 let folder = if p.in_folder { 47. } else { 0. };
                 y = ((e.y + folder) / 1440. * h).floor() as i32;
             }
-            let (kind, size) = match (e.name.strip_prefix("tab_"), &e.ninja_id) {
-                (Some(tab), _) => (SlotKind::Button { tab: tab.into() }, button_size(p.height)),
+            let (kind, (width, height)) = match (e.name.strip_prefix("tab_"), &e.ninja_id) {
+                (Some(tab), _) => (
+                    SlotKind::Button { tab: tab.into() },
+                    button_size(self.game, tab, p.height),
+                ),
                 (None, Some(id)) => (
                     SlotKind::Item {
                         name: e.name.clone(),
                         ninja_id: id.clone(),
                     },
-                    dbox,
+                    self.item_size(&e.name, p.height),
                 ),
                 (None, None) => continue,
             };
@@ -292,10 +381,28 @@ impl TabLayout {
                 kind,
                 x: x + p.offset.0,
                 y: y + p.offset.1,
-                size,
+                width,
+                height,
             });
         }
         slots
+    }
+
+    /// 상류 PoE1 공명기 예외: potent·powerful·prime 공명기 칸은 높이/12만큼 길고,
+    /// powerful·prime은 그만큼 넓다. 나머지는 정사각형 칸이다.
+    fn item_size(&self, name: &str, height: i32) -> (i32, i32) {
+        let dbox = self.box_size(height);
+        if self.game != Game::Poe1 {
+            return (dbox, dbox);
+        }
+        let long = height / 12;
+        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+        let tall = has(&["potent", "powerful", "prime"]);
+        let wide = has(&["powerful", "prime"]);
+        (
+            if wide { long } else { dbox },
+            if tall { long } else { dbox },
+        )
     }
 
     /// 이 탭에 이 이름 칸이 있으면 `true`. 이름은 대소문자를 가리지 않는다.
@@ -306,49 +413,97 @@ impl TabLayout {
     }
 }
 
+/// 상류 PoE1 배치 자료는 이름을 줄여 적는다(`Init_stash` 121~133행). 정수는 앞자리 숫자가 등급,
+/// 기름·섬망 구슬·촉매·화석은 뒤 단어를 붙인다.
+fn poe1_name(tab: &str, raw: &str) -> String {
+    const ESSENCES: [&str; 7] = [
+        "whispering",
+        "muttering",
+        "weeping",
+        "wailing",
+        "screaming",
+        "shrieking",
+        "deafening",
+    ];
+    match tab {
+        "essences" => match raw.chars().next().and_then(|c| c.to_digit(10)) {
+            Some(tier @ 1..=7) => raw.replace(
+                char::from_digit(tier, 10).expect("한 자리 숫자"),
+                &format!("{} essence of", ESSENCES[tier as usize - 1]),
+            ),
+            _ => raw.into(),
+        },
+        "blight" if !raw.contains("extractor") => format!("{raw} oil"),
+        "delirium" if !raw.contains("simulacrum") => format!("{raw} delirium orb"),
+        "ultimatum" => format!("{raw} catalyst"),
+        "delve" if !raw.contains("resonator") => format!("{raw} fossil"),
+        _ => raw.into(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
+    pub game: Game,
     pub tabs: Vec<TabLayout>,
 }
 
 impl Layout {
     pub fn poe2() -> Self {
-        Self::parse(POE2_LAYOUT).expect("내장 Stash-Ninja 배치 자료")
+        Self::parse(POE2_LAYOUT, Game::Poe2).expect("내장 PoE2 Stash-Ninja 배치 자료")
     }
 
-    pub fn parse(json: &str) -> Result<Self, serde_json::Error> {
+    pub fn poe1() -> Self {
+        Self::parse(POE1_LAYOUT, Game::Poe1).expect("내장 PoE1 Stash-Ninja 배치 자료")
+    }
+
+    pub fn parse(json: &str, game: Game) -> Result<Self, serde_json::Error> {
         let raw: BTreeMap<String, Vec<Vec<serde_json::Value>>> = serde_json::from_str(json)?;
         let invalid = |what: String| <serde_json::Error as serde::de::Error>::custom(what);
+        let table = match game {
+            Game::Poe1 => POE1_TABS,
+            Game::Poe2 => POE2_TABS,
+        };
+        // 상류 PoE1 자료는 좌표를 글자로 적는다.
+        let number = |v: &serde_json::Value| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        };
         let mut tabs = Vec::new();
         for (id, rows) in raw {
-            let &(_, denom, gap_num, gap_den) = POE2_TABS
+            let &(_, denom, gap) = table
                 .iter()
                 .find(|(tab, ..)| *tab == id)
                 .ok_or_else(|| invalid(format!("탭 표에 없는 탭: {id}")))?;
             let entries = rows
                 .into_iter()
                 .map(|row| match row.as_slice() {
-                    [x, y, name, rest @ ..] if rest.len() <= 1 => Ok(Entry {
-                        x: x.as_f64().ok_or_else(|| invalid(format!("{id}: x")))?,
-                        y: y.as_f64().ok_or_else(|| invalid(format!("{id}: y")))?,
-                        name: name
+                    // 상류는 앞 네 값만 읽는다. PoE1 `divine vessel` 줄은 뒤에 값이 더 붙어 있다.
+                    [x, y, name, rest @ ..] => {
+                        let name = name
                             .as_str()
-                            .ok_or_else(|| invalid(format!("{id}: 이름")))?
-                            .into(),
-                        ninja_id: rest.first().and_then(|v| v.as_str()).map(Into::into),
-                    }),
+                            .ok_or_else(|| invalid(format!("{id}: 이름")))?;
+                        Ok(Entry {
+                            x: number(x).ok_or_else(|| invalid(format!("{id}: x")))?,
+                            y: number(y).ok_or_else(|| invalid(format!("{id}: y")))?,
+                            name: match game {
+                                Game::Poe1 => poe1_name(&id, name),
+                                Game::Poe2 => name.into(),
+                            },
+                            ninja_id: rest.first().and_then(|v| v.as_str()).map(Into::into),
+                        })
+                    }
                     _ => Err(invalid(format!("{id}: 칸 형식"))),
                 })
                 .collect::<Result<_, _>>()?;
             tabs.push(TabLayout {
                 id,
+                game,
                 denom,
-                gap_num,
-                gap_den,
+                gap,
                 entries,
             });
         }
-        Ok(Self { tabs })
+        Ok(Self { game, tabs })
     }
 
     pub fn tab(&self, id: &str) -> Option<usize> {
@@ -497,8 +652,11 @@ pub fn badge_text(price: &Price, unit: Unit) -> String {
     }
 }
 
-/// poe.ninja PoE2 거래소 개요 한 종류를 ninja id → 시세로 푼다.
-pub fn parse_overview(json: &str) -> Result<BTreeMap<String, Price>, serde_json::Error> {
+/// poe.ninja 거래소 개요 한 종류를 ninja id → 시세로 푼다. PoE1은 상류처럼 엑잘 값을 0으로 둔다.
+pub fn parse_overview(
+    json: &str,
+    game: Game,
+) -> Result<BTreeMap<String, Price>, serde_json::Error> {
     #[derive(Deserialize)]
     struct Overview {
         core: Core,
@@ -548,7 +706,10 @@ pub fn parse_overview(json: &str) -> Result<BTreeMap<String, Price>, serde_json:
             let price = Price {
                 units: [
                     convert(line.value, "chaos"),
-                    convert(line.value, "exalted"),
+                    match game {
+                        Game::Poe1 => 0.,
+                        Game::Poe2 => convert(line.value, "exalted"),
+                    },
                     convert(line.value, "divine"),
                 ],
                 trend,
