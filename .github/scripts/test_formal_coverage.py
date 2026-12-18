@@ -49,6 +49,10 @@ class FormalCoverageTest(unittest.TestCase):
         self.assertEqual(skills, ["slot-persistence", "verify-settings-persistence"])
         self.assertIn("slot-persistence", COVERAGE)
 
+    def test_win32_hook_coverage_includes_wheel(self):
+        drifted = find_drift(["crates/platform/src/hook/wheel.rs"])
+        self.assertEqual(drifted, [("verify-win32-hook-capture", ["crates/platform/src/hook/wheel.rs"])])
+
 
 if __name__ == "__main__":
     unittest.main()

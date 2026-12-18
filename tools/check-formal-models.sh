@@ -54,6 +54,11 @@ for spec_dir in "${spec_dirs[@]}"; do
         exit 1
     fi
     tla_name=$(basename "${tla_files[0]}")
+    primary_cfg="$spec_dir/${tla_name%.tla}.cfg"
+    if [[ ! -f "$primary_cfg" ]]; then
+        echo "error: primary config not found: $primary_cfg" >&2
+        exit 1
+    fi
 
     for cfg_path in "${cfg_files[@]}"; do
         cfg_name=$(basename "$cfg_path")
