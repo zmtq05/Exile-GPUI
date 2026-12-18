@@ -5,6 +5,57 @@ use exile_core::{
     timer::{CampaignClock, CampaignTimer, Split, TimerStatus, format_time},
 };
 
+/// Random samples on a whole-second grid. A sample in the foreground opens an interval that
+/// the next sample closes. The clock counts a second of that interval when an input reported
+/// since the foreground run began lies within the idle limit before it.
+#[test]
+fn campaign_clock_counts_exactly_the_seconds_covered_by_reported_input() {
+    const IDLE_SECS: u64 = 10;
+    let mut state = 0x9876_5432_1fed_cba9_u64;
+    let mut next = |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+    let start = Instant::now() + Duration::from_secs(1_000);
+    for case in 0..20_000 {
+        let mut clock = CampaignClock::default();
+        clock.start();
+        let (mut now, mut counted, mut expected) = (0, 0, 0);
+        let mut run_inputs: Option<Vec<u64>> = None;
+        for _ in 0..next(10) {
+            let later = now + next(25);
+            let foreground = next(3) != 0;
+            let input = (next(4) != 0).then(|| later - next(30).min(later));
+            if let Some(inputs) = &mut run_inputs {
+                inputs.extend(input);
+                expected += (now..later)
+                    .filter(|&second| {
+                        inputs
+                            .iter()
+                            .any(|&input| input <= second && second < input + IDLE_SECS)
+                    })
+                    .count() as u64;
+            }
+            counted += clock
+                .sample(
+                    start + Duration::from_secs(later),
+                    foreground,
+                    input.map(|input| Duration::from_secs(later - input)),
+                )
+                .as_secs();
+            assert_eq!(counted, expected, "case {case}");
+            run_inputs = match (foreground, run_inputs) {
+                (false, _) => None,
+                (true, Some(inputs)) => Some(inputs),
+                (true, None) => Some(Vec::from_iter(input)),
+            };
+            now = later;
+        }
+    }
+}
+
 #[test]
 fn campaign_clock_counts_partial_idle_boundary_and_excludes_unfocused_time() {
     let start = Instant::now() + Duration::from_secs(60);
