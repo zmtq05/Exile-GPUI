@@ -817,7 +817,7 @@ fn history_seeds_recent_runs_without_affecting_session_stats() {
 }
 
 #[test]
-fn late_history_cannot_replace_a_live_run_or_repopulate_a_reset_session() {
+fn late_history_follows_runs_finished_while_loading_but_not_a_reset_session() {
     let mut tracker = MapTracker::new();
     let history = parse_all_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3");
     let now = Instant::now();
@@ -830,8 +830,12 @@ fn late_history_cannot_replace_a_live_run_or_repopulate_a_reset_session() {
     ));
     assert!(tracker.finish_active(now, true, INPUT));
     let live = tracker.snapshot();
+    assert!(tracker.seed_history(history.clone()));
+    let seeded = tracker.snapshot();
+    assert_eq!(seeded.recent_runs[0], live.recent_runs[0]);
+    assert_eq!(seeded.recent_runs[1..], history[..]);
+    assert_eq!(seeded.stats, live.stats);
     assert!(!tracker.seed_history(history.clone()));
-    assert_eq!(tracker.snapshot(), live);
 
     let mut reset_before_load = MapTracker::new();
     reset_before_load.reset_session(now, true, INPUT);
