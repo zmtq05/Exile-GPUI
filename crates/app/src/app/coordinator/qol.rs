@@ -139,6 +139,14 @@ impl Coordinator {
                 .unwrap_or_default()
         });
         let foreground = self.alarm_foreground(cx);
+        // Upstream keeps an ended timer blinking on screen even outside the game. Overlays here
+        // stay hidden then, so the game's taskbar button blinks until the game is in front again.
+        if !foreground
+            && !expired.is_empty()
+            && let Some(current) = &self.attached
+        {
+            exile_platform::window::flash_until_foreground(current.game.hwnd);
+        }
         for notice in
             deliver_alarm_notices(&mut self.qol.pending_alarm_notices, expired, foreground)
         {

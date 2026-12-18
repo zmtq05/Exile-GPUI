@@ -342,6 +342,8 @@ pub struct SettingsWindow {
     note_inputs: Vec<Entity<TextInput>>,
     note_drafts: BTreeMap<usize, String>,
     preset_input: Entity<TextInput>,
+    timer_name_input: Entity<TextInput>,
+    timer_time_input: Entity<TextInput>,
     qol_error: Option<String>,
     map_notes: map_notes::MapNotes,
     map_mod_query: String,
@@ -579,6 +581,8 @@ impl SettingsWindow {
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
         let preset_input = cx.new(|cx| TextInput::new("", cx));
+        let timer_name_input = cx.new(|cx| TextInput::new("", cx));
+        let timer_time_input = cx.new(|cx| TextInput::new("", cx));
         let map_notes = map_notes::MapNotes::new(cx);
         let mut this = Self {
             map_notes,
@@ -591,6 +595,8 @@ impl SettingsWindow {
             note_inputs: Vec::new(),
             note_drafts: BTreeMap::new(),
             preset_input,
+            timer_name_input,
+            timer_time_input,
             qol_error: None,
             focus_handle,
             rendered_text_input: None,

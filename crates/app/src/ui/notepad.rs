@@ -168,11 +168,22 @@ impl AlarmView {
     }
 
     fn start(&mut self, kind: AlarmKind, cx: &mut Context<Self>) -> bool {
+        self.start_with(cx, |clock, now| clock.start(now, kind, None))
+    }
+
+    fn start_named(&mut self, name: String, total_secs: u64, cx: &mut Context<Self>) -> bool {
+        let kind = self.countdown(total_secs);
+        self.start_with(cx, |clock, now| clock.restart(now, kind, name))
+    }
+
+    fn start_with(
+        &mut self,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut AlarmClock, Instant) -> Option<u64>,
+    ) -> bool {
         self.model.update(cx, |data, cx| {
             let now = Instant::now();
-            let started = data
-                .update_alarms(now, |clock| clock.start(now, kind, None))
-                .is_some();
+            let started = data.update_alarms(now, |clock| start(clock, now)).is_some();
             if started {
                 cx.notify();
             }
@@ -226,6 +237,33 @@ impl Render for AlarmView {
                     !locked,
                     Box::new(move |this, cx| {
                         this.start(this.countdown(secs), cx);
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let running_labels = data
+            .clock
+            .active()
+            .iter()
+            .map(|alarm| alarm.label.as_str())
+            .collect::<Vec<_>>();
+        let timers = data
+            .notes
+            .timers
+            .iter()
+            .enumerate()
+            .map(|(index, timer)| {
+                let name = timer.name.clone();
+                let secs = timer.total_secs;
+                // A running timer of the same name is replaced, so a full list does not block it.
+                let restarts = running_labels.contains(&name.as_str());
+                start_button(
+                    format!("{name} {}", duration_label(secs)).into(),
+                    ("alarm-timer", index).into(),
+                    format!("alarm-timer-{name}"),
+                    !read_only && (restarts || !full),
+                    Box::new(move |this, cx| {
+                        this.start_named(name.clone(), secs, cx);
                     }),
                 )
             })
@@ -452,6 +490,17 @@ impl Render for AlarmView {
                     )
                 },
             )
+            .when(!timers.is_empty(), |body| {
+                body.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .flex_shrink_0()
+                        .gap(theme.px(6., scale))
+                        .debug_selector(|| "alarm-timers".to_owned())
+                        .children(timers),
+                )
+            })
             .child(draft_row)
             .child(options_row)
             .child(
@@ -728,7 +777,7 @@ mod view_tests {
 
     use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
 
-    use exile_core::notepad::AlarmKind;
+    use exile_core::notepad::{AlarmKind, MAX_ACTIVE_ALARMS};
 
     use super::{AlarmView, QolModel};
     use crate::ui::theme::Theme;
@@ -785,5 +834,58 @@ mod view_tests {
         cx.simulate_click(cancel, Modifiers::default());
         cx.run_until_parked();
         assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 1);
+    }
+
+    #[test]
+    fn named_timer_button_starts_and_restarts_its_countdown_even_when_full() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+            })
+        });
+        let mut notes = exile_core::notepad::NotepadStore::default();
+        assert!(notes.save_timer("오니", 90));
+        let model = app.new(|_| QolModel {
+            notes,
+            ..QolModel::default()
+        });
+        let source = model.clone();
+        let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+        cx.simulate_resize(size(px(420.), px(360.)));
+        let timer = cx.debug_bounds("alarm-timer-오니").unwrap().center();
+        cx.simulate_click(timer, Modifiers::default());
+        cx.run_until_parked();
+        let first = model.read_with(cx, |data, _| {
+            let [alarm] = data.clock.active() else {
+                panic!("one alarm runs");
+            };
+            assert_eq!(alarm.label, "오니");
+            alarm.id
+        });
+
+        model.update(cx, |data, cx| {
+            for _ in 1..MAX_ACTIVE_ALARMS {
+                data.clock.start(Instant::now(), AlarmKind::Stopwatch, None);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let timer = cx.debug_bounds("alarm-timer-오니").unwrap().center();
+        cx.simulate_click(timer, Modifiers::default());
+        cx.run_until_parked();
+        model.read_with(cx, |data, _| {
+            let named = data
+                .clock
+                .active()
+                .iter()
+                .filter(|alarm| alarm.label == "오니")
+                .collect::<Vec<_>>();
+            assert_eq!(named.len(), 1);
+            assert_ne!(named[0].id, first);
+            assert_eq!(data.clock.active().len(), MAX_ACTIVE_ALARMS);
+        });
     }
 }

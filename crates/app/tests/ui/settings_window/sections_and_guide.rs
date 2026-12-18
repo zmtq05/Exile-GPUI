@@ -1165,6 +1165,38 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
 }
 
 #[test]
+fn named_alarm_timers_are_saved_updated_and_deleted() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+
+    opened.click("qol-timer-name-input");
+    opened.cx.simulate_input("오니");
+    opened.click("qol-timer-time-input");
+    opened.cx.simulate_input("5:");
+    opened.click("qol-add-timer");
+    assert!(!opened.shows("qol-delete-timer-오니"));
+
+    opened.click("qol-timer-time-input");
+    opened.cx.simulate_input("00");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-delete-timer-오니"));
+
+    opened.click("qol-timer-name-input");
+    opened.cx.simulate_input("오니");
+    opened.click("qol-timer-time-input");
+    opened.cx.simulate_input("90");
+    opened.click("qol-add-timer");
+    assert!(opened.shows("qol-delete-timer-오니"));
+    assert!(opened.shows("qol-timer-time-input"));
+
+    opened.click("qol-delete-timer-오니");
+    assert!(!opened.shows("qol-delete-timer-오니"));
+}
+
+#[test]
 fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
