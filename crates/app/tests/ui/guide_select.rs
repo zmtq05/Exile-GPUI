@@ -309,10 +309,10 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
     let mut events = cx.events(&view);
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("guide-slot-2-hint:빌드 A").is_some(),
-        "missing 빌드 A for the first matching row"
+        cx.debug_bounds("guide-slot-2-hint:구분 A").is_some(),
+        "missing 구분 A for the first matching row"
     );
-    assert!(cx.debug_bounds("guide-slot-4-hint:빌드 B").is_some());
+    assert!(cx.debug_bounds("guide-slot-4-hint:구분 B").is_some());
     for plain in [
         "guide-slot-1-collision",
         "guide-slot-5-collision",
@@ -338,9 +338,9 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
         cx.simulate_resize(size(px(w as f32 / scale), px(h as f32 / scale)));
         cx.run_until_parked();
         for (slot, row, selector) in [
-            (2, "guide-slot-2", "guide-slot-2-hint:빌드 A"),
-            (3, "guide-slot-3", "guide-slot-3-hint:빌드 B"),
-            (4, "guide-slot-4", "guide-slot-4-hint:빌드 C"),
+            (2, "guide-slot-2", "guide-slot-2-hint:구분 A"),
+            (3, "guide-slot-3", "guide-slot-3-hint:구분 B"),
+            (4, "guide-slot-4", "guide-slot-4-hint:구분 C"),
         ] {
             let hint = cx
                 .debug_bounds(selector)

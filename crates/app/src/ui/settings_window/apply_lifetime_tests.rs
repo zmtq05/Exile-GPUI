@@ -2207,7 +2207,7 @@ fn scroll_large_slot_menu_to_delete(
 #[test]
 fn ready_datapack_explains_that_a_guide_rename_blocks_restart() {
     let hint =
-        "settings-datapack-update-unsaved:캐릭터 / PoB에서 가이드 이름을 저장하거나 취소하세요";
+        "settings-datapack-update-unsaved:캐릭터 / PoB에서 슬롯 이름을 저장하거나 취소하세요";
     let restart = "settings-datapack-update-restart";
     for (button, name) in [
         ("character-rename-save", "Edited guide"),

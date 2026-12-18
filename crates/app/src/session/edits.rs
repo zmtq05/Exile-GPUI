@@ -123,7 +123,7 @@ impl Session {
         Ok(())
     }
 
-    /// Restarts the active slot's build for the waiting character the notice offered as
+    /// Restarts the active slot's run for the waiting character the notice offered as
     /// `token`: progress resets as with [`Self::reset_progress`], then the character binds.
     pub fn start_new_run(&mut self, token: u64) -> Result<(), UiNotice> {
         let active = self.active_slot();
@@ -133,7 +133,7 @@ impl Session {
         else {
             return Err(UiNotice::new(
                 "start-new-run",
-                "다른 빌드로 바뀌어서 새로 시작하지 않았습니다",
+                "새 캐릭터 시작 요청이 만료되었습니다",
                 NoticeLevel::Info,
             ));
         };

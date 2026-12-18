@@ -1655,7 +1655,7 @@ fn duplicate_slot_copies_the_build_into_a_fresh_run() {
     }
     assert_eq!(
         s.duplicate_slot(s.active_slot()).unwrap_err().text,
-        "가이드 9개가 모두 저장되어 있습니다"
+        "슬롯 9개가 모두 차 있습니다"
     );
     assert_eq!(s.active_slot(), 9);
 }

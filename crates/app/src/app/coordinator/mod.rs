@@ -282,7 +282,7 @@ pub(super) fn start(
         (
             slot_panel.hwnd(),
             WindowMode::Interactive,
-            feature::GUIDE_SELECT,
+            feature::SLOT_SELECT,
         ),
         (notepad_panel.hwnd(), WindowMode::Passive, feature::NOTEPAD),
         (
@@ -291,7 +291,7 @@ pub(super) fn start(
             feature::POB_NOTES,
         ),
     ];
-    let slot_view = slot_entity.expect("빌드 선택 창 엔티티");
+    let slot_view = slot_entity.expect("슬롯 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
     let acquire_epoch = foreground_epoch.clone();
     let acquire_input: Rc<dyn Fn(u64, AcquireInput)> = Rc::new(move |id, event| {

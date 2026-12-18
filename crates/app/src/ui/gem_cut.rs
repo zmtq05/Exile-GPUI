@@ -259,7 +259,7 @@ impl GemCutView {
                 self.only_eligible = only_eligible;
                 None
             }
-            Ok(None) => Some("가이드 또는 PoB가 변경되었습니다. 세공 창을 다시 여세요".into()),
+            Ok(None) => Some("표시할 정보가 바뀌었습니다. 세공 창을 다시 여세요".into()),
             Err(error) => Some(error.into()),
         };
         cx.notify();

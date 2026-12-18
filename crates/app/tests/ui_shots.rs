@@ -672,10 +672,10 @@ fn capture_ui() -> Result<()> {
                         "현재 캐릭터: 견본캐릭 (Lv.2)",
                         NoticeLevel::Info,
                     )
-                    .with_detail("사용 중인 빌드: 서리 칼날  데드아이  4막");
+                    .with_detail("사용 중인 슬롯: 서리 칼날  데드아이  4막");
                     notice.actions = vec![
                         NoticeAction::StartNewRun { token: 1 },
-                        NoticeAction::SwitchBuild { token: 1 },
+                        NoticeAction::SwitchSlot { token: 1 },
                     ];
                     let id = NoticeQueue::default().push(notice.clone(), None);
                     NoticeView::new(

@@ -195,7 +195,7 @@ impl SettingsWindow {
             })
             .when(self.character.read(cx).has_unsaved_guide_name(cx), |band| {
                 band.child(
-                    issue(notice::FINISH_GUIDE_NAME.into(), false)
+                    issue(notice::FINISH_SLOT_NAME.into(), false)
                         .debug_selector(|| "settings-apply-guide-name-dirty".into()),
                 )
             })

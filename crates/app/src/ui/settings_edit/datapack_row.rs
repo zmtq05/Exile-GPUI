@@ -127,7 +127,7 @@ impl SettingsWindow {
                     let hint = if !self.note_drafts.is_empty() {
                         "편의 도구에서 메모를 저장한 뒤 재시작하세요"
                     } else if self.character.read(cx).has_unsaved_guide_name(cx) {
-                        notice::FINISH_GUIDE_NAME
+                        notice::FINISH_SLOT_NAME
                     } else {
                         "바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
                     };

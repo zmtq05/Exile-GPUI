@@ -4,6 +4,11 @@
 //! 한 화면에서만 쓰는 도움말과 설명 문장은 그 화면에 둔다. 새 문구를 적기 전에 여기 같은 뜻의 이름이 있는지 먼저 본다.
 //!
 //! 용어:
+//! - 1~9번 저장 칸은 `슬롯`, 지금 고른 칸은 `활성 슬롯`, 칸에 붙인 이름은 `슬롯 이름`이다.
+//!   슬롯을 `가이드`나 `빌드`로 부르지 않는다.
+//! - `가이드`는 액트 가이드 오버레이와 그 단계·파일·진행·조건만 가리킨다.
+//! - PoB에서 온 것은 `PoB`, `PoB 코드`, `스킬 세트`, `트리`라고 쓴다. 앱 UI에서 PoB나 슬롯을 `빌드`라고 부르지 않는다.
+//! - `빌드`는 개발용 재빌드(`새 빌드로 재시작`)와 게임 공략 문장(치트시트, 게임 안 빌드 플래너)에만 쓴다.
 //! - 앱을 껐다 켜는 일은 `재시작`이라고 쓴다.
 //! - 맵 완료를 재는 기능은 `맵핑 트래커`, 그 기능이 남긴 기록은 `맵 기록`이다.
 //! - 지도 아이템을 읽는 창은 `지도 정보`, 모드별 판정은 `지도 모드 위험도`다.
@@ -13,7 +18,7 @@ pub(crate) mod feature {
     pub const RUNE_NINJA: &str = "룬 닌자";
     pub const SETTINGS: &str = "설정";
     pub const GUIDE: &str = "가이드";
-    pub const GUIDE_SELECT: &str = "빌드 선택";
+    pub const SLOT_SELECT: &str = "슬롯 선택";
     pub const POB_NOTES: &str = "PoB 노트";
     pub const GEM_PLAN: &str = "젬 계획";
     pub const CAMPAIGN_BONUSES: &str = "캠페인 영구 보너스";
@@ -71,13 +76,13 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
-    pub const FINISH_GUIDE_NAME: &str = "캐릭터 / PoB에서 가이드 이름을 저장하거나 취소하세요";
+    pub const FINISH_SLOT_NAME: &str = "캐릭터 / PoB에서 슬롯 이름을 저장하거나 취소하세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const POB_COPIED: &str = "PoB 코드를 복사했습니다";
 
     pub const NO_POB: &str = "PoB가 없습니다";
-    pub const NO_GUIDE: &str = "가이드가 없습니다";
+    pub const NO_SLOT: &str = "슬롯이 없습니다";
     pub const NO_VISIBLE_STEP: &str = "현재 조건에 보이는 가이드 단계가 없습니다";
     pub const CALIBRATION_NEEDS_GAME: &str = "게임에 연결된 뒤 보정할 수 있습니다";
     pub const INPUT_HOOK_UNAVAILABLE: &str = "키 입력 감시를 쓸 수 없음";
@@ -131,4 +136,15 @@ pub(crate) mod preset {
     pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
     pub const SAVED_NOW_HELP: &str =
         "여기서 바꾼 내용은 바로 저장됩니다. 아래 저장 버튼과는 별개입니다.";
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn slot_select_matches_hotkey_label() {
+        assert_eq!(
+            exile_core::settings::binding_label("toggle_guide_select"),
+            super::feature::SLOT_SELECT
+        );
+    }
 }

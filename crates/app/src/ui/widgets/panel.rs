@@ -127,12 +127,14 @@ pub(crate) fn empty_state_with_hint(
 }
 
 pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    let label = label.into();
     div()
+        .debug_selector(|| format!("section-title:{label}"))
         .flex_shrink_0()
         .text_size(theme.px(TEXT_MD, scale))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(MUTED_TEXT)
-        .child(label.into())
+        .child(label)
 }
 
 pub(crate) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {

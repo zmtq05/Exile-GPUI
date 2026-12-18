@@ -184,7 +184,7 @@ impl SlotBank {
     pub(crate) fn slot_mut(&mut self, slot: u8) -> Result<&mut RuntimeSlot, UiNotice> {
         self.entries
             .get_mut(&slot)
-            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_GUIDE, NoticeLevel::Error))
+            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))
     }
 
     pub(crate) fn epoch(&self, slot: u8) -> Option<u64> {
@@ -201,7 +201,7 @@ impl SlotBank {
             .ok_or_else(|| {
                 UiNotice::new(
                     "slots-full",
-                    "가이드 9개가 모두 저장되어 있습니다",
+                    "슬롯 9개가 모두 차 있습니다",
                     NoticeLevel::Error,
                 )
             })
@@ -242,7 +242,7 @@ impl SlotBank {
         let current = self
             .entries
             .get(&source)
-            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_GUIDE, NoticeLevel::Error))?;
+            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))?;
         if !current.writable {
             return Err(read_only());
         }
@@ -358,7 +358,7 @@ impl SlotBank {
         let runtime = self
             .entries
             .get(&slot)
-            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_GUIDE, NoticeLevel::Error))?;
+            .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))?;
         if !runtime.writable {
             return Err(read_only());
         }
@@ -541,7 +541,7 @@ impl RuntimeSlot {
 pub(crate) fn read_only() -> UiNotice {
     UiNotice::new(
         "slot-read-only",
-        "읽기 전용 가이드는 변경하거나 삭제할 수 없습니다",
+        "읽기 전용 슬롯은 변경하거나 삭제할 수 없습니다",
         NoticeLevel::Error,
     )
 }

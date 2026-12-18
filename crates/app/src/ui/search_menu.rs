@@ -300,7 +300,7 @@ impl Render for SearchMenu {
                 .child(widgets::divider(scale))
                 .into_any_element(),
             MenuRow::GuideSelect => row_base(index, "도구")
-                .child(label(index, feature::GUIDE_SELECT))
+                .child(label(index, feature::SLOT_SELECT))
                 .children(enter(index))
                 .on_click(on_pick(SearchMenuEvent::GuideSelect))
                 .into_any_element(),

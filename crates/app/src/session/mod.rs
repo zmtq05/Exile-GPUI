@@ -56,14 +56,14 @@ pub enum NoticeAction {
     GuideCopy(CopyNoticeAction),
     RestartDatapack,
     DismissDatapack,
-    OpenGuideSelect,
+    OpenSlotSelect,
     DismissMissingPob,
     /// Resets the active slot's progress for the waiting character offered as `token`.
     StartNewRun {
         token: u64,
     },
-    /// Opens the build list for the waiting character offered as `token`.
-    SwitchBuild {
+    /// Opens the slot list for the waiting character offered as `token`.
+    SwitchSlot {
         token: u64,
     },
 }
@@ -94,10 +94,10 @@ impl NoticeAction {
             Self::GuideCopy(action) => Some(action),
             Self::RestartDatapack
             | Self::DismissDatapack
-            | Self::OpenGuideSelect
+            | Self::OpenSlotSelect
             | Self::DismissMissingPob
             | Self::StartNewRun { .. }
-            | Self::SwitchBuild { .. } => None,
+            | Self::SwitchSlot { .. } => None,
         }
     }
 
@@ -108,9 +108,9 @@ impl NoticeAction {
             Self::GuideCopy(_)
             | Self::RestartDatapack
             | Self::DismissDatapack
-            | Self::OpenGuideSelect
+            | Self::OpenSlotSelect
             | Self::DismissMissingPob
-            | Self::SwitchBuild { .. } => None,
+            | Self::SwitchSlot { .. } => None,
         }
     }
 
@@ -119,10 +119,10 @@ impl NoticeAction {
             Self::GuideCopy(action) => action.label(),
             Self::RestartDatapack => action::RESTART_NOW,
             Self::DismissDatapack => "나중에",
-            Self::OpenGuideSelect => feature::GUIDE_SELECT,
+            Self::OpenSlotSelect => feature::SLOT_SELECT,
             Self::DismissMissingPob => action::CLOSE,
-            Self::StartNewRun { .. } => "이 빌드로 새로 시작",
-            Self::SwitchBuild { .. } => "다른 빌드 선택",
+            Self::StartNewRun { .. } => "이 슬롯에서 새로 시작",
+            Self::SwitchSlot { .. } => "다른 슬롯 선택",
         }
     }
 }
@@ -166,20 +166,18 @@ impl UiNotice {
         let mut notice = Self::new(GEM_POB_PROMPT_KEY, notice::NO_POB, NoticeLevel::Info);
         if guide_enabled {
             notice.actions = vec![
-                NoticeAction::OpenGuideSelect,
+                NoticeAction::OpenSlotSelect,
                 NoticeAction::DismissMissingPob,
             ];
         }
         notice
     }
 
-    /// Asks what to do when a new character starts on a slot that already had one. A
-    /// read-only slot can't restart, so it only offers another build.
     pub(crate) fn new_character(
         token: u64,
         character: &str,
         level: u32,
-        build: &str,
+        slot: &str,
         can_restart: bool,
     ) -> Self {
         let mut notice = Self::new(
@@ -187,17 +185,17 @@ impl UiNotice {
             format!("현재 캐릭터: {character} (Lv.{level})"),
             NoticeLevel::Info,
         )
-        .with_detail(format!("사용 중인 빌드: {build}"));
+        .with_detail(format!("사용 중인 슬롯: {slot}"));
         notice.actions = can_restart
             .then_some(NoticeAction::StartNewRun { token })
             .into_iter()
-            .chain([NoticeAction::SwitchBuild { token }])
+            .chain([NoticeAction::SwitchSlot { token }])
             .collect();
         notice
     }
 
     pub(crate) fn is_gem_pob_prompt(&self) -> bool {
-        self.key == GEM_POB_PROMPT_KEY && self.actions.contains(&NoticeAction::OpenGuideSelect)
+        self.key == GEM_POB_PROMPT_KEY && self.actions.contains(&NoticeAction::OpenSlotSelect)
     }
 
     pub(crate) fn empty_acquisition_view() -> Self {
@@ -280,8 +278,6 @@ pub struct Session {
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
     other_characters: std::collections::HashSet<String>,
-    /// A new character that started on a slot bound to another one. It stays unbound
-    /// until the player restarts a build for it or picks a slot it can take.
     pending_character: Option<PendingCharacter>,
     pending_tokens: u64,
 }
@@ -511,7 +507,7 @@ impl Session {
                                 let name = [&state.guide_name, &state.character_name]
                                     .into_iter()
                                     .find(|name| !name.is_empty())
-                                    .map_or("새 가이드", String::as_str);
+                                    .map_or(UNNAMED_BUILD, String::as_str);
                                 profession.map_or_else(
                                     || name.to_owned(),
                                     |job| format!("{name} / {job}"),
@@ -552,9 +548,7 @@ impl Session {
             })
     }
 
-    /// The current slot's build and act, for the new character notice. A slot with no
-    /// guide name and no PoB goes by the character bound to it.
-    fn run_line(&self) -> String {
+    fn active_slot_line(&self) -> String {
         let entry = self.bank.current();
         let state = &entry.state;
         let mut parts = Vec::new();
@@ -676,7 +670,7 @@ impl Session {
         if !self.bank.entries.contains_key(&slot) {
             return Err(UiNotice::new(
                 "slot-missing",
-                notice::NO_GUIDE,
+                notice::NO_SLOT,
                 NoticeLevel::Error,
             ));
         }
@@ -695,7 +689,7 @@ impl Session {
                 self.notices.push(
                     UiNotice::new(
                         "guide-slot-selected",
-                        format!("{slot}번 가이드를 선택했습니다"),
+                        format!("{slot}번 슬롯을 선택했습니다"),
                         NoticeLevel::Info,
                     )
                     .with_detail(detail),
@@ -714,8 +708,8 @@ impl Session {
         Ok(slot)
     }
 
-    /// Copies `source`'s build into a free slot with a fresh run. Only copying the active
-    /// guide switches to the copy.
+    /// Copies `source`'s settings into a free slot with a fresh run. Only copying the active
+    /// slot switches to the copy.
     pub fn duplicate_slot(&mut self, source: u8) -> Result<u8, UiNotice> {
         let slot = self
             .bank
@@ -867,10 +861,7 @@ impl Session {
         if self.bank.active == token.slot {
             self.refresh_guide_page_warning();
             self.advance_view();
-            // The slot now holds another build, so an earlier restart offer must not reset it.
-            if let Some(pending) = self.pending_character.take() {
-                self.offer_new_run(pending.name, pending.level);
-            }
+            self.reissue_pending_character_offer();
             if let Some(detail) = self.guide_location_detail() {
                 summary = summary.with_detail(detail);
             }
@@ -920,15 +911,19 @@ impl Session {
         self.notices.extend(self.pending_new_run_notice());
     }
 
-    /// The new character notice for the waiting character, shown again when the player
-    /// opens the build list so closing it without a pick keeps the offer.
+    fn reissue_pending_character_offer(&mut self) {
+        if let Some(pending) = self.pending_character.take() {
+            self.offer_new_run(pending.name, pending.level);
+        }
+    }
+
     pub(crate) fn pending_new_run_notice(&self) -> Option<UiNotice> {
         let pending = self.pending_character.as_ref()?;
         Some(UiNotice::new_character(
             pending.token,
             &pending.name,
             pending.level,
-            &self.run_line(),
+            &self.active_slot_line(),
             self.bank.current().writable,
         ))
     }

@@ -158,12 +158,12 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     assert!(cx.debug_bounds(read_only).is_some());
     assert!(cx.debug_bounds("character-slot-3").is_none());
     assert!(
-        cx.debug_bounds("character-slot-name-1:1. 새 가이드")
+        cx.debug_bounds("character-slot-name-1:1. 이름 없음")
             .is_some()
     );
     let card = cx.debug_bounds("character-active-guide").unwrap();
     for selector in [
-        "character-active-guide-name:1. 새 가이드",
+        "character-active-guide-name:1. 이름 없음",
         "character-active-guide-status:2막",
     ] {
         assert!(card.contains(&cx.debug_bounds(selector).unwrap().center()));
@@ -211,7 +211,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("character-slot-rail-1").is_none());
     assert!(
-        cx.debug_bounds("character-active-guide-name:2. 새 가이드")
+        cx.debug_bounds("character-active-guide-name:2. 이름 없음")
             .is_some()
     );
     assert!(
@@ -235,7 +235,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
 }
 
 #[test]
-fn poe2_hides_bandit_library_and_gem_plan_controls() {
+fn game_specific_pob_heading_and_guide_controls() {
+    use exile_app::slots::{ImportTarget, ImportedPob};
     use exile_app::{
         session::Session,
         slots::SlotBank,
@@ -261,7 +262,22 @@ fn poe2_hides_bandit_library_and_gem_plan_controls() {
         pack.meta.game = game;
         let pack = Arc::new(pack);
         let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-        let session = Session::new(pack, guide.clone(), bank, &Settings::default()).unwrap();
+        let raw = match game {
+            Game::Poe1 => include_str!("../../../core/tests/fixtures/pob/fixed_build.xml"),
+            Game::Poe2 => {
+                r#"<PathOfBuilding2><Build className="Witch"/>
+                <Skills><SkillSet id="1" title="Level 1"><Skill enabled="true">
+                    <Gem nameSpec="Added Cold Damage Support"/>
+                </Skill></SkillSet></Skills></PathOfBuilding2>"#
+            }
+        };
+        let imported = ImportedPob {
+            raw: raw.into(),
+            pob: exile_core::pob::parse(raw, &pack).unwrap(),
+        };
+        let mut session = Session::new(pack, guide.clone(), bank, &Settings::default()).unwrap();
+        let token = session.begin_import(ImportTarget::Current).unwrap();
+        assert!(session.finish_import(token, Ok(imported), "synthetic"));
         app.update(|cx| {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
@@ -278,6 +294,13 @@ fn poe2_hides_bandit_library_and_gem_plan_controls() {
         let (_view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
         cx.simulate_resize(size(px(1060.), px(820.)));
         cx.run_until_parked();
+        let section = cx.debug_bounds("character-build-section").unwrap();
+        let title = match game {
+            Game::Poe1 => "section-title:PoB 스킬 세트 / 트리",
+            Game::Poe2 => "section-title:PoB 스킬 세트",
+        };
+        let heading = cx.debug_bounds(title).expect(title);
+        assert!(section.contains(&heading.center()));
         shown.push(
             [
                 "character-gems",
@@ -551,7 +574,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
 
     click(cx, "character-add-guide");
     assert!(
-        cx.debug_bounds("character-slot-name-2:2. 새 가이드")
+        cx.debug_bounds("character-slot-name-2:2. 이름 없음")
             .is_some()
     );
     assert_eq!(
@@ -566,7 +589,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
     start_rename(cx);
     assert!(cx.debug_bounds("character-rename").is_some());
     assert!(
-        cx.debug_bounds("character-slot-name-2:2. 새 가이드")
+        cx.debug_bounds("character-slot-name-2:2. 이름 없음")
             .is_none()
     );
     cx.simulate_input("리그 시작");
