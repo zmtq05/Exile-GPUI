@@ -395,6 +395,31 @@ impl Session {
         self.bank.entries.len()
     }
 
+    /// 저장한 설정 중 세션이 복사해 둔 값을 바꾼다. 가이드 켜기는 재시작으로만 바뀐다.
+    pub(crate) fn apply_settings(&mut self, settings: &Settings) {
+        let labels = (
+            settings.hotkeys.guide_prev.label(),
+            settings.hotkeys.guide_next.label(),
+        );
+        let omni_label = settings.hotkeys.omni.label();
+        let lookahead = settings.progress.lookahead_steps as usize;
+        if (&self.omni_label, &self.guide_key_labels, self.lookahead)
+            != (&omni_label, &labels, lookahead)
+        {
+            self.omni_label = omni_label;
+            self.guide_key_labels = labels;
+            self.lookahead = lookahead;
+            self.advance_view();
+        }
+        if (self.vendor_alert, self.vendor_alert_max_level)
+            != (settings.vendor_alert, settings.vendor_alert_max_level)
+        {
+            self.vendor_alert = settings.vendor_alert;
+            self.vendor_alert_max_level = settings.vendor_alert_max_level;
+            self.clear_vendor_alert();
+        }
+    }
+
     pub fn guide_key_labels(&self) -> (String, String) {
         self.guide_key_labels.clone()
     }

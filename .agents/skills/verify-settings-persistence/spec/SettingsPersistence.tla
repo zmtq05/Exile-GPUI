@@ -84,6 +84,16 @@ FinishApplyRestart ==
     /\ UNCHANGED <<search_saving, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
                    csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
 
+\* persistence.rs submit_apply: a save that needs no restart emits Applied and goes idle.
+FinishApplyLive ==
+    /\ life.phase = "off"
+    /\ UNCHANGED life
+    /\ apply_task
+    /\ apply_task' = FALSE
+    /\ applying' = FALSE
+    /\ UNCHANGED <<search_saving, quitting, csv_gen, csv_inflight_gen, csv_barrier_gen,
+                   csv_resurrected, selected_kind, confirm_reload, confirm_overwrite>>
+
 FinishApplyFailed ==
     /\ life.phase = "off"
     /\ UNCHANGED life
@@ -409,6 +419,7 @@ Init ==
 Next ==
     \/ SubmitApply
     \/ FinishApplyRestart
+    \/ FinishApplyLive
     \/ FinishApplyFailed
     \/ SubmitSearchSave
     \/ FinishSearchSave

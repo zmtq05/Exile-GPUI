@@ -183,7 +183,7 @@ fn applying_the_current_value_again_emits_nothing() {
 }
 
 #[test]
-fn apply_writes_only_changed_keys_and_emits_restart() {
+fn apply_writes_only_changed_keys_and_applies_without_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
     let (mut opened, _dir, path) = open_pending(source);
     opened.click("settings-section-고급");
@@ -196,10 +196,7 @@ fn apply_writes_only_changed_keys_and_emits_restart() {
         std::fs::read_to_string(path).unwrap(),
         "# 설정 보존\n[timing]\ncopy_wait_ms = 110 # 대기\npaste_delay_ms = 100\n"
     );
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
-    );
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
 }
 
 #[test]
@@ -238,9 +235,12 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     let source = "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 100\n";
     std::fs::write(&path, source).unwrap();
     static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    // 실행 중인 값과 파일의 룬 닌자 값이 달라 재시작에 성공할 때까지 재시작이 필요하다.
+    let mut running = Settings::default();
+    running.rune_ninja.hold_ctrl = true;
     let mut opened = open_configured(
         SettingsStore::new(
-            Settings::default(),
+            running,
             path.clone(),
             dir.path().join("search_strings.toml"),
             |_| {

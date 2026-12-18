@@ -71,6 +71,8 @@ pub enum SettingsEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyResult {
+    /// 저장한 설정을 재시작 없이 반영한다.
+    Applied,
     RestartStarted(SettingsSection),
     RestartFailed,
     SaveFailed(String),
@@ -89,7 +91,7 @@ impl ApplyResult {
         match self {
             Self::SaveFailed(error) => Some(error),
             Self::RestartFailed => Some(RESTART_FAILED),
-            Self::RestartStarted(_) => None,
+            Self::Applied | Self::RestartStarted(_) => None,
         }
     }
 }
@@ -179,6 +181,8 @@ enum ApplyState {
 pub struct SettingsStore {
     live: LiveSettings,
     base: Settings,
+    /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
+    running: Settings,
     running_hotkey: Option<Hotkey>,
     running_guide_dir: Option<PathBuf>,
     restart: fn(SettingsSection) -> io::Result<()>,
@@ -540,6 +544,7 @@ impl SettingsWindow {
                 this.disarm_close(cx);
                 this.close_menu(cx);
                 this.edits.apply_finished(&model, result, cx);
+                this.hotkey = model.read(cx).running_hotkey;
                 cx.notify();
             }),
             cx.subscribe(&settings, |this, _, result: &SearchSaveResult, cx| {

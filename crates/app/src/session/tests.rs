@@ -1607,3 +1607,22 @@ fn paused_guide_resumes_only_for_active_slot_choices_or_lost_binding() {
         assert!(!session.guide_paused(), "{action}");
     }
 }
+
+#[test]
+fn applied_settings_refresh_key_labels_and_view_without_a_new_session() {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let generation = session.view_generation();
+    session.apply_settings(&Settings::default());
+    assert_eq!(session.view_generation(), generation);
+
+    let mut settings = Settings::default();
+    settings.hotkeys.guide_prev = exile_core::settings::Hotkey::parse("F5").unwrap();
+    settings.progress.lookahead_steps = 7;
+    session.apply_settings(&settings);
+    assert_eq!(session.guide_key_labels().0, "F5");
+    assert_eq!(session.lookahead, 7);
+    assert!(session.view_generation() > generation);
+}

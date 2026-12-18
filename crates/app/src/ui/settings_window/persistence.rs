@@ -76,6 +76,7 @@ impl SettingsStore {
         };
         Self {
             live: base.live_settings(),
+            running: base.clone(),
             running_hotkey: base.hotkeys.toggle_settings,
             running_guide_dir: (!base.paths.guide_dir.is_empty())
                 .then(|| PathBuf::from(&base.paths.guide_dir)),
@@ -188,13 +189,18 @@ impl SettingsStore {
         cx.notify();
     }
 
-    pub(crate) fn saved_guide_hint_hold_ms(&self) -> u32 {
-        self.base.timing.guide_hint_hold_ms
+    pub(crate) fn running_guide_hint_hold_ms(&self) -> u32 {
+        self.running.timing.guide_hint_hold_ms
     }
 
     /// 실행 중인 앱과 파일 감시가 가이드를 읽는 폴더. 저장한 설정이 바뀌어도 재시작 전까지 그대로다.
     pub(super) fn running_guide_dir(&self) -> Option<&Path> {
         self.running_guide_dir.as_deref()
+    }
+
+    /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 저장했어도 재시작 전까지 이전 값이다.
+    pub(crate) fn running(&self) -> &Settings {
+        &self.running
     }
 
     pub fn live(&self) -> &LiveSettings {
@@ -332,9 +338,14 @@ impl SettingsStore {
             let _ = model.update(cx, |model, cx| {
                 let outcome = match result {
                     Ok(saved) => {
+                        let restart = model.running.needs_restart(&saved);
                         model.base = saved;
                         model.apply_state = ApplyState::Idle;
-                        if model.quitting.get() {
+                        if !restart {
+                            model.running.clone_from(&model.base);
+                            model.running_hotkey = model.running.hotkeys.toggle_settings;
+                            Some(ApplyResult::Applied)
+                        } else if model.quitting.get() {
                             None
                         } else {
                             Some(match (model.restart)(section) {

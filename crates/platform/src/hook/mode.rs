@@ -192,6 +192,7 @@ mod tests {
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
                 digits_rect: Default::default(),
+                bindings: Default::default(),
             });
             let menu = if item {
                 &controls.item_menu

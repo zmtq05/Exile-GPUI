@@ -95,11 +95,17 @@ impl SettingsWindow {
         let saving = self.edits.is_saving();
         let can_revert = !saving && !self.any_composing(cx);
         let changed = self.edits.changed;
+        let restart = self
+            .settings
+            .read(cx)
+            .running()
+            .needs_restart(self.edits.pending.pending());
         let control = widgets::settings_control(
-            if saving {
-                status::RESTARTING
-            } else {
-                action::RESTART_TO_APPLY
+            match (saving, restart) {
+                (true, true) => status::RESTARTING,
+                (true, false) => status::APPLYING,
+                (false, true) => action::RESTART_TO_APPLY,
+                (false, false) => action::APPLY,
             },
             button_kind(enabled, true),
             theme,

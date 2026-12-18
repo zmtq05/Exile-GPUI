@@ -2387,3 +2387,33 @@ fn legacy_map_info_danger_keys_are_ignored_on_load_and_unrelated_save() {
     );
     assert!(Settings::parse(&file, &bogus).is_err());
 }
+
+#[test]
+fn only_paths_feature_switches_and_rune_ninja_need_restart() {
+    let base = Settings::default();
+    let restart = |edit: fn(&mut Settings)| {
+        let mut next = base.clone();
+        edit(&mut next);
+        base.needs_restart(&next)
+    };
+    assert!(!restart(|_| {}));
+    assert!(restart(|s| s.paths.guide_dir = "x".into()));
+    assert!(restart(|s| s.paths.datapack_dir = "x".into()));
+    assert!(restart(|s| s.guide.enabled = !s.guide.enabled));
+    assert!(restart(|s| s.map_tracker.enabled = !s.map_tracker.enabled));
+    assert!(restart(|s| s.rune_ninja.league = "x".into()));
+    assert!(restart(|s| s.game = Game::Poe2));
+    assert!(!restart(|s| s.hotkeys.toggle_settings = None));
+    assert!(!restart(|s| s.timing.long_press_ms = 500));
+    assert!(!restart(|s| s.progress.lookahead_steps = 5));
+    assert!(!restart(|s| s.guide.layout_scale = 50));
+    assert!(!restart(|s| s.map_tracker.track_side_areas = false));
+    assert!(!restart(
+        |s| s.map_info.recall_hold = !s.map_info.recall_hold
+    ));
+    assert!(!restart(|s| s.cheatsheets.enabled = false));
+    assert!(!restart(|s| s.qol.alarm_enabled = false));
+    assert!(!restart(|s| s.chat_macros.enabled = !s.chat_macros.enabled));
+    assert!(!restart(|s| s.debug.force_redraw = true));
+    assert!(!restart(|s| s.vendor_alert = VendorAlert::Off));
+}

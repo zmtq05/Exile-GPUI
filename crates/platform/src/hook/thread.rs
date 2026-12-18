@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT, WM_TIMER,
 };
 
-use super::controls::{Controls, MenuWatch};
+use super::controls::{Controls, MenuWatch, NewBindings};
 use super::dispatch::{
     Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
 };
@@ -50,6 +50,7 @@ const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
 const WM_SET_MODE: u32 = WM_APP + 3;
 const WM_SYNC_MENUS: u32 = WM_APP + 5;
 pub(super) const WM_REPLAY_KEY_TAPS: u32 = WM_APP + 6;
+const WM_SET_BINDINGS: u32 = WM_APP + 7;
 
 const WATCHDOG_PERIOD_MS: u32 = 1000;
 const FOREGROUND_POLL_MS: u32 = 250;
@@ -164,6 +165,7 @@ impl HookThread {
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
             digits_rect: Default::default(),
+            bindings: Default::default(),
         });
         let thread_controls = Arc::clone(&controls);
         let wheel_throttle_ms = timing.wheel_throttle_ms;
@@ -215,6 +217,18 @@ impl HookHandle {
     /// 전경 알림 훅 설치 직후 훅 스레드가 읽은 값이다.
     pub fn initial_foreground(&self) -> bool {
         self.initial_foreground
+    }
+
+    /// 저장한 단축키 표와 시간으로 바꾼다. 훅 스레드가 다음 메시지에서 적용한다.
+    pub fn set_bindings(&self, tables: [Bindings; 3], timing: &Timing) {
+        *self.controls.bindings.lock().expect("hook bindings") = Some(Box::new(NewBindings {
+            tables,
+            long_press_ms: timing.long_press_ms,
+            omni_long_press_ms: timing.omni_long_press_ms,
+            guide_hint_hold_ms: timing.guide_hint_hold_ms,
+            wheel_throttle_ms: timing.wheel_throttle_ms,
+        }));
+        self.post(WM_SET_BINDINGS, WPARAM(0));
     }
 
     pub fn set_guide_hint_hold_ms(&self, ms: u32) {
@@ -392,6 +406,29 @@ impl Drop for HookHandle {
     }
 }
 
+/// 표나 판정 시간이 바뀌었을 때만 열린 그림 힌트를 떼기로 닫고 새 단축키 표로 바꾼다.
+pub(super) fn take_bindings(s: &mut State, now: u32) {
+    let next = s.controls.bindings.lock().expect("hook bindings").take();
+    let Some(next) = next else {
+        return;
+    };
+    s.wheel_throttle_ms = next.wheel_throttle_ms;
+    if s.dispatcher.bindings_differ(
+        &next.tables,
+        next.long_press_ms,
+        next.omni_long_press_ms,
+        next.guide_hint_hold_ms,
+    ) {
+        s.cancel_tap_holds(now);
+        s.dispatcher.replace_bindings(
+            next.tables,
+            next.long_press_ms,
+            next.omni_long_press_ms,
+            next.guide_hint_hold_ms,
+        );
+    }
+}
+
 fn initialize(
     target: GameTarget,
     dispatcher: Dispatcher,
@@ -523,6 +560,7 @@ fn run(stop: &StopSignal) {
                     }
                 }),
                 WM_SYNC_MENUS => with_state(sync_mode),
+                WM_SET_BINDINGS => with_state(|s| take_bindings(s, tick_ms())),
                 WM_SIMULATE_LOSS => with_state(|s| {
                     s.cancel_tap_holds(tick_ms());
                     if let Some(hook) = s.hook.take() {

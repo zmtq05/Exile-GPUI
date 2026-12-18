@@ -395,6 +395,8 @@ struct EscapeHold {
 pub struct Dispatcher {
     pub(super) guide_hint_hold_ms: Arc<AtomicU32>,
     tables: [Bindings; 3],
+    /// 표를 만들 때 쓴 길게 누르기·Omni·그림 힌트 시간.
+    timing: [u32; 3],
     acquire_digits: (u8, u64),
     escape_hold: Option<EscapeHold>,
     escape_opens_widget: bool,
@@ -407,6 +409,44 @@ pub struct Dispatcher {
     passed: Box<[bool; KEYS]>,
 }
 
+fn machines_for(
+    tables: &[Bindings; 3],
+    long_press_ms: u32,
+    omni_long_press_ms: u32,
+    guide_hint_hold_ms: u32,
+) -> (Vec<(ActionKey, KeyMachine)>, bool) {
+    let mut machines: Vec<(ActionKey, KeyMachine)> = Vec::new();
+    for table in tables {
+        for index in 0..KEYS as u16 {
+            for modifiers in 0..MODIFIER_SETS as u8 {
+                let Some(b) = table.get(index, modifiers) else {
+                    continue;
+                };
+                if !matches!(b.kind, BindingKind::ShortLong | BindingKind::HoldTap)
+                    || b.action == ActionKey::Omni
+                    || machines.iter().any(|(k, _)| *k == b.action)
+                {
+                    continue;
+                }
+                let timeout = match (b.kind, b.action) {
+                    (BindingKind::HoldTap, _) => guide_hint_hold_ms,
+                    (_, ActionKey::FastTravel | ActionKey::CustomMacros) => omni_long_press_ms,
+                    _ => long_press_ms,
+                };
+                machines.push((b.action, KeyMachine::new(b.action, timeout)));
+            }
+        }
+    }
+    let escape_opens_widget = !(0..KEYS as u16).any(|index| {
+        (0..MODIFIER_SETS as u8).any(|modifiers| {
+            tables[Mode::Default as usize]
+                .get(index, modifiers)
+                .is_some_and(|b| b.action == ActionKey::MenuWidget)
+        })
+    });
+    (machines, escape_opens_widget)
+}
+
 impl Dispatcher {
     pub fn new(
         tables: [Bindings; 3],
@@ -414,38 +454,16 @@ impl Dispatcher {
         omni_long_press_ms: u32,
         guide_hint_hold_ms: u32,
     ) -> Self {
-        let mut machines: Vec<(ActionKey, KeyMachine)> = Vec::new();
-        for table in &tables {
-            for index in 0..KEYS as u16 {
-                for modifiers in 0..MODIFIER_SETS as u8 {
-                    let Some(b) = table.get(index, modifiers) else {
-                        continue;
-                    };
-                    if !matches!(b.kind, BindingKind::ShortLong | BindingKind::HoldTap)
-                        || b.action == ActionKey::Omni
-                        || machines.iter().any(|(k, _)| *k == b.action)
-                    {
-                        continue;
-                    }
-                    let timeout = match (b.kind, b.action) {
-                        (BindingKind::HoldTap, _) => guide_hint_hold_ms,
-                        (_, ActionKey::FastTravel | ActionKey::CustomMacros) => omni_long_press_ms,
-                        _ => long_press_ms,
-                    };
-                    machines.push((b.action, KeyMachine::new(b.action, timeout)));
-                }
-            }
-        }
-        let escape_opens_widget = !(0..KEYS as u16).any(|index| {
-            (0..MODIFIER_SETS as u8).any(|modifiers| {
-                tables[Mode::Default as usize]
-                    .get(index, modifiers)
-                    .is_some_and(|b| b.action == ActionKey::MenuWidget)
-            })
-        });
+        let (machines, escape_opens_widget) = machines_for(
+            &tables,
+            long_press_ms,
+            omni_long_press_ms,
+            guide_hint_hold_ms,
+        );
         Dispatcher {
             guide_hint_hold_ms: Arc::new(AtomicU32::new(guide_hint_hold_ms)),
             tables,
+            timing: [long_press_ms, omni_long_press_ms, guide_hint_hold_ms],
             acquire_digits: (0, 0),
             escape_hold: None,
             escape_opens_widget,
@@ -456,6 +474,54 @@ impl Dispatcher {
             latched: Box::new([None; KEYS]),
             blocked: Box::new([false; KEYS]),
             passed: Box::new([false; KEYS]),
+        }
+    }
+
+    /// 표나 판정 시간이 지금과 다른지.
+    pub fn bindings_differ(
+        &self,
+        tables: &[Bindings; 3],
+        long_press_ms: u32,
+        omni_long_press_ms: u32,
+        guide_hint_hold_ms: u32,
+    ) -> bool {
+        self.tables != *tables
+            || self.timing != [long_press_ms, omni_long_press_ms, guide_hint_hold_ms]
+    }
+
+    /// 저장한 단축키·시간으로 바꾼다. 진행 중인 시간 판정은 취소한다.
+    /// 눌린 키는 누를 때의 배정으로 뗀다. 새 표에 그 동작의 판정기가 없으면
+    /// 누를 때 막은 키의 떼기도 막기만 한다.
+    pub fn replace_bindings(
+        &mut self,
+        tables: [Bindings; 3],
+        long_press_ms: u32,
+        omni_long_press_ms: u32,
+        guide_hint_hold_ms: u32,
+    ) {
+        let (machines, escape_opens_widget) = machines_for(
+            &tables,
+            long_press_ms,
+            omni_long_press_ms,
+            guide_hint_hold_ms,
+        );
+        self.reset();
+        self.tables = tables;
+        self.timing = [long_press_ms, omni_long_press_ms, guide_hint_hold_ms];
+        self.machines = machines;
+        self.escape_opens_widget = escape_opens_widget;
+        self.omni_machine = KeyMachine::new(ActionKey::Omni, omni_long_press_ms);
+        self.guide_hint_hold_ms
+            .store(guide_hint_hold_ms, Ordering::Relaxed);
+        for slot in 0..KEYS {
+            let orphaned = self.latched[slot].is_some_and(|(binding, _)| {
+                matches!(binding.kind, BindingKind::ShortLong | BindingKind::HoldTap)
+                    && binding.action != ActionKey::Omni
+                    && !self.machines.iter().any(|(key, _)| *key == binding.action)
+            });
+            if orphaned {
+                self.latched[slot] = None;
+            }
         }
     }
 
