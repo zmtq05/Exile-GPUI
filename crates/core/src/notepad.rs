@@ -31,7 +31,20 @@ pub struct NotepadStore {
     pub tabs: Vec<NoteTab>,
     pub active_tab: usize,
     pub alarm_presets_mins: Vec<u16>,
+    /// An entry this version cannot read, such as one saved in an older format, is dropped
+    /// alone so it does not take the notes down with it.
+    #[serde(deserialize_with = "readable_alarms")]
     pub alarms: Vec<SavedAlarm>,
+}
+
+fn readable_alarms<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<SavedAlarm>, D::Error> {
+    let entries = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,12 +351,20 @@ impl AlarmClock {
             if self.active.len() >= MAX_ACTIVE_ALARMS || !alarm.kind.is_valid() {
                 continue;
             }
-            let at = if alarm.at_unix_secs >= now_unix {
-                now.checked_add(Duration::from_secs(alarm.at_unix_secs - now_unix))
+            let countdown = matches!(alarm.kind, AlarmKind::Countdown { .. });
+            let notified = countdown && alarm.notified;
+            // A countdown that already ended stays ended even if the system clock went back.
+            let at_unix = if notified {
+                alarm.at_unix_secs.min(now_unix)
+            } else {
+                alarm.at_unix_secs
+            };
+            let at = if at_unix >= now_unix {
+                now.checked_add(Duration::from_secs(at_unix - now_unix))
             } else {
                 // An `Instant` cannot reach before boot; such a stopwatch restarts from now.
                 Some(
-                    now.checked_sub(Duration::from_secs(now_unix - alarm.at_unix_secs))
+                    now.checked_sub(Duration::from_secs(now_unix - at_unix))
                         .unwrap_or(now),
                 )
             };
@@ -351,14 +372,13 @@ impl AlarmClock {
                 break;
             };
             self.next_id = id;
-            let countdown = matches!(alarm.kind, AlarmKind::Countdown { .. });
             self.insert(ActiveAlarm {
                 id,
                 label: alarm.label.clone(),
                 kind: alarm.kind,
                 at,
-                notified: countdown && alarm.notified,
-                missed: countdown && !alarm.notified && alarm.at_unix_secs <= now_unix,
+                notified,
+                missed: countdown && !notified && at_unix <= now_unix,
             });
         }
     }
@@ -378,6 +398,18 @@ impl AlarmClock {
                 notified: alarm.notified,
             })
             .collect()
+    }
+
+    /// Turns repeating countdowns into ones that end at their next 0:00. Used while the
+    /// alarm feature is off, so no alarm keeps firing without a window to cancel it in.
+    pub fn stop_repeats(&mut self) -> bool {
+        let mut changed = false;
+        for alarm in &mut self.active {
+            if let AlarmKind::Countdown { repeat, .. } = &mut alarm.kind {
+                changed |= std::mem::replace(repeat, false);
+            }
+        }
+        changed
     }
 
     /// Countdowns that reached 0:00 since the last call. A repeating one starts its next
@@ -711,6 +743,58 @@ mod tests {
         assert_eq!(notes.alarm_presets_mins, [1, 5, 720]);
         notes.save(&path).unwrap();
         assert_eq!(NotepadStore::load(&path).value, notes);
+    }
+
+    #[test]
+    fn alarms_in_an_older_format_are_dropped_without_losing_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        std::fs::write(
+            &path,
+            r#"{"tabs":[{"title":"목표","lines":["저항"],"pinned":true}],"active_tab":0,
+               "alarm_presets_mins":[3],
+               "alarms":[{"label":"옛 알람","total_secs":60,"ends_at_unix_secs":1},
+                         {"label":"새 알람","kind":"stopwatch","at_unix_secs":1,"notified":false}]}"#,
+        )
+        .unwrap();
+        let loaded = NotepadStore::load(&path);
+        assert!(loaded.notices.is_empty());
+        let notes = loaded.value;
+        assert_eq!(notes.tabs[0].title, "목표");
+        assert!(notes.tabs[0].pinned);
+        assert_eq!(notes.alarm_presets_mins, [3]);
+        assert_eq!(notes.alarms.len(), 1);
+        assert_eq!(notes.alarms[0].label, "새 알람");
+    }
+
+    #[test]
+    fn ended_countdown_stays_ended_when_the_system_clock_goes_back() {
+        let now = Instant::now();
+        let saved = [SavedAlarm {
+            label: "끝남".into(),
+            kind: mins(1),
+            at_unix_secs: 1_000,
+            notified: true,
+        }];
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 900);
+        assert_eq!(restored.active()[0].reading(now), Reading::Overtime(0));
+        assert!(restored.expired(now + Duration::from_secs(200)).is_empty());
+    }
+
+    #[test]
+    fn stopping_repeats_lets_a_repeating_alarm_end_once() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.start(now, countdown(10, true), None).unwrap();
+        clock.start(now, mins(1), None).unwrap();
+        assert!(clock.stop_repeats());
+        assert!(!clock.stop_repeats());
+        assert_eq!(clock.active()[0].kind, countdown(10, false));
+        let end = now + Duration::from_secs(10);
+        assert_eq!(clock.expired(end).len(), 1);
+        assert!(clock.expired(end + Duration::from_secs(10)).is_empty());
+        assert_eq!(clock.active()[0].reading(end), Reading::Overtime(0));
     }
 
     #[test]

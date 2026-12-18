@@ -127,11 +127,13 @@ impl Coordinator {
     }
 
     pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
+        let enabled = self.settings.qol.alarm_enabled;
         let expired = self.settings_wiring.qol.update(cx, |model, _| {
             model
                 .update_alarms(now, |clock| {
+                    let stopped = !enabled && clock.stop_repeats();
                     let expired = clock.expired(now);
-                    (!expired.is_empty()).then_some(expired)
+                    (stopped || !expired.is_empty()).then_some(expired)
                 })
                 .unwrap_or_default()
         });
