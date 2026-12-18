@@ -77,6 +77,7 @@ enum RuneNinjaHoldState {
 }
 #[derive(Default)]
 pub(crate) struct RuneNinjaController {
+    ocr: std::sync::Arc<exile_platform::ocr::OcrEngineCache>,
     hold: RuneNinjaHoldState,
     ctrl: CtrlHoldGuard,
     retry: Option<Task<()>>,
@@ -244,8 +245,12 @@ impl RuneNinjaController {
                 .await;
         }
     }
+    pub fn clear_ocr_cache(&self) {
+        self.ocr.clear();
+    }
     pub fn close_all(&mut self, cx: &mut AsyncApp) {
         self.cancel(cx);
+        self.ocr.clear();
         self.index = PriceIndex::default();
         self.request += 1;
         self.loading = false;
@@ -313,10 +318,11 @@ impl RuneNinjaController {
         };
         let lang = OcrLanguage::parse(&self.settings.ocr_language).unwrap_or(OcrLanguage::Auto);
         let controller = self.settings.controller_mode;
+        let ocr = std::sync::Arc::clone(&self.ocr);
         let task = cx.background_executor().spawn(async move {
             done(
                 scan.token,
-                scan::run_ocr_scan(image, scan.client_rect.height, controller, lang),
+                scan::run_ocr_scan(image, scan.client_rect.height, controller, lang, &ocr),
             )
         });
         self.hold = RuneNinjaHoldState::WaitingOcr { scan, _task: task };

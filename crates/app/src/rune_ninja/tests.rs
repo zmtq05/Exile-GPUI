@@ -1,4 +1,105 @@
 use super::*;
+
+#[cfg(windows)]
+#[test]
+fn cancel_keeps_ocr_warm_until_clear_or_close() {
+    if exile_platform::ocr::available_languages().is_empty() {
+        return;
+    }
+    let app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let mut c = RuneNinjaController::default();
+    let lang = OcrLanguage::Auto;
+    c.ocr.with_engine(lang, |_| Ok(())).unwrap();
+    c.cancel(&mut cx);
+    assert_eq!(c.ocr.cached_language(), Some(lang));
+    c.clear_ocr_cache();
+    assert_eq!(c.ocr.cached_language(), None);
+    c.ocr.with_engine(lang, |_| Ok(())).unwrap();
+    c.close_all(&mut cx);
+    assert_eq!(c.ocr.cached_language(), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
+    use exile_core::detect::Image;
+    use std::sync::mpsc;
+    if exile_platform::ocr::available_languages().is_empty() {
+        return;
+    }
+    let app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let mut c = RuneNinjaController::default();
+    let scan = Scan {
+        token: 1,
+        generation: 1,
+        client_rect: PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 900,
+            height: 700,
+        },
+        scale: 1.,
+        debug: false,
+    };
+    let target = Target {
+        generation: 1,
+        rect: scan.client_rect,
+        scale: 1.,
+        pid: 0,
+    };
+    let image = |value| Image::new(300, 120, vec![value; 300 * 120 * 4]).unwrap();
+    let (entered, started) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let (finished, completion) = futures::channel::oneshot::channel();
+    let ocr = c.ocr.clone();
+    let first = std::thread::spawn(move || {
+        let text = ocr
+            .with_engine(OcrLanguage::Auto, |engine| {
+                entered.send(()).unwrap();
+                wait.recv().unwrap();
+                engine.recognize(&image(0))
+            })
+            .unwrap();
+        let _ = finished.send(text);
+    });
+    let task = cx.background_executor().spawn(async move {
+        if completion.await.is_ok() {
+            panic!("cancelled scan delivered a result");
+        }
+    });
+    c.hold = RuneNinjaHoldState::WaitingOcr { scan, _task: task };
+    started.recv().unwrap();
+    app.executor().run_until_parked();
+    c.cancel(&mut cx);
+    assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
+    c.hold = RuneNinjaHoldState::WaitingCapture {
+        scan: Scan { token: 2, ..scan },
+        capture_id: 2,
+    };
+    let (tx, rx) = mpsc::channel();
+    c.on_region_captured(
+        &mut cx,
+        Some(target),
+        CaptureResult::Region(image(255)),
+        move |token, result| {
+            tx.send((token, result)).unwrap();
+        },
+    );
+    // 컨트롤러와 두 작업이 같은 캐시를 소유한다.
+    assert_eq!(std::sync::Arc::strong_count(&c.ocr), 3);
+    assert!(
+        !c.on_scanned(&mut cx, Some(target), 1, Err("stale".into()), || {})
+            .unwrap()
+    );
+    resume.send(()).unwrap();
+    app.executor().run_until_parked();
+    first.join().unwrap();
+    let (token, result) = rx.try_recv().unwrap();
+    assert_eq!(token, 2);
+    assert_eq!(result.unwrap().full_capture.bgra, image(255).bgra);
+}
 #[test]
 fn failed_release_retries_until_notice() {
     let app = gpui::TestAppContext::single();

@@ -1,4 +1,52 @@
 use exile_core::{detect::Image, rune_ninja::OcrLanguage};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Default)]
+pub struct OcrEngineCache {
+    state: Mutex<Option<(OcrLanguage, OcrEngineHandle)>>,
+    clear_epoch: AtomicU64,
+}
+
+impl OcrEngineCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 한 엔진에서 동시에 RecognizeAsync를 실행할 수 없어 스캔 전체를 직렬화한다.
+    pub fn with_engine<R>(
+        &self,
+        lang: OcrLanguage,
+        f: impl FnOnce(&OcrEngineHandle) -> Result<R, OcrError>,
+    ) -> Result<R, OcrError> {
+        let epoch = self.clear_epoch.load(Ordering::Acquire);
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_none_or(|(cached, _)| *cached != lang) {
+            *guard = None;
+            *guard = Some((lang, OcrEngineHandle::new(lang)?));
+        }
+        let result = f(&guard.as_ref().unwrap().1);
+        if self.clear_epoch.load(Ordering::Acquire) != epoch {
+            *guard = None;
+        }
+        result
+    }
+
+    /// 스캔 중이면 작업 스레드가 끝날 때 해제한다.
+    pub fn clear(&self) {
+        self.clear_epoch.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut guard) = self.state.try_lock() {
+            *guard = None;
+        }
+    }
+
+    /// 잠겨 있거나 비어 있으면 None을 반환한다.
+    pub fn cached_language(&self) -> Option<OcrLanguage> {
+        self.state.try_lock().ok()?.as_ref().map(|(lang, _)| *lang)
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum OcrError {
@@ -47,6 +95,11 @@ mod native {
         })
     }
     impl OcrEngineHandle {
+        #[cfg(test)]
+        pub(super) fn identity(&self) -> OcrEngine {
+            self.0.clone()
+        }
+
         pub fn new(lang: OcrLanguage) -> Result<Self, OcrError> {
             initialize()?;
             let try_tag = |tag: &str| -> Result<Option<Self>, OcrError> {
@@ -200,6 +253,131 @@ mod tests {
     }
     fn has_english(languages: &[String]) -> bool {
         languages.iter().any(|s| s.starts_with("en"))
+    }
+
+    #[test]
+    fn cache_switches_languages_and_reuses_engine() {
+        use OcrLanguage::*;
+        let cache = OcrEngineCache::new();
+        for (lang, sample) in [
+            (Auto, "PERFECT REGAL ORB"),
+            (Korean, "완벽한 제왕의 오브"),
+            (English, "PERFECT REGAL ORB"),
+            (Auto, "PERFECT REGAL ORB"),
+        ] {
+            let image = render(sample);
+            let fresh = match OcrEngineHandle::new(lang) {
+                Ok(engine) => engine.recognize(&image).unwrap(),
+                Err(OcrError::NoLanguage) => {
+                    assert!(matches!(
+                        cache.with_engine(lang, |_| Ok(())),
+                        Err(OcrError::NoLanguage)
+                    ));
+                    assert!(cache.state.lock().unwrap().is_none());
+                    continue;
+                }
+                Err(e) => panic!("{e}"),
+            };
+            let first = cache
+                .with_engine(lang, |engine| {
+                    assert_eq!(engine.recognize(&image)?, fresh);
+                    Ok(engine.identity())
+                })
+                .unwrap();
+            let reused = cache
+                .with_engine(lang, |engine| {
+                    assert_eq!(first, engine.identity());
+                    engine.recognize(&image)
+                })
+                .unwrap();
+            assert_eq!(cache.cached_language(), Some(lang));
+            assert_eq!(reused, fresh);
+            assert!(
+                reused.replace(' ', "").contains(&sample.replace(' ', "")),
+                "{reused}"
+            );
+        }
+    }
+
+    #[test]
+    fn cache_serializes_four_workers() {
+        use OcrLanguage::*;
+        let cache = OcrEngineCache::default();
+        let languages = available_languages();
+        if languages.is_empty() {
+            return;
+        }
+        let image = render("PERFECT REGAL ORB");
+        let barrier = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for lang in [Auto, Auto, Korean, English] {
+                let mixed = if languages.iter().any(|s| s.starts_with(lang.as_str())) {
+                    lang
+                } else {
+                    Auto
+                };
+                let (cache, image, barrier) = (&cache, &image, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    for language in [Auto, mixed] {
+                        let text = cache.with_engine(language, |e| e.recognize(image)).unwrap();
+                        assert_eq!(text.trim(), "PERFECT REGAL ORB");
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn clear_returns_before_scan_finishes() {
+        if available_languages().is_empty() {
+            return;
+        }
+        let cache = OcrEngineCache::new();
+        cache
+            .with_engine(OcrLanguage::Auto, |_| {
+                std::thread::scope(|scope| scope.spawn(|| cache.clear()).join().unwrap());
+                assert!(cache.state.try_lock().is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert!(cache.state.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn unsupported_tag_has_no_language() {
+        use windows::{Globalization::Language, Media::Ocr::OcrEngine, core::HSTRING};
+        crate::winrt::initialize().unwrap();
+        let try_tag = |tag: &str| -> Result<(), OcrError> {
+            let language = Language::CreateLanguage(&HSTRING::from(tag))?;
+            OcrEngine::IsLanguageSupported(&language)?
+                .then_some(())
+                .ok_or(OcrError::NoLanguage)
+        };
+        assert!(matches!(try_tag("zz-ZZ"), Err(OcrError::NoLanguage)));
+    }
+
+    #[test]
+    fn recognition_errors_keep_engine_usable() {
+        if available_languages().is_empty() {
+            return;
+        }
+        let cache = OcrEngineCache::new();
+        let recognize =
+            |image: &Image| cache.with_engine(OcrLanguage::Auto, |e| e.recognize(image));
+        let mut image = Image {
+            width: 0,
+            height: 1,
+            bgra: vec![0; 4],
+        };
+        assert!(matches!(recognize(&image), Err(OcrError::EmptyImage)));
+        image.width = u32::MAX;
+        assert!(matches!(recognize(&image), Err(OcrError::ImageTooLarge)));
+        assert_eq!(cache.cached_language(), Some(OcrLanguage::Auto));
+        assert_eq!(
+            recognize(&render("PERFECT REGAL ORB")).unwrap().trim(),
+            "PERFECT REGAL ORB"
+        );
     }
     #[test]
     fn ocr_recognizes_rendered_text() {
