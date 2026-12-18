@@ -13,7 +13,7 @@ use super::{
     reorder::{self, DraggedRow},
     state::Recording,
 };
-use crate::copy::{action, feature, menu, status};
+use crate::copy::{action, feature, status};
 use crate::ui::{
     hotkey_record::{allows_esc, cancel_hint},
     pending_settings::PendingValue,
