@@ -1,12 +1,12 @@
 use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote, MapRunRecord};
 use gpui::{Context, Div, Entity, Window, div, prelude::*};
 
-use super::{ButtonPress, InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
+use super::{InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
 use crate::ui::{
     map_tracker::{MapNoteAction, note_label},
     text_input::TextInputEvent,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, single_line},
+    widgets::{self, single_line},
 };
 
 /// 설정 창에서 고칠 수 있는 지난 기록 수.
