@@ -16,7 +16,7 @@ NO_RUST = re.compile(
 )
 # datapack-build/Cargo.toml is checked by the app's invariant tests.
 DATAPACK_ONLY = re.compile(
-    rb"^crates/datapack-build/(src|tests)/|^tools/(datapack|replay)/|^guide(-poe2)?/"
+    rb"^crates/datapack-build/(src|tests)/(?!(?s:.*)\.rs\Z)|^tools/(datapack|replay)/|^guide(-poe2)?/"
     rb"|^tools/release/publish-datapack\.ps1\Z|^\.github/workflows/datapack\.yml\Z"
 )
 
