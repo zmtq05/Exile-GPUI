@@ -858,6 +858,11 @@ impl MapTracker {
         self.history_stats_seeded
     }
 
+    /// 저장한 맵 기록을 아직 받지 않았고 이 트래커가 끝낸 판도 없어, 기록을 읽어 합쳐도 두 번 세지 않는지.
+    pub fn can_seed_history(&self) -> bool {
+        !self.history_stats_seeded && self.history.is_empty()
+    }
+
     pub fn has_active(&self) -> bool {
         self.active.is_some()
     }
