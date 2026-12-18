@@ -2,10 +2,8 @@ pub mod economy;
 pub mod scan;
 #[cfg(test)]
 mod tests;
-use crate::{
-    capture_worker::{CaptureJob, CaptureResult, CaptureWorker},
-    ui::rune_ninja::{RuneNinjaDebugWindow, RuneNinjaOverlayWindow},
-};
+use crate::capture_worker::RuneCapture;
+use crate::ui::rune_ninja::{RuneNinjaDebugWindow, RuneNinjaOverlayWindow};
 use exile_core::{geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSettings};
 use exile_platform::send;
 use gpui::{AsyncApp, Task};
@@ -61,10 +59,6 @@ struct Scan {
 enum RuneNinjaHoldState {
     #[default]
     Idle,
-    WaitingCapture {
-        scan: Scan,
-        capture_id: u64,
-    },
     WaitingOcr {
         scan: Scan,
         _task: Task<()>,
@@ -199,9 +193,7 @@ impl RuneNinjaController {
         self.omni_held_generation = None;
         self.release_ctrl(cx);
         match &self.hold {
-            RuneNinjaHoldState::WaitingOcr { scan, .. }
-            | RuneNinjaHoldState::WaitingCapture { scan, .. }
-                if scan.debug => {}
+            RuneNinjaHoldState::WaitingOcr { scan, .. } if scan.debug => {}
             _ => self.clear_scan(cx),
         }
     }
@@ -258,13 +250,18 @@ impl RuneNinjaController {
     }
     pub fn start(
         &mut self,
+        cx: &AsyncApp,
         target: Target,
         id: u64,
-        worker: &CaptureWorker,
+        capture: RuneCapture,
         s: &RuneNinjaSettings,
+        done: impl FnOnce(u64, Result<RuneNinjaScanOutput, String>) + Send + 'static,
     ) {
         let debug = self.debug_requested(s.troubleshoot);
-        if !s.enabled || (!debug && self.omni_held_generation != Some(target.generation)) {
+        if capture.controller_mode != s.controller_mode
+            || !s.enabled
+            || (!debug && self.omni_held_generation != Some(target.generation))
+        {
             return;
         }
         self.omni_alt_chord = false;
@@ -273,51 +270,18 @@ impl RuneNinjaController {
             self.retry = None;
             self.ctrl.engage(target.pid)
         }
-        let rect = target.rect;
-        self.hold = RuneNinjaHoldState::WaitingCapture {
-            scan: Scan {
-                token: id,
-                generation: target.generation,
-                client_rect: rect,
-                scale: target.scale,
-                debug,
-            },
-            capture_id: id,
-        };
-        worker.submit(
-            id,
-            CaptureJob::Region(RuneshapeGeometry::capture_rect(
-                (rect.width, rect.height),
-                s.controller_mode,
-            )),
-        );
-    }
-    pub fn capture_pending(&self, id: u64) -> bool {
-        matches!(self.hold,RuneNinjaHoldState::WaitingCapture{capture_id,..} if capture_id==id)
-    }
-    pub fn on_region_captured(
-        &mut self,
-        cx: &mut AsyncApp,
-        target: Option<Target>,
-        result: CaptureResult,
-        done: impl FnOnce(u64, Result<RuneNinjaScanOutput, String>) + Send + 'static,
-    ) {
-        let RuneNinjaHoldState::WaitingCapture { scan, .. } = self.hold else {
-            return;
-        };
-        if !target.is_some_and(|t| t.valid(scan)) {
-            self.reset_scan(cx);
-            return;
-        }
-        let CaptureResult::Region(image) = result else {
-            if let CaptureResult::Error(e) = result {
-                log::warn!("룬 닌자 캡처: {e}")
-            }
-            self.reset_scan(cx);
-            return;
+        let scan = Scan {
+            token: id,
+            generation: target.generation,
+            client_rect: target.rect,
+            scale: target.scale,
+            debug,
         };
         let lang = OcrLanguage::parse(&self.settings.ocr_language).unwrap_or(OcrLanguage::Auto);
-        let controller = self.settings.controller_mode;
+        let RuneCapture {
+            image,
+            controller_mode: controller,
+        } = capture;
         let ocr = std::sync::Arc::clone(&self.ocr);
         let task = cx.background_executor().spawn(async move {
             done(

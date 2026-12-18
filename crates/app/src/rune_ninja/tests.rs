@@ -42,45 +42,44 @@ fn cancel_keeps_ocr_warm_until_clear_or_close() {
 
 #[cfg(windows)]
 #[test]
-fn language_change_cancels_pending_capture_before_populating_new_cache() {
+fn language_change_cancels_pending_ocr_before_populating_new_cache() {
     use exile_core::detect::Image;
     let app = gpui::TestAppContext::single();
     let mut cx = app.to_async();
     let mut c = RuneNinjaController::default();
-    c.settings.ocr_language = "en".into();
-    let scan = Scan {
-        token: 1,
+    let target = Target {
         generation: 1,
-        client_rect: PhysicalRect {
+        rect: PhysicalRect {
             x: 0,
             y: 0,
             width: 900,
             height: 700,
         },
         scale: 1.,
-        debug: false,
-    };
-    let target = Target {
-        generation: 1,
-        rect: scan.client_rect,
-        scale: 1.,
         pid: 0,
     };
-    c.hold = RuneNinjaHoldState::WaitingCapture {
-        scan,
-        capture_id: 1,
+    c.on_omni_press(1, false);
+    let settings = RuneNinjaSettings {
+        enabled: true,
+        hold_ctrl: false,
+        ocr_language: "en".into(),
+        ..Default::default()
     };
+    c.start(
+        &cx,
+        target,
+        1,
+        RuneCapture {
+            image: Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap(),
+            controller_mode: false,
+        },
+        &settings,
+        |_, _| panic!("stale OCR"),
+    );
+    assert!(matches!(c.hold, RuneNinjaHoldState::WaitingOcr { .. }));
     c.reset_scan(&mut cx);
     c.clear_ocr_cache();
-    let image = Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap();
-    c.on_region_captured(
-        &mut cx,
-        Some(target),
-        CaptureResult::Region(image),
-        |_, _| {
-            panic!("stale capture should not run OCR after language change");
-        },
-    );
+    assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
     app.executor().run_until_parked();
     assert_eq!(c.ocr.cached_language(), None);
 }
@@ -139,15 +138,21 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
     app.executor().run_until_parked();
     c.cancel(&mut cx);
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
-    c.hold = RuneNinjaHoldState::WaitingCapture {
-        scan: Scan { token: 2, ..scan },
-        capture_id: 2,
-    };
+    c.on_omni_press(1, false);
     let (tx, rx) = mpsc::channel();
-    c.on_region_captured(
-        &mut cx,
-        Some(target),
-        CaptureResult::Region(image(255)),
+    c.start(
+        &cx,
+        target,
+        2,
+        RuneCapture {
+            image: image(255),
+            controller_mode: false,
+        },
+        &RuneNinjaSettings {
+            enabled: true,
+            hold_ctrl: false,
+            ..Default::default()
+        },
         move |token, result| {
             tx.send((token, result)).unwrap();
         },
@@ -258,7 +263,7 @@ fn rune_ninja_release() {
     for debug in [true, false] {
         let mut c = RuneNinjaController::default();
         c.on_omni_press(2, debug);
-        c.hold = RuneNinjaHoldState::WaitingCapture {
+        c.hold = RuneNinjaHoldState::WaitingOcr {
             scan: Scan {
                 token: 5,
                 generation: 2,
@@ -271,18 +276,24 @@ fn rune_ninja_release() {
                 scale: 1.,
                 debug,
             },
-            capture_id: 7,
+            _task: Task::ready(()),
         };
         let app = gpui::TestAppContext::single();
         let mut cx = app.to_async();
         c.on_omni_release(&mut cx, 1);
-        assert_eq!(c.capture_pending(7), debug);
+        assert_eq!(
+            matches!(c.hold, RuneNinjaHoldState::WaitingOcr { .. }),
+            debug
+        );
         assert!(c.omni_held_generation.is_none());
         c.on_omni_release(&mut cx, 2);
-        assert_eq!(c.capture_pending(7), debug);
+        assert_eq!(
+            matches!(c.hold, RuneNinjaHoldState::WaitingOcr { .. }),
+            debug
+        );
         assert!(c.omni_held_generation.is_none());
         c.cancel(&mut cx);
-        assert!(!c.capture_pending(7));
+        assert!(!matches!(c.hold, RuneNinjaHoldState::WaitingOcr { .. }));
     }
 }
 
@@ -336,4 +347,44 @@ fn drain_ctrl_release_without_menu() {
     ));
     assert!(!ctrl.held);
     assert_eq!(attempts, 3);
+}
+
+#[test]
+fn mismatched_controller_mode_skips_ctrl_and_ocr() {
+    let app = gpui::TestAppContext::single();
+    let cx = app.to_async();
+    for controller_mode in [false, true] {
+        let mut c = RuneNinjaController::default();
+        c.on_omni_press(1, false);
+        // Entering the Ctrl hold path clears the pending release retry even when PID 0 cannot receive input.
+        c.retry = Some(Task::ready(()));
+        let target = Target {
+            generation: 1,
+            rect: PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 900,
+                height: 700,
+            },
+            scale: 1.,
+            pid: 0,
+        };
+        let capture = RuneCapture {
+            image: exile_core::detect::Image::new(1, 1, vec![0; 4]).unwrap(),
+            controller_mode,
+        };
+        let settings = RuneNinjaSettings {
+            enabled: true,
+            hold_ctrl: true,
+            controller_mode: !controller_mode,
+            ..Default::default()
+        };
+        c.start(&cx, target, 1, capture, &settings, |_, _| {
+            panic!("unexpected OCR")
+        });
+        assert!(c.retry.is_some());
+        assert!(!c.ctrl.is_held());
+        assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
+        app.executor().run_until_parked();
+    }
 }

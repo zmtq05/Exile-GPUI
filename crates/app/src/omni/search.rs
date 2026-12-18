@@ -298,7 +298,7 @@ pub fn capture_result(
                 NoticeLevel::Error,
             ))
         }
-        CaptureResult::FullClient(_) | CaptureResult::Region(_) => MenuEffect::None,
+        CaptureResult::FullClient(_) | CaptureResult::RuneNinja(_) => MenuEffect::None,
     }
 }
 

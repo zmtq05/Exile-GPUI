@@ -67,7 +67,7 @@ fn decide_for_test<'p>(
             },
             CaptureResult::NoMatch => CaptureResult::NoMatch,
             CaptureResult::Error(error) => CaptureResult::Error(error.clone()),
-            CaptureResult::FullClient(_) | CaptureResult::Region(_) => {
+            CaptureResult::FullClient(_) | CaptureResult::RuneNinja(_) => {
                 unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
             }
         },
@@ -1270,10 +1270,14 @@ name='Legacy2'",
             }
             let request = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
             pending_capture(&mut menu, request);
+            let image = exile_core::detect::Image::new(2, 1, vec![42; 8]).unwrap();
             assert!(menu.complete_capture(
                 request,
                 1,
-                CaptureResult::Detected { list_id: id.into() }
+                CaptureResult::RuneNinja(crate::capture_worker::RuneCapture {
+                    image: image.clone(),
+                    controller_mode: controller
+                })
             ));
             assert!(menu.omni_copy(request, 1, None));
             let effect = menu.omni_effect(
@@ -1291,7 +1295,50 @@ name='Legacy2'",
                 },
                 &TemplateCache::default(),
             );
-            assert_eq!(matches!(effect, MenuEffect::RuneNinja), active);
+            if !active {
+                assert!(!matches!(effect, MenuEffect::RuneNinja { .. }));
+                continue;
+            }
+            let MenuEffect::RuneNinja { id, capture } = effect else {
+                panic!("missing Rune Ninja effect")
+            };
+            assert_eq!(id, request);
+            assert_eq!(capture.image, image);
+            assert_eq!(capture.controller_mode, controller);
+            let app = gpui::TestAppContext::single();
+            let cx = app.to_async();
+            let mut ninja = crate::rune_ninja::RuneNinjaController::default();
+            ninja.on_omni_press(1, false);
+            let (tx, rx) = std::sync::mpsc::channel();
+            ninja.start(
+                &cx,
+                crate::rune_ninja::Target {
+                    generation: 1,
+                    rect: exile_core::geometry::PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 1920,
+                        height: 1080,
+                    },
+                    scale: 1.,
+                    pid: 0,
+                },
+                id,
+                capture,
+                &exile_core::settings::RuneNinjaSettings {
+                    enabled: true,
+                    controller_mode: controller,
+                    hold_ctrl: false,
+                    ..Default::default()
+                },
+                move |token, result| tx.send((token, result)).unwrap(),
+            );
+            app.executor().run_until_parked();
+            let (token, result) = rx.try_recv().unwrap();
+            assert_eq!(token, request);
+            if !exile_platform::ocr::available_languages().is_empty() {
+                assert_eq!(result.unwrap().full_capture, image);
+            }
         }
     }
 }
