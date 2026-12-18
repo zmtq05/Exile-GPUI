@@ -126,6 +126,7 @@ impl Coordinator {
                 let _ = self.menu_tx.try_send(input);
             }
         }
+        self.reset_map_events();
         self.start_log_reader(cx, &mut current, path);
         self.attached = Some(current);
         if let Some(old) = old {

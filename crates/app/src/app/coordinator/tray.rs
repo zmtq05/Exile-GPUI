@@ -239,6 +239,7 @@ impl Coordinator {
         {
             log.set_paused(self.paused);
         }
+        self.reset_map_events();
         self.model.update(cx, |model, cx| {
             model
                 .session

@@ -242,6 +242,13 @@ impl MapEvents {
         self.hideout = None;
         None
     }
+
+    /// 게임 연결이나 로그 감시가 바뀌면 부른다. 현재 맵과 예약한 은신처 확인을 버린다.
+    /// 번호는 이어서 늘려 이전에 예약한 확인이 새 예약과 겹치지 않게 한다.
+    pub fn reset(&mut self) {
+        self.current = None;
+        self.hideout = None;
+    }
 }
 
 #[cfg(test)]
@@ -296,6 +303,27 @@ mod tests {
         events.on_log(&area("HideoutFelled", 1), &settings);
         assert_eq!(events.hideout_due(generation), None);
         events.on_log(&area("MapWorldsGraveyard", 7), &settings);
+        assert!(matches!(
+            events.on_log(&LogEvent::HideoutSpawned, &settings),
+            Some(MapEventStep::CheckHideoutLater(next)) if next != generation
+        ));
+        assert_eq!(events.hideout_due(generation), None);
+    }
+
+    #[test]
+    fn reset_drops_the_scheduled_hideout_and_the_current_map() {
+        let settings = enabled();
+        let mut events = MapEvents::default();
+        events.on_log(&area("MapWorldsSummit", 7), &settings);
+        let Some(MapEventStep::CheckHideoutLater(generation)) =
+            events.on_log(&LogEvent::HideoutSpawned, &settings)
+        else {
+            panic!("hideout check was not scheduled");
+        };
+        events.reset();
+        assert_eq!(events.hideout_due(generation), None);
+        assert_eq!(events.on_log(&LogEvent::HideoutSpawned, &settings), None);
+        events.on_log(&area("MapWorldsSummit", 7), &settings);
         assert!(matches!(
             events.on_log(&LogEvent::HideoutSpawned, &settings),
             Some(MapEventStep::CheckHideoutLater(next)) if next != generation
