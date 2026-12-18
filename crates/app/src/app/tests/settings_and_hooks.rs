@@ -98,6 +98,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                     hook_feedback: None,
                     log: None,
                     log_path: PathBuf::new(),
+                    game_keys: Default::default(),
                     log_pump: None,
                     pumps: Vec::new(),
                     capture: None,

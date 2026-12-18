@@ -510,12 +510,14 @@ impl Coordinator {
             log_pump: None,
             pumps: Vec::new(),
             capture: None,
+            game_keys: GameKeys::default(),
         };
         let game_kind = self.settings.game;
         let game_keys = cx
             .background_executor()
             .spawn(async move { read_game_keys(game_kind) })
             .await;
+        current.game_keys = game_keys;
         match game_key_tables(&self.settings, game_keys) {
             Ok(tables) => {
                 let created = HookThread::start(

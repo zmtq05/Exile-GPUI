@@ -3,6 +3,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use exile_core::{
     detect::{CaptureContext, CaptureMethod},
+    game_config::GameKeys,
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into},
     state::AppState,
 };
@@ -522,6 +523,8 @@ pub(super) struct Attached {
     pub(super) log_pump: Option<Task<()>>,
     pub(super) pumps: Vec<Task<()>>,
     pub(super) capture: Option<CaptureWorker>,
+    /// 지금 훅의 단축키 표를 만들 때 쓴 게임 설정 키.
+    pub(super) game_keys: GameKeys,
 }
 
 impl Attached {

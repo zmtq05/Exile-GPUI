@@ -3,6 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use exile_core::{
     Diagnostic,
     game::Game,
+    game_config::GameKeys,
     guide::{
         Guide,
         sources::{SourceDirs, load_guide},
@@ -293,16 +294,37 @@ impl Coordinator {
 
     /// 게임에 붙어 있으면 훅의 단축키 표와 시간을 바꾼다. 붙어 있지 않으면 다음 연결 때 새 값으로 만든다.
     pub(super) async fn apply_hotkeys(&mut self, cx: &mut AsyncApp) {
+        self.rebuild_hotkeys(cx, None).await;
+    }
+
+    /// 설정 창이 읽은 게임 설정 키가 지금 표와 다르면 표를 다시 만든다.
+    /// 게임에서 포털·패시브 트리 키를 바꾸면 다시 연결하지 않아도 채팅 매크로 키가 그 키에 양보한다.
+    pub(super) async fn apply_game_keys(&mut self, cx: &mut AsyncApp, game: Game, keys: GameKeys) {
+        if game == self.settings.game && self.attached.as_ref().is_some_and(|a| a.game_keys != keys)
+        {
+            self.rebuild_hotkeys(cx, Some(keys)).await;
+        }
+    }
+
+    async fn rebuild_hotkeys(&mut self, cx: &mut AsyncApp, keys: Option<GameKeys>) {
         if self.attached.as_ref().is_none_or(|a| a.hook.is_none()) {
             return;
         }
-        let game = self.settings.game;
-        let game_keys = cx
-            .background_executor()
-            .spawn(async move { read_game_keys(game) })
-            .await;
+        let game_keys = match keys {
+            Some(keys) => keys,
+            None => {
+                let game = self.settings.game;
+                cx.background_executor()
+                    .spawn(async move { read_game_keys(game) })
+                    .await
+            }
+        };
         let tables = game_key_tables(&self.settings, game_keys);
-        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) else {
+        let Some(attached) = self.attached.as_mut() else {
+            return;
+        };
+        attached.game_keys = game_keys;
+        let Some(hook) = attached.hook.as_ref() else {
             return;
         };
         match tables {

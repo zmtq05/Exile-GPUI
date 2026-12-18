@@ -68,6 +68,11 @@ pub enum SettingsEvent {
         test: bool,
     },
     Changed(LiveSettings),
+    /// 창이 활성화될 때 게임 설정 파일에서 다시 읽은 키.
+    GameKeysRead {
+        game: Game,
+        keys: GameKeys,
+    },
     MapNote(super::map_tracker::MapNoteAction),
     StashNinja(exile_core::stash_ninja::config::Edit),
     Close,
@@ -445,6 +450,12 @@ impl SettingsWindow {
                 })
                 .await;
             view.update(cx, |view, cx| {
+                if let Some(ini) = game_ini {
+                    cx.emit(SettingsEvent::GameKeysRead {
+                        game,
+                        keys: ini.keys,
+                    });
+                }
                 if view.game_ini != game_ini {
                     view.game_ini = game_ini;
                     cx.notify();
