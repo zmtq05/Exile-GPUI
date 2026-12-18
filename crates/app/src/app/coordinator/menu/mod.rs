@@ -745,9 +745,10 @@ impl Coordinator {
                     group,
                     setting,
                     league,
+                    confirmed,
                     result,
                 } => {
-                    self.handle_stash_prices(cx, group, setting, league, result);
+                    self.handle_stash_prices(cx, group, setting, league, confirmed, result);
                     continue;
                 }
                 MenuInput::StashNinjaCursor { id, point, down } => {

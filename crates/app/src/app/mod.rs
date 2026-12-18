@@ -512,6 +512,8 @@ enum MenuInput {
         /// 요청할 때의 리그 설정. 응답이 지금 설정의 것인지 가린다.
         setting: String,
         league: String,
+        /// 빈 설정으로 리그 목록에서 확인한 리그인지. 목록을 못 받아 Standard로 대신했으면 `false`.
+        confirmed: bool,
         result: Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>,
     },
     /// 화면 물리 좌표와 왼쪽 버튼.
