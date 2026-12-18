@@ -213,6 +213,10 @@ impl Coordinator {
             if matches!(event, MenuInput::RestartStarted) {
                 return true;
             }
+            if matches!(event, MenuInput::SettingsApplied) {
+                self.apply_saved_settings(cx).await;
+                continue;
+            }
             if let Some(popup) = take_dismissed_item_menu(
                 &mut self.overlays.item_menu,
                 &event,

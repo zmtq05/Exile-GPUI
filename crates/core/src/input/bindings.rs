@@ -50,7 +50,7 @@ pub enum OmniProfile {
 }
 
 /// 512 키 × 수정키 조합 16개. 만들 때 한 번만 힙에 잡고 조회는 할당하지 않는다.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Bindings {
     slots: Box<[[Option<Binding>; MODIFIER_SETS]]>,
 }

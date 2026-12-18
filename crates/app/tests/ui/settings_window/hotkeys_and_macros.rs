@@ -248,10 +248,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
         Hotkeys::default()
     );
     assert!(saved.ends_with(CUSTOM_TIMING_AND_MACROS));
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
-    );
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
 }
 
 #[test]
@@ -428,10 +425,7 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
 
     opened.click("settings-apply");
     opened.cx.run_until_parked();
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::ChatMacros)]
-    );
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
     opened.cx.update(|window, _| window.remove_window());
     let mut reopened = reopen_pending(&path, SettingsSection::ChatMacros);
     assert!(reopened.shows("settings-custom-2:/oos"));

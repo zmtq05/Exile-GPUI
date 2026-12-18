@@ -1,8 +1,8 @@
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 
 use exile_core::geometry::PhysicalPoint;
-use exile_core::input::OmniProfile;
+use exile_core::input::{Bindings, OmniProfile};
 
 use crate::{PhysicalRect, ScrollRegion};
 
@@ -41,6 +41,16 @@ pub(super) struct Controls {
     pub(super) links_wheel_active: AtomicBool,
     pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
     pub(super) digits_rect: RwLock<Option<PhysicalRect>>,
+    /// 훅 스레드가 다음 `WM_SET_BINDINGS`에서 가져갈 새 단축키·시간.
+    pub(super) bindings: Mutex<Option<Box<NewBindings>>>,
+}
+
+pub(super) struct NewBindings {
+    pub(super) tables: [Bindings; 3],
+    pub(super) long_press_ms: u32,
+    pub(super) omni_long_press_ms: u32,
+    pub(super) guide_hint_hold_ms: u32,
+    pub(super) wheel_throttle_ms: u32,
 }
 
 impl Controls {

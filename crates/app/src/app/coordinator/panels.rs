@@ -571,7 +571,7 @@ impl Coordinator {
                 .unwrap_or_else(|| {
                     self.settings_wiring
                         .settings
-                        .read_with(cx, |settings, _| settings.saved_guide_hint_hold_ms())
+                        .read_with(cx, |settings, _| settings.running_guide_hint_hold_ms())
                 });
             hook.set_guide_hint_hold_ms(hold_ms);
             hook.set_links_wheel(

@@ -664,6 +664,8 @@ enum MenuInput {
         test: bool,
     },
     RestartStarted,
+    /// 설정 창이 재시작 없이 반영할 설정을 저장했다.
+    SettingsApplied,
 }
 
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";

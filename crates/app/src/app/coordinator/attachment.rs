@@ -80,7 +80,7 @@ fn restart_failure_after_attachment(
 }
 
 /// 게임 설정 파일에서 포털·패시브 트리 키를 읽는다. 읽지 못하면 앱 설정만 쓴다.
-fn read_game_keys(game: GameKind) -> GameKeys {
+pub(super) fn read_game_keys(game: GameKind) -> GameKeys {
     let Some(documents) = exile_platform::instance::documents_dir() else {
         return GameKeys::default();
     };
@@ -95,7 +95,10 @@ fn read_game_keys(game: GameKind) -> GameKeys {
 }
 
 /// 게임 키가 앱 단축키와 부딪치면 부딪친 키만 빼고 만든다.
-fn game_key_tables(settings: &Settings, keys: GameKeys) -> Result<[Bindings; 3], BindingError> {
+pub(super) fn game_key_tables(
+    settings: &Settings,
+    keys: GameKeys,
+) -> Result<[Bindings; 3], BindingError> {
     let only_portal = GameKeys {
         passive_tree: None,
         ..keys

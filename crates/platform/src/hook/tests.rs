@@ -71,6 +71,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
                 digits_rect: Default::default(),
+                bindings: Default::default(),
             }),
             seen_wheel_epoch: 0,
             wheel_token: Mode::Wheel as u64,
@@ -785,6 +786,34 @@ fn menu_widget_key_replaces_the_escape_long_press() {
     controls.escape_menu.activate(72, ITEM_RECT);
     assert!(key_input(ESC_SCAN, true, 600));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+}
+
+#[test]
+fn replaced_bindings_take_effect_without_restarting_the_hook() {
+    let (_controls, rx) = short_long_keyboard();
+    let f7 = crate::keys::resolve(&exile_core::settings::Hotkey::parse("F7").unwrap()).unwrap();
+    assert!(!key_input(f7.index(), true, 100));
+    assert!(!key_input(f7.index(), false, 110));
+    assert!(rx.try_recv().is_err());
+
+    let mut settings = Settings::default();
+    settings.hotkeys.menu_widget = Some(exile_core::settings::Hotkey::parse("F7").unwrap());
+    with_state(|s| {
+        s.dispatcher.replace_bindings(
+            build_tables(&settings, crate::keys::resolve).unwrap(),
+            1000,
+            200,
+            200,
+        );
+    });
+    assert!(key_input(f7.index(), true, 200));
+    expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Press);
+    assert!(key_input(f7.index(), false, 210));
+    expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Release);
+    assert!(!key_input(ESC_SCAN, true, 300));
+    with_state(|s| emit_deadlines(s, 600));
+    assert!(!key_input(ESC_SCAN, false, 610));
+    assert!(rx.try_recv().is_err());
 }
 
 #[track_caller]
@@ -2583,4 +2612,57 @@ fn live_picture_timing_changes_only_the_next_hold() {
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
     assert!(key_input(0x0f, false, 426));
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+}
+
+#[test]
+fn replacing_bindings_closes_an_open_picture_hold() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+
+    publish_bindings(&controls, &Settings::default(), 50);
+    with_state(|s| take_bindings(s, 310));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(controls.bindings.lock().unwrap().is_none());
+}
+
+fn publish_bindings(controls: &Controls, settings: &Settings, guide_hint_hold_ms: u32) {
+    *controls.bindings.lock().unwrap() = Some(Box::new(NewBindings {
+        tables: build_tables(settings, crate::keys::resolve).unwrap(),
+        long_press_ms: 1000,
+        omni_long_press_ms: 200,
+        guide_hint_hold_ms,
+        wheel_throttle_ms: 300,
+    }));
+}
+
+#[test]
+fn unchanged_bindings_keep_a_key_that_is_being_held() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    publish_bindings(&controls, &Settings::default(), 200);
+    with_state(|s| take_bindings(s, 150));
+    assert!(rx.is_empty());
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    assert!(key_input(0x0f, false, 310));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+}
+
+#[test]
+fn removing_a_held_picture_key_still_swallows_its_release() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+
+    let mut settings = Settings::default();
+    settings.hotkeys.guide_hint = None;
+    settings.hotkeys.zone_layout = None;
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 310));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(key_input(0x0f, false, 320));
+    assert!(rx.is_empty());
 }

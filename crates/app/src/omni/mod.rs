@@ -182,6 +182,10 @@ impl MenuState {
     pub(crate) fn set_rune_ninja(&mut self, enabled: bool, controller: bool) {
         self.rune_target = enabled.then_some(search::RUNE_TARGETS[usize::from(controller)]);
     }
+    pub(crate) fn set_map_info_settings(&mut self, settings: MapInfoSettings) {
+        self.map_info_settings = settings;
+    }
+
     pub(crate) fn set_essence_tooltip(&mut self, enabled: bool) {
         self.essence_tooltip = enabled;
     }

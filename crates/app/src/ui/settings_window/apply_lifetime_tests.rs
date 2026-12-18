@@ -621,15 +621,22 @@ fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// 재시작이 필요한 맵핑 트래커 켜기를 끄고 적용한 뒤 창을 닫는다.
 fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    for id in ["settings-copy_wait_ms-plus", "settings-apply"] {
+    for id in [
+        "settings-section-맵핑 트래커",
+        "settings-map_tracker-enabled",
+        "settings-apply",
+    ] {
         let center = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
     }
     cx.update(|window, _| window.remove_window());
 }
+
+const RESTART_SAVED: &str = "[timing]\ncopy_wait_ms = 100\n[map_tracker]\nenabled = false\n";
 
 #[test]
 fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
@@ -667,19 +674,15 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         app.run_until_parked();
         assert_eq!(STARTS.load(Ordering::Relaxed), before + usize::from(!quit));
         assert_eq!(drained.get(), quit);
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "[timing]\ncopy_wait_ms = 110\n"
-        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), RESTART_SAVED);
         settings.read_with(&app, |settings, _| {
-            assert_eq!(settings.base.timing.copy_wait_ms, 110);
+            assert!(!settings.base.map_tracker.enabled);
             assert!(!settings.is_applying());
         });
         if !quit {
             let reopened = open_window(&mut app, &settings, &session);
             let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
             cx.run_until_parked();
-            assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
             assert!(cx.debug_bounds("settings-apply-band").is_some());
             assert!(cx.debug_bounds("settings-apply-error").is_some());
             reopened
@@ -749,7 +752,7 @@ fn quit_after_background_save_prevents_restart() {
     });
     settings.update(&mut app, |settings, cx| {
         let mut pending = settings.base.clone();
-        pending.timing.copy_wait_ms = 110;
+        pending.map_tracker.enabled = false;
         let pack = session.read(cx).session.pack().clone();
         settings.submit_apply(&pending, pack, SettingsSection::Advanced, cx);
     });
@@ -760,8 +763,43 @@ fn quit_after_background_save_prevents_restart() {
     app.run_until_parked();
     std::fs::remove_file(path).unwrap();
 
-    assert_eq!(saved, "[timing]\ncopy_wait_ms = 110\n");
+    assert_eq!(saved, RESTART_SAVED);
     assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn live_apply_saves_without_restarting_and_reports_applied() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "live-apply", |_| {
+        panic!("live settings must not restart")
+    });
+    let results = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = results.clone();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&settings, move |_, result: &super::ApplyResult, _| {
+            seen.borrow_mut().push(result.clone());
+        })
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-copy_wait_ms-plus");
+    click(cx, "settings-apply");
+    cx.run_until_parked();
+
+    assert_eq!(*results.borrow(), [super::ApplyResult::Applied]);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[timing]\ncopy_wait_ms = 110\n"
+    );
+    settings.read_with(cx, |settings, _| {
+        assert_eq!(settings.running().timing.copy_wait_ms, 110);
+        assert!(!settings.is_applying());
+        assert!(settings.apply_error().is_none());
+    });
+    assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

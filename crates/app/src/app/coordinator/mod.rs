@@ -8,6 +8,7 @@ mod overlays;
 mod panels;
 mod qol;
 mod rune_ninja;
+mod settings_apply;
 mod tray;
 
 use std::{
@@ -567,10 +568,14 @@ pub(super) fn start(
     let restart_tx = menu_tx.clone();
     let restart_subscription = cx.subscribe(
         &settings_wiring.settings,
-        move |_, outcome: &ApplyResult, _| {
-            if matches!(outcome, ApplyResult::RestartStarted(_)) {
+        move |_, outcome: &ApplyResult, _| match outcome {
+            ApplyResult::RestartStarted(_) => {
                 let _ = restart_tx.try_send(MenuInput::RestartStarted);
             }
+            ApplyResult::Applied => {
+                let _ = restart_tx.try_send(MenuInput::SettingsApplied);
+            }
+            ApplyResult::RestartFailed | ApplyResult::SaveFailed(_) => {}
         },
     );
     let subscriptions = vec![

@@ -359,10 +359,7 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
             opened.click("settings-panel");
             opened.click("settings-apply");
             opened.cx.run_until_parked();
-            assert_eq!(
-                opened.outcomes.borrow().as_slice(),
-                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
-            );
+            assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 source.replace("panel = false", "panel = true")
@@ -397,10 +394,7 @@ fn poe2_applies_unrelated_edits_and_preserves_map_thresholds() {
     opened.click("settings-apply");
     opened.cx.run_until_parked();
 
-    assert_eq!(
-        opened.outcomes.borrow().as_slice(),
-        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
-    );
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         source.replace("copy_wait_ms = 100", "copy_wait_ms = 110")

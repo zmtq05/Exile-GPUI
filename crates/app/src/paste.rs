@@ -293,6 +293,7 @@ struct State {
     target: Option<u32>,
     active: Option<Active>,
     pending: usize,
+    paste_delay_ms: u32,
 }
 
 struct PendingGuard<'a>(&'a Mutex<State>);
@@ -390,13 +391,15 @@ impl PasteWorker {
             target: None,
             active: None,
             pending: 0,
+            paste_delay_ms,
         }));
         let (queue, requests) = mpsc::channel();
         let (done, outcomes) = async_channel::unbounded();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
-            let paste_steps = send::paste_steps(paste_delay_ms);
-            let chat_steps = send::chat_steps(paste_delay_ms);
+            let mut steps_delay_ms = paste_delay_ms;
+            let mut paste_steps = send::paste_steps(paste_delay_ms);
+            let mut chat_steps = send::chat_steps(paste_delay_ms);
             let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
                 let _pending = PendingGuard(&worker_shared);
@@ -421,6 +424,11 @@ impl PasteWorker {
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
+                    if state.paste_delay_ms != steps_delay_ms {
+                        steps_delay_ms = state.paste_delay_ms;
+                        paste_steps = send::paste_steps(steps_delay_ms);
+                        chat_steps = send::chat_steps(steps_delay_ms);
+                    }
                     if !queued.foreground
                         || !state.foreground
                         || queued.target.is_none()
@@ -695,6 +703,14 @@ impl PasteWorker {
         {
             active.cancel.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// 다음 요청부터 쓸 붙여넣기 지연.
+    pub fn set_paste_delay_ms(&self, ms: u32) {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .paste_delay_ms = ms;
     }
 
     /// 붙여넣을 게임 프로세스. 게임 연결 때 정하고 끊길 때 지운다.

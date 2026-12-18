@@ -62,6 +62,7 @@ pub(crate) mod action {
 
 pub(crate) mod status {
     pub const RESTARTING: &str = "재시작 중…";
+    pub const APPLYING: &str = "적용 중…";
     pub const COPIED: &str = "복사됨";
     pub const CONNECTED: &str = "연결됨";
     pub const ON: &str = "켬";
