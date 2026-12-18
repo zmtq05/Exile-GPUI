@@ -1337,7 +1337,9 @@ name='Legacy2'",
             let (token, result) = rx.try_recv().unwrap();
             assert_eq!(token, request);
             if !exile_platform::ocr::available_languages().is_empty() {
-                assert_eq!(result.unwrap().full_capture, image);
+                let output = result.unwrap();
+                assert!(output.rows.is_empty());
+                assert!(output.debug.is_none());
             }
         }
     }
