@@ -42,6 +42,46 @@ fn cancel_keeps_ocr_warm_until_clear_or_close() {
 
 #[cfg(windows)]
 #[test]
+fn language_change_cancels_pending_capture_before_populating_new_cache() {
+    use exile_core::detect::Image;
+    let app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let mut c = RuneNinjaController::default();
+    c.settings.ocr_language = "en".into();
+    let scan = Scan {
+        token: 1,
+        generation: 1,
+        client_rect: PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 900,
+            height: 700,
+        },
+        scale: 1.,
+        debug: false,
+    };
+    let target = Target {
+        generation: 1,
+        rect: scan.client_rect,
+        scale: 1.,
+        pid: 0,
+    };
+    c.hold = RuneNinjaHoldState::WaitingCapture {
+        scan,
+        capture_id: 1,
+    };
+    c.reset_scan(&mut cx);
+    c.clear_ocr_cache();
+    let image = Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap();
+    c.on_region_captured(&mut cx, Some(target), CaptureResult::Region(image), |_, _| {
+        panic!("stale capture should not run OCR after language change");
+    });
+    app.executor().run_until_parked();
+    assert_eq!(c.ocr.cached_language(), None);
+}
+
+#[cfg(windows)]
+#[test]
 fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
     use exile_core::detect::Image;
     use std::sync::mpsc;
