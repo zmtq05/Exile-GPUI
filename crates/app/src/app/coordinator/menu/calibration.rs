@@ -178,14 +178,14 @@ impl Coordinator {
             return;
         }
         let (outcome, notice) = match result {
-            CaptureResult::Detected { .. } => (
+            CaptureResult::Detected { .. } | CaptureResult::RuneNinja(_) => (
                 CalibrationTestResult::Found,
                 calibration_notice(
                     format!("{}: 화면에서 찾았습니다", test.name),
                     NoticeLevel::Info,
                 ),
             ),
-            CaptureResult::NoMatch | CaptureResult::Region(_) | CaptureResult::FullClient(_) => (
+            CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
                 CalibrationTestResult::NotFound,
                 calibration_notice(
                     format!("{}: 화면에서 찾지 못했습니다", test.name),

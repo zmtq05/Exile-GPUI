@@ -182,10 +182,7 @@ fn decide_screen<C>(
     let Some(capture) = &join.capture else {
         return Decision::Wait;
     };
-    if game == Game::Poe2
-        && join.rune_enabled
-        && matches!(capture,CaptureResult::Detected{list_id} if super::search::RUNE_TARGETS.iter().any(|(id,_)|list_id==id))
-    {
+    if game == Game::Poe2 && join.rune_enabled && matches!(capture, CaptureResult::RuneNinja(_)) {
         return Decision::RuneNinja;
     }
     if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
@@ -203,7 +200,7 @@ fn decide_screen<C>(
         }
     }
     match (fallback, capture) {
-        (_, CaptureResult::FullClient(_) | CaptureResult::Region(_)) => {
+        (_, CaptureResult::FullClient(_)) => {
             unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
         }
         (Fallback::Search, _) => Decision::Search(search_result(capture)),
@@ -569,7 +566,15 @@ impl MenuState {
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
             Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
             Decision::None => MenuEffect::None,
-            Decision::RuneNinja => MenuEffect::RuneNinja,
+            Decision::RuneNinja => {
+                let Some(CaptureResult::RuneNinja(image)) = press.join.capture else {
+                    unreachable!("missing runeshaping image")
+                };
+                MenuEffect::RuneNinja {
+                    id: press.join.id,
+                    image,
+                }
+            }
             Decision::Tree => {
                 self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
                 MenuEffect::Tree
