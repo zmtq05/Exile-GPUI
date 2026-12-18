@@ -403,8 +403,10 @@ impl TreeOverlay {
                 }
             }
             MouseButton::Middle if down => {
+                let rect =
+                    rect_centering_start(target.client, window.bounds, window.anchor, phys, point)?;
                 window.drag = None;
-                rect_centering_start(window.bounds, window.anchor, phys, point)
+                rect
             }
             MouseButton::Middle => return None,
         };

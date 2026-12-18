@@ -320,9 +320,15 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
         max_y: 3000.,
     };
     let anchor = (-1500., 500.);
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
     let cursor = PhysicalPoint { x: 1234, y: 567 };
     for phys in [0.0216, 0.03] {
-        let rect = rect_centering_start(Some(bounds), Some(anchor), phys, cursor);
+        let rect = rect_centering_start(client, Some(bounds), Some(anchor), phys, cursor).unwrap();
         assert_eq!(
             (rect.width, rect.height),
             tree_window_size(Some(bounds), phys)
@@ -334,15 +340,24 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
         );
     }
 
-    let rect = rect_centering_start(None, None, 0.02, cursor);
+    let beside = PhysicalPoint {
+        x: 1920 + 300,
+        y: 567,
+    };
+    assert_eq!(
+        rect_centering_start(client, Some(bounds), Some(anchor), 0.02, beside),
+        None
+    );
+
+    let rect = rect_centering_start(client, None, None, 0.02, cursor);
     assert_eq!(
         rect,
-        PhysicalRect {
+        Some(PhysicalRect {
             x: 1234 - 512,
             y: 567 - 384,
             width: 1024,
             height: 768,
-        }
+        })
     );
 }
 

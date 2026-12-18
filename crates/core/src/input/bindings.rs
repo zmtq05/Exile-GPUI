@@ -121,10 +121,9 @@ pub(crate) fn build_tables_focused(
         BindingScope::SharedFile { focus } => focus,
     };
     const COMMON_BINDINGS: usize = 18;
-    const TREE_KEYS: [(&str, u8, u16, ActionKey); 7] = [
+    const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
-        ("tree_w", b'W', 0x11, ActionKey::TreeOverview),
         ("tree_1", b'1', 0x02, ActionKey::TreeAscendancy(1)),
         ("tree_2", b'2', 0x03, ActionKey::TreeAscendancy(2)),
         ("tree_3", b'3', 0x04, ActionKey::TreeAscendancy(3)),
@@ -258,7 +257,7 @@ pub(crate) fn build_tables_focused(
             BindingKind::ShortLong,
         ),
     ];
-    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 7];
+    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 8];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
@@ -424,6 +423,23 @@ pub(crate) fn build_tables_focused(
             },
             ActionKey::TreeHide,
             BindingKind::Observe,
+        )?;
+    }
+    // W 전체 보기는 나중에 더한 고정 키다. 이미 W를 쓰는 설정은 그 키를 지키고 전체 보기만 뺀다.
+    let overview = ResolvedKey {
+        vk: b'W'.into(),
+        scan: 0x11,
+        extended: false,
+        modifiers: 0,
+    };
+    if tree.get(overview.index(), 0).is_none() {
+        insert(
+            &mut tree,
+            Mode::Tree,
+            "tree_w",
+            overview,
+            ActionKey::TreeOverview,
+            BindingKind::PressRelease,
         )?;
     }
     Ok([default, tree, wheel])

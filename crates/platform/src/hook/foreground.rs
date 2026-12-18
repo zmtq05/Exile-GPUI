@@ -33,7 +33,12 @@ pub(super) fn reconcile_keyboard(
     now: u32,
 ) {
     s.dispatcher.sync_modifiers(modifiers);
-    s.dispatcher.reconcile_held_keys(&mut is_down);
+    let mut releases = Vec::new();
+    s.dispatcher
+        .reconcile_held_keys(&mut is_down, |action| releases.push(action));
+    for action in releases {
+        s.emit_action(action, now);
+    }
     reconcile_calibration_keys(s, is_down);
     sync_tree_alt(s, now);
 }

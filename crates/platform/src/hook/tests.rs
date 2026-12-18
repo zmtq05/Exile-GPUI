@@ -1157,6 +1157,23 @@ fn observed_alt_updates_modifiers_and_pairs_release_across_modes() {
 }
 
 #[test]
+fn recovering_with_keys_up_releases_held_tree_screens() {
+    let (_, rx) = tree_keyboard();
+    assert!(key_input(0x11, true, 100));
+    expect_action(&rx, ActionKey::TreeOverview, ActionPhase::Press);
+    assert!(key_input(0x03, true, 101));
+    expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Press);
+
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150));
+    expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Release);
+    expect_action(&rx, ActionKey::TreeOverview, ActionPhase::Release);
+    assert!(rx.is_empty());
+
+    assert!(key_input(0x11, true, 151));
+    expect_action(&rx, ActionKey::TreeOverview, ActionPhase::Press);
+}
+
+#[test]
 fn second_alt_does_not_change_tree_visibility_while_first_is_held() {
     let (_, _) = tree_keyboard();
     let (tx, rx) = async_channel::bounded(1);
@@ -1515,11 +1532,14 @@ fn reconcile_clears_released_keys_and_keeps_held_ownership() {
     assert!(!key(d, 5, true, 10).consume);
     assert!(key(d, 0x3d, true, 10).consume);
 
-    d.reconcile_held_keys(|index| match index {
-        2 | 4 | 0x3e => Some(true),
-        3 | 0x3d => Some(false),
-        _ => None,
-    });
+    d.reconcile_held_keys(
+        |index| match index {
+            2 | 4 | 0x3e => Some(true),
+            3 | 0x3d => Some(false),
+            _ => None,
+        },
+        |action| panic!("기본 모드 키를 뗌으로 보냈습니다: {action:?}"),
+    );
 
     assert_eq!(d.next_deadline(20), None);
     d.set_acquire_digits(4, 73);
