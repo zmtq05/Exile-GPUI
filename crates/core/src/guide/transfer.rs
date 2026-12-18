@@ -1,8 +1,8 @@
 //! 가이드를 막 파일을 이어 붙인 텍스트 하나로 주고받는다.
 //!
-//! 내보낸 텍스트는 `act-N.toml` 파일을 막 순서로 이어 붙인 것이다. 가져올 때는 줄 전체가
-//! `[meta]`인 곳 가운데 앞 조각이 가이드로 파싱되는 곳에서 나누고, 파싱한 `meta.act`로
-//! 막을 정한다. 그래서 막 파일 하나를 그대로 복사해도 가져올 수 있다.
+//! 내보낸 텍스트는 `act-N.toml` 파일마다 [`SEPARATOR`]로 시작하는 주석 줄을 앞에 붙여
+//! 막 순서로 이어 붙인 것이다. 가져올 때는 그 줄에서 나누고, 파싱한 `meta.act`로 막을 정한다.
+//! 구분 줄이 없으면 막 파일 하나로 보므로 막 파일 하나를 그대로 복사해도 가져올 수 있다.
 
 use std::{
     fmt, fs,
@@ -15,6 +15,9 @@ use super::{Guide, GuideFile, check, parse_file};
 use crate::datapack::DataPack;
 use crate::state::{guide_copies::GuideCopies, store::update_atomic};
 use crate::{Diagnostic, Severity};
+
+/// 내보낸 텍스트에서 각 막 파일 앞에 붙는 구분 줄의 시작. TOML 주석이라 파일 내용과 섞여도 뜻이 없다.
+pub const SEPARATOR: &str = "# ==== exile-gpui guide ";
 
 #[derive(Debug)]
 pub enum ImportError {
@@ -49,10 +52,8 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, String> {
     for file in files {
         let body =
             fs::read_to_string(&file.path).map_err(|error| format!("{}: {error}", file.name))?;
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(body.trim_end());
+        text.push_str(&format!("{SEPARATOR}{} ====\n", file.name));
+        text.push_str(body.trim_start_matches('\u{feff}').trim_end());
         text.push('\n');
     }
     Ok(text)
@@ -176,40 +177,45 @@ fn rollback(written: &[(&Path, Option<&Path>)], error: String) -> String {
     }
 }
 
-/// 줄 전체가 `[meta]`인 곳을 막 경계 후보로 보고, 가이드로 파싱되는 가장 짧은 조각씩 자른다.
-/// 여러 줄 문자열 안의 `[meta]` 줄에서 자르면 앞 조각이 파싱되지 않으므로 다음 후보로 넘어간다.
+/// 구분 줄을 막 경계 후보로 보고, 가이드로 파싱되는 가장 짧은 조각씩 자른다.
+/// 여러 줄 문자열 안의 구분 줄에서 자르면 앞 조각이 파싱되지 않으므로 다음 후보로 넘어간다.
 /// 어느 후보에서도 파싱되지 않는 조각은 첫 후보까지 잘라 `Err`로 돌려준다.
-/// 첫 `[meta]` 앞의 주석은 첫 조각에 붙인다.
+/// 구분 줄이 없으면 텍스트 전체를 막 파일 하나로 본다.
 fn split_acts(text: &str) -> Vec<Result<(GuideFile, &str), &str>> {
-    let mut ends = Vec::new();
+    let mut marks = Vec::new();
     let mut offset = 0;
-    let mut seen_meta = false;
     for line in text.split_inclusive('\n') {
-        if line.trim() == "[meta]" {
-            if seen_meta {
-                ends.push(offset);
-            }
-            seen_meta = true;
+        if line.starts_with(SEPARATOR) {
+            marks.push((offset, offset + line.len()));
         }
         offset += line.len();
     }
-    ends.push(text.len());
-    let mut chunks = Vec::new();
     let mut start = 0;
+    if let Some(&(first, body)) = marks.first()
+        && text[..first].trim().is_empty()
+    {
+        start = body;
+        marks.remove(0);
+    }
+    marks.push((text.len(), text.len()));
+    let mut chunks = Vec::new();
     let mut next = 0;
-    while next < ends.len() {
+    while next < marks.len() {
         if text[start..].trim().is_empty() {
             break;
         }
-        let parsed = ends[next..].iter().enumerate().find_map(|(skip, &end)| {
-            let chunk = &text[start..end];
-            parse_file(Path::new(""), chunk)
-                .ok()
-                .map(|file| (next + skip, Ok((file, chunk))))
-        });
-        let (used, chunk) = parsed.unwrap_or((next, Err(&text[start..ends[next]])));
+        let parsed = marks[next..]
+            .iter()
+            .enumerate()
+            .find_map(|(skip, &(end, _))| {
+                let chunk = &text[start..end];
+                parse_file(Path::new(""), chunk)
+                    .ok()
+                    .map(|file| (next + skip, Ok((file, chunk))))
+            });
+        let (used, chunk) = parsed.unwrap_or((next, Err(&text[start..marks[next].0])));
         chunks.push(chunk);
-        start = ends[used];
+        start = marks[used].1;
         next = used + 1;
     }
     chunks
@@ -221,7 +227,7 @@ fn peek_act(chunk: &str) -> Option<u8> {
     for line in chunk.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            in_meta = line == "[meta]";
+            in_meta = line.split('#').next().map(str::trim) == Some("[meta]");
         } else if in_meta
             && let Some((key, value)) = line.split_once('=')
             && key.trim() == "act"
@@ -267,29 +273,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unparsable_chunks_split_at_each_meta_line_and_keep_leading_comments() {
-        let text = "# 내 가이드\n[meta]\nact = 1\n\n[meta]\nact = 2\n";
-        let chunks: Vec<_> = split_acts(text)
+    fn unparsable_chunks_split_at_each_separator() {
+        let text =
+            format!("\n{SEPARATOR}act-1.toml ====\nact = 1\n{SEPARATOR}act-2.toml ====\nact = 2\n");
+        let chunks: Vec<_> = split_acts(&text)
+            .into_iter()
+            .map(Result::unwrap_err)
+            .collect();
+        assert_eq!(chunks, ["act = 1\n", "act = 2\n"]);
+        assert!(split_acts(" \n").is_empty());
+        let single: Vec<_> = split_acts("[meta]\n[meta]\n")
             .into_iter()
             .map(Result::unwrap_err)
             .collect();
         assert_eq!(
-            chunks,
-            ["# 내 가이드\n[meta]\nact = 1\n\n", "[meta]\nact = 2\n"]
-        );
-        assert!(split_acts(" \n").is_empty());
-        assert_eq!(
-            split_acts("act = 1")
-                .into_iter()
-                .map(Result::unwrap_err)
-                .collect::<Vec<_>>(),
-            ["act = 1"]
+            single,
+            ["[meta]\n[meta]\n"],
+            "without separators the text is one file"
         );
     }
 
     #[test]
     fn peeks_act_only_inside_meta() {
         assert_eq!(peek_act("[meta]\nact = 3 # 셋\n[[section]]\n"), Some(3));
+        assert_eq!(peek_act("[meta] # 안내\nact = 4\n"), Some(4));
         assert_eq!(peek_act("[[section]]\nact = 3\n"), None);
         assert_eq!(peek_act("[meta]\nact = 0\n"), None);
     }
