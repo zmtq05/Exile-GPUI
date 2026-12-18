@@ -681,7 +681,7 @@ fn poe2_without_guide_files_is_not_an_error() {
 
 mod transfer {
     use super::*;
-    use exile_core::guide::transfer::{ImportError, export_text, import_text};
+    use exile_core::guide::transfer::{ImportError, SEPARATOR, export_text, import_text};
 
     const STAMP: &str = "20261218090000";
 
@@ -691,6 +691,14 @@ mod transfer {
 
     fn valid(act: u8) -> String {
         fs::read_to_string(fixture(&format!("guide/valid/act-{act}.toml"))).unwrap()
+    }
+
+    fn bundle(files: &[&str]) -> String {
+        files
+            .iter()
+            .enumerate()
+            .map(|(i, body)| format!("{SEPARATOR}{} ====\n{body}", i + 1))
+            .collect()
     }
 
     fn import(temp: &Temp, custom: bool, text: &str) -> Result<Vec<u8>, ImportError> {
@@ -774,7 +782,7 @@ mod transfer {
             assert!(import(&temp, false, text).is_err(), "{why}");
         }
         assert!(matches!(
-            import(&temp, false, &format!("{}\n{}", valid(2), valid(2))),
+            import(&temp, false, &bundle(&[&valid(2), &valid(2)])),
             Err(ImportError::DuplicateAct(2))
         ));
         let Err(ImportError::Diagnostics(diagnostics)) = import(&temp, false, &broken) else {
@@ -801,18 +809,39 @@ mod transfer {
 
         let with_meta_line = valid(1).replacen(
             r#"sub = ["Take the broken bridge if it is open.", "Skip the side cave."]"#,
-            "sub = [\"\"\"\n[meta]\n\"\"\"]",
+            &format!("sub = [\"\"\"\n[meta]\n{SEPARATOR}act-9.toml ====\n\"\"\"]"),
             1,
         );
         assert_ne!(with_meta_line, valid(1));
-        let text = format!("{with_meta_line}\n{}", valid(2));
+        let text = bundle(&[&with_meta_line, &valid(2)]);
         let to = Temp::new("meta-in-string");
         assert_eq!(import(&to, false, &text).unwrap(), [1, 2]);
         assert_eq!(
             fs::read_to_string(to.2.join("act-1.toml")).unwrap(),
-            format!("{with_meta_line}\n")
+            with_meta_line
         );
-        assert_eq!(export_text(&to.dirs(false)).unwrap(), text);
+        assert_eq!(
+            import(
+                &Temp::new("reimport"),
+                false,
+                &export_text(&to.dirs(false)).unwrap()
+            )
+            .unwrap(),
+            [1, 2]
+        );
+
+        let from = Temp::new("commented-export");
+        from.put("user/act-1.toml", &valid(1));
+        from.put(
+            "user/act-2.toml",
+            &valid(2).replacen("[meta]", "[meta] # 안내", 1),
+        );
+        let exported = export_text(&from.dirs(false)).unwrap();
+        assert_eq!(
+            import(&Temp::new("commented-import"), false, &exported).unwrap(),
+            [1, 2],
+            "a commented header in a later act still round-trips"
+        );
     }
 
     #[test]
@@ -822,7 +851,7 @@ mod transfer {
         temp.copy(1).unwrap();
         fs::create_dir(temp.2.join("act-2.toml")).unwrap();
         let edited = valid(1).replacen("[meta]", "# 수정본\n[meta]", 1);
-        let text = format!("{edited}\n{}", valid(2));
+        let text = bundle(&[&edited, &valid(2)]);
         let Err(ImportError::Io(error)) = import(&temp, false, &text) else {
             panic!("writing over a folder fails");
         };
