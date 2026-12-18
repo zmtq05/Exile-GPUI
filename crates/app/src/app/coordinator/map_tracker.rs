@@ -312,6 +312,9 @@ impl Coordinator {
     }
 
     pub(super) fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
+        if self.settings_door.open.is_none() && !self.overlays.map_tracker.is_open() {
+            return;
+        }
         let snapshot = self.map.tracker.snapshot();
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
             let _ = settings.handle().update(cx, |view, _, cx| {
