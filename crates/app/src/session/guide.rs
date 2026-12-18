@@ -334,9 +334,16 @@ impl Session {
                 gained,
             } => {
                 if self.game() == Game::Poe2
-                    && character
-                        .as_deref()
-                        .is_none_or(|name| name == self.active_state().character_name)
+                    && match character.as_deref() {
+                        None => self.pending_character.is_none(),
+                        Some(name) => {
+                            name == self.active_state().character_name
+                                && self
+                                    .pending_character
+                                    .as_ref()
+                                    .is_none_or(|pending| pending.name != name)
+                        }
+                    }
                     && let Some(area) = &self.last_observed_area
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)

@@ -1050,6 +1050,110 @@ fn reward_test_notice(session: &mut Session, text: &str) {
     session.apply_log(&exile_core::log::parse_line(&line).expect(&line), 0);
 }
 
+fn has_gembloom(state: &SlotState) -> bool {
+    state.permanent_bonuses.contains("gembloom")
+}
+
+#[test]
+fn pending_poe2_slot_blocks_unnamed_rewards_without_replaying_them() {
+    for waiting in ["FixtureNext", "FixtureOwner"] {
+        let mut session = reward_test_session();
+        session.guide_enabled = true;
+        session.take_slot_saves();
+        reward_test_enter(&mut session, "G1_1");
+        reward_test_notice(
+            &mut session,
+            &format!("{waiting}(Fixture) 님이 2레벨이 되었습니다"),
+        );
+        let pending = session.pending_new_run_token().unwrap();
+        reward_test_enter(&mut session, "G1_12");
+
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(
+            !has_gembloom(session.active_state()),
+            "{waiting}: an unnamed gain must not reach the old slot"
+        );
+        assert!(session.take_slot_saves().is_empty());
+        assert_eq!(session.pending_new_run_token(), Some(pending));
+
+        session.add_slot().unwrap();
+        assert!(session.pending_new_run_token().is_none());
+        assert_eq!(session.active_state().character_name, waiting);
+        assert!(
+            !has_gembloom(session.active_state()),
+            "{waiting}: a skipped gain must not replay"
+        );
+        assert!(!has_gembloom(session.slot_state(1).unwrap()));
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        assert!(has_gembloom(session.active_state()));
+        reward_test_notice(&mut session, "You have lost 30 Spirit");
+        assert!(!has_gembloom(session.active_state()));
+    }
+}
+
+#[test]
+fn pending_poe2_slot_requires_an_unambiguous_named_reward() {
+    for waiting in ["FixtureNext", "FixtureOwner"] {
+        let mut session = reward_test_session();
+        session.guide_enabled = true;
+        reward_test_enter(&mut session, "G1_12");
+        reward_test_notice(&mut session, "You have gained 30 Spirit");
+        session.take_slot_saves();
+        reward_test_enter(&mut session, "G1_1");
+        reward_test_notice(
+            &mut session,
+            &format!("{waiting}(Fixture) 님이 2레벨이 되었습니다"),
+        );
+        let pending = session.pending_new_run_token().unwrap();
+        reward_test_enter(&mut session, "G1_12");
+
+        reward_test_notice(&mut session, "You have lost 30 Spirit");
+        assert!(
+            has_gembloom(session.active_state()),
+            "{waiting}: an unnamed loss must not reach the old slot"
+        );
+        reward_test_notice(&mut session, "FixtureNext님이 정신력 +30을 잃었습니다");
+        assert!(has_gembloom(session.active_state()));
+        assert!(session.take_slot_saves().is_empty());
+
+        let same_name = waiting == "FixtureOwner";
+        reward_test_notice(&mut session, "FixtureOwner님이 정신력 +30을 잃었습니다");
+        assert_eq!(
+            has_gembloom(session.active_state()),
+            same_name,
+            "{waiting}: only an unambiguous named owner may lose the bonus"
+        );
+        assert_eq!(session.take_slot_saves().len(), usize::from(!same_name));
+        if same_name {
+            session.set_permanent_bonus("gembloom", false).unwrap();
+            session.take_slot_saves();
+        }
+        reward_test_notice(&mut session, "FixtureOwner님이 정신력 +30을 획득했습니다");
+        assert_eq!(
+            has_gembloom(session.active_state()),
+            !same_name,
+            "{waiting}: only an unambiguous named owner may gain the bonus"
+        );
+        assert_eq!(session.take_slot_saves().len(), usize::from(!same_name));
+        assert_eq!(session.pending_new_run_token(), Some(pending));
+    }
+}
+
+#[test]
+fn poe1_does_not_track_poe2_rewards_while_a_slot_is_pending() {
+    let mut session = new_character_session();
+    start_character(&mut session, "FixtureOwner", 12);
+    start_character(&mut session, "FixtureNext", 2);
+    assert!(session.pending_new_run_token().is_some());
+    session.take_slot_saves();
+    reward_test_enter(&mut session, "G1_12");
+    reward_test_notice(&mut session, "You have gained 30 Spirit");
+    reward_test_notice(&mut session, "FixtureOwner님이 정신력 +30을 획득했습니다");
+    assert!(!has_gembloom(session.active_state()));
+    assert!(session.take_slot_saves().is_empty());
+}
+
 #[test]
 fn named_reward_gain_and_loss_only_apply_to_the_active_character() {
     let mut session = reward_test_session();
