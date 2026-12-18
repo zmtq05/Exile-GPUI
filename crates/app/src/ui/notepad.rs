@@ -714,7 +714,8 @@ mod persistence_tests {
         model.read_only = false;
         assert_eq!(model.update_alarms(deadline, expire).unwrap()[0].id, id);
         assert!(model.update_alarms(deadline, expire).is_none());
-        let [alarm] = QolModel::load(path).clock.active().to_vec()[..] else {
+        let reloaded = QolModel::load(path);
+        let [alarm] = reloaded.clock.active() else {
             panic!("the ended alarm stays listed to count overtime");
         };
         assert!(alarm.notified && !alarm.missed);
