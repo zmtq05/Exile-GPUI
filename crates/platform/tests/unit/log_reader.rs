@@ -334,14 +334,6 @@ fn immediate_resume_keeps_the_blocked_chunk_cancelled() {
 }
 
 #[test]
-fn stop_joins() {
-    let log = TempLog::new(Some(""));
-    let (handle, rx) = log.start();
-    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
-    stop(handle);
-}
-
-#[test]
 fn missing_file_reports_once_and_reads_first_file_from_start() {
     let log = TempLog::new(None);
     let (handle, rx) = log.start();

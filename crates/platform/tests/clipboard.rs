@@ -1,17 +1,17 @@
 #![cfg(windows)]
 
+use std::cell::Cell;
 use std::sync::Mutex;
 
 use exile_platform::clipboard::{
     ClipboardError, FineTimer, Restore, Saved, read_text, read_text_with_sequence,
-    restore_if_sequence, restore_if_unchanged, sequence, set_private_text,
-    set_private_text_if_sequence, try_read_text, write_text,
+    restore_if_sequence, sequence, set_private_text_if_sequence, try_read_text, write_text,
 };
 use windows::Win32::Foundation::{
     ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, SetLastError, WPARAM,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
@@ -41,9 +41,14 @@ fn write_error_preserves_publication_state() {
     }
 }
 
-struct Clipboard(HWND);
+struct Clipboard {
+    hwnd: HWND,
+    owned_write: bool,
+    open: bool,
+}
 impl Clipboard {
     fn open() -> Self {
+        // SAFETY: 테스트 전용 메시지 전용 창을 만들어 클립보드를 연다.
         unsafe {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -62,7 +67,11 @@ impl Clipboard {
             .unwrap();
             for attempt in 0..20 {
                 if OpenClipboard(Some(hwnd)).is_ok() {
-                    return Self(hwnd);
+                    return Self {
+                        hwnd,
+                        owned_write: false,
+                        open: true,
+                    };
                 }
                 if attempt < 19 {
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -72,12 +81,57 @@ impl Clipboard {
             panic!("시험 클립보드 열기 실패");
         }
     }
+
+    fn clear(&mut self) {
+        // SAFETY: `self`가 클립보드를 열어 둔 상태에서 내용을 비우고 소유권을 확보한다.
+        unsafe {
+            EmptyClipboard().unwrap();
+        }
+        self.owned_write = true;
+    }
+
+    fn put(&mut self, format: u32, bytes: &[u8]) {
+        put_raw(format, bytes);
+    }
+
+    fn record_owned_sequence(&mut self) -> Option<u32> {
+        if !self.open {
+            return None;
+        }
+        self.open = false;
+        // SAFETY: `self.hwnd`를 유지한 채 닫아 OS 파생 형식 합성을 끝내고, 다시 열어 여전히 우리가 소유자인 경우에만 번호를 읽는다.
+        unsafe {
+            let _ = CloseClipboard();
+            let mut recorded = None;
+            for attempt in 0..20 {
+                if OpenClipboard(Some(self.hwnd)).is_ok() {
+                    if GetClipboardOwner().is_ok_and(|owner| owner == self.hwnd) {
+                        let seq = sequence();
+                        note_sequence(seq);
+                        recorded = Some(seq);
+                    }
+                    let _ = CloseClipboard();
+                    break;
+                }
+                if attempt < 19 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            recorded
+        }
+    }
 }
 impl Drop for Clipboard {
     fn drop(&mut self) {
+        if self.owned_write && self.open {
+            let _ = self.record_owned_sequence();
+        }
+        // SAFETY: 열려 있으면 클립보드를 닫고 `open`이 만든 메시지 전용 창을 해제한다.
         unsafe {
-            let _ = CloseClipboard();
-            let _ = DestroyWindow(self.0);
+            if self.open {
+                let _ = CloseClipboard();
+            }
+            let _ = DestroyWindow(self.hwnd);
         }
     }
 }
@@ -87,7 +141,16 @@ fn format(name: &str) -> u32 {
     assert_ne!(id, 0);
     id
 }
-fn put(format: u32, bytes: &[u8]) {
+thread_local! {
+    static LAST_TEST_SEQUENCE: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+fn note_sequence(seq: u32) {
+    LAST_TEST_SEQUENCE.set(Some(seq));
+}
+
+fn put_raw(format: u32, bytes: &[u8]) {
+    // SAFETY: 호출자가 클립보드를 연 상태이며, 할당한 전역 메모리에 바이트를 복사해 소유권을 OS에 넘긴다.
     unsafe {
         let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap());
         let ptr = GlobalLock(*memory);
@@ -105,22 +168,62 @@ fn text_bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 fn write_public(text: &str) {
-    let _open = Clipboard::open();
-    unsafe {
-        EmptyClipboard().unwrap();
-    }
-    put(CF_UNICODETEXT.0.into(), &text_bytes(text));
+    write_public_with(text, &[]);
 }
-struct Original(Saved);
-impl Drop for Original {
-    fn drop(&mut self) {
-        let seq = set_private_text(&self.0, "clipboard-test-cleanup").expect("시험 종료 쓰기");
-        restore_if_unchanged(&self.0, "clipboard-test-cleanup", seq).expect("시험 시작 내용 복원");
+fn write_public_with(text: &str, extra: &[(u32, &[u8])]) {
+    let mut open = Clipboard::open();
+    open.clear();
+    open.put(CF_UNICODETEXT.0.into(), &text_bytes(text));
+    for &(fmt, bytes) in extra {
+        open.put(fmt, bytes);
     }
+}
+struct RestoreGuard(Saved);
+
+impl Drop for RestoreGuard {
+    fn drop(&mut self) {
+        if let Some(seq) = LAST_TEST_SEQUENCE.take() {
+            restore_if_sequence(&self.0, seq).expect("Failed to restore the starting clipboard");
+        }
+    }
+}
+
+fn publish_private(saved: &Saved, saved_seq: u32, text: &str) -> u32 {
+    let published = set_private_text_if_sequence(saved, text, saved_seq)
+        .expect("Failed to publish test clipboard text")
+        .expect("Clipboard changed before test publication");
+    note_sequence(published);
+    published
+}
+
+fn restore_if_unchanged(saved: &Saved, ours: &str, seq: u32) -> Result<Restore, ClipboardError> {
+    exile_platform::clipboard::restore_if_unchanged(saved, ours, seq)
+}
+
+fn restore_copy(saved: &Saved, seq: u32) -> Result<Restore, ClipboardError> {
+    restore_if_sequence(saved, seq)
 }
 
 fn ensure_restorable_start() -> Result<(), String> {
     let _open = Clipboard::open();
+    for name in [
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "Clipboard Viewer Ignore",
+    ] {
+        // SAFETY: 클립보드를 연 상태에서 등록된 형식의 존재 여부만 확인한다.
+        if unsafe { IsClipboardFormatAvailable(format(name)) }.is_ok() {
+            return Err("개인정보 클립보드를 비운 뒤 시험을 실행해야 합니다".into());
+        }
+    }
+    for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
+        let id = format(name);
+        // SAFETY: 클립보드를 연 상태에서 등록된 형식의 존재 여부만 확인한다.
+        if unsafe { IsClipboardFormatAvailable(id) }.is_ok()
+            && clipboard_dword(id).is_none_or(|mark| mark == 0)
+        {
+            return Err("개인정보 클립보드를 비운 뒤 시험을 실행해야 합니다".into());
+        }
+    }
     let standard = u32::from(CF_TEXT.0)..u32::from(CF_MAX.0);
     let ole = [format("DataObject"), format("Ole Private Data")];
     let mut previous = 0;
@@ -161,13 +264,11 @@ fn with_original_clipboard(test: impl FnOnce()) {
             EmptyClipboard().expect("허락받은 시험 시작 클립보드 비우기");
         }
     }
+    let before = sequence();
     ensure_restorable_start().expect("시험 시작 내용 보존 검사");
-    let original = Saved::capture().expect("시험 시작 내용 저장");
-    assert!(
-        !original.is_private(),
-        "개인정보 클립보드를 비운 뒤 시험을 실행해야 합니다"
-    );
-    let _original = Original(original);
+    let (original, saved_seq) = Saved::capture_with_sequence().expect("시험 시작 내용 저장");
+    assert_eq!(before, saved_seq, "시험 시작 전에 클립보드가 변경됨");
+    let _original = RestoreGuard(original);
     let _timer = FineTimer::begin();
     test();
 }
@@ -195,21 +296,39 @@ fn clipboard_contract() {
 
 #[test]
 #[ignore = "실제 클립보드를 덮어쓴다"]
+fn restore_guard_restores_starting_text_and_preserves_a_later_external_write() {
+    with_original_clipboard(|| {
+        write_public("guard start");
+        let guard = RestoreGuard(Saved::capture().unwrap());
+        write_public("guard publication");
+        drop(guard);
+        let (_, restored_text) = try_read_text().unwrap();
+        assert_eq!(restored_text.as_deref(), Some("guard start"));
+
+        let guard = RestoreGuard(Saved::capture().unwrap());
+        write_public("guard publication");
+        let published = LAST_TEST_SEQUENCE.get();
+        write_public("later clipboard content");
+        let external = LAST_TEST_SEQUENCE.replace(published);
+        drop(guard);
+        LAST_TEST_SEQUENCE.set(external);
+        assert_eq!(read_text().as_deref(), Some("later clipboard content"));
+    });
+}
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
 fn clipboard_public_write_and_privacy_aware_read() {
     with_original_clipboard(|| {
         let exclude = format("ExcludeClipboardContentFromMonitorProcessing");
-        write_public("외부 개인정보");
-        {
-            let _open = Clipboard::open();
-            put(exclude, &[1]);
-        }
+        write_public_with("외부 개인정보", &[(exclude, &[1])]);
         assert_eq!(try_read_text().unwrap(), (sequence(), None));
 
         let text = "가😀나";
-        assert_ne!(write_text(text).unwrap(), 0);
-        let published = sequence();
+        let published = write_text(text).unwrap();
+        assert_ne!(published, 0);
+        note_sequence(published);
         assert_eq!(try_read_text().unwrap(), (published, Some(text.into())));
-        assert!(!Saved::capture().unwrap().is_private());
 
         assert!(matches!(write_text("a\0b"), Err(ClipboardError::Write)));
         {
@@ -218,6 +337,13 @@ fn clipboard_public_write_and_privacy_aware_read() {
             assert!(matches!(write.join().unwrap(), Err(ClipboardError::Open)));
         }
         assert_eq!(try_read_text().unwrap(), (published, Some(text.into())));
+        let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+        let seq = publish_private(&saved, saved_seq, "우리 내용");
+        assert_eq!(
+            restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
+            Restore::Restored
+        );
+        assert_eq!(try_read_text().unwrap().1.as_deref(), Some(text));
     });
 }
 
@@ -263,14 +389,14 @@ fn clipboard_restores_dib_only() {
 
 fn round_trip_formats(formats: &[(u32, &[u8])]) {
     {
-        let _open = Clipboard::open();
-        unsafe { EmptyClipboard() }.unwrap();
+        let mut open = Clipboard::open();
+        open.clear();
         for &(format, bytes) in formats {
-            put(format, bytes);
+            open.put(format, bytes);
         }
     }
-    let saved = Saved::capture().unwrap();
-    let seq = set_private_text(&saved, "시험용 덮어쓰기").unwrap();
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let seq = publish_private(&saved, saved_seq, "시험용 덮어쓰기");
     assert_eq!(
         restore_if_unchanged(&saved, "시험용 덮어쓰기", seq).unwrap(),
         Restore::Restored
@@ -278,6 +404,7 @@ fn round_trip_formats(formats: &[(u32, &[u8])]) {
     let _open = Clipboard::open();
     let mut previous = 0;
     for &(format, expected) in formats {
+        // SAFETY: `_open`이 클립보드를 열어 둔 상태이며 형식이 일치하는지 바이트 단위로 확인한다.
         unsafe {
             assert_eq!(EnumClipboardFormats(previous), format);
             let handle = HGLOBAL(GetClipboardData(format).unwrap().0);
@@ -294,11 +421,9 @@ fn round_trip_formats(formats: &[(u32, &[u8])]) {
 
 fn round_trip_restores_text() {
     write_public("원래 내용 🦀\r\n두 번째 줄");
-    let saved = Saved::capture().unwrap();
-    assert!(!saved.is_private());
-    let before = sequence();
-    let seq = set_private_text(&saved, "우리 내용").unwrap();
-    assert_ne!(sequence(), before);
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let seq = publish_private(&saved, saved_seq, "우리 내용");
+    assert_ne!(sequence(), saved_seq);
     assert_eq!(read_text().as_deref(), Some("우리 내용"));
     assert_eq!(
         restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
@@ -308,8 +433,8 @@ fn round_trip_restores_text() {
 }
 fn restore_skipped_when_clipboard_changed() {
     write_public("이전 내용");
-    let saved = Saved::capture().unwrap();
-    let seq = set_private_text(&saved, "우리 내용").unwrap();
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let seq = publish_private(&saved, saved_seq, "우리 내용");
     write_public("사용자가 바꾼 내용");
     assert_eq!(
         restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
@@ -334,10 +459,9 @@ fn paste_skips_new_content_between_capture_and_publish() {
 fn paste_does_not_restore_over_a_later_private_write() {
     write_public("이전 내용");
     let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
-    let paste_seq = set_private_text_if_sequence(&saved, "같은 문자열", saved_seq)
-        .unwrap()
-        .unwrap();
-    let later_seq = set_private_text(&Saved::capture().unwrap(), "같은 문자열").unwrap();
+    let paste_seq = publish_private(&saved, saved_seq, "같은 문자열");
+    let (later_saved, later_saved_seq) = Saved::capture_with_sequence().unwrap();
+    let later_seq = publish_private(&later_saved, later_saved_seq, "같은 문자열");
     assert_ne!(paste_seq, later_seq);
     assert_eq!(
         restore_if_unchanged(&saved, "같은 문자열", paste_seq).unwrap(),
@@ -355,35 +479,35 @@ fn copy_restore_skips_new_user_content() {
     let (copied, text) = read_text_with_sequence(sequence(), |_| true).unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
     write_public("새 사용자 내용");
-    assert_eq!(
-        restore_if_sequence(&saved, copied).unwrap(),
-        Restore::Skipped
-    );
+    assert_eq!(restore_copy(&saved, copied).unwrap(), Restore::Skipped);
     assert_eq!(read_text().as_deref(), Some("새 사용자 내용"));
 }
 
 fn copy_read_checks_sequence_before_and_after_delayed_render() {
     write_public("original");
     let saved = Saved::capture().unwrap();
-    let owner = Clipboard::open();
-    unsafe { EmptyClipboard().unwrap() };
-    put(CF_UNICODETEXT.0.into(), &text_bytes("observed copy"));
-    unsafe { CloseClipboard().unwrap() };
-    let observed = sequence();
+    let mut owner = Clipboard::open();
+    owner.clear();
+    owner.put(CF_UNICODETEXT.0.into(), &text_bytes("observed copy"));
+    let observed = owner
+        .record_owned_sequence()
+        .expect("observed copy clipboard owner");
     assert_eq!(
         read_text_with_sequence(observed, |pid| pid == Some(std::process::id())),
         Some((observed, Some("observed copy".into())))
     );
 
+    // SAFETY: `owner.hwnd`는 이 스레드가 만든 유효한 창이며, 지연 렌더링 테스트를 위해 서브클래스 후 클립보드를 갱신한다.
     unsafe {
-        assert!(SetWindowSubclass(owner.0, Some(render_copy_text), 1, 0).as_bool());
-        OpenClipboard(Some(owner.0)).unwrap();
-        EmptyClipboard().unwrap();
-        // A null handle advertises the format and asks the owner to render it on demand.
+        assert!(SetWindowSubclass(owner.hwnd, Some(render_copy_text), 1, 0).as_bool());
+        OpenClipboard(Some(owner.hwnd)).unwrap();
+        owner.open = true;
+        owner.clear();
         let _ = SetClipboardData(CF_UNICODETEXT.0.into(), None);
-        CloseClipboard().unwrap();
     }
-    let replacement = sequence();
+    let replacement = owner
+        .record_owned_sequence()
+        .expect("delayed render clipboard owner");
     assert_ne!(replacement, observed);
     let stale = read_text_with_sequence(observed, |_| panic!("stale owner check"));
     assert_eq!(stale, None);
@@ -392,15 +516,9 @@ fn copy_read_checks_sequence_before_and_after_delayed_render() {
     assert_eq!(text.as_deref(), Some("delayed replacement"));
     // Windows 11 26300 renders on demand without advancing the sequence; older builds advance it.
     if rendered != replacement {
-        assert_eq!(
-            restore_if_sequence(&saved, replacement).unwrap(),
-            Restore::Skipped
-        );
+        assert_eq!(restore_copy(&saved, replacement).unwrap(), Restore::Skipped);
     }
-    assert_eq!(
-        restore_if_sequence(&saved, rendered).unwrap(),
-        Restore::Restored
-    );
+    assert_eq!(restore_copy(&saved, rendered).unwrap(), Restore::Restored);
 }
 
 unsafe extern "system" fn render_copy_text(
@@ -412,18 +530,18 @@ unsafe extern "system" fn render_copy_text(
     _data: usize,
 ) -> LRESULT {
     if message == WM_RENDERFORMAT && wparam.0 == usize::from(CF_UNICODETEXT.0) {
-        put(CF_UNICODETEXT.0.into(), &text_bytes("delayed replacement"));
+        put_raw(CF_UNICODETEXT.0.into(), &text_bytes("delayed replacement"));
         return LRESULT(0);
     }
+    // SAFETY: 서브클래스 프로시저에서 처리하지 않는 메시지는 기본 프로시저로 넘긴다.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
 fn copy_restore_empties_instead_of_republishing_private_content() {
-    write_public("저장하지 않는 시험 내용");
-    {
-        let _open = Clipboard::open();
-        put(format("ExcludeClipboardContentFromMonitorProcessing"), &[1]);
-    }
+    write_public_with(
+        "저장하지 않는 시험 내용",
+        &[(format("ExcludeClipboardContentFromMonitorProcessing"), &[1])],
+    );
     let mut ownerless = false;
     assert_eq!(
         read_text_with_sequence(sequence(), |owner| {
@@ -434,14 +552,10 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
     );
     assert!(ownerless);
     let saved = Saved::capture().unwrap();
-    assert!(saved.is_private());
     write_public("게임 복사 내용");
     let (copied_seq, text) = read_text_with_sequence(sequence(), |_| true).unwrap();
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
-    assert_eq!(
-        restore_if_sequence(&saved, copied_seq).unwrap(),
-        Restore::Restored
-    );
+    assert_eq!(restore_copy(&saved, copied_seq).unwrap(), Restore::Restored);
     let _open = Clipboard::open();
     unsafe {
         SetLastError(ERROR_SUCCESS);
@@ -452,8 +566,8 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
 
 fn same_public_text_does_not_authorize_restore() {
     write_public("이전 내용");
-    let saved = Saved::capture().unwrap();
-    let seq = set_private_text(&saved, "같은 문자열").unwrap();
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let seq = publish_private(&saved, saved_seq, "같은 문자열");
     write_public("같은 문자열");
     let copied = sequence();
     assert_eq!(
@@ -471,25 +585,24 @@ fn external_private_text_is_not_read() {
         "CanUploadToCloudClipboard",
     ] {
         write_public("이전 내용");
-        let saved = Saved::capture().unwrap();
-        let seq = set_private_text(&saved, "우리 내용").unwrap();
+        let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+        let seq = publish_private(&saved, saved_seq, "우리 내용");
         write_public("우리 내용");
         {
-            let _open = Clipboard::open();
+            let mut open = Clipboard::open();
             let mark = u32::from(name == "Clipboard Viewer Ignore");
-            put(format(name), &mark.to_ne_bytes());
+            open.put(format(name), &mark.to_ne_bytes());
         }
         let before = sequence();
-        assert!(Saved::capture().unwrap().is_private());
-        assert!(read_text().is_none(), "외부 개인정보를 읽으면 안 됩니다");
+        assert_eq!(try_read_text().unwrap(), (before, None));
         assert_eq!(
             restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
             Restore::Skipped
         );
         assert_eq!(sequence(), before, "외부 개인정보를 변경하면 안 됩니다");
         {
-            let _open = Clipboard::open();
-            put(format("ExileGpuiClipboardWriteIdentity"), &[0u8; 16]);
+            let mut open = Clipboard::open();
+            open.put(format("ExileGpuiClipboardWriteIdentity"), &[0u8; 16]);
         }
         let before = sequence();
         assert!(read_text().is_none());
@@ -503,12 +616,12 @@ fn external_private_text_is_not_read() {
 fn preserved_private_identity_does_not_authorize_read() {
     for external in ["외부의 비밀 시험 내용", "우리 내용"] {
         write_public("이전 내용");
-        let saved = Saved::capture().unwrap();
-        let seq = set_private_text(&saved, "우리 내용").unwrap();
+        let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+        let seq = publish_private(&saved, saved_seq, "우리 내용");
         let ours = sequence();
         {
-            let _open = Clipboard::open();
-            put(CF_UNICODETEXT.0.into(), &text_bytes(external));
+            let mut open = Clipboard::open();
+            open.put(CF_UNICODETEXT.0.into(), &text_bytes(external));
         }
         let changed = sequence();
         assert_ne!(changed, ours);
@@ -524,11 +637,10 @@ fn preserved_private_identity_does_not_authorize_read() {
     }
 }
 fn unsupported_start_is_rejected_without_changes() {
-    write_public("보존할 시험 내용");
-    {
-        let _open = Clipboard::open();
-        put(CF_DSPTEXT.0.into(), b"display only\0");
-    }
+    write_public_with(
+        "보존할 시험 내용",
+        &[(CF_DSPTEXT.0.into(), b"display only\0")],
+    );
     let before = sequence();
     assert!(ensure_restorable_start().is_err());
     assert_eq!(sequence(), before);
@@ -544,14 +656,9 @@ fn private_clipboard_not_saved() {
         ("CanIncludeInClipboardHistory", vec![1]),
         ("CanUploadToCloudClipboard", vec![1]),
     ] {
-        write_public("저장하면 안 되는 시험 내용");
-        {
-            let _open = Clipboard::open();
-            put(format(name), &mark);
-        }
-        let saved = Saved::capture().unwrap();
-        assert!(saved.is_private());
-        let seq = set_private_text(&saved, "우리 내용").unwrap();
+        write_public_with("저장하면 안 되는 시험 내용", &[(format(name), &mark)]);
+        let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+        let seq = publish_private(&saved, saved_seq, "우리 내용");
         assert_eq!(
             restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
             Restore::Restored
@@ -560,27 +667,45 @@ fn private_clipboard_not_saved() {
         let _open = Clipboard::open();
         assert!(unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()) }.is_err());
     }
-    write_public("공개 내용");
-    {
-        let _open = Clipboard::open();
-        put(format("CanIncludeInClipboardHistory"), &1u32.to_ne_bytes());
-        put(format("CanUploadToCloudClipboard"), &1u32.to_ne_bytes());
-    }
-    assert!(!Saved::capture().unwrap().is_private());
+    write_public_with(
+        "공개 내용",
+        &[
+            (format("CanIncludeInClipboardHistory"), &1u32.to_ne_bytes()),
+            (format("CanUploadToCloudClipboard"), &1u32.to_ne_bytes()),
+        ],
+    );
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let seq = publish_private(&saved, saved_seq, "우리 내용");
+    assert_eq!(
+        restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
+        Restore::Restored
+    );
+    assert_eq!(try_read_text().unwrap().1.as_deref(), Some("공개 내용"));
 }
+
+fn clipboard_dword(format: u32) -> Option<u32> {
+    // SAFETY: 호출자가 클립보드를 열어 둔다. 잠근 메모리의 크기를 확인한 뒤 읽고 잠금을 푼다.
+    unsafe {
+        let handle = HGLOBAL(GetClipboardData(format).ok()?.0);
+        if GlobalSize(handle) < size_of::<u32>() {
+            return None;
+        }
+        let ptr = GlobalLock(handle);
+        if ptr.is_null() {
+            return None;
+        }
+        let mark = ptr.cast::<u32>().read_unaligned();
+        let _ = GlobalUnlock(handle);
+        Some(mark)
+    }
+}
+
 fn set_private_text_marks_history_exclusion() {
-    set_private_text(&Saved::capture().unwrap(), "시험 문자열").unwrap();
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    publish_private(&saved, saved_seq, "시험 문자열");
     let _open = Clipboard::open();
     for name in ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
-        unsafe {
-            let handle = HGLOBAL(GetClipboardData(format(name)).unwrap().0);
-            assert!(GlobalSize(handle) >= 4);
-            let ptr = GlobalLock(handle);
-            assert!(!ptr.is_null());
-            let mark = ptr.cast::<u32>().read_unaligned();
-            let _ = GlobalUnlock(handle);
-            assert_eq!(mark, 0);
-        }
+        assert_eq!(clipboard_dword(format(name)), Some(0));
     }
 }
 fn dibv5_round_trip() {
@@ -594,13 +719,9 @@ fn dibv5_round_trip() {
     dib[56..60].copy_from_slice(&0x7352_4742u32.to_ne_bytes());
     dib[108..112].copy_from_slice(&4u32.to_ne_bytes());
     dib[124..128].copy_from_slice(&[11, 22, 33, 255]);
-    write_public("이미지와 글자");
-    {
-        let _open = Clipboard::open();
-        put(CF_DIBV5.0.into(), &dib);
-    }
-    let saved = Saved::capture().unwrap();
-    let seq = set_private_text(&saved, "우리 내용").unwrap();
+    write_public_with("이미지와 글자", &[(CF_DIBV5.0.into(), &dib)]);
+    let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+    let seq = publish_private(&saved, saved_seq, "우리 내용");
     assert_eq!(
         restore_if_unchanged(&saved, "우리 내용", seq).unwrap(),
         Restore::Restored

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use exile_core::detect::{CaptureMethod, Image};
+use exile_core::detect::Image;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -273,10 +273,6 @@ impl WgcCapturer {
             winrt_device,
             session: None,
         })
-    }
-
-    pub fn method(&self) -> CaptureMethod {
-        CaptureMethod::GraphicsCapture
     }
 
     fn bind(&mut self, hwnd: Hwnd) -> Result<(), CaptureError> {

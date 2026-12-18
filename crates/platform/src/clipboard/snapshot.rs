@@ -59,12 +59,7 @@ impl Saved {
     pub fn private() -> Self {
         Self {
             formats: Vec::new(),
-            private: true,
         }
-    }
-
-    pub fn is_private(&self) -> bool {
-        self.private
     }
 
     pub fn capture() -> Result<Self, ClipboardError> {
@@ -96,10 +91,7 @@ impl Saved {
         loop {
             format = next(format)?;
             if format == 0 {
-                return Ok(Self {
-                    formats,
-                    private: false,
-                });
+                return Ok(Self { formats });
             }
             let mut name = [0u16; 256];
             let name = if (0xc000..=0xffff).contains(&format) {

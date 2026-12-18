@@ -15,7 +15,7 @@ class CiPolicyTest(unittest.TestCase):
             ([b"docs/usage.md"], (False, False, False)),
             ([b"guide/route.json"], (True, False, False)),
             ([b"crates/datapack-build/Cargo.toml"], (True, True, False)),
-            ([b"tools/extract/src/index.ts"], (False, False, True)),
+            ([b"tools/extract/src/tables.ts"], (False, False, True)),
             ([b"tools/extract/vendor/db.json"], (True, True, True)),
             ([b"crates/app/src/app.rs", b"docs/usage.md"], (True, True, False)),
             ([b"guide/x", b"crates/core/src/lib.rs"], (True, True, False)),

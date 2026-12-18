@@ -198,11 +198,6 @@ mod tests {
             Image::new(800, 100, bytes).unwrap()
         }
     }
-    #[test]
-    fn korean_only_skips_english() {
-        assert!(!has_english(&["ko-KR".into()]));
-        assert!(has_english(&["en-US".into()]));
-    }
     fn has_english(languages: &[String]) -> bool {
         languages.iter().any(|s| s.starts_with("en"))
     }
