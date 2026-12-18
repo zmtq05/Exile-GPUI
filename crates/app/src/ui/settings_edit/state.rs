@@ -23,7 +23,7 @@ fn path_text(settings: &Settings, key: SettingKey) -> String {
     }
 }
 
-fn ninja_texts(s: &Settings) -> [(SettingKey, String); 7] {
+fn ninja_texts(s: &Settings) -> [(SettingKey, String); 9] {
     let r = &s.rune_ninja;
     [
         (RuneNinjaLeague, r.league.clone()),
@@ -35,6 +35,14 @@ fn ninja_texts(s: &Settings) -> [(SettingKey, String); 7] {
         (
             StashNinjaBackgroundColor,
             s.stash_ninja.background_color.clone(),
+        ),
+        (
+            StashNinjaBookmarkTextColor,
+            s.stash_ninja.bookmark_text_color.clone(),
+        ),
+        (
+            StashNinjaBookmarkBackgroundColor,
+            s.stash_ninja.bookmark_background_color.clone(),
         ),
     ]
 }
@@ -134,7 +142,7 @@ pub(super) struct DeletedMacroRow {
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
-    ninja_texts: [EditInput; 7],
+    ninja_texts: [EditInput; 9],
     list_drafts: [EditInput; 3],
     timings: [EditInput; TIMINGS.len()],
     other_numbers: [EditInput; OTHER_NUMBERS.len()],

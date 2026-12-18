@@ -159,6 +159,14 @@ impl Coordinator {
                 continue;
             }
             if let MenuInput::Hook {
+                event: HookEvent::StashKey { id, key },
+                ..
+            } = event
+            {
+                self.handle_stash_key(cx, id, key);
+                continue;
+            }
+            if let MenuInput::Hook {
                 event: HookEvent::Action { action, .. },
                 generation,
             } = &event

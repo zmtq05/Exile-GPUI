@@ -119,6 +119,56 @@ pub struct Badge {
     pub y: i32,
     pub width: i32,
     pub text: String,
+    /// 지금 북마크 묶음에 든 칸. 북마크 색으로 그린다.
+    pub bookmarked: bool,
+}
+
+/// 북마크를 켠 탭의 지금 묶음(상류 `settings.stash[tab].bookmarks[bookmark]`).
+#[derive(Debug, Clone, Copy)]
+pub struct Bookmarks<'a> {
+    /// 0부터 센다.
+    pub set: usize,
+    pub items: &'a BTreeMap<String, u32>,
+}
+
+/// 왼쪽 아래 북마크 목록(상류 `Stash`의 bookmarking 부분). 좌표는 물리 픽셀이다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookmarkPanel {
+    pub x: i32,
+    /// 머리 줄("북마크 N")의 위쪽.
+    pub y: i32,
+    pub width: i32,
+    /// 1부터 센다.
+    pub set: usize,
+    pub rows: Vec<BookmarkRow>,
+    /// 가격 칸의 너비. 합계와 정규식 칸이 이 너비에 맞춰 선다.
+    pub price_width: i32,
+    /// 두 줄 이상이고 목록이 화면 아래로 넘치지 않을 때의 합계(변동률이면 평균).
+    pub total: Option<String>,
+    /// 합계 줄 왼쪽의 정규식 칸. 누르면 정규식을 복사한다.
+    pub regex: Option<Rect>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookmarkRow {
+    pub label: String,
+    pub price: String,
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub fn contains(&self, p: PhysicalPoint) -> bool {
+        (self.x..self.x + self.width).contains(&p.x)
+            && (self.y..self.y + self.height).contains(&p.y)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,12 +208,16 @@ pub struct Frame {
     pub profiles: Vec<ProfileCell>,
     pub league: String,
     pub detail: Option<Detail>,
+    pub bookmarks: Option<BookmarkPanel>,
     pub height: i32,
     pub offset: (i32, i32),
     pub font: f32,
     /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
     pub text_color: u32,
     pub fill_color: u32,
+    /// 상류 배지 색 5·6: 북마크한 칸과 목록에서 커서 아래 줄.
+    pub bookmark_text_color: u32,
+    pub bookmark_fill_color: u32,
 }
 
 /// 오버레이가 보일 것.
@@ -202,6 +256,7 @@ pub fn frame(
     profiles: &[Profile; 5],
     mode: Mode,
     prices: impl Fn(&str) -> Price,
+    bookmarks: Option<Bookmarks<'_>>,
     hover: Option<usize>,
     league: &str,
     s: &StashNinjaSettings,
@@ -227,16 +282,20 @@ pub fn frame(
         profiles: Vec::new(),
         league: league.into(),
         detail: None,
+        bookmarks: None,
         height: open.height,
         offset: open.offset,
         font,
         text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
         fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
+        bookmark_text_color: parse_hex_rgb(&s.bookmark_text_color).unwrap_or_default(),
+        bookmark_fill_color: parse_hex_rgb(&s.bookmark_background_color).unwrap_or_default(),
     };
+    let marked = |name: &str| bookmarks.is_some_and(|b| b.items.contains_key(name));
     let shown = if numbers {
         (0..open.slots.len()).collect()
     } else {
-        visible_slots(&open.slots, profile, &prices, hover)
+        visible_slots(&open.slots, profile, &prices, marked, hover)
     };
     let mut number = 0;
     for i in shown {
@@ -261,6 +320,7 @@ pub fn frame(
                     y: slot.y + dbox - small_line,
                     width: dbox,
                     text: format!("{text} "),
+                    bookmarked: !numbers && marked(name),
                 };
                 if !numbers && hover == Some(i) {
                     frame.detail = Some(detail(&badge, name, &price, s));
@@ -282,7 +342,89 @@ pub fn frame(
             })
         })
         .collect();
+    frame.bookmarks = bookmarks.map(|b| {
+        let hovered = hover.and_then(|i| open.slots.get(i)?.item_name());
+        bookmark_panel(open, b, unit, &prices, hovered, &frame)
+    });
     frame
+}
+
+/// 상류 북마크 목록: 패널 왼쪽 아래, 너비는 패널의 절반. 줄마다 "개수x 이름"과 가격
+/// (개수 × 단가, 변동률이면 마지막 값). 화면 아래에 닿으면 그 줄에서 멈추고 합계를 빼며,
+/// 두 줄 이상일 때 합계(변동률이면 평균)와 그 왼쪽의 정규식 칸을 둔다.
+fn bookmark_panel(
+    open: &OpenTab,
+    b: Bookmarks<'_>,
+    unit: Unit,
+    prices: &impl Fn(&str) -> Price,
+    hovered: Option<&str>,
+    f: &Frame,
+) -> BookmarkPanel {
+    let width = panel_width(open.height) / 2;
+    let x = open.offset.0;
+    let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
+        - panel_width(open.height) / 10
+        - f.line();
+    let row = f.small_line();
+    let ninja_id = |name: &str| {
+        open.slots.iter().find_map(|s| match &s.kind {
+            SlotKind::Item { name: n, ninja_id } if n == name => Some(ninja_id.as_str()),
+            _ => None,
+        })
+    };
+    let mut rows = Vec::new();
+    let mut values = Vec::new();
+    let mut full = false;
+    for (name, &count) in b.items {
+        let price = ninja_id(name).map(prices).unwrap_or_default();
+        let value = round_to(
+            match unit {
+                Unit::Trend => price.trend_last(),
+                unit => f64::from(count) * price.value(unit),
+            },
+            2,
+        );
+        values.push(value);
+        rows.push(BookmarkRow {
+            label: format!("{count}x {name}"),
+            price: format!("{value:.2} "),
+            hovered: hovered == Some(name.as_str()),
+        });
+        let bottom = y + f.line() + row * rows.len() as i32;
+        if bottom + row >= open.height {
+            full = true;
+            break;
+        }
+    }
+    let sum: f64 = values.iter().sum();
+    let total = (!full && sum != 0. && values.len() > 1).then(|| {
+        let total = if unit == Unit::Trend {
+            sum / values.len() as f64
+        } else {
+            sum
+        };
+        format!("{:.2} ", round_to(total, 2))
+    });
+    let price_width = width * 3 / 10;
+    let regex = total.as_ref().map(|_| {
+        let regex_width = (f.small_font() * 4.).round() as i32;
+        Rect {
+            x: x + width - price_width - regex_width,
+            y: y + f.line() + row * rows.len() as i32,
+            width: regex_width,
+            height: row,
+        }
+    });
+    BookmarkPanel {
+        x,
+        y,
+        width,
+        set: b.set + 1,
+        rows,
+        price_width,
+        total,
+        regex,
+    }
 }
 
 fn detail(badge: &Badge, name: &str, price: &Price, s: &StashNinjaSettings) -> Detail {

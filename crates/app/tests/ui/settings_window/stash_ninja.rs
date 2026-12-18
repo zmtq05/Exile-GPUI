@@ -76,6 +76,7 @@ fn stash_tab_buttons_send_edits() {
     opened.click("stash-gap-minus");
     opened.click("stash-gap-reset");
     opened.click("stash-in-folder:false");
+    opened.click("stash-bookmarking:false");
     opened.click("stash-use-global:false");
     opened.cx.run_until_parked();
     let tab = || "ritual".to_owned();
@@ -92,6 +93,7 @@ fn stash_tab_buttons_send_edits() {
             },
             Edit::GapReset(tab()),
             Edit::Folder(tab()),
+            Edit::Bookmarking(tab()),
             Edit::UseGlobal(true),
         ]
     );
@@ -265,4 +267,22 @@ fn stash_profile_waits_for_composition_even_on_a_reply() {
             text: text("c", "15", "10"),
         }]
     );
+}
+
+#[test]
+fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
+    let (mut opened, _dir) = open_stash();
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    assert!(opened.shows("settings-text_color"));
+    assert!(!opened.shows("settings-bookmark_text_color"));
+    let mut config = Config::default();
+    config.tabs.entry("ritual".into()).or_default().bookmarking = true;
+    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
+    assert!(opened.shows("stash-bookmarking:true"));
+    assert!(opened.shows("settings-bookmark_text_color"));
+    assert!(opened.shows("settings-bookmark_background_color"));
 }

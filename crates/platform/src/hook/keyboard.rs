@@ -16,7 +16,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::controls::AcquireDigits;
-use super::dispatch::{CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent};
+use super::dispatch::{
+    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, stash_key,
+};
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
 use super::state::{CalibrationPress, STATE, State};
@@ -252,6 +254,14 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         };
         let was_alt_held =
             alt && gem_cut_id != 0 && state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
+        let stash_keys = state.controls.stash_keys();
+        let stash_press = (state.game_foreground && event.pressed)
+            .then(|| stash_key(stash_keys, event.index, state.dispatcher.modifier_bits()))
+            .flatten();
+        // 왼쪽 Alt는 게임에도 넘기고, 새로 누른 때만 알린다.
+        let stash_remove = stash_press == Some(StashKey::Remove)
+            && !event.injected
+            && state.dispatcher.is_fresh(event.index);
         let tree_close_pressed = mode == Mode::Default
             && state.game_foreground
             && event.pressed
@@ -300,6 +310,17 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         {
             state.emit(HookEvent::DismissItemMenu { id: menu_id });
             Some(verdict)
+        } else if !event.injected
+            && let Some(key) = stash_press.filter(|key| *key != StashKey::Remove)
+            && let Some(verdict) = state.dispatcher.take_stash_key(event, &mut accepts_input)
+        {
+            if verdict.consume {
+                state.emit(HookEvent::StashKey {
+                    id: stash_keys.id,
+                    key,
+                });
+            }
+            Some(verdict)
         } else {
             state
                 .dispatcher
@@ -337,6 +358,12 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             && mode_from_token(newer) == Mode::Tree
         {
             end_mode(state, newer);
+        }
+        if stash_remove {
+            state.emit(HookEvent::StashKey {
+                id: stash_keys.id,
+                key: StashKey::Remove,
+            });
         }
         if let Some((row, generation)) = verdict.acquire_digit {
             state.emit(HookEvent::AcquireDigit { row, generation });

@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::ScrollRegion;
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    ReplayTap,
+    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, stash_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
@@ -68,6 +68,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
                 overlay_escape: AtomicU64::default(),
+                stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
@@ -568,6 +569,117 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
         assert!(s.pending_key_taps.is_empty());
     });
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
+    let (controls, rx) = short_long_keyboard();
+    let mut keys = StashKeys {
+        id: 41,
+        sets: true,
+        item: false,
+    };
+    controls.watch_stash_keys(keys);
+    // Shift나 Ctrl과 함께 누른 1~5만 묶음을 고른다. 뗄 때까지 게임에 가지 않는다.
+    for (modifier, digit, set) in [(0x2a, 0x02, 1), (0x1d, 0x06, 5)] {
+        let _ = key_input(modifier, true, 100);
+        assert!(key_input(digit, true, 101));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::StashKey {
+                id: 41,
+                key: StashKey::Bookmark(set)
+            })
+        );
+        assert!(key_input(digit, true, 102), "자동 반복도 막는다");
+        assert!(rx.try_recv().is_err(), "자동 반복은 알리지 않는다");
+        assert!(key_input(digit, false, 103));
+        let _ = key_input(modifier, false, 104);
+    }
+    // Alt와 함께나 6은 보지 않는다. 커서가 칸 위가 아니면 Space도 넘긴다.
+    let _ = key_input(0x38, true, 110);
+    assert!(!key_input(0x02, true, 111));
+    assert!(!key_input(0x02, false, 112));
+    let _ = key_input(0x38, false, 113);
+    let _ = key_input(0x2a, true, 114);
+    assert!(!key_input(0x07, true, 115));
+    assert!(!key_input(0x07, false, 116));
+    let _ = key_input(0x2a, false, 117);
+    assert!(!key_input(SPACE_SCAN, true, 118));
+    assert!(!key_input(SPACE_SCAN, false, 119));
+    assert!(rx.try_recv().is_err());
+
+    keys.item = true;
+    controls.watch_stash_keys(keys);
+    assert!(key_input(SPACE_SCAN, true, 120));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::StashKey {
+            id: 41,
+            key: StashKey::Add
+        })
+    );
+    assert!(key_input(SPACE_SCAN, false, 121));
+    assert!(
+        !key_input(LEFT_ALT_SCAN, true, 122),
+        "왼쪽 Alt는 게임에도 간다"
+    );
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::StashKey {
+            id: 41,
+            key: StashKey::Remove
+        })
+    );
+    assert!(!key_input(LEFT_ALT_SCAN, true, 123));
+    assert!(rx.try_recv().is_err(), "누르고 있는 Alt는 한 번만 알린다");
+    assert!(!key_input(LEFT_ALT_SCAN, false, 124));
+    assert!(!key_input(0x138, true, 125), "오른쪽 Alt는 보지 않는다");
+    assert!(!key_input(0x138, false, 126));
+    assert!(rx.try_recv().is_err());
+
+    controls.watch_stash_keys(StashKeys::default());
+    assert!(!key_input(SPACE_SCAN, true, 130));
+    assert!(!key_input(SPACE_SCAN, false, 131));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn stash_key_needs_shift_or_ctrl_alone() {
+    use exile_core::settings::Modifiers;
+    let keys = StashKeys {
+        id: 7,
+        sets: true,
+        item: true,
+    };
+    assert_eq!(
+        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::CTRL),
+        Some(StashKey::Bookmark(2))
+    );
+    assert_eq!(stash_key(keys, 0x03, 0), None, "맨 숫자는 프로필이다");
+    assert_eq!(
+        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::ALT),
+        None
+    );
+    assert_eq!(stash_key(keys, SPACE_SCAN, Modifiers::SHIFT), None);
+    assert_eq!(
+        stash_key(
+            StashKeys {
+                sets: false,
+                ..keys
+            },
+            0x03,
+            Modifiers::SHIFT
+        ),
+        None
+    );
+    assert_eq!(stash_key(StashKeys { id: 0, ..keys }, SPACE_SCAN, 0), None);
+    let packed = StashKeys {
+        id: 1 << 40,
+        sets: false,
+        item: true,
+    };
+    assert_eq!(StashKeys::unpack(packed.pack()), packed);
 }
 
 #[test]

@@ -30,6 +30,10 @@ pub struct TabConfig {
     /// 상류 `tab is in folder`: 폴더 안 탭은 칸이 47/1440만큼 아래에 있다.
     pub in_folder: bool,
     pub profiles: [Profile; 5],
+    /// 상류 `bookmarking`: 북마크를 쓰는 탭.
+    pub bookmarking: bool,
+    /// 북마크 묶음 다섯 개. 아이템(배치 자료의 영어 이름)마다 개수.
+    pub bookmarks: [BTreeMap<String, u32>; 5],
 }
 
 impl Default for TabConfig {
@@ -38,6 +42,8 @@ impl Default for TabConfig {
             gap: None,
             in_folder: false,
             profiles: default_profiles(Game::Poe2),
+            bookmarking: false,
+            bookmarks: Default::default(),
         }
     }
 }
@@ -69,6 +75,8 @@ pub enum Edit {
     GapReset(String),
     /// 그 탭이 든 폴더 묶음을 모두 바꾼다.
     Folder(String),
+    /// 그 탭의 북마크를 켜거나 끈다.
+    Bookmarking(String),
     /// 프로필 한 칸의 세 입력란. 하한과 상한을 함께 검사해 받을 수 있을 때만 보낸다.
     Profile {
         scope: Scope,
@@ -174,6 +182,11 @@ impl Config {
                 .tabs
                 .get_mut(tab)
                 .is_some_and(|t| t.gap.take().is_some()),
+            Edit::Bookmarking(tab) => {
+                let entry = self.tabs.entry(tab.clone()).or_default();
+                entry.bookmarking = !entry.bookmarking;
+                true
+            }
             Edit::Folder(tab) => {
                 let next = !self.tab(tab).in_folder;
                 for id in folder_group(tab) {
@@ -195,6 +208,51 @@ impl Config {
             }
         }
     }
+}
+
+impl Config {
+    /// 상류 `Stash_Hotkeys`의 Space(+1)와 LAlt(-1). 1개에서 빼면 지운다. 없는 아이템은 빼지 않는다.
+    /// 북마크를 켜지 않은 탭이거나 바뀌지 않았으면 `false`.
+    pub fn bookmark(&mut self, tab: &str, set: usize, item: &str, add: bool) -> bool {
+        let Some(marks) = self
+            .tabs
+            .get_mut(tab)
+            .filter(|t| t.bookmarking)
+            .and_then(|t| t.bookmarks.get_mut(set))
+        else {
+            return false;
+        };
+        match (add, marks.get_mut(item)) {
+            (true, Some(count)) => *count += 1,
+            (true, None) => {
+                marks.insert(item.into(), 1);
+            }
+            (false, Some(count)) if *count > 1 => *count -= 1,
+            (false, Some(_)) => {
+                marks.remove(item);
+            }
+            (false, None) => return false,
+        }
+        true
+    }
+
+    /// 북마크를 켠 탭이 하나라도 있으면 설정에 북마크 색을 보인다(상류 `bookmarks_enabled`).
+    pub fn any_bookmarking(&self) -> bool {
+        self.tabs.values().any(|t| t.bookmarking)
+    }
+}
+
+/// 상류 북마크 정규식: `^(…)$`. 이름 사이의 공백은 `.`, `of`가 든 이름은 그 뒤만 남긴다.
+/// 이름은 게임 화면의 글(한국어 클라이언트면 한국어 이름)이어야 검색창에서 맞는다.
+pub fn bookmark_regex<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let parts: Vec<_> = names
+        .into_iter()
+        .map(|name| match name.split_once(" of ") {
+            Some((_, rest)) => format!(".*{}", rest.replace(' ', ".")),
+            None => name.replace(' ', "."),
+        })
+        .collect();
+    format!("^({})$", parts.join("|"))
 }
 
 fn replace<T: PartialEq>(slot: &mut T, value: T) -> bool {
