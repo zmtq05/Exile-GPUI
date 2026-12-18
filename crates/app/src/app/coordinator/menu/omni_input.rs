@@ -68,6 +68,8 @@ impl Coordinator {
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
             // The clipboard worker waits for Alt-up, which would lose the debug chord.
+            // PoE1 Stash-Ninja의 Alt+Omni 정수 표도 누를 때의 Alt를 기억해야 한다.
+            let alt = exile_platform::send::alt_held();
             let mut skipped_copy = None;
             route_omni_press(
                 &mut self.menu_state,
@@ -125,6 +127,7 @@ impl Coordinator {
                     }
                 },
             );
+            self.menu_state.set_omni_alt(input.generation, alt);
             if let Some(id) = skipped_copy {
                 self.menu_state.omni_copy(id, input.generation, None);
                 return Some(self.resolve_omni(cx, input.generation));
@@ -151,8 +154,6 @@ impl Coordinator {
             self.settings.anoints.enabled,
             self.overlays.anoints.is_open(),
         );
-        self.menu_state
-            .set_omni_alt(exile_platform::send::alt_held());
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
             self.menu_state

@@ -1464,3 +1464,14 @@ fn stash_prices_skip_items_whose_base_differs_from_the_name() {
         Decision::StashNinja(_) | Decision::WaitForHold
     ));
 }
+
+#[test]
+fn omni_alt_is_kept_for_the_press_that_started_it() {
+    let mut menu = MenuState::default();
+    menu.begin_omni(7, OmniProfile::ShortLong, 100, Fallback::Search, None);
+    let alt = |menu: &MenuState| menu.omni.as_ref().unwrap().join.alt;
+    menu.set_omni_alt(6, true);
+    assert!(!alt(&menu), "다른 누름의 Alt는 적지 않는다");
+    menu.set_omni_alt(7, true);
+    assert!(alt(&menu));
+}
