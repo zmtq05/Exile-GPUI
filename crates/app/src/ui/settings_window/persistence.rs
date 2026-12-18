@@ -77,6 +77,8 @@ impl SettingsStore {
         Self {
             live: base.live_settings(),
             running_hotkey: base.hotkeys.toggle_settings,
+            running_guide_dir: (!base.paths.guide_dir.is_empty())
+                .then(|| PathBuf::from(&base.paths.guide_dir)),
             base,
             restart,
             apply_state: ApplyState::Idle,
@@ -190,10 +192,9 @@ impl SettingsStore {
         self.base.timing.guide_hint_hold_ms
     }
 
-    /// 실행 중인 앱이 가이드를 읽는 폴더. 비어 있으면 사용자 사본과 팩을 읽는다.
+    /// 실행 중인 앱과 파일 감시가 가이드를 읽는 폴더. 저장한 설정이 바뀌어도 재시작 전까지 그대로다.
     pub(super) fn running_guide_dir(&self) -> Option<&Path> {
-        let dir = &self.base.paths.guide_dir;
-        (!dir.is_empty()).then(|| Path::new(dir))
+        self.running_guide_dir.as_deref()
     }
 
     pub fn live(&self) -> &LiveSettings {
