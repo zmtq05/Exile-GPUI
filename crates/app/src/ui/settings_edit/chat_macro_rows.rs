@@ -14,7 +14,7 @@ use super::{
     reorder::DraggedRow,
     rows::{bind_edit_button, edit_button},
 };
-use crate::copy::{action, menu};
+use crate::copy::action;
 use crate::ui::{
     icon_set::IconSet,
     settings_window::context_menu::MenuTarget,

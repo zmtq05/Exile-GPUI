@@ -6,7 +6,7 @@ use super::{
     super::ButtonPress, super::InputPress, super::SettingsWindow, SettingsSection, button_kind,
     issue,
 };
-use crate::copy::{action, menu, preset};
+use crate::copy::{action, preset};
 use crate::presets::{PresetChip, PresetModel};
 use crate::session::UiNotice;
 use crate::ui::{
