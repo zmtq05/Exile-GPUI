@@ -101,22 +101,19 @@ pub(crate) mod overlay_toggle {
     }
 }
 
-/// 우클릭 메뉴의 항목 이름과 목록 위 안내 문구.
+/// 우클릭 메뉴의 항목 이름.
 pub(crate) mod menu {
-    pub const HINT: &str = "우클릭: 메뉴";
     pub const MOVE_UP: &str = "위로 이동";
     pub const MOVE_DOWN: &str = "아래로 이동";
     pub const PIN_NOTE: &str = "화면에 고정";
     pub const UNPIN_NOTE: &str = "고정 해제";
     pub const UNTITLED_NOTE: &str = "제목 없음";
     pub const NOTE_DELETE_HOLD: &str = "탭 삭제 (길게 누르기)";
-    pub const HINT_OPEN: &str = "클릭: 열기 / 우클릭: 메뉴";
     pub const ENABLE: &str = "켜기";
     pub const DISABLE: &str = "끄기";
     pub const DUPLICATE_ITEM: &str = "복제";
     pub const LIST_DUPLICATE: &str = "목록 복제…";
     pub const LIST_DELETE_HOLD: &str = "목록 삭제 (길게 누르기)";
-    pub const HINT_USE: &str = "클릭: 사용 / 우클릭: 메뉴";
     pub const RENAME: &str = "이름 변경…";
     pub const DUPLICATE: &str = "복제…";
     pub const DELETE_HOLD: &str = "삭제 (길게 누르기)";

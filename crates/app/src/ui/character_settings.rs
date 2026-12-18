@@ -5,7 +5,7 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
 };
 use crate::{
-    copy::{action, feature, menu},
+    copy::{action, feature},
     session::{NoticeLevel, Session, SlotSummary},
     slots::ImportTarget,
 };
@@ -828,11 +828,6 @@ impl CharacterSettings {
                     button("슬롯 추가", CharacterEvent::Add, can_add)
                         .debug_selector(|| "character-add-guide".into()),
                 ),
-            )
-            .child(
-                widgets::settings_secondary(theme, scale)
-                    .debug_selector(|| "character-menu-hint".into())
-                    .child(menu::HINT_USE),
             )
             .children(
                 summaries

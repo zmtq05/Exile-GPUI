@@ -328,8 +328,7 @@ impl SettingsWindow {
                     scale,
                     cx,
                     move |this, cx| this.start_preset_draft(kind, DraftMode::Add, cx),
-                ))
-                .child(widgets::settings_secondary(theme, scale).child(menu::HINT_USE)),
+                )),
         );
 
         let name_row = draft.map(|_| {

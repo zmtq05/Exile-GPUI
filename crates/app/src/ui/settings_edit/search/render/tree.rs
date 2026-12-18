@@ -1,4 +1,4 @@
-use crate::copy::{action, menu, status};
+use crate::copy::{action, status};
 use crate::omni::CalibrationNeed;
 use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
 use gpui::{Div, FontWeight, MouseButton, MouseDownEvent, div, prelude::*};
@@ -279,10 +279,6 @@ impl SearchSection<'_, '_> {
                         )
                         .h(self.px(24.)),
                     ),
-            )
-            .child(
-                self.caption(menu::HINT_OPEN, theme::MUTED_TEXT)
-                    .px(self.px(6.)),
             )
             .child(
                 self.row().px(self.px(6.)).child(

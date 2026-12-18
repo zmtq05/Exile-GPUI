@@ -280,12 +280,7 @@ impl SettingsWindow {
                     Self::save_note_drafts,
                 ))
             });
-        let mut editor = div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(6., scale))
-            .child(widgets::settings_secondary(theme, scale).child(menu::HINT_OPEN))
-            .child(tabs);
+        let mut editor = div().flex().flex_col().gap(theme.px(6., scale)).child(tabs);
         if let Some(tab) = notes.tabs.get(notes.active_tab) {
             editor = editor
                 .child(row().when_some(self.note_inputs.first(), |row, input| {
