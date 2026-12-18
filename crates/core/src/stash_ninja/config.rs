@@ -6,19 +6,30 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// 상류처럼 게임마다 따로 둔다(상태 폴더가 게임별이다). 파일에는 적지 않고 읽은 뒤 정한다.
+    /// 새 탭의 기본 프로필, 폴더 묶음, 받을 수 있는 단위가 게임마다 다르다.
+    #[serde(skip)]
+    pub game: Game,
     /// 상류 `use global profiles`: 모든 탭이 공통 프로필 다섯 개를 쓴다.
     pub use_global: bool,
     pub global: [Profile; 5],
     pub tabs: BTreeMap<String, TabConfig>,
 }
 
-impl Default for Config {
-    fn default() -> Self {
+impl Config {
+    pub fn new(game: Game) -> Self {
         Self {
+            game,
             use_global: false,
-            global: default_profiles(Game::Poe2),
+            global: default_profiles(game),
             tabs: BTreeMap::new(),
         }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::new(Game::Poe2)
     }
 }
 
@@ -36,15 +47,21 @@ pub struct TabConfig {
     pub bookmarks: [BTreeMap<String, u32>; 5],
 }
 
-impl Default for TabConfig {
-    fn default() -> Self {
+impl TabConfig {
+    pub fn new(game: Game) -> Self {
         Self {
             gap: None,
             in_folder: false,
-            profiles: default_profiles(Game::Poe2),
+            profiles: default_profiles(game),
             bookmarking: false,
             bookmarks: Default::default(),
         }
+    }
+}
+
+impl Default for TabConfig {
+    fn default() -> Self {
+        Self::new(Game::Poe2)
     }
 }
 
@@ -121,10 +138,10 @@ impl ProfileText {
     }
 
     /// 상류 `Settings_stash2`의 `limits` 검사. 쉼표는 마침표로 읽고, 빈 칸은 값이 없다.
-    /// 하한은 상한보다 클 수 없다. 하나라도 받을 수 없으면 `None`이다.
-    pub fn parse(&self) -> Option<Profile> {
+    /// 하한은 상한보다 클 수 없다. PoE1은 엑잘 단위가 없다. 하나라도 받을 수 없으면 `None`이다.
+    pub fn parse(&self, game: Game) -> Option<Profile> {
         let profile = Profile {
-            unit: parse_unit(&self.unit)?,
+            unit: parse_unit(&self.unit, game)?,
             top: parse_limit(&self.top)?,
             bot: parse_limit(&self.bot)?,
         };
@@ -135,9 +152,9 @@ impl ProfileText {
     }
 
     /// 빨간 테두리로 보일 칸. 하한이 상한보다 크면 둘 다다.
-    pub fn invalid(&self, field: Field) -> bool {
+    pub fn invalid(&self, field: Field, game: Game) -> bool {
         match field {
-            Field::Unit => parse_unit(&self.unit).is_none(),
+            Field::Unit => parse_unit(&self.unit, game).is_none(),
             Field::Top | Field::Bot => {
                 let (Some(top), Some(bot)) = (parse_limit(&self.top), parse_limit(&self.bot))
                 else {
@@ -151,7 +168,17 @@ impl ProfileText {
 
 impl Config {
     pub fn tab(&self, id: &str) -> TabConfig {
-        self.tabs.get(id).cloned().unwrap_or_default()
+        self.tabs
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| TabConfig::new(self.game))
+    }
+
+    fn tab_mut(&mut self, id: &str) -> &mut TabConfig {
+        let game = self.game;
+        self.tabs
+            .entry(id.into())
+            .or_insert_with(|| TabConfig::new(game))
     }
 
     /// 그 탭이 쓰는 프로필 다섯 개.
@@ -169,7 +196,7 @@ impl Config {
         match edit {
             Edit::UseGlobal(on) => replace(&mut self.use_global, *on),
             Edit::Gap { tab, wider } => {
-                let entry = self.tabs.entry(tab.clone()).or_default();
+                let entry = self.tab_mut(tab);
                 let gap = entry.gap.unwrap_or_else(|| default_gap(tab));
                 // 상류는 0에서 더 줄이지 않는다.
                 if !wider && gap <= 0 {
@@ -183,24 +210,24 @@ impl Config {
                 .get_mut(tab)
                 .is_some_and(|t| t.gap.take().is_some()),
             Edit::Bookmarking(tab) => {
-                let entry = self.tabs.entry(tab.clone()).or_default();
+                let entry = self.tab_mut(tab);
                 entry.bookmarking = !entry.bookmarking;
                 true
             }
             Edit::Folder(tab) => {
                 let next = !self.tab(tab).in_folder;
-                for id in folder_group(tab) {
-                    self.tabs.entry(id.into()).or_default().in_folder = next;
+                for id in folder_group(self.game, tab) {
+                    self.tab_mut(id).in_folder = next;
                 }
                 true
             }
             Edit::Profile { scope, index, text } => {
-                let Some(next) = text.parse() else {
+                let Some(next) = text.parse(self.game) else {
                     return false;
                 };
                 let profiles = match scope {
                     Scope::Global => &mut self.global,
-                    Scope::Tab(tab) => &mut self.tabs.entry(tab.clone()).or_default().profiles,
+                    Scope::Tab(tab) => &mut self.tab_mut(tab).profiles,
                 };
                 profiles
                     .get_mut(*index)
@@ -274,11 +301,11 @@ fn parse_limit(text: &str) -> Option<Option<f64>> {
     text.parse::<f64>().ok().filter(|v| v.is_finite()).map(Some)
 }
 
-fn parse_unit(text: &str) -> Option<Option<Unit>> {
+fn parse_unit(text: &str, game: Game) -> Option<Option<Unit>> {
     match text.trim().to_ascii_lowercase().as_str() {
         "" => Some(None),
         "c" => Some(Some(Unit::Chaos)),
-        "e" => Some(Some(Unit::Exalted)),
+        "e" if game == Game::Poe2 => Some(Some(Unit::Exalted)),
         "d" => Some(Some(Unit::Divine)),
         "%" => Some(Some(Unit::Trend)),
         _ => None,

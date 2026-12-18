@@ -7,6 +7,7 @@ use crate::ui::{
     widgets,
 };
 use exile_core::{
+    game::Game,
     rune_ninja::parse_hex_rgb,
     settings::{SettingKey::*, StashNinjaSettings},
     stash_ninja::{
@@ -96,6 +97,11 @@ impl StashPage {
             text.set(input.field, input.entity.read(cx).text().to_owned());
         }
         text
+    }
+
+    /// 프로필 단위 검사가 게임마다 다르다(PoE1은 엑잘이 없다).
+    fn game(&self) -> Game {
+        self.config.as_ref().map_or(Game::Poe2, |c| c.game)
     }
 
     fn profiles(&self, scope: &Scope) -> Option<[Profile; 5]> {
@@ -198,7 +204,7 @@ impl SettingsWindow {
         }
         let text = page.text(index, cx);
         let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
-        if let Some(profile) = text.parse()
+        if let Some(profile) = text.parse(page.game())
             && last != Some(profile)
         {
             self.stash.sent[index] = Some(profile);
@@ -278,7 +284,7 @@ impl SettingsWindow {
         let width = theme.px(64., scale);
         let label_width = theme.px(110., scale);
         let cell = |input: &ProfileInput| {
-            let valid = !texts[input.index].invalid(input.field);
+            let valid = !texts[input.index].invalid(input.field, page.game());
             let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
             let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
             // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.

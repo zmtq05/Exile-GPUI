@@ -235,9 +235,9 @@ impl Render for View {
             .text_color(theme::STASH_WHITE)
             .text_size(self.text(f.small_font()));
         for b in &f.buttons {
-            let inset = 4.min(b.size / 4);
+            let inset = 4.min(b.width.min(b.height) / 4);
             root = root.child(
-                self.boxed(b.x, b.y, b.size, b.size)
+                self.boxed(b.x, b.y, b.width, b.height)
                     .border_color(theme::STASH_WHITE)
                     .bg(if b.active {
                         rgb(f.fill_color)
@@ -249,8 +249,8 @@ impl Render for View {
                             .absolute()
                             .left(self.px(inset))
                             .top(self.px(inset))
-                            .w(self.px(b.size - inset * 2))
-                            .h(self.px(b.size - inset * 2))
+                            .w(self.px(b.width - inset * 2))
+                            .h(self.px(b.height - inset * 2))
                             .border_1()
                             .border_color(theme::STASH_WHITE),
                     ),
