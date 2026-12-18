@@ -101,7 +101,6 @@ impl SettingsWindow {
                     .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
                     .child("/hideout (고정)"),
             )
-            .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
             .children(
                 list.iter()
                     .enumerate()
@@ -238,7 +237,6 @@ impl SettingsWindow {
             .flex_col()
             .w_full()
             .gap(theme.px(4., scale))
-            .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
             .children(list.iter().enumerate().map(|(i, cmd)| {
                 let prefix = format!("settings-custom-{i}");
                 let selector = format!("{prefix}:{cmd}");

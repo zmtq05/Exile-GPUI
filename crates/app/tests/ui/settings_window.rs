@@ -2407,7 +2407,6 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
             && add.bottom() <= opened.cx.debug_bounds("character-slot-1").unwrap().top()
     );
     assert!(add.right() <= gpui::px(780.));
-    assert!(opened.shows("character-menu-hint"));
     for selector in [
         "character-duplicate-guide",
         "character-copy-pob",

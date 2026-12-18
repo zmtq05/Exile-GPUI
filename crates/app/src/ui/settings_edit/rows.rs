@@ -326,7 +326,6 @@ impl SettingsWindow {
             .flex_col()
             .w_full()
             .gap(theme.px(3., scale))
-            .child(widgets::settings_secondary(theme, scale).child(menu::HINT))
             .children(names.iter().enumerate().map(|(index, name)| {
                 let prefix = format!("settings-game_exe_names-{index}");
                 let dragged = DraggedRow::new("settings-game_exe_names", index, single_line(name));
