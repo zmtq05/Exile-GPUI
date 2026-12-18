@@ -265,20 +265,20 @@ impl Coordinator {
     /// 룬 닌자를 켜거나 리그를 바꾸면 PoE2에 붙어 있을 때 시세를 다시 불러온다. 끄면 진행 중인 인식을 멈춘다.
     fn apply_rune_ninja(&mut self, cx: &mut AsyncApp, previous: &Settings) {
         let next = &self.settings.rune_ninja;
-        if (!next.enabled && previous.rune_ninja.enabled)
-            || previous.rune_ninja.ocr_language != next.ocr_language
-        {
-            self.rune_ninja.clear_ocr_cache();
-        }
         if !next.enabled {
             if previous.rune_ninja.enabled {
                 self.rune_ninja.cancel(cx);
+                self.rune_ninja.clear_ocr_cache();
                 // 앞서 보낸 디스크·시세 조회 결과가 새 조회를 시작하지 않게 한다.
                 self.rune_ninja.request += 1;
                 self.rune_ninja.loading = false;
                 self.rune_ninja.cache.in_flight = false;
             }
             return;
+        }
+        if previous.rune_ninja.ocr_language != next.ocr_language {
+            self.rune_ninja.reset_scan(cx);
+            self.rune_ninja.clear_ocr_cache();
         }
         if (!previous.rune_ninja.enabled || previous.rune_ninja.league != next.league)
             && self.attached.is_some()
