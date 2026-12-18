@@ -159,11 +159,11 @@ impl Coordinator {
                 continue;
             }
             if let MenuInput::Hook {
-                event: HookEvent::StashKey { id, key },
+                event: HookEvent::StashKey { id, key, cursor },
                 ..
             } = event
             {
-                self.handle_stash_key(cx, id, key);
+                self.handle_stash_key(cx, id, key, cursor);
                 continue;
             }
             if let MenuInput::Hook {
@@ -767,6 +767,10 @@ impl Coordinator {
                 }
                 MenuInput::StashNinjaDisk(id, cache, config) => {
                     self.handle_stash_disk(cx, id, cache, config);
+                    continue;
+                }
+                MenuInput::StashNinjaRegexCopied(result) => {
+                    self.handle_stash_regex_copied(result);
                     continue;
                 }
                 MenuInput::StashNinjaEdit(edit) => {

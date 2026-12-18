@@ -553,13 +553,29 @@ impl Coordinator {
     }
 
     /// Shift/Ctrl+1~5는 북마크 묶음을 고르고, Space와 왼쪽 Alt는 커서 아래 아이템을 더하고 뺀다.
-    pub(super) fn handle_stash_key(&mut self, cx: &mut AsyncApp, id: u64, key: StashKey) {
+    /// `cursor`는 키를 누른 때의 커서다. 마지막 커서 확인 뒤에 칸을 옮겼어도 누른 칸을 고친다.
+    pub(super) fn handle_stash_key(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: u64,
+        key: StashKey,
+        cursor: Option<PhysicalPoint>,
+    ) {
+        let Some(origin) = self.attached.as_ref().map(|a| (a.rect.x, a.rect.y)) else {
+            return;
+        };
         let Some(open) = self.stash.open.as_ref().filter(|o| o.id == id) else {
             return;
         };
         let tab = open.tab.id().to_owned();
-        let item = open
-            .hover
+        let item = cursor
+            .and_then(|p| {
+                let client = PhysicalPoint {
+                    x: p.x - origin.0,
+                    y: p.y - origin.1,
+                };
+                view::hover_at(&open.tab.slots, client, open.tab.height, open.tab.offset)
+            })
             .and_then(|i| open.tab.slots[i].item_name())
             .map(str::to_owned);
         if !self.stash.config_loaded || !self.stash.config.tab(&tab).bookmarking {
@@ -607,12 +623,32 @@ impl Coordinator {
                 .iter()
                 .map(|n| exile_core::stash_ninja::local_name(&pack.items, n)),
         );
-        cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(regex)));
-        self.windows.notices.push(UiNotice::new(
-            "stash-regex",
-            "북마크 정규식을 클립보드에 복사했습니다.",
-            NoticeLevel::Info,
-        ));
+        // 다른 프로그램이 클립보드를 잡고 있으면 실패할 수 있어 결과를 받아 알린다.
+        let tx = self.menu_tx.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let result = exile_platform::clipboard::write_text(&regex)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string());
+                let _ = tx.try_send(MenuInput::StashNinjaRegexCopied(result));
+            })
+            .detach();
+    }
+
+    pub(super) fn handle_stash_regex_copied(&mut self, result: Result<(), String>) {
+        let (text, level) = match result {
+            Ok(()) => (
+                "북마크 정규식을 클립보드에 복사했습니다.".to_owned(),
+                NoticeLevel::Info,
+            ),
+            Err(e) => (
+                format!("북마크 정규식을 복사하지 못했습니다: {e}"),
+                NoticeLevel::Error,
+            ),
+        };
+        self.windows
+            .notices
+            .push(UiNotice::new("stash-regex", text, level));
     }
 
     fn close_stash_window(&mut self, cx: &mut AsyncApp) -> Option<usize> {

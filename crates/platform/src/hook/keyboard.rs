@@ -315,9 +315,13 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             && let Some(verdict) = state.dispatcher.take_stash_key(event, &mut accepts_input)
         {
             if verdict.consume {
+                let cursor = (key == StashKey::Add)
+                    .then(crate::mouse_pos::cursor_physical)
+                    .flatten();
                 state.emit(HookEvent::StashKey {
                     id: stash_keys.id,
                     key,
+                    cursor,
                 });
             }
             Some(verdict)
@@ -363,6 +367,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             state.emit(HookEvent::StashKey {
                 id: stash_keys.id,
                 key: StashKey::Remove,
+                cursor: crate::mouse_pos::cursor_physical(),
             });
         }
         if let Some((row, generation)) = verdict.acquire_digit {

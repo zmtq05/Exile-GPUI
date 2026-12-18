@@ -588,7 +588,8 @@ fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
             rx.try_recv(),
             Ok(HookEvent::StashKey {
                 id: 41,
-                key: StashKey::Bookmark(set)
+                key: StashKey::Bookmark(set),
+                cursor: None,
             })
         );
         assert!(key_input(digit, true, 102), "자동 반복도 막는다");
@@ -612,25 +613,27 @@ fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
     keys.item = true;
     controls.watch_stash_keys(keys);
     assert!(key_input(SPACE_SCAN, true, 120));
-    assert_eq!(
+    assert!(matches!(
         rx.try_recv(),
         Ok(HookEvent::StashKey {
             id: 41,
-            key: StashKey::Add
+            key: StashKey::Add,
+            ..
         })
-    );
+    ));
     assert!(key_input(SPACE_SCAN, false, 121));
     assert!(
         !key_input(LEFT_ALT_SCAN, true, 122),
         "왼쪽 Alt는 게임에도 간다"
     );
-    assert_eq!(
+    assert!(matches!(
         rx.try_recv(),
         Ok(HookEvent::StashKey {
             id: 41,
-            key: StashKey::Remove
+            key: StashKey::Remove,
+            ..
         })
-    );
+    ));
     assert!(!key_input(LEFT_ALT_SCAN, true, 123));
     assert!(rx.try_recv().is_err(), "누르고 있는 Alt는 한 번만 알린다");
     assert!(!key_input(LEFT_ALT_SCAN, false, 124));

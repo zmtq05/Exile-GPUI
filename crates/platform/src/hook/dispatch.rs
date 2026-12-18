@@ -107,9 +107,12 @@ pub enum HookEvent {
     OverlayEscape {
         id: u64,
     },
+    /// `cursor`는 Space와 왼쪽 Alt를 누른 때의 커서(화면 물리 좌표)다. 처리할 때가 아니라
+    /// 누른 때의 칸을 고르려고 함께 보낸다.
     StashKey {
         id: u64,
         key: StashKey,
+        cursor: Option<exile_core::geometry::PhysicalPoint>,
     },
     GemCutAlt {
         id: u64,
