@@ -4,7 +4,7 @@ use exile_app::{dirs::AppDirs, logging::RotatingWriter};
 use exile_core::game::Game;
 
 #[test]
-fn rotates_after_limit() {
+fn replaces_old_backup() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.log");
     let mut writer = RotatingWriter::open(path.clone(), 100).unwrap();
@@ -12,15 +12,9 @@ fn rotates_after_limit() {
     writer.write_all(&[b'b'; 60]).unwrap();
     writer.flush().unwrap();
     assert_eq!(fs::read(dir.path().join("app.log.1")).unwrap(), [b'a'; 60]);
-    assert_eq!(fs::read(path).unwrap(), [b'b'; 60]);
-}
+    assert_eq!(fs::read(&path).unwrap(), [b'b'; 60]);
 
-#[test]
-fn replaces_old_backup() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("app.log");
-    let mut writer = RotatingWriter::open(path.clone(), 100).unwrap();
-    for byte in b"abcd" {
+    for byte in b"cd" {
         writer.write_all(&[*byte; 60]).unwrap();
     }
     writer.flush().unwrap();

@@ -730,10 +730,6 @@ impl Session {
         )
     }
 
-    pub fn patch_state(&self) -> &PatchState {
-        &self.patch
-    }
-
     pub fn apply_log_status(&mut self, status: LogStatus) -> bool {
         if self.log_status == status {
             return false;

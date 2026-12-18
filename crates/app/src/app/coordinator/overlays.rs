@@ -954,7 +954,13 @@ mod tests {
 
     #[test]
     fn queued_overlay_waits_for_foreground_and_consumes_the_request_once() {
-        let mut slot = OverlaySlot::<()>::Queued;
+        let mut slot = OverlaySlot::<()>::default();
+        assert!(matches!(slot, OverlaySlot::Closed));
+        assert_eq!(
+            slot.request_tray_toggle(|| Some(false)),
+            OverlayToggle::None
+        );
+        assert!(slot.is_queued());
         assert!(!slot.take_queued(|| false));
         assert!(slot.is_queued());
         assert!(slot.take_queued(|| true));

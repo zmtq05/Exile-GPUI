@@ -23,11 +23,6 @@ impl SettingsWindow {
             cx.notify();
         }
     }
-    pub fn with_character_modal(mut self, modal: CharacterModal, cx: &mut Context<Self>) -> Self {
-        self.open_character_modal(modal, cx);
-        self
-    }
-
     pub(super) fn character_modal(
         &self,
         window: &Window,

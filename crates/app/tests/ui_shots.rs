@@ -36,21 +36,51 @@ use exile_app::{
 };
 use exile_core::{
     cheatsheets::SheetTab,
-    geometry::{PhysicalRect, PhysicalSize},
+    geometry::PhysicalSize,
     layouts::{LayoutPick, ZoneFile, zone_files},
     log::LogEvent,
     settings::{Hotkey, SettingKey, Settings},
 };
 #[cfg(windows)]
-use exile_platform::{Hwnd, window as native_window};
+use exile_platform::window as native_window;
 use gpui::{
-    App, AppContext as _, AsyncApp, Context, Entity, PlatformInput, Render, ScrollDelta,
-    ScrollEvent, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, point, px,
+    App, AppContext as _, AsyncApp, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, Window, WindowBackgroundAppearance, WindowKind, WindowOptions, point, px,
 };
-#[cfg(windows)]
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const FONT_SIZE: u8 = 14;
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let position = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing click target {selector}"))
+        .center();
+    cx.update(|window, cx| dispatch_click(window, cx, position));
+}
+
+fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        cx,
+    );
+    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
+    window.draw(cx).clear(cx);
+}
 const SETTINGS: [SettingsSection; 10] = [
     SettingsSection::General,
     SettingsSection::Advanced,
@@ -127,7 +157,7 @@ fn capture_ui() -> Result<()> {
         native_window::settings_work_area(None)?.0
     };
     #[cfg(not(windows))]
-    let work = PhysicalRect {
+    let work = exile_core::geometry::PhysicalRect {
         x: 0,
         y: 0,
         width: 1920,
@@ -140,17 +170,16 @@ fn capture_ui() -> Result<()> {
     );
     let rect = settings_rect(work, settings_content, None);
     let settings_size = (rect.width, rect.height);
-    let mut gallery = Gallery {
-        out,
-        #[cfg(windows)]
-        origin: (work.x + 32, work.y + 32),
-        filtering: !only.is_empty(),
-        only,
-        failed: 0,
-    };
     let result = Rc::new(Cell::new(None));
     let finished = result.clone();
-    let start = move |cx: &mut App| {
+    let start = move |cx: &mut App, bounds_context| {
+        let mut gallery = Gallery {
+            out,
+            bounds_context,
+            filtering: !only.is_empty(),
+            only,
+            failed: 0,
+        };
         let fonts = cx.text_system().all_font_names();
         cx.set_global(Theme {
             font_family: font_family(&fonts).into(),
@@ -285,20 +314,29 @@ fn capture_ui() -> Result<()> {
                 .await;
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
-                    .shot(cx, name, settings_size, |window, cx| {
-                        let view = SettingsWindow::new(
-                            settings.clone(),
-                            model.clone(),
-                            fonts.clone(),
-                            SettingsSection::Guide,
-                            window,
-                            cx,
-                        )
-                        .with_guide_tab(exile_app::ui::settings_window::GuideTab::Character, cx);
-                        if gems {
-                            view.with_character_modal(exile_app::ui::character_settings::CharacterModal::Gems, cx)
-                        } else { view }
-                    })
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::Guide,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, "settings-guide-tab-character");
+                            assert!(cx.debug_bounds("character-open-gems").is_some());
+                            if gems {
+                                click(cx, "character-open-gems");
+                                assert!(cx.debug_bounds("character-gems-modal").is_some());
+                            }
+                        },
+                    )
                     .await;
             }
             for (name, key, current, press) in [
@@ -390,11 +428,20 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "pob-notes", (440, 300), |_, cx| {
-                    let mut view = PobNotesView::new(model.clone(), cx).with_expanded();
-                    view.set_limits(PhysicalSize { width: 440, height: 300 }, cx);
-                    view
-                })
+                .interactive_shot(
+                    cx,
+                    "pob-notes",
+                    (440, 300),
+                    |_, cx| {
+                        let mut view = PobNotesView::new(model.clone(), cx);
+                        view.set_limits(PhysicalSize { width: 440, height: 300 }, cx);
+                        view
+                    },
+                    |view, cx| {
+                        click(cx, "pob-notes-toggle");
+                        assert!(cx.update(|_, cx| view.read(cx).expanded()));
+                    },
+                )
                 .await;
             gallery
                 .shot(
@@ -420,28 +467,26 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .prepared_shot(
+                .interactive_shot(
                     cx,
                     "map-tracker-stats",
                     (432, 430),
                     |_, _| MapTrackerView::new(fixtures::map_tracker()),
-                    |view, _, cx| view.update(cx, |view, cx| view.show_map_stats(cx)),
-                )
-                .await;
-            gallery
-                .shot(
-                    cx,
-                    "item-menu",
-                    (ItemMenuWindow::width(FONT_SIZE, 640), 192),
-                    |_, _| {
-                        ItemMenuWindow::new(vec![
-                            "아이템 위키".into(),
-                            "거래소 검색".into(),
-                            "빌드 참고".into(),
-                        ])
-                        .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()])
+                    |_, cx| {
+                        click(cx, "map-tracker-tab-maps");
+                        assert!(cx.debug_bounds("map-tracker-maps-header").is_some());
                     },
                 )
+                .await;
+            let item_menu = ItemMenuWindow::new(vec![
+                "아이템 위키".into(),
+                "거래소 검색".into(),
+                "빌드 참고".into(),
+            ])
+            .with_notes(vec!["몬스터 타락 시 특수 에센스로 변환 가능".into()]);
+            let item_menu_size = item_menu.layout().physical_size(FONT_SIZE, 640);
+            gallery
+                .shot(cx, "item-menu", item_menu_size, |_, _| item_menu)
                 .await;
             gallery
                 .shot(
@@ -621,7 +666,7 @@ fn capture_ui() -> Result<()> {
                                         cx,
                                     )
                                 },
-                                |_, _, _| {},
+                                |_, _| {},
                             )
                             .await
                     }
@@ -692,11 +737,6 @@ fn capture_ui() -> Result<()> {
         })
         .detach();
     };
-    #[cfg(windows)]
-    gpui_platform::application()
-        .with_quit_mode(gpui::QuitMode::Explicit)
-        .run(start);
-    #[cfg(not(windows))]
     run_headless(start, &result)?;
     let failed = result
         .take()
@@ -782,17 +822,31 @@ fn font_family(installed: &[String]) -> &'static str {
 
 const LINUX_FONT_FAMILY: &str = "Noto Sans CJK KR";
 
-#[cfg(not(windows))]
-fn run_headless(start: impl FnOnce(&mut App), finished: &Cell<Option<usize>>) -> Result<()> {
+fn run_headless(
+    start: impl FnOnce(&mut App, TestAppContext),
+    finished: &Cell<Option<usize>>,
+) -> Result<()> {
     use std::{collections::HashSet, sync::Arc};
 
+    #[cfg(not(windows))]
     let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new(LINUX_FONT_FAMILY));
-    let mut cx = gpui::HeadlessAppContext::with_platform(
-        text_system,
-        Arc::new(()),
-        gpui_platform::current_headless_renderer,
-    );
-    cx.update(start);
+    #[cfg(windows)]
+    let platform = gpui_platform::current_platform(false);
+    #[cfg(windows)]
+    let text_system = platform.text_system();
+    #[cfg(windows)]
+    futures::executor::block_on(platform.request_windowing(gpui::WindowingRequest::Windowed(
+        gpui::GraphicalEnvironment::detect(),
+    )))?;
+    #[cfg(windows)]
+    let renderer = move || WindowsShotRenderer::create(&*platform);
+    #[cfg(not(windows))]
+    let renderer = gpui_platform::current_headless_renderer;
+
+    let mut cx = gpui::HeadlessAppContext::with_platform(text_system, Arc::new(()), renderer);
+    let mut bounds_context = TestAppContext::single();
+    bounds_context.app = cx.app.clone();
+    cx.update(|cx| start(cx, bounds_context));
     let mut scaled = HashSet::new();
     for _ in 0..100_000 {
         cx.run_until_parked();
@@ -812,8 +866,7 @@ fn run_headless(start: impl FnOnce(&mut App), finished: &Cell<Option<usize>>) ->
 
 struct Gallery {
     out: PathBuf,
-    #[cfg(windows)]
-    origin: (i32, i32),
+    bounds_context: TestAppContext,
     filtering: bool,
     only: BTreeSet<String>,
     failed: usize,
@@ -854,6 +907,24 @@ impl Gallery {
         prepare: impl FnOnce(&Entity<V>, &mut Window, &mut App),
     ) {
         if self.select(name) {
+            let result = self
+                .capture(cx, name, size, build, |view, cx| {
+                    cx.update(|window, cx| prepare(view, window, cx));
+                })
+                .await;
+            self.report(name, result);
+        }
+    }
+
+    async fn interactive_shot<V: Render + 'static>(
+        &mut self,
+        cx: &mut AsyncApp,
+        name: &str,
+        size: (u32, u32),
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+        prepare: impl FnOnce(&Entity<V>, &mut VisualTestContext),
+    ) {
+        if self.select(name) {
             let result = self.capture(cx, name, size, build, prepare).await;
             self.report(name, result);
         }
@@ -865,14 +936,8 @@ impl Gallery {
         name: &str,
         (width, height): (u32, u32),
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-        prepare: impl FnOnce(&Entity<V>, &mut Window, &mut App),
+        prepare: impl FnOnce(&Entity<V>, &mut VisualTestContext),
     ) -> Result<PathBuf> {
-        // The pinned VisualTestAppContext is macOS-only. DirectX can read the
-        // scene back on Windows even when the native window stays hidden.
-        // Linux test windows take their client size from the requested bounds.
-        #[cfg(windows)]
-        let window_bounds = None;
-        #[cfg(not(windows))]
         let window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds {
             origin: point(px(0.), px(0.)),
             size: gpui::size(px(width as f32), px(height as f32)),
@@ -899,17 +964,17 @@ impl Gallery {
             )
         })?;
         let captured = async {
-            #[cfg(windows)]
-            self.place(cx, window.into(), (width, height))?;
             cx.background_executor()
                 .timer(Duration::from_millis(64))
                 .await;
-            cx.update_window(window.into(), |root, window, cx| {
+            let view = cx.update_window(window.into(), |root, window, cx| {
                 window.draw(cx).clear(cx);
-                let view = root
-                    .downcast::<V>()
-                    .map_err(|_| anyhow!("unexpected root view"))?;
-                prepare(&view, window, cx);
+                root.downcast::<V>()
+                    .map_err(|_| anyhow!("unexpected root view"))
+            })??;
+            let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);
+            prepare(&view, &mut visual);
+            cx.update_window(window.into(), |_, window, cx| {
                 // A requested scroll lands in the next layout, so lay out once more.
                 window.draw(cx).clear(cx);
                 window.draw(cx).clear(cx);
@@ -945,36 +1010,88 @@ impl Gallery {
 }
 
 #[cfg(windows)]
-impl Gallery {
-    fn place(
-        &self,
-        cx: &mut AsyncApp,
-        window: gpui::AnyWindowHandle,
-        (width, height): (u32, u32),
-    ) -> Result<()> {
-        let hwnd = cx.update_window(window, |_, window, _| -> Result<_> {
-            let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
-                bail!("expected a Win32 window");
-            };
-            Ok(Hwnd(handle.hwnd.get()))
-        })??;
-        let (x, y) = self.origin;
-        // Moving onto the primary monitor can change the native frame at its DPI.
+struct WindowsShotRenderer(Box<dyn gpui::PlatformWindow>);
+
+#[cfg(windows)]
+impl WindowsShotRenderer {
+    fn create(
+        platform: &dyn gpui::Platform,
+    ) -> Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>> {
+        // Use a hidden DirectX window as the renderer for the same scene whose
+        // layout and selectors the headless GPUI window exposes.
+        let handle = gpui::WindowHandle::<gpui::Empty>::new(gpui::WindowId::from(0));
+        let window = platform.open_window(
+            handle.into(),
+            gpui::WindowParams {
+                bounds: gpui::Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: gpui::size(px(1.), px(1.)),
+                },
+                kind: WindowKind::PopUp,
+                titlebar: None,
+                is_movable: false,
+                app_owns_titlebar_drag: false,
+                is_resizable: false,
+                is_minimizable: false,
+                focus: false,
+                show: false,
+                icon: None,
+                display_id: None,
+                app_id: None,
+                window_min_size: None,
+            },
+        )?;
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        Ok(Some(Box::new(Self(window))))
+    }
+}
+
+#[cfg(windows)]
+impl gpui::PlatformHeadlessRenderer for WindowsShotRenderer {
+    fn render_scene_to_image(
+        &mut self,
+        scene: &gpui::Scene,
+        size: gpui::Size<gpui::DevicePixels>,
+    ) -> Result<image::RgbaImage> {
+        use exile_platform::{Hwnd, window as native_window};
+        use raw_window_handle::RawWindowHandle;
+
+        let RawWindowHandle::Win32(handle) = self.0.window_handle()?.as_raw() else {
+            bail!("expected a Win32 window");
+        };
+        let hwnd = Hwnd(handle.hwnd.get());
         for _ in 0..2 {
             let outer = native_window::outer_rect(hwnd).context("measure hidden native window")?;
             let (frame_w, frame_h) = native_window::settings_frame(hwnd, outer)?;
-            let target = PhysicalRect {
-                x,
-                y,
-                width: width + frame_w,
-                height: height + frame_h,
+            let target = exile_core::geometry::PhysicalRect {
+                width: u32::try_from(size.width.0)? + frame_w,
+                height: u32::try_from(size.height.0)? + frame_h,
+                ..outer
             };
             if outer == target {
                 break;
             }
             native_window::place_now(hwnd, target)?;
         }
+        let image = self.0.render_to_image(scene)?;
+        let (width, height) = (u32::try_from(size.width.0)?, u32::try_from(size.height.0)?);
+        ensure!(
+            image.width() >= width && image.height() >= height,
+            "DirectX surface is smaller than the GPUI viewport"
+        );
+        if image.dimensions() == (width, height) {
+            return Ok(image);
+        }
+        // Windows can clamp the backing window to a minimum size.
+        Ok(image::imageops::crop_imm(&image, 0, 0, width, height).to_image())
+    }
+
+    fn render_scene(&mut self, _: &gpui::Scene, _: gpui::Size<gpui::DevicePixels>) -> Result<()> {
         Ok(())
+    }
+
+    fn sprite_atlas(&self) -> std::sync::Arc<dyn gpui::PlatformAtlas> {
+        self.0.sprite_atlas()
     }
 }
 

@@ -388,6 +388,7 @@ fn gpui_pinned_rev_matches_lockfile() {
     let root = repo_root();
     let workspace_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
 
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
     let mut pinned: Option<String> = None;
     for crate_name in [
         "gpui",
@@ -405,17 +406,25 @@ fn gpui_pinned_rev_matches_lockfile() {
         if let Some(prev) = &pinned {
             assert_eq!(&rev, prev, "all Zed crates must share one pinned rev");
         }
+        let name = format!("name = \"{crate_name}\"");
+        let source =
+            format!("source = \"git+https://github.com/zed-industries/zed?rev={rev}#{rev}\"");
+        let mut packages = lock
+            .split("[[package]]")
+            .filter(|block| block.lines().any(|line| line.trim() == name));
+        let package = packages
+            .next()
+            .unwrap_or_else(|| panic!("Cargo.lock is missing {crate_name}"));
+        assert!(
+            packages.next().is_none(),
+            "Cargo.lock lists {crate_name} twice"
+        );
+        assert!(
+            package.lines().any(|line| line.trim() == source),
+            "Cargo.lock must resolve {crate_name} to pinned Zed commit {rev}"
+        );
         pinned = Some(rev);
     }
-    let pinned = pinned.unwrap();
-
-    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
-    let expected_source =
-        format!("source = \"git+https://github.com/zed-industries/zed?rev={pinned}#{pinned}\"");
-    assert!(
-        lock.contains(&expected_source),
-        "Cargo.lock must resolve gpui to pinned Zed commit {pinned}"
-    );
 }
 
 #[test]
@@ -651,7 +660,13 @@ fn cfg_test_items_do_not_hide_following_production_code() {
         }
 
         #[cfg(test)]
+        #[path = "external_tests.rs"]
         mod external_tests;
+
+        #[cfg(test)]
+        mod inline_tests {
+            fn fake() { MA_NOACTIVATEANDEAT; }
+        }
 
         fn after_impl() {
             cx.update(|cx| { window::show(hwnd); });
@@ -666,15 +681,8 @@ fn cfg_test_items_do_not_hide_following_production_code() {
     assert_eq!(find_sync_win32_reentrancy_violations(&stripped).len(), 1);
     assert!(stripped.contains("fn after_impl()"));
 
-    let root = repo_root();
-    let guide = strip_comments_strings_and_tests(
-        &fs::read_to_string(root.join("crates/app/src/session/guide.rs")).unwrap(),
-    );
-    assert!(guide.contains("fn build_display("));
-    let send = strip_comments_strings_and_tests(
-        &fs::read_to_string(root.join("crates/platform/src/send.rs")).unwrap(),
-    );
-    assert!(send.contains("fn send_inputs("));
+    assert!(!stripped.contains("external_tests"));
+    assert!(!stripped.contains("inline_tests"));
 }
 
 fn literal_value(text: &str) -> std::borrow::Cow<'_, str> {

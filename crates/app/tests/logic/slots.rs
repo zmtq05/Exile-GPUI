@@ -237,20 +237,6 @@ fn failed_import_creates_no_new_slot() {
 }
 
 #[test]
-fn switch_does_not_cancel_other_slots_latest_import() {
-    let mut s = session(BTreeMap::new(), 1);
-    let second = add(&mut s);
-    let first = s.begin_import(ImportTarget::Current).unwrap();
-    s.select_slot(second).unwrap();
-    assert!(s.finish_import(first, Ok(imported()), "first"));
-    assert_eq!(s.active_slot(), second);
-    assert_eq!(
-        s.slot_state(1).unwrap().pob.as_ref().unwrap().imported_at,
-        "first"
-    );
-}
-
-#[test]
 fn newer_format_slot_cannot_be_deleted_or_overwritten() {
     let home = tempfile::tempdir().unwrap();
     let path = slot_path(home.path(), 1).unwrap();

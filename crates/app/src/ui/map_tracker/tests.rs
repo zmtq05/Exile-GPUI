@@ -44,13 +44,6 @@ fn mouse_click(
     cx.run_until_parked();
 }
 
-#[test]
-fn maps_per_hour_uses_completed_runs_and_tracked_seconds() {
-    assert_eq!(maps_per_hour(2, 0), None);
-    assert_eq!(maps_per_hour(0, 1800), None);
-    assert_eq!(maps_per_hour(2, 1800).as_deref(), Some("4.0"));
-}
-
 fn completed_run() -> MapRunRecord {
     MapRunRecord {
         started_at: "2026-01-01T00:00:00Z".into(),
@@ -109,7 +102,16 @@ fn hourly_cell_reads_maps_per_hour_and_a_dash_before_the_first_map() {
     assert!(cx.debug_bounds("map-tracker-mph-value:4.0").is_some());
 
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let (_, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            stats: MapSessionStats {
+                total_secs: 1800,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
     assert!(cx.debug_bounds("map-tracker-mph-value:—").is_some());
 }
 

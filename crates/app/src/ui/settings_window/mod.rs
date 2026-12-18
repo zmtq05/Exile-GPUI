@@ -822,17 +822,6 @@ impl SettingsWindow {
         self
     }
 
-    pub fn with_guide_tab(mut self, tab: GuideTab, cx: &mut Context<Self>) -> Self {
-        self.section.guide_tab = tab;
-        self.character.update(cx, |view, cx| match tab {
-            GuideTab::General => {}
-            GuideTab::Character => {
-                view.set_mode(super::character_settings::CharacterViewMode::Character, cx)
-            }
-        });
-        self
-    }
-
     fn enter_search(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);
         self.search.enter(
@@ -844,10 +833,6 @@ impl SettingsWindow {
 
     pub fn live(&self) -> &LiveSettings {
         &self.live
-    }
-
-    pub fn font_names(&self) -> &[SharedString] {
-        &self.fonts
     }
 }
 

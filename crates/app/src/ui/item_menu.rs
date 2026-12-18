@@ -165,10 +165,6 @@ impl ItemMenuWindow {
         self.layout().physical_size(font_size, client_width)
     }
 
-    pub fn width(font_size: u8, client_width: u32) -> u32 {
-        Self::width_for(240, font_size, client_width)
-    }
-
     fn width_for(base: u32, font_size: u8, client_width: u32) -> u32 {
         (base * u32::from(font_size)).div_ceil(14).min(client_width)
     }

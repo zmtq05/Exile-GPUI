@@ -135,7 +135,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crash_marker_stays_until_the_notice_is_shown() {
+    fn crash_marker_exists_preserves_marker_until_explicitly_cleared() {
         let logs = tempfile::tempdir().unwrap();
         assert!(!crash_marker_exists(logs.path()));
         record_crash(logs.path());

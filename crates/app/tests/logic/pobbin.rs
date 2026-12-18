@@ -538,16 +538,14 @@ fn other_slot_selection_does_not_retarget_result() {
     assert!(session.finish_import(first, completed(first_task), "first"));
     assert_eq!(session.active_slot(), second.slot);
     assert_eq!(session.slot_state(second.slot).unwrap(), &second_state);
-    assert_eq!(
-        session
-            .slot_state(first.slot)
-            .unwrap()
-            .pob
-            .as_ref()
-            .unwrap()
-            .raw,
-        CODE
-    );
+    let pob = session
+        .slot_state(first.slot)
+        .unwrap()
+        .pob
+        .as_ref()
+        .unwrap();
+    assert_eq!(pob.raw, CODE);
+    assert_eq!(pob.imported_at, "first");
 }
 
 #[test]
