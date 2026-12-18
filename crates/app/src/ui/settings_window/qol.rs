@@ -20,6 +20,14 @@ impl SettingsWindow {
             TextInputEvent::Submit => this.add_alarm_preset(cx),
         })
         .detach();
+        self.timer_name_input = cx.new(|cx| TextInput::new("", cx));
+        self.timer_time_input = cx.new(|cx| TextInput::new("", cx));
+        for input in [&self.timer_name_input, &self.timer_time_input] {
+            cx.subscribe(input, |this, _, event, cx| match event {
+                TextInputEvent::Submit => this.add_named_timer(cx),
+            })
+            .detach();
+        }
         self.refresh_note_inputs(cx);
     }
 
@@ -89,6 +97,43 @@ impl SettingsWindow {
         }) {
             self.preset_input
                 .update(cx, |input, cx| input.set_text("", cx));
+        }
+    }
+
+    fn add_named_timer(&mut self, cx: &mut Context<Self>) {
+        if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
+            return;
+        }
+        let name = notepad::timer_name(self.timer_name_input.read(cx).text());
+        if name.is_empty() {
+            self.qol_error = Some("타이머 이름을 입력하세요.".into());
+            cx.notify();
+            return;
+        }
+        let Some(secs) = notepad::parse_alarm_time(self.timer_time_input.read(cx).text()) else {
+            self.qol_error = Some(
+                "시간은 초(90), 분:초(5:00), 시:분:초(1:30:00)로 12시간까지 입력하세요.".into(),
+            );
+            cx.notify();
+            return;
+        };
+        let notes = &self.qol.read(cx).notes;
+        if notes.timers.len() >= notepad::MAX_SAVED_TIMERS
+            && !notes.timers.iter().any(|timer| timer.name == name)
+        {
+            self.qol_error = Some(format!(
+                "타이머는 {}개까지 저장합니다. 하나를 지운 뒤 추가하세요.",
+                notepad::MAX_SAVED_TIMERS
+            ));
+            cx.notify();
+            return;
+        }
+        if self.edit_qol(cx, |notes| {
+            notes.save_timer(&name, secs);
+        }) {
+            for input in [&self.timer_name_input, &self.timer_time_input] {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            }
         }
     }
 
@@ -361,6 +406,50 @@ impl SettingsWindow {
                                 notes.alarm_presets_mins = DEFAULT_PRESETS.into()
                             });
                         },
+                    )),
+            )
+            .child(row().flex_wrap().children(notes.timers.iter().map(|timer| {
+                let name = timer.name.clone();
+                self.qol_button(
+                    format!("qol-delete-timer-{name}"),
+                    format!(
+                        "{name} {} {}",
+                        notepad::duration_label(timer.total_secs),
+                        theme::glyph::CLOSE
+                    ),
+                    alarm,
+                    scale,
+                    cx,
+                    move |this, cx| {
+                        this.edit_qol(cx, |notes| notes.delete_timer(&name));
+                    },
+                )
+            })))
+            .child(
+                row()
+                    .child("이름 붙인 타이머")
+                    .child(self.qol_input(
+                        "qol-timer-name-input".into(),
+                        &self.timer_name_input,
+                        alarm,
+                        scale,
+                        cx,
+                    ))
+                    .child("시간 (5:00)")
+                    .child(self.qol_input(
+                        "qol-timer-time-input".into(),
+                        &self.timer_time_input,
+                        alarm,
+                        scale,
+                        cx,
+                    ))
+                    .child(self.qol_button(
+                        "qol-add-timer",
+                        action::ADD,
+                        alarm,
+                        scale,
+                        cx,
+                        Self::add_named_timer,
                     )),
             )
             .when_some(

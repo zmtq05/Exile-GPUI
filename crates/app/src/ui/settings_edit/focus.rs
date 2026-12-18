@@ -93,7 +93,12 @@ impl SettingsWindow {
             .chain(self.edits.fields().map(|field| &field.entity))
             .chain(self.search.inputs())
             .chain(self.note_inputs.iter())
-            .chain([&self.preset_input, &self.preset_name])
+            .chain([
+                &self.preset_input,
+                &self.timer_name_input,
+                &self.timer_time_input,
+                &self.preset_name,
+            ])
             .chain(self.map_notes.inputs())
     }
 

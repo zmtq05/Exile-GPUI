@@ -17,6 +17,8 @@ pub const MAX_NOTE_LINE_CHARS: usize = 200;
 pub const MAX_ACTIVE_ALARMS: usize = 4;
 pub const MAX_ALARM_SECS: u64 = 720 * 60;
 pub const DEFAULT_PRESETS: [u16; 4] = [1, 5, 10, 30];
+pub const MAX_SAVED_TIMERS: usize = 8;
+pub const MAX_TIMER_NAME_CHARS: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteTab {
@@ -35,6 +37,14 @@ pub struct NotepadStore {
     /// alone so it does not take the notes down with it.
     #[serde(deserialize_with = "readable_alarms")]
     pub alarms: Vec<SavedAlarm>,
+    /// Named countdowns kept for reuse, like upstream's named alarm timers.
+    pub timers: Vec<SavedTimer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedTimer {
+    pub name: String,
+    pub total_secs: u64,
 }
 
 fn readable_alarms<'de, D: serde::Deserializer<'de>>(
@@ -82,6 +92,7 @@ impl Default for NotepadStore {
             active_tab: 0,
             alarm_presets_mins: DEFAULT_PRESETS.into(),
             alarms: Vec::new(),
+            timers: Vec::new(),
         };
         store.add_tab();
         store
@@ -129,6 +140,39 @@ fn valid_preset(mins: u16) -> bool {
     (1..=720).contains(&mins)
 }
 
+fn valid_alarm_secs(secs: u64) -> bool {
+    (1..=MAX_ALARM_SECS).contains(&secs)
+}
+
+/// A named timer's name: one line, trimmed, at most [`MAX_TIMER_NAME_CHARS`] characters.
+pub fn timer_name(text: &str) -> String {
+    single_line(text)
+        .trim()
+        .chars()
+        .take(MAX_TIMER_NAME_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+/// A timer length typed the way upstream takes it: `90` is 90 seconds, `5:00` five minutes and
+/// `1:30:00` an hour and a half. A space works like a colon.
+pub fn parse_alarm_time(text: &str) -> Option<u64> {
+    let text = text.trim().replace(' ', ":");
+    let parts = text.split(':').collect::<Vec<_>>();
+    if parts.len() > 3 {
+        return None;
+    }
+    let mut secs = 0u64;
+    for part in parts {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        secs = secs.checked_mul(60)?.checked_add(part.parse().ok()?)?;
+    }
+    valid_alarm_secs(secs).then_some(secs)
+}
+
 impl NotepadStore {
     pub fn load(path: &Path) -> Loaded<Self> {
         let mut loaded = store::load_or_default::<Self>(path);
@@ -160,6 +204,20 @@ impl NotepadStore {
         for alarm in &mut self.alarms {
             alarm.label = single_line(&alarm.label);
         }
+        for timer in &mut self.timers {
+            timer.name = timer_name(&timer.name);
+        }
+        let mut seen = Vec::new();
+        self.timers.retain(|timer| {
+            let keep = !timer.name.is_empty()
+                && valid_alarm_secs(timer.total_secs)
+                && !seen.contains(&timer.name);
+            if keep {
+                seen.push(timer.name.clone());
+            }
+            keep
+        });
+        self.timers.truncate(MAX_SAVED_TIMERS);
     }
 
     pub fn add_tab(&mut self) {
@@ -242,6 +300,29 @@ impl NotepadStore {
 
     pub fn delete_preset(&mut self, mins: u16) {
         self.alarm_presets_mins.retain(|&preset| preset != mins);
+    }
+
+    /// Saves a named timer. A timer with the same name takes the new length, as upstream
+    /// overwrites a name's default time. Returns false for an empty name, an invalid length or a
+    /// new name when the list is full.
+    pub fn save_timer(&mut self, name: &str, total_secs: u64) -> bool {
+        let name = timer_name(name);
+        if name.is_empty() || !valid_alarm_secs(total_secs) {
+            return false;
+        }
+        if let Some(timer) = self.timers.iter_mut().find(|timer| timer.name == name) {
+            timer.total_secs = total_secs;
+            return true;
+        }
+        if self.timers.len() >= MAX_SAVED_TIMERS {
+            return false;
+        }
+        self.timers.push(SavedTimer { name, total_secs });
+        true
+    }
+
+    pub fn delete_timer(&mut self, name: &str) {
+        self.timers.retain(|timer| timer.name != name);
     }
 
     pub fn pinned_tabs(&self) -> impl Iterator<Item = &NoteTab> {
@@ -327,6 +408,16 @@ impl AlarmClock {
             missed: false,
         });
         Some(self.next_id)
+    }
+
+    /// Starts a countdown under `label`, replacing a running alarm with the same label. Upstream
+    /// restarts a named timer this way instead of running it twice.
+    pub fn restart(&mut self, now: Instant, kind: AlarmKind, label: String) -> Option<u64> {
+        let mut next = self.clone();
+        next.active.retain(|alarm| alarm.label != label);
+        let id = next.start(now, kind, Some(label))?;
+        *self = next;
+        Some(id)
     }
 
     fn insert(&mut self, alarm: ActiveAlarm) {
@@ -724,6 +815,24 @@ mod tests {
                     notified: false,
                 })
                 .collect(),
+            timers: vec![
+                SavedTimer {
+                    name: "  오니\n고로시  ".into(),
+                    total_secs: 90,
+                },
+                SavedTimer {
+                    name: "오니고로시".into(),
+                    total_secs: 30,
+                },
+                SavedTimer {
+                    name: " ".into(),
+                    total_secs: 30,
+                },
+                SavedTimer {
+                    name: "0초".into(),
+                    total_secs: 0,
+                },
+            ],
         };
         store::save_atomic(&path, &untrusted).unwrap();
         let mut notes = NotepadStore::load(&path).value;
@@ -736,6 +845,13 @@ mod tests {
         assert_eq!(notes.alarms.len(), MAX_ACTIVE_ALARMS);
         assert_eq!(notes.alarms[0].label, "알람");
         assert_eq!(notes.alarms[0].kind, stopwatch());
+        assert_eq!(
+            notes.timers,
+            [SavedTimer {
+                name: "오니고로시".into(),
+                total_secs: 90,
+            }]
+        );
         assert!(!notes.add_preset(25));
         assert!(!notes.add_preset(721));
         assert!(notes.add_preset(5));
@@ -824,5 +940,73 @@ mod tests {
         );
         assert!(clock.expired(deadline).is_empty());
         assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
+    }
+
+    #[test]
+    fn alarm_time_reads_like_upstream_from_seconds_up() {
+        assert_eq!(parse_alarm_time("90"), Some(90));
+        assert_eq!(parse_alarm_time("5:00"), Some(300));
+        assert_eq!(parse_alarm_time(" 1 30 "), Some(90));
+        assert_eq!(parse_alarm_time("1:30:00"), Some(5400));
+        assert_eq!(parse_alarm_time("90:00"), Some(5400));
+        assert_eq!(parse_alarm_time("12:00:00"), Some(MAX_ALARM_SECS));
+        for bad in [
+            "", "0", "0:00", "12:00:01", "1:2:3:4", "5:", ":5", "1.5", "-5", "5분",
+        ] {
+            assert_eq!(parse_alarm_time(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn named_timers_keep_one_length_per_name_up_to_the_limit() {
+        let mut notes = NotepadStore::default();
+        assert!(notes.save_timer(" 플라스크\n ", 30));
+        assert!(notes.save_timer("플라스크", 45));
+        assert!(!notes.save_timer("  ", 45));
+        assert!(!notes.save_timer("버프", 0));
+        assert!(!notes.save_timer("버프", MAX_ALARM_SECS + 1));
+        assert_eq!(
+            notes.timers,
+            [SavedTimer {
+                name: "플라스크".into(),
+                total_secs: 45,
+            }]
+        );
+        let long = "가".repeat(MAX_TIMER_NAME_CHARS + 5);
+        assert!(notes.save_timer(&long, 60));
+        assert_eq!(notes.timers[1].name, "가".repeat(MAX_TIMER_NAME_CHARS));
+        for index in 2..MAX_SAVED_TIMERS {
+            assert!(notes.save_timer(&format!("타이머 {index}"), 60));
+        }
+        assert!(!notes.save_timer("하나 더", 60));
+        assert!(notes.save_timer("플라스크", 10));
+        notes.delete_timer("플라스크");
+        assert_eq!(notes.timers.len(), MAX_SAVED_TIMERS - 1);
+        assert!(notes.save_timer("하나 더", 60));
+    }
+
+    #[test]
+    fn restarting_a_named_timer_replaces_the_running_one() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock.restart(now, mins(5), "오니".into()).unwrap();
+        clock.start(now, mins(1), Some("다른".into())).unwrap();
+        let later = now + Duration::from_secs(120);
+        let id = clock.restart(later, mins(5), "오니".into()).unwrap();
+        assert_eq!(labels(&clock), ["다른", "오니"]);
+        assert_eq!(clock.active()[1].id, id);
+        assert_eq!(clock.active()[1].reading(later), Reading::Remaining(300));
+
+        clock.start(now, stopwatch(), None).unwrap();
+        clock.start(now, stopwatch(), None).unwrap();
+        assert!(clock.restart(later, mins(1), "새것".into()).is_none());
+        assert!(clock.restart(later, mins(1), "오니".into()).is_some());
+        assert!(
+            clock
+                .restart(later, countdown(0, false), "오니".into())
+                .is_none()
+        );
+        assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
+        assert!(clock.active().iter().any(|alarm| alarm.label == "오니"));
     }
 }

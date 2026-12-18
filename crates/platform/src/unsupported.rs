@@ -680,4 +680,6 @@ pub mod window {
     pub fn activate_game_after_settings(_hwnd: Hwnd, _expected_pid: u32) -> bool {
         false
     }
+
+    pub fn flash_until_foreground(_hwnd: Hwnd) {}
 }
