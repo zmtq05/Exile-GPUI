@@ -1,4 +1,4 @@
-use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
+use exile_core::geometry::{PhysicalPoint, PhysicalRect, drag_into};
 
 use crate::ui::guide_panel::GuideHitAreas;
 
@@ -8,25 +8,6 @@ const NEAR_MARGIN: i64 = 48;
 struct Drag {
     start: PhysicalPoint,
     rect: PhysicalRect,
-}
-
-impl Drag {
-    fn at(self, cursor: PhysicalPoint, client: PhysicalRect) -> PhysicalRect {
-        clamp_into(
-            PhysicalRect {
-                x: self
-                    .rect
-                    .x
-                    .saturating_add(cursor.x.saturating_sub(self.start.x)),
-                y: self
-                    .rect
-                    .y
-                    .saturating_add(cursor.y.saturating_sub(self.start.y)),
-                ..self.rect
-            },
-            client,
-        )
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +88,7 @@ impl GuideMover {
         if let Some(drag) = self.drag {
             match cursor {
                 Some(cursor) => {
-                    let rect = drag.at(cursor, client);
+                    let rect = drag_into(drag.rect, drag.start, cursor, client);
                     if down {
                         step = MoveStep::Moved(rect);
                     } else {
