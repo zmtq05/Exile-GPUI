@@ -3876,37 +3876,49 @@ fn start_area_changed_seed_reopens_picker() {
 
 #[test]
 fn late_guide_import_preserves_newer_selection() {
-    let mut session = reconnect_session(SlotState::default());
-    let mut imports = SlotOverlay::default();
-    imports.open(&mut MenuState::default(), &mut PasteState::default());
-    let token = imports
-        .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
-            gpui::Task::ready(())
-        })
-        .unwrap();
-    assert_eq!(token.slot, 3);
-    session.select_slot(2).unwrap();
-    let selected = session.active_state().clone();
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
-    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
-    assert!(
-        imports
-            .finish_import(
-                &mut session,
-                token,
-                Ok(ImportedPob {
-                    raw: raw.into(),
-                    pob
-                }),
-                "fixture"
-            )
-            .unwrap()
-            .is_some()
-    );
-    assert_eq!(session.raw_pob(3), Some(raw));
-    assert_eq!(session.active_slot(), 2);
-    assert_eq!(session.active_state(), &selected);
-    assert!(imports.is_open());
+    type ResumeAction = fn(&mut Session);
+    let cases: [(&str, ResumeAction, u8); 3] = [
+        ("select", |session| session.select_slot(2).unwrap(), 2),
+        ("reset", |session| session.reset_progress(1).unwrap(), 1),
+        ("unbind", Session::unbind_character, 1),
+    ];
+    for (label, resume, expected_slot) in cases {
+        let mut session = reconnect_session(SlotState {
+            character_name: "Owner".into(),
+            ..Default::default()
+        });
+        let mut imports = SlotOverlay::default();
+        imports.open(&mut MenuState::default(), &mut PasteState::default());
+        let token = imports
+            .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
+                gpui::Task::ready(())
+            })
+            .unwrap();
+        assert_eq!(token.slot, 3, "{label}");
+        resume(&mut session);
+        let selected = session.active_state().clone();
+        let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        assert!(
+            imports
+                .finish_import(
+                    &mut session,
+                    token,
+                    Ok(ImportedPob {
+                        raw: raw.into(),
+                        pob
+                    }),
+                    "fixture"
+                )
+                .unwrap()
+                .is_some(),
+            "{label}"
+        );
+        assert_eq!(session.raw_pob(3), Some(raw), "{label}");
+        assert_eq!(session.active_slot(), expected_slot, "{label}");
+        assert_eq!(session.active_state(), &selected, "{label}");
+        assert!(imports.is_open(), "{label}");
+    }
 }
 
 #[test]
