@@ -263,7 +263,7 @@ impl Coordinator {
                 || self.overlays.item_menu.is_some()
                 || self.overlays.menu_widget.is_some()
                 || self.overlays.gem_cut.is_some(),
-            map_run_active: self.settings.map_tracker.enabled && self.map_tracker.has_active(),
+            map_run_active: self.settings.map_tracker.enabled && self.map.tracker.has_active(),
             campaign_timer_running: self
                 .model
                 .read_with(cx, |model, _| model.session.campaign_timer_running()),
@@ -476,10 +476,15 @@ impl Coordinator {
         }
         self.schedule.next_campaign_tick = now + Duration::from_secs(1);
         self.tick_alarms(now, cx);
-        if self.presets.read_with(cx, |p, _| p.has_due_retry(now))
-            && let Some(queue) = self.queue.borrow().as_ref()
+        if self
+            .presets
+            .model
+            .read_with(cx, |p, _| p.has_due_retry(now))
+            && let Some(queue) = self.saves.queue.borrow().as_ref()
         {
-            self.presets.update(cx, |p, _| p.enqueue_dirty(queue, now));
+            self.presets
+                .model
+                .update(cx, |p, _| p.enqueue_dirty(queue, now));
         }
         self.model.update(cx, |model, cx| {
             let campaign_changed =
@@ -514,24 +519,24 @@ impl Coordinator {
     }
 
     fn clear_map_history_load(&mut self) {
-        if let Some(load) = self.map_history.take() {
+        if let Some(load) = self.map.history.take() {
             drop(load.rx);
             drop(load.task);
         }
     }
 
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
-        if let Some(load) = &self.map_history {
+        if let Some(load) = &self.map.history {
             match load.rx.try_recv() {
                 Ok((runs, stats)) => {
                     self.clear_map_history_load();
-                    let recent = self.map_tracker.seed_history(runs);
-                    let stats = self.map_tracker.seed_history_stats(stats);
+                    let recent = self.map.tracker.seed_history(runs);
+                    let stats = self.map.tracker.seed_history_stats(stats);
                     self.flush_map_runs();
                     if (recent || stats)
                         && let Some(popup) = self.overlays.map_tracker.as_ref()
                     {
-                        popup.sync_snapshot(cx, self.map_tracker.snapshot());
+                        popup.sync_snapshot(cx, self.map.tracker.snapshot());
                     }
                 }
                 Err(async_channel::TryRecvError::Closed) => {
@@ -541,13 +546,15 @@ impl Coordinator {
                 Err(async_channel::TryRecvError::Empty) => {}
             }
         }
-        while let Ok(done) = self.done_rx.try_recv() {
+        while let Ok(done) = self.saves.done_rx.try_recv() {
             if self
                 .presets
+                .model
                 .read_with(cx, |p, _| p.handles_path(&done.path))
             {
                 let follow_up = self
                     .presets
+                    .model
                     .update(cx, |p, cx| p.finish_and_notify(&done, Instant::now(), cx));
                 if follow_up == PresetSaveFollowUp::ReportFailure
                     && let Err(error) = done.result
@@ -568,7 +575,7 @@ impl Coordinator {
                 }
                 continue;
             }
-            if done.path == self.map_runs_file {
+            if done.path == self.map.runs_file {
                 if done
                     .result
                     .as_ref()
@@ -589,10 +596,11 @@ impl Coordinator {
                 continue;
             }
             let current = if done.path == self.app_file {
-                self.placement_save == Some(done.generation)
+                self.saves.placement_save == Some(done.generation)
             } else {
                 let slot = self.model.read_with(cx, |model, _| {
-                    self.tracker
+                    self.saves
+                        .tracker
                         .borrow()
                         .current_slot(&done, |slot| model.session.slot_epoch(slot))
                 });
@@ -623,7 +631,7 @@ impl Coordinator {
                 self.windows.notices.push(save_failure_notice(error));
             }
         }
-        while let Ok(notice) = self.notice_rx.try_recv() {
+        while let Ok(notice) = self.notices.rx.try_recv() {
             self.windows.notices.publish(notice);
         }
     }
@@ -665,8 +673,13 @@ impl Coordinator {
             capture_rx,
             attached,
             mut paused,
-            queue,
-            tracker,
+            saves:
+                super::SavePipeline {
+                    queue,
+                    tracker,
+                    done_rx,
+                    ..
+                },
             mut app_state,
             qol:
                 super::QolState {
@@ -676,11 +689,13 @@ impl Coordinator {
             dirs,
             app_file,
             campaign_runs_file,
-            map_runs_file,
-            mut map_tracker,
+            map:
+                super::MapTracking {
+                    runs_file: map_runs_file,
+                    tracker: mut map_tracker,
+                    history: map_history,
+                },
             settings,
-            map_history,
-            done_rx,
             ready_menu,
             menu_rx,
             ..

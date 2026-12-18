@@ -311,7 +311,7 @@ impl Coordinator {
         cx: &mut AsyncApp,
         edit: impl FnOnce(&mut crate::presets::PresetModel) -> Result<bool, UiNotice>,
     ) {
-        let result = self.presets.update(cx, |model, cx| {
+        let result = self.presets.model.update(cx, |model, cx| {
             let result = edit(model);
             if matches!(result, Ok(true)) {
                 cx.notify();
@@ -467,7 +467,7 @@ impl Coordinator {
         id: &'static str,
         danger: Option<exile_core::map_info::ModDanger>,
     ) {
-        let result = self.presets.update(cx, |model, cx| {
+        let result = self.presets.model.update(cx, |model, cx| {
             let result = model.set_active_map_mod_danger(id, danger);
             if matches!(result, Ok(true)) {
                 cx.notify();
@@ -496,7 +496,7 @@ impl Coordinator {
         }
         if let Some((popup, _)) = self.overlays.map_info.as_ref()
             && let Some(&danger) = RANK_KEYS.get(index)
-            && let Some(mod_id) = self.presets.read_with(cx, |model, app| {
+            && let Some(mod_id) = self.presets.model.read_with(cx, |model, app| {
                 popup.resolve_rank_digit(
                     app,
                     id,
@@ -508,7 +508,7 @@ impl Coordinator {
             self.rank_map_mod(cx, mod_id, Some(danger));
         } else if let Some(popup) = self.overlays.cheatsheet.as_ref()
             && let Some(&rank) = RewardRank::ALL.get(index)
-            && let Some(cell) = self.presets.read_with(cx, |model, app| {
+            && let Some(cell) = self.presets.model.read_with(cx, |model, app| {
                 popup.resolve_rank_digit(
                     app,
                     id,

@@ -370,7 +370,7 @@ impl Coordinator {
         let was_paused = self.paused;
         if self.settings.map_tracker.enabled {
             finish_departing_tracker(
-                &mut self.map_tracker,
+                &mut self.map.tracker,
                 &pack.names,
                 Some(detached_id),
                 &mut self.paused,
@@ -526,7 +526,7 @@ impl Coordinator {
                         let feedback = Rc::new(HookFeedback::new(
                             Rc::downgrade(&hook),
                             attachment_id,
-                            self.notice_tx.clone(),
+                            self.notices.tx.clone(),
                         ));
                         current.hook = Some(hook);
                         current.hook_rx = Some(inbox.events.clone());
@@ -597,7 +597,7 @@ impl Coordinator {
                         attachment_id,
                         current.game.pid,
                         rx,
-                        self.notice_tx.clone(),
+                        self.notices.tx.clone(),
                         self.menu_tx.clone(),
                     )
                 }));
@@ -615,12 +615,12 @@ impl Coordinator {
         let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
         current.capture = Some(capture);
         self.capture_rx = Some(results);
-        let store = Arc::clone(&self.template_store);
+        let store = Arc::clone(&self.templates.store);
         let update = cx
             .background_executor()
             .spawn(async move { store.reload_templates() })
             .await;
-        for notice in self.template_revision.apply(update, &mut self.templates) {
+        for notice in self.templates.apply(update) {
             self.windows.notices.push(notice);
         }
         self.worker.set_target(Some(current.game.pid));

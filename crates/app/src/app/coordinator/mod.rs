@@ -121,37 +121,65 @@ struct QolState {
     pending_alarm_notices: Vec<crate::session::UiNotice>,
 }
 
+struct TemplateState {
+    store: Arc<TemplateStore>,
+    cache: TemplateCache,
+    revision: TemplateRevision,
+}
+
+impl TemplateState {
+    fn apply(&mut self, update: omni::TemplateUpdate) -> Vec<crate::session::UiNotice> {
+        self.revision.apply(update, &mut self.cache)
+    }
+}
+
+struct NoticeChannel {
+    tx: async_channel::Sender<PublishedNotice>,
+    rx: async_channel::Receiver<PublishedNotice>,
+    on_choice: Rc<dyn Fn(ChoiceClick)>,
+}
+
+struct PresetState {
+    model: Entity<crate::presets::PresetModel>,
+    changed: Rc<Cell<bool>>,
+}
+
+struct SavePipeline {
+    queue: Rc<RefCell<Option<SaveQueue>>>,
+    tracker: Rc<RefCell<SaveTracker>>,
+    done_rx: async_channel::Receiver<SaveDone>,
+    placement_save: Option<u64>,
+}
+
+struct MapTracking {
+    runs_file: PathBuf,
+    tracker: MapTracker,
+    history: Option<MapHistoryLoad>,
+}
+
 struct Coordinator {
     _subscriptions: Vec<Subscription>,
     dirs: AppDirs,
     app_file: PathBuf,
     campaign_runs_file: PathBuf,
-    map_runs_file: PathBuf,
-    map_tracker: MapTracker,
-    map_history: Option<MapHistoryLoad>,
+    map: MapTracking,
     settings: Settings,
     tray: Tray,
     model: Entity<SessionModel>,
-    presets: Entity<crate::presets::PresetModel>,
-    presets_changed: Rc<Cell<bool>>,
+    presets: PresetState,
     pob_notes: Entity<PobNotesView>,
     menu: Entity<SearchMenu>,
     calibration: Calibration,
     menu_hwnd: Hwnd,
     menu_tx: async_channel::Sender<MenuInput>,
     menu_rx: async_channel::Receiver<MenuInput>,
-    notice_tx: async_channel::Sender<PublishedNotice>,
-    notice_rx: async_channel::Receiver<PublishedNotice>,
-    done_rx: async_channel::Receiver<SaveDone>,
+    notices: NoticeChannel,
+    saves: SavePipeline,
     outcomes: async_channel::Receiver<PasteOutcome>,
     acquire_input: Rc<dyn Fn(u64, AcquireInput)>,
-    on_choice: Rc<dyn Fn(ChoiceClick)>,
     foreground_epoch: Rc<omni::ForegroundEpoch>,
     worker: Rc<PasteWorker>,
-    queue: Rc<RefCell<Option<SaveQueue>>>,
-    tracker: Rc<RefCell<SaveTracker>>,
     slots: Rc<RefCell<SlotOverlay>>,
-    template_store: Arc<TemplateStore>,
     settings_wiring: SettingsWiring,
     app_state: RuntimeAppState,
     windows: Windows,
@@ -164,7 +192,6 @@ struct Coordinator {
     datapack_auto_restart: lifecycle::DatapackAutoRestart,
     detection_ticket: Option<u64>,
     ready_menu: Option<MenuInput>,
-    placement_save: Option<u64>,
     guide_mover: GuideMover,
     rune_ninja: crate::rune_ninja::RuneNinjaController,
     menu_state: MenuState,
@@ -172,8 +199,7 @@ struct Coordinator {
     attached: Option<Attached>,
     next_attachment_id: u64,
     capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
-    templates: TemplateCache,
-    template_revision: TemplateRevision,
+    templates: TemplateState,
     shown: PanelVisibility,
     settings_door: SettingsDoor<OpenSettings>,
     paused: bool,
@@ -589,17 +615,21 @@ pub(super) fn start(
         dirs,
         app_file,
         campaign_runs_file,
-        map_runs_file,
-        map_tracker,
-        map_history: map_history_task.map(|task| MapHistoryLoad {
-            task,
-            rx: map_history_rx,
-        }),
+        map: MapTracking {
+            runs_file: map_runs_file,
+            tracker: map_tracker,
+            history: map_history_task.map(|task| MapHistoryLoad {
+                task,
+                rx: map_history_rx,
+            }),
+        },
         settings,
         tray,
         model,
-        presets,
-        presets_changed,
+        presets: PresetState {
+            model: presets,
+            changed: presets_changed,
+        },
         menu,
         calibration: Calibration {
             view: calibrate,
@@ -615,18 +645,22 @@ pub(super) fn start(
         menu_hwnd,
         menu_tx: menu_tx.clone(),
         menu_rx,
-        notice_tx,
-        notice_rx,
-        done_rx,
+        notices: NoticeChannel {
+            tx: notice_tx,
+            rx: notice_rx,
+            on_choice,
+        },
+        saves: SavePipeline {
+            queue,
+            tracker,
+            done_rx,
+            placement_save: None,
+        },
         outcomes,
         acquire_input,
-        on_choice,
         foreground_epoch,
         worker,
-        queue,
-        tracker,
         slots,
-        template_store,
         settings_wiring,
         app_state,
         windows: Windows {
@@ -675,7 +709,6 @@ pub(super) fn start(
         lab,
         detection_ticket: None,
         ready_menu: None,
-        placement_save: None,
         guide_mover,
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
@@ -685,8 +718,11 @@ pub(super) fn start(
         attached: None,
         next_attachment_id: 0,
         capture_rx: None,
-        templates: TemplateCache::default(),
-        template_revision: TemplateRevision::default(),
+        templates: TemplateState {
+            store: template_store,
+            cache: TemplateCache::default(),
+            revision: TemplateRevision::default(),
+        },
         shown: PanelVisibility::default(),
         settings_door: SettingsDoor::default(),
         datapack_auto_restart: Default::default(),

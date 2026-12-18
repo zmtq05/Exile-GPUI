@@ -32,11 +32,11 @@ impl Coordinator {
             match self.overlays.tree.loaded(cx, &self.model, data, &target) {
                 Ok(Some(rect)) => {
                     let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                    self.placement_save = self.app_state.save_tree_rect(
+                    self.saves.placement_save = self.app_state.save_tree_rect(
                         rect,
                         active_slot,
                         &self.app_file,
-                        self.queue.borrow().as_ref(),
+                        self.saves.queue.borrow().as_ref(),
                     );
                 }
                 Ok(None) => {}
@@ -66,11 +66,11 @@ impl Coordinator {
                 match self.overlays.tree.action(cx, &self.model, action, &target) {
                     Ok(Some(rect)) => {
                         let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                        self.placement_save = self.app_state.save_tree_rect(
+                        self.saves.placement_save = self.app_state.save_tree_rect(
                             rect,
                             active_slot,
                             &self.app_file,
-                            self.queue.borrow().as_ref(),
+                            self.saves.queue.borrow().as_ref(),
                         );
                     }
                     Ok(None) => {}
@@ -100,11 +100,11 @@ impl Coordinator {
                 && let Some(rect) = self.overlays.tree.button(cx, button, down, point, &target)
             {
                 let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                self.placement_save = self.app_state.save_tree_rect(
+                self.saves.placement_save = self.app_state.save_tree_rect(
                     rect,
                     active_slot,
                     &self.app_file,
-                    self.queue.borrow().as_ref(),
+                    self.saves.queue.borrow().as_ref(),
                 );
             }
         }
@@ -129,12 +129,12 @@ impl Coordinator {
                     }) && let Some((scale, rect)) = self.overlays.tree.zoom(cx, &target, up)
                     {
                         let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                        self.placement_save = self.app_state.save_tree_rect_and_scale(
+                        self.saves.placement_save = self.app_state.save_tree_rect_and_scale(
                             rect,
                             scale,
                             active_slot,
                             &self.app_file,
-                            self.queue.borrow().as_ref(),
+                            self.saves.queue.borrow().as_ref(),
                         );
                     }
                 }
@@ -144,11 +144,11 @@ impl Coordinator {
                         if let Some(next) = self.overlays.tree.set_opacity(cx, opacity, up) {
                             let active_slot =
                                 self.model.read_with(cx, |m, _| m.session.active_slot());
-                            self.placement_save = self.app_state.save_tree_opacity(
+                            self.saves.placement_save = self.app_state.save_tree_opacity(
                                 next,
                                 active_slot,
                                 &self.app_file,
-                                self.queue.borrow().as_ref(),
+                                self.saves.queue.borrow().as_ref(),
                             );
                         }
                     }

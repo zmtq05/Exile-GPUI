@@ -279,7 +279,7 @@ impl Coordinator {
                             NoticeLevel::Info,
                         ));
                         *refresh_targets = true;
-                        for notice in self.template_revision.apply(update, &mut self.templates) {
+                        for notice in self.templates.apply(update) {
                             self.windows.notices.push(notice);
                         }
                         self.clear_settings_calibration_test(cx);
