@@ -518,7 +518,7 @@ impl Coordinator {
         self.calibration.cancel(cx);
     }
 
-    fn clear_map_history_load(&mut self) {
+    pub(super) fn clear_map_history_load(&mut self) {
         if let Some(load) = self.map.history.take() {
             drop(load.rx);
             drop(load.task);

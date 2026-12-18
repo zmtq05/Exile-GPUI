@@ -235,9 +235,9 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
     let source = "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 100\n";
     std::fs::write(&path, source).unwrap();
     static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    // 실행 중인 값과 파일의 룬 닌자 값이 달라 재시작에 성공할 때까지 재시작이 필요하다.
+    // 실행 중인 값과 파일의 데이터 팩 폴더가 달라 재시작에 성공할 때까지 재시작이 필요하다.
     let mut running = Settings::default();
-    running.rune_ninja.hold_ctrl = true;
+    running.paths.datapack_dir = "running-pack".into();
     let mut opened = open_configured(
         SettingsStore::new(
             running,

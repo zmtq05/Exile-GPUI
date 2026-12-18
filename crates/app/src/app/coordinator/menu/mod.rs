@@ -479,6 +479,12 @@ impl Coordinator {
                     outcome,
                     completed,
                 } => {
+                    // 가이드를 끄면 사본 알림도 거둔다. 켜면 다시 검사한다.
+                    let notices = if self.settings.guide.enabled {
+                        notices
+                    } else {
+                        Vec::new()
+                    };
                     self.windows.notices.reconcile_copies(notices, completed);
                     if let Some(notice) = outcome {
                         self.windows.notices.publish(notice);

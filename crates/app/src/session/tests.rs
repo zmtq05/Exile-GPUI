@@ -1626,3 +1626,37 @@ fn applied_settings_refresh_key_labels_and_view_without_a_new_session() {
     assert_eq!(session.lookahead, 7);
     assert!(session.view_generation() > generation);
 }
+
+#[test]
+fn a_disabled_guide_turns_on_without_a_new_session_and_back_off() {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let bank =
+        SlotBank::new_with_guide_enabled(Default::default(), 1, &pack, &guide, false).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let mut session = Session::new(pack, Guide::new(Vec::new()), bank, &settings).unwrap();
+
+    let refused = session.enable_guide(Guide::new(Vec::new())).unwrap_err();
+    assert_eq!(refused.text, notice::NO_VISIBLE_STEP);
+    assert!(!session.guide_enabled());
+
+    session.enable_guide(guide).unwrap();
+    assert!(session.guide_enabled());
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level: 2,
+            area: AreaId::from("1_1_town"),
+            seed: None,
+        },
+        0,
+    );
+    assert!(session.last_area().is_some());
+    session.set_campaign_timer_enabled(true);
+    assert!(session.campaign_timer_enabled());
+
+    session.disable_guide();
+    assert!(!session.guide_enabled());
+    assert!(!session.campaign_timer_enabled());
+    assert!(session.xp_status().is_none());
+}

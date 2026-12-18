@@ -925,7 +925,7 @@ fn load_startup_files(
     for warning in warnings {
         log::warn!("{}", diagnostics_text(&[warning]));
     }
-    let copy_files = (guide_enabled && guide_dir.is_none()).then(|| CopyNoticeFiles {
+    let copy_files = guide_dir.is_none().then(|| CopyNoticeFiles {
         user_dir: dirs.user_guide.clone(),
         pack_dir: pack.dir.clone(),
         copies_file: dirs.guide_copies_file.clone(),

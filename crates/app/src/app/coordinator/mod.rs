@@ -24,20 +24,21 @@ use std::{
 use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
+    game::Game,
     geometry::{PhysicalRect, PhysicalSize},
     map_tracker::{
         LeagueMechanic, MAX_RECENT_RUNS, MapHistoryStats, MapRunRecord, MapTracker,
         parse_all_map_runs_csv,
     },
     search_strings::SearchStrings,
-    settings::Settings,
+    settings::{LiveGuideSettings, Settings},
     timer::best_run,
 };
 use exile_platform::{
     Hwnd,
     window::{self, WindowMode},
 };
-use gpui::{App, AppContext as _, Entity, Subscription, Task};
+use gpui::{App, AppContext as _, BackgroundExecutor, Entity, Subscription, Task};
 
 use self::{
     calibration::Calibration, lab::LabState, lifecycle::enqueue_campaign_runs,
@@ -95,6 +96,37 @@ struct CopyPump {
 struct MapHistoryLoad {
     task: Task<()>,
     rx: async_channel::Receiver<(Vec<MapRunRecord>, MapHistoryStats)>,
+}
+
+impl MapHistoryLoad {
+    /// 맵 기록 파일 끝부분을 백그라운드에서 읽기 시작한다.
+    fn spawn(executor: &BackgroundExecutor, path: PathBuf) -> Self {
+        let (tx, rx) = async_channel::bounded(1);
+        let task = executor.spawn(async move {
+            match read_map_runs_tail(&path, MAP_HISTORY_CAP) {
+                Ok(runs) => {
+                    let _ = tx.try_send(runs);
+                }
+                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
+            }
+        });
+        Self { task, rx }
+    }
+}
+
+/// 진행 중인 판도 기록도 없는 새 맵 트래커를 설정대로 만든다.
+fn new_map_tracker(game: Game, settings: &Settings) -> MapTracker {
+    let mut tracker = MapTracker::for_game(game);
+    tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
+    tracker.set_untracked_mechanics(
+        settings
+            .map_tracker
+            .untracked_mechanics
+            .iter()
+            .filter_map(|id| LeagueMechanic::from_id(id))
+            .collect(),
+    );
+    tracker
 }
 
 struct AttachmentHealth {
@@ -245,6 +277,21 @@ pub(super) fn apply_guide_select(
     slots.close(&mut model.session);
     cx.notify();
     Ok(())
+}
+
+/// 가이드가 켜져 있을 때만 캠페인 타이머와 경험치 경고를 설정대로 켠다. 바뀌었으면 `true`.
+fn sync_guide_switches(model: &mut SessionModel, guide: &LiveGuideSettings) -> bool {
+    let guide_enabled = model.session.guide_enabled();
+    let enabled = guide_enabled && guide.campaign_timer;
+    let timer_changed = model.session.campaign_timer_enabled() != enabled;
+    if timer_changed {
+        sample_campaign_timer(model, model.debug.game_foreground);
+        model.session.set_campaign_timer_enabled(enabled);
+    }
+    let xp_changed = model
+        .session
+        .set_guide_xp_penalty_enabled(guide_enabled && guide.guide_xp_penalty);
+    timer_changed || xp_changed
 }
 
 pub(super) fn start(
@@ -415,19 +462,10 @@ pub(super) fn start(
     };
     model.update(cx, |model, _| model.session.set_campaign_best(best));
     let map_runs_file = dirs.game_home.join("map-runs.csv");
-    let map_history_path = map_runs_file.clone();
-    let (map_history_tx, map_history_rx) = async_channel::bounded(1);
-    let map_tracker_enabled = settings.map_tracker.enabled;
-    let map_history_task = map_tracker_enabled.then(|| {
-        cx.background_executor().spawn(async move {
-            match read_map_runs_tail(&map_history_path, MAP_HISTORY_CAP) {
-                Ok(runs) => {
-                    let _ = map_history_tx.try_send(runs);
-                }
-                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
-            }
-        })
-    });
+    let map_history = settings
+        .map_tracker
+        .enabled
+        .then(|| MapHistoryLoad::spawn(cx.background_executor(), map_runs_file.clone()));
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
@@ -494,7 +532,9 @@ pub(super) fn start(
         tx: copy_tx,
         task: copy_notice_pump(cx, files, copy_rx, menu_tx.clone()),
     });
-    if let Some(CopyPump { tx, .. }) = &copy_pump {
+    if settings.guide.enabled
+        && let Some(CopyPump { tx, .. }) = &copy_pump
+    {
         let _ = tx.try_send(CopyNoticeInput::Recheck);
     }
     let choice_tx = menu_tx.clone();
@@ -548,19 +588,10 @@ pub(super) fn start(
         );
     }
     let campaign_model = model.clone();
-    let guide_enabled = settings.guide.enabled;
     let campaign_settings = cx.observe(&settings_wiring.settings, move |settings, cx| {
-        let guide = &settings.read(cx).live().guide;
-        let enabled = guide_enabled && guide.campaign_timer;
-        let xp_enabled = guide_enabled && guide.guide_xp_penalty;
+        let guide = settings.read(cx).live().guide.clone();
         campaign_model.update(cx, |model, cx| {
-            let timer_changed = model.session.campaign_timer_enabled() != enabled;
-            if timer_changed {
-                sample_campaign_timer(model, model.debug.game_foreground);
-                model.session.set_campaign_timer_enabled(enabled);
-            }
-            let xp_changed = model.session.set_guide_xp_penalty_enabled(xp_enabled);
-            if timer_changed || xp_changed {
+            if sync_guide_switches(model, &guide) {
                 cx.notify();
             }
         });
@@ -604,16 +635,7 @@ pub(super) fn start(
     let mut menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
     menu_state
         .set_essence_tooltip(settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip);
-    let mut map_tracker = MapTracker::for_game(game);
-    map_tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
-    map_tracker.set_untracked_mechanics(
-        settings
-            .map_tracker
-            .untracked_mechanics
-            .iter()
-            .filter_map(|id| LeagueMechanic::from_id(id))
-            .collect(),
-    );
+    let map_tracker = new_map_tracker(game, &settings);
     let build_coordinator = move |hwnds: [Hwnd; 7], tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
@@ -623,10 +645,7 @@ pub(super) fn start(
         map: MapTracking {
             runs_file: map_runs_file,
             tracker: map_tracker,
-            history: map_history_task.map(|task| MapHistoryLoad {
-                task,
-                rx: map_history_rx,
-            }),
+            history: map_history,
         },
         settings,
         tray,

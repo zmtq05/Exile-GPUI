@@ -440,6 +440,8 @@ pub(super) struct Attached {
     pub(super) hook_rx: Option<async_channel::Receiver<HookEvent>>,
     pub(super) hook_feedback: Option<Rc<HookFeedback>>,
     pub(super) log: Option<LogReaderHandle>,
+    /// 지금 읽는 게임 로그. 설정을 바꿔 경로가 달라지면 읽기를 다시 시작한다.
+    pub(super) log_path: std::path::PathBuf,
     pub(super) pumps: Vec<Task<()>>,
     pub(super) capture: Option<CaptureWorker>,
 }

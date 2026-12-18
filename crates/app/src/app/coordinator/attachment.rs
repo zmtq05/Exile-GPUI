@@ -1,5 +1,6 @@
 use std::{
     io,
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -501,6 +502,7 @@ impl Coordinator {
             hook_rx: None,
             hook_feedback: None,
             log: None,
+            log_path: PathBuf::new(),
             pumps: Vec::new(),
             capture: None,
         };
@@ -563,19 +565,6 @@ impl Coordinator {
             )),
         }
         let active_game = self.app_state.game;
-        let log_path = paths::log_file(
-            &self.settings.paths,
-            &current.game.exe_path,
-            active_game,
-            |key, _, found| {
-                log::warn!(
-                    target: LOG_TARGET,
-                    "[paths] {key}를 무시합니다 (현재: {}, 설정: {})",
-                    active_game.label(),
-                    found.label(),
-                );
-            },
-        );
         let game_foreground = current.hook.as_deref().map_or_else(
             || game::foreground_pid() == Some(current.game.pid),
             HookHandle::initial_foreground,
@@ -583,37 +572,10 @@ impl Coordinator {
         self.model.update(cx, |model, cx| {
             sample_campaign_timer(model, game_foreground);
             model.debug.game_foreground = game_foreground;
-            model.session.reset_log_status();
-            model.debug.last_log_line = None;
             cx.notify();
         });
-        let game_started = process::start_time(current.game.pid);
-        let (tx, rx) = async_channel::bounded(1024);
-        match LogReader::spawn(log_path.clone(), game_started, tx) {
-            Ok(reader) => {
-                reader.set_paused(self.paused);
-                current.log = Some(reader);
-                current.pumps.push(cx.update(|cx| {
-                    log_pump(
-                        cx,
-                        self.model.clone(),
-                        attachment_id,
-                        current.game.pid,
-                        rx,
-                        self.notices.tx.clone(),
-                        self.menu_tx.clone(),
-                    )
-                }));
-            }
-            Err(error) => self.model.update(cx, |model, cx| {
-                model.session.apply_log_status(LogStatus::Unreadable {
-                    path: log_path.clone(),
-                    kind: error.kind(),
-                    reason: "로그 스레드 시작 실패".into(),
-                });
-                cx.notify();
-            }),
-        }
+        let log_path = self.game_log_path(&current.game);
+        self.start_log_reader(cx, &mut current, log_path);
         let hwnd = current.game.hwnd;
         let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
         current.capture = Some(capture);
@@ -654,6 +616,66 @@ impl Coordinator {
             active_game,
         );
         self.schedule.next_check = now + Duration::from_millis(250);
+    }
+
+    /// 설정의 로그 경로, 게임 폴더, 붙은 게임의 실행 파일 순으로 게임 로그 경로를 정한다.
+    pub(super) fn game_log_path(&self, game: &Game) -> PathBuf {
+        let active_game = self.app_state.game;
+        paths::log_file(
+            &self.settings.paths,
+            &game.exe_path,
+            active_game,
+            |key, _, found| {
+                log::warn!(
+                    target: LOG_TARGET,
+                    "[paths] {key}를 무시합니다 (현재: {}, 설정: {})",
+                    active_game.label(),
+                    found.label(),
+                );
+            },
+        )
+    }
+
+    /// `log_path`를 읽는 스레드와 펌프를 `current`에 붙인다.
+    pub(super) fn start_log_reader(
+        &self,
+        cx: &mut AsyncApp,
+        current: &mut Attached,
+        log_path: PathBuf,
+    ) {
+        self.model.update(cx, |model, cx| {
+            model.session.reset_log_status();
+            model.debug.last_log_line = None;
+            cx.notify();
+        });
+        let game_started = process::start_time(current.game.pid);
+        let (tx, rx) = async_channel::bounded(1024);
+        match LogReader::spawn(log_path.clone(), game_started, tx) {
+            Ok(reader) => {
+                reader.set_paused(self.paused);
+                current.log = Some(reader);
+                current.pumps.push(cx.update(|cx| {
+                    log_pump(
+                        cx,
+                        self.model.clone(),
+                        current.attachment_id,
+                        current.game.pid,
+                        rx,
+                        self.notices.tx.clone(),
+                        self.menu_tx.clone(),
+                    )
+                }));
+            }
+            Err(error) => self.model.update(cx, |model, cx| {
+                model.session.apply_log_status(LogStatus::Unreadable {
+                    path: log_path.clone(),
+                    kind: error.kind(),
+                    reason: "로그 스레드 시작 실패".into(),
+                });
+                cx.notify();
+            }),
+        }
+        current.log_path = log_path;
     }
 }
 

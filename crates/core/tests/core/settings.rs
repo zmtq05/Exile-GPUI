@@ -2389,7 +2389,7 @@ fn legacy_map_info_danger_keys_are_ignored_on_load_and_unrelated_save() {
 }
 
 #[test]
-fn only_paths_feature_switches_and_rune_ninja_need_restart() {
+fn only_game_and_data_folders_need_restart() {
     let base = Settings::default();
     let restart = |edit: fn(&mut Settings)| {
         let mut next = base.clone();
@@ -2399,10 +2399,17 @@ fn only_paths_feature_switches_and_rune_ninja_need_restart() {
     assert!(!restart(|_| {}));
     assert!(restart(|s| s.paths.guide_dir = "x".into()));
     assert!(restart(|s| s.paths.datapack_dir = "x".into()));
-    assert!(restart(|s| s.guide.enabled = !s.guide.enabled));
-    assert!(restart(|s| s.map_tracker.enabled = !s.map_tracker.enabled));
-    assert!(restart(|s| s.rune_ninja.league = "x".into()));
     assert!(restart(|s| s.game = Game::Poe2));
+    assert!(!restart(|s| s.paths.log_file = "x".into()));
+    assert!(!restart(|s| s.paths.game_dir = "x".into()));
+    assert!(!restart(|s| s.paths.game_exe_names = vec!["x.exe".into()]));
+    assert!(!restart(|s| s.guide.enabled = !s.guide.enabled));
+    assert!(!restart(|s| s.map_tracker.enabled = !s.map_tracker.enabled));
+    assert!(!restart(|s| s.rune_ninja.enabled = !s.rune_ninja.enabled));
+    assert!(!restart(|s| s.rune_ninja.league = "x".into()));
+    assert!(!restart(
+        |s| s.rune_ninja.hold_ctrl = !s.rune_ninja.hold_ctrl
+    ));
     assert!(!restart(|s| s.hotkeys.toggle_settings = None));
     assert!(!restart(|s| s.timing.long_press_ms = 500));
     assert!(!restart(|s| s.progress.lookahead_steps = 5));
