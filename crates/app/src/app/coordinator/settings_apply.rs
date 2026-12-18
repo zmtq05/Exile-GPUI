@@ -232,17 +232,26 @@ impl Coordinator {
     }
 
     /// 맵 트래커를 끄면 진행 중인 판만 버린다. 끝난 판과 기록 목록은 남아 다시 켜면 이어서 보인다.
-    /// 꺼 둔 채 시작했다면 켤 때 저장한 맵 기록을 읽는다. 그동안 끝난 판이 없으므로 쓰기와 겹치지 않는다.
-    /// 시작 때 읽기에 실패한 기록은 읽은 것으로 쳐서 다시 읽지 않는다.
+    /// 저장한 기록을 아직 못 읽었으면 켤 때 읽는다. 시작 때 읽기에 실패한 뒤 끝낸 판이 있으면
+    /// 그 판이 파일에도 있어 두 번 세므로 읽지 않고 알린다.
     fn apply_map_tracker_switch(&mut self, cx: &mut AsyncApp, was_enabled: bool) {
         if self.settings.map_tracker.enabled == was_enabled {
             return;
         }
         if self.settings.map_tracker.enabled {
-            if self.map.history.is_none() && !self.map.tracker.history_seeded() {
+            if self.map.history.is_some() || self.map.tracker.history_seeded() {
+                return;
+            }
+            if self.map.tracker.can_seed_history() {
                 self.map.history = Some(MapHistoryLoad::spawn(
                     cx.background_executor(),
                     self.map.runs_file.clone(),
+                ));
+            } else {
+                self.windows.notices.push(UiNotice::new(
+                    "map-history-unread",
+                    "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 이전 기록은 앱을 재시작하면 보입니다",
+                    NoticeLevel::Info,
                 ));
             }
             return;

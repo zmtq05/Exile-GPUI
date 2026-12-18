@@ -1421,7 +1421,9 @@ fn discarding_the_active_run_keeps_finished_runs_and_writes_nothing() {
     let mut tracker = MapTracker::new();
 
     assert!(log(&mut tracker, &names, at(0), area(MAP, Some(1))));
+    assert!(tracker.can_seed_history());
     assert!(log(&mut tracker, &names, at(60), area(MAP, Some(2))));
+    assert!(!tracker.can_seed_history());
     let finished = tracker.take_finished_csv();
     assert_eq!(finished.len(), 1);
     let before = tracker.snapshot();
