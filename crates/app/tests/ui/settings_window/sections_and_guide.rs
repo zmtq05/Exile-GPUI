@@ -1194,6 +1194,16 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
 
     opened.click("qol-delete-timer-오니");
     assert!(!opened.shows("qol-delete-timer-오니"));
+
+    // 24자를 넘긴 이름은 잘라 저장하지 않고 거절한다.
+    let long = "가".repeat(25);
+    opened.click("qol-timer-name-input");
+    opened.cx.simulate_input(&long);
+    opened.click("qol-timer-time-input");
+    opened.cx.simulate_input("90");
+    opened.click("qol-add-timer");
+    assert!(!opened.shows(format!("qol-delete-timer-{}", "가".repeat(24)).leak()));
+    assert!(!opened.shows(format!("qol-delete-timer-{long}").leak()));
 }
 
 #[test]

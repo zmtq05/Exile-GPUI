@@ -241,12 +241,6 @@ impl Render for AlarmView {
                 )
             })
             .collect::<Vec<_>>();
-        let running_labels = data
-            .clock
-            .active()
-            .iter()
-            .map(|alarm| alarm.label.as_str())
-            .collect::<Vec<_>>();
         let timers = data
             .notes
             .timers
@@ -255,8 +249,8 @@ impl Render for AlarmView {
             .map(|(index, timer)| {
                 let name = timer.name.clone();
                 let secs = timer.total_secs;
-                // A running timer of the same name is replaced, so a full list does not block it.
-                let restarts = running_labels.contains(&name.as_str());
+                // The alarm this timer started is replaced, so a full list does not block it.
+                let restarts = data.clock.runs_timer(&name);
                 start_button(
                     format!("{name} {}", duration_label(secs)).into(),
                     ("alarm-timer", index).into(),

@@ -30,10 +30,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FLASHW_ALL, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GWL_EXSTYLE, GWL_STYLE, GetClientRect,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow,
-    MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GWL_EXSTYLE, GWL_STYLE,
+    GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST,
+    IsIconic, IsWindow, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
@@ -417,17 +417,18 @@ pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
     activated
 }
 
-/// 게임 창의 작업 표시줄 단추를 게임이 전경이 될 때까지 깜빡인다. 게임 밖에 있는 사람에게 알람이
+/// 게임 창의 작업 표시줄 단추만 게임이 전경이 될 때까지 깜빡인다(제목 표시줄은 그대로). 게임 밖에 있는 사람에게 알람이
 /// 끝났다고 알린다. 다른 프로세스의 창이라 GPUI 창 프로시저가 다시 불리지 않으므로 어디서든 부를 수 있다.
 pub fn flash_until_foreground(hwnd: Hwnd) {
     let h = to_hwnd(hwnd);
+    // SAFETY: `IsWindow`는 닫힌 창의 핸들도 받아 거짓을 돌려준다.
     if h.is_invalid() || !unsafe { IsWindow(Some(h)) }.as_bool() {
         return;
     }
     let info = FLASHWINFO {
         cbSize: size_of::<FLASHWINFO>() as u32,
         hwnd: h,
-        dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
         uCount: 0,
         dwTimeout: 0,
     };

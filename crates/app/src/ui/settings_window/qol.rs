@@ -104,9 +104,19 @@ impl SettingsWindow {
         if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
             return;
         }
-        let name = notepad::timer_name(self.timer_name_input.read(cx).text());
+        let typed = notepad::single_line(self.timer_name_input.read(cx).text());
+        let name = notepad::timer_name(&typed);
         if name.is_empty() {
             self.qol_error = Some("타이머 이름을 입력하세요.".into());
+            cx.notify();
+            return;
+        }
+        // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
+        if typed.trim().chars().count() > notepad::MAX_TIMER_NAME_CHARS {
+            self.qol_error = Some(format!(
+                "타이머 이름은 {}자까지 쓸 수 있습니다.",
+                notepad::MAX_TIMER_NAME_CHARS
+            ));
             cx.notify();
             return;
         }
@@ -461,7 +471,10 @@ impl SettingsWindow {
             })))
             .child(
                 row()
-                    .child("이름 붙인 타이머")
+                    .child(format!(
+                        "이름 붙인 타이머 ({}자까지)",
+                        notepad::MAX_TIMER_NAME_CHARS
+                    ))
                     .child(self.qol_input(
                         "qol-timer-name-input".into(),
                         &self.timer_name_input,
