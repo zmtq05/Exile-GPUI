@@ -1,0 +1,1003 @@
+mod apply_and_close;
+mod fonts_and_sliders;
+mod hotkeys_and_macros;
+mod maps_and_presets;
+mod search_and_menus;
+mod sections_and_guide;
+
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
+
+use exile_app::{
+    overlay::settings_rect,
+    ui::{
+        settings_window::{
+            ApplyResult, LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsStore,
+            SettingsWindow, closes_settings,
+        },
+        text_input::TextInput,
+        theme::Theme,
+        widgets,
+    },
+};
+use exile_core::{
+    game::Game,
+    geometry::PhysicalRect,
+    settings::{
+        AppSettings, DEFAULT_SETTINGS_TOML, DisplaySettings, GuideSettings, Hotkey, Hotkeys,
+        LiveGuideSettings, LiveSettings, SettingKey, Settings,
+    },
+};
+use gpui::{
+    AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
+    TestAppContext, VisualTestContext,
+};
+
+use tempfile::TempDir;
+
+fn live(font_family: &str, font_size: u8) -> LiveSettings {
+    LiveSettings {
+        ui: DisplaySettings {
+            font_family: font_family.into(),
+            font_size,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+const FONTS: [&str; 5] = ["Gulim", "Batang", "굴림체", "Gulim", "굴림"];
+
+struct Opened {
+    character: Entity<exile_app::ui::character_settings::CharacterSettings>,
+    view: Entity<SettingsWindow>,
+    session: Entity<exile_app::ui::SessionModel>,
+    input: Entity<TextInput>,
+    settings: Entity<SettingsStore>,
+    events: Rc<RefCell<Vec<SettingsEvent>>>,
+    outcomes: Rc<RefCell<Vec<ApplyResult>>>,
+    cx: &'static mut VisualTestContext,
+}
+
+fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    let mut opened = open_on_guide(live, path, hotkey);
+    opened.click("settings-section-일반");
+    opened
+}
+
+fn open_on_guide(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+    let search_strings_file = path.with_file_name("search_strings.toml");
+    open_configured(
+        SettingsStore::new(
+            Settings {
+                ui: live.ui,
+                app: live.app,
+                guide: GuideSettings {
+                    guide_fade_seconds: live.guide.guide_fade_seconds,
+                    campaign_timer: live.guide.campaign_timer,
+                    guide_xp_penalty: live.guide.guide_xp_penalty,
+                    zone_layouts: live.guide.zone_layouts,
+                    lab_layout: live.guide.lab_layout,
+                    ..Default::default()
+                },
+                hotkeys: exile_core::settings::Hotkeys {
+                    toggle_settings: hotkey,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            path,
+            search_strings_file,
+            |_| Ok(()),
+        ),
+        SettingsSection::Guide,
+    )
+}
+
+fn open_configured(settings: SettingsStore, section: SettingsSection) -> Opened {
+    open_configured_for_game(settings, section, Game::Poe1)
+}
+
+fn open_configured_for_game(
+    settings: SettingsStore,
+    section: SettingsSection,
+    game: Game,
+) -> Opened {
+    let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
+    open_configured_with_fonts(settings, section, fonts, game, None)
+}
+
+fn open_configured_with_fonts(
+    settings: SettingsStore,
+    section: SettingsSection,
+    fonts: Vec<String>,
+    game: Game,
+    vendor_pack_dir: Option<PathBuf>,
+) -> Opened {
+    open_with_slots(settings, section, fonts, game, vendor_pack_dir, true)
+}
+
+fn open_with_slots(
+    settings: SettingsStore,
+    section: SettingsSection,
+    fonts: Vec<String>,
+    game: Game,
+    vendor_pack_dir: Option<PathBuf>,
+    writable: bool,
+) -> Opened {
+    let mut app = TestAppContext::single();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    app.update(|cx| {
+        cx.set_global(exile_app::ui::icon_set::IconSet::load(
+            &root.join("datapack-mini"),
+        ));
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let settings = app.new(|_| settings);
+    let model = settings.clone();
+    let mut pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.meta.game = game;
+    if let Some(dir) = vendor_pack_dir {
+        pack.dir = dir;
+    }
+    let pack = std::sync::Arc::new(pack);
+    let guide = exile_core::guide::read_guide_files(&exile_core::guide::guide_files_in(
+        &root.join("guide/valid"),
+    ))
+    .unwrap();
+    let mut value = exile_core::state::SlotState::default();
+    if game == Game::Poe1 && !writable {
+        let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
+        let pob = exile_core::pob::parse(raw, &pack).unwrap();
+        value.skill_set_selection = exile_core::state::initial_skill_selection(&pob);
+        value.tree_selection = exile_core::state::initial_tree_selection(&pob);
+        value.pob = Some(exile_core::state::PobRaw {
+            raw: raw.into(),
+            imported_at: "synthetic".into(),
+        });
+    }
+    let slots = [(
+        1,
+        exile_core::state::Loaded {
+            value,
+            writable,
+            notices: vec![],
+        },
+    )]
+    .into();
+    let bank = exile_app::slots::SlotBank::new(slots, 1, &pack, &guide).unwrap();
+    let session = app.new(|_| exile_app::ui::SessionModel {
+        session: exile_app::session::Session::new(pack, guide, bank, &Settings::default()).unwrap(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let window_session = session.clone();
+    let character = Rc::new(RefCell::new(None));
+    let sink = character.clone();
+    let _observe = app.update(|cx| {
+        cx.observe_new::<exile_app::ui::character_settings::CharacterSettings>(move |_, _, cx| {
+            *sink.borrow_mut() = Some(cx.entity());
+        })
+    });
+    let handle = app.add_window(move |window, cx| {
+        SettingsWindow::new(model, window_session, fonts, section, window, cx)
+    });
+    let view = handle.root(&mut app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    let outcomes = Rc::new(RefCell::new(Vec::new()));
+    let applied = Rc::clone(&outcomes);
+    cx.update(|_, cx| {
+        cx.subscribe(&settings, move |_, outcome: &ApplyResult, _| {
+            applied.borrow_mut().push(outcome.clone())
+        })
+        .detach();
+        cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+            sink.borrow_mut().push(event.clone())
+        })
+        .detach()
+    });
+    cx.run_until_parked();
+    let input = view.read_with(cx, |view, _| view.input().clone());
+    Opened {
+        character: character.take().unwrap(),
+        view,
+        session,
+        input,
+        settings,
+        events,
+        outcomes,
+        cx,
+    }
+}
+
+fn bonuses_window(writable: bool) -> Opened {
+    let settings = SettingsStore::new(
+        Settings::default(),
+        "settings.toml".into(),
+        "search_strings.toml".into(),
+        |_| Ok(()),
+    );
+    let mut o = open_with_slots(
+        settings,
+        SettingsSection::Guide,
+        vec![],
+        Game::Poe2,
+        None,
+        writable,
+    );
+    o.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(720.)));
+    o.cx.run_until_parked();
+    o.click("settings-guide-tab-character");
+    assert!(o.shows("character-bonuses-summary:0/29"));
+    assert!(!o.shows("character-build-section"));
+    assert!(!o.shows("character-bonus-beira"));
+    o.click("character-open-bonuses");
+    assert!(o.shows("character-bonuses-modal"));
+    o
+}
+
+fn open_font_dropdown(opened: &mut Opened) {
+    assert!(!opened.shows("settings-font-input"));
+    opened.click("settings-font-select");
+    assert!(opened.shows("settings-font-input"));
+}
+
+fn open(initial: LiveSettings) -> (Opened, TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let opened = open_with(initial, dir.path().join("settings.toml"), None);
+    (opened, dir)
+}
+
+impl Opened {
+    fn click(&mut self, selector: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not rendered"));
+        self.cx
+            .simulate_click(bounds.center(), Modifiers::default());
+    }
+
+    fn click_slider(&mut self, selector: &'static str, fraction: f32) {
+        let bounds = self.cx.debug_bounds(selector).unwrap();
+        let mut position = bounds.center();
+        position.x = bounds.left() + bounds.size.width * fraction;
+        self.cx.simulate_click(position, Modifiers::default());
+    }
+
+    fn shows(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    fn drag(&mut self, from: &'static str, to: &'static str) {
+        let center = |opened: &mut Self, selector: &'static str| {
+            opened
+                .cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector} is not rendered"))
+                .center()
+        };
+        let (start, end) = (center(self, from), center(self, to));
+        let modifiers = Modifiers::default();
+        self.cx
+            .simulate_mouse_down(start, MouseButton::Left, modifiers);
+        self.cx
+            .simulate_mouse_move(end, MouseButton::Left, modifiers);
+        self.cx.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        self.cx.run_until_parked();
+    }
+
+    fn type_name(&mut self, name: &str) {
+        self.click("settings-font-input");
+        self.cx.simulate_keystrokes("ctrl-a backspace");
+        self.cx.simulate_input(name);
+    }
+
+    fn changes(&self) -> Vec<LiveSettings> {
+        self.events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                SettingsEvent::Changed(live) => Some(live.clone()),
+                SettingsEvent::Close
+                | SettingsEvent::Calibrate { .. }
+                | SettingsEvent::MapNote(_) => None,
+            })
+            .collect()
+    }
+
+    fn input_text(&mut self) -> String {
+        self.input
+            .read_with(self.cx, |input, _| input.text().to_owned())
+    }
+}
+
+fn assert_composing_font_click_is_ignored(before_redraw: bool) {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("굴림");
+    let position = opened
+        .cx
+        .debug_bounds("settings-font-apply")
+        .unwrap()
+        .center();
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let input = opened.input.clone();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+        });
+        if before_redraw {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(!result.propagate);
+        }
+    });
+    if !before_redraw {
+        opened.cx.simulate_event(down);
+    }
+
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.unmark_text(window, cx);
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert!(opened.changes().is_empty());
+    assert!(!opened.shows("settings-font-error"));
+
+    opened.click("settings-font-apply");
+    assert_eq!(opened.changes(), [live("굴림체", 14)]);
+}
+
+fn type_font_size(opened: &mut Opened, text: &str) {
+    opened.click("settings-size-input");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input(text);
+}
+
+fn us_layout(mut keystroke: Keystroke) -> Keystroke {
+    if keystroke.modifiers.shift {
+        keystroke.modifiers.shift = false;
+        keystroke.key = match keystroke.key.as_str() {
+            "1" => "!".into(),
+            "`" => "~".into(),
+            other => other.into(),
+        };
+    }
+    keystroke
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "정적 리터럴 테스트 키 입력 생성 전용"
+)]
+fn key(source: &'static str) -> Keystroke {
+    Keystroke::parse(source).unwrap()
+}
+
+fn down(keystroke: &Keystroke) -> LocalKey<'_> {
+    LocalKey::Down {
+        keystroke,
+        is_held: false,
+    }
+}
+
+fn closes(hotkey: &Option<Hotkey>, active: bool, local: LocalKey<'_>) -> bool {
+    closes_settings(hotkey.as_ref(), active, local, &us_layout)
+}
+
+fn flip(on: bool, modifiers: Modifiers) -> ModifiersChangedEvent {
+    ModifiersChangedEvent {
+        modifiers,
+        capslock: Capslock { on },
+    }
+}
+
+fn capslock(was_on: bool, event: &ModifiersChangedEvent) -> LocalKey<'_> {
+    LocalKey::Capslock { was_on, event }
+}
+
+fn open_pending(source: &str) -> (Opened, TempDir, PathBuf) {
+    open_pending_on(source, SettingsSection::General)
+}
+
+fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    (reopen_pending(&path, section), dir, path)
+}
+
+fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
+    let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
+    open_configured(
+        SettingsStore::new(
+            base,
+            path.to_owned(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        ),
+        section,
+    )
+}
+
+fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
+    opened.click(field);
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes(stroke);
+}
+
+fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held: bool) {
+    let propagate = opened.cx.update(|window, cx| {
+        window
+            .dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: key(stroke),
+                    is_held,
+                    prefer_character_input: false,
+                }),
+                cx,
+            )
+            .propagate
+    });
+    opened.cx.run_until_parked();
+    assert!(
+        !propagate,
+        "{stroke} must not reach the Windows default key handler"
+    );
+}
+
+const CHAT_MACRO_SETTINGS: &str = "[chat_macros]\nfast_travel = ['guild', 'heist']\n";
+const HOTKEY_RESET: &str = "settings-hotkeys-reset";
+const EXE_ADD: &str = "settings-game_exe_names-add";
+const EXE_ADD_DISABLED: &str = "settings-game_exe_names-add-disabled";
+const CUSTOM_TIMING_AND_MACROS: &str = concat!(
+    "[timing]\ncopy_wait_ms = 170 # custom timing\n",
+    "[chat_macros]\nfast_travel = ['guild', 'heist']\n",
+    "custom = ['/afk test', '/dnd test']\n",
+);
+
+fn settings_edit_input(opened: &mut Opened, key: SettingKey) -> Entity<TextInput> {
+    opened
+        .view
+        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone())
+}
+
+fn assert_settings_button_guards(
+    opened: &mut Opened,
+    selector: &'static str,
+    input: &Entity<TextInput>,
+    assert_unchanged: impl Fn(&mut Opened),
+) {
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    let modifiers = Modifiers::default();
+    for (down, up) in [
+        (MouseButton::Right, MouseButton::Right),
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ] {
+        opened.cx.simulate_mouse_down(position, down, modifiers);
+        opened.cx.simulate_mouse_up(position, up, modifiers);
+        assert_unchanged(opened);
+    }
+
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let mark = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+    };
+    for redraw in [false, true] {
+        if redraw {
+            opened.cx.update(mark);
+            opened.cx.run_until_parked();
+        }
+        opened.cx.update(|window, cx| {
+            if !redraw {
+                mark(window, cx);
+            }
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(result.default_prevented);
+            assert!(!result.propagate);
+            assert!(input.read(cx).is_composing());
+        });
+        input.update_in(opened.cx, |input, window, cx| {
+            input.replace_text_in_range(None, "", window, cx);
+        });
+        opened.cx.run_until_parked();
+        opened
+            .cx
+            .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        assert_unchanged(opened);
+    }
+
+    opened.cx.update(|window, cx| {
+        let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        mark(window, cx);
+        let _ = window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(input.read(cx).is_composing());
+    });
+    opened.cx.run_until_parked();
+    assert_unchanged(opened);
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "", window, cx);
+    });
+    opened.cx.run_until_parked();
+}
+
+fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    opened.click("settings-custom");
+    opened.cx.simulate_input("/oos");
+    let position = opened
+        .cx
+        .debug_bounds("settings-custom-add")
+        .unwrap()
+        .center();
+    let down = MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    let draft = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::CustomMacroCommands)
+            .unwrap()
+            .clone()
+    });
+    opened.cx.update(|window, cx| {
+        draft.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+        if before_redraw {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
+            assert!(!result.propagate);
+        }
+    });
+    if !before_redraw {
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-custom-add-disabled"));
+        opened.cx.update(|window, cx| {
+            let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            assert!(!result.propagate);
+        });
+    }
+
+    draft.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-custom-add"));
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert!(opened.shows("settings-custom-0:/exit"));
+    assert!(opened.shows("settings-custom-1:/dnd"));
+    assert!(!opened.shows("settings-custom-2:/oos명"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+fn right_click(opened: &mut Opened, selector: &'static str) {
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+}
+
+fn preset_chip(kind: &str, id: &str) -> &'static str {
+    match (kind, id) {
+        ("map", "default") => "settings-preset-map-chip-default",
+        ("map", "p1") => "settings-preset-map-chip-p1",
+        ("map", "p2") => "settings-preset-map-chip-p2",
+        ("betrayal", "default") => "settings-preset-betrayal-chip-default",
+        ("betrayal", "p1") => "settings-preset-betrayal-chip-p1",
+        ("betrayal", "p2") => "settings-preset-betrayal-chip-p2",
+        _ => panic!("unknown preset chip {kind}/{id}"),
+    }
+}
+
+fn open_preset_menu(opened: &mut Opened, kind: &str, id: &str) {
+    right_click(opened, preset_chip(kind, id));
+    opened.cx.run_until_parked();
+}
+
+fn menu_click(opened: &mut Opened, kind: &str, id: &str, slug: &str) {
+    open_preset_menu(opened, kind, id);
+    opened.click(match slug {
+        "duplicate" => "settings-menu-duplicate",
+        "rename" => "settings-menu-rename",
+        "delete" => "settings-menu-delete",
+        _ => panic!("unknown menu action {slug}"),
+    });
+}
+
+fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    open_preset_menu(opened, kind, id);
+    let selector = match slug {
+        "reset" => "settings-menu-reset-hold",
+        "delete" => "settings-menu-delete-hold",
+        _ => panic!("unknown hold action {slug}"),
+    };
+    hold_open_menu(opened, selector, ms);
+}
+
+fn hold_open_menu(opened: &mut Opened, selector: &'static str, ms: u64) {
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    let modifiers = Modifiers::default();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Left, modifiers);
+    advance(opened, ms);
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    opened.cx.run_until_parked();
+}
+
+fn close_menu(opened: &mut Opened) {
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-menu"));
+}
+
+fn open_map_overrides() -> (Opened, TempDir, PathBuf) {
+    let (mut opened, dir, path) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    for chip in [
+        MAP_MOD_PHYS,
+        MAP_MOD_ELE,
+        MAP_MOD_ELE,
+        MAP_MOD_ELE,
+        "map-mod-chip-less_leech_cap",
+    ] {
+        opened.click(chip);
+    }
+    (opened, dir, path)
+}
+
+const MAP_SETTINGS: &str = concat!(
+    "[timing]\ncopy_wait_ms = 123 # 보존\n\n",
+    "[map_info]\nenabled = true\n",
+);
+const MAP_MOD_COUNT_3: &str = "settings-map_info-override-count:변경한 위험도 3개";
+const MAP_MOD_COUNT_0: &str = "settings-map_info-override-count:변경한 위험도 0개";
+const MAP_MOD_SEARCH: &str = "settings-map_info-search";
+const MAP_MOD_SEARCH_EMPTY: &str = "settings-map_info-search-empty";
+const MAP_MOD_PHYS: &str = "map-mod-chip-reflect_phys";
+const MAP_MOD_ELE: &str = "map-mod-chip-reflect_ele";
+
+fn filter_map_mods(opened: &mut Opened, query: &str) {
+    opened.click(MAP_MOD_SEARCH);
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    if !query.is_empty() {
+        opened.cx.simulate_input(query);
+    }
+}
+
+fn open_search() -> (Opened, TempDir, PathBuf) {
+    open_search_with("")
+}
+
+fn open_search_with(extra: &str) -> (Opened, TempDir, PathBuf) {
+    let (mut opened, dir, settings_path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
+    let path = settings_path.with_file_name("search_strings.toml");
+    std::fs::write(
+        &path,
+        format!(
+            r#"
+[[list]]
+id = "vendor"
+name = "Original"
+
+[[list.entry]]
+name = "Tier"
+template = "tier:{{n}}"
+n = {{ start = 2, min = 1, max = 10 }}
+{extra}
+"#
+        ),
+    )
+    .unwrap();
+    opened.click("settings-section-검색 목록");
+    opened.cx.run_until_parked();
+    (opened, dir, path)
+}
+
+fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
+    let scale = opened.cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        cx.refresh_windows();
+        window.scale_factor()
+    });
+    let size = gpui::size(gpui::px(1920. / scale), gpui::px(1040. / scale));
+    opened.cx.simulate_resize(size);
+    opened.cx.run_until_parked();
+    size
+}
+
+fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
+    opened.cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(size.width * 0.5, size.height * 0.2),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
+        ..Default::default()
+    });
+    opened.cx.run_until_parked();
+}
+
+fn search_input(opened: &mut Opened, id: &str) -> Entity<TextInput> {
+    opened
+        .view
+        .read_with(opened.cx, |view, _| view.search_input(id).unwrap().clone())
+}
+
+fn edit_search(opened: &mut Opened, id: &str, value: &str) {
+    let input = search_input(opened, id);
+    input.update(opened.cx, |input, cx| input.set_text(value, cx));
+    opened.cx.run_until_parked();
+}
+
+fn edit_path(opened: &mut Opened, key: SettingKey, path: &str) {
+    let input = opened
+        .view
+        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone());
+    input.update(opened.cx, |input, cx| input.set_text(path.to_owned(), cx));
+    opened.cx.run_until_parked();
+}
+
+fn advance(opened: &mut Opened, ms: u64) {
+    opened
+        .cx
+        .executor()
+        .advance_clock(Duration::from_millis(ms));
+    opened.cx.run_until_parked();
+}
+
+fn write_guide_pack_fixture(dir: &std::path::Path) {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    for file in [
+        "meta.json",
+        "game/names.json",
+        "game/gems.json",
+        "game/quest_rewards.json",
+        "game/regex_ko.json",
+        "guide/act-1.toml",
+    ] {
+        let source = if file.starts_with("guide/") {
+            fixtures.join("guide/valid/act-1.toml")
+        } else {
+            fixtures.join("datapack-mini").join(file)
+        };
+        let dest = dir.join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(source, dest).unwrap();
+    }
+}
+
+fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
+    use exile_core::settings::SettingKey;
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let root_focus = opened.cx.update(|window, cx| {
+        assert!(!window.is_window_active());
+        window.focused(cx).unwrap()
+    });
+    let [source, target] = opened.view.read_with(opened.cx, |view, _| {
+        [SettingKey::CopyWaitMs, SettingKey::PasteDelayMs]
+            .map(|key| view.edit_input(key).unwrap().clone())
+    });
+    let target_before = target.read_with(opened.cx, |input, _| input.text().to_owned());
+
+    opened.click("settings-copy_wait_ms");
+    source.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
+    });
+    let position = opened
+        .cx
+        .debug_bounds("settings-paste_delay_ms")
+        .unwrap()
+        .center();
+    opened.cx.update(|window, cx| {
+        let event = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result = window.dispatch_event(PlatformInput::MouseDown(event), cx);
+        assert!(!result.propagate);
+        assert!(root_focus.is_focused(window));
+        assert!(source.read(cx).is_composing());
+        if !draw_before_platform_frame {
+            assert_eq!(window.simulate_next_frame(cx), 2);
+            assert!(root_focus.is_focused(window));
+        }
+    });
+
+    opened.cx.simulate_input("9");
+    assert!(opened.cx.update(|window, _| root_focus.is_focused(window)));
+    source.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "120");
+        assert!(!input.is_composing());
+    });
+    if draw_before_platform_frame {
+        opened.cx.update(|window, cx| {
+            assert_eq!(window.simulate_next_frame(cx), 2);
+            assert!(root_focus.is_focused(window));
+        });
+    }
+    opened.cx.update(|window, cx| {
+        assert_eq!(window.simulate_next_frame(cx), 0);
+        assert!(root_focus.is_focused(window));
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    target.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), target_before);
+        assert!(!input.is_composing());
+    });
+    assert!(opened.shows("settings-change-count:변경 1개"));
+}
+
+struct OnScreen {
+    opened: Opened,
+    _dir: TempDir,
+    work: PhysicalRect,
+    window: PhysicalRect,
+    scale: f32,
+}
+
+impl OnScreen {
+    fn new(font_size: u8, work: PhysicalRect) -> Self {
+        let (opened, dir) = open(live("Gulim", font_size));
+        let scale = opened.cx.update(|window, cx| {
+            cx.global_mut::<Theme>().font_size = font_size;
+            cx.refresh_windows();
+            window.scale_factor()
+        });
+        let window = settings_rect(work, SettingsWindow::content_size(font_size), None);
+        let mut screen = Self {
+            opened,
+            _dir: dir,
+            work,
+            window,
+            scale,
+        };
+        screen.lay_out();
+        screen
+    }
+
+    fn lay_out(&mut self) {
+        self.opened.cx.simulate_resize(gpui::size(
+            gpui::px(self.window.width as f32 / self.scale),
+            gpui::px(self.window.height as f32 / self.scale),
+        ));
+        self.opened.cx.run_until_parked();
+    }
+
+    fn button(&mut self, selector: &'static str) -> [f32; 4] {
+        let bounds = self.opened.cx.debug_bounds(selector).unwrap();
+        let (x, y) = (self.window.x as f32, self.window.y as f32);
+        [
+            x + f32::from(bounds.left()) * self.scale,
+            y + f32::from(bounds.top()) * self.scale,
+            x + f32::from(bounds.right()) * self.scale,
+            y + f32::from(bounds.bottom()) * self.scale,
+        ]
+    }
+
+    fn click(&mut self, (x, y): (f32, f32)) {
+        self.opened.cx.simulate_click(
+            gpui::point(
+                gpui::px((x - self.window.x as f32) / self.scale),
+                gpui::px((y - self.window.y as f32) / self.scale),
+            ),
+            Modifiers::default(),
+        );
+        let live = self.opened.changes().last().unwrap().clone();
+        self.opened
+            .settings
+            .update(self.opened.cx, |settings, cx| settings.apply_live(live, cx));
+        let (anchor, size) = self.opened.view.update(self.opened.cx, |view, _| {
+            (
+                view.take_size_anchor().expect("the click must hit a step"),
+                SettingsWindow::content_size(view.live().ui.font_size),
+            )
+        });
+        let before = self.window;
+        self.window = settings_rect(self.work, size, Some(before));
+        self.lay_out();
+        let moved = anchor.moved_origin(before, self.scale);
+        self.window = settings_rect(self.work, size, Some(moved));
+    }
+}
+
+fn preset_name_text(opened: &mut Opened) -> String {
+    opened.cx.run_until_parked();
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.read_with(opened.cx, |input, _| input.text().to_owned())
+}
+
+fn type_preset_name(opened: &mut Opened, name: &str) {
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    if !name.is_empty() {
+        opened.cx.simulate_input(name);
+    }
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+}
+
+fn add_preset(opened: &mut Opened, kind: &str, name: &str) {
+    opened.click(match kind {
+        "map" => "settings-preset-map-new",
+        "betrayal" => "settings-preset-betrayal-new",
+        _ => panic!("unknown preset kind {kind}"),
+    });
+    type_preset_name(opened, name);
+}
+
+fn list_row_menu_click(opened: &mut Opened, row: &'static str, slug: &str) {
+    right_click(opened, row);
+    opened.cx.run_until_parked();
+    opened.click(match slug {
+        "duplicate" => "settings-menu-duplicate",
+        "rename" => "settings-menu-rename",
+        "delete" => "settings-menu-delete",
+        _ => panic!("unknown menu action {slug}"),
+    });
+}
+
+fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let store = SettingsStore::new(
+        Settings::parse(&path, DEFAULT_SETTINGS_TOML).unwrap(),
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(store, SettingsSection::General, Game::Poe2);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-section-룬 닌자");
+    opened.click("settings-rune_ninja-enabled");
+    (opened, dir, path)
+}

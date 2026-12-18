@@ -1,0 +1,783 @@
+use super::*;
+
+#[test]
+fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let opened = open_with(LiveSettings::default(), path.clone(), None);
+    let Opened { settings, cx, .. } = opened;
+    settings.update(cx, |settings, cx| {
+        for size in [15, 16, 17] {
+            settings.apply_live(live("Batang", size), cx);
+        }
+    });
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.live_settings(), live("Batang", 17));
+    assert_eq!(cx.read(|cx| cx.global::<Theme>().font_size), 17);
+    assert!(settings.read_with(cx, |s, _| s.save_error().is_none()));
+
+    let broken = "[ui\nfont_size = 14\n";
+    std::fs::write(&path, broken).unwrap();
+    settings.update(cx, |settings, cx| {
+        settings.apply_live(live("Gulim", 20), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    assert!(settings.read_with(cx, |s, _| s.save_error().is_some()));
+    assert_eq!(
+        settings.read_with(cx, |s, _| s.live().clone()),
+        live("Gulim", 20)
+    );
+    let theme = cx.read(|cx| {
+        let theme = cx.global::<Theme>();
+        (theme.font_family.to_string(), theme.font_size)
+    });
+    assert_eq!(theme, ("Gulim".to_owned(), 20));
+    assert!(cx.debug_bounds("settings-save-error").is_some());
+
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    settings.update(cx, |settings, cx| {
+        settings.apply_live(live("Gulim", 21), cx)
+    });
+    cx.run_until_parked();
+    assert!(settings.read_with(cx, |s, _| s.save_error().is_none()));
+    assert!(cx.debug_bounds("settings-save-error").is_none());
+}
+
+#[test]
+fn active_settings_closes_on_its_own_hotkey() {
+    let hotkey = |text| Some(Hotkey::parse(text).unwrap());
+    let f2 = hotkey("Ctrl+F2");
+    assert!(closes(&f2, true, down(&key("ctrl-f2"))));
+    assert!(!closes(&None, true, down(&key("ctrl-f2"))));
+    assert!(!closes(&f2, true, down(&key("ctrl-f3"))));
+    assert!(!closes(&f2, true, down(&key("f2"))));
+    assert!(!closes(&f2, true, down(&key("ctrl-shift-f2"))));
+    assert!(!closes(&f2, false, down(&key("ctrl-f2"))));
+    assert!(!closes(
+        &f2,
+        true,
+        LocalKey::Down {
+            keystroke: &key("ctrl-f2"),
+            is_held: true,
+        }
+    ));
+    assert!(closes(&hotkey("S"), true, down(&key("s"))));
+    assert!(closes(&hotkey("`"), true, down(&key("`"))));
+    assert!(closes(&hotkey("Shift+`"), true, down(&key("~"))));
+    assert!(closes(&hotkey("Shift+1"), true, down(&key("!"))));
+    assert!(!closes(&hotkey("Shift+1"), true, down(&key("1"))));
+    assert!(closes(&hotkey("Esc"), true, down(&key("escape"))));
+
+    let caps = hotkey("CapsLock");
+    let none = Modifiers::none();
+    assert!(closes(&caps, true, capslock(false, &flip(true, none))));
+    assert!(closes(&caps, true, capslock(true, &flip(false, none))));
+    assert!(!closes(&caps, false, capslock(false, &flip(true, none))));
+    assert!(!closes(&caps, true, capslock(true, &flip(true, none))));
+    let ctrl = Modifiers::control();
+    assert!(!closes(&caps, true, capslock(false, &flip(true, ctrl))));
+    assert!(!closes(&f2, true, capslock(false, &flip(true, ctrl))));
+}
+
+#[test]
+fn inactive_window_ignores_the_hotkey_and_the_close_box_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_with(
+        live("Gulim", 14),
+        dir.path().join("settings.toml"),
+        Some(Hotkey::parse("F2").unwrap()),
+    );
+    opened.cx.simulate_keystrokes("f2");
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close");
+    assert!(matches!(
+        opened.events.borrow().as_slice(),
+        [SettingsEvent::Close]
+    ));
+}
+
+#[test]
+fn clean_platform_close_emits_close_and_leaves_removal_to_the_coordinator() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    assert!(!opened.cx.simulate_close());
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert!(!opened.shows("settings-close-warning"));
+}
+
+#[test]
+fn settings_window_preserves_its_anchor_unless_it_would_cross_the_work_area() {
+    let rect = |x, y, width, height| PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let work = rect(-1600, 24, 1600, 960);
+    assert_eq!(
+        settings_rect(work, (500, 300), None),
+        rect(-1050, 144, 500, 300)
+    );
+    assert_eq!(settings_rect(work, (1700, 1000), None), work);
+
+    let moved = rect(-700, 500, 380, 250);
+    assert_eq!(
+        settings_rect(work, (600, 400), Some(moved)),
+        rect(-700, 500, 600, 400)
+    );
+    assert_eq!(
+        settings_rect(work, (800, 600), Some(moved)),
+        rect(-800, 384, 800, 600)
+    );
+    let offscreen = rect(-1650, 0, 380, 250);
+    assert_eq!(
+        settings_rect(work, (500, 300), Some(offscreen)),
+        rect(-1600, 24, 500, 300)
+    );
+}
+
+#[test]
+fn save_runs_one_at_a_time_keeps_the_last_value_and_ignores_stale_results() {
+    let mut queue = SaveState::default();
+    assert!(queue.request(live("Gulim", 15)));
+    assert_eq!(queue.take_next(), Some(live("Gulim", 15)));
+    assert!(!queue.request(live("Gulim", 16)));
+    assert!(!queue.request(live("Gulim", 17)));
+    queue.finished(Err("disk".into()));
+    assert_eq!(queue.error(), None);
+    assert_eq!(queue.take_next(), Some(live("Gulim", 17)));
+    assert_eq!(queue.take_next(), None);
+    assert!(queue.request(live("Gulim", 18)));
+
+    let mut queue = SaveState::default();
+    assert!(queue.request(live("Gulim", 15)));
+    queue.take_next();
+    queue.finished(Err("disk".into()));
+    assert_eq!(queue.error(), Some("저장 실패: disk"));
+    assert!(!queue.request(live("Gulim", 16)));
+    assert_eq!(queue.take_next(), Some(live("Gulim", 16)));
+    queue.finished(Ok(()));
+    assert_eq!(queue.error(), None);
+
+    let mut queue = SaveState::default();
+    assert!(queue.request(live("Gulim", 15)));
+    queue.take_next();
+    assert!(!queue.request(live("Gulim", 16)));
+    queue.finished(Err("disk".into()));
+    queue.take_next();
+    queue.finished(Ok(()));
+    assert_eq!(queue.error(), None);
+}
+
+#[test]
+fn applying_the_current_value_again_emits_nothing() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("gulim");
+    opened.cx.simulate_keystrokes("enter");
+    opened.click("settings-font-apply");
+    opened.click("settings-font-row:Gulim");
+    assert!(opened.changes().is_empty());
+}
+
+#[test]
+fn apply_writes_only_changed_keys_and_emits_restart() {
+    let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
+    let (mut opened, _dir, path) = open_pending(source);
+    opened.click("settings-section-고급");
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "# 설정 보존\n[timing]\ncopy_wait_ms = 110 # 대기\npaste_delay_ms = 100\n"
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+    );
+}
+
+#[test]
+fn apply_failure_shows_error_in_band_and_no_event() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-고급");
+    opened.click("settings-copy_wait_ms-plus");
+    std::fs::write(&path, "[broken").unwrap();
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply-band"));
+    assert!(opened.shows("settings-apply-error"));
+    assert!(!opened.shows("settings-close-warning"));
+    assert!(opened.view.read_with(opened.cx, |view, _| {
+        view.apply_save_error()
+            .unwrap()
+            .starts_with("설정 파일을 해석하지 못했습니다 (")
+    }));
+    assert!(opened.events.borrow().is_empty());
+    assert!(matches!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::SaveFailed(_)]
+    ));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+}
+
+#[test]
+fn spawn_failure_rebases_editor_before_correction_and_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 100\n";
+    std::fs::write(&path, source).unwrap();
+    static ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let mut opened = open_configured(
+        SettingsStore::new(
+            Settings::default(),
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| {
+                if ATTEMPTS.fetch_add(1, Ordering::Relaxed) == 0 {
+                    Err(std::io::Error::other("spawn failed"))
+                } else {
+                    Ok(())
+                }
+            },
+        ),
+        SettingsSection::Advanced,
+    );
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[timing]\ncopy_wait_ms = 110 # kept\npaste_delay_ms = 100\n"
+    );
+    assert!(opened.shows("settings-change-count:변경 0개"));
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.view.read_with(opened.cx, |view, _| {
+        assert_eq!(view.apply_save_error(), Some("저장됨 | 직접 재시작 필요"));
+    });
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert!(!opened.shows("settings-close-warning"));
+    opened.click("settings-copy_wait_ms-minus");
+    opened.click("settings-paste_delay_ms-plus");
+    assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 110\n"
+    );
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [
+            ApplyResult::RestartFailed,
+            ApplyResult::RestartStarted(SettingsSection::Advanced)
+        ]
+    );
+}
+
+#[test]
+fn closing_discards_pending() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.click("settings-section-액트 가이드");
+    record(&mut opened, "settings-guide_next", "f6");
+    assert!(!opened.cx.simulate_close());
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+
+    edit_path(&mut opened, SettingKey::LogFile, "new-client.txt");
+    assert!(!opened.shows("settings-close-warning"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    assert!(!opened.cx.simulate_close());
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-discard");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    opened.cx.update(|window, _| window.remove_window());
+    let mut reopened = reopen_pending(&path, SettingsSection::Guide);
+    assert!(reopened.shows("settings-guide_next-value:F4"));
+    assert!(!reopened.shows("settings-apply-band"));
+}
+
+#[test]
+fn close_ignores_mixed_buttons_and_active_composition() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms-plus");
+    let close = "settings-close";
+    opened.click(close);
+    assert!(opened.shows("settings-close-warning"));
+    let input = settings_edit_input(&mut opened, SettingKey::PasteDelayMs);
+    assert_settings_button_guards(&mut opened, close, &input, |opened| {
+        assert!(opened.events.borrow().is_empty());
+    });
+
+    opened.click(close);
+    assert!(opened.shows("settings-close-warning"));
+    let position = opened.cx.debug_bounds(close).unwrap().center();
+    let modifiers = Modifiers::default();
+    opened.cx.update(|window, cx| {
+        let _ = window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
+        let _ = window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(input.read(cx).is_composing());
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.events.borrow().is_empty());
+}
+
+#[test]
+fn restart_apply_ignores_a_press_before_composition_redraw() {
+    use exile_core::settings::SettingKey;
+
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-copy_wait_ms");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
+    });
+    let position = opened.cx.debug_bounds("settings-apply").unwrap().center();
+    opened.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(Some(0..3), "110", None, window, cx);
+        });
+        let down = MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        assert!(!result.propagate);
+    });
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-apply"));
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+
+    assert!(opened.outcomes.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+}
+
+#[test]
+fn client_path_input_accepts_composition() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-lookahead_steps-plus");
+    opened.click("settings-section-고급");
+    assert!(!opened.shows("settings-apply-disabled"));
+    opened.click("settings-log_file");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.edit_input(exile_core::settings::SettingKey::LogFile)
+            .unwrap()
+            .clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-apply-disabled");
+    assert!(opened.events.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        DEFAULT_SETTINGS_TOML
+    );
+
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "게임.log", window, cx);
+    });
+    advance(&mut opened, 300);
+    assert_eq!(
+        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "게임.log"
+    );
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-change-count:변경 2개"));
+    opened.click("settings-log_file");
+    opened.cx.simulate_keystrokes("end");
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
+    });
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-log_file"));
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-apply-disabled"));
+    opened.click("settings-section-고급");
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "게임.log끝");
+    });
+}
+
+#[test]
+fn external_empty_executables_prevent_write_and_restart() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms-plus");
+    let external = "[paths]\ngame_exe_names = []\n";
+    std::fs::write(&path, external).unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), external);
+    assert!(opened.shows("settings-apply-error"));
+    assert!(opened.events.borrow().is_empty());
+    assert!(
+        matches!(opened.outcomes.borrow().as_slice(), [ApplyResult::SaveFailed(error)] if error == "실행 파일 이름이 하나 이상 있어야 합니다")
+    );
+}
+
+#[test]
+fn initial_missing_path_warns_without_an_edit() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[paths]\nlog_file = '?:/missing.log'\n",
+        SettingsSection::Advanced,
+    );
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
+    let source = "# keep the working settings\n";
+    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    write_guide_pack_fixture(&dir.path().join("datapack"));
+    let folder = dir.path().join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    let folder_text = folder.to_str().unwrap();
+    let act = folder.join("act-1.toml");
+    edit_path(&mut opened, SettingKey::GuideDir, folder_text);
+
+    for (contents, expected) in [
+        (None, "가이드 파일이 없습니다"),
+        (Some("[meta]\nact = [\n"), "act-1.toml:2: 가이드 TOML"),
+        (
+            Some(include_str!(
+                "../../../../core/tests/fixtures/guide/unknown_id.toml"
+            )),
+            "알 수 없는 지역 Id",
+        ),
+    ] {
+        if let Some(contents) = contents {
+            std::fs::write(&act, contents).unwrap();
+        }
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        let outcomes = opened.outcomes.take();
+        assert!(
+            matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(expected)),
+            "expected guide rejection before restart, got {outcomes:?}, saved guide_dir: {:?}",
+            Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .paths
+                .guide_dir,
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        assert!(opened.shows("settings-apply-error"));
+        assert_eq!(
+            settings_edit_input(&mut opened, SettingKey::GuideDir)
+                .read_with(opened.cx, |input, _| input.text().to_owned()),
+            folder_text,
+        );
+    }
+
+    std::fs::write(
+        &act,
+        include_str!("../../../../core/tests/fixtures/guide/valid/act-1.toml"),
+    )
+    .unwrap();
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)],
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.guide_dir, folder_text);
+}
+
+#[test]
+fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
+    for game in [Game::Poe1, Game::Poe2] {
+        let source = if game == Game::Poe1 {
+            "[guide]\nenabled = false\n"
+        } else {
+            ""
+        };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("last-game.txt"), game.token()).unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, source).unwrap();
+        let store = SettingsStore::new(
+            Settings::parse(&path, source).unwrap(),
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(store, SettingsSection::Advanced, game);
+        edit_path(
+            &mut opened,
+            SettingKey::GuideDir,
+            dir.path().to_str().unwrap(),
+        );
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        assert_eq!(
+            opened.outcomes.take(),
+            [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+        );
+
+        if game == Game::Poe1 {
+            let saved = std::fs::read_to_string(&path).unwrap();
+            let mut opened = reopen_pending(&path, SettingsSection::Guide);
+            opened.click("settings-guide-enabled");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert!(
+                matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("가이드 파일이 없습니다"))
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+
+            opened.click("settings-section-고급");
+            edit_path(&mut opened, SettingKey::GuideDir, "");
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert_eq!(
+                opened.outcomes.take(),
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+        }
+    }
+}
+
+#[test]
+fn switching_to_poe2_allows_an_empty_guide_folder() {
+    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let game_dir = dir.path().join("Path of Exile 2");
+    let guide_dir = dir.path().join("empty-guide");
+    for folder in [&game_dir, &guide_dir] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    edit_path(&mut opened, SettingKey::GameDir, game_dir.to_str().unwrap());
+    edit_path(
+        &mut opened,
+        SettingKey::GuideDir,
+        guide_dir.to_str().unwrap(),
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)],
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_dir, game_dir.to_str().unwrap());
+    assert_eq!(saved.paths.guide_dir, guide_dir.to_str().unwrap());
+}
+
+#[test]
+fn custom_guide_uses_the_staged_poe1_pack() {
+    use exile_core::datapack::DataPack;
+
+    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let home = dir.path();
+    let live = home.join("datapack");
+    let staged = home.join("datapack.staged/datapack");
+    for pack in [&live, &staged] {
+        write_guide_pack_fixture(pack);
+    }
+    let staged_meta = staged.join("meta.json");
+    let live_meta = std::fs::read_to_string(live.join("meta.json")).unwrap();
+    let folder = home.join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+
+    for (patch, guide, restart) in [
+        (
+            "3.28.0.0",
+            include_str!("../../../../core/tests/fixtures/guide/valid/act-1.toml"),
+            false,
+        ),
+        (
+            "3.30.0.0",
+            include_str!("../../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+            true,
+        ),
+    ] {
+        let meta = live_meta.replace("3.29.3.4", patch);
+        std::fs::write(&staged_meta, &meta).unwrap();
+        std::fs::write(folder.join("act-1.toml"), guide).unwrap();
+        assert_eq!(
+            DataPack::load(&staged, Game::Poe1).unwrap().meta.patch,
+            patch
+        );
+
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+        let outcomes = opened.outcomes.take();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        if restart {
+            assert_eq!(
+                outcomes,
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+            assert_eq!(
+                Settings::parse(&path, &saved).unwrap().paths.guide_dir,
+                folder.to_str().unwrap()
+            );
+        } else {
+            assert!(
+                matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(patch)),
+                "expected rejection against the staged pack, got {outcomes:?}",
+            );
+            assert!(saved.is_empty());
+        }
+        assert_eq!(std::fs::read_to_string(&staged_meta).unwrap(), meta);
+        assert_eq!(
+            std::fs::read_to_string(live.join("meta.json")).unwrap(),
+            live_meta
+        );
+        assert!(!home.join("datapack.prev").exists());
+    }
+}
+
+#[test]
+fn custom_guide_is_checked_against_live_pack_when_staged_pack_is_damaged() {
+    use exile_core::datapack::DataPack;
+
+    let source = "# keep existing settings\n";
+    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    let home = dir.path();
+    let live = home.join("datapack");
+    let staged = home.join("datapack.staged/datapack");
+    let previous = home.join("datapack.prev");
+    for pack in [&live, &staged, &previous] {
+        write_guide_pack_fixture(pack);
+    }
+    let damaged = staged.join("game/gems.json");
+    std::fs::write(&damaged, "{").unwrap();
+    let live_patch = DataPack::load(&live, Game::Poe1).unwrap().meta.patch;
+    assert!(DataPack::load(&staged, Game::Poe1).is_err());
+    let before = [
+        live.join("meta.json"),
+        staged.join("meta.json"),
+        damaged,
+        previous.join("meta.json"),
+    ]
+    .map(|file| {
+        let bytes = std::fs::read(&file).unwrap();
+        (file, bytes)
+    });
+    let folder = home.join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("act-1.toml"),
+        include_str!("../../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+    )
+    .unwrap();
+    edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let outcomes = opened.outcomes.take();
+    assert!(
+        matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(&live_patch)),
+        "expected guide rejection against the live pack, got {outcomes:?}",
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    assert!(opened.shows("settings-apply-error"));
+    for (file, bytes) in before {
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn path_probe_waits_for_the_latest_edit_in_each_field() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::LogFile, "?:/first.log");
+    advance(&mut opened, 100);
+    edit_path(&mut opened, SettingKey::GameDir, "?:/game");
+    advance(&mut opened, 199);
+    assert!(!opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-game_dir-warning"));
+
+    edit_path(&mut opened, SettingKey::LogFile, "?:/latest.log");
+    advance(&mut opened, 1);
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 100);
+    assert!(opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 198);
+    assert!(!opened.shows("settings-log_file-warning"));
+    advance(&mut opened, 1);
+    assert!(opened.shows("settings-log_file-warning"));
+    assert!(opened.shows("settings-game_dir-warning"));
+}
+
+#[test]
+fn clearing_and_reverting_paths_cancel_waiting_probes() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::LogFile, "?:/cleared.log");
+    edit_path(&mut opened, SettingKey::GameDir, "?:/reverted");
+    advance(&mut opened, 299);
+    edit_path(&mut opened, SettingKey::LogFile, "");
+    opened.click("settings-revert");
+    advance(&mut opened, 300);
+    assert!(!opened.shows("settings-log_file-warning"));
+    assert!(!opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn inactive_window_does_not_transfer_focus_after_composition() {
+    assert_inactive_window_keeps_root_focus(false);
+}
+
+#[test]
+fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
+    assert_inactive_window_keeps_root_focus(true);
+}

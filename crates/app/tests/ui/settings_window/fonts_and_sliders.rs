@@ -1,0 +1,866 @@
+use super::*;
+
+#[test]
+fn opacity_slider_ignores_drag_started_during_font_composition() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "체", None, window, cx)
+    });
+    opened.cx.run_until_parked();
+    let thumb = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-thumb")
+        .unwrap()
+        .center();
+    let target = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap()
+        .center();
+    let m = Modifiers::default();
+    opened.cx.simulate_mouse_down(thumb, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    opened.cx.update(|window, cx| {
+        let input = opened.input.read(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        assert!(input.is_composing());
+    });
+    opened
+        .input
+        .update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.cx.run_until_parked();
+    opened.cx.simulate_mouse_move(target, MouseButton::Left, m);
+    opened.cx.simulate_mouse_up(target, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty(), "{:?}", opened.changes());
+}
+
+#[test]
+fn sliders_fit_narrow_content_at_max_font_size() {
+    for (section, group, sliders) in [
+        (
+            SettingsSection::General,
+            "settings-display-card",
+            &[
+                "settings-overlay-opacity-slider",
+                "settings-overlay-opacity-thumb",
+                "settings-overlay-opacity-value:100%",
+            ][..],
+        ),
+        (
+            SettingsSection::Guide,
+            "settings-picture-card",
+            &[
+                "settings-layout_scale-slider",
+                "settings-layout_scale-thumb",
+                "settings-layout_scale-value:70%",
+                "settings-hint_scale-slider",
+                "settings-hint_scale-thumb",
+                "settings-hint_scale-value:70%",
+            ][..],
+        ),
+    ] {
+        let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let cx = opened.cx;
+        let scale = cx.update(|window, cx| {
+            cx.global_mut::<Theme>().font_size = 48;
+            cx.refresh_windows();
+            window.scale_factor()
+        });
+        let width = gpui::px(1280. / scale);
+        cx.simulate_resize(gpui::size(width, gpui::px(984. / scale)));
+        cx.run_until_parked();
+        let content = cx.debug_bounds(group).unwrap();
+        for &selector in sliders {
+            let b = cx.debug_bounds(selector).unwrap();
+            assert!(
+                b.size.width > gpui::px(0.)
+                    && b.left() >= content.left()
+                    && b.right() <= content.right().min(width),
+                "{selector} {b:?} {content:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn opacity_slider_clicks_and_drags_to_bounds() {
+    let (mut opened, _dir) = open(LiveSettings::default());
+    let id = "settings-overlay-opacity-slider";
+    opened.click(id);
+    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 60);
+    let b = opened.cx.debug_bounds(id).unwrap();
+    let m = Modifiers::default();
+    let mut p = b.center();
+    opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
+    p.x = b.origin.x;
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    p.x -= gpui::px(12.);
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 20);
+}
+
+#[test]
+fn slider_accepts_single_move_from_both_thumb_edges() {
+    let mut results = Vec::new();
+    for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
+        let (opened, _dir) = open(LiveSettings {
+            ui: DisplaySettings {
+                overlay_opacity: opacity,
+                ..Default::default()
+            },
+            ..LiveSettings::default()
+        });
+        let track = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-slider")
+            .unwrap();
+        let thumb = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-thumb")
+            .unwrap();
+        let mut start = thumb.center();
+        start.x += thumb.size.width * offset;
+        let m = Modifiers::default();
+        opened.cx.simulate_mouse_down(start, MouseButton::Left, m);
+        opened
+            .cx
+            .simulate_mouse_move(track.center(), MouseButton::Left, m);
+        opened
+            .cx
+            .simulate_mouse_up(track.center(), MouseButton::Left, m);
+        opened.cx.run_until_parked();
+        results.push(
+            opened
+                .view
+                .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
+        );
+    }
+    assert_eq!(results, [60, 60, 60]);
+}
+
+#[test]
+fn slider_single_move_and_release_use_latest_position() {
+    let (opened, _dir) = open(LiveSettings {
+        ui: DisplaySettings {
+            overlay_opacity: 60,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
+    });
+    let b = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap();
+    let m = Modifiers::default();
+    let mut p = b.center();
+    opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
+    p.x = b.origin.x;
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
+        20
+    );
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
+        20
+    );
+    opened
+        .cx
+        .simulate_mouse_down(b.center(), MouseButton::Left, m);
+    opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
+    p.x = b.origin.x + b.size.width + gpui::px(5.);
+    opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
+        100
+    );
+}
+
+#[test]
+fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
+    let (mut opened, _dir) = open(LiveSettings {
+        app: AppSettings {
+            auto_close_minutes: 118,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
+    });
+    opened.click("settings-auto-close-plus");
+    opened.click("settings-auto-close-plus");
+    opened.click("settings-auto-close-minus");
+    let minutes = |opened: &Opened| -> Vec<_> {
+        opened
+            .changes()
+            .iter()
+            .map(|live| live.app.auto_close_minutes)
+            .collect()
+    };
+    assert_eq!(minutes(&opened), [120, 115]);
+
+    let (mut opened, _dir) = open(LiveSettings::default());
+    opened.click("settings-auto-close-minus");
+    opened.click("settings-auto-close-plus");
+    opened.click("settings-auto-close-minus");
+    assert_eq!(minutes(&opened), [5, 0]);
+}
+
+#[test]
+fn opacity_slider_shows_its_value_without_stepper_buttons_or_moving_the_track() {
+    let (mut opened, _dir) = open(LiveSettings {
+        ui: DisplaySettings {
+            overlay_opacity: 22,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
+    });
+    let slider = "settings-overlay-opacity-slider";
+    let track = opened.cx.debug_bounds(slider).unwrap();
+    assert!(opened.shows("settings-overlay-opacity-value:22%"));
+    for (fraction, value) in [
+        (0., "settings-overlay-opacity-value:20%"),
+        (0.5, "settings-overlay-opacity-value:60%"),
+        (1., "settings-overlay-opacity-value:100%"),
+    ] {
+        opened.click_slider(slider, fraction);
+        let label = opened.cx.debug_bounds(value).unwrap();
+        assert!(track.right() < label.left());
+        assert_eq!(opened.cx.debug_bounds(slider), Some(track));
+    }
+    assert!(!opened.shows("settings-overlay-opacity-minus"));
+    assert!(!opened.shows("settings-overlay-opacity-plus"));
+}
+
+#[test]
+fn overlay_panel_background_uses_only_the_configured_alpha() {
+    use exile_app::ui::theme::BACKGROUND;
+    use gpui::Styled as _;
+
+    let theme = Theme {
+        font_family: "Malgun Gothic".into(),
+        font_size: 14,
+        overlay_opacity: 55,
+    };
+    let mut panel = widgets::panel(&theme, 1.);
+    assert_eq!(
+        panel
+            .style()
+            .background
+            .as_ref()
+            .unwrap()
+            .color()
+            .unwrap()
+            .as_solid(),
+        Some(theme.background().into())
+    );
+    assert_eq!(
+        theme.background(),
+        gpui::Rgba {
+            a: 0.55,
+            ..BACKGROUND
+        }
+    );
+}
+
+#[test]
+fn configured_font_input_is_single_line_without_changing_the_setting() {
+    let (mut opened, _dir) = open(live("A\nB", 14));
+    assert_eq!(opened.input_text(), "AB");
+    assert!(opened.changes().is_empty());
+    opened
+        .input
+        .update(opened.cx, |input, cx| input.set_text("C\tD", cx));
+    assert_eq!(opened.input_text(), "CD");
+}
+
+#[test]
+fn size_change_keeps_resolved_font_and_saves_configured_name() {
+    let (opened, _dir) = open(live("Absent Family", 14));
+    opened.settings.update(opened.cx, |settings, cx| {
+        settings.apply_live(live("Absent Family", 15), cx);
+        assert_eq!(settings.live().ui.font_family, "Absent Family");
+        assert_eq!(cx.global::<Theme>().font_family.as_ref(), "Malgun Gothic");
+        assert_eq!(cx.global::<Theme>().font_size, 15);
+    });
+}
+
+#[test]
+fn opening_font_dropdown_focuses_font_without_clicking_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_on_guide(live("Gulim", 14), dir.path().join("settings.toml"), None);
+    assert!(!opened.shows("settings-font-apply"));
+    opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Batang");
+    assert_eq!(opened.input_text(), "Batang");
+}
+
+#[test]
+fn installed_name_applies_with_enter_and_with_apply() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("batang");
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(opened.changes(), [live("Batang", 14)]);
+    opened.type_name("굴림체");
+    opened.click("settings-font-apply");
+    assert_eq!(opened.changes(), [live("Batang", 14), live("굴림체", 14)]);
+    assert!(!opened.shows("settings-font-error"));
+}
+
+#[test]
+fn enter_during_composition_does_not_apply_a_partial_font() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("굴림");
+    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㅊ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    assert!(!opened.shows("settings-font-empty"));
+    opened.cx.simulate_keystrokes("enter");
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+    });
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.changes().is_empty());
+    assert!(!opened.shows("settings-font-error"));
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "체", window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-font-row:굴림"));
+    assert!(opened.shows("settings-font-row:굴림체"));
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(opened.changes(), [live("굴림체", 14)]);
+}
+
+#[test]
+fn click_started_during_composition_does_not_apply_the_committed_font() {
+    assert_composing_font_click_is_ignored(false);
+}
+
+#[test]
+fn click_started_before_composition_redraw_does_not_apply_the_committed_font() {
+    assert_composing_font_click_is_ignored(true);
+}
+
+#[test]
+fn missing_font_shows_an_error_without_changing_anything() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("No Such Font");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.changes().is_empty());
+    assert!(opened.shows("settings-font-error"));
+    assert_eq!(
+        opened
+            .view
+            .read_with(opened.cx, |view, _| view.live().clone()),
+        live("Gulim", 14)
+    );
+    opened.type_name("Batang");
+    opened.click("settings-font-apply");
+    assert_eq!(opened.changes(), [live("Batang", 14)]);
+    assert!(!opened.shows("settings-font-error"));
+}
+
+#[test]
+fn font_rows_are_sorted_and_unique() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    let rows = [
+        "settings-font-row:Batang",
+        "settings-font-row:Gulim",
+        "settings-font-row:굴림",
+        "settings-font-row:굴림체",
+    ]
+    .map(|selector| opened.cx.debug_bounds(selector).unwrap());
+    assert_eq!(rows[0].top(), list.top());
+    for pair in rows.windows(2) {
+        assert_eq!(pair[0].bottom(), pair[1].top());
+    }
+    assert!(rows[3].bottom() <= list.bottom());
+}
+
+#[test]
+fn picking_a_font_applies_it_and_closes_the_dropdown() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
+    opened.click("settings-font-row:굴림");
+    assert_eq!(opened.input_text(), "굴림");
+    assert_eq!(opened.changes(), [live("굴림", 14)]);
+    assert!(!opened.shows("settings-font-list"));
+    assert!(!opened.shows("settings-font-input"));
+}
+
+#[test]
+fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("aTa");
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(!opened.shows("settings-font-row:Gulim"));
+
+    opened.type_name("No Such Font");
+    assert!(opened.shows("settings-font-empty"));
+    assert!(!opened.shows("settings-font-row:Batang"));
+    assert!(!opened.shows("settings-font-error"));
+
+    opened.type_name("");
+    assert!(!opened.shows("settings-font-empty"));
+    assert!(opened.shows("settings-font-row:Batang"));
+    assert!(opened.shows("settings-font-row:Gulim"));
+    assert!(opened.changes().is_empty());
+}
+
+#[gpui::test]
+fn opening_font_dropdown_scrolls_the_current_font_into_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
+    let settings = SettingsStore::new(
+        Settings {
+            ui: live("Fixture Font 63", 14).ui,
+            ..Default::default()
+        },
+        dir.path().join("settings.toml"),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened =
+        open_configured_with_fonts(settings, SettingsSection::Guide, fonts, Game::Poe1, None);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(200.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
+    let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
+    let last = opened
+        .cx
+        .debug_bounds("settings-font-row:Fixture Font 63")
+        .unwrap();
+    assert!(
+        first.is_none() && last.top() >= list.top() && last.bottom() <= list.bottom(),
+        "list: {list:?}; first row: {first:?}; last row: {last:?}",
+    );
+
+    let wheel = |opened: &mut Opened, position, dy| {
+        opened
+            .cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        opened.cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+            ..Default::default()
+        });
+        opened.cx.run_until_parked();
+    };
+    let select = opened.cx.debug_bounds("settings-font-select").unwrap();
+    let inside = gpui::point(list.center().x, list.top() + gpui::px(10.));
+    wheel(&mut opened, inside, -100.);
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        select
+    );
+    wheel(&mut opened, inside, 160.);
+    assert!(!opened.shows("settings-font-row:Fixture Font 63"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        select
+    );
+    wheel(&mut opened, select.center(), -60.);
+    let after = opened.cx.debug_bounds("settings-font-select").unwrap();
+    assert!(
+        after.top() < select.top(),
+        "before {select:?}, after {after:?}, list {list:?}"
+    );
+    wheel(&mut opened, select.center(), 60.);
+    opened.type_name("");
+    assert!(opened.shows("settings-font-row:Fixture Font 00"));
+    assert!(!opened.shows("settings-font-row:Fixture Font 63"));
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-section-일반");
+    open_font_dropdown(&mut opened);
+    assert!(opened.shows("settings-font-row:Fixture Font 63"));
+}
+
+#[test]
+fn font_size_steps_by_one_and_stops_at_8_and_48() {
+    let (mut opened, _dir) = open(live("Gulim", 47));
+    opened.click("settings-size-plus");
+    opened.click("settings-size-plus");
+    assert_eq!(opened.changes(), [live("Gulim", 48)]);
+
+    let (mut opened, _dir) = open(live("Gulim", 9));
+    opened.click("settings-size-minus");
+    opened.click("settings-size-minus");
+    opened.click("settings-size-plus");
+    assert_eq!(opened.changes(), [live("Gulim", 8), live("Gulim", 9)]);
+}
+
+#[test]
+fn typed_font_size_applies_on_enter_and_rejects_other_values() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    type_font_size(&mut opened, "21");
+    assert!(opened.changes().is_empty());
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(opened.changes(), [live("Gulim", 21)]);
+
+    for bad in ["7", "49", "300", "1.5", "큰"] {
+        type_font_size(&mut opened, bad);
+        opened.cx.simulate_keystrokes("enter");
+        assert!(opened.shows("settings-size-error"), "{bad}");
+        assert_eq!(opened.changes().len(), 1, "{bad}");
+        type_font_size(&mut opened, "2");
+        assert!(!opened.shows("settings-size-error"), "{bad}");
+    }
+    for (edge, count) in [("8", 2), ("48", 3)] {
+        type_font_size(&mut opened, edge);
+        opened.cx.simulate_keystrokes("enter");
+        assert_eq!(opened.changes().len(), count);
+        assert_eq!(
+            opened.changes().last(),
+            Some(&live("Gulim", edge.parse().unwrap()))
+        );
+    }
+}
+
+#[gpui::test]
+fn font_size_blur_waits_for_the_first_font_button_click() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    type_font_size(&mut opened, "20");
+    let button = opened.cx.debug_bounds("settings-font-select").unwrap();
+    opened
+        .cx
+        .simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::default());
+    opened.cx.update(|_, cx| cx.refresh_windows());
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty(), "resized during the press");
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        button
+    );
+    opened
+        .cx
+        .simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-font-input"));
+    assert_eq!(opened.changes(), [live("Gulim", 20)]);
+}
+
+#[test]
+fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+
+    type_font_size(&mut opened, "20");
+    opened.click("settings-font-select");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes(), [live("Gulim", 20)]);
+
+    type_font_size(&mut opened, "99");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("settings-size-error"));
+    opened.click("settings-font-select");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-size-error"));
+    assert_eq!(opened.changes(), [live("Gulim", 20)]);
+    opened.click("settings-size-plus");
+    assert_eq!(opened.changes().last(), Some(&live("Gulim", 21)));
+}
+
+#[test]
+fn font_size_steps_continue_from_a_typed_size() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    type_font_size(&mut opened, "13");
+    opened.click("settings-size-plus");
+    opened.cx.run_until_parked();
+    assert!(opened.changes().is_empty());
+    let anchor = opened
+        .view
+        .update(opened.cx, |view, _| view.take_size_anchor());
+    assert!(anchor.is_none());
+
+    type_font_size(&mut opened, "30");
+    opened.click("settings-size-plus");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes(), [live("Gulim", 31)]);
+    type_font_size(&mut opened, "abc");
+    opened.click("settings-size-minus");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.changes().last(), Some(&live("Gulim", 30)));
+    for (limit, button, expected) in [
+        (48, "settings-size-plus", 21),
+        (8, "settings-size-minus", 19),
+    ] {
+        let (mut opened, _dir) = open(live("Gulim", limit));
+        type_font_size(&mut opened, "20");
+        opened.click(button);
+        assert_eq!(opened.changes(), [live("Gulim", expected)]);
+    }
+}
+
+#[test]
+fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_with(
+        live("Gulim", 14),
+        dir.path().join("settings.toml"),
+        Some(Hotkey::parse("Esc").unwrap()),
+    );
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    assert!(opened.cx.update(|window, _| window.is_window_active()));
+    open_font_dropdown(&mut opened);
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-font-input"));
+    assert!(!opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut opened = open_with(
+        live("Gulim", 14),
+        dir.path().join("settings.toml"),
+        Some(Hotkey::parse("Esc").unwrap()),
+    );
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    open_font_dropdown(&mut opened);
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "굴", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-font-input"));
+    assert!(
+        opened
+            .cx
+            .update(|window, cx| { opened.input.read(cx).focus_handle(cx).is_focused(window) })
+    );
+    assert!(opened.events.borrow().is_empty());
+
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.unmark_text(window, cx);
+    });
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-font-input"));
+    assert!(opened.events.borrow().is_empty());
+}
+
+#[test]
+fn a_family_the_system_knows_under_another_language_name_is_installed() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("Malgun Gothic");
+    opened.cx.simulate_keystrokes("enter");
+    opened.type_name("맑은 고딕");
+    opened.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        opened.changes(),
+        [live("Malgun Gothic", 14), live("맑은 고딕", 14)]
+    );
+    assert!(!opened.shows("settings-font-error"));
+}
+
+#[test]
+fn guide_picture_sliders_change_independently_in_ten_percent_steps() {
+    let (mut opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    assert!(opened.shows("settings-layout_scale-value:70%"));
+    assert!(opened.shows("settings-hint_scale-value:70%"));
+    for (fraction, value) in [
+        (0.23, "settings-layout_scale-value:60%"),
+        (0., "settings-layout_scale-value:50%"),
+    ] {
+        opened.click_slider("settings-layout_scale-slider", fraction);
+        assert!(opened.shows(value));
+        assert!(opened.shows("settings-hint_scale-value:70%"));
+    }
+    for (fraction, value) in [
+        (0.57, "settings-hint_scale-value:80%"),
+        (0.83, "settings-hint_scale-value:90%"),
+        (1., "settings-hint_scale-value:100%"),
+    ] {
+        opened.click_slider("settings-hint_scale-slider", fraction);
+        assert!(opened.shows(value));
+        assert!(opened.shows("settings-layout_scale-value:50%"));
+    }
+    for stepper in [
+        "settings-layout_scale-minus",
+        "settings-layout_scale-minus-disabled",
+        "settings-layout_scale-plus",
+        "settings-hint_scale-minus",
+        "settings-hint_scale-plus",
+        "settings-hint_scale-plus-disabled",
+    ] {
+        assert!(!opened.shows(stepper), "{stepper}");
+    }
+    assert!(opened.shows("settings-apply"));
+}
+
+#[test]
+fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
+    let (opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let cx = opened.cx;
+    let scale = cx.update(|window, _| window.scale_factor());
+    let (width, height) = SettingsWindow::content_size(14);
+    assert_eq!((width, height), (780, 620));
+    cx.simulate_resize(gpui::size(
+        gpui::px(width as f32 / scale),
+        gpui::px(height as f32 / scale),
+    ));
+    cx.run_until_parked();
+
+    let content = cx.debug_bounds("settings-picture-card").unwrap();
+    let rows = [
+        [
+            "settings-layout_scale-slider",
+            "settings-layout_scale-value:70%",
+        ],
+        [
+            "settings-hint_scale-slider",
+            "settings-hint_scale-value:70%",
+        ],
+    ]
+    .map(|selectors| selectors.map(|selector| cx.debug_bounds(selector).unwrap()));
+    for [slider, value] in &rows {
+        assert!(slider.left() - content.left() > gpui::px(100. / scale));
+        assert!(slider.right() < value.left());
+        assert!(value.right() <= content.right());
+        let offset = f32::from(slider.center().y - value.center().y) * scale;
+        assert!(offset.abs() <= 1., "label offset {offset}");
+    }
+    let pitch = f32::from(rows[1][1].center().y - rows[0][1].center().y) * scale;
+    assert!((37. ..=40.).contains(&pitch), "row pitch {pitch}");
+}
+
+#[gpui::test]
+fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
+    let work = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 2560,
+        height: 1400,
+    };
+    for (start, end, selector) in [
+        (14_u8, 24_u8, "settings-size-plus"),
+        (24, 10, "settings-size-minus"),
+    ] {
+        for (fx, fy) in [(0.5, 0.5), (0.1, 0.1), (0.9, 0.9)] {
+            let mut screen = OnScreen::new(start, work);
+            let [left, top, right, bottom] = screen.button(selector);
+            let cursor = (left + (right - left) * fx, top + (bottom - top) * fy);
+            let mut size = start;
+            while size != end {
+                let window = screen.window;
+                let [left, _, right, _] = screen.button(selector);
+                let width = right - left;
+                screen.click(cursor);
+                size = if end > start { size + 1 } else { size - 1 };
+                assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", size)));
+                assert_eq!(
+                    screen
+                        .opened
+                        .cx
+                        .update(|_, cx| cx.global::<Theme>().font_size),
+                    size
+                );
+
+                let [left, top, right, bottom] = screen.button(selector);
+                if fx == 0.5 && (16..=21).contains(&size) {
+                    assert!(
+                        ((left + right) / 2. - cursor.0).abs() <= 1.,
+                        "{size}: {left} {right} {cursor:?}"
+                    );
+                    assert!(
+                        ((top + bottom) / 2. - cursor.1).abs() <= 1.,
+                        "{size}: {top} {bottom} {cursor:?}"
+                    );
+                }
+                assert!(
+                    (left..right).contains(&cursor.0) && (top..bottom).contains(&cursor.1),
+                    "{size}: {cursor:?} outside {:?}",
+                    (left, top, right, bottom),
+                );
+
+                let grew = |before: f32, after: f32| {
+                    if end > start {
+                        after > before
+                    } else {
+                        after < before
+                    }
+                };
+                assert!(
+                    grew(window.width as f32, screen.window.width as f32),
+                    "{size}"
+                );
+                assert!(
+                    grew(window.height as f32, screen.window.height as f32),
+                    "{size}"
+                );
+                assert!(grew(width, right - left), "{size}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn font_size_steps_never_push_the_window_off_the_work_area() {
+    let work = PhysicalRect {
+        x: -1280,
+        y: 40,
+        width: 1280,
+        height: 984,
+    };
+    let mut screen = OnScreen::new(14, work);
+    for _ in 14..48 {
+        let [left, top, right, bottom] = screen.button("settings-size-plus");
+        screen.click(((left + right) / 2., (top + bottom) / 2.));
+        let window = screen.window;
+        assert!(window.x >= work.x && window.y >= work.y, "{window:?}");
+        assert!(
+            window.x + window.width as i32 <= work.x + work.width as i32
+                && window.y + window.height as i32 <= work.y + work.height as i32,
+            "{window:?}"
+        );
+    }
+    assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", 48)));
+}

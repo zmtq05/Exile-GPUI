@@ -1,0 +1,1473 @@
+use super::*;
+
+#[test]
+fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
+    use exile_app::ui::character_settings::CharacterEvent;
+    use exile_core::{ids::AreaId, log::LogEvent, permanent_bonuses::RewardKind};
+    let mut o = bonuses_window(true);
+    assert!(o.shows("character-bonuses-count:0/29"));
+    assert!(o.shows("character-bonus-group-ancient-vows"));
+    assert!(o.shows("character-bonus-group-venom-draught"));
+    let session = o.session.downgrade();
+    let _sub = o.cx.update(|_, cx| {
+        cx.subscribe(&o.character, move |_, event: &CharacterEvent, cx| {
+            assert!(matches!(
+                event,
+                CharacterEvent::PermanentBonus("beira", true)
+            ));
+            session
+                .update(cx, |model, cx| {
+                    model.session.apply_log(
+                        &LogEvent::AreaGenerated {
+                            level: 2,
+                            area: AreaId("G1_2".into()),
+                            seed: None,
+                        },
+                        1,
+                    );
+                    model.session.apply_log(
+                        &LogEvent::PermanentReward {
+                            character: None,
+                            kind: RewardKind::ColdResistance,
+                            delta: 10,
+                            gained: true,
+                        },
+                        2,
+                    );
+                    cx.notify();
+                })
+                .unwrap();
+        })
+    });
+    o.click("character-bonus-beira");
+    assert!(o.session.read_with(o.cx, |m, _| {
+        m.session.active_state().permanent_bonuses.contains("beira")
+    }));
+    assert!(o.shows("character-bonuses-count:1/29"));
+    o.session.update(o.cx, |m, cx| {
+        let generation = m.session.view_generation();
+        m.session.reset_progress(m.session.active_slot()).unwrap();
+        assert_ne!(generation, m.session.view_generation());
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    assert!(o.shows("character-bonuses-count:0/29"));
+    o.session.update(o.cx, |m, cx| {
+        m.session.add_slot().unwrap();
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    assert!(!o.shows("character-bonuses-modal"));
+}
+
+#[test]
+fn bonuses_modal_survives_blur_and_closes_independently() {
+    let mut o = bonuses_window(true);
+    #[allow(clippy::disallowed_methods)]
+    o.cx.update(|window, _| window.activate_window());
+    o.cx.run_until_parked();
+    o.cx.deactivate_window();
+    assert!(o.shows("character-bonuses-modal"));
+    #[allow(clippy::disallowed_methods)]
+    o.cx.update(|window, _| window.activate_window());
+    o.cx.run_until_parked();
+    o.cx.simulate_keystrokes("escape");
+    assert!(!o.shows("character-bonuses-modal"));
+    assert!(o.events.borrow().is_empty());
+    o.click("character-open-bonuses");
+    let first = o.cx.debug_bounds("character-bonus-beira").unwrap();
+    let footer = o.cx.debug_bounds("character-modal-close").unwrap();
+    let track =
+        o.cx.debug_bounds("character-bonuses-scroll-scrollbar")
+            .unwrap();
+    let mut bottom = track.center();
+    bottom.y = track.bottom() - gpui::px(4.);
+    o.cx.simulate_click(bottom, Modifiers::default());
+    assert!(
+        o.cx.debug_bounds("character-bonus-doryani")
+            .unwrap()
+            .bottom()
+            <= footer.top()
+    );
+    assert!(o.cx.debug_bounds("character-bonus-beira").unwrap().top() < first.top());
+    assert_eq!(o.cx.debug_bounds("character-modal-close").unwrap(), footer);
+    o.click("character-modal-close");
+    assert!(!o.shows("character-bonuses-modal"));
+    o.click("character-open-bonuses");
+    assert_eq!(o.cx.debug_bounds("character-bonus-beira").unwrap(), first);
+    let origin =
+        o.cx.debug_bounds("character-modal-backdrop")
+            .unwrap()
+            .origin;
+    o.cx.simulate_click(
+        origin + gpui::point(gpui::px(5.), gpui::px(5.)),
+        Modifiers::default(),
+    );
+    assert!(!o.shows("character-bonuses-modal"));
+}
+
+#[test]
+fn bonuses_modal_read_only_rows_emit_nothing() {
+    let mut o = bonuses_window(false);
+    assert!(o.shows("character-bonuses-readonly"));
+    let _sub = o.cx.update(|_, cx| {
+        cx.subscribe(
+            &o.character,
+            |_, event: &exile_app::ui::character_settings::CharacterEvent, _| {
+                panic!("unexpected edit {event:?}");
+            },
+        )
+    });
+    o.click("character-bonus-beira");
+    assert!(o.shows("character-bonuses-count:0/29"));
+}
+
+#[test]
+fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-zone-layouts");
+    assert_eq!(
+        opened.changes(),
+        [LiveSettings {
+            guide: LiveGuideSettings {
+                zone_layouts: false,
+                ..Default::default()
+            },
+            ..live("Gulim", 14)
+        }]
+    );
+}
+
+#[test]
+fn lab_layout_checkbox_starts_off_and_toggles_only_itself() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-lab-layout");
+    opened.click("settings-lab-layout");
+    assert_eq!(
+        opened.changes(),
+        [
+            LiveSettings {
+                guide: LiveGuideSettings {
+                    lab_layout: true,
+                    ..Default::default()
+                },
+                ..live("Gulim", 14)
+            },
+            live("Gulim", 14),
+        ]
+    );
+}
+
+#[test]
+fn guide_fade_zero_disables_and_plus_reenables() {
+    let initial = LiveSettings {
+        guide: LiveGuideSettings {
+            guide_fade_seconds: 1,
+            ..Default::default()
+        },
+        ..live("Gulim", 14)
+    };
+    let (mut opened, _dir) = open(initial.clone());
+    opened.click("settings-section-액트 가이드");
+    assert!(!opened.shows("settings-guide-fade"));
+    opened.click("settings-guide-fade-minus");
+    assert!(opened.shows("settings-guide-fade-value:끔"));
+    opened.click("settings-guide-fade-plus");
+    assert!(opened.shows("settings-guide-fade-value:1초"));
+    assert_eq!(
+        opened.changes(),
+        [
+            LiveSettings {
+                guide: LiveGuideSettings {
+                    guide_fade_seconds: 0,
+                    ..Default::default()
+                },
+                ..initial.clone()
+            },
+            initial
+        ]
+    );
+}
+
+#[test]
+fn guide_toggles_require_a_matched_left_click_outside_composition() {
+    type ToggleCase = (&'static str, fn(&mut LiveSettings));
+    let toggles: [ToggleCase; 4] = [
+        ("settings-campaign-timer", |live| {
+            live.guide.campaign_timer = !live.guide.campaign_timer
+        }),
+        ("settings-guide-xp-penalty", |live| {
+            live.guide.guide_xp_penalty = !live.guide.guide_xp_penalty
+        }),
+        ("settings-zone-layouts", |live| {
+            live.guide.zone_layouts = !live.guide.zone_layouts
+        }),
+        ("settings-lab-layout", |live| {
+            live.guide.lab_layout = !live.guide.lab_layout
+        }),
+    ];
+    for (selector, toggle) in toggles {
+        let initial = live("Gulim", 14);
+        let (mut opened, _dir) = open(initial.clone());
+        opened.click("settings-section-액트 가이드");
+        let input = settings_edit_input(&mut opened, SettingKey::LookaheadSteps);
+        assert_settings_button_guards(&mut opened, selector, &input, |opened| {
+            assert!(opened.changes().is_empty(), "{selector}");
+        });
+        let mut expected = initial;
+        toggle(&mut expected);
+        opened.click(selector);
+        assert_eq!(opened.changes(), [expected], "{selector}");
+    }
+}
+
+#[test]
+fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    let initial = LiveSettings::default();
+    let mut opened = open_with(initial.clone(), path.clone(), None);
+    opened.click("settings-section-고급");
+    let settings = opened.settings.downgrade();
+    opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.view, move |_, event: &SettingsEvent, cx| {
+            if let SettingsEvent::Changed(live) = event {
+                settings
+                    .update(cx, |s, cx| s.apply_live(live.clone(), cx))
+                    .unwrap();
+            }
+        })
+        .detach();
+    });
+    assert!(!opened.shows("settings-datapack-update-status"));
+    assert!(
+        opened
+            .settings
+            .read_with(opened.cx, |s, _| s.live().app.datapack_auto_restart)
+    );
+    for enabled in [false, true] {
+        opened.click("settings-datapack-auto-restart");
+        opened.cx.run_until_parked();
+        let expected = LiveSettings {
+            app: AppSettings {
+                datapack_auto_restart: enabled,
+                ..Default::default()
+            },
+            ..initial.clone()
+        };
+        assert_eq!(opened.changes().last(), Some(&expected));
+        assert_eq!(
+            Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+                .unwrap()
+                .live_settings(),
+            expected
+        );
+        assert!(!opened.shows("settings-apply-band"));
+    }
+}
+
+#[test]
+fn campaign_records_and_guide_folder_are_in_advanced() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    opened.click("settings-section-액트 가이드");
+    assert!(!opened.shows("settings-open-campaign-runs"));
+    assert!(!opened.shows("settings-open-guide-folder"));
+    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-open-campaign-runs"));
+}
+
+#[test]
+fn cheatsheet_settings_scan_on_entry_and_refresh_on_click() {
+    let (mut opened, dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    let sheets = dir.path().join("cheatsheets");
+    std::fs::create_dir(&sheets).unwrap();
+    std::fs::write(sheets.join("first.PNG"), []).unwrap();
+    opened.click("settings-section-치트시트");
+    assert!(opened.shows("settings-user-sheets"));
+    assert!(opened.shows("settings-open-user-sheets"));
+    assert!(opened.shows("settings-user-sheet-first.PNG"));
+
+    std::fs::write(sheets.join("second.jpeg"), []).unwrap();
+    assert!(!opened.shows("settings-user-sheet-second.jpeg"));
+    opened.click("settings-refresh-user-sheets");
+    assert!(opened.shows("settings-user-sheet-first.PNG"));
+    assert!(opened.shows("settings-user-sheet-second.jpeg"));
+
+    let mut opened = reopen_pending(&path, SettingsSection::CheatSheets);
+    assert!(opened.shows("settings-user-sheet-second.jpeg"));
+}
+
+#[test]
+fn disabled_cheatsheets_block_user_sheet_folder_and_refresh() {
+    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::CheatSheets);
+    let sheets = dir.path().join("cheatsheets");
+    opened.click("settings-cheatsheets-enabled");
+    opened.click("settings-open-user-sheets");
+    assert!(!sheets.exists());
+
+    std::fs::create_dir(&sheets).unwrap();
+    std::fs::write(sheets.join("new.png"), []).unwrap();
+    opened.click("settings-refresh-user-sheets");
+    assert!(!opened.shows("settings-user-sheet-new.png"));
+
+    opened.click("settings-cheatsheets-enabled");
+    assert!(!opened.shows("settings-user-sheet-new.png"));
+    opened.click("settings-refresh-user-sheets");
+    assert!(opened.shows("settings-user-sheet-new.png"));
+}
+
+#[test]
+fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
+    use exile_core::settings::VendorAlert;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "vendor_alert = 'off' # mode\nvendor_alert_max_level = 99\n";
+    std::fs::write(&path, source).unwrap();
+    let open = |game| {
+        let settings = SettingsStore::new(
+            Settings::parse(&path, source).unwrap(),
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        );
+        open_configured_for_game(settings, SettingsSection::Guide, game)
+    };
+    assert!(!open(Game::Poe1).shows("settings-vendor-alert-town"));
+    let mut opened = open(Game::Poe2);
+    assert!(!opened.shows("settings-guide-tab-gems"));
+    opened.click("settings-vendor-alert-level-plus");
+    assert!(opened.shows("settings-vendor-alert-level:99"));
+    opened.click("settings-vendor-alert-level-up");
+    opened.click("settings-vendor-alert-level-plus");
+    opened.click("settings-vendor-alert-level-plus");
+    assert!(opened.shows("settings-vendor-alert-level:100"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let saved = Settings::parse(&path, &text).unwrap();
+    assert_eq!(saved.vendor_alert, VendorAlert::LevelUp);
+    assert_eq!(saved.vendor_alert_max_level, 100);
+    assert!(text.starts_with("vendor_alert = \"level_up\" # mode\n"));
+}
+
+#[test]
+fn guide_help_underlines_are_clear_of_their_controls() {
+    for (game, font_size) in [(Game::Poe1, 14), (Game::Poe2, 14), (Game::Poe2, 20)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let settings = SettingsStore::new(
+            Settings::parse(&path, "").unwrap(),
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let opened = open_configured_for_game(settings, SettingsSection::Guide, game);
+        opened.cx.update(|_, cx| {
+            cx.global_mut::<Theme>().font_size = font_size;
+            cx.refresh_windows();
+        });
+        opened.cx.run_until_parked();
+        let mut rows = vec![(
+            "settings-help-자동 진행 확인 범위",
+            "settings-lookahead_steps-minus",
+        )];
+        if game == Game::Poe2 {
+            rows.extend([
+                ("settings-help-상인 알림 시점", "settings-vendor-alert-off"),
+                (
+                    "settings-help-상인 알림 레벨 상한",
+                    "settings-vendor-alert-level-minus",
+                ),
+            ]);
+        }
+        let hotkeys = opened.cx.debug_bounds("settings-guide_hint").unwrap();
+        for (label, control) in rows {
+            let underline = opened.cx.debug_bounds(label).unwrap();
+            let control = opened.cx.debug_bounds(control).unwrap();
+            assert!(underline.right() < control.left(), "{label}");
+            assert!(underline.left() < hotkeys.right(), "{label}");
+        }
+    }
+}
+
+#[test]
+fn stacked_help_label_underline_is_only_as_wide_as_its_text() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::ChatMacros);
+    let mut underline = |label| opened.cx.debug_bounds(label).unwrap().size.width;
+    let destinations = underline("settings-help-이동 목적지");
+    let commands = underline("settings-help-사용자 명령");
+    let row = opened.cx.debug_bounds("settings-fast_travel").unwrap();
+    assert_eq!(destinations, commands);
+    assert!(destinations < row.left() / 2.);
+}
+
+#[test]
+fn open_help_tooltip_box_holds_every_wrapped_line() {
+    use exile_app::ui::{keep_all::keep_all, theme};
+
+    for (section, label, help, wraps) in [
+        (
+            SettingsSection::Guide,
+            "settings-help-자동 진행 확인 범위",
+            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다.",
+            true,
+        ),
+        (
+            SettingsSection::General,
+            "settings-help-글자 크기",
+            "오버레이 전체에 적용",
+            false,
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let target = opened.cx.debug_bounds(label).unwrap().center();
+        opened
+            .cx
+            .simulate_mouse_move(target, None, Modifiers::default());
+        assert!(!opened.shows("settings-hint"));
+        advance(&mut opened, 600);
+        let hint = opened.cx.debug_bounds("settings-hint").unwrap();
+
+        let needed = opened.cx.update(|window, cx| {
+            let (theme, scale) = (cx.global::<Theme>(), window.scale_factor());
+            let inset = theme.px(theme::PADDING, scale) + theme::px(theme::BORDER_WIDTH, scale);
+            let text = keep_all(help);
+            let mut style = window.text_style();
+            style.font_family = theme.font_family.clone();
+            let lines: usize = window
+                .text_system()
+                .shape_text(
+                    text.clone(),
+                    theme.px(theme::FONT_SIZE, scale),
+                    &[style.to_run(text.len())],
+                    Some(hint.size.width - inset * 2.),
+                    None,
+                )
+                .unwrap()
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum();
+            assert_eq!(lines > 1, wraps, "{help}");
+            theme.px(theme::FONT_SIZE * 1.35, scale) * lines as f32 + inset * 2.
+        });
+        assert!(hint.size.height >= needed, "{hint:?} < {needed:?}");
+    }
+}
+
+#[test]
+fn unavailable_guide_folder_shows_an_error_until_section_change() {
+    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    assert!(!dir.path().join("guide").exists());
+    opened.click("settings-open-guide-folder");
+    assert!(opened.shows("settings-shortcut-error"));
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-shortcut-error"));
+}
+
+#[test]
+fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
+    let source = "[hotkeys]\nfast_travel = 'F8'\n";
+    let (mut opened, _dir, path) = open_pending(source);
+    for (section, badge, switch, row) in [
+        (
+            "settings-section-액트 가이드",
+            "settings-section-guide-off",
+            "settings-guide-enabled",
+            "settings-guide_next",
+        ),
+        (
+            "settings-section-맵핑 트래커",
+            "settings-section-map-tracker-off",
+            "settings-map_tracker-enabled",
+            "settings-toggle_map_tracker",
+        ),
+        (
+            "settings-section-치트시트",
+            "settings-section-cheatsheets-off",
+            "settings-cheatsheets-enabled",
+            "settings-toggle_cheatsheet",
+        ),
+        (
+            "settings-section-채팅 매크로",
+            "settings-section-chat-macros-off",
+            "settings-chat_macros-enabled",
+            "settings-fast_travel",
+        ),
+    ] {
+        opened.click(section);
+        assert!(!opened.shows(badge));
+        opened.click(switch);
+        assert!(opened.shows(badge));
+        assert!(opened.shows(row));
+    }
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.guide.enabled);
+    assert!(!saved.map_tracker.enabled);
+    assert!(!saved.cheatsheets.enabled);
+    assert!(!saved.chat_macros.enabled);
+    assert_eq!(saved.hotkeys.fast_travel, Hotkey::parse("F8").ok());
+}
+
+#[test]
+fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
+    for (section, table, binding, switch, error) in [
+        (
+            SettingsSection::Guide,
+            "guide",
+            "toggle_guide",
+            "settings-guide-enabled",
+            "settings-toggle_guide-error:Omni 키와 같은 키입니다",
+        ),
+        (
+            SettingsSection::MapTracker,
+            "map_tracker",
+            "toggle_map_tracker",
+            "settings-map_tracker-enabled",
+            "settings-toggle_map_tracker-error:Omni 키와 같은 키입니다",
+        ),
+        (
+            SettingsSection::CheatSheets,
+            "cheatsheets",
+            "toggle_cheatsheet",
+            "settings-cheatsheets-enabled",
+            "settings-toggle_cheatsheet-error:Omni 키와 같은 키입니다",
+        ),
+        (
+            SettingsSection::ChatMacros,
+            "chat_macros",
+            "fast_travel",
+            "settings-chat_macros-enabled",
+            "settings-fast_travel-error:Omni 키와 같은 키입니다",
+        ),
+    ] {
+        let source =
+            format!("[{table}]\nenabled = false\n[hotkeys]\nomni = 'F8'\n{binding} = 'F8'\n");
+        let (mut opened, _dir, _) = open_pending_on(&source, section);
+        assert!(!opened.shows(error));
+        opened.click(switch);
+        assert!(opened.shows(error), "{table}");
+
+        assert!(opened.shows("settings-apply-disabled"));
+    }
+}
+
+#[test]
+fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
+    let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let positions = [
+        "settings-group-기본",
+        "settings-section-일반",
+        "settings-section-고급",
+        "settings-group-기능",
+        "settings-section-액트 가이드",
+        "settings-section-지도 정보",
+        "settings-section-맵핑 트래커",
+        "settings-section-치트시트",
+        "settings-section-성유 / 감정",
+        "settings-section-룬 닌자",
+        "settings-section-채팅 매크로",
+        "settings-section-검색 목록",
+    ]
+    .map(|section| opened.cx.debug_bounds(section).unwrap().top());
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    for (section, token) in [
+        (SettingsSection::General, "general"),
+        (SettingsSection::Advanced, "advanced"),
+        (SettingsSection::Guide, "guide"),
+        (SettingsSection::MapInfo, "map-info"),
+        (SettingsSection::MapTracker, "map-tracker"),
+        (SettingsSection::CheatSheets, "cheatsheets"),
+        (SettingsSection::Anoints, "anoints"),
+        (SettingsSection::RuneNinja, "rune-ninja"),
+        (SettingsSection::ChatMacros, "chat-macros"),
+        (SettingsSection::SearchStrings, "search-strings"),
+    ] {
+        assert_eq!(section.token(), token);
+        assert_eq!(SettingsSection::from_token(token), Some(section));
+    }
+    assert_eq!(SettingsSection::from_token("unknown"), None);
+    assert_eq!(SettingsSection::from_token("hotkeys"), None);
+}
+
+#[test]
+fn mixed_button_navigation_preserves_the_character_condition_draft() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-guide-tab-character");
+    let bandit = "character-condition-알리라";
+    let nav = opened
+        .cx
+        .debug_bounds("settings-section-고급")
+        .unwrap()
+        .center();
+    let modifiers = Modifiers::default();
+    let has_bandit_draft = |opened: &mut Opened| {
+        let center = opened.cx.debug_bounds(bandit).unwrap().center();
+        opened.cx.update(|window, _| {
+            let center = center.scale(window.scale_factor());
+            let selected = gpui::Background::from(exile_app::ui::theme::ACCENT_BG);
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == selected && quad.bounds.contains(&center))
+        })
+    };
+    assert!(!has_bandit_draft(&mut opened));
+    opened.click(bandit);
+    opened.cx.simulate_mouse_move(nav, None, modifiers);
+    assert!(has_bandit_draft(&mut opened));
+
+    for (down, up) in [
+        (MouseButton::Left, MouseButton::Right),
+        (MouseButton::Right, MouseButton::Left),
+    ] {
+        opened.cx.simulate_mouse_down(nav, down, modifiers);
+        opened.cx.simulate_mouse_up(nav, up, modifiers);
+        assert!(has_bandit_draft(&mut opened));
+        assert!(!opened.shows("settings-game_exe_names"));
+    }
+    opened.cx.simulate_click(nav, modifiers);
+    assert!(opened.shows("settings-game_exe_names"));
+    opened.click("settings-section-액트 가이드");
+    assert!(!opened.shows(bandit));
+    opened.click("settings-guide-tab-character");
+    assert!(!has_bandit_draft(&mut opened));
+}
+
+#[test]
+fn gems_modal_read_only_rows_emit_nothing() {
+    let settings = SettingsStore::new(
+        Settings::default(),
+        "settings.toml".into(),
+        "search_strings.toml".into(),
+        |_| Ok(()),
+    );
+    let mut o = open_with_slots(
+        settings,
+        SettingsSection::Guide,
+        vec![],
+        Game::Poe1,
+        None,
+        false,
+    );
+    o.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(820.)));
+    o.cx.run_until_parked();
+    o.click("settings-guide-tab-character");
+    o.click("character-open-gems");
+    assert!(o.shows("character-gems-readonly"));
+    let _sub = o.cx.update(|_, cx| {
+        cx.subscribe(
+            &o.character,
+            |_, event: &exile_app::ui::character_settings::CharacterEvent, _| panic!("{event:?}"),
+        )
+    });
+    o.click("character-gem-acquired-Metadata/Items/Gems/SkillGemFlameWall");
+    o.click("character-gem-choice-Metadata/Items/Gems/SkillGemFlameWall-제외");
+    assert!(o.shows("character-gems-modal"));
+}
+
+#[test]
+fn guide_rename_close_warns_for_a_changed_name_only() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "Original guide").unwrap();
+        cx.notify();
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    opened.click("settings-close");
+    assert!(
+        opened.shows("settings-close-warning"),
+        "clearing the name is an edit"
+    );
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-keep");
+    opened.click("character-rename-cancel");
+
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("x");
+    opened.cx.simulate_keystrokes("backspace");
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn guide_rename_survives_a_settings_section_change() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let renamed = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&renamed);
+    let _subscription = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, _| {
+            if let CharacterEvent::Rename { slot, name } = event {
+                sink.borrow_mut().push((*slot, name.clone()));
+            }
+        })
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Edited guide");
+    opened.click("settings-section-고급");
+    opened.click("settings-close");
+    assert!(
+        opened.shows("settings-close-warning"),
+        "switching sections must keep the unsubmitted name"
+    );
+    opened.click("settings-close-keep");
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-guide-name-dirty"));
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-character");
+    assert!(renamed.borrow().is_empty());
+    opened.click("character-rename-save");
+    assert!(opened.shows("settings-apply"));
+
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Discarded guide");
+    opened.click("settings-close");
+    opened.click("settings-close-discard");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert_eq!(
+        renamed.borrow().as_slice(),
+        [(1, "Edited guide".to_owned())]
+    );
+}
+
+#[test]
+fn guide_rename_survives_switching_between_slots() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "First guide").unwrap();
+        assert_eq!(model.session.add_slot().unwrap(), 2);
+        model.session.rename_slot(2, "Second guide").unwrap();
+        model.session.select_slot(1).unwrap();
+        cx.notify();
+    });
+    let session = opened.session.downgrade();
+    let _subscription = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
+            session
+                .update(cx, |model, cx| {
+                    match event {
+                        CharacterEvent::Select(slot) => model.session.select_slot(*slot).unwrap(),
+                        CharacterEvent::Rename { slot, name } => {
+                            model.session.rename_slot(*slot, name).unwrap();
+                        }
+                        _ => return,
+                    }
+                    cx.notify();
+                })
+                .unwrap();
+        })
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    assert!(opened.shows("character-rename-save"));
+    assert!(opened.shows("character-rename-cancel"));
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Edited first guide");
+    opened.click("character-slot-2");
+    assert!(opened.shows("character-slot-rail-2"));
+    assert!(
+        opened.shows("character-rename-save"),
+        "selecting another guide must keep the edited name"
+    );
+    assert!(opened.shows("character-rename-cancel"));
+    right_click(&mut opened, "character-slot-2");
+    assert!(!opened.shows("settings-menu-rename"));
+
+    opened.click("character-slot-1");
+    opened.click("character-rename-input");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-name-1:1. Edited first guide"));
+
+    right_click(&mut opened, "character-slot-2");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input(" cancelled");
+    opened.click("character-rename-cancel");
+    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-name-2:2. Second guide"));
+
+    right_click(&mut opened, "character-slot-2");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("Edited second guide");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-name-2:2. Edited second guide"));
+}
+
+#[test]
+fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(opened.cx, |model, cx| {
+        assert_eq!(model.session.add_slot().unwrap(), 2);
+        cx.notify();
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Old draft");
+    opened.click("settings-section-고급");
+
+    opened.session.update(opened.cx, |model, cx| {
+        let epoch = model.session.slot_epoch(1);
+        model.session.delete_slot(1).unwrap();
+        assert_eq!(model.session.add_slot().unwrap(), 1);
+        model.session.rename_slot(1, "Replacement guide").unwrap();
+        model.session.select_slot(2).unwrap();
+        assert_ne!(model.session.slot_epoch(1), epoch);
+        cx.notify();
+    });
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-character");
+    assert!(
+        !opened.shows("character-rename"),
+        "a replacement guide must not get the deleted guide's draft"
+    );
+    assert!(opened.shows("character-slot-name-1:1. Replacement guide"));
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn guide_rename_survives_a_pob_import_into_the_same_slot() {
+    use exile_app::slots::{ImportTarget, ImportedPob};
+    use exile_core::guide::Bandit;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
+    let mut pob = exile_core::pob::parse(raw, &pack).unwrap();
+    pob.bandit = Bandit::Alira;
+    let token = opened.session.update(opened.cx, |model, _| {
+        assert_ne!(model.session.active_state().conditions.bandit, pob.bandit);
+        model.session.begin_import(ImportTarget::Current).unwrap()
+    });
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    opened.cx.simulate_input("Edited guide");
+
+    opened.session.update(opened.cx, |model, cx| {
+        assert!(model.session.finish_import(
+            token,
+            Ok(ImportedPob {
+                raw: raw.into(),
+                pob
+            }),
+            "synthetic"
+        ));
+        assert_eq!(model.session.slot_epoch(1), Some(token.epoch));
+        cx.notify();
+    });
+    opened.click("settings-close");
+    assert!(
+        opened.shows("settings-close-warning"),
+        "a PoB import into the same guide must keep the edited name"
+    );
+}
+
+#[test]
+fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    let session = opened.session.clone();
+    let _sub = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
+            if let CharacterEvent::Delete(slot) = event {
+                session.update(cx, |model, cx| {
+                    model.session.delete_slot(*slot).unwrap();
+                    cx.notify();
+                });
+            }
+        })
+    });
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+    hold_open_menu(&mut opened, "settings-menu-delete-disabled", 500);
+    assert!(opened.shows("settings-menu"));
+    close_menu(&mut opened);
+
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "Synthetic guide").unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
+    hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
+    assert!(!opened.shows("settings-menu"));
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+}
+
+#[test]
+fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delete() {
+    use exile_app::{
+        slots::{ImportTarget, ImportedPob},
+        ui::character_settings::CharacterEvent,
+    };
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    let _sub = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, |_, event: &CharacterEvent, _| {
+            assert!(!matches!(event, CharacterEvent::Delete(_)));
+        })
+    });
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
+    let imported = ImportedPob {
+        raw: raw.into(),
+        pob: exile_core::pob::parse(raw, &pack).unwrap(),
+    };
+    let (token, generation) = opened.session.update(opened.cx, |model, cx| {
+        model.session.rename_slot(1, "Synthetic guide").unwrap();
+        let token = model.session.begin_import(ImportTarget::New).unwrap();
+        cx.notify();
+        (token, model.session.view_generation())
+    });
+    opened.cx.run_until_parked();
+    right_click(&mut opened, "character-slot-1");
+    assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
+    let selector = "settings-menu-delete-hold";
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    let modifiers = Modifiers::default();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Left, modifiers);
+    assert!(opened.shows("settings-menu-delete-fill"));
+    opened.session.update(opened.cx, |model, cx| {
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
+        assert_eq!(model.session.view_generation(), generation);
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-menu-delete-fill"));
+    assert!(opened.shows("settings-menu-delete-hold:삭제 (길게 누르기)"));
+    advance(&mut opened, 500);
+    let position = opened.cx.debug_bounds(selector).unwrap().center();
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    assert!(opened.shows("settings-menu"));
+}
+
+#[test]
+fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
+    use exile_app::slots::{ImportTarget, ImportedPob};
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.cx.simulate_scale_factor_change(1.);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let pack =
+        exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    opened.session.update(opened.cx, |model, cx| {
+        let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
+        let imported = ImportedPob {
+            raw: raw.into(),
+            pob: exile_core::pob::parse(raw, &pack).unwrap(),
+        };
+        let token = model.session.begin_import(ImportTarget::Current).unwrap();
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
+        model
+            .session
+            .set_acquired(
+                &"Metadata/Items/Gems/SupportGemAddedLightningDamage".into(),
+                true,
+            )
+            .unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+
+    assert!(opened.shows("settings-guide-fade-plus"));
+    opened.click("settings-guide-tab-character");
+    assert!(!opened.shows("settings-guide-tab-gems"));
+    let card = opened.cx.debug_bounds("character-active-guide").unwrap();
+    let add = opened.cx.debug_bounds("character-add-guide").unwrap();
+    assert!(
+        opened.cx.debug_bounds("character-slot-1").unwrap().bottom() <= card.top()
+            && card.contains(
+                &opened
+                    .cx
+                    .debug_bounds("character-conditions-section")
+                    .unwrap()
+                    .center()
+            )
+            && add.bottom() <= opened.cx.debug_bounds("character-slot-1").unwrap().top()
+    );
+    assert!(add.right() <= gpui::px(780.));
+    for selector in [
+        "character-duplicate-guide",
+        "character-copy-pob",
+        "character-reset-progress",
+        "character-rename-start",
+        "character-delete-1",
+    ] {
+        assert!(!opened.shows(selector), "{selector}");
+    }
+    let import = opened.cx.debug_bounds("character-import-pob").unwrap();
+    assert!(
+        import.left() >= card.left()
+            && import.right() <= card.right()
+            && import.top() >= card.top()
+            && import.bottom() <= card.bottom()
+            && import.right() <= gpui::px(780.)
+    );
+    assert!(!opened.shows("character-controls-scrollbar"));
+
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
+    opened.cx.run_until_parked();
+    opened.click("character-condition-알리라");
+    assert!(opened.shows("character-conditions-cancel"));
+    opened.click("character-open-gems");
+    assert!(opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-gems-count:1/40"));
+    let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
+    let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
+    assert!(opened.shows(acquired));
+
+    opened.click("character-gem-filter-true");
+    assert!(!opened.shows(acquired));
+    assert!(opened.shows(missing));
+    opened.cx.deactivate_window();
+    assert!(opened.shows("character-gems-modal"));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-guide-tab-general");
+    assert!(opened.shows("settings-guide-fade-plus"));
+    opened.click("settings-guide-tab-character");
+    assert!(opened.shows("character-conditions-cancel"));
+    opened.click("character-open-gems");
+    opened.click("character-modal-close");
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-conditions-cancel"));
+    opened.click("character-open-gems");
+    assert!(!opened.shows(acquired));
+    assert!(opened.shows(missing));
+    opened.click("character-gem-filter-false");
+    assert!(opened.shows(acquired));
+    use exile_app::ui::character_settings::CharacterEvent;
+    let session = opened.session.downgrade();
+    let _sub = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
+            session
+                .update(cx, |m, cx| {
+                    if let CharacterEvent::Acquired(id, value) = event {
+                        m.session.set_acquired(id, *value).unwrap();
+                    } else if let CharacterEvent::Choice(id, choice) = event {
+                        m.session.set_gem_choice(id, *choice).unwrap();
+                    } else {
+                        panic!("{event:?}");
+                    }
+                    cx.notify();
+                })
+                .unwrap();
+        })
+    });
+    opened.click("character-gem-acquired-Metadata/Items/Gems/SkillGemFlameWall");
+    assert!(opened.shows("character-gems-count:2/40"));
+    opened.click("character-modal-close");
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-conditions-cancel"));
+    opened.click("character-open-gems");
+    opened.click("character-gem-choice-Metadata/Items/Gems/SkillGemFlameWall-제외");
+    assert!(opened.shows("character-gems-count:1/39"));
+    assert!(opened.shows("character-gems-modal"));
+    opened.cx.simulate_click(
+        gpui::point(gpui::px(5.), gpui::px(5.)),
+        Modifiers::default(),
+    );
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-gems-summary:1/39"));
+    opened.click("character-open-gems");
+    opened.session.update(opened.cx, |m, cx| {
+        m.session.add_slot().unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("character-gems-modal"));
+    assert!(opened.shows("character-gems-empty-pob"));
+    assert!(!opened.shows("character-open-gems"));
+}
+
+#[test]
+fn enter_in_the_alarm_preset_input_adds_the_preset() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+
+    opened.click("qol-preset-input");
+    opened.cx.simulate_input("7");
+    assert!(!opened.shows("qol-delete-preset-7"));
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-delete-preset-7"));
+
+    opened.cx.simulate_input("8");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-delete-preset-8"));
+    assert!(!opened.shows("qol-delete-preset-78"));
+}
+
+#[test]
+fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    assert!(!opened.shows("settings-section-qol-off"));
+
+    opened.click("qol-add-tab");
+    opened.click("qol-title");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("준비");
+    opened.click("qol-add-line");
+    opened.click("qol-line-1");
+    opened.cx.simulate_input("장비 확인");
+    right_click(&mut opened, "qol-tab-1");
+    opened.cx.run_until_parked();
+    opened.click("settings-menu-pin");
+    assert!(opened.shows("qol-tab-1-pinned"));
+    opened.click("qol-tab-0");
+    assert!(!opened.shows("qol-line-1"));
+    opened.click("qol-tab-1");
+    assert!(opened.shows("qol-line-1"));
+    assert!(opened.shows("qol-tab-title:준비"));
+    assert!(opened.shows("qol-line-value:장비 확인"));
+    assert!(opened.shows("qol-tab-1-pinned"));
+
+    opened.click("qol-preset-input");
+    opened.cx.simulate_input("7");
+    opened.click("qol-add-preset");
+    assert!(opened.shows("qol-delete-preset-7"));
+    opened.click("qol-delete-preset-7");
+    assert!(!opened.shows("qol-delete-preset-7"));
+    opened.click("qol-delete-preset-1");
+    assert!(!opened.shows("qol-delete-preset-1"));
+    opened.click("qol-reset-presets");
+    assert!(opened.shows("qol-delete-preset-1"));
+
+    opened.click("settings-notepad_enabled");
+    assert!(!opened.shows("settings-section-qol-off"));
+    opened.click("settings-toggle_notepad-value:(없음)");
+    assert!(!opened.shows("settings-recording"));
+    opened.click("qol-add-tab");
+    assert!(!opened.shows("qol-tab-2"));
+    right_click(&mut opened, "qol-tab-1");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-menu-pin-disabled"));
+    assert!(opened.shows("settings-menu-delete-disabled"));
+    close_menu(&mut opened);
+    assert!(opened.shows("qol-tab-1-pinned"));
+    opened.click("qol-line-1");
+    opened.cx.simulate_input("차단");
+    assert!(opened.shows("qol-line-value:장비 확인"));
+
+    opened.click("settings-alarm_enabled");
+    assert!(opened.shows("settings-section-qol-off"));
+    opened.click("settings-toggle_alarm-value:(없음)");
+    assert!(!opened.shows("settings-recording"));
+    opened.click("qol-delete-preset-1");
+    assert!(opened.shows("qol-delete-preset-1"));
+    opened.click("settings-notepad_enabled");
+    assert!(!opened.shows("settings-section-qol-off"));
+    opened.click("qol-delete-line-1");
+    assert!(!opened.shows("qol-line-1"));
+    #[allow(clippy::disallowed_methods)]
+    opened.cx.update(|window, _| window.activate_window());
+    right_click(&mut opened, "qol-tab-1");
+    opened.cx.run_until_parked();
+    hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
+    assert!(!opened.shows("qol-tab-1"));
+}
+
+#[test]
+fn anoints_settings_displays_loaded_recipe_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(exile_core::anoints::VENDOR_PATH);
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        r#"{"amulets":{"Ward":{"recipe":"1,2,3","stats":["Life"]}},"rings":[]}"#,
+    )
+    .unwrap();
+    let mut opened = open_configured_with_fonts(
+        SettingsStore::new(
+            Settings::default(),
+            dir.path().join("settings.toml"),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        ),
+        SettingsSection::Anoints,
+        Vec::new(),
+        Game::Poe1,
+        Some(dir.path().to_path_buf()),
+    );
+    assert!(opened.shows("settings-anoints-data:레시피 1개"));
+}
+
+#[test]
+fn anoints_settings_switch_off_badge_hotkey_and_missing_vendor_status() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Anoints);
+    assert!(opened.shows(
+        "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (vendor/anoints.json)"
+    ));
+    assert!(!opened.shows("settings-section-anoints-off"));
+    opened.click("settings-anoints-enabled");
+    assert!(opened.shows("settings-section-anoints-off"));
+    opened.click("settings-toggle_anoints-value:(없음)");
+    assert!(!opened.shows("settings-recording"));
+    opened.click("settings-anoints-enabled");
+    opened.click("settings-toggle_anoints-value:(없음)");
+    assert!(opened.shows("settings-recording"));
+}
+
+#[test]
+fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::CheatSheets);
+    opened.click("settings-cheatsheets-enabled");
+    opened.click("settings-essence_tooltip");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-cheatsheets-enabled");
+    assert!(!opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-essence_tooltip");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.cheatsheets.enabled);
+    assert!(!saved.cheatsheets.essence_tooltip);
+}
+
+#[test]
+fn rune_ninja_edits_validate_revert_and_save() {
+    use SettingKey::*;
+    let (mut o, _dir, path) = open_rune_settings();
+    let set = |o: &mut Opened, key, text: &str| {
+        settings_edit_input(o, key).update(o.cx, |input, cx| input.set_text(text, cx));
+        o.cx.run_until_parked();
+    };
+    set(&mut o, RuneNinjaLeague, "Test");
+    set(&mut o, RuneNinjaAutocorrect, "abc=>def");
+    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    o.click("settings-revert");
+    o.click("settings-rune_ninja-enabled");
+    for (key, text) in [
+        (RuneNinjaLeague, ""),
+        (RuneNinjaAutocorrect, ""),
+        (RuneNinjaColorHigh, "00FF00"),
+    ] {
+        assert_eq!(
+            settings_edit_input(&mut o, key).read_with(o.cx, |i, _| i.text().to_owned()),
+            text
+        );
+    }
+    for selector in [
+        "rune-ocr-en",
+        "rune-ocr-auto",
+        "rune-ocr-ko",
+        "settings-hold_ctrl",
+        "settings-controller_mode",
+        "settings-troubleshoot",
+        "settings-font_size-plus",
+    ] {
+        o.click(selector);
+    }
+    set(&mut o, RuneNinjaLeague, "Standard");
+    set(&mut o, RuneNinjaColorHigh, "ZZ");
+    set(&mut o, RuneNinjaFontSize, "9");
+    o.click("settings-rune_ninja-enabled");
+    assert!(!o.shows("settings-apply-disabled"));
+    o.click("settings-rune_ninja-enabled");
+    assert!(o.shows("settings-color_high-value:00FF00"));
+    assert!(o.shows("settings-font_size-value:21"));
+    set(&mut o, RuneNinjaFontSize, "49");
+    assert!(o.shows("settings-apply-disabled"));
+    set(&mut o, RuneNinjaFontSize, "48");
+    for (key, selector) in [
+        (
+            RuneNinjaColorHigh,
+            "settings-color_high-error:색상은 6자리 16진수여야 합니다",
+        ),
+        (
+            RuneNinjaColorStack,
+            "settings-color_stack-error:색상은 6자리 16진수여야 합니다",
+        ),
+        (
+            RuneNinjaColorUnknown,
+            "settings-color_unknown-error:색상은 6자리 16진수여야 합니다",
+        ),
+    ] {
+        set(&mut o, key, "ZZZZZZ");
+        assert!(o.shows(selector));
+        assert!(o.shows("settings-apply-disabled"));
+        set(&mut o, key, "AA11CC");
+        assert!(!o.shows(selector));
+    }
+    o.click("rune-reset-color_high");
+    set(&mut o, RuneNinjaAutocorrect, "bad");
+    o.click("rune-add");
+    assert!(!o.shows("rune-delete-4"));
+    set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    o.click("rune-add");
+    assert!(o.shows("rune-delete-4"));
+    o.click("rune-delete-0");
+    assert!(!o.shows("rune-delete-4"));
+    o.click("rune-defaults");
+    assert!(o.shows("settings-change-count:변경 9개"));
+    set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    o.click("settings-autocorrect");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-change-count:변경 10개"));
+    o.click("settings-apply");
+    o.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+        .unwrap()
+        .rune_ninja;
+    assert!(saved.enabled && saved.hold_ctrl && saved.controller_mode && saved.troubleshoot);
+    assert_eq!(saved.ocr_language, "ko");
+    assert_eq!(saved.league, "Standard");
+    assert_eq!(saved.font_size, 48);
+    assert_eq!(saved.color_high, "00FF00");
+    assert_eq!(saved.color_stack, "AA11CC");
+    assert_eq!(saved.color_unknown, "AA11CC");
+    let mut rules = exile_core::rune_ninja::default_autocorrect_entries();
+    rules.push("abc,xyz=>def".into());
+    assert_eq!(saved.autocorrect, rules);
+}
+
+#[test]
+fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
+    use exile_app::{
+        calibration_store::Template, omni::cache_templates,
+        ui::settings_window::CalibrationTestResult,
+    };
+    use exile_core::{
+        detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
+        rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
+        search_strings::SearchStrings,
+    };
+    let (mut o, _dir, path) = open_rune_settings();
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let ids = [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID];
+    let templates = cache_templates(
+        ids.map(|id| {
+            (
+                id.into(),
+                vec![Ok(Template {
+                    entry: CalibrationEntry {
+                        id: id.into(),
+                        rect: PhysicalRect {
+                            x: 0,
+                            y: 0,
+                            width: 8,
+                            height: 8,
+                        }
+                        .into(),
+                        saved_at: String::new(),
+                        context: context.clone(),
+                    },
+                    image: Image::new(8, 8, vec![0; 256]).unwrap(),
+                })],
+            )
+        })
+        .into(),
+    );
+    let saved = SearchStrings::parse(&path, "").unwrap();
+    o.view.update(o.cx, |view, cx| {
+        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
+    });
+    o.cx.run_until_parked();
+    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaLeague);
+    assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
+        assert!(o.events.borrow().is_empty())
+    });
+    for id in ids {
+        assert!(!o.shows("search-calibration-test-Found"));
+        for (selector, test) in [("rune-calibrate", false), ("rune-test", true)] {
+            o.click(selector);
+            assert_eq!(
+                o.events.borrow_mut().pop(),
+                Some(SettingsEvent::Calibrate {
+                    list_id: id.into(),
+                    test
+                })
+            );
+        }
+        o.view.update(o.cx, |view, cx| {
+            view.set_calibration_test(id.into(), CalibrationTestResult::Found, cx)
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("search-calibration-test-Found"));
+        o.click("settings-controller_mode");
+    }
+}
+
+#[test]
+fn rune_ninja_poe1_only_shows_a_notice() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.click("settings-section-룬 닌자");
+    assert!(o.shows("rune-poe2-only"));
+    assert!(!o.shows("settings-rune_ninja-enabled"));
+}
