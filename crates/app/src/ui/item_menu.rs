@@ -88,13 +88,21 @@ pub struct ItemMenuWindow {
     notes: Vec<SharedString>,
     /// 설명 글마다 화면 줄. [`ItemMenuWindow::layout`]이 창 폭에 맞춰 나눈다.
     note_lines: Vec<Vec<SharedString>>,
+    /// 옵션 줄마다 화면 줄. 설명 글과 같이 [`ItemMenuWindow::layout`]이 나눈다.
+    mod_lines: Vec<Vec<SharedString>>,
     icon_row: bool,
     scroll: ScrollHandle,
 }
 
 const ROW_HEIGHT: f32 = 34.;
 const STAT_ROW_HEIGHT: f32 = 24.;
-const NOTE_PADDING_X: f32 = 10.;
+/// 정보·옵션·설명·링크 줄의 좌우 안쪽 여백.
+const ROW_PADDING_X: f32 = 10.;
+/// 줄바꿈된 옵션 글의 줄 높이. 한 줄짜리 옵션은 위아래 여백을 더해 정보 칸 줄과 같은 높이다.
+const MOD_LINE_HEIGHT: f32 = 16.;
+const MOD_PAD_Y: f32 = (STAT_ROW_HEIGHT - MOD_LINE_HEIGHT) / 2.;
+const MOD_BADGE_WIDTH: f32 = 52.;
+const MOD_GAP: f32 = 8.;
 /// 정보 칸과 링크 줄 사이 구분선의 위아래 여백.
 const STAT_GAP: f32 = 6.;
 const ICON_CELL: f32 = 34.;
@@ -114,6 +122,7 @@ impl ItemMenuWindow {
             labels,
             notes: Vec::new(),
             note_lines: Vec::new(),
+            mod_lines: Vec::new(),
             icon_row: false,
             scroll: ScrollHandle::new(),
         }
@@ -144,6 +153,7 @@ impl ItemMenuWindow {
         if !mods.is_empty() {
             self.title = Self::INFO_TITLE;
         }
+        self.mod_lines = mods.iter().map(|row| vec![row.text.clone()]).collect();
         self.mods = mods;
         self
     }
@@ -154,8 +164,8 @@ impl ItemMenuWindow {
         self
     }
 
-    /// 창 크기를 정하는 줄 수. 창 높이를 그리기 전에 정하므로, 긴 설명 글은 여기서 창 폭에 맞춰
-    /// 줄을 나눠 두고 그릴 때도 그 줄대로 그린다.
+    /// 창 크기를 정하는 줄 수. 창 높이를 그리기 전에 정하므로, 긴 설명·옵션 글은 여기서 창 폭에
+    /// 맞춰 줄을 나눠 두고 그릴 때도 그 줄대로 그린다.
     pub fn layout(&mut self, cx: &App, client_width: u32) -> MenuLayout {
         if self.icon_row {
             return MenuLayout::Icons(self.labels.len());
@@ -163,35 +173,33 @@ impl ItemMenuWindow {
         let theme = cx.global::<Theme>();
         let width = MenuLayout::rows_width(self.mods.len(), theme.font_size, client_width);
         let scale = f32::from(theme.font_size) / theme::FONT_SIZE;
-        // 창 테두리, 패널 안쪽 여백, 설명 줄 좌우 여백을 뺀 글자 폭.
-        let text_width = width as f32
-            - 2. * theme::BORDER_WIDTH
-            - 2. * (theme::PADDING + NOTE_PADDING_X) * scale;
+        // 창 테두리, 패널 안쪽 여백, 줄 좌우 여백을 뺀 글자 폭. 옵션 줄은 종류 칸과 간격도 뺀다.
+        let note_width =
+            width as f32 - 2. * theme::BORDER_WIDTH - 2. * (theme::PADDING + ROW_PADDING_X) * scale;
+        let mod_width = note_width - (MOD_BADGE_WIDTH + MOD_GAP) * scale;
         let mut wrapper = cx
             .text_system()
             .line_wrapper(theme.font(), px(theme::TEXT_SM * scale));
-        self.note_lines.clear();
-        for text in &self.notes {
-            let mut lines = Vec::new();
-            let mut start = 0;
-            for boundary in wrapper.wrap_line(
-                &[LineFragment::text(text)],
-                px(text_width.max(1.)),
-                IndentAdjustment::NoIndent,
-            ) {
-                lines.push(SharedString::from(
-                    text[start..boundary.ix].trim().to_owned(),
-                ));
-                start = boundary.ix;
-            }
-            lines.push(text[start..].trim().to_owned().into());
-            self.note_lines.push(lines);
-        }
+        self.note_lines = self
+            .notes
+            .iter()
+            .map(|text| wrap(&mut wrapper, text, note_width))
+            .collect();
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(theme.font(), px(theme::TEXT_MD * scale));
+        self.mod_lines = self
+            .mods
+            .iter()
+            .map(|row| wrap(&mut wrapper, &row.text, mod_width))
+            .collect();
+        let extra = |lines: &[Vec<SharedString>]| lines.iter().map(|lines| lines.len() - 1).sum();
         MenuLayout::Rows {
             stats: self.stats.len(),
             mods: self.mods.len(),
             rows: self.notes.len() + self.labels.len(),
-            wrapped_lines: self.note_lines.iter().map(|lines| lines.len() - 1).sum(),
+            wrapped_lines: extra(&self.note_lines),
+            wrapped_mod_lines: extra(&self.mod_lines),
         }
     }
 
@@ -211,6 +219,7 @@ impl ItemMenuWindow {
         mods: usize,
         rows: usize,
         wrapped_lines: usize,
+        wrapped_mod_lines: usize,
         font_size: u8,
     ) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
@@ -226,9 +235,26 @@ impl ItemMenuWindow {
             + block(mods)
             + rows as f32 * ROW_HEIGHT
             + wrapped_lines as f32 * theme::LINE_HEIGHT
+            + wrapped_mod_lines as f32 * MOD_LINE_HEIGHT
             + 2. * theme::PANEL_PADDING_Y;
         (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
     }
+}
+
+/// `text`를 `width` 물리 px에 맞춰 화면 줄로 나눈다.
+fn wrap(wrapper: &mut gpui::LineWrapper, text: &str, width: f32) -> Vec<SharedString> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for boundary in wrapper.wrap_line(
+        &[LineFragment::text(text)],
+        px(width.max(1.)),
+        IndentAdjustment::NoIndent,
+    ) {
+        lines.push(text[start..boundary.ix].trim().to_owned().into());
+        start = boundary.ix;
+    }
+    lines.push(text[start..].trim().to_owned().into());
+    lines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +265,8 @@ pub enum MenuLayout {
         rows: usize,
         /// 설명 글이 창 폭을 넘어 더 쓴 줄 수.
         wrapped_lines: usize,
+        /// 옵션 글이 창 폭을 넘어 더 쓴 줄 수.
+        wrapped_mod_lines: usize,
     },
     Icons(usize),
 }
@@ -255,9 +283,17 @@ impl MenuLayout {
                 mods,
                 rows,
                 wrapped_lines,
+                wrapped_mod_lines,
             } => (
                 Self::rows_width(mods, font_size, client_width),
-                ItemMenuWindow::height(stats, mods, rows, wrapped_lines, font_size),
+                ItemMenuWindow::height(
+                    stats,
+                    mods,
+                    rows,
+                    wrapped_lines,
+                    wrapped_mod_lines,
+                    font_size,
+                ),
             ),
             Self::Icons(count) => icon_row_size(count, font_size),
         }
@@ -302,35 +338,46 @@ impl Render for ItemMenuWindow {
                 .border_color(theme::LINE)
         };
         let mods = (!self.mods.is_empty()).then(|| {
-            block("item-mods").children(self.mods.iter().enumerate().map(|(index, row)| {
-                div()
-                    .debug_selector(move || format!("item-mod-{index}"))
-                    .h(theme.px(STAT_ROW_HEIGHT, scale))
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(8., scale))
-                    .px(theme.px(10., scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
-                    .child(
-                        div()
-                            .w(theme.px(52., scale))
-                            .flex_shrink_0()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(tier_color(row.tier))
-                            .when(row.tier == Some(1), |badge| {
-                                badge.font_weight(FontWeight::BOLD)
-                            })
-                            .child(row.badge.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme::BODY_TEXT)
-                            .child(row.text.clone()),
-                    )
-            }))
+            block("item-mods").children(self.mods.iter().zip(&self.mod_lines).enumerate().map(
+                |(index, (row, lines))| {
+                    let wrapped = (lines.len() - 1) as f32 * MOD_LINE_HEIGHT;
+                    div()
+                        .debug_selector(move || format!("item-mod-{index}"))
+                        .h(theme.px(STAT_ROW_HEIGHT + wrapped, scale))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_start()
+                        .py(theme.px(MOD_PAD_Y, scale))
+                        .gap(theme.px(MOD_GAP, scale))
+                        .px(theme.px(ROW_PADDING_X, scale))
+                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .line_height(theme.px(MOD_LINE_HEIGHT, scale))
+                        .child(
+                            div()
+                                .w(theme.px(MOD_BADGE_WIDTH, scale))
+                                .flex_shrink_0()
+                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .text_color(tier_color(row.tier))
+                                .when(row.tier == Some(1), |badge| {
+                                    badge.font_weight(FontWeight::BOLD)
+                                })
+                                .child(row.badge.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .text_color(theme::BODY_TEXT)
+                                .children(
+                                    lines
+                                        .iter()
+                                        .map(|line| div().whitespace_nowrap().child(line.clone())),
+                                ),
+                        )
+                },
+            ))
         });
         let stats = (!self.stats.is_empty()).then(|| {
             block("item-stats").children(self.stats.iter().enumerate().map(|(index, stat)| {
@@ -348,7 +395,7 @@ impl Render for ItemMenuWindow {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(theme.px(10., scale))
+                    .px(theme.px(ROW_PADDING_X, scale))
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .child(
                         div()
@@ -367,7 +414,7 @@ impl Render for ItemMenuWindow {
                 .flex()
                 .flex_col()
                 .justify_center()
-                .px(theme.px(NOTE_PADDING_X, scale))
+                .px(theme.px(ROW_PADDING_X, scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
                 .line_height(theme.px(theme::LINE_HEIGHT, scale))
                 .text_color(theme::INFO_TEXT)
@@ -392,7 +439,7 @@ impl Render for ItemMenuWindow {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .px(theme.px(10., scale))
+            .px(theme.px(ROW_PADDING_X, scale))
             .justify_between()
             .gap(theme.px(6., scale))
             .child(
@@ -518,6 +565,7 @@ mod tests {
                 mods: 0,
                 rows: 2,
                 wrapped_lines: 0,
+                wrapped_mod_lines: 0,
             }
             .physical_size(14, 1920)
             .1
@@ -534,6 +582,7 @@ mod tests {
                 mods: 0,
                 rows: 2,
                 wrapped_lines,
+                wrapped_mod_lines: 0,
             }
             .physical_size(14, 1920)
             .1
@@ -542,5 +591,21 @@ mod tests {
             height(2),
             height(0) + (2. * theme::LINE_HEIGHT).ceil() as u32
         );
+    }
+
+    #[test]
+    fn wrapped_mod_lines_add_one_mod_line_height_each() {
+        let height = |wrapped_mod_lines| {
+            MenuLayout::Rows {
+                stats: 0,
+                mods: 2,
+                rows: 1,
+                wrapped_lines: 0,
+                wrapped_mod_lines,
+            }
+            .physical_size(14, 1920)
+            .1
+        };
+        assert_eq!(height(2), height(0) + (2. * MOD_LINE_HEIGHT) as u32);
     }
 }
