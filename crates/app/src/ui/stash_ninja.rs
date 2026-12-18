@@ -11,7 +11,7 @@ use exile_core::{
     },
 };
 use exile_platform::window::WindowMode;
-use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Window, div, prelude::*, px};
+use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Window, div, prelude::*, px, rgb};
 
 /// 단위 이름. 상류는 화폐 그림을 쓰지만 게임 그림을 싣지 않고 글자로 적는다.
 fn unit_label(unit: Unit) -> &'static str {
@@ -50,7 +50,7 @@ impl View {
     fn profile(&self, cell: &ProfileCell, x: i32, y: i32, w: i32) -> AnyElement {
         let f = &self.frame;
         let (text, fill) = if cell.active {
-            (theme::STASH_TEXT, theme::STASH_FILL)
+            (rgb(f.text_color), rgb(f.fill_color))
         } else {
             (theme::STASH_WHITE, theme::INK)
         };
@@ -235,7 +235,7 @@ impl Render for View {
                 self.boxed(b.x, b.y, b.size, b.size)
                     .border_color(theme::STASH_WHITE)
                     .bg(if b.active {
-                        theme::STASH_FILL
+                        rgb(f.fill_color)
                     } else {
                         theme::INK
                     })
@@ -255,8 +255,8 @@ impl Render for View {
             root = root.child(
                 self.boxed(b.x, b.y, b.width, small)
                     .border_color(theme::INK)
-                    .bg(theme::STASH_FILL)
-                    .text_color(theme::STASH_TEXT)
+                    .bg(rgb(f.fill_color))
+                    .text_color(rgb(f.text_color))
                     .flex()
                     .items_center()
                     .justify_end()

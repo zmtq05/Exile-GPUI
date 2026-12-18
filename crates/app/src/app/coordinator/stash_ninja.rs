@@ -43,8 +43,10 @@ pub(super) struct StashState {
     /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
     config: Config,
     /// 한 번 읽은 뒤에는 다시 읽지 않는다. 저장 중인 파일을 옛 값으로 덮지 않게 한다.
-    /// 읽기 전에는 고칠 수 없다.
+    /// 읽기 전이나 읽지 못했을 때는 고칠 수 없다.
     config_loaded: bool,
+    /// 설정 파일을 읽지 못한 까닭. 원본을 덮지 않게 기본값으로 그리기만 한다.
+    config_error: Option<String>,
     config_saves: Option<async_channel::Sender<Config>>,
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
     numbers: bool,
@@ -59,6 +61,8 @@ struct OpenStash {
     id: u64,
     tab: OpenTab,
     hover: Option<usize>,
+    /// 창을 연 뒤 아직 커서를 한 번도 보지 않았다. 첫 위치는 이동이 아니라 기준이다.
+    first_cursor: bool,
     down: bool,
     window: StashNinjaWindow,
     _poll: Task<()>,
@@ -93,15 +97,29 @@ impl Coordinator {
         cx: &mut AsyncApp,
         id: u64,
         cache: PriceCache,
-        config: Config,
+        config: Result<Config, String>,
     ) {
         if self.stash.disk_request != id {
             return;
         }
         self.stash.loading = false;
         if !self.stash.config_loaded {
-            self.stash.config = config;
-            self.stash.config_loaded = true;
+            match config {
+                Ok(config) => {
+                    self.stash.config = config;
+                    self.stash.config_loaded = true;
+                    self.stash.config_error = None;
+                }
+                Err(e) => {
+                    log::warn!("창고 시세 설정: {e}");
+                    self.windows.notices.push(UiNotice::new(
+                        "stash-config",
+                        format!("창고 시세 탭 설정을 읽지 못해 기본값으로 보여 줍니다: {e}"),
+                        NoticeLevel::Error,
+                    ));
+                    self.stash.config_error = Some(e);
+                }
+            }
             if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
                 self.show_stash_tab(cx, tab);
             }
@@ -329,6 +347,7 @@ impl Coordinator {
             id,
             tab: open,
             hover: None,
+            first_cursor: true,
             down: exile_platform::mouse_pos::primary_button_down(),
             window,
             _poll: self.poll_stash_cursor(cx, id),
@@ -398,9 +417,13 @@ impl Coordinator {
             self.show_stash_tab(cx, next);
             return;
         }
+        // 간격을 고치고 게임으로 돌아올 때 커서가 이미 칸 위에 있어도 번호를 남긴다.
+        let first = std::mem::take(&mut open.first_cursor);
         if hover != open.hover {
             open.hover = hover;
-            self.stash.numbers = false;
+            if !first {
+                self.stash.numbers = false;
+            }
             self.redraw_stash(cx);
         }
     }
@@ -504,7 +527,11 @@ impl Coordinator {
                 .unwrap_or_else(|| layout.default_gap(height));
             (layout.id.clone(), gap)
         });
-        let config = self.stash.config_loaded.then(|| self.stash.config.clone());
+        let config = if self.stash.config_loaded {
+            Ok(Some(self.stash.config.clone()))
+        } else {
+            self.stash.config_error.clone().map_or(Ok(None), Err)
+        };
         let _ = settings.handle().update(cx, |view, _, cx| {
             view.set_stash_config(config, tab, cx);
         });

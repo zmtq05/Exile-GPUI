@@ -468,7 +468,7 @@ enum MenuInput {
     StashNinjaDisk(
         u64,
         exile_core::stash_ninja::PriceCache,
-        exile_core::stash_ninja::config::Config,
+        Result<exile_core::stash_ninja::config::Config, String>,
     ),
     /// 설정 창에서 고친 창고 시세 탭 설정. 상류처럼 바로 반영하고 저장한다.
     StashNinjaEdit(exile_core::stash_ninja::config::Edit),

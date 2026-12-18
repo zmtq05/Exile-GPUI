@@ -1,5 +1,5 @@
 use super::*;
-use exile_core::stash_ninja::config::{Config, Edit, Field, Scope};
+use exile_core::stash_ninja::config::{Config, Edit, ProfileText, Scope};
 
 fn open_stash() -> (Opened, tempfile::TempDir) {
     let source = "[stash_ninja]\nenabled = true\n";
@@ -18,7 +18,11 @@ fn open_stash() -> (Opened, tempfile::TempDir) {
     (opened, dir)
 }
 
-fn set_config(opened: &mut Opened, config: Option<Config>, tab: Option<(&str, i32)>) {
+fn set_config(
+    opened: &mut Opened,
+    config: Result<Option<Config>, String>,
+    tab: Option<(&str, i32)>,
+) {
     let view = opened.view.clone();
     let tab = tab.map(|(id, gap)| (id.to_owned(), gap));
     opened
@@ -43,16 +47,29 @@ fn edits(opened: &Opened) -> Vec<Edit> {
 fn stash_tab_settings_wait_for_the_loaded_config() {
     let (mut opened, _dir) = open_stash();
     assert!(opened.shows("stash-config-unloaded"));
-    set_config(&mut opened, Some(Config::default()), None);
+    set_config(&mut opened, Ok(Some(Config::default())), None);
     assert!(!opened.shows("stash-config-unloaded"));
     assert!(opened.shows("stash-tab-none"));
     assert!(opened.shows("stash-use-global:false"));
 }
 
 #[test]
+fn stash_tab_settings_stay_locked_when_the_file_failed() {
+    let (mut opened, _dir) = open_stash();
+    set_config(&mut opened, Err("읽기 실패".into()), Some(("ritual", 9)));
+    assert!(opened.shows("stash-config-failed"));
+    assert!(!opened.shows("stash-gap-plus"));
+    assert!(!opened.shows("stash-profile-1-Unit"));
+}
+
+#[test]
 fn stash_tab_buttons_send_edits() {
     let (mut opened, _dir) = open_stash();
-    set_config(&mut opened, Some(Config::default()), Some(("ritual", 9)));
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
     assert!(opened.shows("stash-tab:ritual"));
     assert!(opened.shows("stash-gap:9"));
     opened.click("stash-gap-plus");
@@ -84,19 +101,33 @@ fn stash_tab_buttons_send_edits() {
     );
 }
 
+fn text(unit: &str, top: &str, bot: &str) -> ProfileText {
+    ProfileText {
+        unit: unit.into(),
+        top: top.into(),
+        bot: bot.into(),
+    }
+}
+
+fn type_into(opened: &mut Opened, selector: &'static str, value: &str) {
+    opened.click(selector);
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    opened.cx.simulate_input(value);
+    opened.cx.run_until_parked();
+}
+
 #[test]
 fn stash_profile_input_sends_only_valid_text() {
     let (mut opened, _dir) = open_stash();
-    set_config(&mut opened, Some(Config::default()), Some(("ritual", 9)));
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
     // 기본 프로필 1은 디바인 1 이상이다.
-    opened.click("stash-profile-1-Unit");
-    opened.cx.simulate_keystrokes("ctrl-a backspace");
-    opened.cx.simulate_input("x");
-    opened.cx.run_until_parked();
+    type_into(&mut opened, "stash-profile-1-Unit", "x");
     assert!(opened.shows("stash-profile-1-Unit-invalid"));
-    opened.cx.simulate_keystrokes("backspace");
-    opened.cx.simulate_input("c");
-    opened.cx.run_until_parked();
+    type_into(&mut opened, "stash-profile-1-Unit", "c");
     assert!(opened.shows("stash-profile-1-Unit"));
     let scope = || Scope::Tab("ritual".into());
     assert_eq!(
@@ -105,23 +136,45 @@ fn stash_profile_input_sends_only_valid_text() {
             Edit::Profile {
                 scope: scope(),
                 index: 0,
-                field: Field::Unit,
-                text: String::new(),
+                text: text("", "", "1"),
             },
             Edit::Profile {
                 scope: scope(),
                 index: 0,
-                field: Field::Unit,
-                text: String::new(),
+                text: text("", "", "1"),
             },
             Edit::Profile {
                 scope: scope(),
                 index: 0,
-                field: Field::Unit,
-                text: "c".into(),
+                text: text("c", "", "1"),
             },
         ],
-        "'x'는 보내지 않고, 단위를 지운 빈 칸과 'c'는 보낸다"
+        "'x'는 보내지 않고, 단위를 지운 빈 칸(두 번 지움)과 'c'는 보낸다. 앱이 없어 저장값은 그대로다"
+    );
+}
+
+#[test]
+fn stash_profile_range_is_sent_once_it_fits() {
+    let (mut opened, _dir) = open_stash();
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    // 기본 프로필 2는 카오스 10 이상이다. 상한 5는 하한보다 작아 둘 다 빨갛고 보내지 않는다.
+    type_into(&mut opened, "stash-profile-2-Top", "5");
+    assert!(opened.shows("stash-profile-2-Top-invalid"));
+    assert!(opened.shows("stash-profile-2-Bot-invalid"));
+    assert!(edits(&opened).is_empty());
+    type_into(&mut opened, "stash-profile-2-Top", "20");
+    assert!(opened.shows("stash-profile-2-Bot"));
+    assert_eq!(
+        edits(&opened).last(),
+        Some(&Edit::Profile {
+            scope: Scope::Tab("ritual".into()),
+            index: 1,
+            text: text("c", "20", "10"),
+        })
     );
 }
 
@@ -132,19 +185,15 @@ fn stash_global_profiles_replace_the_tab_profiles() {
         use_global: true,
         ..Config::default()
     };
-    set_config(&mut opened, Some(config), Some(("ritual", 9)));
+    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
     assert!(opened.shows("stash-use-global:true"));
-    opened.click("stash-profile-2-Bot");
-    opened.cx.simulate_keystrokes("ctrl-a backspace");
-    opened.cx.simulate_input("3");
-    opened.cx.run_until_parked();
+    type_into(&mut opened, "stash-profile-2-Bot", "3");
     assert_eq!(
         edits(&opened).last(),
         Some(&Edit::Profile {
             scope: Scope::Global,
             index: 1,
-            field: Field::Bot,
-            text: "3".into(),
+            text: text("c", "", "3"),
         })
     );
 }

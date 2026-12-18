@@ -41,14 +41,21 @@ fn folder_toggles_the_whole_folder_group() {
     assert!(!c.tab("idols").in_folder);
 }
 
+fn text(unit: &str, top: &str, bot: &str) -> ProfileText {
+    ProfileText {
+        unit: unit.into(),
+        top: top.into(),
+        bot: bot.into(),
+    }
+}
+
 #[test]
 fn global_profiles_replace_tab_profiles() {
     let mut c = Config::default();
-    let edit = |scope, text: &str| Edit::Profile {
+    let edit = |scope, bot: &str| Edit::Profile {
         scope,
         index: 0,
-        field: Field::Bot,
-        text: text.into(),
+        text: text("d", "", bot),
     };
     assert!(c.apply(&edit(Scope::Tab("ritual".into()), "3"), gap10));
     assert!(c.apply(&edit(Scope::Global, "7"), gap10));
@@ -60,16 +67,8 @@ fn global_profiles_replace_tab_profiles() {
 }
 
 #[test]
-fn profile_input_follows_upstream_checks() {
-    let base = Profile {
-        bot: Some(1.),
-        top: Some(10.),
-        unit: Some(Unit::Chaos),
-    };
-    let bot = |text| edit_profile(&base, Field::Bot, text).map(|p| p.bot);
-    let top = |text| edit_profile(&base, Field::Top, text).map(|p| p.top);
-    let unit = |text| edit_profile(&base, Field::Unit, text).map(|p| p.unit);
-
+fn profile_text_follows_upstream_checks() {
+    let bot = |bot: &str| text("c", "10", bot).parse().map(|p| p.bot);
     assert_eq!(bot("2,5"), Some(Some(2.5)), "쉼표는 마침표로 읽는다");
     assert_eq!(bot(""), Some(None), "빈 칸은 값을 지운다");
     assert_eq!(bot("-5"), Some(Some(-5.)), "변동률 하한은 음수일 수 있다");
@@ -77,9 +76,7 @@ fn profile_input_follows_upstream_checks() {
     for bad in ["11", ".5", "5.", "+5", "abc", "inf"] {
         assert_eq!(bot(bad), None, "{bad}");
     }
-    assert_eq!(top("0.5"), None, "상한은 하한보다 작을 수 없다");
-    assert_eq!(top(""), Some(None));
-
+    let unit = |unit: &str| text(unit, "", "").parse().map(|p| p.unit);
     assert_eq!(unit("d"), Some(Some(Unit::Divine)));
     assert_eq!(unit("E"), Some(Some(Unit::Exalted)));
     assert_eq!(unit("%"), Some(Some(Unit::Trend)));
@@ -88,29 +85,47 @@ fn profile_input_follows_upstream_checks() {
 }
 
 #[test]
-fn invalid_profile_input_changes_nothing() {
+fn a_range_is_checked_as_a_whole() {
+    // 저장값 1~5c에서 하한을 10으로 쓰면 둘 다 빨갛고, 상한을 20으로 올리면 10~20으로 함께 받는다.
+    let mut t = ProfileText::of(&Profile {
+        bot: Some(1.),
+        top: Some(5.),
+        unit: Some(Unit::Chaos),
+    });
+    t.set(Field::Bot, "10".into());
+    assert_eq!(t.parse(), None);
+    assert!(t.invalid(Field::Bot) && t.invalid(Field::Top));
+    assert!(!t.invalid(Field::Unit));
+    t.set(Field::Top, "20".into());
+    let p = t.parse().unwrap();
+    assert_eq!((p.bot, p.top), (Some(10.), Some(20.)));
+    assert!(!t.invalid(Field::Bot) && !t.invalid(Field::Top));
+    // 받을 수 없는 글은 그 칸만 빨갛다.
+    t.set(Field::Top, "2.".into());
+    assert!(t.invalid(Field::Top) && !t.invalid(Field::Bot));
+}
+
+#[test]
+fn invalid_profile_text_changes_nothing() {
     let mut c = Config::default();
     let before = c.clone();
     let edit = Edit::Profile {
         scope: Scope::Tab("ritual".into()),
         index: 1,
-        field: Field::Unit,
-        text: "q".into(),
+        text: text("q", "", ""),
     };
     assert!(!c.apply(&edit, gap10));
     assert_eq!(c.profiles("ritual"), before.profiles("ritual"));
 }
 
 #[test]
-fn field_text_drops_trailing_zeros() {
-    let p = Profile {
+fn profile_text_drops_trailing_zeros() {
+    let t = ProfileText::of(&Profile {
         bot: Some(2.50),
         top: None,
         unit: Some(Unit::Trend),
-    };
-    assert_eq!(field_text(&p, Field::Bot), "2.5");
-    assert_eq!(field_text(&p, Field::Top), "");
-    assert_eq!(field_text(&p, Field::Unit), "%");
+    });
+    assert_eq!(t, text("%", "", "2.5"));
 }
 
 #[test]
