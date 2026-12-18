@@ -168,6 +168,10 @@ impl GuideFadeWatch {
 }
 
 impl RuntimeAppState {
+    fn guide_visible(&self, session: &Session) -> bool {
+        self.guide_open && !session.guide_paused()
+    }
+
     fn next_menu_input(
         &mut self,
         mut next: impl FnMut() -> Option<MenuInput>,
@@ -175,6 +179,7 @@ impl RuntimeAppState {
         epoch: &omni::ForegroundEpoch,
         foreground: impl Fn() -> bool,
         hook: Option<&dyn DebugRecording>,
+        guide_paused: bool,
     ) -> Option<MenuInput> {
         while let Some(event) = next() {
             if let MenuInput::Omni(input) = &event
@@ -236,6 +241,9 @@ impl RuntimeAppState {
                 }
                 if action.key == ActionKey::ToggleGuide {
                     if action.phase == ActionPhase::Press {
+                        if guide_paused {
+                            return Some(MenuInput::CoastEntered);
+                        }
                         self.guide_open = !self.guide_open;
                         self.guide_fade = GuideFadeWatch::default();
                     }

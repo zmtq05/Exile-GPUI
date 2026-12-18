@@ -158,6 +158,44 @@ struct Coordinator {
     dev_reload: Option<crate::dev_reload::DevReload>,
 }
 
+pub(super) fn apply_guide_select(
+    model: &mut SessionModel,
+    cx: &mut gpui::Context<SessionModel>,
+    slots: &mut SlotOverlay,
+    event: &GuideSelectEvent,
+    slot_tx: &async_channel::Sender<MenuInput>,
+) -> Result<(), crate::session::UiNotice> {
+    if !slots.is_open() || !model.debug.game_foreground {
+        return Ok(());
+    }
+    match event {
+        GuideSelectEvent::Import => {
+            return super::slots::apply_slot_event(
+                model,
+                cx,
+                slots,
+                &crate::ui::character_settings::CharacterEvent::Import(
+                    crate::slots::ImportTarget::New,
+                ),
+                ImportOrigin::Guide,
+                slot_tx,
+            );
+        }
+        GuideSelectEvent::Select(number) => {
+            sample_campaign_timer(model, true);
+            model.session.select_slot(*number)?;
+        }
+        GuideSelectEvent::Add => {
+            sample_campaign_timer(model, true);
+            model.session.add_slot()?;
+        }
+        GuideSelectEvent::Close => {}
+    }
+    slots.close(&mut model.session);
+    cx.notify();
+    Ok(())
+}
+
 pub(super) fn start(
     cx: &mut App,
     dirs: AppDirs,
@@ -380,38 +418,14 @@ pub(super) fn start(
         });
     });
     let ui_slots = Rc::clone(&slots);
-    let slot_model = model.clone();
+    let slot_model = model.downgrade();
     let slot_tx = menu_tx.clone();
     let slot_notices = notice_tx.clone();
     let slot_subscription = cx.subscribe(&slot_view, move |_, event: &GuideSelectEvent, cx| {
         let result = slot_model.update(cx, |model, cx| {
-            let mut slots = ui_slots.borrow_mut();
-            if !slots.is_open() || !model.debug.game_foreground {
-                return Ok(());
-            }
-            match event {
-                GuideSelectEvent::Import => super::slots::apply_slot_event(
-                    model,
-                    cx,
-                    &mut slots,
-                    &crate::ui::character_settings::CharacterEvent::Import(
-                        crate::slots::ImportTarget::New,
-                    ),
-                    ImportOrigin::Guide,
-                    &slot_tx,
-                ),
-                GuideSelectEvent::Select(_) | GuideSelectEvent::Close => {
-                    if let GuideSelectEvent::Select(number) = event {
-                        sample_campaign_timer(model, true);
-                        model.session.select_slot(*number)?;
-                    }
-                    slots.close(&mut model.session);
-                    cx.notify();
-                    Ok(())
-                }
-            }
+            apply_guide_select(model, cx, &mut ui_slots.borrow_mut(), event, &slot_tx)
         });
-        if let Err(notice) = result {
+        if let Ok(Err(notice)) = result {
             let _ = slot_notices.try_send(PublishedNotice::capture(notice));
         }
     });

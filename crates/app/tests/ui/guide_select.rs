@@ -139,7 +139,7 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
         })
     });
     assert!(cx.debug_bounds("guide-slot-2").is_none());
-    for (clicks_before, selector) in ["guide-slot-8", "guide-import", "guide-close"]
+    for (clicks_before, selector) in ["guide-slot-8", "guide-add", "guide-import", "guide-close"]
         .into_iter()
         .enumerate()
     {
@@ -156,6 +156,7 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
         *events.borrow(),
         [
             GuideSelectEvent::Select(8),
+            GuideSelectEvent::Add,
             GuideSelectEvent::Import,
             GuideSelectEvent::Close
         ]
@@ -392,6 +393,8 @@ fn guide_select_disables_paste_when_all_nine_slots_are_used() {
     let mut events = cx.events(&view);
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-import-full").is_some());
+    let pos = cx.debug_bounds("guide-add").unwrap().center();
+    cx.simulate_click(pos, Modifiers::default());
     let pos = cx.debug_bounds("guide-import").unwrap().center();
     cx.simulate_click(pos, Modifiers::default());
     assert_eq!(events.try_recv().ok(), None);
@@ -415,7 +418,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
     });
     let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
-    cx.simulate_resize(size(px(250.), px(160.)));
+    cx.simulate_resize(size(px(250.), px(188.)));
     cx.run_until_parked();
 
     let list = cx.debug_bounds("guide-select-rows").unwrap();
@@ -581,6 +584,7 @@ fn guide_import_button_tracks_only_the_live_picker_request() {
         events.try_recv().ok()
     };
 
+    assert_eq!(click(cx, "guide-add"), None);
     assert_eq!(click(cx, "guide-import"), None);
     assert_eq!(click(cx, "guide-close"), Some(GuideSelectEvent::Close));
     model.update(cx, |model, cx| {
@@ -618,6 +622,29 @@ fn guide_import_button_tracks_only_the_live_picker_request() {
         cx.notify();
     });
     assert_eq!(click(cx, "guide-import"), Some(GuideSelectEvent::Import));
+}
+
+#[test]
+fn only_a_successful_picker_import_selects_and_closes() {
+    let (mut session, pack) = fixture(BTreeMap::new());
+    let mut slots = SlotOverlay::default();
+    open_slots(&mut slots);
+    for origin in [ImportOrigin::Settings(1), ImportOrigin::Guide] {
+        let token = slots
+            .start_import(&mut session, origin, ImportTarget::New, |_| {
+                gpui::Task::ready(())
+            })
+            .unwrap();
+        assert!(
+            slots
+                .finish_import(&mut session, token, Ok(imported(XML, &pack)), "fixture")
+                .unwrap()
+                .is_some()
+        );
+        let picked = origin == ImportOrigin::Guide;
+        assert_eq!(slots.is_open(), !picked);
+        assert_eq!(session.active_slot(), if picked { token.slot } else { 1 });
+    }
 }
 
 #[test]
@@ -810,9 +837,19 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         cx.run_until_parked();
         let first = cx.debug_bounds("guide-slot-1").unwrap();
         let close = cx.debug_bounds("guide-close").unwrap();
+        let add = cx.debug_bounds("guide-add").unwrap();
         let import = cx.debug_bounds("guide-import").unwrap();
         let track = cx.debug_bounds("guide-select-scrollbar").unwrap();
         let ratio = f32::from(font_size) / 14.;
+        const SINGLE_FOOTER_TWO_ROW_HEIGHT: f32 = 168.5;
+        const FOOTER_GAP: f32 = 2.;
+        let borders = 2. * exile_app::ui::theme::BORDER_WIDTH;
+        let expected_height = (borders
+            + (SINGLE_FOOTER_TWO_ROW_HEIGHT + exile_app::ui::theme::BUTTON_HEIGHT + FOOTER_GAP)
+                * ratio)
+            .ceil() as u32;
+        assert!(add.bottom() < import.top());
+        assert_eq!(height, expected_height);
         let slack = f32::from(gpui::px(height as f32) - import.bottom());
         assert!((slack - (8. * ratio + 1.)).abs() <= 2., "slack {slack}");
         assert!(import.left() >= first.left() && import.right() <= gpui::px(width as f32));

@@ -1907,9 +1907,6 @@ fn start_character(session: &mut crate::session::Session, character: &str) {
     );
 }
 
-/// 슬롯 1(쓰기 가능, 캐릭터 연결)이 활성이고 2(읽기 전용, PoB 있음)와 3(쓰기 가능)이 있으며,
-/// 새 캐릭터 제안이 대기 중이고 캠페인 타이머가 도는 캐릭터 탭 창.
-/// 코디네이터 대신 `CharacterEvent`를 세션 메서드로 바로 옮긴다.
 fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
     use crate::{session::Session, slots::SlotBank, ui::character_settings::CharacterEvent};
     use exile_core::state::{Loaded, PobRaw, SlotState};
@@ -1981,8 +1978,6 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
         start_character(session, "FixtureThird");
         session.select_slot(1).unwrap();
         start_character(session, "FixtureOld");
-        start_character(session, "FixtureNew");
-        assert!(session.pending_new_run_token().is_some());
         session.set_campaign_timer_enabled(true);
         assert!(
             session
@@ -2044,16 +2039,22 @@ fn slot_row(number: u8) -> &'static str {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SlotGuardState {
+    active_slot: u8,
+    timer_running: bool,
+    guide_paused: bool,
+}
+
 impl SlotFixture {
-    /// 활성 슬롯, 캠페인 타이머 작동 여부, 대기 중인 새 캐릭터 제안.
-    fn untouched(&self, cx: &VisualTestContext) -> (u8, bool, Option<u64>) {
+    fn untouched(&self, cx: &VisualTestContext) -> SlotGuardState {
         self.session.read_with(cx, |model, _| {
             let session = &model.session;
-            (
-                session.active_slot(),
-                session.campaign_timer_running(),
-                session.pending_new_run_token(),
-            )
+            SlotGuardState {
+                active_slot: session.active_slot(),
+                timer_running: session.campaign_timer_running(),
+                guide_paused: session.guide_paused(),
+            }
         })
     }
 }
@@ -2269,8 +2270,8 @@ fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
     let fixture = slot_fixture(&mut app, "slot-menu-inactive");
     let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
     let before = fixture.untouched(cx);
-    assert_eq!(before.0, 1);
-    assert!(before.1 && before.2.is_some());
+    assert_eq!(before.active_slot, 1);
+    assert!(before.timer_running && !before.guide_paused);
 
     right_click(cx, slot_row(3));
     assert!(
@@ -2318,7 +2319,7 @@ fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
     right_click(cx, slot_row(1));
     click(cx, "settings-menu-duplicate");
     assert_ne!(
-        fixture.untouched(cx).0,
+        fixture.untouched(cx).active_slot,
         1,
         "copying the active slot switches"
     );

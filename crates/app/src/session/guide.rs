@@ -159,7 +159,7 @@ impl Session {
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
-        if !self.guide_enabled {
+        if !self.guide_enabled || self.guide_paused {
             return;
         }
         match (a.key, a.phase) {
@@ -181,12 +181,31 @@ impl Session {
         self.navigate(|progress, view, _| progress.reset(view));
     }
 
-    pub(crate) fn on_coast(&self) -> bool {
-        self.game() == Game::Poe1
-            && self
-                .last_observed_area
-                .as_ref()
-                .is_some_and(|area| area.as_str() == "1_1_1")
+    fn is_start_area(game: Game, area: &AreaId) -> bool {
+        matches!(
+            (game, area.as_str()),
+            (Game::Poe1, "1_1_1") | (Game::Poe2, "G1_1")
+        )
+    }
+
+    pub(crate) fn in_start_area(&self) -> bool {
+        self.last_observed_area
+            .as_ref()
+            .is_some_and(|area| Self::is_start_area(self.game(), area))
+    }
+
+    pub(crate) fn guide_paused(&self) -> bool {
+        self.guide_paused
+    }
+
+    fn pause_guide(&mut self) {
+        self.stop_campaign_timer();
+        self.clear_vendor_alert();
+        self.guide_paused = true;
+    }
+
+    pub(super) fn resume_guide(&mut self) {
+        self.guide_paused = false;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -212,7 +231,7 @@ impl Session {
     }
 
     pub(crate) fn vendor_badge(&self, now: u32) -> Option<VendorBadge> {
-        if !self.guide_enabled {
+        if !self.guide_enabled || self.guide_paused {
             return None;
         }
         let level = self.vendor_level?;
@@ -265,16 +284,15 @@ impl Session {
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
+        debug_assert!(
+            !self.guide_paused
+                || (self.guide_enabled && !self.active_state().character_name.is_empty())
+        );
         match e {
             LogEvent::AreaGenerated { area, level, .. } => {
                 self.area_generation += 1;
-                // Area events have no character identity. Only the first level notice
-                // in the starting zone can supersede an existing binding.
-                self.awaiting_start_level = self.guide_enabled
-                    && matches!(
-                        (self.game(), area.as_str()),
-                        (Game::Poe1, "1_1_1") | (Game::Poe2, "G1_1")
-                    );
+                let entering_start = Self::is_start_area(self.game(), area)
+                    && self.last_observed_area.as_ref() != Some(area);
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
@@ -296,21 +314,20 @@ impl Session {
                 if !self.guide_enabled {
                     return;
                 }
-                // A bound slot must not follow a new character's starting area before
-                // its first level notice, or while the player is choosing a build.
-                let slot_follows = self.pending_character.is_none()
-                    && (!self.awaiting_start_level
-                        || self.active_state().character_name.is_empty());
-                if slot_follows {
-                    self.campaign_enter_area(area);
+                if entering_start && !self.active_state().character_name.is_empty() {
+                    self.pause_guide();
                 }
+                if self.guide_paused {
+                    return;
+                }
+                self.campaign_enter_area(area);
                 if self.vendor_pending && kind == AreaKind::Town {
                     self.vendor_pending = false;
                     self.vendor_visible_at = Some(now);
                 } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
                     self.vendor_visible_at = None;
                 }
-                if !slot_follows || self.last_area() == Some(area) {
+                if self.last_area() == Some(area) {
                     return;
                 }
                 let lookahead = self.lookahead;
@@ -333,7 +350,8 @@ impl Session {
                 delta,
                 gained,
             } => {
-                if self.game() == Game::Poe2
+                if !self.guide_paused
+                    && self.game() == Game::Poe2
                     && character
                         .as_deref()
                         .is_none_or(|name| name == self.active_state().character_name)
@@ -345,28 +363,11 @@ impl Session {
                 }
             }
             LogEvent::LevelUp { character, level } => {
-                let new_start = std::mem::take(&mut self.awaiting_start_level)
-                    && self.guide_enabled
-                    && matches!(*level, 1 | 2);
-                if new_start {
-                    self.pending_character = None;
-                }
-                if let Some(pending) = self
-                    .pending_character
-                    .as_mut()
-                    .filter(|pending| pending.name == *character)
-                {
-                    pending.level = *level;
-                    return;
-                }
-                // A new character on a slot that already has one: leave the slot as it is
-                // until the player restarts its build or picks another slot.
-                if new_start && !self.active_state().character_name.is_empty() {
-                    self.offer_new_run(character.clone(), *level);
+                if self.guide_paused {
                     return;
                 }
                 let runtime = self.bank.current_mut();
-                if runtime.state.character_name.is_empty() || new_start {
+                if runtime.state.character_name.is_empty() {
                     runtime.state.character_name.clone_from(character);
                     // A new character must not inherit the previous one's league.
                     runtime.state.last_league = None;
@@ -407,6 +408,10 @@ impl Session {
             }
             LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
         }
+        debug_assert!(
+            !self.guide_paused
+                || (self.guide_enabled && !self.active_state().character_name.is_empty())
+        );
     }
 
     fn navigate(
@@ -735,7 +740,6 @@ impl Session {
     pub(crate) fn reset_log_status(&mut self) {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
-        self.awaiting_start_level = false;
         self.last_non_town_area = None;
         self.vendor_level = None;
         self.current_area_level = None;

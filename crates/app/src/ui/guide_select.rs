@@ -13,7 +13,8 @@ use super::{
 };
 
 const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
-const ADD: &str = "PoB 붙여넣어 슬롯 추가";
+const ADD_BLANK: &str = "새 슬롯";
+const ADD_POB: &str = "PoB 붙여넣어 슬롯 추가";
 const ADDING: &str = "붙여넣는 중";
 const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
@@ -35,13 +36,20 @@ pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
         rows as f32 * row + (rows - 1) as f32 * ROW_GAP
     };
     let height = 2. * theme::BORDER_WIDTH
-        + (theme::OVERLAY_HEADER_HEIGHT + 8. + 15. + theme::BUTTON_HEIGHT + list_height) * ratio;
+        + (theme::OVERLAY_HEADER_HEIGHT
+            + 8.
+            + 15.
+            + 2. * theme::BUTTON_HEIGHT
+            + ROW_GAP
+            + list_height)
+            * ratio;
     ((WIDTH * ratio).ceil() as u32, height.ceil() as u32)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum GuideSelectEvent {
     Select(u8),
+    Add,
     Import,
     Close,
 }
@@ -149,40 +157,56 @@ impl Render for GuideSelect {
                 widgets::scroll_area_in_gutter(list, &self.scroll, "guide-select", scale).flex_1(),
             );
         let enabled = !importing && !full;
-        let add = div()
-            .id("guide-import")
-            .debug_selector(|| "guide-import".into())
-            .flex()
-            .flex_1()
-            .items_center()
-            .gap(theme.px(8., scale))
-            .h(theme.px(theme::BUTTON_HEIGHT, scale))
-            .px(theme.px(8., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .child(widgets::symbol(theme::glyph::PLUS))
-            .child(if importing { ADDING } else { ADD })
-            .when(full, |row| {
-                row.child(
-                    div()
-                        .ml_auto()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .debug_selector(|| "guide-import-full".into())
-                        .child(FULL),
-                )
-            });
-        let add = if enabled {
-            add.text_color(theme::MUTED_TEXT)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
-                .on_click(send(GuideSelectEvent::Import))
-        } else {
-            add.text_color(theme::DIM_TEXT)
+        let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
+            let add = div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .flex()
+                .w_full()
+                .items_center()
+                .gap(theme.px(8., scale))
+                .h(theme.px(theme::BUTTON_HEIGHT, scale))
+                .px(theme.px(8., scale))
+                .rounded(theme.px(theme::RADIUS, scale))
+                .text_size(theme.px(theme::TEXT_MD, scale))
+                .child(widgets::symbol(theme::glyph::PLUS))
+                .child(label)
+                .when(full && event == GuideSelectEvent::Import, |row| {
+                    row.child(
+                        div()
+                            .ml_auto()
+                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .debug_selector(|| "guide-import-full".into())
+                            .child(FULL),
+                    )
+                });
+            if enabled {
+                add.text_color(theme::MUTED_TEXT)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
+                    .on_click(send(event))
+            } else {
+                add.text_color(theme::DIM_TEXT)
+            }
         };
         let footer = widgets::panel_footer(theme, scale)
             .px(theme.px(8., scale))
             .pb(theme.px(8., scale))
-            .child(add);
+            .flex_col()
+            .items_stretch()
+            .gap(theme.px(ROW_GAP, scale))
+            .child(footer_button(
+                "guide-add",
+                ADD_BLANK,
+                enabled,
+                GuideSelectEvent::Add,
+            ))
+            .child(footer_button(
+                "guide-import",
+                if importing { ADDING } else { ADD_POB },
+                enabled,
+                GuideSelectEvent::Import,
+            ));
         widgets::overlay_panel(header, body, Some(footer), theme, scale).size_full()
     }
 }

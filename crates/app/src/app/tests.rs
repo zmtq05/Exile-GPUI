@@ -277,6 +277,13 @@ fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
     settings.guide.enabled = false;
     let mut session = Session::new(pack, guide, bank, &settings).unwrap();
     session.apply_log(
+        &LogEvent::LevelUp {
+            character: "Fixture".into(),
+            level: 2,
+        },
+        0,
+    );
+    session.apply_log(
         &LogEvent::AreaGenerated {
             area: "1_1_1".into(),
             level: 1,
@@ -284,6 +291,7 @@ fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_on_coast() {
         },
         0,
     );
+    assert!(!session.guide_paused());
     assert_eq!(omni_fallback(&session), omni::Fallback::Search);
 
     let mut slots = SlotOverlay::default();
@@ -374,7 +382,10 @@ fn saved_coast_routes_omni_before_the_first_log() {
 fn coast_log_opens_once_per_entry_across_attachments_and_stays_open_on_departure() {
     let mut app = gpui::TestAppContext::single();
     let model = app.new(|_| SessionModel {
-        session: reconnect_session(slot_with_saved_area("1_1_1")),
+        session: reconnect_session(SlotState {
+            character_name: "Fixture".into(),
+            ..slot_with_saved_area("1_1_1")
+        }),
         debug: DebugState::default(),
         force_redraw: false,
     });
@@ -678,7 +689,7 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
         })
         .unwrap();
         assert!(matches!(
-            state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None),
+            state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None, false),
             Some(MenuInput::Hook { .. })
         ));
         if !request_first {
@@ -686,16 +697,16 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
         }
         assert!(
             state
-                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None)
+                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None, false)
                 .is_none()
         );
         assert!(
-            matches!(state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None),
+            matches!(state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None,false),
             Some(MenuInput::Ui { event: SearchMenuEvent::Calibrate, generation }) if generation == epoch.current())
         );
         assert!(
             state
-                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None)
+                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None, false)
                 .is_none()
         );
     }
@@ -785,6 +796,7 @@ fn toggle_debug_shares_tray_state() {
             &epoch,
             || foreground,
             Some(&hook),
+            false,
         );
         assert!(rest.is_none(), "토글 입력은 다른 명령으로 넘어가지 않는다");
     };
@@ -855,7 +867,14 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
             },
             generation,
         });
-        let routed = state.next_menu_input(|| event.take(), attached, &epoch, || foreground, None);
+        let routed = state.next_menu_input(
+            || event.take(),
+            attached,
+            &epoch,
+            || foreground,
+            None,
+            false,
+        );
         if expected {
             assert!(matches!(routed, Some(MenuInput::ToggleCheatSheet)));
         } else {
@@ -904,8 +923,14 @@ fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
                 },
                 generation,
             });
-            let routed =
-                state.next_menu_input(|| event.take(), attached, &epoch, || foreground, None);
+            let routed = state.next_menu_input(
+                || event.take(),
+                attached,
+                &epoch,
+                || foreground,
+                None,
+                false,
+            );
             if expected {
                 assert!(
                     matches!(routed, Some(MenuInput::ToggleMapTracker)),
@@ -1538,6 +1563,7 @@ fn hidden_guide_keeps_log_progress() {
             &epoch,
             || foreground,
             None,
+            false,
         ) {
             match event {
                 MenuInput::Log { event, .. } => {
@@ -1874,6 +1900,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             &epoch,
             || foreground,
             None,
+            false,
         ) {
             if let Some(result) = settings_input(&mut door, host, &event) {
                 result.unwrap();
@@ -3738,43 +3765,230 @@ fn search_menu_pick_cursor_exit_foreground_and_invalidation_disarm() {
 }
 
 #[test]
-fn only_the_current_new_character_offer_stays_on_screen() {
-    use crate::{session::NoticeAction, ui::toast::NoticeQueue};
+fn start_area_signal_requires_bound_slot_and_fresh_entry() {
+    for (game, start) in [(Game::Poe1, "1_1_1"), (Game::Poe2, "G1_1")] {
+        let (mut pack, guide) = app_fixtures();
+        Arc::get_mut(&mut pack).unwrap().meta.game = game;
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut settings = Settings::default();
+        settings.guide.enabled = true;
+        let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+        let area = |session: &mut Session, id: &str| {
+            apply_sampled_log_event(
+                session,
+                &LogEvent::AreaGenerated {
+                    area: id.into(),
+                    level: 1,
+                    seed: None,
+                },
+                0,
+                None,
+                None,
+            )
+        };
+        assert!(!area(&mut session, start));
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: "Fixture".into(),
+                level: 2,
+            },
+            0,
+        );
+        assert!(!area(&mut session, start));
+        for _ in 0..2 {
+            assert!(!area(&mut session, "field"));
+            assert!(area(&mut session, start));
+            assert!(!area(&mut session, start));
+        }
+    }
+}
 
-    let mut notices = NoticeQueue::default();
-    let old = notices.push(
-        UiNotice::new_character(1, "가상캐릭", 2, "가상 슬롯", true),
-        None,
+#[test]
+fn paused_picker_resumes_only_after_successful_guide_import() {
+    let mut session = reconnect_session(SlotState {
+        character_name: "Fixture".into(),
+        ..Default::default()
+    });
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_1".into(),
+            level: 1,
+            seed: None,
+        },
+        0,
     );
-    let current = notices.push(
-        UiNotice::new_character(2, "가상캐릭", 2, "가상 슬롯", true),
-        None,
+    assert!(session.guide_paused());
+    let mut imports = SlotOverlay::default();
+    imports.open(&mut MenuState::default(), &mut PasteState::default());
+    let token = imports
+        .start_import(
+            &mut session,
+            ImportOrigin::Guide,
+            crate::slots::ImportTarget::New,
+            |_| gpui::Task::ready(()),
+        )
+        .unwrap();
+    assert!(
+        imports
+            .finish_import(
+                &mut session,
+                token,
+                Err(SlotImportError::ClipboardUnavailable),
+                "fixture"
+            )
+            .is_err()
     );
-    let unrelated = notices.push(
-        UiNotice::new("unrelated", "합성 알림", NoticeLevel::Info),
-        None,
-    );
+    assert!(imports.is_open());
+    assert!(session.guide_paused());
+    imports.close(&mut session);
+    assert!(session.guide_paused());
+    imports.open(&mut MenuState::default(), &mut PasteState::default());
+    for origin in [ImportOrigin::Settings(1), ImportOrigin::Guide] {
+        let token = imports
+            .start_import(
+                &mut session,
+                origin,
+                crate::slots::ImportTarget::New,
+                |_| gpui::Task::ready(()),
+            )
+            .unwrap();
+        let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+        let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        let result = imports
+            .finish_import(
+                &mut session,
+                token,
+                Ok(ImportedPob {
+                    raw: raw.into(),
+                    pob,
+                }),
+                "fixture",
+            )
+            .unwrap();
+        assert!(result.is_some());
+        let picked = origin == ImportOrigin::Guide;
+        assert_eq!(session.guide_paused(), !picked);
+        assert_eq!(imports.is_open(), !picked);
+        assert_eq!(session.active_slot(), if picked { token.slot } else { 1 });
+    }
+}
 
-    notices.sync_new_run(Some(2));
-    assert!(notices.get(old).is_none());
-    assert!(notices.get(current).is_some());
-    assert_eq!(
-        notices.choose(old, NoticeAction::StartNewRun { token: 1 }),
-        None
+#[gpui::test]
+fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui::TestAppContext) {
+    use crate::ui::{guide_select::GuideSelect, theme::Theme};
+    let mut session = reconnect_session(SlotState {
+        character_name: "Fixture".into(),
+        ..Default::default()
+    });
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_1".into(),
+            level: 1,
+            seed: None,
+        },
+        0,
     );
-
-    // An offer without a restart button goes too.
-    let switch_only = notices.push(
-        UiNotice::new_character(2, "가상캐릭", 2, "가상 슬롯", false),
-        None,
-    );
-    notices.sync_new_run(Some(2));
-    assert!(notices.get(switch_only).is_some());
-
-    notices.sync_new_run(None);
-    assert!(notices.get(current).is_none());
-    assert!(notices.get(switch_only).is_none());
-    assert!(notices.get(unrelated).is_some());
+    assert!(session.guide_paused());
+    let mut state = RuntimeAppState {
+        game: Game::Poe1,
+        saved: Loaded {
+            value: AppState::default(),
+            writable: false,
+            notices: Vec::new(),
+        },
+        guide_open: true,
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    let panels = |session: &Session, state: &RuntimeAppState| {
+        panel_visibility(PanelVisibilityInput {
+            attached: true,
+            foreground: true,
+            guide_open: state.guide_visible(session),
+            has_pob_notes: true,
+            ..Default::default()
+        })
+    };
+    let hidden = panels(&session, &state);
+    assert!(!hidden.guide && !hidden.pob_notes);
+    let epoch = omni::ForegroundEpoch::default();
+    let mut key = Some(MenuInput::Hook {
+        event: HookEvent::Action {
+            action: Action {
+                key: ActionKey::ToggleGuide,
+                phase: ActionPhase::Press,
+            },
+            at: 0,
+        },
+        generation: epoch.current(),
+    });
+    let input = state
+        .next_menu_input(
+            || key.take(),
+            true,
+            &epoch,
+            || true,
+            None,
+            session.guide_paused(),
+        )
+        .unwrap();
+    assert!(matches!(input, MenuInput::CoastEntered));
+    assert!(state.guide_open);
+    let slots = Rc::new(RefCell::new(SlotOverlay::default()));
+    assert!(guide_select_input(
+        &input,
+        &mut slots.borrow_mut(),
+        &mut session,
+        &mut MenuState::default(),
+        &mut PasteState::default()
+    ));
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: DebugState {
+            game_foreground: true,
+            ..Default::default()
+        },
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let weak = model.downgrade();
+    let picker = slots.clone();
+    let (tx, _rx) = async_channel::unbounded();
+    let _sub = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event, cx| {
+            weak.update(cx, |model, cx| {
+                coordinator::apply_guide_select(model, cx, &mut picker.borrow_mut(), event, &tx)
+            })
+            .unwrap()
+            .unwrap();
+        })
+    });
+    cx.run_until_parked();
+    let pos = cx.debug_bounds("guide-add").unwrap().center();
+    cx.simulate_click(pos, gpui::Modifiers::default());
+    assert!(!slots.borrow().is_open());
+    model.read_with(cx, |m, _| {
+        assert_eq!(
+            m.session
+                .slot_summaries()
+                .iter()
+                .filter(|r| r.occupied)
+                .count(),
+            3
+        );
+        assert_eq!(m.session.active_slot(), 3);
+        assert!(!m.session.guide_paused());
+        let shown = panels(&m.session, &state);
+        assert!(shown.guide && shown.pob_notes);
+    });
 }
 
 #[test]

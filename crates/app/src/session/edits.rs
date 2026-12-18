@@ -72,7 +72,7 @@ impl Session {
         runtime.state.last_level = None;
         runtime.state.last_league = None;
         runtime.dirty = true;
-        self.pending_character = None;
+        self.resume_guide();
         self.vendor_level = None;
         self.clear_vendor_alert();
         self.other_characters.clear();
@@ -112,36 +112,13 @@ impl Session {
         runtime.progress = Progress::start(&view);
         runtime.build = build;
         runtime.dirty = true;
-        self.pending_character
-            .take_if(|pending| pending.slot == slot);
         self.notices.extend(notices);
         if slot == self.bank.active {
+            self.resume_guide();
             self.refresh_guide_page_warning();
         }
         self.bank.invalidate_import(slot);
         self.advance_view();
-        Ok(())
-    }
-
-    /// Restarts the active slot's run for the waiting character the notice offered as
-    /// `token`: progress resets as with [`Self::reset_progress`], then the character binds.
-    pub fn start_new_run(&mut self, token: u64) -> Result<(), UiNotice> {
-        let active = self.active_slot();
-        let Some(pending) = self
-            .pending_character
-            .take_if(|pending| pending.token == token && pending.slot == active)
-        else {
-            return Err(UiNotice::new(
-                "start-new-run",
-                "새 캐릭터 시작 요청이 만료되었습니다",
-                NoticeLevel::Info,
-            ));
-        };
-        if let Err(error) = self.reset_progress(active) {
-            self.pending_character = Some(pending);
-            return Err(error);
-        }
-        self.bind_character(&pending.name, pending.level);
         Ok(())
     }
 
