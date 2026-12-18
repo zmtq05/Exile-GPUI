@@ -5,27 +5,40 @@ use exile_core::{
 use exile_platform::ocr::OcrEngineCache;
 pub struct RuneNinjaScanOutput {
     pub rows: Vec<ScannedRow>,
-    pub full_capture: Image,
+    pub debug: Option<DebugScan>,
+}
+pub struct DebugScan {
+    pub images: Vec<Image>,
     pub elapsed_ms: u64,
 }
 pub fn run_ocr_scan(
     captured: Image,
     client_height: u32,
     controller_mode: bool,
+    debug: bool,
     lang: OcrLanguage,
     ocr: &OcrEngineCache,
 ) -> Result<RuneNinjaScanOutput, String> {
-    let start = std::time::Instant::now();
+    let mut debug = debug.then(|| (std::time::Instant::now(), Vec::new()));
     let rows = ocr
         .with_engine(lang, |engine| {
-            scan_rows(&captured, client_height, controller_mode, |image| {
-                engine.recognize(image)
-            })
+            scan_rows(
+                &captured,
+                client_height,
+                controller_mode,
+                debug.as_mut().map(|(_, images)| images),
+                |image| engine.recognize(image),
+            )
         })
         .map_err(|e| e.to_string())?;
-    Ok(RuneNinjaScanOutput {
-        rows,
-        full_capture: captured,
-        elapsed_ms: start.elapsed().as_millis() as u64,
-    })
+    let debug = debug.map(|(start, mut images)| {
+        if rows.is_empty() {
+            images.push(captured);
+        }
+        DebugScan {
+            images,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+        }
+    });
+    Ok(RuneNinjaScanOutput { rows, debug })
 }

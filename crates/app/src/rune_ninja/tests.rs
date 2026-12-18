@@ -138,7 +138,7 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
     app.executor().run_until_parked();
     c.cancel(&mut cx);
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
-    c.on_omni_press(1, false);
+    c.on_omni_press(1, true);
     let (tx, rx) = mpsc::channel();
     c.start(
         &cx,
@@ -150,6 +150,7 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
         },
         &RuneNinjaSettings {
             enabled: true,
+            troubleshoot: true,
             hold_ctrl: false,
             ..Default::default()
         },
@@ -168,7 +169,19 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
     first.join().unwrap();
     let (token, result) = rx.try_recv().unwrap();
     assert_eq!(token, 2);
-    assert_eq!(result.unwrap().full_capture.bgra, image(255).bgra);
+    let output = result.unwrap();
+    assert!(output.rows.is_empty());
+    assert_eq!(output.debug.unwrap().images, [image(255)]);
+    let normal = scan::run_ocr_scan(
+        image(255),
+        scan.client_rect.height,
+        false,
+        false,
+        OcrLanguage::Auto,
+        &c.ocr,
+    )
+    .unwrap();
+    assert!(normal.debug.is_none());
 }
 #[test]
 fn failed_release_retries_until_notice() {

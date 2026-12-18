@@ -150,13 +150,13 @@ pub fn is_meaningful_ocr_line(text: &str) -> bool {
 pub struct ScannedRow {
     pub raw_text: String,
     pub high_tier: bool,
-    pub strip: Image,
 }
 
 pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,
     controller_mode: bool,
+    mut debug_strips: Option<&mut Vec<Image>>,
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<Vec<ScannedRow>, E> {
     let image = upscale_2x(captured);
@@ -187,30 +187,32 @@ pub fn scan_rows<E>(
                 width: image.width,
                 height: step - skip,
             };
-            let strip = image.crop(rect).expect("bounded row");
-            let ocr_text = if !controller_mode && !high_tier {
+            let text_rect = if high_tier {
+                rect
+            } else {
                 let width = sub_w.min(image.width.saturating_sub(sub_x));
                 if width == 0 {
                     break 'rows;
                 }
-                recognize(
-                    &image
-                        .crop(PhysicalRect {
-                            x: sub_x as i32,
-                            width,
-                            ..rect
-                        })
-                        .expect("bounded text"),
-                )?
-            } else {
-                recognize(&strip)?
+                PhysicalRect {
+                    x: sub_x as i32,
+                    width,
+                    ..rect
+                }
             };
-            let raw_text = clean_ocr_line(&ocr_text);
+            let text_image = image.crop(text_rect).expect("bounded text");
+            let raw_text = clean_ocr_line(&recognize(&text_image)?);
             if is_meaningful_ocr_line(&raw_text) {
+                if let Some(strips) = debug_strips.as_deref_mut() {
+                    strips.push(if text_rect == rect {
+                        text_image
+                    } else {
+                        image.crop(rect).expect("bounded row")
+                    });
+                }
                 rows.push(ScannedRow {
                     raw_text,
                     high_tier,
-                    strip,
                 });
                 y += step;
                 continue 'rows;
@@ -548,40 +550,69 @@ mod tests {
             [0, 50, 150, 200, 0, 50, 150, 200]
         );
         let pixels = (0..562)
-            .flat_map(|y| std::iter::repeat_n(y as u8, 408 * 4))
+            .flat_map(|y| (0..408).flat_map(move |x| [y as u8, x as u8, (y ^ x) as u8, 211]))
             .collect();
         let image = Image::new(408, 562, pixels).unwrap();
-        let mut calls = [
-            (580, 96, "3x Regal Orb"),
-            (580, 96, "!"),
-            (816, 81, "2x Golden Idol"),
-            (580, 96, "1x 철 룬"),
-            (580, 96, ""),
-            (816, 81, ""),
-        ]
-        .into_iter();
-        let rows = scan_rows(&image, 1080, false, |img| {
-            let (w, h, t) = calls.next().unwrap();
-            assert_eq!((img.width, img.height), (w, h));
-            Ok::<_, ()>(t.into())
-        })
-        .unwrap();
-        assert!(calls.next().is_none());
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].strip.width, 816);
-        assert!(rows[1].high_tier);
-        assert_eq!(rows[1].strip.bgra[0], 88);
-        assert_eq!(rows[2].strip.bgra[0], 129);
-        assert_eq!(rows[2].raw_text, "1x 철 룬");
+        let scaled = upscale_2x(&image);
+        let crop = |x, y, width, height| {
+            scaled
+                .crop(PhysicalRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+                .unwrap()
+        };
+        for debug in [false, true] {
+            let mut strips = Vec::new();
+            let mut calls = [
+                (234, 0, 580, 96, "3x Regal Orb"),
+                (234, 96, 580, 96, "!"),
+                (0, 177, 816, 81, "2x Golden Idol"),
+                (234, 258, 580, 96, "1x 철 룬"),
+                (234, 354, 580, 96, ""),
+                (0, 435, 816, 81, ""),
+            ]
+            .into_iter();
+            let rows = scan_rows(&image, 1080, false, debug.then_some(&mut strips), |img| {
+                let (x, y, w, h, t) = calls.next().unwrap();
+                assert!(img == &crop(x, y, w, h), "OCR rect ({x}, {y}, {w}, {h})");
+                Ok::<_, ()>(t.into())
+            })
+            .unwrap();
+            assert!(calls.next().is_none());
+            assert_eq!(
+                rows.iter()
+                    .map(|r| (r.raw_text.as_str(), r.high_tier))
+                    .collect::<Vec<_>>(),
+                [
+                    ("3x Regal Orb", false),
+                    ("2x Golden Idol", true),
+                    ("1x 철 룬", false)
+                ]
+            );
+            if debug {
+                assert!(
+                    strips
+                        == [
+                            crop(0, 0, 816, 96),
+                            crop(0, 177, 816, 81),
+                            crop(0, 258, 816, 96)
+                        ],
+                    "accepted row previews"
+                );
+            }
+        }
         assert_eq!(
-            scan_rows(&image, 1080, true, |img| {
-                assert_eq!((img.width, img.height), (816, 81));
+            scan_rows(&image, 1080, true, None, |img| {
+                assert!(img == &crop(0, 81, 816, 81), "controller OCR rect");
                 Err(1)
             })
             .unwrap_err(),
             1
         );
-        let multiline = scan_rows(&image, 1080, false, |img| {
+        let multiline = scan_rows(&image, 1080, false, None, |img| {
             if img.width == 580 && img.bgra[0] == 0 {
                 Ok::<_, ()>("* noise\n3x 완벽한 제왕의 오브 *".into())
             } else {
@@ -684,7 +715,6 @@ mod tests {
         .map(|s| ScannedRow {
             raw_text: s.into(),
             high_tier: false,
-            strip: Image::new(0, 0, vec![]).unwrap(),
         });
         let result = evaluate_rows(&rows, &[], &index);
         use RowHighlight::*;
