@@ -36,10 +36,10 @@ Move the sync commit forward only after confirming that the spec still describes
 
 ## How to Run
 
-On Linux, run the full model from the repository root with Java, curl and GNU coreutils:
+On Linux, run this model (or omit the skill name to check all models) from the repository root with Java, curl and GNU coreutils:
 
 ```bash
-bash tools/check-hook-model.sh
+bash tools/check-formal-models.sh verify-win32-hook-capture
 ```
 
 The script checks the SHA-256 digest of the TLA+ tools v1.7.4 release before it runs TLC. For an offline run, set `TLA2TOOLS` to a local copy of the same JAR. The check covers the modeled transitions, not the Rust implementation or a running Windows session.

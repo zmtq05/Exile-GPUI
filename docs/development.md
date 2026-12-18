@@ -165,7 +165,7 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 새 필수 작업을 추가하면 `ci-ok`의 `needs`와 결과 검사에 포함합니다. 앱의 경계 테스트는 Cargo가 해석한 직접 실행·빌드 의존성을 실제 패키지명으로 검사합니다. 플랫폼별 선언과 별칭도 포함하며 테스트 전용 의존성은 제외합니다.
 
-[Windows 입력·캡처 모델](../.agents/skills/verify-win32-hook-capture/SKILL.md)은 Linux의 `formal` 작업에서 검사합니다. 로컬에서는 `bash tools/check-hook-model.sh`를 실행합니다. 모델을 검사하는 작업이므로 Windows나 게임을 띄우지는 않습니다.
+`.agents/skills/` 아래의 모든 TLA+ 형식 검증 모델은 Linux의 `formal` 작업에서 검사합니다. 커버리지 목록(`.github/scripts/formal_coverage.py`)과 PR 드리프트 경고도 같은 작업에서 확인합니다. 로컬에서는 `bash tools/check-formal-models.sh`를 실행합니다(특정 스킬만 돌리려면 스킬 이름을 인수로 넘깁니다). 모델을 검사하는 작업이므로 Windows나 게임을 띄우지는 않습니다.
 
 Windows의 기본 테스트는 별도로 시험 창이 올바른 프로세스에 속하고 닫힌 창은 버리는지 확인합니다. 입력 경로에는 전경을 잃었다가 돌아오는 경우의 키 이벤트를 재생합니다. 실제 게임과 화면의 픽셀 내용은 수동 플랫폼 시험과 [소유자 게임 점검](owner-checks-todo.md)으로 확인합니다.
 

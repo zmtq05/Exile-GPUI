@@ -57,9 +57,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Check bounded Windows hook and capture model
-        run: bash tools/check-hook-model.sh
+      - name: Check formal model coverage and PR drift
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/formal_coverage.py check
+      - name: Check all TLA+ formal models
+        run: bash tools/check-formal-models.sh
 
   windows:
     needs: changes
