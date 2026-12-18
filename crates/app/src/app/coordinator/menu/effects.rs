@@ -58,7 +58,7 @@ impl Coordinator {
             effect,
             MenuEffect::Open(_)
                 | MenuEffect::Tree
-                | MenuEffect::RuneNinja
+                | MenuEffect::RuneNinja { .. }
                 | MenuEffect::GuideSelect
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
@@ -73,7 +73,7 @@ impl Coordinator {
         }
         if matches!(
             effect,
-            MenuEffect::RuneNinja
+            MenuEffect::RuneNinja { .. }
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
@@ -427,7 +427,7 @@ impl Coordinator {
                 .slots
                 .borrow_mut()
                 .open(&mut self.menu_state, &mut self.paste_state),
-            MenuEffect::RuneNinja => {
+            MenuEffect::RuneNinja { id, image } => {
                 self.paste_state.clear();
                 self.paste_state.popup = None;
                 if std::mem::take(&mut self.shown.search) {
@@ -435,13 +435,17 @@ impl Coordinator {
                 }
                 if self.detection_ticket == hook.map(HookHandle::mode_ticket)
                     && let Some(target) = self.rune_target()
-                    && let Some(worker) = self.attached.as_ref().and_then(|a| a.capture.as_ref())
                 {
+                    let tx = self.menu_tx.clone();
                     self.rune_ninja.start(
+                        cx,
                         target,
-                        self.menu_state.capture.reserve_id(),
-                        worker,
+                        id,
+                        image,
                         &self.settings.rune_ninja,
+                        move |id, result| {
+                            let _ = tx.try_send(MenuInput::RuneNinjaScanned(id, result));
+                        },
                     );
                 }
             }

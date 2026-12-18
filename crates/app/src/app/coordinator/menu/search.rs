@@ -295,18 +295,6 @@ impl Coordinator {
                 }
                 None
             }
-            MenuInput::Capture { id, result } if self.rune_ninja.capture_pending(id) => {
-                let tx = self.menu_tx.clone();
-                self.rune_ninja.on_region_captured(
-                    cx,
-                    self.rune_target(),
-                    result,
-                    move |id, result| {
-                        let _ = tx.try_send(MenuInput::RuneNinjaScanned(id, result));
-                    },
-                );
-                None
-            }
             MenuInput::RuneNinjaScanned(id, result) => {
                 let tx = self.menu_tx.clone();
                 match self

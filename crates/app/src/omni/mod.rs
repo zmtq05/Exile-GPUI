@@ -130,7 +130,10 @@ pub enum MenuEffect {
     Open(MenuRequest),
     Purchase,
     Tree,
-    RuneNinja,
+    RuneNinja {
+        id: u64,
+        image: exile_core::detect::Image,
+    },
     GemLinks {
         target: LinkTarget,
         cursor: Option<PhysicalPoint>,
@@ -167,7 +170,7 @@ impl MenuEffect {
                 | Self::PasteNow { .. }
                 | Self::GuideSelect
                 | Self::Tree
-                | Self::RuneNinja
+                | Self::RuneNinja { .. }
                 | Self::OpenAnoints
                 | Self::AnointsStock { .. }
         )
