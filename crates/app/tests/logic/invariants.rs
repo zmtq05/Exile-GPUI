@@ -482,7 +482,7 @@ fn overlay_window_kinds_and_win32_style_invariants() {
         {
             assert!(
                 !code.contains("SETTINGS_CONTROL_HOVER"),
-                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use widgets::selectable or widgets::settings_choice for selection state"
+                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use widgets::rail_row or widgets::settings_choice for selection state"
             );
         }
     }

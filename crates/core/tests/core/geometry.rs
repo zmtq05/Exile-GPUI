@@ -76,3 +76,36 @@ fn clamp_shrinks_then_moves_inside() {
         }
     );
 }
+
+#[test]
+fn drag_into_moves_by_cursor_delta_and_stays_inside_client() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let rect = PhysicalRect {
+        x: 100,
+        y: 100,
+        width: 300,
+        height: 200,
+    };
+    let start = PhysicalPoint { x: 150, y: 120 };
+    assert_eq!(
+        drag_into(rect, start, PhysicalPoint { x: 200, y: 90 }, client),
+        PhysicalRect {
+            x: 150,
+            y: 70,
+            ..rect
+        }
+    );
+    assert_eq!(
+        drag_into(rect, start, PhysicalPoint { x: 5000, y: -5000 }, client),
+        PhysicalRect {
+            x: 1620,
+            y: 0,
+            ..rect
+        }
+    );
+}

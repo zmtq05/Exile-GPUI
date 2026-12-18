@@ -278,7 +278,7 @@ pub fn replace_map_run_note(text: &str, edit: &MapRunNoteEdit) -> Option<String>
 
 /// 메모 칸만 바꾸고 다른 칸은 그대로 둔다. 메모 칸이 없는 이전 7열 행에는 빈 콘텐츠 칸과 메모 칸을 붙인다.
 fn replace_note_field(row: &str, note: &str) -> Option<String> {
-    let note = format!("\"{}\"", escape_csv_note(note));
+    let note = format!("\"{}\"", escape_csv(note));
     let mut rest = row;
     for _ in 0..6 {
         rest = parse_csv_field(rest)?.1?;
@@ -441,7 +441,7 @@ fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
                 .split(',')
                 .filter_map(|label| LeagueMechanic::from_label(label.trim()))
                 .collect(),
-            restore_csv_note(note),
+            restore_csv_text(note),
         )
     } else {
         (Vec::new(), String::new())
@@ -1210,44 +1210,26 @@ fn map_run_row(run: &MapRunRecord) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        escape_csv_note(&run.note),
+        escape_csv(&run.note),
     )
 }
 
 fn escape_csv(text: &str) -> String {
     let mut sanitized = text.replace(['\r', '\n'], " ");
-    if starts_with_csv_formula(&sanitized) {
+    if needs_formula_escape(&sanitized) {
         sanitized.insert(0, '\'');
     }
     sanitized.replace('"', "\"\"")
 }
 
 fn restore_csv_text(mut text: String) -> String {
-    if text.strip_prefix('\'').is_some_and(starts_with_csv_formula) {
+    if text.strip_prefix('\'').is_some_and(needs_formula_escape) {
         text.remove(0);
     }
     text
 }
 
-fn escape_csv_note(text: &str) -> String {
-    let mut sanitized = text.replace(['\r', '\n'], " ");
-    if needs_note_formula_escape(&sanitized) {
-        sanitized.insert(0, '\'');
-    }
-    sanitized.replace('"', "\"\"")
-}
-
-fn restore_csv_note(mut text: String) -> String {
-    if text
-        .strip_prefix('\'')
-        .is_some_and(needs_note_formula_escape)
-    {
-        text.remove(0);
-    }
-    text
-}
-
-fn needs_note_formula_escape(text: &str) -> bool {
+fn needs_formula_escape(text: &str) -> bool {
     starts_with_csv_formula(text.trim_start_matches('\''))
 }
 

@@ -1,0 +1,32 @@
+# PoE1 캠페인 가이드 데모. 1막 초반 경로, 레벨 업, 사망 뒤 마을 경유, 다른 캐릭터 레벨 업.
+# tools/dummy-game.ps1의 '재생 파일…'로 연다. 새 슬롯이나 tools/demo.ps1 -Reset으로 시작한다.
+# 확인할 것:
+# - 첫 레벨 업 줄에서 슬롯 캐릭터명이 TestExile로 정해진다.
+# - 가이드가 황혼의 해안, 라이온아이 초소, 해안 지대, 갯벌, 물에 잠긴 길, 물결 섬, 라이온아이 초소 순으로 따라간다.
+# - 갯벌에서 사망해 마을에 들렀다 돌아와도 갯벌 페이지에 머문다.
+# - OtherExile 레벨 업에 '다른 캐릭터가 레벨업했습니다' 알림이 한 번 뜨고 진행은 바뀌지 않는다.
+# 전체 막 경로는 datapack-build replay-log로 만든다 (docs/development.md).
+2026/01/01 00:00:00 1 00000000 [DEBUG Client 1] Generating level 1 area "1_1_1" with seed 11
+2026/01/01 00:00:00 1 00000000 [INFO Client 1] : 황혼의 해안에 진입했습니다.
+2026/01/01 00:01:00 1 00000000 [INFO Client 1] : TestExile(레인저) 님이 2레벨이 되었습니다.
+2026/01/01 00:02:00 1 00000000 [DEBUG Client 1] Generating level 13 area "1_1_town" with seed 1
+2026/01/01 00:02:00 1 00000000 [INFO Client 1] : 라이온아이 초소에 진입했습니다.
+2026/01/01 00:03:00 1 00000000 [DEBUG Client 1] Generating level 2 area "1_1_2" with seed 12
+2026/01/01 00:03:00 1 00000000 [INFO Client 1] : 해안 지대에 진입했습니다.
+2026/01/01 00:04:00 1 00000000 [INFO Client 1] : TestExile(레인저) 님이 3레벨이 되었습니다.
+2026/01/01 00:05:00 1 00000000 [DEBUG Client 1] Generating level 4 area "1_1_3" with seed 13
+2026/01/01 00:05:00 1 00000000 [INFO Client 1] : 갯벌에 진입했습니다.
+2026/01/01 00:05:30 1 00000000 [INFO Client 1] : TestExile(레인저) 님이 4레벨이 되었습니다.
+2026/01/01 00:06:00 1 00000000 [INFO Client 1] : OtherExile(마녀) 님이 12레벨이 되었습니다.
+2026/01/01 00:07:00 1 00000000 [INFO Client 1] : TestExile 님이 사망했습니다.
+2026/01/01 00:07:10 1 00000000 [DEBUG Client 1] Generating level 13 area "1_1_town" with seed 1
+2026/01/01 00:07:10 1 00000000 [INFO Client 1] : 라이온아이 초소에 진입했습니다.
+2026/01/01 00:07:40 1 00000000 [DEBUG Client 1] Generating level 4 area "1_1_3" with seed 13
+2026/01/01 00:07:40 1 00000000 [INFO Client 1] : 갯벌에 진입했습니다.
+2026/01/01 00:09:00 1 00000000 [DEBUG Client 1] Generating level 5 area "1_1_4_1" with seed 14
+2026/01/01 00:09:00 1 00000000 [INFO Client 1] : 물에 잠긴 길에 진입했습니다.
+2026/01/01 00:09:40 1 00000000 [INFO Client 1] : TestExile(레인저) 님이 5레벨이 되었습니다.
+2026/01/01 00:11:00 1 00000000 [DEBUG Client 1] Generating level 3 area "1_1_2a" with seed 15
+2026/01/01 00:11:00 1 00000000 [INFO Client 1] : 물결 섬에 진입했습니다.
+2026/01/01 00:13:00 1 00000000 [DEBUG Client 1] Generating level 13 area "1_1_town" with seed 1
+2026/01/01 00:13:00 1 00000000 [INFO Client 1] : 라이온아이 초소에 진입했습니다.
