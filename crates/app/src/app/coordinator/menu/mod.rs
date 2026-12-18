@@ -233,6 +233,10 @@ impl Coordinator {
                 self.apply_saved_settings(cx).await;
                 continue;
             }
+            if let MenuInput::GameKeysRead { game, keys } = event {
+                self.apply_game_keys(cx, game, keys).await;
+                continue;
+            }
             if let Some(popup) = take_dismissed_item_menu(
                 &mut self.overlays.item_menu,
                 &event,

@@ -655,6 +655,11 @@ enum MenuInput {
     RestartStarted,
     /// 설정 창이 재시작 없이 반영할 설정을 저장했다.
     SettingsApplied,
+    /// 설정 창이 게임 설정 파일에서 포털·패시브 트리 키를 다시 읽었다.
+    GameKeysRead {
+        game: Game,
+        keys: exile_core::game_config::GameKeys,
+    },
 }
 
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";
