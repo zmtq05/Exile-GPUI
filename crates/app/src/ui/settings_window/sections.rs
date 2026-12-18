@@ -1,5 +1,13 @@
 use crate::ui::settings_window::{ButtonPress, InputPress};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use exile_core::guide::{
+    sources::SourceDirs,
+    transfer::{ImportError, export_text, import_text},
+};
+use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
@@ -16,12 +24,17 @@ use crate::copy::{action, feature, status};
 use crate::ui::{
     character_settings::CharacterViewMode,
     keep_all::keep_all,
-    text_input::{COPY_ERROR, TextInput},
+    text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
     widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, uniform_list_scrollbar},
 };
+use crate::watch::diagnostics_text;
 
 const SAMPLE: &str = "가나다 Abc";
+const GUIDE_EXPORT: &str = "클립보드로 내보내기";
+const GUIDE_IMPORT: &str = "클립보드에서 가져오기";
+const GUIDE_EXPORTED: &str = "가이드를 클립보드에 복사했습니다";
+const GUIDE_TRANSFER_HELP: &str = "지금 쓰는 가이드 전체를 복사하거나, 복사한 가이드를 검사해 저장합니다. 덮어쓴 파일은 backup 폴더에 남습니다.";
 
 fn font_family_installed(name: &str) -> bool {
     exile_platform::fonts::family_installed(name)
@@ -72,6 +85,123 @@ impl SettingsWindow {
                 view.shortcut_task = None;
                 if view.section.get() == section {
                     view.shortcut_error = error.map(|error| format!("{label} 실패: {error}"));
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn guide_transfer_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let button = |label: &'static str, id: &'static str, import: bool| {
+            Self::bind_button(
+                widgets::settings_control(label, ButtonKind::Normal, theme, scale)
+                    .id(id)
+                    .debug_selector(move || id.into()),
+                true,
+                ButtonPress::Action,
+                cx,
+                move |this, cx| this.transfer_guide(import, cx),
+            )
+        };
+        widgets::settings_card_row(theme, scale)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.px(theme::SETTINGS_GAP, scale))
+                    .child(button(GUIDE_EXPORT, "settings-guide-export", false))
+                    .child(button(GUIDE_IMPORT, "settings-guide-import", true)),
+            )
+            .child(widgets::settings_secondary(theme, scale).child(keep_all(GUIDE_TRANSFER_HELP)))
+            .when_some(self.guide_transfer_done.clone(), |row, done| {
+                row.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "settings-guide-transfer-done".into())
+                        .child(done),
+                )
+            })
+    }
+
+    /// 지금 읽히는 가이드를 클립보드로 보내거나, 클립보드 텍스트를 검사해 가이드 폴더에 쓴다.
+    pub(super) fn transfer_guide(&mut self, import: bool, cx: &mut Context<Self>) {
+        let label = if import { GUIDE_IMPORT } else { GUIDE_EXPORT };
+        if self.shortcut_task.is_some() {
+            return;
+        }
+        self.shortcut_error = None;
+        self.guide_transfer_done = None;
+        let home = match self.game_home(cx) {
+            Ok(home) => home,
+            Err(error) => {
+                self.shortcut_error = Some(format!("{label} 실패: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        let guide_dir = self
+            .settings
+            .read(cx)
+            .running_guide_dir()
+            .map(Path::to_path_buf);
+        let pack = Arc::clone(self.session.read(cx).session.pack());
+        let clipboard = import.then(|| TextInputClipboard::read_text(cx));
+        let background = cx.background_executor().clone();
+        let section = self.section.get();
+        self.shortcut_task = Some(cx.spawn(async move |view, cx| {
+            let user_dir = home.join("guide");
+            let copies_file = home.join("state").join("guide_copies.json");
+            let run = move |text: Option<String>| {
+                let dirs = SourceDirs {
+                    guide_dir: guide_dir.as_deref(),
+                    user_dir: &user_dir,
+                    pack_dir: &pack.dir,
+                };
+                let Some(text) = text else {
+                    return export_text(&dirs);
+                };
+                let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
+                let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
+                import_text(&text, &dirs, &pack, &copies_file, &stamp)
+                    .map(|acts| {
+                        let acts: Vec<_> = acts.iter().map(u8::to_string).collect();
+                        format!("{}막을 가져왔습니다", acts.join(", "))
+                    })
+                    .map_err(|error| match error {
+                        ImportError::Diagnostics(diagnostics) => diagnostics_text(&diagnostics),
+                        other => other.to_string(),
+                    })
+            };
+            let result = match clipboard {
+                Some(read) => match read.await {
+                    Some(text) => background.spawn(async move { run(Some(text)) }).await,
+                    None => Err(ImportError::NoGuide.to_string()),
+                },
+                None => match background.spawn(async move { run(None) }).await {
+                    Ok(text) => {
+                        let Ok(written) =
+                            view.update(cx, |_, cx| TextInputClipboard::copy_text(text, cx))
+                        else {
+                            return;
+                        };
+                        if written.await {
+                            Ok(GUIDE_EXPORTED.to_owned())
+                        } else {
+                            Err(COPY_ERROR.to_owned())
+                        }
+                    }
+                    Err(error) => Err(error),
+                },
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.shortcut_task = None;
+                if view.section.get() == section {
+                    match result {
+                        Ok(done) => view.guide_transfer_done = Some(done),
+                        Err(error) => view.shortcut_error = Some(format!("{label} 실패: {error}")),
+                    }
                 }
                 cx.notify();
             });
@@ -783,6 +913,7 @@ impl SettingsWindow {
                         scale,
                         cx,
                     )),
+                    self.guide_transfer_row(scale, cx),
                 ],
                 theme,
                 scale,

@@ -678,3 +678,119 @@ fn poe2_without_guide_files_is_not_an_error() {
     assert!(guide.files.is_empty());
     assert!(diagnostics.is_empty());
 }
+
+mod transfer {
+    use super::*;
+    use exile_core::guide::transfer::{ImportError, export_text, import_text};
+
+    const STAMP: &str = "20261218090000";
+
+    fn pack() -> DataPack {
+        DataPack::load(&fixture("datapack-mini"), Game::Poe1).unwrap()
+    }
+
+    fn valid(act: u8) -> String {
+        fs::read_to_string(fixture(&format!("guide/valid/act-{act}.toml"))).unwrap()
+    }
+
+    fn import(temp: &Temp, custom: bool, text: &str) -> Result<Vec<u8>, ImportError> {
+        import_text(
+            text,
+            &temp.dirs(custom),
+            &pack(),
+            &temp.copies_file(),
+            STAMP,
+        )
+    }
+
+    #[test]
+    fn export_then_import_round_trips_every_act() {
+        let from = Temp::new("export");
+        from.put("pack/guide/act-1.toml", &valid(1));
+        from.put("user/act-2.toml", &valid(2));
+        let text = export_text(&from.dirs(false)).unwrap();
+        assert_eq!(text.matches("[meta]").count(), 2);
+
+        let to = Temp::new("import");
+        assert_eq!(import(&to, false, &text).unwrap(), [1, 2]);
+        for act in [1, 2] {
+            let written = fs::read_to_string(to.2.join(format!("act-{act}.toml"))).unwrap();
+            assert_eq!(written.trim_end(), valid(act).trim_end());
+        }
+        assert_eq!(
+            export_text(&to.dirs(false)).unwrap(),
+            text,
+            "imported files export the same text"
+        );
+    }
+
+    #[test]
+    fn single_act_file_overwrites_copy_with_backup_and_leaves_pack_tracking() {
+        let temp = Temp::new("overwrite");
+        temp.put("pack/guide/act-1.toml", &valid(1));
+        temp.put("pack/guide/act-2.toml", &valid(2));
+        temp.copy(1).unwrap();
+        temp.copy(2).unwrap();
+        let edited = valid(1).replacen("[meta]", "# 수정본\n[meta]", 1);
+        assert_eq!(import(&temp, false, &edited).unwrap(), [1]);
+
+        assert_eq!(
+            fs::read_to_string(temp.2.join("act-1.toml")).unwrap(),
+            edited
+        );
+        assert_eq!(
+            fs::read_to_string(temp.2.join(format!("backup/act-1.toml.{STAMP}"))).unwrap(),
+            valid(1)
+        );
+        let copies = temp.copies();
+        assert!(!copies.files.contains_key("act-1.toml"));
+        assert!(
+            copies.files.contains_key("act-2.toml"),
+            "other acts stay tracked"
+        );
+    }
+
+    #[test]
+    fn writes_into_guide_dir_when_set() {
+        let temp = Temp::new("custom-import");
+        assert_eq!(import(&temp, true, &valid(1)).unwrap(), [1]);
+        assert!(temp.1.join("act-1.toml").is_file());
+        assert!(!temp.2.join("act-1.toml").exists());
+    }
+
+    #[test]
+    fn rejects_bad_text_without_writing() {
+        let temp = Temp::new("reject");
+        temp.put("user/act-1.toml", &valid(1));
+        let unknown = fs::read_to_string(fixture("guide/unknown_id.toml")).unwrap();
+        let broken = valid(2).replacen("act = 2", "act = 2\n[[[", 1);
+        let cases = [
+            ("", "empty"),
+            ("아무 글", "not a guide"),
+            (unknown.as_str(), "unknown id"),
+            (broken.as_str(), "syntax"),
+        ];
+        for (text, why) in cases {
+            assert!(import(&temp, false, text).is_err(), "{why}");
+        }
+        assert!(matches!(
+            import(&temp, false, &format!("{}\n{}", valid(2), valid(2))),
+            Err(ImportError::DuplicateAct(2))
+        ));
+        let Err(ImportError::Diagnostics(diagnostics)) = import(&temp, false, &broken) else {
+            panic!("syntax error is a diagnostic");
+        };
+        assert!(diagnostics[0].file.ends_with("act-2.toml"));
+        assert_eq!(
+            fs::read_to_string(temp.2.join("act-1.toml")).unwrap(),
+            valid(1)
+        );
+        assert!(!temp.2.join("act-2.toml").exists());
+        assert!(!temp.2.join("backup").exists());
+    }
+
+    #[test]
+    fn export_needs_a_guide_file() {
+        assert!(export_text(&Temp::new("export-empty").dirs(false)).is_err());
+    }
+}

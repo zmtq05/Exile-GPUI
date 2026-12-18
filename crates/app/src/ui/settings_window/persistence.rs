@@ -190,6 +190,12 @@ impl SettingsStore {
         self.base.timing.guide_hint_hold_ms
     }
 
+    /// 실행 중인 앱이 가이드를 읽는 폴더. 비어 있으면 사용자 사본과 팩을 읽는다.
+    pub(super) fn running_guide_dir(&self) -> Option<&Path> {
+        let dir = &self.base.paths.guide_dir;
+        (!dir.is_empty()).then(|| Path::new(dir))
+    }
+
     pub fn live(&self) -> &LiveSettings {
         &self.live
     }

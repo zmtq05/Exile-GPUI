@@ -134,7 +134,7 @@ pub enum CopyOutcome {
     SkippedExists,
 }
 
-fn lock_copies(copies_file: &Path) -> io::Result<fs::File> {
+pub(super) fn lock_copies(copies_file: &Path) -> io::Result<fs::File> {
     let lock_path = copies_file.with_added_extension("lock");
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;

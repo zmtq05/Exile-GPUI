@@ -5,6 +5,7 @@ pub mod placeholder;
 pub mod schema;
 pub mod sources;
 pub mod suggest;
+pub mod transfer;
 pub mod view;
 
 use std::ops::Range;
