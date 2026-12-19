@@ -744,13 +744,13 @@ impl Settings {
             })
         {
             settings.hotkeys.guide_hint = None;
-            if !layout_explicit {
+            let warning = if layout_explicit {
+                "기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다"
+            } else {
                 settings.hotkeys.zone_layout = None;
-            }
-            return Ok((
-                settings,
-                Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다"),
-            ));
+                "기존 Tab 단축키를 유지하기 위해 그림 힌트와 지역 배치도 키를 배정하지 않았습니다"
+            };
+            return Ok((settings, Some(warning)));
         }
         Ok((settings, None))
     }
