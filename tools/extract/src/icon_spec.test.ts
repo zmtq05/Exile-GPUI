@@ -64,3 +64,40 @@ test("an icon marked for one game is extracted only for that game", () => {
 test("an unknown game in icons.toml is rejected", () => {
   assert.throws(() => parseIconSpec('[travel_delve]\nsprite = "InGame/Delve"\ngame = "poe3"\n'), /icons.toml:3/);
 });
+
+const ddsHeader = (width: number, height: number) => {
+  const bytes = new Uint8Array(128);
+  const view = new DataView(bytes.buffer);
+  bytes.set(Buffer.from("DDS "));
+  view.setUint32(12, height, true);
+  view.setUint32(16, width, true);
+  return bytes;
+};
+
+test("a file source uses the whole DDS image as its rect", async () => {
+  const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
+  const bytes = ddsHeader(78, 64);
+  const spec = parseIconSpec(`[currency_chaos]\nfile = "${path}"\n`);
+  const result = await collectIconAssets(patch, spec, readFiles({ [path]: bytes }));
+  assert.deepEqual(result.manifest.icons, [{
+    kind: "currency_chaos", sheet: "sheets/art@2ditems@currency@currencyrerollrare.dds", x: 0, y: 0, width: 78, height: 64,
+  }]);
+  assert.equal(result.sheets.get("sheets/art@2ditems@currency@currencyrerollrare.dds"), bytes);
+});
+
+test("a file source that is not a DDS image fails extraction", async () => {
+  const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
+  const spec = parseIconSpec(`[currency_chaos]\nfile = "${path}"\n`);
+  await assert.rejects(collectIconAssets(patch, spec, readFiles({ [path]: Uint8Array.of(1, 2, 3) })), /DDS 파일이 아니다/);
+});
+
+test("a missing file source fails extraction with its patch and game path", async () => {
+  const path = "Art/2DItems/Currency/CurrencyModValues.dds";
+  const spec = parseIconSpec(`[currency_divine]\nfile = "${path}"\n`);
+  await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path });
+});
+
+test("a file source outside Art or without .dds is rejected", () => {
+  assert.throws(() => parseIconSpec('[currency_chaos]\nfile = "../secret.dds"\n'), /icons.toml:2/);
+  assert.throws(() => parseIconSpec('[currency_chaos]\nfile = "Art/2DItems/Currency/CurrencyRerollRare.png"\n'), /icons.toml:2/);
+});

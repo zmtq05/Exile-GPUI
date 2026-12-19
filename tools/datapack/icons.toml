@@ -1,4 +1,4 @@
-# minimap은 64px 칸의 [행, 열], sprite는 Art/2DArt/UIImages/ 아래 이름이다.
+# minimap은 64px 칸의 [행, 열], sprite는 Art/2DArt/UIImages/ 아래 이름, file은 그림 하나를 통째로 쓰는 DDS 경로다.
 [quest]
 minimap = [0, 5]
 
@@ -34,6 +34,16 @@ minimap = [11, 7]
 sprite = "Common/FourIconArrowSmall"
 # 원본 화살표는 오른쪽을 가리킨다 (위=0, 시계방향).
 points = 90
+
+# 창고 시세 단위 그림(상류 img/GUI/currency/): 카오스·엑잘티드·디바인 오브 아이템 그림.
+[currency_chaos]
+file = "Art/2DItems/Currency/CurrencyRerollRare.dds"
+
+[currency_exalted]
+file = "Art/2DItems/Currency/CurrencyAddModToRare.dds"
+
+[currency_divine]
+file = "Art/2DItems/Currency/CurrencyModValues.dds"
 
 # 빠른 이동 목적지: 세계 지도 웨이포인트 핀. game이 있으면 그 게임 팩에만 넣는다.
 [travel_hideout]

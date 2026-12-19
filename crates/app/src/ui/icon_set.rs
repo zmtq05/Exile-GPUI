@@ -3,12 +3,14 @@ use std::{collections::HashMap, path::Path};
 use exile_core::{
     chat_macros::{FAST_TRAVEL_DESTINATIONS, fast_travel_icon_path, fast_travel_short},
     guide::Icon,
+    stash_ninja::Unit,
 };
 use gpui::{Global, ImageSource, Img, Pixels, Styled, img};
 
 pub struct IconSet {
     guide: HashMap<&'static str, ImageSource>,
     travel: HashMap<&'static str, ImageSource>,
+    currency: Vec<(Unit, ImageSource)>,
 }
 
 impl Global for IconSet {}
@@ -38,7 +40,27 @@ impl IconSet {
                         .then(|| (destination, ImageSource::from(path)))
                 })
                 .collect(),
+            currency: Unit::ALL
+                .into_iter()
+                .filter_map(|unit| {
+                    let path = pack_dir.join(unit.icon_path()?);
+                    path.is_file().then(|| (unit, ImageSource::from(path)))
+                })
+                .collect(),
         }
+    }
+
+    /// 창고 시세 단위의 화폐 그림. 그림이 없는 옛 팩이나 변동률은 `None`.
+    pub fn currency(&self, unit: Unit, size: Pixels) -> Option<Img> {
+        self.currency
+            .iter()
+            .find(|(u, _)| *u == unit)
+            .map(|(_, source)| {
+                img(source.clone())
+                    .size(size)
+                    .aspect_square()
+                    .flex_shrink_0()
+            })
     }
 
     pub fn has_travel(&self, destination: &str) -> bool {

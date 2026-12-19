@@ -7,7 +7,7 @@ const MINIMAP_TILE_SIZE = 64;
 const SPRITE_INDEX_PATH = "Art/UIImages1.txt";
 const SPRITE_NAME_PREFIX = "Art/2DArt/UIImages/";
 
-type IconSource = { minimap: [row: number, column: number] } | { sprite: string };
+type IconSource = { minimap: [row: number, column: number] } | { sprite: string } | { file: string };
 type IconSpec = { kind: string; source: IconSource; points?: number; game?: Game };
 type SpecEntry = { source?: IconSource; points?: number; game?: Game };
 type IconRect = { x: number; y: number; width: number; height: number };
@@ -28,6 +28,7 @@ export function parseIconSpec(text: string): IconSpec[] {
     }
     const minimap = /^minimap\s*=\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]\s*(?:#.*)?$/.exec(line);
     const sprite = /^sprite\s*=\s*"([^"\\]+)"\s*(?:#.*)?$/.exec(line);
+    const file = /^file\s*=\s*"(Art\/[A-Za-z0-9_/]+\.dds)"\s*(?:#.*)?$/.exec(line);
     const points = /^points\s*=\s*(\d+)\s*(?:#.*)?$/.exec(line);
     const game = /^game\s*=\s*"(poe1|poe2)"\s*(?:#.*)?$/.exec(line);
     if (entry && !entry.source && minimap) {
@@ -39,6 +40,9 @@ export function parseIconSpec(text: string): IconSpec[] {
       }
     } else if (entry && !entry.source && sprite) {
       entry.source = { sprite: sprite[1] };
+      continue;
+    } else if (entry && !entry.source && file) {
+      entry.source = { file: file[1] };
       continue;
     } else if (entry && entry.points === undefined && points && Number(points[1]) < 360) {
       entry.points = Number(points[1]);
@@ -64,6 +68,18 @@ export function iconsForGame(spec: IconSpec[], game: Game): IconSpec[] {
   return spec.filter((icon) => icon.game === undefined || icon.game === game);
 }
 
+/** DDS 머리의 첫 밉 크기. `file` 원본은 그림 파일 전체를 쓴다. */
+function ddsSize(patch: string, path: string, bytes: Uint8Array): { width: number; height: number } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength < 20 || view.getUint32(0, true) !== 0x20534444) {
+    throw new Error(`패치 ${patch}: ${path}은(는) DDS 파일이 아니다.`);
+  }
+  const height = view.getUint32(12, true);
+  const width = view.getUint32(16, true);
+  if (!width || !height) throw new Error(`패치 ${patch}: ${path}의 DDS 크기가 0이다.`);
+  return { width, height };
+}
+
 export async function collectIconAssets(patch: string, spec: IconSpec[], readGameFile: ReadGameFile): Promise<{
   manifest: { patch: string; icons: ManifestIcon[] };
   sheets: Map<string, Uint8Array>;
@@ -74,10 +90,15 @@ export async function collectIconAssets(patch: string, spec: IconSpec[], readGam
   for (const { kind, source, points } of spec) {
     let fullPath: string;
     let rect: IconRect;
+    let bytes: Uint8Array | undefined;
     if ("minimap" in source) {
       const [row, column] = source.minimap;
       fullPath = MINIMAP_PATH;
       rect = { x: column * MINIMAP_TILE_SIZE, y: row * MINIMAP_TILE_SIZE, width: MINIMAP_TILE_SIZE, height: MINIMAP_TILE_SIZE };
+    } else if ("file" in source) {
+      fullPath = source.file;
+      bytes = await requireGameFile(patch, fullPath, readGameFile);
+      rect = { x: 0, y: 0, ...ddsSize(patch, fullPath, bytes) };
     } else {
       if (!sprites) {
         const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);
@@ -94,7 +115,7 @@ export async function collectIconAssets(patch: string, spec: IconSpec[], readGam
       rect = { x: image.top, y: image.left, width: image.width, height: image.height };
     }
     const sheet = `sheets/${fullPath.toLowerCase().replaceAll("/", "@")}`;
-    if (!sheets.has(sheet)) sheets.set(sheet, await requireGameFile(patch, fullPath, readGameFile));
+    if (!sheets.has(sheet)) sheets.set(sheet, bytes ?? await requireGameFile(patch, fullPath, readGameFile));
     icons.push({ kind, sheet, ...rect, ...(points === undefined ? {} : { points }) });
   }
   return { manifest: { patch, icons }, sheets };
