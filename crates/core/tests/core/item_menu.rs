@@ -521,11 +521,13 @@ fn normal_corpse_has_class_wiki_without_crafting_links() {
         "https://www.poewiki.net/wiki/Corpse_item",
         None,
     );
-    assert!(
-        !labels(&menu)
-            .iter()
-            .any(|label| { label.starts_with("poe.db") || label.contains("Craft of Exile") })
-    );
+    // 라벨이 바뀌어도 잡도록 주소로 본다: 위키 종류 문서 하나만 있어야 한다.
+    let urls: Vec<&str> = menu
+        .entries
+        .iter()
+        .flat_map(|entry| entry.urls.iter().map(String::as_str))
+        .collect();
+    assert_eq!(urls, ["https://www.poewiki.net/wiki/Corpse_item"]);
 }
 
 #[test]
