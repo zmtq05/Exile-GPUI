@@ -1583,6 +1583,31 @@ fn disabling_a_paused_guide_keeps_tracking_the_bound_character() {
 }
 
 #[test]
+fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
+    let mut session = bound_session(Game::Poe2);
+    session.apply_log(&generated("G1_1"), 1);
+    session.disable_guide();
+    session.apply_log(&generated("G1_2"), 2);
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureOther".into(),
+            level: 2,
+        },
+        3,
+    );
+    session.apply_log(
+        &LogEvent::PermanentReward {
+            character: None,
+            kind: exile_core::permanent_bonuses::RewardKind::ColdResistance,
+            delta: 10,
+            gained: true,
+        },
+        4,
+    );
+    assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
 fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
     use exile_core::{ids::StepId, progress::StepPos, state::SlotProgress};
 
