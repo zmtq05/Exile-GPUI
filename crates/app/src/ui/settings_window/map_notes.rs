@@ -18,8 +18,8 @@ pub(super) struct MapNotes {
     runs: Vec<MapRunRecord>,
     add_input: Entity<TextInput>,
     run_input: Entity<TextInput>,
-    /// 메모를 고치는 기록의 (시작 시각, 지역 ID).
-    editing: Option<(String, String)>,
+    /// 메모를 고치는 기록. 저장하거나 취소할 때까지 `runs`에서 밀려나도 남는다.
+    editing: Option<MapRunRecord>,
     /// 실행 중인 트래커가 메모를 받는지. 편집 중인 값이 아니라 적용한 설정을 따른다.
     accepting: bool,
 }
@@ -64,14 +64,15 @@ impl MapNotes {
 
     /// 지난 기록 메모를 고치는 중이고 입력이 그 기록의 메모와 다르다.
     pub(super) fn has_unsaved_run_note(&self, cx: &App) -> bool {
-        let Some((started_at, area_id)) = &self.editing else {
-            return false;
-        };
-        let text = self.run_input.read(cx).text();
-        self.runs
-            .iter()
-            .any(|run| &run.started_at == started_at && &run.area_id == area_id && run.note != text)
+        self.editing
+            .as_ref()
+            .is_some_and(|run| run.note != self.run_input.read(cx).text())
     }
+}
+
+/// 트래커가 기록을 찾는 열쇠인 (시작 시각, 지역 ID)가 같다.
+fn same_run(a: &MapRunRecord, b: &MapRunRecord) -> bool {
+    a.started_at == b.started_at && a.area_id == b.area_id
 }
 
 impl SettingsWindow {
@@ -89,13 +90,6 @@ impl SettingsWindow {
             return;
         }
         state.accepting = accepting;
-        if let Some((started_at, area_id)) = &state.editing
-            && !runs
-                .iter()
-                .any(|run| &run.started_at == started_at && &run.area_id == area_id)
-        {
-            state.editing = None;
-        }
         state.notes = notes;
         state.runs = runs;
         cx.notify();
@@ -128,7 +122,7 @@ impl SettingsWindow {
     }
 
     fn edit_run_note(&mut self, run: &MapRunRecord, cx: &mut Context<Self>) {
-        self.map_notes.editing = Some((run.started_at.clone(), run.area_id.clone()));
+        self.map_notes.editing = Some(run.clone());
         let note = run.note.clone();
         self.map_notes
             .run_input
@@ -140,21 +134,17 @@ impl SettingsWindow {
         if !self.map_notes_enabled() || self.any_composing(cx) {
             return;
         }
-        let Some((started_at, area_id)) = self.map_notes.editing.take() else {
+        let Some(run) = self.map_notes.editing.take() else {
             return;
         };
         let note = self.map_notes.run_input.read(cx).text().to_owned();
-        let unchanged =
-            self.map_notes.runs.iter().any(|run| {
-                run.started_at == started_at && run.area_id == area_id && run.note == note
-            });
         cx.notify();
-        if unchanged {
+        if run.note == note {
             return;
         }
         cx.emit(SettingsEvent::MapNote(MapNoteAction::EditRun {
-            started_at,
-            area_id,
+            started_at: run.started_at,
+            area_id: run.area_id,
             note,
         }));
     }
@@ -220,80 +210,91 @@ impl SettingsWindow {
                 )
             }))
         };
-        let runs = state.runs.iter().enumerate().map(|(index, run)| {
-            let editing = state.editing.as_ref().is_some_and(|(started_at, area_id)| {
-                &run.started_at == started_at && &run.area_id == area_id
+        // 새 기록에 밀려난 편집 대상은 목록 끝에 남겨 저장하거나 취소할 수 있게 한다.
+        let detached = state
+            .editing
+            .as_ref()
+            .filter(|editing| !state.runs.iter().any(|run| same_run(run, editing)));
+        let runs = state
+            .runs
+            .iter()
+            .chain(detached)
+            .enumerate()
+            .map(|(index, run)| {
+                let editing = state
+                    .editing
+                    .as_ref()
+                    .is_some_and(|editing| same_run(run, editing));
+                let line = row()
+                    .debug_selector(move || format!("settings-map-run-{index}"))
+                    .child(
+                        div()
+                            .w(theme.px(150., scale))
+                            .flex_shrink_0()
+                            .truncate()
+                            .child(format!(
+                                "{} {:02}:{:02}",
+                                single_line(&run.name),
+                                run.elapsed_secs / 60,
+                                run.elapsed_secs % 60
+                            )),
+                    );
+                if editing {
+                    line.child(self.map_note_input(
+                        "settings-map-run-input",
+                        &state.run_input,
+                        None,
+                        enabled,
+                        scale,
+                        cx,
+                    ))
+                    .child(self.settings_button(
+                        "settings-map-run-save",
+                        "저장",
+                        enabled,
+                        scale,
+                        cx,
+                        Self::save_run_note,
+                    ))
+                    .child(self.settings_button(
+                        "settings-map-run-cancel",
+                        "취소",
+                        true,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            this.map_notes.editing = None;
+                            cx.notify();
+                        },
+                    ))
+                } else {
+                    let run = run.clone();
+                    line.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if run.note.is_empty() {
+                                theme::MUTED_TEXT
+                            } else {
+                                theme::BODY_TEXT
+                            })
+                            .child(if run.note.is_empty() {
+                                "메모 없음".to_owned()
+                            } else {
+                                run.note.clone()
+                            }),
+                    )
+                    .child(self.settings_button(
+                        format!("settings-map-run-edit-{index}"),
+                        "편집",
+                        enabled && !run_draft,
+                        scale,
+                        cx,
+                        move |this, cx| this.edit_run_note(&run, cx),
+                    ))
+                }
             });
-            let line = row()
-                .debug_selector(move || format!("settings-map-run-{index}"))
-                .child(
-                    div()
-                        .w(theme.px(150., scale))
-                        .flex_shrink_0()
-                        .truncate()
-                        .child(format!(
-                            "{} {:02}:{:02}",
-                            single_line(&run.name),
-                            run.elapsed_secs / 60,
-                            run.elapsed_secs % 60
-                        )),
-                );
-            if editing {
-                line.child(self.map_note_input(
-                    "settings-map-run-input",
-                    &state.run_input,
-                    None,
-                    enabled,
-                    scale,
-                    cx,
-                ))
-                .child(self.settings_button(
-                    "settings-map-run-save",
-                    "저장",
-                    enabled,
-                    scale,
-                    cx,
-                    Self::save_run_note,
-                ))
-                .child(self.settings_button(
-                    "settings-map-run-cancel",
-                    "취소",
-                    true,
-                    scale,
-                    cx,
-                    |this, cx| {
-                        this.map_notes.editing = None;
-                        cx.notify();
-                    },
-                ))
-            } else {
-                let run = run.clone();
-                line.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(if run.note.is_empty() {
-                            theme::MUTED_TEXT
-                        } else {
-                            theme::BODY_TEXT
-                        })
-                        .child(if run.note.is_empty() {
-                            "메모 없음".to_owned()
-                        } else {
-                            run.note.clone()
-                        }),
-                )
-                .child(self.settings_button(
-                    format!("settings-map-run-edit-{index}"),
-                    "편집",
-                    enabled && !run_draft,
-                    scale,
-                    cx,
-                    move |this, cx| this.edit_run_note(&run, cx),
-                ))
-            }
-        });
         let add = row()
             .child(self.map_note_input(
                 "settings-map-note-input",
