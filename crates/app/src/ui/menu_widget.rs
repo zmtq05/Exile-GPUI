@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use exile_core::settings::OverlayKind;
 use gpui::{
     ClickEvent, Context, EventEmitter, MouseButton, PathBuilder, Task, Window, canvas, div,
     prelude::*,
@@ -46,7 +47,7 @@ struct SubmenuHint;
 impl Render for SubmenuHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
         widgets::panel(theme, scale)
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::BODY_TEXT)
@@ -215,7 +216,7 @@ impl EventEmitter<WidgetEvent> for MenuWidget {}
 impl Render for MenuWidget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use WidgetCommand as Command;
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
         let scale = window.scale_factor();
         let gap = theme.px(theme::GAP, scale);
         let submenu = self.submenu.map(|state| match state {
@@ -400,6 +401,7 @@ mod tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         app

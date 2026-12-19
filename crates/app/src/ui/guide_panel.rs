@@ -3,6 +3,7 @@ use std::{borrow::Cow, cell::Cell, rc::Rc, time::Duration};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
     guide::Icon,
+    settings::OverlayKind,
     timer::{TimerStatus, format_time},
 };
 use gpui::{
@@ -262,7 +263,7 @@ impl Render for GuidePanel {
         let step = model.session.displayed();
         let xp = model.session.xp_status();
         let next_pob = model.session.next_pob_milestone();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let icons = cx.global::<IconSet>();
         let pad_x = theme.px(10., scale);
         let content_width = Rc::new(Cell::new(Pixels::ZERO));

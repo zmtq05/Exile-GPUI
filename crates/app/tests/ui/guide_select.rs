@@ -113,6 +113,7 @@ fn picker_model(app: &mut TestAppContext, session: Session) -> gpui::Entity<Sess
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     app.new(|_| SessionModel {
@@ -247,6 +248,7 @@ fn guide_select_rows_name_the_build_then_the_character() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let model = app.new(|_| SessionModel {
@@ -409,6 +411,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let model = app.new(|_| SessionModel {
@@ -823,6 +826,7 @@ fn selector_size_fits_its_rows_at_each_font_size() {
                 font_family: "Malgun Gothic".into(),
                 font_size,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let model = app.new(|_| SessionModel {

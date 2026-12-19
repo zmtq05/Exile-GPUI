@@ -1,3 +1,4 @@
+use exile_core::settings::OverlayKind;
 use gpui::{
     ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window,
     div, point, prelude::*, px,
@@ -85,7 +86,7 @@ impl GuideSelect {
 impl Render for GuideSelect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let session = &self.model.read(cx).session;
         let generation = session.view_generation();
         let importing = (self.import_pending)(session);

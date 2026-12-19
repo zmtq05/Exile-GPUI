@@ -3,6 +3,7 @@ use std::{rc::Rc, sync::Arc, time::Instant};
 use exile_core::{
     geometry::PhysicalRect,
     lab::{self, Availability, Compass, Tracker},
+    settings::OverlayKind,
     state::store::utc_civil_secs,
 };
 use exile_platform::window::{self, WindowMode};
@@ -114,7 +115,7 @@ struct LabView {
 
 impl Render for LabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
         let dpi = window.scale_factor();
         let scale = self.physical_width as f32 / lab::LAYOUT_WIDTH / dpi;
         let icon_color = match self.snapshot.availability {
@@ -127,13 +128,13 @@ impl Render for LabView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(theme::BACKGROUND)
             .font(theme.font())
             .text_size(theme.px(theme::FONT_SIZE, dpi))
             .text_color(theme::TEXT)
             .children(self.snapshot.image.iter().map(|image| {
                 img(Arc::clone(image))
                     .size_full()
+                    .opacity(theme.background().a)
                     .object_fit(ObjectFit::Fill)
             }))
             .children(
@@ -226,7 +227,7 @@ impl Render for LabView {
                             .justify_center()
                             .child(
                                 div()
-                                    .bg(theme::BACKGROUND)
+                                    .bg(theme.background())
                                     .px(theme.px(6., dpi))
                                     .py(theme.px(2., dpi))
                                     .when(marker.matches_area, |label| {
@@ -247,7 +248,10 @@ impl Render for LabView {
                     .top_0()
                     .left_0()
                     .size(icon)
-                    .bg(rgb(icon_color))
+                    .bg(gpui::Rgba {
+                        a: theme.background().a,
+                        ..rgb(icon_color)
+                    })
                     .border_1()
                     .border_color(theme::LINE_STRONG)
                     .cursor_pointer()
@@ -440,6 +444,7 @@ mod tests {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             });
         });
         let placed = Rc::new(RefCell::new(Vec::new()));
@@ -489,6 +494,7 @@ mod tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let actions = Rc::new(RefCell::new(Vec::new()));

@@ -136,6 +136,7 @@ fn open_with_slots(
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let settings = app.new(|_| settings);

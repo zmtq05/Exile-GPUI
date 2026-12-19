@@ -104,6 +104,43 @@ fn opacity_slider_clicks_and_drags_to_bounds() {
 }
 
 #[test]
+fn overlay_opacity_can_override_then_follow_the_current_global_value() {
+    use exile_core::settings::OverlayKind;
+
+    let (mut opened, _dir) = open(LiveSettings {
+        ui: DisplaySettings {
+            overlay_opacity: 75,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
+    });
+    opened.click("settings-overlay-opacity-expand");
+    let follow = "settings-opacity-follow-guide";
+    let slider = "settings-guide-slider";
+    assert!(!opened.shows(slider));
+    opened.click(follow);
+    opened.click_slider(slider, 0.25);
+    opened.click_slider("settings-overlay-opacity-slider", 0.5);
+    opened.click(follow);
+    assert!(!opened.shows(slider));
+    let changes: Vec<_> = opened
+        .changes()
+        .into_iter()
+        .map(|live| {
+            assert_eq!(live.ui.overlay_opacities.get(OverlayKind::PobNotes), None);
+            (
+                live.ui.overlay_opacity,
+                live.ui.overlay_opacities.get(OverlayKind::Guide),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [(75, Some(75)), (75, Some(40)), (60, Some(40)), (60, None)]
+    );
+}
+
+#[test]
 fn slider_accepts_single_move_from_both_thumb_edges() {
     let mut results = Vec::new();
     for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
@@ -252,6 +289,7 @@ fn overlay_panel_background_uses_only_the_configured_alpha() {
         font_family: "Malgun Gothic".into(),
         font_size: 14,
         overlay_opacity: 55,
+        overlay_opacities: Default::default(),
     };
     let mut panel = widgets::panel(&theme, 1.);
     assert_eq!(

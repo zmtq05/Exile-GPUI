@@ -7,6 +7,7 @@ use std::{
 use exile_core::{
     geometry::PhysicalSize,
     pob::notes::{NoteLine, PobNotes, notes_from_raw},
+    settings::OverlayKind,
 };
 use gpui::{
     ClickEvent, Context, Entity, EventEmitter, FontWeight, Point, ScrollHandle, Subscription,
@@ -126,7 +127,7 @@ impl Render for PobNotesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_notes(cx);
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::PobNotes);
         let reported = Rc::clone(&self.reported);
         let measure = move |size: PhysicalSize, cx: &mut gpui::App, view: &Entity<Self>| {
             if reported.replace(Some(size)) != Some(size) {

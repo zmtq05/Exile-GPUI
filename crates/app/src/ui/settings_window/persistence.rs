@@ -224,6 +224,7 @@ impl SettingsStore {
             }
             theme.font_size = live.ui.font_size;
             theme.overlay_opacity = live.ui.overlay_opacity;
+            theme.overlay_opacities = live.ui.overlay_opacities;
             cx.refresh_windows();
         }
         self.live = live.clone();

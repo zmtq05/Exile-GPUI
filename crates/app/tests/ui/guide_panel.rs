@@ -167,6 +167,7 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -225,6 +226,7 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -298,6 +300,7 @@ refs={area=\"area:1_1_town\"}
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -349,6 +352,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -455,6 +459,7 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -498,6 +503,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let model = app.new(|_| SessionModel {
@@ -549,6 +555,7 @@ fn footer_shows_the_next_pob_milestone_level() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });
@@ -597,6 +604,7 @@ fn clickable_app(session: Session) -> (TestAppContext, gpui::Entity<SessionModel
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });

@@ -13,6 +13,7 @@ use crate::{
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
     guide::SpanKind,
+    settings::OverlayKind,
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
@@ -189,7 +190,7 @@ impl AcquireView {
 impl Render for AcquireView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Acquire);
         let width = (240 * u32::from(theme.font_size))
             .div_ceil(14)
             .min(self.client_width);

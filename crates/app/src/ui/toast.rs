@@ -4,7 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use exile_core::geometry::{PhysicalPoint, PhysicalRect, clamp_into};
+use exile_core::{
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
+    settings::OverlayKind,
+};
 use exile_platform::{
     game,
     mouse_pos::cursor_physical,
@@ -760,7 +763,7 @@ fn pob_detail_line(
 impl Render for NoticeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notices);
         let width = theme::px(self.viewport.0 as f32, scale);
         let left = theme::px(theme::TOAST_BAR_W, scale) + theme.px(12., scale);
         let right = theme.px(14., scale);

@@ -11,6 +11,7 @@ fn app() -> TestAppContext {
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
             overlay_opacity: 75,
+            overlay_opacities: Default::default(),
         })
     });
     app

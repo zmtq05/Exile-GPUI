@@ -16,6 +16,7 @@ fn open_with_initial_scan(
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let (release, gate) = async_channel::bounded(1);

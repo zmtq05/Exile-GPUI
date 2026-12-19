@@ -890,6 +890,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let model = app.new(|_| SessionModel {

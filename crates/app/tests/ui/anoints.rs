@@ -26,6 +26,7 @@ fn open(
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let (_, cx) = app.add_window_view(|_, _| AnointsView::new(game, Arc::new(db), stock));
@@ -110,6 +111,7 @@ fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
             font_family: theme::FONT_FAMILY.into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let (view, cx) = app.add_window_view(|_, _| {

@@ -1194,6 +1194,7 @@ mod tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             });
         });
         let dir = tempfile::tempdir().unwrap();

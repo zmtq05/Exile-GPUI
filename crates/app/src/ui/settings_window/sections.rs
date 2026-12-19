@@ -11,7 +11,7 @@ use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
-    OVERLAY_OPACITY_RANGE, SettingKey,
+    OVERLAY_OPACITY_RANGE, OverlayKind, SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
-use crate::copy::{action, feature, status};
+use crate::copy::{action, feature, overlay_name, status};
 use crate::ui::{
     character_settings::CharacterViewMode,
     keep_all::keep_all,
@@ -705,27 +705,44 @@ impl SettingsWindow {
                     .debug_selector(|| "settings-size-error".into()),
                 )
             });
-        let opacity = widgets::settings_card_row(theme, scale).child(
-            widgets::settings_single_row(theme, scale)
-                .flex_wrap()
-                .child(self.setting_label("오버레이 불투명도", None, theme, scale))
-                .child(
-                    widgets::percent_slider(
-                        "overlay-opacity",
-                        self.live.ui.overlay_opacity.into(),
-                        (*OVERLAY_OPACITY_RANGE.start()).into(),
-                        5,
-                        theme,
-                        scale,
-                        cx.listener(|this, value: &u32, _, cx| {
-                            if !this.any_composing(cx) {
-                                this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
-                            }
-                        }),
+        let arrow = if self.opacity_open {
+            theme::glyph::EXPANDED
+        } else {
+            theme::glyph::COLLAPSED
+        };
+        let opacity = widgets::settings_card_row(theme, scale)
+            .child(
+                widgets::settings_single_row(theme, scale)
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(theme.px(theme::SETTINGS_GAP, scale))
+                            .child(self.setting_label("오버레이 불투명도", None, theme, scale))
+                            .child(self.settings_button_kind(
+                                "settings-overlay-opacity-expand",
+                                format!("{arrow} 개별 설정"),
+                                ButtonKind::Quiet,
+                                scale,
+                                cx,
+                                |this, cx| {
+                                    this.opacity_open = !this.opacity_open;
+                                    cx.notify();
+                                },
+                            )),
                     )
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press)),
-                ),
-        );
+                    .child(Self::opacity_slider(
+                        None,
+                        self.live.ui.overlay_opacity,
+                        scale,
+                        cx,
+                    )),
+            )
+            .when(self.opacity_open, |row| {
+                row.child(self.overlay_opacity_rows(scale, cx))
+            });
         let minutes = self.live.app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
@@ -788,6 +805,70 @@ impl SettingsWindow {
                 theme,
                 scale,
             ))
+    }
+
+    fn opacity_slider(kind: Option<OverlayKind>, value: u8, scale: f32, cx: &Context<Self>) -> Div {
+        widgets::percent_slider(
+            kind.map_or("overlay-opacity", OverlayKind::name),
+            value.into(),
+            (*OVERLAY_OPACITY_RANGE.start()).into(),
+            5,
+            cx.global::<Theme>(),
+            scale,
+            cx.listener(move |this, value: &u32, _, cx| {
+                if !this.any_composing(cx) {
+                    this.update_live(cx, |live| match kind {
+                        Some(kind) => live.ui.overlay_opacities.set(kind, Some(*value as u8)),
+                        None => live.ui.overlay_opacity = *value as u8,
+                    });
+                }
+            }),
+        )
+        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+    }
+
+    fn overlay_opacity_rows(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let inherited = SharedString::from(format!("{}%", self.live.ui.overlay_opacity));
+        let rows = OverlayKind::ALL.into_iter().map(|kind| {
+            let value = self.live.ui.overlay_opacities.get(kind);
+            let toggle = Self::bind_button(
+                widgets::settings_control_hover(
+                    widgets::settings_toggle(value.is_none(), theme, scale)
+                        .gap(theme.px(theme::SETTINGS_GAP, scale))
+                        .child(widgets::settings_secondary(theme, scale).child("전체 따름")),
+                    false,
+                )
+                .id(("settings-opacity-follow", kind as usize))
+                .debug_selector(move || format!("settings-opacity-follow-{}", kind.name())),
+                true,
+                ButtonPress::Left,
+                cx,
+                move |this, cx| {
+                    this.update_live(cx, |live| {
+                        let next = value.is_none().then_some(live.ui.overlay_opacity);
+                        live.ui.overlay_opacities.set(kind, next);
+                    });
+                },
+            );
+            let control = match value {
+                Some(value) => Self::opacity_slider(Some(kind), value, scale, cx),
+                None => widgets::settings_secondary(theme, scale).child(inherited.clone()),
+            };
+            widgets::settings_card_row(theme, scale).child(
+                widgets::settings_single_row(theme, scale)
+                    .flex_wrap()
+                    .child(
+                        widgets::settings_single_row(theme, scale)
+                            .flex_wrap()
+                            .child(self.setting_label(overlay_name(kind), None, theme, scale))
+                            .child(toggle),
+                    )
+                    .child(control),
+            )
+        });
+        widgets::settings_card_rows(rows, theme, scale)
+            .pl(theme.px(theme::SETTINGS_GROUP_GAP, scale))
     }
 
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {

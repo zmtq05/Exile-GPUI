@@ -10,6 +10,7 @@ use exile_core::{
         AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_ALARM_SECS, NotepadStore, Reading,
         colored_line, duration_label, format_clock, parse_hex, single_line,
     },
+    settings::OverlayKind,
     state::store::StoreError,
 };
 use exile_platform::{window, window::WindowMode};
@@ -206,9 +207,10 @@ impl PinnedNotepadView {
 impl Render for PinnedNotepadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         let pages = self.model.read(cx).pinned_pages();
         let pinned = pages.len();
+        let default_background = theme.background();
         let pad = theme.px(8., scale);
         // 탭마다 기본 배경이나 지정 배경 중 하나만 칠해 불투명도 설정이 겹치지 않게 한다.
         // 탭이 붙어 있으므로 바깥 여백은 첫 탭 위, 마지막 탭 아래에 둔다.
@@ -222,7 +224,7 @@ impl Render for PinnedNotepadView {
             .children(pages.into_iter().enumerate().map(|(index, tab)| {
                 let text_color = tab.text_color.and_then(parse_hex).map(rgb);
                 let background = tab.background.and_then(parse_hex).map(|hex| Rgba {
-                    a: theme.background().a,
+                    a: default_background.a,
                     ..rgb(hex)
                 });
                 let body = div().when_some(text_color, |body, color| {
@@ -233,7 +235,7 @@ impl Render for PinnedNotepadView {
                     .px(pad)
                     .when(index == 0, |tab| tab.pt(pad))
                     .when(index + 1 == pinned, |tab| tab.pb(pad))
-                    .bg(background.unwrap_or(theme.background()))
+                    .bg(background.unwrap_or(default_background))
                     .when(background.is_some(), |tab| {
                         tab.debug_selector(|| "pinned-note-background".to_owned())
                     })
@@ -290,7 +292,7 @@ impl QuickNoteView {
 impl Render for QuickNoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         let note = self.model.read(cx).quick_note.clone().unwrap_or_default();
         div()
             .size_full()
@@ -298,7 +300,10 @@ impl Render for QuickNoteView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::QUICK_NOTE_BACKGROUND)
+            .bg(Rgba {
+                a: theme.background().a,
+                ..theme::QUICK_NOTE_BACKGROUND
+            })
             .font(theme.font())
             .text_color(theme::QUICK_NOTE_TEXT)
             .text_size(theme.px(theme::TEXT_LG, scale))
@@ -375,7 +380,7 @@ impl EventEmitter<AlarmClose> for AlarmView {}
 impl Render for AlarmView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         let data = self.model.read(cx);
         let now = Instant::now();
         let full = data.clock.active().len() >= MAX_ACTIVE_ALARMS;
@@ -962,6 +967,7 @@ mod view_tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let model = app.new(|_| QolModel {
@@ -1016,6 +1022,7 @@ mod view_tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let mut notes = exile_core::notepad::NotepadStore::default();

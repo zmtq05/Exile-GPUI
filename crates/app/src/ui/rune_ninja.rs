@@ -7,7 +7,11 @@ use crate::{
     },
     rune_ninja::scan::DebugScan,
 };
-use exile_core::{geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSettings};
+use exile_core::{
+    geometry::PhysicalRect,
+    rune_ninja::*,
+    settings::{OverlayKind, RuneNinjaSettings},
+};
 use exile_platform::{
     game,
     window::{self, WindowMode},
@@ -66,7 +70,11 @@ fn row_height(h: u32, row: &PricedRow) -> u32 {
     }
 }
 impl Render for Badges {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let background = cx
+            .global::<theme::Theme>()
+            .for_overlay(OverlayKind::PriceCheck)
+            .background();
         let s = &self.settings;
         div()
             .flex()
@@ -91,7 +99,7 @@ impl Render for Badges {
                     .items_center()
                     .justify_end()
                     .px_2()
-                    .bg(theme::INK)
+                    .bg(background)
                     .border_1()
                     .border_color(color)
                     .text_color(color)
@@ -270,6 +278,7 @@ impl RuneNinjaDebugWindow {
 pub(crate) fn test_windows(
     cx: &mut gpui::TestAppContext,
 ) -> (RuneNinjaOverlayWindow, RuneNinjaDebugWindow) {
+    cx.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
     let badges = Badges {
         rows: vec![],
         settings: Default::default(),

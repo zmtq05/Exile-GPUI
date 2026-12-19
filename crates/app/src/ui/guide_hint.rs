@@ -9,6 +9,7 @@ use std::{
 use exile_core::{
     geometry::PhysicalRect,
     layouts::{LayoutView, Orientation, ZoneFile},
+    settings::OverlayKind,
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
@@ -326,6 +327,7 @@ struct PillMetrics {
     radius: Pixels,
     border: Pixels,
     inset: Pixels,
+    background_alpha: f32,
 }
 
 impl PillMetrics {
@@ -336,6 +338,7 @@ impl PillMetrics {
             radius: theme.px(3., scale),
             border: theme::px(theme::BORDER_WIDTH, scale),
             inset: theme.px(4., scale),
+            background_alpha: theme.background().a,
         }
     }
 }
@@ -353,7 +356,10 @@ fn pill(
         .rounded(metrics.radius)
         .border(metrics.border)
         .border_color(theme::LINE_STRONG)
-        .bg(background)
+        .bg(Rgba {
+            a: metrics.background_alpha,
+            ..background
+        })
         .text_color(color)
         .child(label.into())
 }
@@ -362,11 +368,6 @@ fn pill(
 fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
     pill(metrics, label, theme::INK, theme::BONE)
 }
-
-const PILL_BG: Rgba = Rgba {
-    a: 0.85,
-    ..theme::BACKGROUND
-};
 
 impl GuideHintPictures {
     fn act(&self, action: LayoutAction) {
@@ -412,7 +413,7 @@ impl GuideHintPictures {
                 )
         });
         let reset = (index == 0 && self.changed).then(|| {
-            pill(metrics, "처음부터", theme::BONE, PILL_BG)
+            pill(metrics, "처음부터", theme::BONE, theme::BACKGROUND)
                 .cursor_pointer()
                 .debug_selector(|| "layout-reset".into())
                 .on_mouse_down(
@@ -427,7 +428,7 @@ impl GuideHintPictures {
             let rotate = variant.clone();
             let rotate_back = variant.clone();
             [
-                pill(metrics, "회전", theme::BONE, PILL_BG)
+                pill(metrics, "회전", theme::BONE, theme::BACKGROUND)
                     .cursor_pointer()
                     .debug_selector(move || format!("layout-rotate-{index}"))
                     .on_mouse_down(
@@ -450,7 +451,7 @@ impl GuideHintPictures {
                             });
                         }),
                     ),
-                pill(metrics, "반전", theme::BONE, PILL_BG)
+                pill(metrics, "반전", theme::BONE, theme::BACKGROUND)
                     .cursor_pointer()
                     .debug_selector(move || format!("layout-mirror-{index}"))
                     .on_mouse_down(
@@ -488,7 +489,7 @@ impl Render for GuideHintPictures {
         let scale = window.scale_factor();
         let to_logical = self.factor / scale;
         let gap = px(self.gap / scale);
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let font = theme.font();
         let text_size = theme.px(theme::FONT_SIZE, scale);
         let metrics = PillMetrics::new(theme, scale);
@@ -881,6 +882,7 @@ mod tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (_, cx) = app.add_window_view(|_, _| pictures);
@@ -932,6 +934,7 @@ mod tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 24,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (_, cx) = app.add_window_view(|_, _| pictures);

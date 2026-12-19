@@ -49,6 +49,7 @@ fn setup(
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let settings = app.new(|_| {
@@ -103,6 +104,7 @@ fn theme_background_clamps_alpha_without_changing_rgb() {
         font_family: "Malgun Gothic".into(),
         font_size: 14,
         overlay_opacity: 100,
+        overlay_opacities: Default::default(),
     };
     for (opacity, alpha) in [(0, 0.2), (20, 0.2), (55, 0.55), (100, 1.), (255, 1.)] {
         theme.overlay_opacity = opacity;
@@ -114,6 +116,36 @@ fn theme_background_clamps_alpha_without_changing_rgb() {
             }
         );
     }
+}
+
+#[test]
+fn per_overlay_opacity_only_apply_repaints_quick_note() {
+    use crate::ui::notepad::{QolModel, QuickNoteView};
+    use exile_core::settings::OverlayKind;
+
+    let mut app = TestAppContext::single();
+    let (path, settings, _) = setup(&mut app, "quick-note-opacity", |_| Ok(()));
+    let notes = app.new(|_| QolModel::default());
+    let handle = app.add_window(|_, cx| QuickNoteView::new(notes, cx));
+    app.run_until_parked();
+    settings.update(&mut app, |settings, cx| {
+        let mut live = settings.live().clone();
+        live.ui.overlay_opacities.set(OverlayKind::Notepad, Some(40));
+        settings.apply_live(live, cx);
+    });
+    app.run_until_parked();
+    handle
+        .update(&mut app, |_, window, _| {
+            let expected = gpui::Rgba {
+                a: 0.4,
+                ..crate::ui::theme::QUICK_NOTE_BACKGROUND
+            };
+            assert!(window.painted_quads().iter().any(|quad| {
+                quad.background.as_solid() == Some(expected.into())
+            }));
+        })
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

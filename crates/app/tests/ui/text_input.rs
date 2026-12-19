@@ -29,6 +29,7 @@ fn install_theme(app: &mut TestAppContext) {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
 }

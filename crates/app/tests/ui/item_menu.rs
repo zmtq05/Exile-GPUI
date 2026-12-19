@@ -23,6 +23,7 @@ fn set_theme(app: &mut TestAppContext) {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
 }
@@ -280,6 +281,7 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
             font_family: "Malgun Gothic".into(),
             font_size: 17,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let scale = 1.25;
