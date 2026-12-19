@@ -1544,6 +1544,47 @@ fn disabling_a_paused_guide_keeps_tracking_the_bound_character() {
     assert!(!session.active_state().permanent_bonuses.is_empty());
     assert!(!session.take_slot_select_request());
 }
+
+#[test]
+fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
+    use exile_core::{ids::StepId, progress::StepPos, state::SlotProgress};
+
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let removed = StepPos {
+        step: StepId("a1-removed".into()),
+        act: 1,
+    };
+    let slots = [1, 2]
+        .map(|number| {
+            let progress = (number == 2).then(|| SlotProgress {
+                max: removed.clone(),
+                display: removed.clone(),
+                last_area: None,
+            });
+            let value = SlotState {
+                progress,
+                ..SlotState::default()
+            };
+            (
+                number,
+                Loaded {
+                    value,
+                    writable: true,
+                    notices: Vec::new(),
+                },
+            )
+        })
+        .into_iter()
+        .collect();
+    let bank = SlotBank::new_with_guide_enabled(slots, 1, &pack, &guide, false).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let mut session = Session::new(pack, guide, bank, &settings).unwrap();
+    session.select_slot(2).unwrap();
+    assert_eq!(session.displayed().step_id, "a1-001");
+}
+
 #[test]
 fn paused_guide_drops_rewards_levels_and_timer_edits() {
     for character in [None, Some("FixtureBound".to_owned())] {
