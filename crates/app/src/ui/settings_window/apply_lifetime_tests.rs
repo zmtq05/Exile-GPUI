@@ -130,7 +130,9 @@ fn per_overlay_opacity_only_apply_repaints_quick_note() {
     app.run_until_parked();
     settings.update(&mut app, |settings, cx| {
         let mut live = settings.live().clone();
-        live.ui.overlay_opacities.set(OverlayKind::Notepad, Some(40));
+        live.ui
+            .overlay_opacities
+            .set(OverlayKind::Notepad, Some(40));
         settings.apply_live(live, cx);
     });
     app.run_until_parked();
@@ -140,9 +142,12 @@ fn per_overlay_opacity_only_apply_repaints_quick_note() {
                 a: 0.4,
                 ..crate::ui::theme::QUICK_NOTE_BACKGROUND
             };
-            assert!(window.painted_quads().iter().any(|quad| {
-                quad.background.as_solid() == Some(expected.into())
-            }));
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| { quad.background.as_solid() == Some(expected.into()) })
+            );
         })
         .unwrap();
     std::fs::remove_file(path).unwrap();

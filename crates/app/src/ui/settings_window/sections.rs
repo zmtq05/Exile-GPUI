@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
-use crate::copy::{action, feature, overlay_name, status};
+use crate::copy::{ITEM_MENU_OPACITY_HELP, action, feature, overlay_name, status};
 use crate::ui::{
     character_settings::CharacterViewMode,
     keep_all::keep_all,
@@ -875,9 +875,15 @@ impl SettingsWindow {
                         column()
                             .flex_wrap()
                             .child(
-                                self.setting_label(overlay_name(kind), None, theme, scale)
-                                    .w(label_width)
-                                    .flex_grow(1.),
+                                self.setting_label(
+                                    overlay_name(kind),
+                                    matches!(kind, OverlayKind::ItemMenu)
+                                        .then_some(ITEM_MENU_OPACITY_HELP),
+                                    theme,
+                                    scale,
+                                )
+                                .w(label_width)
+                                .flex_grow(1.),
                             )
                             .child(toggle),
                     )

@@ -40,6 +40,9 @@ pub(crate) mod feature {
     pub const DEBUG: &str = "디버그";
 }
 
+/// '아이템 메뉴' 불투명도가 함께 바꾸는 창들.
+pub const ITEM_MENU_OPACITY_HELP: &str = "빠른 메뉴와 젬 링크에도 적용";
+
 pub fn overlay_name(kind: OverlayKind) -> &'static str {
     match kind {
         OverlayKind::Guide => feature::GUIDE,
