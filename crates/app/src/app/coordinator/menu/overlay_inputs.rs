@@ -158,6 +158,31 @@ impl Coordinator {
     pub(super) fn handle_foreground_lost(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.cancel(cx);
         self.suspend_stash(cx);
+        self.close_foreground_overlays(cx);
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        omni::on_hook_event(
+            &mut self.menu_state,
+            &mut self.paste_state,
+            HookEvent::Foreground(false),
+            &self.search,
+            false,
+        );
+        self.calibration.pending = None;
+        self.calibration
+            .view
+            .update(cx, |view, cx| view.end_drag(cx));
+        if let Some(popup) = &mut self.overlays.acquire {
+            if let Some(hook) = hook {
+                hook.set_acquire_rect(None);
+            }
+            popup.hide();
+        }
+        reset_wheel(hook);
+    }
+
+    /// 전경 세대에 묶인 오버레이를 닫는다. 트래커·기름부음·치트시트는 지금 세대에서 열렸고
+    /// 게임이 전경이면 남긴다. 나머지는 늘 닫는다.
+    pub(super) fn close_foreground_overlays(&mut self, cx: &mut AsyncApp) {
         self.map_tracker_foreground_lost(cx);
         if self.overlays.anoints.as_ref().is_some_and(|popup| {
             popup.generation != self.foreground_epoch.current()
@@ -184,24 +209,6 @@ impl Coordinator {
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);
         }
-        omni::on_hook_event(
-            &mut self.menu_state,
-            &mut self.paste_state,
-            HookEvent::Foreground(false),
-            &self.search,
-            false,
-        );
-        self.calibration.pending = None;
-        self.calibration
-            .view
-            .update(cx, |view, cx| view.end_drag(cx));
-        if let Some(popup) = &mut self.overlays.acquire {
-            if let Some(hook) = hook {
-                hook.set_acquire_rect(None);
-            }
-            popup.hide();
-        }
-        reset_wheel(hook);
     }
 
     pub(super) fn recall_map_info(
