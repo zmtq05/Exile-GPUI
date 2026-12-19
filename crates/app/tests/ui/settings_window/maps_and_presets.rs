@@ -58,22 +58,6 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
         })
     });
     opened.cx.run_until_parked();
-    let notes = |opened: &Opened| -> Vec<MapNoteAction> {
-        opened
-            .events
-            .borrow()
-            .iter()
-            .filter_map(|event| match event {
-                SettingsEvent::MapNote(action) => Some(action.clone()),
-                SettingsEvent::Changed(_)
-                | SettingsEvent::GameKeysRead { .. }
-                | SettingsEvent::Close
-                | SettingsEvent::StashNinja(_)
-                | SettingsEvent::Calibrate { .. } => None,
-            })
-            .collect()
-    };
-
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("2#보스");
     opened.cx.simulate_keystrokes("enter");
@@ -90,7 +74,7 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-map-run-input"));
     assert_eq!(
-        notes(&opened),
+        map_note_events(&opened),
         [
             MapNoteAction::Add("2#보스".into()),
             MapNoteAction::Remove("키락".into()),
@@ -102,6 +86,126 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
         ]
     );
     assert!(opened.changes().is_empty(), "메모는 설정 변경이 아니다");
+}
+
+fn map_note_events(opened: &Opened) -> Vec<exile_app::ui::map_tracker::MapNoteAction> {
+    opened
+        .events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            SettingsEvent::MapNote(action) => Some(action.clone()),
+            SettingsEvent::Changed(_)
+            | SettingsEvent::GameKeysRead { .. }
+            | SettingsEvent::Close
+            | SettingsEvent::StashNinja(_)
+            | SettingsEvent::Calibrate { .. } => None,
+        })
+        .collect()
+}
+
+fn set_map_notes(
+    opened: &mut Opened,
+    notes: Vec<exile_core::map_tracker::MapNote>,
+    runs: Vec<exile_core::map_tracker::MapRunRecord>,
+) {
+    let view = opened.view.clone();
+    opened
+        .cx
+        .update(|_, cx| view.update(cx, |view, cx| view.set_map_notes(true, notes, runs, cx)));
+    opened.cx.run_until_parked();
+}
+
+#[test]
+fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
+    use exile_app::ui::map_tracker::MapNoteAction;
+    use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote};
+
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let notes: Vec<_> = (0..MAX_MAP_NOTES)
+        .map(|index| MapNote {
+            text: format!("메모{index}"),
+            runs_left: None,
+        })
+        .collect();
+    set_map_notes(&mut opened, notes.clone(), Vec::new());
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("새 메모");
+    opened.cx.simulate_keystrokes("enter");
+    opened.click("settings-map-note-add");
+    opened.cx.run_until_parked();
+    assert!(map_note_events(&opened).is_empty());
+
+    set_map_notes(&mut opened, notes[1..].to_vec(), Vec::new());
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert_eq!(map_note_events(&opened), [MapNoteAction::Add("새 메모".into())]);
+
+    set_map_notes(&mut opened, notes, Vec::new());
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("3#메모0");
+    opened.click("settings-map-note-add");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        map_note_events(&opened),
+        [
+            MapNoteAction::Add("새 메모".into()),
+            MapNoteAction::Add("3#메모0".into()),
+        ]
+    );
+}
+
+#[test]
+fn past_run_note_draft_blocks_close_and_other_run_edits() {
+    use exile_app::ui::map_tracker::MapNoteAction;
+    use exile_core::map_tracker::MapRunRecord;
+
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let run = |started_at: &str, note: &str| MapRunRecord {
+        started_at: started_at.into(),
+        area_id: "MapSynthetic".into(),
+        name: "견본 지도".into(),
+        level: 80,
+        elapsed_secs: 75,
+        deaths: 0,
+        portals: 1,
+        mechanics: Vec::new(),
+        note: note.into(),
+    };
+    set_map_notes(
+        &mut opened,
+        Vec::new(),
+        vec![
+            run("2026-01-01T00:00:02Z", ""),
+            run("2026-01-01T00:00:01Z", "보스"),
+        ],
+    );
+    opened.click("settings-map-run-edit-1");
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"), "고치지 않은 편집은 닫힌다");
+    opened.events.borrow_mut().clear();
+
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_keystrokes("end");
+    opened.cx.simulate_input(" 처치");
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+
+    opened.click("settings-map-run-edit-0");
+    opened.click("settings-map-run-save");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        map_note_events(&opened),
+        [MapNoteAction::EditRun {
+            started_at: "2026-01-01T00:00:01Z".into(),
+            area_id: "MapSynthetic".into(),
+            note: "보스 처치".into(),
+        }]
+    );
 }
 
 #[test]
