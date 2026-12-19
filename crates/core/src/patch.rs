@@ -40,17 +40,25 @@ impl PatchVersion {
         Ok(PatchVersion(parts))
     }
 
+    /// The first two numbers, which name a PoE1 league. Compare leagues of either game with
+    /// [`Self::league_numbers`].
     pub fn league(&self) -> (u32, u32) {
         (self.0[0], self.0[1])
     }
 
-    /// The numbers that name a league, matching [`compare`]: two in PoE1, up to three in PoE2.
-    pub fn league_label(&self, game: Game) -> String {
+    /// The numbers that name a league: two in PoE1, up to three in PoE2. [`compare`] treats
+    /// versions with equal league numbers as hotfixes of one league.
+    pub fn league_numbers(&self, game: Game) -> &[u32] {
         let parts = match game {
             Game::Poe1 => 2,
             Game::Poe2 => 3,
         };
-        PatchVersion(self.0.iter().take(parts).copied().collect()).to_string()
+        &self.0[..parts.min(self.0.len())]
+    }
+
+    /// [`Self::league_numbers`] joined with dots.
+    pub fn league_label(&self, game: Game) -> String {
+        PatchVersion(self.league_numbers(game).to_vec()).to_string()
     }
 }
 
@@ -70,16 +78,8 @@ pub fn compare(game: Game, pack: &PatchVersion, log: &PatchVersion) -> PatchMatc
     if pack == log {
         return PatchMatch::Same;
     }
-    let same_league = match game {
-        Game::Poe1 => pack.league() == log.league(),
-        // PoE2 1.0부터는 국제판과 카카오 모두 앞 세 숫자가 같아야 핫픽스다.
-        Game::Poe2 => pack
-            .0
-            .get(..3)
-            .zip(log.0.get(..3))
-            .is_some_and(|(a, b)| a == b),
-    };
-    if same_league {
+    // PoE2 1.0부터는 국제판과 카카오 모두 앞 세 숫자가 같아야 핫픽스다.
+    if pack.league_numbers(game) == log.league_numbers(game) {
         PatchMatch::HotfixOnly
     } else {
         PatchMatch::DifferentMinor
