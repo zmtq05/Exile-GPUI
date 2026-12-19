@@ -285,6 +285,14 @@ impl PasteBackend for Fake {
         &mut self,
         accept: impl FnOnce(Option<u32>) -> bool,
     ) -> Option<(u32, Option<String>)> {
+        self.read_text_if_public_at(self.sequence, accept)
+    }
+
+    fn read_text_if_public_at(
+        &mut self,
+        expected_sequence: u32,
+        accept: impl FnOnce(Option<u32>) -> bool,
+    ) -> Option<(u32, Option<String>)> {
         if self.foreign_before_read {
             self.sequence = 7;
             *self.clipboard.lock().unwrap() = self
@@ -294,7 +302,13 @@ impl PasteBackend for Fake {
                 .is_none()
                 .then_some("replacement");
         }
-        if !accept(self.owner) {
+        if self.sequence != expected_sequence {
+            return None;
+        }
+        if !accept(self.owner)
+            || (self.owner.is_none()
+                && (self.private_copy || self.clipboard.lock().unwrap().is_none()))
+        {
             return None;
         }
         self.record(Call::ReadPublic);
@@ -691,6 +705,35 @@ fn foreign_owner_preserves_replacement_before_read_and_as_first_change() {
             );
         }
     }
+}
+
+#[test]
+fn ownerless_ritual_thread_copy_reaches_omni() {
+    let mut fake = Fake::new();
+    fake.owner = None;
+    let clip = "아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱\n--------\n중첩 개수: 1/100\n--------\n지역에 실낱을 꿰어 의식 제단을 등장시킵니다.\n--------\n전용 지도 장치에서 지도에 콘텐츠를 추가할 수 있습니다.";
+    fake.copied = Some(clip);
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Copied {
+            id: 1,
+            text: Some(clip.into())
+        }
+    );
+}
+
+#[test]
+fn ownerless_unrelated_text_is_never_used_or_restored() {
+    let mut fake = Fake::new();
+    fake.owner = None;
+    fake.copied = Some("unrelated");
+    let board = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(*board.lock().unwrap(), Some("unrelated"));
 }
 
 #[test]

@@ -932,11 +932,26 @@ fn perform_copy(
             return Ok(None);
         }
     }
-    let Some((seq, text)) =
-        backend.read_text_if_public_at(observed_seq, |owner| owner == Some(pid))
-    else {
+    // 카카오 PoE는 Ctrl+C 결과에 소유 창이 없을 수 있다.
+    let mut ownerless = false;
+    let Some((seq, text)) = backend.read_text_if_public_at(observed_seq, |owner| {
+        ownerless = owner.is_none();
+        ownerless || owner == Some(pid)
+    }) else {
         return Ok(None);
     };
+    if ownerless {
+        let mut lines = text.as_deref().unwrap_or_default().lines();
+        let item = lines.next().is_some_and(|s| s.starts_with("아이템 종류:"))
+            && lines
+                .next()
+                .is_some_and(|s| s.starts_with("아이템 희귀도: "))
+            && lines.next().is_some_and(|s| !s.is_empty())
+            && lines.any(|s| s == "--------");
+        if !item || seq != observed_seq || !backend.game_foreground(pid) {
+            return Ok(None);
+        }
+    }
     if seq == 0 || seq == seq0 {
         return Ok(None);
     }

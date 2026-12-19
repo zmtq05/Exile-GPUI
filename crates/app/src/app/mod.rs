@@ -350,6 +350,7 @@ impl OmniInput {
     }
 }
 struct OmniBarriers {
+    stash_enabled: bool,
     debug: bool,
     calibrating: bool,
     selector_open: bool,
@@ -401,6 +402,7 @@ fn route_omni_press(
     if close_menu || barriers.links_open {
         return true;
     }
+    menu.set_stash_ninja(barriers.stash_enabled);
     let id = menu.begin_omni(
         input.generation,
         profile,

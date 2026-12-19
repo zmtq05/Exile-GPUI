@@ -762,6 +762,7 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
         input,
         None,
         OmniBarriers {
+            stash_enabled: false,
             calibrating: false,
             selector_open: false,
             links_open: false,
