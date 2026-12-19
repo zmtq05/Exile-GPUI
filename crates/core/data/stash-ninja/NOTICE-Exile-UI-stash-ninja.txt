@@ -4,7 +4,10 @@ Files:
 - data/global/[stash-ninja] tabs 2.json -> tabs-poe2.json
   SHA-256: 97ad363797885428a90e3b4f93c39b3546a5b03c29390d0bdc68618ed7f7f84c
 - data/global/[stash-ninja] tabs.json -> tabs-poe1.json
-  SHA-256: 3ac7c2356506c72dacabb8b0f28501ae003fe029ae679c87ad851f23fc3dd6cd
+  SHA-256: 3ac7c2356506c72dacabb8b0f28501ae003fe029ae679c87ad851f23fc3dd6cd (upstream)
+  Modified: currency1 "blacksmith's whetstone" y 0 -> 248 (the right block's first row
+  sits level with the scroll row in game; upstream inherited the middle column's 262).
+  SHA-256 after modification: b4c546c7667dfa78dc9894efb099579b792375ddbbc8084e73c0877e69f50323
 
 MIT License
 

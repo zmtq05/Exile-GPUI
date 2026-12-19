@@ -533,3 +533,21 @@ fn poe1_overview_has_no_exalted_value() {
     let prices = parse_overview(json, Game::Poe1).unwrap();
     assert_eq!(prices["jagged-fossil"].units, [4., 0., 0.02]);
 }
+
+#[test]
+fn poe1_currency_right_block_starts_level_with_the_scroll_row() {
+    // 상류 자료는 숫돌 줄이 가운데 열(히네코라의 자물쇠, 262)의 y를 물려받는다. 게임에서는 오른쪽
+    // 묶음 첫 줄이 두루마리 줄(248)과 같은 높이라 시세 막대가 칸 아래 테두리 밖으로 내려갔다.
+    let layout = Layout::poe1();
+    let slots = tab_slots(&layout, "currency1", placement(&layout, "currency1", 1440));
+    let scroll = slot(&slots, "scroll fragment").y;
+    for name in [
+        "blacksmith's whetstone",
+        "armourer's scrap",
+        "glassblower's bauble",
+        "gemcutter's prism",
+    ] {
+        assert_eq!(slot(&slots, name).y, scroll, "{name}");
+    }
+    assert_eq!(slot(&slots, "hinekora's lock").y, 262);
+}
