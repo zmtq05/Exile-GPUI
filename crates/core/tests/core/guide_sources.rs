@@ -974,6 +974,22 @@ mod transfer {
     }
 
     #[test]
+    fn two_acts_bound_for_one_file_are_refused_without_writing() {
+        let temp = Temp::new("file-conflict");
+        temp.put("user/act-2.toml", &valid(1));
+        let text = bundle(&[(1, &valid(1)), (2, &valid(2))]);
+        assert!(matches!(
+            import(&temp, false, &text),
+            Err(ImportError::FileConflict(name)) if name == "act-2.toml"
+        ));
+        assert_eq!(
+            fs::read_to_string(temp.2.join("act-2.toml")).unwrap(),
+            valid(1)
+        );
+        assert!(!temp.2.join("act-1.toml").exists());
+    }
+
+    #[test]
     fn act_zero_is_refused_by_load_export_and_import_alike() {
         let zero = valid(1).replacen("act = 1", "act = 0", 1);
         let temp = Temp::new("act-zero");

@@ -25,7 +25,7 @@ pub const SEPARATOR: &str = "# ==== exile-gpui guide ";
 pub enum ImportError {
     NoGuide,
     DuplicateAct(u8),
-    InvalidAct,
+    FileConflict(String),
     Separators,
     Diagnostics(Vec<Diagnostic>),
     Io(String),
@@ -38,7 +38,10 @@ impl fmt::Display for ImportError {
                 "클립보드에 가이드가 없습니다. 내보낸 가이드나 막 파일 내용을 복사하세요",
             ),
             Self::DuplicateAct(act) => write!(f, "{act}막이 두 번 들어 있습니다"),
-            Self::InvalidAct => f.write_str("막 번호는 1 이상이어야 합니다"),
+            Self::FileConflict(name) => write!(
+                f,
+                "{name}에 두 막을 함께 쓸 수 없습니다. 파일 이름을 막 번호에 맞춘 뒤 다시 가져오세요"
+            ),
             Self::Separators => f.write_str(
                 "구분 줄의 막 번호나 줄 수가 내용과 맞지 않습니다. 내보낸 텍스트를 고치지 말고 그대로 붙여 넣으세요",
             ),
@@ -75,8 +78,9 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, String> {
 /// 텍스트를 검사한 뒤 막 파일로 저장하고 저장한 막 번호를 돌려준다.
 ///
 /// 지금 읽히는 다른 막과 합쳐 검사해 오류가 하나라도 있으면 아무것도 쓰지 않는다.
-/// `guide_dir`가 있으면 그 폴더에, 없으면 사용자 사본 폴더에 쓴다. 덮어쓰는 파일은
-/// 같은 폴더의 `backup/act-N.toml.<stamp>`에 먼저 복사한다.
+/// `guide_dir`가 있으면 그 폴더에, 없으면 사용자 사본 폴더에 쓴다. 지금 읽히는 파일 가운데
+/// 같은 `meta.act`인 파일이 있으면 이름이 달라도 그 이름으로 덮어쓰고, 없으면 `act-N.toml`로
+/// 쓴다. 덮어쓰는 파일은 같은 폴더의 `backup/<파일 이름>.<stamp>`에 먼저 복사한다.
 pub fn import_text(
     text: &str,
     dirs: &SourceDirs<'_>,
@@ -86,7 +90,7 @@ pub fn import_text(
 ) -> Result<Vec<u8>, ImportError> {
     let text = text.trim_start_matches('\u{feff}');
     let target_dir = dirs.guide_dir.unwrap_or(dirs.user_dir);
-    let mut imported: Vec<(GuideFile, &str)> = Vec::new();
+    let mut parsed: Vec<(GuideFile, &str)> = Vec::new();
     let mut diagnostics = Vec::new();
     for (header, chunk) in split_acts(text).ok_or(ImportError::Separators)? {
         let act = header.or_else(|| peek_act(chunk));
@@ -94,7 +98,7 @@ pub fn import_text(
             Some(act) => format!("act-{act}.toml"),
             None => "가져온 가이드".to_owned(),
         });
-        let mut file = match parse_file(&path, chunk) {
+        let file = match parse_file(&path, chunk) {
             Ok(file) => file,
             Err(errors) => {
                 diagnostics.extend(errors);
@@ -102,56 +106,74 @@ pub fn import_text(
             }
         };
         let act = file.meta.act;
-        if act == 0 {
-            return Err(ImportError::InvalidAct);
-        }
         if header.is_some_and(|header| header != act) {
             return Err(ImportError::Separators);
         }
-        if imported.iter().any(|(other, _)| other.meta.act == act) {
+        if parsed.iter().any(|(other, _)| other.meta.act == act) {
             return Err(ImportError::DuplicateAct(act));
         }
-        file.path = target_dir.join(format!("act-{act}.toml"));
-        imported.push((file, chunk));
+        parsed.push((file, chunk));
     }
     if !diagnostics.is_empty() {
         return Err(ImportError::Diagnostics(diagnostics));
     }
-    if imported.is_empty() {
+    if parsed.is_empty() {
         return Err(ImportError::NoGuide);
     }
 
-    let mut files: Vec<GuideFile> = Vec::new();
-    for resolved in resolve_all(dirs) {
-        let kept = !imported
+    // 앱은 파일 이름이 아니라 `meta.act`로 막을 정하므로 같은 막이 든 파일을 바꾼다.
+    let existing: Vec<_> = resolve_all(dirs)
+        .into_iter()
+        .map(|resolved| {
+            let read = super::read_guide_files(std::slice::from_ref(&resolved.path));
+            (resolved.name, read)
+        })
+        .collect();
+    let mut imported: Vec<(GuideFile, &str, String)> = Vec::with_capacity(parsed.len());
+    for (mut file, chunk) in parsed {
+        let act = file.meta.act;
+        let name = existing
             .iter()
-            .any(|(file, _)| format!("act-{}.toml", file.meta.act) == resolved.name);
-        if kept {
-            match super::read_guide_files(std::slice::from_ref(&resolved.path)) {
-                Ok(guide) => files.extend(guide.files),
-                Err(errors) => diagnostics.extend(errors),
-            }
+            .find(|(_, read)| {
+                read.as_ref()
+                    .is_ok_and(|guide| guide.files.iter().any(|file| file.meta.act == act))
+            })
+            .map_or_else(|| format!("act-{act}.toml"), |(name, _)| name.clone());
+        if imported.iter().any(|(_, _, other)| *other == name) {
+            return Err(ImportError::FileConflict(name));
+        }
+        file.path = target_dir.join(&name);
+        imported.push((file, chunk, name));
+    }
+    let mut files: Vec<GuideFile> = Vec::new();
+    for (name, read) in existing {
+        if imported.iter().any(|(_, _, imported)| *imported == name) {
+            continue;
+        }
+        match read {
+            Ok(guide) => files.extend(guide.files),
+            Err(errors) => diagnostics.extend(errors),
         }
     }
-    files.extend(imported.iter().map(|(file, _)| file.clone()));
+    files.extend(imported.iter().map(|(file, _, _)| file.clone()));
     diagnostics.extend(check(&Guide::new(files), pack));
     diagnostics.retain(|d| d.severity == Severity::Error);
     if !diagnostics.is_empty() {
         return Err(ImportError::Diagnostics(diagnostics));
     }
 
-    imported.sort_by_key(|(file, _)| file.meta.act);
-    let acts: Vec<u8> = imported.iter().map(|(file, _)| file.meta.act).collect();
+    imported.sort_by_key(|(file, _, _)| file.meta.act);
+    let acts: Vec<u8> = imported.iter().map(|(file, _, _)| file.meta.act).collect();
     let io = |error: io::Error| ImportError::Io(error.to_string());
     let _lock = lock_copies(copies_file).map_err(io)?;
     fs::create_dir_all(target_dir).map_err(io)?;
     let mut backups = Vec::new();
-    for act in &acts {
-        backups.push(backup(target_dir, *act, stamp)?);
+    for (_, _, name) in &imported {
+        backups.push(backup(target_dir, name, stamp)?);
     }
     let mut written = Vec::new();
     let mut result = Ok(());
-    for ((file, chunk), backup) in imported.iter().zip(&backups) {
+    for ((file, chunk, _), backup) in imported.iter().zip(&backups) {
         if let Err(error) = write_atomic(&file.path, chunk) {
             result = Err(error.to_string());
             break;
@@ -161,8 +183,8 @@ pub fn import_text(
     if result.is_ok() && dirs.guide_dir.is_none() {
         // 가져온 막은 팩 사본이 아니므로 팩 변경 알림 대상에서 뺀다.
         result = update_atomic::<GuideCopies>(copies_file, |copies| {
-            for act in &acts {
-                copies.files.remove(&format!("act-{act}.toml"));
+            for (_, _, name) in &imported {
+                copies.files.remove(name);
             }
         })
         .map(|_| ())
@@ -260,9 +282,8 @@ fn peek_act(chunk: &str) -> Option<u8> {
     None
 }
 
-fn backup(dir: &Path, act: u8, stamp: &str) -> Result<Option<PathBuf>, ImportError> {
-    let name = format!("act-{act}.toml");
-    let source = dir.join(&name);
+fn backup(dir: &Path, name: &str, stamp: &str) -> Result<Option<PathBuf>, ImportError> {
+    let source = dir.join(name);
     if !source.is_file() {
         return Ok(None);
     }
