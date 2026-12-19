@@ -9,7 +9,7 @@ use dds::{ColorFormat, Decoder, Format, ImageViewMut};
 use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
-use exile_core::{chat_macros::fast_travel_icon_destinations, game::Game};
+use exile_core::{chat_macros::fast_travel_icon_destinations, game::Game, stash_ninja::Unit};
 
 use crate::config::BuildConfig;
 use crate::staging;
@@ -48,9 +48,13 @@ struct Icon {
 }
 
 fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
-    ICON_KINDS.into_iter().map(str::to_owned).chain(
-        fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),
-    )
+    ICON_KINDS
+        .into_iter()
+        .chain(Unit::ALL.into_iter().filter_map(Unit::icon_kind))
+        .map(str::to_owned)
+        .chain(
+            fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),
+        )
 }
 
 pub(crate) fn staged_files(game: Game) -> impl Iterator<Item = String> {
@@ -311,6 +315,18 @@ mod tests {
     use exile_core::chat_macros::fast_travel_icon_path;
 
     use super::*;
+
+    #[test]
+    fn currency_icons_are_staged_where_the_app_loads_them() {
+        for game in [Game::Poe1, Game::Poe2] {
+            let staged: Vec<_> = staged_files(game).collect();
+            for unit in [Unit::Chaos, Unit::Exalted, Unit::Divine] {
+                let path = unit.icon_path().expect("화폐 단위");
+                assert!(staged.contains(&path), "{game:?} {path}");
+            }
+            assert_eq!(Unit::Trend.icon_path(), None);
+        }
+    }
 
     #[test]
     fn fast_travel_icons_are_staged_where_the_app_loads_them() {

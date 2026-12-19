@@ -39,3 +39,22 @@ fn theme_uses_the_configured_system_font_or_malgun_gothic() {
     let theme = resolve_theme(&custom, &["Spoqa Han Sans Neo".into()]);
     assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
 }
+
+#[test]
+fn stash_ninja_units_use_currency_icons_when_the_pack_has_them() {
+    use exile_core::stash_ninja::Unit;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir_all(dir.join("icons")).unwrap();
+    for unit in [Unit::Chaos, Unit::Divine] {
+        image::RgbaImage::new(2, 2)
+            .save(dir.join(unit.icon_path().unwrap()))
+            .unwrap();
+    }
+    let set = IconSet::load(dir);
+    assert!(set.currency(Unit::Chaos, gpui::px(20.)).is_some());
+    assert!(set.currency(Unit::Divine, gpui::px(20.)).is_some());
+    // 옛 팩에 없는 그림과 변동률은 글자로 대신 적는다.
+    assert!(set.currency(Unit::Exalted, gpui::px(20.)).is_none());
+    assert!(set.currency(Unit::Trend, gpui::px(20.)).is_none());
+}
