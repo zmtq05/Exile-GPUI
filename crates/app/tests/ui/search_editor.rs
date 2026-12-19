@@ -1450,6 +1450,31 @@ fn add_list_draft_survives_add_button_and_row_clicks() {
 }
 
 #[test]
+fn issue_click_opens_its_editor_and_keeps_the_add_list_draft() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.replace("search-n-max", "0");
+    editor.click("search-list-1");
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "custom");
+    editor.replace("search-new-name", "새 목록");
+    editor.click("search-issue-0");
+    assert!(!editor.shows("search-new-id"));
+    assert_eq!(editor.text("search-entry-name"), "등급");
+    editor.replace("search-n-max", "10");
+    assert!(!editor.shows("search-issue-0"));
+
+    editor.click("search-add-list");
+    assert_eq!(editor.text("search-new-id"), "custom");
+    assert_eq!(editor.text("search-new-name"), "새 목록");
+    editor.click("search-add-list-submit");
+    editor.click("search-save");
+    let parsed = editor.parsed_disk();
+    assert_eq!(parsed.lists[2].id, "custom");
+    assert_eq!(parsed.lists[2].name, "새 목록");
+}
+
+#[test]
 fn selecting_a_row_closes_an_empty_add_list_form() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-add-list");
