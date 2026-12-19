@@ -50,6 +50,12 @@ pub use unsupported::{
 
 pub use exile_core::geometry::{PhysicalPoint, PhysicalRect};
 
+#[derive(Default)]
+pub struct WgcTiming {
+    pub frame_select: Option<std::time::Duration>,
+    pub read_region: Option<std::time::Duration>,
+}
+
 /// 최상위 창 핸들(`HWND`)의 값. 스레드 사이로 옮길 수 있게 정수로 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hwnd(pub isize);

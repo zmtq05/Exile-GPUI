@@ -23,7 +23,7 @@ use windows::Win32::System::WinRT::{
 use windows::core::{HRESULT, IInspectable, Interface};
 
 use super::{CaptureError, api_error, client_size, empty_image, native};
-use crate::{Hwnd, PhysicalRect};
+use crate::{Hwnd, PhysicalRect, WgcTiming};
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
@@ -334,10 +334,22 @@ impl WgcCapturer {
     }
 
     pub fn capture(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
+        self.capture_with_timing(hwnd, region, None)
+    }
+
+    pub fn capture_with_timing(
+        &mut self,
+        hwnd: Hwnd,
+        region: PhysicalRect,
+        mut timing: Option<&mut WgcTiming>,
+    ) -> Result<Image, CaptureError> {
+        if let Some(timing) = timing.as_deref_mut() {
+            *timing = WgcTiming::default();
+        }
         if self.session.as_ref().is_some_and(Session::is_closed) {
             self.session = None;
         }
-        let result = self.capture_region(hwnd, region);
+        let result = self.capture_region(hwnd, region, timing);
         if result
             .as_ref()
             .is_err_and(|error| error.is_session_invalid())
@@ -347,7 +359,12 @@ impl WgcCapturer {
         result
     }
 
-    fn capture_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {
+    fn capture_region(
+        &mut self,
+        hwnd: Hwnd,
+        region: PhysicalRect,
+        timing: Option<&mut WgcTiming>,
+    ) -> Result<Image, CaptureError> {
         crate::winrt::initialize().map_err(api_error)?;
         let initial_client_size = client_size(hwnd, region)?;
         if let Some(image) = empty_image(region) {
@@ -361,7 +378,8 @@ impl WgcCapturer {
             self.bind(hwnd)?;
         }
         let session = self.session.as_mut().unwrap();
-        let deadline = Instant::now() + Duration::from_millis(100);
+        let selecting = Instant::now();
+        let deadline = selecting + Duration::from_millis(100);
         loop {
             let frames = std::iter::from_fn(|| session.try_next_frame().transpose());
             let mut frame =
@@ -435,7 +453,13 @@ impl WgcCapturer {
                 break;
             }
         }
-        self.read_region(hwnd, region)
+        let reading = timing.as_ref().map(|_| Instant::now());
+        let result = self.read_region(hwnd, region);
+        if let Some((timing, reading)) = timing.zip(reading) {
+            timing.read_region = Some(reading.elapsed());
+            timing.frame_select = Some(reading.duration_since(selecting));
+        }
+        result
     }
 
     fn read_region(&mut self, hwnd: Hwnd, region: PhysicalRect) -> Result<Image, CaptureError> {

@@ -46,6 +46,15 @@ pub mod capture {
         ) -> Result<Image, CaptureError> {
             match self.never {}
         }
+
+        pub fn capture_with_timing(
+            &mut self,
+            _hwnd: Hwnd,
+            _region: PhysicalRect,
+            _timing: Option<&mut crate::WgcTiming>,
+        ) -> Result<Image, CaptureError> {
+            match self.never {}
+        }
     }
 
     pub fn hdr_active(_hwnd: Hwnd) -> Result<bool, CaptureError> {
