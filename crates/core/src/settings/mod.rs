@@ -522,7 +522,26 @@ pub struct StashNinjaSettings {
     pub bookmark_text_color: String,
     #[serde(deserialize_with = "validate::hex_color")]
     pub bookmark_background_color: String,
+    /// PoE2 조각 탭과 겹치는 아이템을 커서 없이 길게 누르면 조각 탭 대신 이 전용 탭을 연다.
+    pub open_breach_tab: bool,
+    pub open_delirium_tab: bool,
+    pub open_ritual_tab: bool,
+    pub open_abyss_tab: bool,
 }
+
+impl StashNinjaSettings {
+    /// 조각 탭과 겹치는 아이템을 이 전용 탭(배치 자료의 탭 ID)으로 열지.
+    pub fn opens_dedicated_tab(&self, tab: &str) -> bool {
+        match tab {
+            "breach" => self.open_breach_tab,
+            "delirium" => self.open_delirium_tab,
+            "ritual" => self.open_ritual_tab,
+            "abyss" => self.open_abyss_tab,
+            _ => false,
+        }
+    }
+}
+
 impl Default for StashNinjaSettings {
     fn default() -> Self {
         Self {
@@ -537,6 +556,10 @@ impl Default for StashNinjaSettings {
             background_color: "00CC00".into(),
             bookmark_text_color: "000000".into(),
             bookmark_background_color: "00CCCC".into(),
+            open_breach_tab: false,
+            open_delirium_tab: false,
+            open_ritual_tab: false,
+            open_abyss_tab: false,
         }
     }
 }
@@ -745,7 +768,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 87] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 91] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -801,6 +824,10 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         StashNinjaBackgroundColor => background_color: Text,
         StashNinjaBookmarkTextColor => bookmark_text_color: Text,
         StashNinjaBookmarkBackgroundColor => bookmark_background_color: Text,
+        StashNinjaOpenBreachTab => open_breach_tab: Flag,
+        StashNinjaOpenDeliriumTab => open_delirium_tab: Flag,
+        StashNinjaOpenRitualTab => open_ritual_tab: Flag,
+        StashNinjaOpenAbyssTab => open_abyss_tab: Flag,
     },
     paths {
         GameDir => game_dir: Text,
@@ -916,6 +943,10 @@ impl SettingKey {
             Self::StashNinjaBackgroundColor => "배지 배경 색",
             Self::StashNinjaBookmarkTextColor => "북마크 글자 색",
             Self::StashNinjaBookmarkBackgroundColor => "북마크 배경 색",
+            Self::StashNinjaOpenBreachTab => "균열 탭",
+            Self::StashNinjaOpenDeliriumTab => "환영 탭",
+            Self::StashNinjaOpenRitualTab => "의식 탭",
+            Self::StashNinjaOpenAbyssTab => "심연 탭",
             Self::LayoutScale => "지역 배치도 크기",
             Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",

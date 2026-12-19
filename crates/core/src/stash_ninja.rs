@@ -194,11 +194,12 @@ pub fn local_name<'a>(items: &'a Items, english: &'a str) -> &'a str {
 }
 
 /// 오버레이에 그릴 칸. 하위 탭 버튼은 늘 보이고, 아이템 칸은 프로필을 통과하거나 북마크해야
-/// 한다(`marked`는 아이템 이름을 받는다). 커서가 아이템 칸 위에 있으면 그 칸만 남긴다(상류 `hidden`).
+/// 한다(`marked`는 아이템 이름을 받는다). 프로필이 켜져 있으면 시세 없는 칸도 회색으로 보인다.
+/// 커서가 아이템 칸 위에 있으면 그 칸만 남긴다(상류 `hidden`).
 pub fn visible_slots(
     slots: &[Slot],
     profile: Option<&Profile>,
-    price: impl Fn(&str) -> Price,
+    price: impl Fn(&str) -> Result<Price, NoPrice>,
     marked: impl Fn(&str) -> bool,
     hover: Option<usize>,
 ) -> Vec<usize> {
@@ -210,7 +211,11 @@ pub fn visible_slots(
             SlotKind::Button { .. } => hover_item.is_none(),
             SlotKind::Item { name, ninja_id } => {
                 hover_item.is_none_or(|h| h == i)
-                    && (marked(name) || profile.is_some_and(|p| p.passes(&price(ninja_id))))
+                    && (marked(name)
+                        || profile.is_some_and(|p| {
+                            // 시세 없는 칸은 걸러지지 않고 회색 "–"로 남는다.
+                            price(ninja_id).ok().is_none_or(|price| p.passes(&price))
+                        }))
             }
         })
         .map(|(i, _)| i)
@@ -631,7 +636,16 @@ fn round_to(value: f64, decimals: i32) -> f64 {
     (value * factor).round() / factor
 }
 
-/// 칸 하나의 시세. 모르는 칸은 모두 0이다(상류 `"0, 0, 0"`).
+/// 시세를 모르는 까닭. 0원과 구분해 회색 "–"로 보이고 프로필·합계에서 뺀다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoPrice {
+    /// 받은 시세 목록에 이 칸이 없다.
+    NotListed,
+    /// 이 리그의 시세를 아직 받지 못했다(받는 중이거나 실패).
+    NotFetched,
+}
+
+/// 칸 하나의 시세.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Price {
     /// 카오스, 엑잘, 디바인.
@@ -782,14 +796,16 @@ impl PriceCache {
         entry.fetched_unix_secs = now.saturating_sub(FAILED_AGE_SECS);
     }
 
-    /// 이 리그의 시세만 돌려준다. 없으면 0.
-    pub fn price(&self, group: &str, league: &str, ninja_id: &str) -> Price {
-        self.groups
+    /// 이 리그의 시세만 돌려준다. 받은 묶음에 칸이 없으면 `NotListed`, 이 리그의 묶음을
+    /// 아직 받지 못했으면 `NotFetched`다(상류는 둘 다 0으로 둔다).
+    pub fn price(&self, group: &str, league: &str, ninja_id: &str) -> Result<Price, NoPrice> {
+        let prices = self
+            .groups
             .get(group)
-            .filter(|g| g.league == league)
-            .and_then(|g| g.prices.get(ninja_id))
-            .cloned()
-            .unwrap_or_default()
+            .filter(|g| g.league == league && !g.prices.is_empty())
+            .map(|g| &g.prices)
+            .ok_or(NoPrice::NotFetched)?;
+        prices.get(ninja_id).cloned().ok_or(NoPrice::NotListed)
     }
 }
 

@@ -77,6 +77,24 @@ pub(super) struct AnointsOmni<'a> {
     pub(super) recipes: Option<&'a AnointDatabase>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Unsupported {
+    Item,
+    /// 데이터 팩에 없는 가공 젬을 길게 눌렀다.
+    Gem,
+}
+
+impl Unsupported {
+    /// 데이터 팩은 앱이 스스로 받으므로 사용자에게 팩을 말하지 않는다.
+    fn notice(self) -> UiNotice {
+        let text = match self {
+            Self::Item => "미지원 아이템",
+            Self::Gem => "미지원 젬",
+        };
+        UiNotice::new("omni-unsupported", text, NoticeLevel::Info)
+    }
+}
+
 pub(super) enum Decision<C> {
     Wait,
     WaitForHold,
@@ -96,6 +114,8 @@ pub(super) enum Decision<C> {
         report: MapReport,
         links: ItemMenu,
     },
+    /// 아이템 글이지만 보여 줄 것이 없다. 아무 반응이 없으면 키가 안 먹힌 것처럼 보여 알린다.
+    Unsupported(Unsupported),
     None,
     Tree,
     RuneNinja,
@@ -131,7 +151,7 @@ pub(super) fn decide_by<'p, C>(
                                 GemItem::Cut(Some(gem)) => {
                                     Decision::Gem(LinkTarget::Cut(gem.clone()))
                                 }
-                                GemItem::Cut(None) => Decision::None,
+                                GemItem::Cut(None) => Decision::Unsupported(Unsupported::Gem),
                                 GemItem::Uncut { kind, .. } => {
                                     Decision::Gem(LinkTarget::Uncut(*kind))
                                 }
@@ -201,12 +221,12 @@ pub(super) fn decide_by<'p, C>(
                     && menu.stats.is_empty()
                     && menu.mods.is_empty()
                 {
-                    Decision::None
+                    Decision::Unsupported(Unsupported::Item)
                 } else {
                     Decision::ItemMenu(menu)
                 };
             }
-            Err(NotParsed::Unresolved) => return Decision::None,
+            Err(NotParsed::Unresolved) => return Decision::Unsupported(Unsupported::Item),
             Err(NotParsed::NotItem) => {}
         }
     }
@@ -584,6 +604,7 @@ impl MenuState {
             | Decision::ItemMenu(_)
             | Decision::MapInfo { .. }
             | Decision::StashNinja(_)
+            | Decision::Unsupported(_)
             | Decision::None => false,
         };
         if revalidate
@@ -636,6 +657,7 @@ impl MenuState {
             Decision::AnointsStock { tier, count } => MenuEffect::AnointsStock { tier, count },
             Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
             Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
+            Decision::Unsupported(kind) => MenuEffect::Notice(kind.notice()),
             Decision::None => MenuEffect::None,
             Decision::RuneNinja => {
                 let Some(CaptureResult::RuneNinja(capture)) = press.join.capture else {

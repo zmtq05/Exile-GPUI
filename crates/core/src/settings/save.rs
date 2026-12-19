@@ -145,6 +145,10 @@ text_color = "000000"
 background_color = "00CC00"
 bookmark_text_color = "000000"
 bookmark_background_color = "00CCCC"
+open_breach_tab = false     # 조각 탭과 겹치는 아이템을 균열 탭으로 열기 (PoE2)
+open_delirium_tab = false   # 환영 탭으로 열기
+open_ritual_tab = false     # 의식 탭으로 열기
+open_abyss_tab = false      # 심연 탭으로 열기
 
 [app]
 auto_close_minutes = 0

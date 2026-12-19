@@ -278,6 +278,10 @@ fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
         (StashNinjaBookmarkBackgroundColor, Text(v)) => {
             pending.stash_ninja.bookmark_background_color = v
         }
+        (StashNinjaOpenBreachTab, Bool(v)) => pending.stash_ninja.open_breach_tab = v,
+        (StashNinjaOpenDeliriumTab, Bool(v)) => pending.stash_ninja.open_delirium_tab = v,
+        (StashNinjaOpenRitualTab, Bool(v)) => pending.stash_ninja.open_ritual_tab = v,
+        (StashNinjaOpenAbyssTab, Bool(v)) => pending.stash_ninja.open_abyss_tab = v,
         (GameDir, Text(path)) => pending.paths.game_dir = path,
         (LogFile, Text(path)) => pending.paths.log_file = path,
         (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,

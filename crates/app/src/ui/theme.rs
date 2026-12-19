@@ -115,6 +115,9 @@ pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
 pub const STASH_TREND_UP: Rgba = color(0x00FF00);
 pub const STASH_TREND_DOWN: Rgba = color(0xFF0000);
 pub const STASH_WHITE: Rgba = color(0xFFFFFF);
+/// 시세 없는 칸의 흐린 회색 배지: 바탕과 글자.
+pub const STASH_NO_PRICE_FILL: Rgba = color(0x5A5A5A);
+pub const STASH_NO_PRICE_TEXT: Rgba = color(0xD0D0D0);
 /// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
 pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);

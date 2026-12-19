@@ -632,6 +632,30 @@ impl SettingsWindow {
                 ),
             );
         }
+        // PoE2만 조각 탭과 전용 탭에 함께 있는 아이템이 있다. 꺼 두면 게임처럼 조각 탭을 연다.
+        let dedicated = (!self.poe1).then(|| {
+            let mut rows = vec![
+                widgets::settings_card_row(theme, scale).child("겹치는 아이템을 전용 탭으로 열기"),
+                Self::stash_note(
+                    "조각 탭에도 있는 아이템을 Omni 키로 길게 누를 때 엽니다. 끄면 조각 탭을 엽니다.",
+                    theme,
+                    scale,
+                ),
+            ];
+            rows.extend(
+                [
+                    (StashNinjaOpenBreachTab, s.open_breach_tab),
+                    (StashNinjaOpenDeliriumTab, s.open_delirium_tab),
+                    (StashNinjaOpenRitualTab, s.open_ritual_tab),
+                    (StashNinjaOpenAbyssTab, s.open_abyss_tab),
+                ]
+                .into_iter()
+                .map(|(key, value)| {
+                    self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
+                }),
+            );
+            rows
+        });
         let dim = |card: Div| {
             card.flex_shrink_0()
                 .when(!enabled, |card| card.opacity(0.55))
@@ -643,6 +667,9 @@ impl SettingsWindow {
             .child(self.module_switch(StashNinjaEnabled, enabled, scale, cx))
             .child(dim(widgets::settings_card_rows(rows, theme, scale)))
             .child(dim(widgets::settings_card_rows(display, theme, scale)))
+            .when_some(dedicated, |section, rows| {
+                section.child(dim(widgets::settings_card_rows(rows, theme, scale)))
+            })
             .when(self.edits.pending.base().stash_ninja.enabled, |section| {
                 section.child(self.stash_tab_settings(scale, cx))
             })

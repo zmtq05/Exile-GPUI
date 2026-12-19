@@ -7,7 +7,7 @@ use exile_core::{
     geometry::PhysicalRect,
     settings::OverlayKind,
     stash_ninja::{
-        Unit,
+        NoPrice, Unit,
         view::{BookmarkPanel, Detail, Frame, ProfileCell},
     },
 };
@@ -21,6 +21,14 @@ fn unit_label(unit: Unit) -> &'static str {
         Unit::Exalted => "엑잘",
         Unit::Divine => "디바인",
         Unit::Trend => "%",
+    }
+}
+
+/// 시세 상자에 적는 시세 없는 까닭.
+fn no_price_text(missing: NoPrice) -> &'static str {
+    match missing {
+        NoPrice::NotListed => "시세 없음 (poe.ninja에 없음)",
+        NoPrice::NotFetched => "시세 없음 (받기 실패)",
     }
 }
 
@@ -172,7 +180,10 @@ impl View {
             .bg(background)
             .border_1()
             .border_color(theme::STASH_WHITE)
-            .child(values);
+            .child(values)
+            .when_some(d.missing, |body, missing| {
+                body.child(no_price_text(missing))
+            });
         if !d.trend.is_empty() {
             let height = row * d.values.len() as i32 - pad;
             body = body
@@ -307,18 +318,20 @@ impl Render for View {
         }
         for b in &f.badges {
             let (text, fill) = if b.bookmarked {
-                (f.bookmark_text_color, f.bookmark_fill_color)
+                (rgb(f.bookmark_text_color), rgb(f.bookmark_fill_color))
+            } else if b.missing {
+                (theme::STASH_NO_PRICE_TEXT, theme::STASH_NO_PRICE_FILL)
             } else {
-                (f.text_color, f.fill_color)
+                (rgb(f.text_color), rgb(f.fill_color))
             };
             root = root.child(
                 self.boxed(b.x, b.y, b.width, small)
                     .border_color(theme::INK)
                     .bg(Rgba {
                         a: background.a,
-                        ..rgb(fill)
+                        ..fill
                     })
-                    .text_color(rgb(text))
+                    .text_color(text)
                     .flex()
                     .items_center()
                     .justify_end()

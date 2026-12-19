@@ -115,8 +115,17 @@ pub(crate) fn pick_tab(
     height: i32,
     controller: bool,
     config: &Config,
+    dedicated: impl Fn(&str) -> bool,
 ) -> Option<usize> {
-    view::pick_tab(layout(game), name, cursor, height, controller, config)
+    view::pick_tab(
+        layout(game),
+        name,
+        cursor,
+        height,
+        controller,
+        config,
+        dedicated,
+    )
 }
 
 #[cfg(test)]
