@@ -204,6 +204,30 @@ fn poe2_rejects_bandit_and_library_predicates() {
 }
 
 #[test]
+fn when_diagnostics_point_at_their_condition() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+    let text = doc(
+        "3.29",
+        &format!("{OK_BODY}\nwhen = {{ bandit = [\"none\"], library = false }}"),
+    );
+    let line = line_containing(&text, "when =");
+    let when = text.lines().nth(line as usize - 1).unwrap();
+    let diagnostics = check(&inline(&text), &pack);
+    for (condition, value) in [("bandit", "[\"none\"]"), ("library", "false")] {
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| d.message.contains(condition))
+            .unwrap();
+        assert_eq!(
+            (diagnostic.line, diagnostic.column),
+            (line, when.find(value).unwrap() as u32 + 1),
+            "{condition}"
+        );
+    }
+}
+
+#[test]
 fn inline_baseline_is_clean() {
     assert_eq!(check_inline(&doc("3.29", OK_BODY)), Vec::new());
 }
