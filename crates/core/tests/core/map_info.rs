@@ -109,7 +109,13 @@ fn recognizes_overlapping_map_mods_on_the_same_line() {
             .iter()
             .map(|modifier| (modifier.id, modifier.raw_line.as_str()))
             .collect::<Vec<_>>(),
-        [("boss_possessed", both), ("boss_twinned", both)]
+        [
+            (
+                "boss_possessed",
+                format!("{both}\nUnique Bosses are Possessed").as_str()
+            ),
+            ("boss_twinned", both)
+        ]
     );
     assert_eq!(report.explicit_lines, 3);
     assert_eq!(report.unknown_mods, ["Unrecognized bonus"]);
@@ -210,7 +216,7 @@ Maps can only be used once.";
     );
     assert_eq!(
         report.mods[1].raw_line,
-        "Monsters have +41% to Critical Strike Multiplier"
+        "Monsters have +41% to Critical Strike Multiplier\nMonsters have 300% increased Critical Strike Chance"
     );
     assert_eq!(report.critical_count(), 2);
     assert_eq!(report.warn_count(), 1);
@@ -322,6 +328,46 @@ fn every_regular_poe1_map_mod_line_is_recognized() {
         })
         .collect();
     assert!(unknown.is_empty(), "{unknown:#?}");
+}
+
+#[test]
+fn every_distinct_line_of_a_rule_is_kept() {
+    for (clip, id, kept) in [
+        (
+            "몬스터의 카오스 저항 +25%\n몬스터의 원소 저항 +40%",
+            "monster_res",
+            "몬스터의 카오스 저항 +25%\n몬스터의 원소 저항 +40%",
+        ),
+        (
+            "몬스터가 86%의 추가 물리 피해를 화염 속성으로 가함\n몬스터가 물리 피해의 23(21-25)%를 추가 카오스 피해로 획득",
+            "extra_dmg",
+            "몬스터가 86%의 추가 물리 피해를 화염 속성으로 가함\n몬스터가 물리 피해의 23(21-25)%를 추가 카오스 피해로 획득",
+        ),
+        (
+            "+25% Monster Chaos Resistance\n+40% Monster Elemental Resistances\n+25% Monster Chaos Resistance",
+            "monster_res",
+            "+25% Monster Chaos Resistance\n+40% Monster Elemental Resistances",
+        ),
+    ] {
+        let report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
+        let modifier = report.mods.iter().find(|m| m.id == id).expect(clip);
+        assert_eq!(modifier.raw_line, kept);
+    }
+}
+
+#[test]
+fn unique_monster_shrine_buff_is_not_a_rare_monster_mod() {
+    for line in [
+        "고유 몬스터가 무작위 성소 버프 1개 보유",
+        "Unique Monsters have a random Shrine Buff",
+    ] {
+        let report = parse_map(&map(), line, &MapInfoSettings::default()).unwrap();
+        assert_eq!(
+            report.mods.iter().map(|m| m.id).collect::<Vec<_>>(),
+            ["unique_shrine_buff"],
+            "{line}"
+        );
+    }
 }
 
 #[test]
