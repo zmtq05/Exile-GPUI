@@ -252,7 +252,7 @@ impl Theme {
     }
 
     /// The overlay background with `amount` of `tint` mixed in, keeping the
-    /// overlay opacity so a tinted control never shows the game through it.
+    /// configured overlay opacity.
     pub fn tint(&self, tint: Rgba, amount: f32) -> Rgba {
         let background = self.background();
         Rgba {
