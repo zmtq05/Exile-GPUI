@@ -1,0 +1,432 @@
+# PoE1 일반 지도 모드 줄. 출처: RePoE 추출본(게임 데이터 Grinding Gear Games 소유).
+# RePoE 커밋: d106df2. 만든 도구: tools/map-mods/poe1_lines.py
+고유 몬스터가 무작위 성소 버프 1개 보유
+고유 보스가 사로잡힘
+고유 보스가 주는 피해 15% 증가
+고유 보스가 주는 피해 20% 증가
+고유 보스가 주는 피해 25% 증가
+고유 보스의 공격 및 시전 속도 20% 증가
+고유 보스의 공격 및 시전 속도 25% 증가
+고유 보스의 공격 및 시전 속도 30% 증가
+고유 보스의 생명력 25% 증가
+고유 보스의 생명력 30% 증가
+고유 보스의 생명력 35% 증가
+고유 보스의 효과 범위 45% 증가
+고유 보스의 효과 범위 55% 증가
+고유 보스의 효과 범위 70% 증가
+동료에게 영향을 주는 플레이어의 오라 스킬이 적에게도 영향을 줌
+메이븐이 모든 보스를 한꺼번에 내보냄
+메이븐이 플레이어를 방해함
+모든 몬스터의 적중 피해가 항상 점화 유발
+몬스터 기절 면역
+몬스터 도발 면역
+몬스터 피해 14% 증가
+몬스터 피해 18% 증가
+몬스터 피해 22% 증가
+몬스터 피해 30% 증가
+몬스터 피해가 15%의 원소 저항 관통
+몬스터가 20%의 확률로 중독, 꿰뚫기, 출혈 회피
+몬스터가 30%의 확률로 원소 상태 이상 긴급회피
+몬스터가 35%의 확률로 중독, 꿰뚫기, 출혈 회피
+몬스터가 50%의 추가 물리 피해를 냉기 속성으로 가함
+몬스터가 50%의 추가 물리 피해를 번개 속성으로 가함
+몬스터가 50%의 추가 물리 피해를 화염 속성으로 가함
+몬스터가 50%의 확률로 원소 상태 이상 긴급회피
+몬스터가 50%의 확률로 중독, 꿰뚫기, 출혈 회피
+몬스터가 70%의 추가 물리 피해를 냉기 속성으로 가함
+몬스터가 70%의 추가 물리 피해를 번개 속성으로 가함
+몬스터가 70%의 추가 물리 피해를 화염 속성으로 가함
+몬스터가 70%의 확률로 원소 상태 이상 긴급회피
+몬스터가 90%의 추가 물리 피해를 냉기 속성으로 가함
+몬스터가 90%의 추가 물리 피해를 번개 속성으로 가함
+몬스터가 90%의 추가 물리 피해를 화염 속성으로 가함
+몬스터가 공격 명중 시 힘줄 절단 유발
+몬스터가 명중 시 15%의 확률로 점화, 동결, 감전 유발
+몬스터가 명중 시 20%의 확률로 점화, 동결, 감전 유발
+몬스터가 명중 시 2초 동안 위축 유발
+몬스터가 명중 시 격분 충전 획득
+몬스터가 명중 시 권능 충전 획득
+몬스터가 명중 시 권능, 격분, 인내 충전 강탈
+몬스터가 명중 시 실명 유발
+몬스터가 명중 시 인내 충전 획득
+몬스터가 명중 시 점화, 동결, 감전 유발
+몬스터가 명중 시 탐욕스러운 덩굴 2개 유발
+몬스터가 물리 피해의 180%를 추가 무작위 원소 피해로 획득
+몬스터가 물리 피해의 21%를 추가 카오스 피해로 획득
+몬스터가 물리 피해의 31%를 추가 카오스 피해로 획득
+몬스터가 물리 피해의 80%를 추가 카오스 피해로 획득
+몬스터가 사술 방지 보유
+몬스터가 주는 모든 피해가 점화, 동결, 감전 유발 가능
+몬스터가 최대 생명력의 20%를 추가 에너지 보호막 최대치로 획득
+몬스터가 최대 생명력의 30%를 추가 에너지 보호막 최대치로 획득
+몬스터가 최대 생명력의 40%를 추가 에너지 보호막 최대치로 획득
+몬스터가 최대 생명력의 70%를 추가 에너지 보호막 최대치로 획득
+몬스터가 치명타로 받는 추가 피해 25% 감소
+몬스터가 치명타로 받는 추가 피해 31% 감소
+몬스터가 치명타로 받는 추가 피해 35% 감소
+몬스터가 치명타로 받는 추가 피해 36% 감소
+몬스터가 투사체 2개 추가 발사
+몬스터가 피격 시 인내 충전 획득
+몬스터는 흡수 대상이 되지 않음
+몬스터에게 걸리는 저주 효과 25% 감폭
+몬스터에게 걸리는 저주 효과 40% 감폭
+몬스터에게 걸리는 저주 효과 60% 감폭
+몬스터에게 적용되는 디버프가 100% 더 빠르게 만료됨
+몬스터의 격분 충전 최대치 +1
+몬스터의 공격 명중 시 중독
+몬스터의 공격 속도 20% 증가
+몬스터의 공격 속도 25% 증가
+몬스터의 공격 속도 35% 증가
+몬스터의 공격 피해 막기 확률 +50%
+몬스터의 공격이 명중 시 25%의 확률로 꿰뚫음
+몬스터의 공격이 명중 시 40%의 확률로 꿰뚫음
+몬스터의 공격이 명중 시 60%의 확률로 꿰뚫음
+몬스터의 권능 충전 최대치 +1
+몬스터의 동작 속도가 기본 수치 밑으로 내려가지 않음
+몬스터의 모든 명중 피해가 중독 유발 가능
+몬스터의 물리 피해 감소 +20%
+몬스터의 물리 피해 감소 +30%
+몬스터의 물리 피해 감소 +40%
+몬스터의 물리 피해 감소 +50%
+몬스터의 생명력 15% 증폭
+몬스터의 생명력 20% 증폭
+몬스터의 생명력 25% 증폭
+몬스터의 생명력 30% 증폭
+몬스터의 생명력 40% 증폭
+몬스터의 생명력 90% 증폭
+몬스터의 스킬 2회 추가 연쇄
+몬스터의 스킬 3회 추가 연쇄
+몬스터의 시전 속도 20% 증가
+몬스터의 시전 속도 25% 증가
+몬스터의 시전 속도 35% 증가
+몬스터의 원소 저항 +20%
+몬스터의 원소 저항 +30%
+몬스터의 원소 저항 +40%
+몬스터의 원소 저항 +55%
+몬스터의 이동 속도 15% 증가
+몬스터의 이동 속도 20% 증가
+몬스터의 이동 속도 25% 증가
+몬스터의 이동 속도가 기본 수치 밑으로 내려가지 않음
+몬스터의 인내 충전 최대치 +1
+몬스터의 정확도 30% 증가
+몬스터의 정확도 40% 증가
+몬스터의 정확도 50% 증가
+몬스터의 주문 명중 시 이동 방해 유발
+몬스터의 주문 피해 억제 확률 +100%
+몬스터의 주문 피해 억제 확률 +30%
+몬스터의 주문 피해 억제 확률 +45%
+몬스터의 주문 피해 억제 확률 +60%
+몬스터의 중독 지속시간 100% 증가
+몬스터의 치명타 피해 배율 +30%
+몬스터의 치명타 피해 배율 +36%
+몬스터의 치명타 피해 배율 +41%
+몬스터의 치명타 피해 배율 +70%
+몬스터의 치명타 확률 160% 증가
+몬스터의 치명타 확률 260% 증가
+몬스터의 치명타 확률 360% 증가
+몬스터의 치명타 확률 650% 증가
+몬스터의 카오스 저항 +15%
+몬스터의 카오스 저항 +20%
+몬스터의 카오스 저항 +25%
+몬스터의 카오스 저항 +35%
+몬스터의 투사체가 지형과 충돌 시 연쇄 가능
+몬스터의 효과 범위 100% 증가
+몬스터의 효과 범위 45% 증가
+몬스터의 효과 범위 70% 증가
+지도 보스가 결합 보스 대동
+지역 내 희귀 몬스터가 사망 시 일시적으로 부활
+지역 내 희귀 몬스터가 쉐이퍼의 손길에 닿음
+지역에 20%만큼 피해가 증가한 감전 지대 존재
+지역에 35%만큼 피해가 증가한 감전 지대 존재
+지역에 50%만큼 피해가 증가한 감전 지대 존재
+지역에 미궁 위해 요소 등장
+지역에 불안정한 촉수 마귀 등장
+지역에 신성화 지대 존재
+지역에 얼음 지대 존재
+지역에 용암 지대 존재
+지역에 움직이며 무작위 징표를 유발하는 징표 찍힌 지대 여러 개 등장
+지역에 작열의 총주교의 룬 등장
+지역에 질식의 구체 등장
+지역에 훼손된 지대 존재
+지역에서 발견하는 실낱 35% 증폭
+지역에서 발견하는 실낱 36% 증폭
+지역에서 발견하는 실낱 53% 증폭
+지역에서 발견하는 실낱 60% 증폭
+지역에서 발견하는 지도 35% 증폭
+지역에서 발견하는 지도 40% 증폭
+지역에서 발견하는 화폐 45% 증폭
+지역에서 발견하는 화폐 47% 증폭
+지역에서 발견하는 화폐 64% 증폭
+플레이어가 노출 유발 불가
+플레이어가 방지하는 억제된 주문 피해 -10%
+플레이어가 방지하는 억제된 주문 피해 -15%
+플레이어가 방지하는 억제된 주문 피해 -20%
+플레이어가 비-저주 오라 스킬로 받는 효과 25% 감소
+플레이어가 비-저주 오라 스킬로 받는 효과 40% 감소
+플레이어가 비-저주 오라 스킬로 받는 효과 60% 감소
+플레이어가 생명력, 마나 또는 에너지 보호막 재생 불가
+플레이어가 쇠약화 저주에 걸림
+플레이어가 시간의 사슬 저주에 걸림
+플레이어가 원소 약화 저주에 걸림
+플레이어가 취약성 저주에 걸림
+플레이어가 플라스크 사용 시 유성의 대상이 됨
+플레이어들이 피얼룩 톱날에 습격당함
+플레이어에게 적용되는 버프가 100% 더 빠르게 만료됨
+플레이어에게 적용되는 버프가 30% 더 빠르게 만료됨
+플레이어에게 적용되는 버프가 50% 더 빠르게 만료됨
+플레이어에게 적용되는 버프가 70% 더 빠르게 만료됨
+플레이어에게 적용되는 플라스크 효과 40% 감폭
+플레이어의 막기 확률 20% 감소
+플레이어의 막기 확률 30% 감소
+플레이어의 막기 확률 40% 감소
+플레이어의 모든 저항 최대치 -12%
+플레이어의 모든 저항 최대치 -20%
+플레이어의 모든 저항 최대치 -8%
+플레이어의 방어도 20% 감폭
+플레이어의 방어도 25% 감폭
+플레이어의 방어도 30% 감폭
+플레이어의 방어력 30% 감폭
+플레이어의 생명력 및 에너지 보호막 회복 속도 20% 감폭
+플레이어의 생명력 및 에너지 보호막 회복 속도 40% 감폭
+플레이어의 생명력 및 에너지 보호막 회복 속도 60% 감폭
+플레이어의 재사용 대기시간 회복 속도 20% 감폭
+플레이어의 재사용 대기시간 회복 속도 30% 감폭
+플레이어의 재사용 대기시간 회복 속도 40% 감폭
+플레이어의 정확도 15% 감폭
+플레이어의 정확도 20% 감폭
+플레이어의 정확도 25% 감폭
+플레이어의 플라스크 충전량 30% 감소
+플레이어의 플라스크 충전량 40% 감소
+플레이어의 플라스크 충전량 50% 감소
+플레이어의 효과 범위 15% 감폭
+플레이어의 효과 범위 20% 감폭
+플레이어의 효과 범위 25% 감폭
+플레이어의 효과 범위 30% 감폭
+흡수로 인한 플레이어의 초당 총 생명력, 마나, 에너지 보호막 회복량 최대치 60% 감소
+희귀 몬스터 수 35% 증가
+희귀 몬스터가 각각 속성 1개 추가 보유
+희귀 몬스터가 물리 가시를 보유하고 1500의 물리 피해 반사
+희귀 몬스터가 물리 가시를 보유하고 400의 물리 피해 반사
+희귀 몬스터가 물리 가시를 보유하고 600의 물리 피해 반사
+희귀 몬스터가 물리 가시를 보유하고 800의 물리 피해 반사
+희귀 몬스터가 사망 시 25%의 확률로 분쇄됨
+희귀 몬스터가 원소 가시를 보유하고 1200의 원소 피해 반사
+희귀 몬스터가 원소 가시를 보유하고 1500의 원소 피해 반사
+희귀 몬스터가 원소 가시를 보유하고 2500의 원소 피해 반사
+희귀 몬스터가 원소 가시를 보유하고 900의 원소 피해 반사
+희귀 몬스터가 폭발성 중심부 보유
++15% Monster Chaos Resistance
++20% Monster Chaos Resistance
++20% Monster Elemental Resistances
++20% Monster Physical Damage Reduction
++25% Monster Chaos Resistance
++30% Monster Elemental Resistances
++30% Monster Physical Damage Reduction
++30% to Monster Critical Strike Multiplier
++35% Monster Chaos Resistance
++36% to Monster Critical Strike Multiplier
++40% Monster Elemental Resistances
++40% Monster Physical Damage Reduction
++41% to Monster Critical Strike Multiplier
++50% Monster Physical Damage Reduction
++55% Monster Elemental Resistances
++70% to Monster Critical Strike Multiplier
+14% increased Monster Damage
+15% increased Monster Movement Speed
+15% more Monster Life
+18% increased Monster Damage
+20% increased Monster Attack Speed
+20% increased Monster Cast Speed
+20% increased Monster Movement Speed
+20% more Monster Life
+22% increased Monster Damage
+25% chance for Rare Monsters to Fracture on death
+25% increased Monster Attack Speed
+25% increased Monster Cast Speed
+25% increased Monster Movement Speed
+25% less effect of Curses on Monsters
+25% more Monster Life
+30% increased Monster Damage
+30% more Monster Life
+35% increased Monster Attack Speed
+35% increased Monster Cast Speed
+35% increased number of Rare Monsters
+35% more Maps found in Area
+35% more Threads found in Area
+36% more Threads found in Area
+40% less effect of Curses on Monsters
+40% more Maps found in Area
+40% more Monster Life
+45% more Currency found in Area
+47% more Currency found in Area
+53% more Threads found in Area
+60% less effect of Curses on Monsters
+60% more Threads found in Area
+64% more Currency found in Area
+90% more Monster Life
+All Damage from Monsters' Hits can Poison
+All Monster Damage can Ignite, Freeze and Shock
+All Monster Damage from Hits always Ignites
+Area contains Drowning Orbs
+Area contains Labyrinth Hazards
+Area contains Runes of the Searing Exarch
+Area contains Unstable Tentacle Fiends
+Area contains patches of moving Marked Ground, inflicting random Marks
+Area has patches of Burning Ground
+Area has patches of Chilled Ground
+Area has patches of Consecrated Ground
+Area has patches of Shocked Ground which increase Damage taken by 20%
+Area has patches of Shocked Ground which increase Damage taken by 35%
+Area has patches of Shocked Ground which increase Damage taken by 50%
+Area has patches of desecrated ground
+Auras from Player Skills which affect Allies also affect Enemies
+Buffs on Players expire 100% faster
+Buffs on Players expire 30% faster
+Buffs on Players expire 50% faster
+Buffs on Players expire 70% faster
+Debuffs on Monsters expire 100% faster
+Map Boss is accompanied by a Synthesis Boss
+Maven releases all Bosses at once
+Monster Damage Penetrates 15% Elemental Resistances
+Monsters Blind on Hit
+Monsters Hinder on Hit with Spells
+Monsters Ignite, Freeze and Shock on Hit
+Monsters Inflict Withered for 2 seconds on Hit
+Monsters Maim on Hit with Attacks
+Monsters Poison on Hit
+Monsters are Hexproof
+Monsters cannot be Leeched from
+Monsters cannot be Stunned
+Monsters cannot be Taunted
+Monsters deal 50% extra Physical Damage as Cold
+Monsters deal 50% extra Physical Damage as Fire
+Monsters deal 50% extra Physical Damage as Lightning
+Monsters deal 70% extra Physical Damage as Cold
+Monsters deal 70% extra Physical Damage as Fire
+Monsters deal 70% extra Physical Damage as Lightning
+Monsters deal 90% extra Physical Damage as Cold
+Monsters deal 90% extra Physical Damage as Fire
+Monsters deal 90% extra Physical Damage as Lightning
+Monsters fire 2 additional Projectiles
+Monsters gain 180% of their Physical Damage as Extra Damage of a random Element
+Monsters gain 20% of Maximum Life as Extra Maximum Energy Shield
+Monsters gain 21% of their Physical Damage as Extra Chaos Damage
+Monsters gain 30% of Maximum Life as Extra Maximum Energy Shield
+Monsters gain 31% of their Physical Damage as Extra Chaos Damage
+Monsters gain 40% of Maximum Life as Extra Maximum Energy Shield
+Monsters gain 70% of Maximum Life as Extra Maximum Energy Shield
+Monsters gain 80% of their Physical Damage as Extra Chaos Damage
+Monsters gain a Frenzy Charge on Hit
+Monsters gain a Power Charge on Hit
+Monsters gain an Endurance Charge on Hit
+Monsters gain an Endurance Charge when hit
+Monsters have +1 to Maximum Endurance Charges
+Monsters have +1 to Maximum Frenzy Charges
+Monsters have +1 to Maximum Power Charges
+Monsters have +100% chance to Suppress Spell Damage
+Monsters have +30% chance to Suppress Spell Damage
+Monsters have +45% chance to Suppress Spell Damage
+Monsters have +50% Chance to Block Attack Damage
+Monsters have +60% chance to Suppress Spell Damage
+Monsters have 100% increased Area of Effect
+Monsters have 100% increased Poison Duration
+Monsters have 160% increased Critical Strike Chance
+Monsters have 260% increased Critical Strike Chance
+Monsters have 30% chance to Avoid Elemental Ailments
+Monsters have 30% increased Accuracy Rating
+Monsters have 360% increased Critical Strike Chance
+Monsters have 40% increased Accuracy Rating
+Monsters have 45% increased Area of Effect
+Monsters have 50% chance to Avoid Elemental Ailments
+Monsters have 50% increased Accuracy Rating
+Monsters have 650% increased Critical Strike Chance
+Monsters have 70% chance to Avoid Elemental Ailments
+Monsters have 70% increased Area of Effect
+Monsters have a 15% chance to Ignite, Freeze and Shock on Hit
+Monsters have a 20% chance to Ignite, Freeze and Shock on Hit
+Monsters have a 20% chance to avoid Poison, Impale, and Bleeding
+Monsters have a 35% chance to avoid Poison, Impale, and Bleeding
+Monsters have a 50% chance to avoid Poison, Impale, and Bleeding
+Monsters inflict 2 Grasping Vines on Hit
+Monsters steal Power, Frenzy and Endurance charges on Hit
+Monsters take 25% reduced Extra Damage from Critical Strikes
+Monsters take 31% reduced Extra Damage from Critical Strikes
+Monsters take 35% reduced Extra Damage from Critical Strikes
+Monsters take 36% reduced Extra Damage from Critical Strikes
+Monsters' Action Speed cannot be modified to below Base Value
+Monsters' Attacks have 25% chance to Impale on Hit
+Monsters' Attacks have 40% chance to Impale on Hit
+Monsters' Attacks have 60% chance to Impale on Hit
+Monsters' Movement Speed cannot be modified to below Base Value
+Monsters' Projectiles can Chain when colliding with Terrain
+Monsters' skills Chain 2 additional times
+Monsters' skills Chain 3 additional times
+Players are Cursed with Elemental Weakness
+Players are Cursed with Enfeeble
+Players are Cursed with Temporal Chains
+Players are Cursed with Vulnerability
+Players are assaulted by Bloodstained Sawblades
+Players are targeted by a Meteor when they use a Flask
+Players cannot Regenerate Life, Mana or Energy Shield
+Players cannot inflict Exposure
+Players gain 30% reduced Flask Charges
+Players gain 40% reduced Flask Charges
+Players gain 50% reduced Flask Charges
+Players have -10% to amount of Suppressed Spell Damage Prevented
+Players have -12% to all maximum Resistances
+Players have -15% to amount of Suppressed Spell Damage Prevented
+Players have -20% to all maximum Resistances
+Players have -20% to amount of Suppressed Spell Damage Prevented
+Players have -8% to all maximum Resistances
+Players have 15% less Accuracy Rating
+Players have 15% less Area of Effect
+Players have 20% less Accuracy Rating
+Players have 20% less Area of Effect
+Players have 20% less Armour
+Players have 20% less Cooldown Recovery Rate
+Players have 20% less Recovery Rate of Life and Energy Shield
+Players have 20% reduced Chance to Block
+Players have 25% less Accuracy Rating
+Players have 25% less Area of Effect
+Players have 25% less Armour
+Players have 25% reduced effect of Non-Curse Auras from Skills
+Players have 30% less Area of Effect
+Players have 30% less Armour
+Players have 30% less Cooldown Recovery Rate
+Players have 30% less Defences
+Players have 30% reduced Chance to Block
+Players have 40% less Cooldown Recovery Rate
+Players have 40% less Recovery Rate of Life and Energy Shield
+Players have 40% less effect of Flasks applied to them
+Players have 40% reduced Chance to Block
+Players have 40% reduced effect of Non-Curse Auras from Skills
+Players have 60% less Recovery Rate of Life and Energy Shield
+Players have 60% reduced Maximum total Life, Mana and Energy Shield Recovery per second from Leech
+Players have 60% reduced effect of Non-Curse Auras from Skills
+Rare Monsters each have 1 additional Modifier
+Rare Monsters have Elemental Thorns reflecting 1200 Elemental Damage
+Rare Monsters have Elemental Thorns reflecting 1500 Elemental Damage
+Rare Monsters have Elemental Thorns reflecting 2500 Elemental Damage
+Rare Monsters have Elemental Thorns reflecting 900 Elemental Damage
+Rare Monsters have Physical Thorns reflecting 1500 Physical Damage
+Rare Monsters have Physical Thorns reflecting 400 Physical Damage
+Rare Monsters have Physical Thorns reflecting 600 Physical Damage
+Rare Monsters have Physical Thorns reflecting 800 Physical Damage
+Rare Monsters have Volatile Cores
+Rare monsters in area Temporarily Revive on death
+Rare monsters in area are Shaper-Touched
+The Maven interferes with Players
+Unique Boss deals 15% increased Damage
+Unique Boss deals 20% increased Damage
+Unique Boss deals 25% increased Damage
+Unique Boss has 20% increased Attack and Cast Speed
+Unique Boss has 25% increased Attack and Cast Speed
+Unique Boss has 25% increased Life
+Unique Boss has 30% increased Attack and Cast Speed
+Unique Boss has 30% increased Life
+Unique Boss has 35% increased Life
+Unique Boss has 45% increased Area of Effect
+Unique Boss has 55% increased Area of Effect
+Unique Boss has 70% increased Area of Effect
+Unique Bosses are Possessed
+Unique Monsters have a random Shrine Buff
