@@ -351,7 +351,11 @@ impl SettingsEdits {
         let font_size = self.pending.pending().rune_ninja.font_size;
         self.reset_number(RuneNinjaFontSize, font_size, cx);
         self.reset_texts(
-            &[RuneNinjaColorHigh, RuneNinjaColorStack, RuneNinjaColorUnknown],
+            &[
+                RuneNinjaColorHigh,
+                RuneNinjaColorStack,
+                RuneNinjaColorUnknown,
+            ],
             cx,
         );
     }
@@ -367,7 +371,10 @@ impl SettingsEdits {
     /// 북마크를 켠 탭이 없어져 감춰지는 북마크 색 입력을 마지막 유효값으로 되돌린다.
     pub(super) fn reset_stash_bookmark_colors(&mut self, cx: &mut Context<SettingsWindow>) {
         self.reset_texts(
-            &[StashNinjaBookmarkTextColor, StashNinjaBookmarkBackgroundColor],
+            &[
+                StashNinjaBookmarkTextColor,
+                StashNinjaBookmarkBackgroundColor,
+            ],
             cx,
         );
     }
