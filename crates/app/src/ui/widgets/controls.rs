@@ -15,6 +15,43 @@ pub(crate) fn selected_label(el: Div) -> Div {
     el.text_color(BONE).font_weight(FontWeight::SEMIBOLD)
 }
 
+/// The colors a control shows in one state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Paint {
+    pub(crate) bg: Rgba,
+    pub(crate) border: Rgba,
+    pub(crate) text: Rgba,
+}
+
+/// A control's colors at rest and under the pointer. A control without `hover`
+/// ignores the pointer: its colors stay and the cursor stays an arrow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Look {
+    pub(crate) rest: Paint,
+    pub(crate) hover: Option<Paint>,
+}
+
+impl Look {
+    /// Sets the rest colors and, when the control responds, the hand cursor and
+    /// hover colors. The caller must not set its own `hover`.
+    pub(crate) fn apply(self, el: Div) -> Div {
+        let Paint { bg, border, text } = self.rest;
+        el.bg(bg)
+            .border_color(border)
+            .text_color(text)
+            .when_some(self.hover, |el, hover| {
+                el.cursor_pointer().hover(move |style| {
+                    style
+                        .bg(hover.bg)
+                        .border_color(hover.border)
+                        .text_color(hover.text)
+                })
+            })
+    }
+}
+
+const CLEAR: Rgba = Rgba { a: 0., ..BONE };
+
 pub(crate) fn selection_rail(scale: f32) -> Div {
     div()
         .absolute()
@@ -78,6 +115,33 @@ pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
         .child(if active { glyph::MARK } else { glyph::MARK_OFF })
 }
 
+pub(crate) fn tab_look(active: bool) -> Look {
+    if active {
+        let rest = Paint {
+            bg: FILL_STRONG,
+            border: ACCENT,
+            text: BONE,
+        };
+        Look {
+            rest,
+            hover: Some(rest),
+        }
+    } else {
+        Look {
+            rest: Paint {
+                bg: CLEAR,
+                border: CLEAR,
+                text: DIM_TEXT,
+            },
+            hover: Some(Paint {
+                bg: FILL,
+                border: CLEAR,
+                text: TEXT,
+            }),
+        }
+    }
+}
+
 pub(crate) fn ledger_tab(
     label: impl Into<SharedString>,
     active: bool,
@@ -94,16 +158,10 @@ pub(crate) fn ledger_tab(
         .rounded(theme.px(RADIUS, scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .cursor_pointer()
         .child(label.into());
-    if active {
-        selected_label(tab.bg(FILL_STRONG))
-            .border_b(px(2., scale))
-            .border_color(ACCENT)
-    } else {
-        tab.text_color(DIM_TEXT)
-            .hover(|style| style.bg(FILL).text_color(TEXT))
-    }
+    tab_look(active)
+        .apply(tab)
+        .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
 }
 
 pub(crate) fn rail_row(
@@ -165,13 +223,43 @@ pub(crate) fn ledger_tag(
         .child(label)
 }
 
+pub(crate) fn chip_look(active: bool) -> Look {
+    if active {
+        Look {
+            rest: Paint {
+                bg: ACCENT_BG,
+                border: ACCENT_BORDER,
+                text: BONE,
+            },
+            hover: Some(Paint {
+                bg: ACCENT_BG,
+                border: ACCENT,
+                text: BONE,
+            }),
+        }
+    } else {
+        Look {
+            rest: Paint {
+                bg: FILL,
+                border: LINE,
+                text: MUTED_TEXT,
+            },
+            hover: Some(Paint {
+                bg: FILL_STRONG,
+                border: LINE_STRONG,
+                text: BONE,
+            }),
+        }
+    }
+}
+
 pub(crate) fn filter_chip(
     label: impl Into<SharedString>,
     active: bool,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    div()
+    let chip = div()
         .flex()
         .items_center()
         .justify_center()
@@ -180,21 +268,11 @@ pub(crate) fn filter_chip(
         .px(theme.px(9., scale))
         .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
-        .border_color(if active { ACCENT_BORDER } else { LINE })
-        .bg(if active { ACCENT_BG } else { FILL })
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .text_color(MUTED_TEXT)
-        .when(active, selected_label)
         .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(move |style| {
-            style
-                .bg(if active { ACCENT_BG } else { FILL_STRONG })
-                .border_color(if active { ACCENT } else { LINE_STRONG })
-                .text_color(BONE)
-        })
-        .child(label.into())
+        .child(label.into());
+    chip_look(active).apply(chip).when(active, selected_label)
 }
 
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
@@ -247,75 +325,79 @@ impl ButtonKind {
         matches!(self, Self::Primary | Self::DangerConfirm)
     }
 
-    pub(super) fn hover_text(self) -> Rgba {
-        match self {
-            Self::Primary => INK,
-            Self::On => ACCENT_TEXT,
-            Self::Normal
-            | Self::Quiet
-            | Self::Danger
-            | Self::DangerConfirm
-            | Self::Disabled
-            | Self::Inert => BONE,
-        }
-    }
-
-    pub(super) fn colors(self, normal_bg: Rgba, disabled_bg: Rgba) -> (Rgba, Rgba, Rgba, Rgba) {
-        let clear = Rgba { a: 0., ..BONE };
-        match self {
-            Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG),
-            Self::Primary => (BONE, BONE, INK, color(0xFFFFFF)),
-            Self::On => (ACCENT_BG, ACCENT_BORDER, ACCENT_TEXT, ACCENT_BG),
-            Self::Quiet => (clear, clear, MUTED_TEXT, FILL_STRONG),
-            Self::Danger => (clear, clear, DANGER_TEXT, DANGER_BG),
+    /// The colors of this kind on a surface whose plain buttons fill with
+    /// `normal_bg` and disabled boxed buttons with `disabled_bg`.
+    pub(crate) fn look(self, normal_bg: Rgba, disabled_bg: Rgba) -> Look {
+        let (bg, border, text, hover_bg, hover_text) = match self {
+            Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG, BONE),
+            Self::Primary => (BONE, BONE, INK, color(0xFFFFFF), INK),
+            Self::On => (ACCENT_BG, ACCENT_BORDER, ACCENT_TEXT, ACCENT_BG, ACCENT_TEXT),
+            Self::Quiet => (CLEAR, CLEAR, MUTED_TEXT, FILL_STRONG, BONE),
+            Self::Danger => (CLEAR, CLEAR, DANGER_TEXT, DANGER_BG, BONE),
             Self::DangerConfirm => (
                 DANGER_BG,
                 DANGER_BORDER,
                 DANGER_TEXT,
                 Rgba { a: 0.22, ..DANGER },
+                BONE,
             ),
-            Self::Disabled => (disabled_bg, LINE, DIM_TEXT, disabled_bg),
-            Self::Inert => (clear, clear, DIM_TEXT, clear),
+            Self::Disabled => (disabled_bg, LINE, DIM_TEXT, disabled_bg, BONE),
+            Self::Inert => (CLEAR, CLEAR, DIM_TEXT, CLEAR, BONE),
+        };
+        Look {
+            rest: Paint { bg, border, text },
+            hover: self.interactive().then_some(Paint {
+                bg: hover_bg,
+                border,
+                text: hover_text,
+            }),
         }
     }
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    let (bg, border, text, hover) = match kind {
-        ButtonKind::On => (
-            theme.tint(ACCENT, 0.12),
-            ACCENT_BORDER,
-            ACCENT_TEXT,
-            theme.tint(ACCENT, 0.22),
-        ),
+    let look = kind.look(FILL, SETTINGS_DISABLED);
+    let look = match kind {
+        ButtonKind::On => Look {
+            rest: Paint {
+                bg: theme.tint(ACCENT, 0.12),
+                ..look.rest
+            },
+            hover: look.hover.map(|hover| Paint {
+                bg: theme.tint(ACCENT, 0.22),
+                ..hover
+            }),
+        },
         ButtonKind::Normal
         | ButtonKind::Primary
         | ButtonKind::Quiet
         | ButtonKind::Danger
         | ButtonKind::DangerConfirm
         | ButtonKind::Disabled
-        | ButtonKind::Inert => kind.colors(FILL, SETTINGS_DISABLED),
+        | ButtonKind::Inert => look,
     };
-    styled_button(label, kind, (bg, border, text, hover), theme, scale)
+    styled_button(label, kind, look, theme, scale)
 }
 
 /// A normal button standing alone over the game rather than on a panel, so its
 /// fill and hover keep the overlay opacity.
 pub fn tile_button(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     let kind = ButtonKind::Normal;
-    let colors = (
-        theme.background(),
-        LINE_STRONG,
-        TEXT,
-        theme.tint(BONE, FILL_STRONG.a),
-    );
-    styled_button(label, kind, colors, theme, scale)
+    let look = kind.look(theme.background(), SETTINGS_DISABLED);
+    let look = Look {
+        hover: look.hover.map(|hover| Paint {
+            bg: theme.tint(BONE, FILL_STRONG.a),
+            ..hover
+        }),
+        ..look
+    };
+    styled_button(label, kind, look, theme, scale)
 }
 
 fn styled_button(
     label: impl Into<SharedString>,
     kind: ButtonKind,
-    (bg, border, text, hover): (Rgba, Rgba, Rgba, Rgba),
+    look: Look,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -328,15 +410,9 @@ fn styled_button(
         .px(theme.px(12., scale))
         .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
-        .border_color(border)
-        .bg(bg)
-        .text_color(text)
         .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
-    el.when(kind.interactive(), |el| {
-        el.cursor_pointer()
-            .hover(move |style| style.bg(hover).text_color(kind.hover_text()))
-    })
+    look.apply(el)
 }
 
 pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
