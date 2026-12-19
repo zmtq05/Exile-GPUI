@@ -352,9 +352,9 @@ impl SettingsEdits {
         self.field_mut(RuneNinjaFontSize)
             .reset(font_size.to_string(), cx);
         for (key, text) in ninja_texts(self.pending.pending()) {
-            if !matches!(
+            if matches!(
                 key,
-                RuneNinjaLeague | StashNinjaLeague | StashNinjaLeaguePoe1
+                RuneNinjaColorHigh | RuneNinjaColorStack | RuneNinjaColorUnknown
             ) {
                 self.set(key, PendingValue::Text(text.clone()));
                 self.field_mut(key).reset(text, cx);
