@@ -446,7 +446,9 @@ fn bookmark_panel(
         format!("{:.2} ", round_to(total, 2))
     });
     let price_width = width * 3 / 10;
-    let regex = total.as_ref().map(|_| {
+    // 정규식은 이름으로 만들므로 시세 없는 줄 때문에 합계가 빠져도 남긴다.
+    let missing = values.len() < rows.len();
+    let regex = (total.is_some() || (!full && rows.len() > 1 && missing)).then(|| {
         let regex_width = (f.small_font() * 4.).round() as i32;
         Rect {
             x: x + width - price_width - regex_width,
