@@ -311,6 +311,33 @@ fn profane_withered_on_hit_is_a_monster_warning() {
 }
 
 #[test]
+fn every_regular_poe1_map_mod_line_is_recognized() {
+    let settings = MapInfoSettings::default();
+    let unknown: Vec<_> = include_str!("../fixtures/poe1-map-mod-lines.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter(|line| {
+            let report = parse_map(&map(), line, &settings).unwrap();
+            !report.unknown_mods.is_empty()
+        })
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:#?}");
+}
+
+#[test]
+fn t17_reward_lines_are_not_unknown_mods() {
+    for line in [
+        "지역에서 발견하는 화폐 47% 증폭",
+        "지역에서 발견하는 실낱 35% 증폭",
+        "40% more Maps found in Area",
+    ] {
+        let report = parse_map(&map(), line, &MapInfoSettings::default()).unwrap();
+        assert!(report.unknown_mods.is_empty(), "{line}");
+        assert!(report.mods.is_empty(), "{line}");
+    }
+}
+
+#[test]
 fn korean_330_usage_is_ignored_and_atlas_drops_are_distinct() {
     let settings = MapInfoSettings::default();
     let clip = "지도 등급: 16

@@ -363,6 +363,7 @@ static POE1_RULES: &[MapModRule] = &[
             "reduced chance to Suppress Spell Damage",
             "Players cannot Suppress Spell Damage",
             "Players prevent -#% of Suppressed Spell Damage",
+            "to amount of Suppressed Spell Damage Prevented",
         ],
     ),
     rule(
@@ -457,6 +458,8 @@ static POE1_RULES: &[MapModRule] = &[
             "Damage as Extra Fire Damage",
             "Damage as Extra Cold Damage",
             "Damage as Extra Lightning Damage",
+            "추가 무작위 원소 피해로 획득",
+            "as Extra Damage of a random Element",
         ],
     ),
     rule(
@@ -518,9 +521,14 @@ static POE1_RULES: &[MapModRule] = &[
             "확률로 출혈 유발",
             "명중 시 중독 유발",
             "명중 시 출혈 유발",
+            "공격 명중 시 중독",
+            "명중 피해가 중독 유발 가능",
+            "중독 지속시간 #% 증가",
             "Poison on Hit",
             "Bleed on Hit",
             "cause Bleeding on Hit",
+            "Hits can Poison",
+            "increased Poison Duration",
         ],
     ),
     rule(
@@ -710,6 +718,339 @@ static POE1_RULES: &[MapModRule] = &[
             "more Monster Life",
             "increased Monster Life",
             "Monsters have #% more Life",
+        ],
+    ),
+    rule(
+        "monster_res",
+        "몬스터 원소·카오스 저항",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 원소 저항 +#%",
+            "몬스터의 카오스 저항 +#%",
+            "Monster Elemental Resistances",
+            "Monster Chaos Resistance",
+        ],
+    ),
+    rule(
+        "monster_phys_res",
+        "몬스터 물리 피해 감소",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 물리 피해 감소 +#%",
+            "Monster Physical Damage Reduction",
+        ],
+    ),
+    rule(
+        "monster_extra_es",
+        "생명력을 에너지 보호막으로 추가",
+        Monsters,
+        Info,
+        &[
+            "최대 생명력의 #%를 추가 에너지 보호막 최대치로 획득",
+            "of Maximum Life as Extra Maximum Energy Shield",
+        ],
+    ),
+    rule(
+        "monster_crit_res",
+        "치명타 추가 피해 감소",
+        Monsters,
+        Info,
+        &[
+            "치명타로 받는 추가 피해 #% 감소",
+            "reduced Extra Damage from Critical Strikes",
+        ],
+    ),
+    rule(
+        "monster_less_curse",
+        "몬스터 저주 효과 감폭",
+        Monsters,
+        Info,
+        &[
+            "몬스터에게 걸리는 저주 효과 #% 감폭",
+            "less effect of Curses on Monsters",
+        ],
+    ),
+    rule(
+        "monster_avoid_dot",
+        "중독, 꿰뚫기, 출혈 회피",
+        Monsters,
+        Info,
+        &[
+            "확률로 중독, 꿰뚫기, 출혈 회피",
+            "chance to avoid Poison, Impale, and Bleeding",
+        ],
+    ),
+    rule(
+        "monster_ele_ailments",
+        "명중 시 점화, 동결, 감전",
+        Monsters,
+        Warn,
+        &[
+            "점화, 동결, 감전 유발",
+            "적중 피해가 항상 점화 유발",
+            "Ignite, Freeze and Shock on Hit",
+            "All Monster Damage can Ignite, Freeze and Shock",
+            "Hits always Ignites",
+        ],
+    ),
+    rule(
+        "monster_impale",
+        "명중 시 꿰뚫기",
+        Monsters,
+        Info,
+        &["명중 시 #%의 확률로 꿰뚫음", "chance to Impale on Hit"],
+    ),
+    rule(
+        "monster_on_hit_debuffs",
+        "명중 시 힘줄 절단, 실명, 이동 방해",
+        Monsters,
+        Info,
+        &[
+            "공격 명중 시 힘줄 절단 유발",
+            "명중 시 실명 유발",
+            "주문 명중 시 이동 방해 유발",
+            "Maim on Hit with Attacks",
+            "Blind on Hit",
+            "Hinder on Hit with Spells",
+        ],
+    ),
+    rule(
+        "monster_charges",
+        "몬스터 충전 획득",
+        Monsters,
+        Info,
+        &[
+            "명중 시 격분 충전 획득",
+            "명중 시 권능 충전 획득",
+            "명중 시 인내 충전 획득",
+            "명중 시 권능, 격분, 인내 충전 강탈",
+            "피격 시 인내 충전 획득",
+            "격분 충전 최대치 +#",
+            "권능 충전 최대치 +#",
+            "인내 충전 최대치 +#",
+            "gain a Frenzy Charge on Hit",
+            "gain a Power Charge on Hit",
+            "gain an Endurance Charge on Hit",
+            "steal Power, Frenzy and Endurance charges on Hit",
+            "gain an Endurance Charge when hit",
+            "to Maximum Endurance Charges",
+            "to Maximum Frenzy Charges",
+            "to Maximum Power Charges",
+        ],
+    ),
+    rule(
+        "monster_immunities",
+        "기절, 도발, 감속 면역",
+        Monsters,
+        Info,
+        &[
+            "몬스터 기절 면역",
+            "몬스터 도발 면역",
+            "동작 속도가 기본 수치 밑으로 내려가지 않음",
+            "이동 속도가 기본 수치 밑으로 내려가지 않음",
+            "Monsters cannot be Stunned",
+            "Monsters cannot be Taunted",
+            "Action Speed cannot be modified to below Base Value",
+            "Movement Speed cannot be modified to below Base Value",
+        ],
+    ),
+    rule(
+        "monster_ele_pen",
+        "몬스터 원소 저항 관통",
+        Monsters,
+        Warn,
+        &[
+            "몬스터 피해가 #%의 원소 저항 관통",
+            "Monster Damage Penetrates #% Elemental Resistances",
+        ],
+    ),
+    rule(
+        "monster_accuracy",
+        "몬스터 정확도 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 정확도 #% 증가",
+            "Monsters have #% increased Accuracy Rating",
+        ],
+    ),
+    rule(
+        "monster_aoe",
+        "몬스터 효과 범위 증가",
+        Monsters,
+        Info,
+        &[
+            "몬스터의 효과 범위 #% 증가",
+            "Monsters have #% increased Area of Effect",
+        ],
+    ),
+    rule(
+        "monster_chain",
+        "몬스터 스킬 연쇄",
+        Monsters,
+        Info,
+        &[
+            "스킬 #회 추가 연쇄",
+            "투사체가 지형과 충돌 시 연쇄 가능",
+            "skills Chain # additional times",
+            "Projectiles can Chain when colliding with Terrain",
+        ],
+    ),
+    rule(
+        "monster_block",
+        "몬스터 공격 막기",
+        Monsters,
+        Info,
+        &["공격 피해 막기 확률 +#%", "Chance to Block Attack Damage"],
+    ),
+    rule(
+        "monster_debuff_expiry",
+        "몬스터 디버프 빠른 만료",
+        Monsters,
+        Info,
+        &[
+            "몬스터에게 적용되는 디버프가 #% 더 빠르게 만료",
+            "Debuffs on Monsters expire #% faster",
+        ],
+    ),
+    rule(
+        "rare_monsters",
+        "희귀 몬스터 강화",
+        Monsters,
+        Warn,
+        &[
+            "희귀 몬스터 수 #% 증가",
+            "희귀 몬스터가 각각 속성 #개 추가 보유",
+            "희귀 몬스터가 폭발성 중심부 보유",
+            "희귀 몬스터가 사망 시 일시적으로 부활",
+            "희귀 몬스터가 쉐이퍼의 손길에 닿음",
+            "희귀 몬스터가 사망 시 #%의 확률로 분쇄됨",
+            "고유 몬스터가 무작위 성소 버프",
+            "increased number of Rare Monsters",
+            "Rare Monsters each have # additional Modifier",
+            "Rare Monsters have Volatile Cores",
+            "Temporarily Revive on death",
+            "Rare monsters in area are Shaper-Touched",
+            "chance for Rare Monsters to Fracture on death",
+            "Unique Monsters have a random Shrine Buff",
+        ],
+    ),
+    rule(
+        "boss_stronger",
+        "고유 보스 강화",
+        Bosses,
+        Info,
+        &[
+            "고유 보스가 주는 피해 #% 증가",
+            "고유 보스의 공격 및 시전 속도 #% 증가",
+            "고유 보스의 생명력 #% 증가",
+            "고유 보스의 효과 범위 #% 증가",
+            "Unique Boss deals #% increased Damage",
+            "Unique Boss has #% increased Attack and Cast Speed",
+            "Unique Boss has #% increased Life",
+            "Unique Boss has #% increased Area of Effect",
+        ],
+    ),
+    rule(
+        "boss_extra",
+        "추가 보스, 메이븐 개입",
+        Bosses,
+        Warn,
+        &[
+            "지도 보스가 결합 보스 대동",
+            "메이븐이 모든 보스를 한꺼번에 내보냄",
+            "메이븐이 플레이어를 방해함",
+            "Map Boss is accompanied by a Synthesis Boss",
+            "Maven releases all Bosses at once",
+            "The Maven interferes with Players",
+        ],
+    ),
+    rule(
+        "area_hazards",
+        "지역 위험 요소",
+        Area,
+        Warn,
+        &[
+            "지역에 미궁 위해 요소 등장",
+            "지역에 불안정한 촉수 마귀 등장",
+            "징표 찍힌 지대",
+            "지역에 작열의 총주교의 룬 등장",
+            "지역에 질식의 구체 등장",
+            "피얼룩 톱날에 습격당함",
+            "플라스크 사용 시 유성의 대상이 됨",
+            "명중 시 탐욕스러운 덩굴 #개 유발",
+            "Area contains Labyrinth Hazards",
+            "Area contains Unstable Tentacle Fiends",
+            "patches of moving Marked Ground",
+            "Area contains Runes of the Searing Exarch",
+            "Area contains Drowning Orbs",
+            "assaulted by Bloodstained Sawblades",
+            "targeted by a Meteor when they use a Flask",
+            "Grasping Vines on Hit",
+        ],
+    ),
+    rule(
+        "auras_on_enemies",
+        "플레이어 오라가 적에게도 적용",
+        Player,
+        Warn,
+        &[
+            "동료에게 영향을 주는 플레이어의 오라 스킬이 적에게도 영향을 줌",
+            "Auras from Player Skills which affect Allies also affect Enemies",
+        ],
+    ),
+    rule(
+        "player_buff_expiry",
+        "플레이어 버프 빠른 만료",
+        Player,
+        Warn,
+        &[
+            "플레이어에게 적용되는 버프가 #% 더 빠르게 만료",
+            "Buffs on Players expire #% faster",
+        ],
+    ),
+    rule(
+        "less_flask",
+        "플라스크 충전, 효과 감소",
+        Player,
+        Warn,
+        &[
+            "플레이어의 플라스크 충전량 #% 감소",
+            "플레이어에게 적용되는 플라스크 효과 #% 감폭",
+            "Players gain #% reduced Flask Charges",
+            "less effect of Flasks applied to them",
+        ],
+    ),
+    rule(
+        "less_accuracy",
+        "플레이어 정확도 감폭",
+        Player,
+        Info,
+        &[
+            "플레이어의 정확도 #% 감폭",
+            "Players have #% less Accuracy Rating",
+        ],
+    ),
+    rule(
+        "less_player_aoe",
+        "플레이어 효과 범위 감폭",
+        Player,
+        Info,
+        &[
+            "플레이어의 효과 범위 #% 감폭",
+            "Players have #% less Area of Effect",
+        ],
+    ),
+    rule(
+        "no_exposure",
+        "노출 유발 불가",
+        Player,
+        Info,
+        &[
+            "플레이어가 노출 유발 불가",
+            "Players cannot inflict Exposure",
         ],
     ),
 ];
@@ -1129,6 +1470,17 @@ fn is_reward_line(normalized: &str) -> bool {
     POE2_REWARDS.iter().any(|reward| reward == stem)
 }
 
+/// T17 지도의 보상 줄("지역에서 발견하는 화폐 #% 증폭", "#% more Maps found in Area").
+/// 위험도와 무관하므로 인식하지 못한 모드로 세지 않는다.
+fn is_poe1_reward_line(normalized: &str) -> bool {
+    ["화폐", "지도", "실낱"]
+        .iter()
+        .any(|item| normalized.strip_prefix("지역에서발견하는") == Some(&format!("{item}증폭")))
+        || ["currency", "maps", "threads"]
+            .iter()
+            .any(|item| normalized == format!("more{item}foundinarea"))
+}
+
 pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDanger {
     overrides
         .get(rule.id)
@@ -1371,7 +1723,11 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     }
                     let suffix = line.rsplit_once('(').map(|(_, suffix)| suffix);
                     normalize(line, &mut normalized);
-                    if game == Game::Poe2 && is_reward_line(&normalized) {
+                    let reward = match game {
+                        Game::Poe1 => is_poe1_reward_line(&normalized),
+                        Game::Poe2 => is_reward_line(&normalized),
+                    };
+                    if reward {
                         continue;
                     }
                     let explicit = !in_implicit_header
