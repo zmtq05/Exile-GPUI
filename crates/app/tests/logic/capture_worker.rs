@@ -413,6 +413,32 @@ fn factory_keeps_non_send_source_on_one_worker_thread() {
 }
 
 #[test]
+fn failed_rune_captures_save_both_pngs() {
+    use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
+    let dir = tempfile::tempdir().unwrap();
+    let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17))]));
+    let rx = receive_channel(rx);
+    worker.submit(
+        1,
+        detect(
+            vec![target(RUNESHAPING_ID, 7), target(RUNESHAPING_CONTROLLER_ID, 7)],
+            Some(dir.path().into()),
+        ),
+    );
+    assert!(matches!(receive(&rx), (1, CaptureResult::NoMatch)));
+    worker.stop();
+    let files: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    for suffix in ["-builtin_runeshaping.png", "-builtin_runeshaping_controller.png"] {
+        let path = files.iter().find(|p| p.to_str().unwrap().ends_with(suffix));
+        assert!(path.is_some(), "missing {suffix}: {files:?}");
+        assert_eq!(image::open(path.unwrap()).unwrap().width(), 17);
+    }
+}
+
+#[test]
 fn failed_capture_saves_each_compared_region_only_after_no_match() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("failed_captures");

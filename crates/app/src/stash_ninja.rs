@@ -133,6 +133,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn partial_poe1_config_uses_poe1_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(CONFIG),
+            r#"{"use_global":true,"tabs":{"currency":{"gap":4}}}"#,
+        )
+        .unwrap();
+        let config = load_config(dir.path(), Game::Poe1).unwrap();
+        assert!(config.use_global);
+        assert_eq!(config.global, default_profiles(Game::Poe1));
+        assert_eq!(config.tabs["currency"].gap, Some(4));
+        assert_eq!(config.tabs["currency"].profiles, default_profiles(Game::Poe1));
+    }
+
+    #[test]
     fn config_round_trips_and_moves_a_broken_file_aside() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
