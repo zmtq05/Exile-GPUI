@@ -363,8 +363,7 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
 }
 
 #[test]
-fn overview_opens_at_the_left_edge_for_every_build_shape() {
-    use exile_core::tree::layout::Bounds;
+fn overview_is_one_fixed_panel_below_the_header() {
     let client = PhysicalRect {
         x: 100,
         y: 50,
@@ -373,49 +372,19 @@ fn overview_opens_at_the_left_edge_for_every_build_shape() {
     };
     let header = tree_header_height(14);
     assert_eq!(header, 26);
-    let wide = Bounds {
-        min_x: 0.,
-        min_y: 0.,
-        max_x: 2000.,
-        max_y: 1000.,
-    };
     assert_eq!(
-        overview_rect(client, Some(wide), header),
-        PhysicalRect {
-            x: 100,
-            y: 50 + 26 + 287,
-            width: 960,
-            height: 480,
-        }
-    );
-    let tall = Bounds {
-        min_x: 0.,
-        min_y: 0.,
-        max_x: 1000.,
-        max_y: 1000.,
-    };
-    assert_eq!(
-        overview_rect(client, Some(tall), header),
+        overview_rect(client, header),
         PhysicalRect {
             x: 100,
             y: 50 + 26 + 52,
-            width: 949,
+            width: 960,
             height: 949,
         }
     );
-    let narrow = Bounds {
-        min_x: 0.,
-        min_y: 0.,
-        max_x: 100.,
-        max_y: 1000.,
-    };
-    let rect = overview_rect(client, Some(narrow), header);
-    assert_eq!((rect.x, rect.y, rect.height), (100, 50 + 26 + 52, 949));
 }
 
 #[test]
 fn overview_never_overlaps_the_tree_header() {
-    use exile_core::tree::layout::Bounds;
     let client = PhysicalRect {
         x: 0,
         y: 0,
@@ -424,20 +393,13 @@ fn overview_never_overlaps_the_tree_header() {
     };
     for font_size in [14, 28] {
         let header = tree_header_rect(client, client.width, font_size);
-        for (max_x, max_y) in [(2000., 1000.), (1000., 1000.), (100., 1000.), (1000., 100.)] {
-            let bounds = Bounds {
-                min_x: 0.,
-                min_y: 0.,
-                max_x,
-                max_y,
-            };
-            let rect = overview_rect(client, Some(bounds), tree_header_height(font_size));
-            assert!(
-                rect.y >= header.y + header.height as i32,
-                "font {font_size}, {max_x}x{max_y}: {rect:?} vs {header:?}"
-            );
-            assert!(rect.y + rect.height as i32 <= client.y + client.height as i32);
-        }
+        let rect = overview_rect(client, tree_header_height(font_size));
+        assert!(
+            rect.y >= header.y + header.height as i32,
+            "font {font_size}: {rect:?} vs {header:?}"
+        );
+        assert!(rect.y + rect.height as i32 <= client.y + client.height as i32);
+        assert_eq!((rect.x, rect.width), (0, 683));
     }
 }
 
