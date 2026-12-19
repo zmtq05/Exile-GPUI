@@ -77,6 +77,20 @@ struct Placed {
     hwnd: Hwnd,
     client: PhysicalRect,
     rect: PhysicalRect,
+    confirmed: bool,
+    pending: Option<PhysicalRect>,
+}
+
+impl Placed {
+    fn initial(hwnd: Hwnd, client: PhysicalRect, rect: PhysicalRect) -> Self {
+        Self {
+            hwnd,
+            client,
+            rect,
+            confirmed: true,
+            pending: None,
+        }
+    }
 }
 
 pub struct EssenceTableView {
@@ -232,33 +246,53 @@ impl Render for EssenceTableView {
                     height: physical_height_ceil(panel.size.height.into(), scale),
                 };
                 measured.set(size);
-                if let Some(mut now) = placed.get() {
-                    let rect = resized_rect(now.client, now.rect, size);
-                    if rect != now.rect {
-                        now.rect = rect;
-                        placed.set(Some(now));
-                        let placed = Rc::clone(&placed);
-                        let cover = Rc::clone(&cover);
-                        cx.spawn(async move |_| apply_resize(&placed, &cover, now.hwnd, rect))
-                            .detach();
-                    }
+                if let Some(rect) = request_resize(&placed, size) {
+                    let placed = Rc::clone(&placed);
+                    let cover = Rc::clone(&cover);
+                    cx.spawn(async move |_| apply_resize(&placed, &cover, rect))
+                        .detach();
                 }
             })
             .child(panel)
     }
 }
 
-/// 커진 표를 App 대여 밖에서 배치하고, 같은 자리에서 실제 창 영역을 휠 영역으로 알린다.
-/// 배치가 실패하면 실제 영역이 이전 그대로라 휠 영역도 보이는 표와 맞는다. 그 사이 표가
-/// 닫혔거나 더 새 크기가 요청됐으면 건너뛴다.
-fn apply_resize(placed: &Cell<Option<Placed>>, cover: &Cover, hwnd: Hwnd, rect: PhysicalRect) {
-    if placed.get().is_none_or(|latest| latest.rect != rect) {
-        return;
+fn request_resize(placed: &Cell<Option<Placed>>, size: PhysicalSize) -> Option<PhysicalRect> {
+    let mut now = placed.get()?;
+    let rect = resized_rect(now.client, now.rect, size);
+    let pending = (!now.confirmed || rect != now.rect).then_some(rect);
+    if pending == now.pending {
+        return None;
     }
-    if let Err(error) = window::place_now(hwnd, rect) {
+    now.pending = pending;
+    placed.set(Some(now));
+    pending
+}
+
+/// 배치 중 다시 그릴 수 있으므로 같은 요청은 측정이 끝날 때까지 대기 중으로 둔다.
+/// 측정에 실패하면 마지막 위치를 기준으로 다음 레이아웃에서만 다시 시도한다.
+fn apply_resize(placed: &Cell<Option<Placed>>, cover: &Cover, rect: PhysicalRect) {
+    let Some(mut now) = placed.get().filter(|now| now.pending == Some(rect)) else {
+        return;
+    };
+    now.confirmed = false;
+    placed.set(Some(now));
+    if let Err(error) = window::place_now(now.hwnd, rect) {
         log::warn!("에센스 표 배치 실패: {error}");
     }
-    cover.set(window::outer_rect(hwnd));
+    let Some(mut latest) = placed.get() else {
+        return;
+    };
+    let actual = window::outer_rect(now.hwnd);
+    if let Some(actual) = actual {
+        latest.rect = actual;
+        latest.confirmed = true;
+    }
+    if latest.pending == Some(rect) || latest.pending == actual {
+        latest.pending = None;
+    }
+    placed.set(Some(latest));
+    cover.set(actual);
 }
 
 pub(crate) struct EssenceTableWindow {
@@ -304,7 +338,7 @@ impl EssenceTableWindow {
                 )?,
                 "게임 포커스 변경"
             );
-            placed.set(Some(Placed { hwnd, client, rect }));
+            placed.set(Some(Placed::initial(hwnd, client, rect)));
             window::try_show(hwnd)?;
             cover.set(Some(rect));
             Ok(())
@@ -421,6 +455,31 @@ mod tests {
         width: 300,
         height: 200,
     };
+
+    #[test]
+    fn failed_resize_does_not_suppress_the_same_size_on_next_layout() {
+        let mut app = large_font_app();
+        let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
+        let view = EssenceTableView::new(table, 1.).with_max_size(MAX);
+        let placed = view.placed.clone();
+        let measured = view.measured.clone();
+        let initial = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
+        placed.set(Some(super::Placed::initial(
+            exile_platform::Hwnd(0),
+            CLIENT,
+            initial,
+        )));
+        let (_, cx) = app.add_window_view(|_, _| view);
+        cx.run_until_parked();
+        let requested = resized_rect(CLIENT, initial, measured.get());
+        assert_ne!(requested, initial);
+        assert_ne!(placed.get().unwrap().rect, requested);
+        assert_eq!(
+            super::request_resize(&placed, measured.get()),
+            Some(requested)
+        );
+        assert_eq!(super::request_resize(&placed, measured.get()), None);
+    }
 
     #[test]
     fn table_opens_right_of_cursor_centered_vertically() {

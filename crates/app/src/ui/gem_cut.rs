@@ -28,7 +28,7 @@ use super::{
 };
 use crate::copy::feature;
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, gem_cut_rect, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, TransientPlacement, adopt_overlay, gem_cut_rect, open_hidden_overlay,
 };
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
@@ -539,7 +539,7 @@ pub(crate) struct GemCutWindow {
     window: OverlayWindow<GemCutView>,
     hook: Weak<HookHandle>,
     font_size: u8,
-    placed: Option<PhysicalRect>,
+    placement: TransientPlacement,
     pub(crate) alt_held: bool,
     pub(crate) generation: u64,
 }
@@ -566,7 +566,7 @@ impl GemCutWindow {
             window,
             hook: Rc::downgrade(hook),
             font_size,
-            placed: None,
+            placement: TransientPlacement::Hidden,
             alt_held: send::alt_held(),
             generation,
         })
@@ -574,11 +574,12 @@ impl GemCutWindow {
 
     pub(crate) fn place(&mut self, client: PhysicalRect, foreground: impl Fn() -> bool) -> bool {
         let hwnd = self.window.hwnd();
-        if self.placed.is_none() {
+        if !self.placement.is_visible() {
             self.alt_held = send::alt_held();
         }
         if self.alt_held {
-            if self.placed.take().is_some() {
+            if self.placement.is_visible() {
+                self.placement = TransientPlacement::Hidden;
                 if let Some(hook) = self.hook.upgrade() {
                     hook.watch_gem_cut(None);
                 }
@@ -587,25 +588,13 @@ impl GemCutWindow {
             return false;
         }
         let rect = gem_cut_rect(client, self.font_size);
-        if self.placed == Some(rect) {
-            return false;
-        }
-        place_overlay_and_measure(hwnd, rect);
-        if !foreground() {
-            return false;
-        }
-        let first = self.placed.is_none();
+        let first = self.placement.place(hwnd, rect, foreground);
         if first {
-            if let Err(error) = window::try_show(hwnd) {
-                log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-                return false;
-            }
             if let Some(hook) = self.hook.upgrade() {
                 hook.watch_gem_cut(Some(self.id().as_u64()));
             }
             self.alt_held = send::alt_held();
         }
-        self.placed = Some(rect);
         first
     }
 
@@ -614,14 +603,14 @@ impl GemCutWindow {
     }
 
     pub(crate) fn visible(&self) -> bool {
-        self.placed.is_some() && !self.alt_held
+        self.placement.is_visible() && !self.alt_held
     }
 
     pub(crate) fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if let Some(hook) = hook {
             hook.watch_gem_cut(None);
         }
-        if self.placed.is_some() {
+        if self.placement.is_visible() {
             window::hide(self.window.hwnd());
         }
         self.window.close(cx);
@@ -652,6 +641,63 @@ mod tests {
             })
         });
         app
+    }
+
+    fn unmeasurable_cut_window(app: &mut TestAppContext) -> GemCutWindow {
+        let window = OverlayWindow::test_window(
+            app,
+            GemCutView {
+                sets: vec![],
+                selected: 0,
+                all_label: "Synthetic gems",
+                model: None,
+                kind: GemKind::Skill,
+                uncut_level: None,
+                only_eligible: false,
+                error: None,
+                scroll: ScrollHandle::new(),
+                on_search: Box::new(|_, _| {}),
+            },
+        );
+        GemCutWindow {
+            window,
+            hook: Weak::new(),
+            font_size: 14,
+            placement: TransientPlacement::Hidden,
+            alt_held: false,
+            generation: 0,
+        }
+    }
+
+    const PLACEMENT_CLIENT: PhysicalRect = PhysicalRect {
+        x: 20,
+        y: 30,
+        width: 800,
+        height: 600,
+    };
+
+    #[test]
+    fn gem_placement_failure_cut_never_reaches_first_show_gate() {
+        let mut app = test_app();
+        let mut popup = unmeasurable_cut_window(&mut app);
+        assert!(!popup.place(PLACEMENT_CLIENT, || {
+            panic!("first show attempted without a verified cut rectangle")
+        }));
+        assert!(!popup.visible());
+    }
+
+    #[test]
+    fn gem_placement_failure_cut_keeps_same_target_eligible_for_retry() {
+        let mut app = test_app();
+        let mut popup = unmeasurable_cut_window(&mut app);
+        popup.placement = TransientPlacement::Shown(Some(gem_cut_rect(PLACEMENT_CLIENT, 14)));
+        let moved = PhysicalRect {
+            x: PLACEMENT_CLIENT.x + 200,
+            ..PLACEMENT_CLIENT
+        };
+        assert!(!popup.place(moved, || true));
+        assert!(popup.visible());
+        assert_ne!(popup.placement.rect(), Some(gem_cut_rect(moved, 14)));
     }
 
     #[test]
