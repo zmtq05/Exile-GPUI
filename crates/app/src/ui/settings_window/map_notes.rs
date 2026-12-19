@@ -1,5 +1,5 @@
 use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote, MapRunRecord};
-use gpui::{Context, Div, Entity, Window, div, prelude::*};
+use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
 use super::{InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
 use crate::ui::{
@@ -36,6 +36,10 @@ impl MapNotes {
             TextInputEvent::Submit => this.save_run_note(cx),
         })
         .detach();
+        // 추가 버튼과 다른 기록의 편집 버튼이 입력 글자를 따른다.
+        for input in [&add_input, &run_input] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+        }
         Self {
             notes: Vec::new(),
             runs: Vec::new(),
@@ -48,6 +52,25 @@ impl MapNotes {
 
     pub(super) fn inputs(&self) -> [&Entity<TextInput>; 2] {
         [&self.add_input, &self.run_input]
+    }
+
+    /// 추가 칸의 글을 트래커가 받을 메모. 가득 차면 같은 글의 판 수 바꾸기만 받는다.
+    fn addable_note(&self, cx: &App) -> Option<MapNote> {
+        MapNote::parse(self.add_input.read(cx).text()).filter(|note| {
+            self.notes.len() < MAX_MAP_NOTES
+                || self.notes.iter().any(|existing| existing.text == note.text)
+        })
+    }
+
+    /// 지난 기록 메모를 고치는 중이고 입력이 그 기록의 메모와 다르다.
+    pub(super) fn has_unsaved_run_note(&self, cx: &App) -> bool {
+        let Some((started_at, area_id)) = &self.editing else {
+            return false;
+        };
+        let text = self.run_input.read(cx).text();
+        self.runs.iter().any(|run| {
+            &run.started_at == started_at && &run.area_id == area_id && run.note != text
+        })
     }
 }
 
@@ -92,14 +115,14 @@ impl SettingsWindow {
     }
 
     fn add_map_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled() || self.any_composing(cx) {
+        if !self.map_notes_enabled()
+            || self.any_composing(cx)
+            || self.map_notes.addable_note(cx).is_none()
+        {
             return;
         }
         let input = self.map_notes.add_input.clone();
         let text = input.read(cx).text().to_owned();
-        if MapNote::parse(&text).is_none() {
-            return;
-        }
         cx.emit(SettingsEvent::MapNote(MapNoteAction::Add(text)));
         input.update(cx, |input, cx| input.set_text("", cx));
     }
@@ -165,6 +188,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let enabled = self.map_notes_enabled();
         let state = &self.map_notes;
+        let run_draft = state.has_unsaved_run_note(cx);
         let row = || {
             div()
                 .flex()
@@ -263,7 +287,7 @@ impl SettingsWindow {
                 .child(self.settings_button(
                     format!("settings-map-run-edit-{index}"),
                     "편집",
-                    enabled,
+                    enabled && !run_draft,
                     scale,
                     cx,
                     move |this, cx| this.edit_run_note(&run, cx),
@@ -282,7 +306,7 @@ impl SettingsWindow {
             .child(self.settings_button(
                 "settings-map-note-add",
                 crate::copy::action::ADD,
-                enabled && state.notes.len() < MAX_MAP_NOTES,
+                enabled && state.addable_note(cx).is_some(),
                 scale,
                 cx,
                 Self::add_map_note,
