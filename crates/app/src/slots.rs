@@ -473,7 +473,9 @@ impl RuntimeSlot {
             },
             None => Progress::start(&view),
         };
-        let dirty = !no_guide && Self::relocate_progress(&mut progress, &view, notices);
+        // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
+        let dirty = (!no_guide || !view.is_empty())
+            && Self::relocate_progress(&mut progress, &view, notices);
         Ok(Self {
             state,
             writable,
