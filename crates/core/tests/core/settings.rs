@@ -685,7 +685,10 @@ fn overlay_overrides_round_trip_from_legacy_settings_and_preserve_external_edits
         saved,
         format!("{before}[ui.overlay_opacities]\r\nguide = 20\r\npob_notes = 100\r\n")
     );
-    assert_eq!(Settings::parse(&file, &saved).unwrap().live_settings(), next);
+    assert_eq!(
+        Settings::parse(&file, &saved).unwrap().live_settings(),
+        next
+    );
 
     let external = saved.replace("pob_notes = 100", "pob_notes = 90 # 유지");
     fs::write(&file, &external).unwrap();
@@ -719,7 +722,10 @@ fn overlay_overrides_and_missing_ui_keys_save_in_their_own_tables() {
         next.ui.overlay_opacities.set(OverlayKind::Guide, Some(60));
         save_live_settings(&file, &base, &next).unwrap();
         let saved = fs::read_to_string(&file).unwrap();
-        assert_eq!(Settings::parse(&file, &saved).unwrap().live_settings(), next);
+        assert_eq!(
+            Settings::parse(&file, &saved).unwrap().live_settings(),
+            next
+        );
     }
 }
 

@@ -288,7 +288,13 @@ impl Render for View {
             );
         }
         for (i, cell) in f.profiles.iter().enumerate() {
-            root = root.child(self.profile(cell, bar_x + i as i32 * column, bar_y, column, background));
+            root = root.child(self.profile(
+                cell,
+                bar_x + i as i32 * column,
+                bar_y,
+                column,
+                background,
+            ));
         }
         root = root.child(
             div()

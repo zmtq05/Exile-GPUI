@@ -193,7 +193,10 @@ impl Theme {
         Theme {
             font_family: self.font_family.clone(),
             font_size: self.font_size,
-            overlay_opacity: self.overlay_opacities.get(kind).unwrap_or(self.overlay_opacity),
+            overlay_opacity: self
+                .overlay_opacities
+                .get(kind)
+                .unwrap_or(self.overlay_opacity),
             overlay_opacities: self.overlay_opacities,
         }
     }
