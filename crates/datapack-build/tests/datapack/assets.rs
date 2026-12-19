@@ -328,6 +328,66 @@ fn direction_compensates_for_source_angle_and_keeps_transparent_edges() {
     assert_eq!(build.png("dir_2").dimensions(), (16, 12));
 }
 
+/// 게임 아이템 그림(`Art/2DItems/Currency/*.dds`)처럼 압축하지 않은 RGBA DDS.
+fn rgba_dds(dx10: bool, pixels: &[[u8; 4]], width: u32) -> Vec<u8> {
+    let height = pixels.len() as u32 / width;
+    let mut bytes = vec![0; if dx10 { 148 } else { 128 }];
+    bytes[..4].copy_from_slice(b"DDS ");
+    let mut fields = vec![
+        (4, 124_u32),
+        (8, 0x100F),
+        (12, height),
+        (16, width),
+        (20, width * 4),
+        (28, 1),
+        (76, 32),
+        (108, 0x1000),
+    ];
+    if dx10 {
+        bytes[84..88].copy_from_slice(b"DX10");
+        fields.extend([(80, 4), (128, 28), (132, 3), (140, 1)]);
+    } else {
+        fields.extend([
+            (80, 0x41),
+            (88, 32),
+            (92, 0x0000_00FF),
+            (96, 0x0000_FF00),
+            (100, 0x00FF_0000),
+            (104, 0xFF00_0000),
+        ]);
+    }
+    for (offset, value) in fields {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend(pixels.iter().flatten());
+    bytes
+}
+
+#[test]
+fn uncompressed_rgba_item_art_is_staged_whole() {
+    let pixels = [TOP, BOTTOM, TAIL, TIP, CLEAR, TOP];
+    for dx10 in [false, true] {
+        let build = Build::new();
+        fs::write(
+            build.raw().join("icons/sheets/rgba.dds"),
+            rgba_dds(dx10, &pixels, 3),
+        )
+        .unwrap();
+        let mut manifest = manifest();
+        for icon in manifest["icons"].as_array_mut().unwrap() {
+            if icon["kind"] == "currency_chaos" {
+                *icon = json!({"kind":"currency_chaos","sheet":"sheets/rgba.dds","x":0,"y":0,"width":3,"height":2});
+            }
+        }
+        build.write_manifest(&manifest);
+        build.stage();
+        let png = build.png("currency_chaos");
+        assert_eq!(png.dimensions(), (3, 2), "dx10={dx10}");
+        let got: Vec<_> = png.pixels().map(|p| p.0).collect();
+        assert_eq!(got, pixels, "dx10={dx10}");
+    }
+}
+
 #[test]
 fn unsupported_dds_format_is_an_error() {
     let build = Build::new();
