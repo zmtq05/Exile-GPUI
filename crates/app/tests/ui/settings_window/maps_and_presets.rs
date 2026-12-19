@@ -141,7 +141,10 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
     opened.click("settings-map-note-input");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert_eq!(map_note_events(&opened), [MapNoteAction::Add("새 메모".into())]);
+    assert_eq!(
+        map_note_events(&opened),
+        [MapNoteAction::Add("새 메모".into())]
+    );
 
     set_map_notes(&mut opened, notes, Vec::new());
     opened.click("settings-map-note-input");
@@ -185,7 +188,10 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
     );
     opened.click("settings-map-run-edit-1");
     opened.click("settings-close");
-    assert!(!opened.shows("settings-close-warning"), "고치지 않은 편집은 닫힌다");
+    assert!(
+        !opened.shows("settings-close-warning"),
+        "고치지 않은 편집은 닫힌다"
+    );
     opened.events.borrow_mut().clear();
 
     opened.click("settings-map-run-input");

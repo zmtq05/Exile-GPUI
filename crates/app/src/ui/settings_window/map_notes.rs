@@ -68,9 +68,9 @@ impl MapNotes {
             return false;
         };
         let text = self.run_input.read(cx).text();
-        self.runs.iter().any(|run| {
-            &run.started_at == started_at && &run.area_id == area_id && run.note != text
-        })
+        self.runs
+            .iter()
+            .any(|run| &run.started_at == started_at && &run.area_id == area_id && run.note != text)
     }
 }
 
