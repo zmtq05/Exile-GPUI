@@ -23,6 +23,11 @@ fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
     }
 }
 
+/// 한국어 이름이 없는 화면: 배치 자료의 영어 이름을 그대로 적는다.
+fn english(name: &str) -> String {
+    name.to_owned()
+}
+
 fn breach_prices(id: &str) -> Price {
     match id {
         "breachstone" => price(40., 4., 2., &[1., 3., -2., 5.]),
@@ -120,6 +125,7 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
         "L",
         &s,
         14,
+        english,
     );
     assert_eq!(frame.badges.len(), 1);
     let stone = &open.slots[index_of(&open, "breachstone")];
@@ -163,6 +169,7 @@ fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
         "",
         &s,
         14,
+        english,
     );
     assert!(frame.badges.is_empty());
     assert!(frame.buttons.len() > 1);
@@ -196,6 +203,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
         "L",
         &s,
         14,
+        english,
     );
     assert_eq!(frame.badges.len(), 1);
     assert!(frame.buttons.is_empty());
@@ -223,6 +231,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
         "L",
         &s,
         14,
+        english,
     )
     .detail
     .unwrap();
@@ -246,7 +255,8 @@ fn font_size_zero_follows_the_app_font() {
             None,
             "",
             &s,
-            16
+            16,
+            english,
         )
         .font,
         16.
@@ -262,6 +272,7 @@ fn font_size_zero_follows_the_app_font() {
         "",
         &s,
         16,
+        english,
     );
     assert_eq!(f.font, 20.);
     assert_eq!(f.small_font(), 17.);
@@ -313,6 +324,7 @@ fn price_box_rounds_like_the_badge() {
         "L",
         &s,
         14,
+        english,
     );
     let detail = frame.detail.unwrap();
     assert_eq!(frame.badges[0].text.trim(), "5.13");
@@ -381,6 +393,7 @@ fn numbers_mode_labels_every_item_slot_in_layout_order() {
         "L",
         &s,
         14,
+        english,
     );
     let items = open
         .slots
@@ -413,6 +426,7 @@ fn colors_come_from_the_settings() {
         "",
         &s,
         14,
+        english,
     );
     assert_eq!((f.text_color, f.fill_color), (0x000000, 0x00CC00));
     s.text_color = "FFFFFF".into();
@@ -427,6 +441,7 @@ fn colors_come_from_the_settings() {
         "",
         &s,
         14,
+        english,
     );
     assert_eq!((f.text_color, f.fill_color), (0xFFFFFF, 0x123456));
 }
@@ -517,7 +532,6 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
     let b = Bookmarks {
         set: 1,
         items: &items,
-        names: &BTreeMap::new(),
     };
     // 프로필 2(카오스 10 이상)는 균열석만 통과하지만 북마크한 파편도 보인다.
     let f = frame(
@@ -530,6 +544,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
         "",
         &s,
         14,
+        english,
     );
     assert_eq!(f.badges.len(), 2);
     let splinter = &open.slots[index_of(&open, "breach splinter")];
@@ -551,6 +566,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
         "",
         &s,
         14,
+        english,
     );
     assert_eq!(f.badges.len(), 1);
     assert!(f.bookmarks.is_none());
@@ -565,7 +581,6 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     let b = Bookmarks {
         set: 2,
         items: &items,
-        names: &BTreeMap::new(),
     };
     let stone = index_of(&open, "breachstone");
     // 프로필 2: 카오스. 파편 3 × 0.5 = 1.5, 균열석 2 × 40 = 80.
@@ -579,6 +594,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
         "",
         &s,
         14,
+        english,
     );
     let p = f.bookmarks.clone().unwrap();
     assert_eq!(p.set, 3);
@@ -617,6 +633,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
         "",
         &s,
         14,
+        english,
     );
     let p = f.bookmarks.clone().unwrap();
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
@@ -633,7 +650,6 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let b = Bookmarks {
         set: 0,
         items: &one,
-        names: &BTreeMap::new(),
     };
     let f = frame(
         &open,
@@ -645,6 +661,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
         "",
         &s,
         14,
+        english,
     );
     let p = f.bookmarks.clone().unwrap();
     assert_eq!(p.rows.len(), 1);
@@ -663,7 +680,6 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let b = Bookmarks {
         set: 0,
         items: &many,
-        names: &BTreeMap::new(),
     };
     let f = frame(
         &open,
@@ -675,6 +691,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
         "",
         &s,
         48,
+        english,
     );
     let p = f.bookmarks.clone().unwrap();
     assert!(
@@ -707,6 +724,7 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
         "L",
         &s,
         14,
+        english,
     );
     let slot = &open.slots[prime];
     let badge = &frame.badges[0];
@@ -723,17 +741,18 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
 }
 
 #[test]
-fn bookmark_rows_show_the_game_name_and_fall_back_to_english() {
+fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
     let (_, open) = open("breach");
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
-    let names: BTreeMap<String, String> =
-        [("breach splinter".to_owned(), "균열 파편".to_owned())].into();
+    let names = |name: &str| match name {
+        "breach splinter" => "균열 파편".to_owned(),
+        name => name.to_owned(),
+    };
     let b = Bookmarks {
         set: 0,
         items: &items,
-        names: &names,
     };
     let f = frame(
         &open,
@@ -745,6 +764,7 @@ fn bookmark_rows_show_the_game_name_and_fall_back_to_english() {
         "",
         &s,
         14,
+        names,
     );
     let p = f.bookmarks.unwrap();
     let labels: Vec<_> = p.rows.iter().map(|r| r.label.as_str()).collect();
@@ -752,4 +772,24 @@ fn bookmark_rows_show_the_game_name_and_fall_back_to_english() {
     assert_eq!(labels, ["3x 균열 파편", "2x breachstone"]);
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim()).collect();
     assert_eq!(prices, ["1.50", "80.00"]);
+
+    // 커서를 올린 칸의 시세 상자도 같은 이름을 쓴다(북마크라 프로필과 상관없이 보인다).
+    for (item, shown) in [
+        ("breach splinter", "균열 파편"),
+        ("breachstone", "breachstone"),
+    ] {
+        let f = frame(
+            &open,
+            &profiles,
+            Mode::Prices(Some(1)),
+            breach_prices,
+            Some(b),
+            Some(index_of(&open, item)),
+            "",
+            &s,
+            14,
+            names,
+        );
+        assert_eq!(f.detail.unwrap().name, shown);
+    }
 }

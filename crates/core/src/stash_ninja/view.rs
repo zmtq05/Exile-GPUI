@@ -130,8 +130,6 @@ pub struct Bookmarks<'a> {
     /// 0부터 센다.
     pub set: usize,
     pub items: &'a BTreeMap<String, u32>,
-    /// 영어 이름마다 게임 화면의 이름(한국어 클라이언트면 한국어). 없으면 영어로 적는다.
-    pub names: &'a BTreeMap<String, String>,
 }
 
 /// 왼쪽 아래 북마크 목록(상류 `Stash`의 bookmarking 부분). 좌표는 물리 픽셀이다.
@@ -253,7 +251,8 @@ pub fn line_height(font: f32) -> i32 {
     (font * 1.3).round() as i32
 }
 
-/// 상류 `Stash`와 `Stash_PriceInfo`를 한 장면으로 계산한다.
+/// 상류 `Stash`와 `Stash_PriceInfo`를 한 장면으로 계산한다. `names`는 배치 자료의 영어 이름을
+/// 게임 화면의 이름(한국어 클라이언트면 한국어)으로 바꾸며, 시세 상자와 북마크 줄에만 쓴다.
 #[allow(clippy::too_many_arguments)]
 pub fn frame(
     open: &OpenTab,
@@ -265,6 +264,7 @@ pub fn frame(
     league: &str,
     s: &StashNinjaSettings,
     app_font: u32,
+    names: impl Fn(&str) -> String,
 ) -> Frame {
     let current = match mode {
         Mode::Prices(current) => current,
@@ -328,7 +328,7 @@ pub fn frame(
                 };
                 if !numbers && hover == Some(i) {
                     let exalt = open.game == Game::Poe2 && s.show_exalt;
-                    frame.detail = Some(detail(&badge, name, &price, exalt, s));
+                    frame.detail = Some(detail(&badge, &names(name), &price, exalt, s));
                 }
                 frame.badges.push(badge);
             }
@@ -349,7 +349,7 @@ pub fn frame(
         .collect();
     frame.bookmarks = bookmarks.map(|b| {
         let hovered = hover.and_then(|i| open.slots.get(i)?.item_name());
-        bookmark_panel(open, b, unit, &prices, hovered, &frame)
+        bookmark_panel(open, b, unit, &prices, &names, hovered, &frame)
     });
     frame
 }
@@ -362,6 +362,7 @@ fn bookmark_panel(
     b: Bookmarks<'_>,
     unit: Unit,
     prices: &impl Fn(&str) -> Price,
+    names: &impl Fn(&str) -> String,
     hovered: Option<&str>,
     f: &Frame,
 ) -> BookmarkPanel {
@@ -391,10 +392,7 @@ fn bookmark_panel(
         );
         values.push(value);
         rows.push(BookmarkRow {
-            label: format!(
-                "{count}x {}",
-                b.names.get(name).map_or(name.as_str(), String::as_str)
-            ),
+            label: format!("{count}x {}", names(name)),
             price: format!("{value:.2} "),
             hovered: hovered == Some(name.as_str()),
         });
