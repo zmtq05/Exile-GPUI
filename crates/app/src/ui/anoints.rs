@@ -218,24 +218,28 @@ impl Render for AnointsView {
         let inventory =
             wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
                 let step = |key: &'static str, add| {
-                    widgets::settings_stepper_button(add, true, theme, scale)
+                    let stock = self.stock[index];
+                    let enabled = if add { stock < u32::MAX } else { stock > 0 };
+                    widgets::settings_stepper_button(add, enabled, theme, scale)
                         .w(theme.px(21., scale))
                         .id((key, index))
                         .debug_selector(move || format!("anoints-{index}-{key}"))
-                        .on_click(cx.listener(move |view, click, _, cx| {
-                            if is_left_click(click) {
-                                let stock = view.stock[index];
-                                let count = if add {
-                                    stock.saturating_add(1)
-                                } else {
-                                    stock.saturating_sub(1)
-                                };
-                                if count != stock {
-                                    view.change_stock(index, count, None);
-                                    cx.notify();
+                        .when(enabled, |button| {
+                            button.on_click(cx.listener(move |view, click, _, cx| {
+                                if is_left_click(click) {
+                                    let stock = view.stock[index];
+                                    let count = if add {
+                                        stock.saturating_add(1)
+                                    } else {
+                                        stock.saturating_sub(1)
+                                    };
+                                    if count != stock {
+                                        view.change_stock(index, count, None);
+                                        cx.notify();
+                                    }
                                 }
-                            }
-                        }))
+                            }))
+                        })
                 };
                 div()
                     .flex()

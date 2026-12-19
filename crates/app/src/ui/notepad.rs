@@ -594,29 +594,30 @@ impl Render for AlarmView {
                         .child(time),
                 )
                 .child(
-                    widgets::button(stop_label, ButtonKind::Normal, theme, scale)
-                        .id(("alarm-cancel", id as usize))
-                        .debug_selector(move || format!("alarm-cancel-{id}"))
-                        .when_else(
-                            read_only,
-                            |button| button.opacity(0.5),
-                            |button| {
-                                button.on_click(cx.listener(move |this, click, _, cx| {
-                                    if is_left_click(click) {
-                                        this.model.update(cx, |data, cx| {
-                                            if data
-                                                .update_alarms(Instant::now(), |clock| {
-                                                    clock.cancel(id).then_some(())
-                                                })
-                                                .is_some()
-                                            {
-                                                cx.notify();
-                                            }
-                                        });
+                    widgets::button(
+                        stop_label,
+                        ButtonKind::Normal.enabled(!read_only),
+                        theme,
+                        scale,
+                    )
+                    .id(("alarm-cancel", id as usize))
+                    .debug_selector(move || format!("alarm-cancel-{id}"))
+                    .when(!read_only, |button| {
+                        button.on_click(cx.listener(move |this, click, _, cx| {
+                            if is_left_click(click) {
+                                this.model.update(cx, |data, cx| {
+                                    if data
+                                        .update_alarms(Instant::now(), |clock| {
+                                            clock.cancel(id).then_some(())
+                                        })
+                                        .is_some()
+                                    {
+                                        cx.notify();
                                     }
-                                }))
-                            },
-                        ),
+                                });
+                            }
+                        }))
+                    }),
                 )
         });
         let active = data.clock.active().len();

@@ -26,7 +26,7 @@ impl SettingsWindow {
         let game_rules = rules(game);
         let presets = self.presets.read(cx);
         let overrides = presets.active_map_mod_overrides();
-        let ready = !self.edits.is_saving() && presets.map_mod_writable();
+        let ready = settings.enabled && !self.edits.is_saving() && presets.map_mod_writable();
         div()
             .flex()
             .flex_col()
