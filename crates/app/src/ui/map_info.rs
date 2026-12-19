@@ -1083,11 +1083,6 @@ impl MapInfoWindow {
     }
 
     pub fn close(self, cx: &mut AsyncApp) {
-        if self.rank_hover.is_some()
-            && let Some(hook) = &self.hook
-        {
-            hook.set_acquire_digits(0, 0, None);
-        }
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }

@@ -303,6 +303,7 @@ impl Coordinator {
             return;
         }
         self.overlays.close_map_info(cx);
+        self.publish_shared_digits();
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
         }

@@ -546,7 +546,7 @@ impl Coordinator {
                 }
             }
         } else {
-            self.overlays.close_map_info(cx);
+            self.close_map_info(cx);
             self.close_cheatsheet(cx);
             self.close_anoints(cx);
         }

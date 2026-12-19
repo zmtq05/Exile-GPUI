@@ -213,13 +213,11 @@ impl TransientOverlays {
         self.alarm.cancel_queued();
     }
 
+    /// 숫자키 소유권은 되돌리지 않는다. 호출자가 닫은 뒤 `publish_shared_digits`로 다시 게시한다.
     pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
         self.map_info_recalled = false;
         let (popup, links) = self.map_info.take()?;
         popup.close(cx);
-        if let Some(acquire) = &self.acquire {
-            acquire.restore_digits();
-        }
         Some(links)
     }
 
@@ -560,29 +558,11 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn publish_cheatsheet_digits(&self, count: u8) {
-        use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
-        use exile_core::cheatsheets::RewardRank;
-        if self.overlays.guide_hint.digits != 0 {
-            return;
-        }
-        let popup = self.overlays.cheatsheet.as_ref();
-        let rect = popup.and_then(|popup| popup.placed());
-        let (count, id) = match popup.and_then(|popup| popup.rank_hover()) {
-            Some(id) => (RewardRank::ALL.len() as u8, id),
-            None => (count, CHEATSHEET_DIGITS),
-        };
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
-            match rect.filter(|_| count != 0) {
-                Some(rect) => hook.set_acquire_digits(count, id, Some(rect)),
-                None => hook.set_acquire_digits(0, CHEATSHEET_DIGITS, None),
-            }
-        }
-        if count == 0
-            && let Some(acquire) = &self.overlays.acquire
-        {
-            acquire.restore_digits();
-        }
+    /// 지도 정보 창을 닫고 숫자키를 남은 창의 공통 소유권 판정으로 다시 게시한다.
+    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
+        let links = self.overlays.close_map_info(cx)?;
+        self.publish_shared_digits();
+        Some(links)
     }
 
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
@@ -617,21 +597,14 @@ impl Coordinator {
             .map_info
             .as_ref()
             .and_then(|(popup, _)| popup.rank_hover());
-        let cheatsheet = self
-            .overlays
-            .cheatsheet
-            .as_ref()
-            .map_or(0, |popup| popup.digits);
-        let cheatsheet_ranks = self
-            .overlays
-            .cheatsheet
-            .as_ref()
-            .is_some_and(|popup| popup.rank_hover().is_some());
+        let cheatsheet = self.overlays.cheatsheet.as_ref();
+        let cheatsheet_digits = cheatsheet.map_or(0, |popup| popup.digits);
+        let cheatsheet_ranks = cheatsheet.and_then(CheatSheetWindow::rank_hover);
         match digits_owner(
             self.stash.is_open(),
             layouts != 0,
             map_rank.is_some(),
-            cheatsheet != 0 || cheatsheet_ranks,
+            cheatsheet_digits != 0 || cheatsheet_ranks.is_some(),
         ) {
             DigitsOwner::StashNinja => {
                 hook.set_acquire_digits(5, crate::stash_ninja::DIGITS, None);
@@ -646,7 +619,17 @@ impl Coordinator {
                     None,
                 );
             }
-            DigitsOwner::CheatSheet => self.publish_cheatsheet_digits(cheatsheet),
+            DigitsOwner::CheatSheet => {
+                use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
+                let (count, id) = match cheatsheet_ranks {
+                    Some(id) => (exile_core::cheatsheets::RewardRank::ALL.len() as u8, id),
+                    None => (cheatsheet_digits, CHEATSHEET_DIGITS),
+                };
+                match cheatsheet.and_then(CheatSheetWindow::placed) {
+                    Some(rect) => hook.set_acquire_digits(count, id, Some(rect)),
+                    None => hook.set_acquire_digits(0, CHEATSHEET_DIGITS, None),
+                }
+            }
             DigitsOwner::Acquire => {
                 hook.set_acquire_digits(0, 0, None);
                 if let Some(acquire) = &self.overlays.acquire {
