@@ -193,9 +193,9 @@ fn record_step(r: &mut Recorder<'_>, base: &str, step: &DeTable<'_>) {
                     }
                 }
             }
-            "refs" => {
-                if let Some(refs) = table_of(value) {
-                    for (name, item) in refs.iter() {
+            "refs" | "when" => {
+                if let Some(table) = table_of(value) {
+                    for (name, item) in table.iter() {
                         r.at(format!("{path}.{}", name.get_ref()), &item.span());
                     }
                 }
