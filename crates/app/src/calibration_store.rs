@@ -7,7 +7,7 @@ use std::{
 };
 
 use exile_core::{
-    detect::{CalibrationEntry, CaptureMethod, Image},
+    detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
     state::{
         StoreError,
         calibration::{Calibration, StoredCalibration},
@@ -26,7 +26,14 @@ pub struct Template {
     pub image: Image,
 }
 
-pub type LoadedTemplates = BTreeMap<String, Vec<Result<Template, String>>>;
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemplateError {
+    pub context: CaptureContext,
+    pub missing: bool,
+    pub message: String,
+}
+
+pub type LoadedTemplates = BTreeMap<String, Vec<Result<Template, TemplateError>>>;
 
 pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
     let loaded = load_or_default::<Calibration>(&state_dir.join("calibration.json"));
@@ -47,7 +54,7 @@ pub fn load_templates(state_dir: &Path) -> (LoadedTemplates, Vec<UiNotice>) {
 fn load_latest_per_context(
     state_dir: &Path,
     entries: Vec<StoredCalibration>,
-) -> Vec<Result<Template, String>> {
+) -> Vec<Result<Template, TemplateError>> {
     let mut contexts: Vec<Vec<StoredCalibration>> = Vec::new();
     for stored in entries {
         if let Some(group) = contexts
@@ -99,7 +106,12 @@ fn calibration_state_failure(error: StoreError) -> String {
     .into()
 }
 
-fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template, String> {
+fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template, TemplateError> {
+    let invalid = |message: String| TemplateError {
+        context: stored.entry.context.clone(),
+        missing: false,
+        message,
+    };
     let rect = &stored.entry.rect;
     let (width, height) = stored.entry.context.client_size;
     if rect.width == 0
@@ -109,18 +121,21 @@ fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template
         || rect.x as u64 + rect.width as u64 > width as u64
         || rect.y as u64 + rect.height as u64 > height as u64
     {
-        return Err("보정 영역은 클라이언트 내부의 양수 크기여야 합니다".into());
+        return Err(invalid(
+            "보정 영역은 클라이언트 내부의 양수 크기여야 합니다".into(),
+        ));
     }
-    let path = png_path(state_dir, &stored.png)?;
-    let rgba = image::ImageReader::with_format(
-        io::BufReader::new(File::open(&path).map_err(|e| png_io_failure("보정 PNG 읽기", &e))?),
-        ImageFormat::Png,
-    )
-    .decode()
-    .map_err(|_| "보정 PNG 해석 실패")?
-    .into_rgba8();
+    let path = png_path(state_dir, &stored.png).map_err(invalid)?;
+    let file = File::open(path).map_err(|error| TemplateError {
+        missing: error.kind() == io::ErrorKind::NotFound,
+        ..invalid(png_io_failure("보정 PNG 읽기", &error))
+    })?;
+    let rgba = image::ImageReader::with_format(io::BufReader::new(file), ImageFormat::Png)
+        .decode()
+        .map_err(|_| invalid("보정 PNG 해석 실패".into()))?
+        .into_rgba8();
     if rgba.width() != stored.entry.rect.width || rgba.height() != stored.entry.rect.height {
-        return Err("PNG 크기와 보정 영역 크기가 다릅니다".into());
+        return Err(invalid("PNG 크기와 보정 영역 크기가 다릅니다".into()));
     }
     let (width, height) = rgba.dimensions();
     let mut bgra = rgba.into_raw();
@@ -298,7 +313,7 @@ fn reserves_png_name(state: &Calibration, name: &str) -> bool {
     })
 }
 
-fn calibration_png_id(id: &str) -> String {
+pub(crate) fn calibration_png_id(id: &str) -> String {
     let sanitized = id.replace(':', "_");
     let id = sanitized.as_str();
     if id.len() <= 64 {

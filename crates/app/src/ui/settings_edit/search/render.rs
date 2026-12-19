@@ -416,8 +416,9 @@ impl SearchSection<'_, '_> {
                 }
             }
             CalibrationNeed::NotCalibrated => "보정 필요".into(),
-            CalibrationNeed::ContextMismatch => "해상도가 바뀌어 다시 보정 필요".into(),
+            CalibrationNeed::ContextMismatch => "캡처 환경이 달라 다시 보정 필요".into(),
             CalibrationNeed::FileMissing => "보정 파일 없음".into(),
+            CalibrationNeed::InvalidCalibration => "보정 데이터 읽기 또는 검증 실패".into(),
         }
     }
 

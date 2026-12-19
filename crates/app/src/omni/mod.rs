@@ -809,7 +809,7 @@ mod tests {
     fn older_template_read_cannot_replace_newer_calibration_cache() {
         let update = |revision, text: &str| TemplateUpdate {
             revision,
-            templates: cache_templates([("vendor".into(), vec![Err(text.into())])].into()),
+            templates: cache_templates([(text.into(), vec![])].into()),
             notices: vec![UiNotice::new("template", text, NoticeLevel::Error)],
         };
         let mut revision = TemplateRevision::default();
@@ -821,7 +821,8 @@ mod tests {
             "새 보정"
         );
         assert!(revision.apply(old_read, &mut templates).is_empty());
-        assert_eq!(templates.0["vendor"][0].as_ref().err().unwrap(), "새 보정");
+        assert!(templates.0.contains_key("새 보정"));
+        assert!(!templates.0.contains_key("옛 캐시"));
     }
 }
 

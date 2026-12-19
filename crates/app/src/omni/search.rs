@@ -12,7 +12,7 @@ use exile_core::{
 };
 
 use crate::{
-    calibration_store::{LoadedTemplates, load_templates, save_template},
+    calibration_store::{LoadedTemplates, TemplateError, load_templates, save_template},
     capture_worker::CaptureResult,
     session::{NoticeLevel, UiNotice},
 };
@@ -25,6 +25,7 @@ pub enum CalibrationNeed {
     NotCalibrated,
     ContextMismatch,
     FileMissing,
+    InvalidCalibration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +70,7 @@ pub struct CachedTemplate {
     pub image: Arc<Image>,
 }
 #[derive(Default)]
-pub struct TemplateCache(pub(super) BTreeMap<String, Vec<Result<CachedTemplate, String>>>);
+pub struct TemplateCache(pub(super) BTreeMap<String, Vec<Result<CachedTemplate, TemplateError>>>);
 
 impl TemplateCache {
     pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&CachedTemplate> {
@@ -99,13 +100,20 @@ impl TemplateCache {
             Some(entries) if !entries.is_empty() => entries,
             _ => return CalibrationNeed::NotCalibrated,
         };
-        if self.get_for(id, context).is_some() {
-            CalibrationNeed::Ready
-        } else if entries.iter().any(Result::is_ok) {
-            CalibrationNeed::ContextMismatch
-        } else {
-            CalibrationNeed::FileMissing
+        for entry in entries {
+            match entry {
+                Ok(template) if template.entry.is_valid(context) => return CalibrationNeed::Ready,
+                Err(error) if error.context == *context => {
+                    return if error.missing {
+                        CalibrationNeed::FileMissing
+                    } else {
+                        CalibrationNeed::InvalidCalibration
+                    };
+                }
+                Ok(_) | Err(_) => {}
+            }
         }
+        CalibrationNeed::ContextMismatch
     }
 }
 

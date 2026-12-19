@@ -505,6 +505,14 @@ fn context() -> exile_core::detect::CaptureContext {
         scale: 1.5,
     }
 }
+fn missing_png() -> exile_app::calibration_store::TemplateError {
+    exile_app::calibration_store::TemplateError {
+        context: context(),
+        missing: true,
+        message: "PNG 없음".into(),
+    }
+}
+
 fn calibrated() -> (SearchStrings, omni::TemplateCache) {
     let (data, templates) = calibrated_templates();
     (data, omni::cache_templates(templates))
@@ -616,7 +624,7 @@ fn invalid_calibration_skipped_and_reported() {
                 .any(|n| n.text == "다시 보정 필요: 상인")
         );
     }
-    let bad = omni::cache_templates([("vendor".into(), vec![Err("PNG 없음".into())])].into());
+    let bad = omni::cache_templates([("vendor".into(), vec![Err(missing_png())])].into());
     let mut menu = MenuState::default();
     let effect = omni_without_capture(&mut menu, &data, Ok(context()), &bad);
     assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
@@ -845,7 +853,7 @@ fn invalid_target_does_not_block_other_valid_targets() {
     broken.id = "broken".into();
     broken.name = "깨진 목록".into();
     data.lists.insert(0, broken);
-    templates.insert("broken".into(), vec![Err("PNG 없음".into())]);
+    templates.insert("broken".into(), vec![Err(missing_png())]);
     let templates = omni::cache_templates(templates);
     let mut menu = MenuState::default();
     let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
@@ -1457,8 +1465,7 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
         ),
         ContextMismatch
     );
-    let unreadable =
-        omni::cache_templates([("vendor".into(), vec![Err("PNG 없음".into())])].into());
+    let unreadable = omni::cache_templates([("vendor".into(), vec![Err(missing_png())])].into());
     assert_eq!(
         unreadable.calibration_need("vendor", &context()),
         FileMissing

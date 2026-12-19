@@ -572,7 +572,10 @@ fn corrupt_png_is_not_missing() {
     save_template(dir.path(), vendor.clone(), &image()).unwrap();
     fs::write(&dir.pngs()[0], b"broken").unwrap();
     let cache = cache_templates(load_templates(dir.path()).0);
-    assert_ne!(cache.calibration_need("vendor", &vendor.context), CalibrationNeed::FileMissing);
+    assert_eq!(
+        cache.calibration_need("vendor", &vendor.context),
+        CalibrationNeed::InvalidCalibration
+    );
 }
 
 #[test]
@@ -585,9 +588,15 @@ fn missing_png_is_not_hidden_by_another_hdr_mode() {
     vendor.context.hdr = true;
     save_template(dir.path(), vendor.clone(), &image()).unwrap();
     let cache = cache_templates(load_templates(dir.path()).0);
-    assert_eq!(cache.calibration_need("vendor", &vendor.context), CalibrationNeed::Ready);
+    assert_eq!(
+        cache.calibration_need("vendor", &vendor.context),
+        CalibrationNeed::Ready
+    );
     vendor.context.hdr = false;
-    assert_eq!(cache.calibration_need("vendor", &vendor.context), CalibrationNeed::FileMissing);
+    assert_eq!(
+        cache.calibration_need("vendor", &vendor.context),
+        CalibrationNeed::FileMissing
+    );
 }
 
 #[test]
@@ -599,7 +608,7 @@ fn png_size_mismatch_marks_entry_invalid() {
     save_atomic(&dir.path().join("calibration.json"), &state).unwrap();
     let (templates, _) = load_templates(dir.path());
     assert_eq!(
-        templates["vendor"][0].as_ref().unwrap_err(),
+        templates["vendor"][0].as_ref().unwrap_err().message,
         "PNG 크기와 보정 영역 크기가 다릅니다"
     );
 }
@@ -629,7 +638,7 @@ fn invalid_rect_marks_only_its_entry_invalid() {
         save_atomic(&dir.path().join("calibration.json"), &state).unwrap();
         let (templates, notices) = load_templates(dir.path());
         assert_eq!(
-            templates["vendor"][0].as_ref().unwrap_err(),
+            templates["vendor"][0].as_ref().unwrap_err().message,
             "보정 영역은 클라이언트 내부의 양수 크기여야 합니다"
         );
         assert!(templates["stash"][0].is_ok());
@@ -709,7 +718,7 @@ fn calibration_recovery_notice_and_png_errors_omit_the_private_directory() {
         .join(&state.entries["vendor"][0].png);
     fs::remove_file(png).unwrap();
     let (templates, _) = load_templates(&state_dir);
-    let error = templates["vendor"][0].as_ref().unwrap_err();
+    let error = &templates["vendor"][0].as_ref().unwrap_err().message;
     assert_eq!(error, "보정 PNG 읽기 실패 (NotFound)");
     assert!(!error.contains("private-dir-xyz"));
 
@@ -742,6 +751,10 @@ fn unreadable_png_marks_only_its_entry_invalid() {
     let (templates, _) = load_templates(dir.path());
     let cache = cache_templates(templates);
     assert!(cache.get_for(&sdr.id, &sdr.context).is_none());
+    assert_eq!(
+        cache.calibration_need(&sdr.id, &sdr.context),
+        exile_app::omni::CalibrationNeed::InvalidCalibration
+    );
     assert_eq!(
         *cache.get_for(&hdr.id, &hdr.context).unwrap().image,
         image()

@@ -421,7 +421,10 @@ fn failed_rune_captures_save_both_pngs() {
     worker.submit(
         1,
         detect(
-            vec![target(RUNESHAPING_ID, 7), target(RUNESHAPING_CONTROLLER_ID, 7)],
+            vec![
+                target(RUNESHAPING_ID, 7),
+                target(RUNESHAPING_CONTROLLER_ID, 7),
+            ],
             Some(dir.path().into()),
         ),
     );
@@ -431,7 +434,10 @@ fn failed_rune_captures_save_both_pngs() {
         .unwrap()
         .map(|file| file.unwrap().path())
         .collect();
-    for suffix in ["-builtin_runeshaping.png", "-builtin_runeshaping_controller.png"] {
+    for suffix in [
+        "-builtin_runeshaping.png",
+        "-builtin_runeshaping_controller.png",
+    ] {
         let path = files.iter().find(|p| p.to_str().unwrap().ends_with(suffix));
         assert!(path.is_some(), "missing {suffix}: {files:?}");
         assert_eq!(image::open(path.unwrap()).unwrap().width(), 17);
