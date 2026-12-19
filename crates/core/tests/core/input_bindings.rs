@@ -123,13 +123,13 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     assert_eq!(settings.hotkeys.zone_layout, None);
 
     let layout_kept = format!("{old}zone_layout = 'F3'\n");
-    let (settings, warning) = Settings::parse_with_warning(path, &layout_kept).unwrap();
+    let (kept, warning) = Settings::parse_with_warning(path, &layout_kept).unwrap();
     assert_eq!(
         warning,
         Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다")
     );
-    assert_eq!(settings.hotkeys.guide_hint, None);
-    assert!(settings.hotkeys.zone_layout.is_some());
+    assert_eq!(kept.hotkeys.guide_hint, None);
+    assert!(kept.hotkeys.zone_layout.is_some());
     let tables = build_tables(&settings, fake).unwrap();
     assert_eq!(
         tables[0].get(0x0F, 0).unwrap().action,
