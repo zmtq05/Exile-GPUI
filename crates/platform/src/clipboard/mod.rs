@@ -31,6 +31,9 @@ mod snapshot;
 mod transaction;
 mod win32;
 
+#[cfg(test)]
+mod capture_probe;
+
 pub use image::try_read_image;
 pub use transaction::{
     restore_if_sequence, restore_if_unchanged, set_private_text_if_sequence, write_text,
