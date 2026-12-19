@@ -113,15 +113,16 @@ impl StashPage {
     }
 }
 
-/// 설정 창에 보일 탭 이름. PoE1은 탭에 든 아이템의 카카오 이름(poedb.tw/kr의 `뾰족한 화석`,
-/// `비범한 환영의 오브`, `연마의 기폭제`, `결전 실낱` 등)으로 부른다.
+/// 설정 창에 보일 탭 이름. PoE1은 화석과 공명기를 함께 담는 탭을 카카오 리그 이름 `탐광`으로,
+/// 나머지는 탭에 든 아이템의 카카오 이름(poedb.tw/kr의 `비범한 환영의 오브`, `연마의 기폭제`,
+/// `결전 실낱` 등)으로 부른다.
 fn tab_label(game: Game, id: &str) -> &str {
     match (game, id) {
         (Game::Poe1, "currency1") => "화폐 1",
         (Game::Poe1, "currency2") => "화폐 2",
         (Game::Poe1, "currency3") => "화폐 3",
         (Game::Poe1, "threads") => "실낱",
-        (Game::Poe1, "delve") => "화석",
+        (Game::Poe1, "delve") => "탐광",
         (Game::Poe1, "blight") => "성유",
         (Game::Poe1, "ultimatum") => "기폭제",
         (_, "currency1") => "화폐",
@@ -662,7 +663,7 @@ mod tests {
             ("fragments", "조각"),
             ("threads", "실낱"),
             ("essences", "에센스"),
-            ("delve", "화석"),
+            ("delve", "탐광"),
             ("blight", "성유"),
             ("delirium", "환영"),
             ("ultimatum", "기폭제"),
