@@ -76,14 +76,13 @@ pub(crate) fn picture_column_rect(
     guide: Option<PhysicalRect>,
     layouts: bool,
     scale: f32,
-    sizes: &[(f32, f32)],
+    sizes: &[(f32, f32, usize)],
 ) -> Option<LayoutPlan> {
     let margin = i64::from(client.height / 200);
     let gap = margin as f32;
     let gaps = gap * sizes.len().saturating_sub(1) as f32;
     let total_height = sizes.iter().map(|size| size.1).sum::<f32>();
-    let widest = sizes.iter().map(|size| size.0).fold(0., f32::max);
-    if total_height <= 0. || widest <= 0. {
+    if total_height <= 0. {
         return None;
     }
     let left = i64::from(client.x);
@@ -116,10 +115,24 @@ pub(crate) fn picture_column_rect(
         });
     let room_height = (span_bottom - span_top - 2 * margin) as f32;
     let room_width = (band - margin) as f32;
-    let factor = (client.height as f32 / 1080. * scale)
-        .min((room_height - gaps) / total_height)
-        .min(room_width / widest);
-    let width = (widest * factor).round();
+    let mut factor =
+        (client.height as f32 / 1080. * scale).min((room_height - gaps) / total_height);
+    let row_gap = |thumbnails: usize| gap * thumbnails.saturating_sub(1) as f32;
+    for &(width, _, thumbnails) in sizes {
+        factor = factor.min((room_width - row_gap(thumbnails)) / width);
+    }
+    let width = sizes
+        .iter()
+        .map(|&(width, _, thumbnails)| {
+            let scaled = width * factor;
+            if thumbnails == 0 {
+                scaled.round()
+            } else {
+                scaled.ceil() + row_gap(thumbnails)
+            }
+        })
+        .fold(0., f32::max)
+        .min(room_width);
     let height = (total_height * factor + gaps).round();
     if factor <= 0. || width < 1. || height < 1. {
         log::debug!(

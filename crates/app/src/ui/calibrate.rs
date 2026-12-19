@@ -379,7 +379,8 @@ impl Render for CalibrateView {
             + theme.px(2. * theme::PANEL_PADDING_Y, scale)
             + theme.px(theme::OVERLAY_HEADER_HEIGHT, scale)
             + button_height
-            + gap
+            + hint_height * 2.
+            + gap * 2.
             + if selection.is_some() {
                 size_height + gap
             } else {
@@ -603,6 +604,42 @@ mod tests {
             hint(&state),
             ["화살표 이동 | Shift+화살표 크기", "Enter 저장"]
         );
+    }
+
+    #[test]
+    fn geometry_controls_keep_the_hint_clear_of_the_selection() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 14,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+            });
+        });
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            );
+            view.state.as_mut().unwrap().rect = Some(PhysicalRect {
+                x: 0,
+                y: 135,
+                width: 640,
+                height: 40,
+            });
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("calibrate-controls").unwrap();
+        let selection = cx.debug_bounds("calibrate-selection").unwrap();
+        assert!(!panel.intersects(&selection), "{panel:?} {selection:?}");
     }
 
     #[test]

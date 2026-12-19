@@ -290,14 +290,14 @@ impl GuideHintPictures {
         self
     }
 
-    fn sizes(&self) -> Vec<(f32, f32)> {
-        let mut sizes: Vec<_> = self.items.iter().map(|item| item.size).collect();
-        if !self.next.items.is_empty() {
-            let width = sizes.iter().map(|size| size.0).fold(0., f32::max);
-            for row in self.next.items.chunks(THUMBS_PER_ROW) {
-                let height = row.iter().map(|item| item.size.1).fold(0., f32::max);
-                sizes.push((width.max(row.iter().map(|item| item.size.0).sum()), height));
-            }
+    fn sizes(&self) -> Vec<(f32, f32, usize)> {
+        let rows = self.next.items.chunks(THUMBS_PER_ROW);
+        let mut sizes = Vec::with_capacity(self.items.len() + rows.len());
+        sizes.extend(self.items.iter().map(|item| (item.size.0, item.size.1, 0)));
+        for row in rows {
+            let width = row.iter().map(|item| item.size.0).sum();
+            let height = row.iter().map(|item| item.size.1).fold(0., f32::max);
+            sizes.push((width, height, row.len()));
         }
         sizes
     }
@@ -592,7 +592,7 @@ pub(crate) struct HintTarget {
 
 pub(crate) struct GuideHintWindow {
     window: OverlayWindow<GuideHintPictures>,
-    sizes: Vec<(f32, f32)>,
+    sizes: Vec<(f32, f32, usize)>,
     layouts: bool,
     keys: u8,
     files: Vec<ZoneFile>,
@@ -600,7 +600,7 @@ pub(crate) struct GuideHintWindow {
 }
 
 impl GuideHintWindow {
-    fn plan(sizes: &[(f32, f32)], layouts: bool, target: HintTarget) -> Option<LayoutPlan> {
+    fn plan(sizes: &[(f32, f32, usize)], layouts: bool, target: HintTarget) -> Option<LayoutPlan> {
         if !layouts {
             target.guide?;
         }
@@ -741,15 +741,15 @@ mod tests {
             ..target
         };
         for (layouts, width) in [(true, 60), (false, 80)] {
-            let plan = GuideHintWindow::plan(&[(180., 180.)], layouts, visible).unwrap();
+            let plan = GuideHintWindow::plan(&[(180., 180., 0)], layouts, visible).unwrap();
             assert_eq!(plan.rect.width, width);
         }
         let hidden_guide = HintTarget {
             guide: None,
             ..target
         };
-        assert!(GuideHintWindow::plan(&[(100., 100.)], false, hidden_guide).is_none());
-        assert!(GuideHintWindow::plan(&[(100., 100.)], true, hidden_guide).is_some());
+        assert!(GuideHintWindow::plan(&[(100., 100., 0)], false, hidden_guide).is_none());
+        assert!(GuideHintWindow::plan(&[(100., 100., 0)], true, hidden_guide).is_some());
     }
 
     #[test]
@@ -785,6 +785,41 @@ mod tests {
     }
 
     #[test]
+    fn geometry_thumbnail_rows_fit_the_window_and_side_band() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thumb.png");
+        image::RgbaImage::new(100, 50).save(&path).unwrap();
+        for count in [1, 4, 5] {
+            let view = LayoutView {
+                shown: vec![shown(false, Some(1), Orientation::default())],
+                next: vec![0; count],
+                next_key: Some(2),
+                changed: false,
+            };
+            let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+            for (width, layout_scale) in [(1920, 100), (1920, 70), (320, 100)] {
+                let target = HintTarget {
+                    client: PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height: 1080,
+                    },
+                    guide: None,
+                    layout_scale,
+                    hint_scale: 100,
+                };
+                let plan = GuideHintWindow::plan(&pictures.sizes(), true, target).unwrap();
+                let n = count.min(4) as f32;
+                let row = n * 23. * plan.factor + (n - 1.) * plan.gap;
+                let required = (100. * plan.factor).max(row);
+                assert_eq!(plan.rect.width, required.ceil() as u32, "{plan:?}");
+                assert!(plan.rect.width + 5 <= width * 3 / 10);
+            }
+        }
+    }
+
+    #[test]
     fn loading_converts_to_bgra_and_shrinks_extra_pictures() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.jpg");
@@ -804,7 +839,12 @@ mod tests {
         let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
         assert_eq!(
             pictures.sizes(),
-            [(100., 50.), (66., 33.), (100., 11.5), (100., 11.5)]
+            [
+                (100., 50., 0),
+                (66., 33., 0),
+                (92., 11.5, 4),
+                (23., 11.5, 1)
+            ]
         );
         assert_eq!(pictures.key_count(), 3);
         assert!(Arc::ptr_eq(
