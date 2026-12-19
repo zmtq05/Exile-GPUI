@@ -447,7 +447,6 @@ fn bookmark_panel(
     });
     let price_width = width * 3 / 10;
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
-    // 상류는 합계가 0이거나 시세 없는 줄 때문에 빠지면 이 칸도 숨긴다.
     let regex = (!full && rows.len() > 1).then(|| {
         let regex_width = (f.small_font() * 4.).round() as i32;
         Rect {
