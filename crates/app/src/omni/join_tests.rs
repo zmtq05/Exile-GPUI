@@ -14,7 +14,7 @@ use exile_core::{
 
 use crate::{capture_worker::CaptureResult, paste::PasteOutcome};
 
-use super::press::{AnointsOmni, Decision, Hold, OmniJoin, decide_by, hold_after};
+use super::press::{AnointsOmni, Decision, Hold, OmniJoin, Unsupported, decide_by, hold_after};
 use super::*;
 
 #[test]
@@ -125,7 +125,10 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
     assert!(
         matches!(decide(true), Decision::ItemMenu(menu) if menu.entries.is_empty() && !menu.notes.is_empty())
     );
-    assert!(matches!(decide(false), Decision::None));
+    assert!(matches!(
+        decide(false),
+        Decision::Unsupported(Unsupported::Item)
+    ));
 }
 
 #[test]
@@ -151,7 +154,10 @@ fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
     assert!(
         matches!(decide(Hold::Short, true), Decision::ItemMenu(menu) if !menu.notes.is_empty())
     );
-    assert!(matches!(decide(Hold::Down, false), Decision::None));
+    assert!(matches!(
+        decide(Hold::Down, false),
+        Decision::Unsupported(Unsupported::Item)
+    ));
 }
 
 #[test]
@@ -234,7 +240,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Fallback::Search,
             |_| (),
         ),
-        Decision::None | Decision::ItemMenu(_)
+        Decision::Unsupported(Unsupported::Item) | Decision::ItemMenu(_)
     ));
 
     let mut poe2_pack = PACK.clone();
@@ -808,16 +814,16 @@ fn disabled_map_info_keeps_the_poe1_item_menu() {
 }
 
 #[test]
-fn item_with_no_entries_does_nothing() {
+fn item_with_no_entries_says_it_is_unsupported() {
     let request = join(OmniProfile::Immediate, Some(CURRENCY), stash(), Hold::Down);
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::None
+        Decision::Unsupported(Unsupported::Item)
     ));
 }
 
 #[test]
-fn gem_class_without_id_waits_then_menu_or_nothing() {
+fn gem_class_without_id_waits_then_menu_or_unsupported_notice() {
     let text = GEM.replace("화염구", "미등록 젬");
     for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
         let decision = |hold| {
@@ -832,7 +838,10 @@ fn gem_class_without_id_waits_then_menu_or_nothing() {
             decision(Hold::Short),
             Decision::ItemMenu(ItemMenu { entries, .. }) if entries[0].label == "위키(영문): 스킬 젬"
         ));
-        assert!(matches!(decision(Hold::Long), Decision::None));
+        assert!(matches!(
+            decision(Hold::Long),
+            Decision::Unsupported(Unsupported::Gem)
+        ));
     }
 }
 
@@ -840,7 +849,7 @@ const UNKNOWN_CLASS: &str =
     "아이템 종류: 견본 새 종류\n아이템 희귀도: 일반\n견본 아이템\n--------\n";
 
 #[test]
-fn unknown_class_item_on_stash_short_press_does_nothing() {
+fn unknown_class_item_on_stash_short_press_says_it_is_unsupported() {
     let request = join(
         OmniProfile::ShortLong,
         Some(UNKNOWN_CLASS),
@@ -849,7 +858,7 @@ fn unknown_class_item_on_stash_short_press_does_nothing() {
     );
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::None
+        Decision::Unsupported(Unsupported::Item)
     ));
 }
 
@@ -863,7 +872,30 @@ fn unknown_class_item_long_press_in_town_never_purchases() {
     );
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::None
+        Decision::Unsupported(Unsupported::Item)
+    ));
+}
+
+#[test]
+fn unknown_class_item_omni_shows_a_short_unsupported_notice() {
+    let mut menu = MenuState::default();
+    let search = SearchStrings { lists: Vec::new() };
+    let templates = TemplateCache::default();
+    let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+    pending_capture(&mut menu, id);
+    assert!(menu.complete_capture(id, 1, stash()));
+    assert!(menu.omni_copy(id, 1, Some(UNKNOWN_CLASS.into())));
+    let effect = menu.omni_effect(
+        Default::default(),
+        1,
+        item,
+        &search,
+        || panic!("아이템에 화면 감지 맥락을 검사함"),
+        &templates,
+    );
+    assert!(matches!(
+        effect,
+        MenuEffect::Notice(notice) if notice.text == "미지원 아이템"
     ));
 }
 
@@ -1109,21 +1141,25 @@ fn omni_timer_delay_handles_wrapped_and_reversed_ticks() {
 fn immediate_timer_arms_only_while_a_gem_is_held() {
     let mut menu = MenuState::default();
     let search = SearchStrings { lists: Vec::new() };
-    for (text, expected) in [(None, None), (Some(CURRENCY), None), (Some(GEM), Some(150))] {
+    // 보여 줄 것이 없는 화폐는 기다리지 않고 바로 미지원 알림을 낸다.
+    for (text, expected, notice) in [
+        (None, None, false),
+        (Some(CURRENCY), None, true),
+        (Some(GEM), Some(150), false),
+    ] {
         let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
         assert_eq!(menu.omni_delay(1, 150, 200), None);
         assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
-        assert!(matches!(
-            menu.omni_effect(
-                Default::default(),
-                1,
-                item,
-                &search,
-                || unreachable!(),
-                &TemplateCache::default()
-            ),
-            MenuEffect::None
-        ));
+        let effect = menu.omni_effect(
+            Default::default(),
+            1,
+            item,
+            &search,
+            || unreachable!(),
+            &TemplateCache::default(),
+        );
+        assert_eq!(matches!(effect, MenuEffect::Notice(_)), notice);
+        assert!(notice || matches!(effect, MenuEffect::None));
         assert_eq!(menu.omni_delay(1, 150, 200), expected);
         assert_eq!(menu.omni_delay(2, 150, 200), None);
     }

@@ -87,7 +87,10 @@ pub fn placement(tab: &TabLayout, height: i32, controller: bool, config: &TabCon
     }
 }
 
-/// 옴니키를 누른 칸이 든 탭. 커서로 가리지 못하면 이름이 든 탭이 하나뿐일 때 그 탭을 연다.
+/// 옴니키를 누른 칸이 든 탭. 커서로 가리지 못하면 이름이 든 탭 가운데서 고른다.
+/// 조각 탭과 전용 탭(균열·환영·의식·심연)에 함께 있으면 게임이 조각 탭에 넣으므로 조각 탭을
+/// 열고, `dedicated`가 그 전용 탭 ID에 `true`를 주면 전용 탭을 연다. 그 밖에는 첫 탭(상류
+/// omni-key.ahk 319~323행)이다.
 pub fn pick_tab(
     layout: &Layout,
     name: &str,
@@ -95,6 +98,7 @@ pub fn pick_tab(
     height: i32,
     controller: bool,
     config: &Config,
+    dedicated: impl Fn(&str) -> bool,
 ) -> Option<usize> {
     cursor
         .and_then(|p| {
@@ -103,15 +107,30 @@ pub fn pick_tab(
             })
         })
         .or_else(|| {
-            let mut tabs = layout
+            let tabs: Vec<(usize, &str)> = layout
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(_, tab)| tab.has_item(name));
-            let (index, _) = tabs.next()?;
-            tabs.next().is_none().then_some(index)
+                .filter(|(_, tab)| tab.has_item(name))
+                .map(|(index, tab)| (index, tab.id.as_str()))
+                .collect();
+            let fragments = tabs.iter().find(|&&(_, id)| id == FRAGMENTS_TAB);
+            let preferred = fragments.and_then(|_| {
+                tabs.iter()
+                    .find(|&&(_, id)| id != FRAGMENTS_TAB && dedicated(id))
+            });
+            preferred
+                .or(fragments)
+                .or(tabs.first())
+                .map(|&(index, _)| index)
         })
 }
+
+/// 전용 탭과 겹치는 아이템을 게임이 넣는 탭.
+const FRAGMENTS_TAB: &str = "fragments";
+
+/// 시세 없는 칸의 배지와 북마크 줄 글자.
+pub const NO_PRICE: &str = "–";
 
 /// 배지 하나. 좌표는 게임 창 왼쪽 위 기준 물리 픽셀이다.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +141,8 @@ pub struct Badge {
     pub text: String,
     /// 지금 북마크 묶음에 든 칸. 북마크 색으로 그린다.
     pub bookmarked: bool,
+    /// 시세 없는 칸. 북마크한 칸이 아니면 회색으로 그린다.
+    pub missing: bool,
 }
 
 /// 북마크를 켠 탭의 지금 묶음(상류 `settings.stash[tab].bookmarks[bookmark]`).
@@ -200,6 +221,8 @@ pub struct Detail {
     pub values: Vec<(Unit, String)>,
     pub trend: Vec<f64>,
     pub labels: [String; 3],
+    /// 시세 없는 칸이면 그 까닭. 이때 `values`와 `trend`는 비어 있다.
+    pub missing: Option<NoPrice>,
 }
 
 /// 창에 그릴 한 장면.
@@ -258,7 +281,7 @@ pub fn frame(
     open: &OpenTab,
     profiles: &[Profile; 5],
     mode: Mode,
-    prices: impl Fn(&str) -> Price,
+    prices: impl Fn(&str) -> Result<Price, NoPrice>,
     bookmarks: Option<Bookmarks<'_>>,
     hover: Option<usize>,
     league: &str,
@@ -314,10 +337,10 @@ pub fn frame(
             SlotKind::Item { name, ninja_id } => {
                 let price = prices(ninja_id);
                 number += 1;
-                let text = if numbers {
-                    number.to_string()
-                } else {
-                    badge_text(&price, unit)
+                let text = match &price {
+                    _ if numbers => number.to_string(),
+                    Ok(price) => badge_text(price, unit),
+                    Err(_) => NO_PRICE.into(),
                 };
                 let badge = Badge {
                     x: slot.x,
@@ -325,6 +348,7 @@ pub fn frame(
                     width: slot.width,
                     text: format!("{text} "),
                     bookmarked: !numbers && marked(name),
+                    missing: !numbers && price.is_err(),
                 };
                 if !numbers && hover == Some(i) {
                     let exalt = open.game == Game::Poe2 && s.show_exalt;
@@ -361,7 +385,7 @@ fn bookmark_panel(
     open: &OpenTab,
     b: Bookmarks<'_>,
     unit: Unit,
-    prices: &impl Fn(&str) -> Price,
+    prices: &impl Fn(&str) -> Result<Price, NoPrice>,
     names: &impl Fn(&str) -> String,
     hovered: Option<&str>,
     f: &Frame,
@@ -382,18 +406,28 @@ fn bookmark_panel(
     let mut values = Vec::new();
     let mut full = false;
     for (name, &count) in b.items {
-        let price = ninja_id(name).map(prices).unwrap_or_default();
-        let value = round_to(
-            match unit {
-                Unit::Trend => price.trend_last(),
-                unit => f64::from(count) * price.value(unit),
-            },
-            2,
-        );
-        values.push(value);
+        // 시세 없는 줄은 "–"로 적고 합계에서 뺀다.
+        let value = ninja_id(name)
+            .map_or(Err(NoPrice::NotListed), prices)
+            .map(|price| {
+                round_to(
+                    match unit {
+                        Unit::Trend => price.trend_last(),
+                        unit => f64::from(count) * price.value(unit),
+                    },
+                    2,
+                )
+            });
+        let price = match value {
+            Ok(value) => {
+                values.push(value);
+                format!("{value:.2} ")
+            }
+            Err(_) => format!("{NO_PRICE} "),
+        };
         rows.push(BookmarkRow {
             label: format!("{count}x {}", names(name)),
-            price: format!("{value:.2} "),
+            price,
             hovered: hovered == Some(name.as_str()),
         });
         let bottom = y + f.line() + row * rows.len() as i32;
@@ -434,7 +468,27 @@ fn bookmark_panel(
 }
 
 /// 엑잘 환산은 PoE2에서 설정을 켰을 때만 보인다(상류 PoE1 `show_exalt`는 늘 0).
-fn detail(badge: &Badge, name: &str, price: &Price, exalt: bool, s: &StashNinjaSettings) -> Detail {
+fn detail(
+    badge: &Badge,
+    name: &str,
+    price: &Result<Price, NoPrice>,
+    exalt: bool,
+    s: &StashNinjaSettings,
+) -> Detail {
+    let price = match price {
+        Ok(price) => price,
+        Err(missing) => {
+            return Detail {
+                x: badge.x + badge.width,
+                y: badge.y,
+                name: name.into(),
+                values: Vec::new(),
+                trend: Vec::new(),
+                labels: Default::default(),
+                missing: Some(*missing),
+            };
+        }
+    };
     let values = [Unit::Chaos, Unit::Exalted, Unit::Divine]
         .into_iter()
         .filter(|&unit| unit != Unit::Exalted || exalt)
@@ -452,6 +506,7 @@ fn detail(badge: &Badge, name: &str, price: &Price, exalt: bool, s: &StashNinjaS
         values,
         labels: trend_labels(trend_summary(&trend)),
         trend,
+        missing: None,
     }
 }
 

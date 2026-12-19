@@ -311,14 +311,15 @@ impl Coordinator {
             x: p.x - rect.x,
             y: p.y - rect.y,
         });
-        let controller = self.settings.stash_ninja.controller_mode;
+        let settings = &self.settings.stash_ninja;
         match sn::pick_tab(
             self.app_state.game,
             name,
             client,
             rect.height as i32,
-            controller,
+            settings.controller_mode,
             &self.stash.config,
+            |tab| settings.opens_dedicated_tab(tab),
         ) {
             Some(tab) => {
                 self.stash.numbers = false;

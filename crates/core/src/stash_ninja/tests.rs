@@ -270,16 +270,16 @@ fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
     assert!(!cache.stale("runes", "A", 10_000 + PRICE_TTL_SECS - 1));
     assert!(cache.stale("runes", "A", 10_000 + PRICE_TTL_SECS));
     assert!(cache.stale("runes", "B", 10_001));
-    assert_eq!(cache.price("runes", "A", "x").units, [1., 2., 3.]);
-    assert_eq!(cache.price("runes", "B", "x"), Price::default());
+    assert_eq!(cache.price("runes", "A", "x").unwrap().units, [1., 2., 3.]);
+    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
 
     cache.failed("runes", "A", 20_000);
-    assert_eq!(cache.price("runes", "A", "x").units, [1., 2., 3.]);
+    assert_eq!(cache.price("runes", "A", "x").unwrap().units, [1., 2., 3.]);
     assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
     assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
 
     cache.failed("runes", "B", 30_000);
-    assert_eq!(cache.price("runes", "B", "x"), Price::default());
+    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn empty_price_list_keeps_old_prices_and_retries_like_a_failure() {
     let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
     cache.store("runes", "A", 10_000, prices);
     cache.store("runes", "A", 20_000, BTreeMap::new());
-    assert_eq!(cache.price("runes", "A", "x").units, [1., 2., 3.]);
+    assert_eq!(cache.price("runes", "A", "x").unwrap().units, [1., 2., 3.]);
     assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
     assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
 }
@@ -356,9 +356,11 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
         top: None,
         unit: Some(Unit::Chaos),
     };
-    let price = |_: &str| Price {
-        units: [1., 0., 0.],
-        trend: vec![],
+    let price = |_: &str| {
+        Ok(Price {
+            units: [1., 0., 0.],
+            trend: vec![],
+        })
     };
     let all = visible_slots(&slots, Some(&profile), price, |_| false, None);
     assert_eq!(all.len(), slots.len());
@@ -550,4 +552,18 @@ fn poe1_currency_right_block_starts_level_with_the_scroll_row() {
         assert_eq!(slot(&slots, name).y, scroll, "{name}");
     }
     assert_eq!(slot(&slots, "hinekora's lock").y, 262);
+}
+
+#[test]
+fn price_cache_tells_an_unlisted_slot_from_prices_not_fetched() {
+    let mut cache = PriceCache::default();
+    assert_eq!(cache.price("runes", "A", "x"), Err(NoPrice::NotFetched));
+    let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
+    cache.store("runes", "A", 10_000, prices);
+    assert!(cache.price("runes", "A", "x").is_ok());
+    assert_eq!(cache.price("runes", "A", "y"), Err(NoPrice::NotListed));
+    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
+    // 리그를 바꿔 받다 실패하면 옛 시세를 버리므로 받지 못한 것이다.
+    cache.failed("runes", "B", 20_000);
+    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
 }
