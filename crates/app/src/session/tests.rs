@@ -797,16 +797,13 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
     assert!(session.active_state().gem_cut_only_eligible);
 }
 
-#[test]
-fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
-    use exile_core::{datapack::AreaEntry, settings::VendorAlert};
-
+fn poe2_pack_with_town() -> Arc<DataPack> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
     pack.meta.game = Game::Poe2;
     pack.names.areas.insert(
         "SyntheticTown".into(),
-        AreaEntry {
+        exile_core::datapack::AreaEntry {
             en: "Synthetic Town".into(),
             ko: "합성 마을".into(),
             act: 1,
@@ -814,7 +811,47 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
             level: None,
         },
     );
-    let pack = Arc::new(pack);
+    Arc::new(pack)
+}
+
+#[test]
+fn resetting_progress_or_turning_the_guide_off_drops_the_vendor_badge() {
+    use exile_core::settings::VendorAlert;
+
+    let pack = poe2_pack_with_town();
+    for action in ["reset", "toggle"] {
+        let guide = Guide::new(vec![]);
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        let settings = Settings {
+            vendor_alert: VendorAlert::Town,
+            ..Settings::default()
+        };
+        let mut session = Session::new(pack.clone(), guide, bank, &settings).unwrap();
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 10,
+            },
+            100,
+        );
+        session.apply_log(&generated("SyntheticTown"), 200);
+        assert!(session.vendor_badge(200).is_some());
+        match action {
+            "reset" => session.reset_progress(1).unwrap(),
+            _ => {
+                session.disable_guide();
+                session.enable_guide(Guide::new(vec![])).unwrap();
+            }
+        }
+        assert_eq!(session.vendor_badge(300), None, "{action}");
+    }
+}
+
+#[test]
+fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
+    use exile_core::settings::VendorAlert;
+
+    let pack = poe2_pack_with_town();
     let enter = |id: &str| LogEvent::AreaGenerated {
         level: 10,
         area: id.into(),
