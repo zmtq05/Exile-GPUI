@@ -233,6 +233,7 @@ mod view {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -309,6 +310,7 @@ mod view {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -355,6 +357,7 @@ mod view {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -408,6 +411,7 @@ mod view {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
@@ -459,6 +463,7 @@ mod view {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());

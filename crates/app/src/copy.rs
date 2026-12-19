@@ -14,6 +14,8 @@
 //! - 지도 아이템을 읽는 창은 `지도 정보`, 모드별 판정은 `지도 모드 위험도`다.
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
+use exile_core::settings::OverlayKind;
+
 pub(crate) mod feature {
     pub const RUNE_NINJA: &str = "룬 닌자";
     pub const STASH_NINJA: &str = "창고 시세";
@@ -36,6 +38,26 @@ pub(crate) mod feature {
     pub const SEARCH_LISTS: &str = "검색 목록";
     pub const CALIBRATION: &str = "화면 보정";
     pub const DEBUG: &str = "디버그";
+}
+
+pub fn overlay_name(kind: OverlayKind) -> &'static str {
+    match kind {
+        OverlayKind::Guide => feature::GUIDE,
+        OverlayKind::PobNotes => feature::POB_NOTES,
+        OverlayKind::Notepad => "메모장 / 알람",
+        OverlayKind::Search => feature::SEARCH_LISTS,
+        OverlayKind::ItemMenu => "아이템 메뉴",
+        OverlayKind::CheatSheet => feature::CHEAT_SHEETS,
+        OverlayKind::Anoints => feature::ANOINTS,
+        OverlayKind::MapInfo => feature::MAP_INFO,
+        OverlayKind::MapTracker => feature::MAP_TRACKER,
+        OverlayKind::Lab => "미궁",
+        OverlayKind::EssenceTable => feature::ESSENCE_TABLE,
+        OverlayKind::GemCut => feature::GEM_CUT,
+        OverlayKind::Acquire => "구매 팝업",
+        OverlayKind::Notices => "알림",
+        OverlayKind::PriceCheck => "시세",
+    }
 }
 
 pub(crate) mod action {

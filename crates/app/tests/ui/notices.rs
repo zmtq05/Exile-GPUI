@@ -214,6 +214,7 @@ fn open_notice<'a>(
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let mut queue = NoticeQueue::default();
@@ -329,6 +330,7 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let (_, cx) = app.add_window_view(|_, _| {

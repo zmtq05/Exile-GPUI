@@ -4,6 +4,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, physical_height_ceil},
     item_text::Rarity,
     map_info::{MapInfoSettings, MapReport, MatchedMod, ModDanger},
+    settings::OverlayKind,
 };
 use exile_platform::{
     hook::HookHandle,
@@ -441,7 +442,7 @@ impl Render for MapInfoView {
         // Leaving the window refreshes it, so this also releases the keys then.
         self.sync_ranked(window, cx);
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapInfo);
         let report = &self.report;
         let critical = report.critical_count();
         let warn = report.warn_count();
@@ -1116,6 +1117,7 @@ mod tests {
                 font_family: super::theme::FONT_FAMILY.into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         let report = |mods: Vec<MatchedMod>| super::MapReport {

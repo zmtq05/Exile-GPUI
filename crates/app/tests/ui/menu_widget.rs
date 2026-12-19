@@ -12,6 +12,7 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         })
     });
     let (_, cx) = app.add_window_view(|_, _| {

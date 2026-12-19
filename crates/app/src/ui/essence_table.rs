@@ -11,6 +11,7 @@ use std::{
 use exile_core::{
     essence::{EssenceRow, EssenceTable},
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into, physical_height_ceil},
+    settings::OverlayKind,
 };
 use exile_platform::{
     Hwnd, game,
@@ -186,7 +187,7 @@ impl EssenceTableView {
 
 impl Render for EssenceTableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::EssenceTable);
         let scale = self.scale;
         let table = div().grid().grid_cols_max_content(2).children(
             self.rows
@@ -359,6 +360,7 @@ mod tests {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: 48,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         app

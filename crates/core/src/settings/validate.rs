@@ -129,14 +129,22 @@ pub(super) fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error>
     }
 }
 
-pub(super) fn overlay_opacity<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-    let opacity = u8::deserialize(d)?;
+pub(super) fn checked_overlay_opacity(opacity: u8) -> Result<u8, SettingsSaveError> {
     if OVERLAY_OPACITY_RANGE.contains(&opacity) {
         Ok(opacity)
     } else {
-        Err(de::Error::custom(SettingsSaveError::InvalidOverlayOpacity(
-            opacity,
-        )))
+        Err(SettingsSaveError::InvalidOverlayOpacity(opacity))
+    }
+}
+
+pub(super) fn overlay_opacity<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    checked_overlay_opacity(u8::deserialize(d)?).map_err(de::Error::custom)
+}
+
+pub(super) fn overlay_override<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    match u8::deserialize(d)? {
+        0 => Ok(0),
+        opacity => checked_overlay_opacity(opacity).map_err(de::Error::custom),
     }
 }
 

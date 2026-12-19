@@ -12,6 +12,7 @@ use exile_core::{
     },
     game::Game,
     geometry::PhysicalRect,
+    settings::OverlayKind,
 };
 use exile_platform::{
     clipboard::ClipboardImage,
@@ -855,7 +856,7 @@ impl Render for CheatSheetView {
         self.sync_ranked(window, cx);
         self.sync_digits(window, cx);
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
         let tab = self.active_tab();
         let pasting = self.paste_task.is_some();
         let tabs = div()

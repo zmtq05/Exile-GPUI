@@ -8,6 +8,7 @@ use exile_core::{
     ids::GemId,
     pob::{Pob, milestones::title_level},
     regex::RegexError,
+    settings::OverlayKind,
     state::SlotState,
 };
 use exile_platform::{
@@ -402,7 +403,7 @@ impl GemCutView {
 impl Render for GemCutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::GemCut);
         let body = div()
             .id("gem-cut-scroll")
             .debug_selector(|| "gem-cut-scroll".into())
@@ -633,6 +634,7 @@ mod tests {
                 font_family: theme::FONT_FAMILY.into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             })
         });
         app

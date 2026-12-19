@@ -4,7 +4,7 @@ use super::{
 };
 use crate::copy::feature;
 use crate::omni::{MenuRequest, calibration_targets};
-use exile_core::search_strings::SearchStrings;
+use exile_core::{search_strings::SearchStrings, settings::OverlayKind};
 use gpui::{
     ClickEvent, Context, EventEmitter, FontWeight, Pixels, ScrollHandle, SharedString, Window, div,
     point, prelude::*,
@@ -225,7 +225,7 @@ pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
 impl Render for SearchMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Search);
         let row_revision = self.revision;
         let on_pick = |action: SearchMenuEvent| {
             cx.listener(move |view, event: &ClickEvent, _, cx| {

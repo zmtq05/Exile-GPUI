@@ -16,6 +16,7 @@ pub fn resolve_theme(ui: &DisplaySettings, installed: &[String]) -> Theme {
         font_family,
         font_size: ui.font_size,
         overlay_opacity: ui.overlay_opacity,
+        overlay_opacities: ui.overlay_opacities,
     }
 }
 

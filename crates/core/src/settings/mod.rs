@@ -13,6 +13,7 @@ use crate::{Diagnostic, DiagnosticKind, line_col};
 
 mod fields;
 mod hotkey;
+mod overlays;
 mod save;
 pub(crate) mod validate;
 
@@ -24,6 +25,7 @@ use validate::{
 };
 
 pub use fields::{changed_count, changed_edits};
+pub use overlays::{OverlayKind, OverlayOpacities};
 pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
     save_live_settings, save_settings,
@@ -234,6 +236,7 @@ pub struct DisplaySettings {
     pub font_size: u8,
     #[serde(deserialize_with = "overlay_opacity")]
     pub overlay_opacity: u8,
+    pub overlay_opacities: OverlayOpacities,
 }
 
 impl Default for DisplaySettings {
@@ -242,6 +245,7 @@ impl Default for DisplaySettings {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: OverlayOpacities::default(),
         }
     }
 }

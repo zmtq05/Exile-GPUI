@@ -5,6 +5,7 @@ use exile_core::{
     datapack::DataPack,
     game::Game,
     geometry::PhysicalRect,
+    settings::OverlayKind,
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
@@ -212,7 +213,7 @@ fn wrap(theme: &Theme, scale: f32) -> Div {
 impl Render for AnointsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let tiers = &self.names;
         let inventory =
             wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {

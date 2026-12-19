@@ -582,6 +582,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: OverlayOpacities::default(),
             },
             app: AppSettings {
                 auto_close_minutes: 0,
@@ -653,6 +654,76 @@ impl TestDir {
 }
 
 #[test]
+fn overlay_overrides_leave_the_global_opacity_unchanged() {
+    let file = Path::new("settings.toml");
+    let text = "[ui]\noverlay_opacity = 85\n[ui.overlay_opacities]\nguide = 60\nnotepad = 0\n";
+    let ui = Settings::parse(file, text).unwrap().ui;
+    assert_eq!(ui.overlay_opacity, 85);
+    assert_eq!(ui.overlay_opacities.get(OverlayKind::Guide), Some(60));
+    assert_eq!(ui.overlay_opacities.get(OverlayKind::Notepad), None);
+    assert_eq!(ui.overlay_opacities.get(OverlayKind::Search), None);
+}
+
+#[test]
+fn overlay_overrides_round_trip_from_legacy_settings_and_preserve_external_edits() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[ui]\r\noverlay_opacity = 75 # 유지\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap().live_settings();
+    for kind in OverlayKind::ALL {
+        assert_eq!(base.ui.overlay_opacities.get(kind), None);
+    }
+    let mut next = base.clone();
+    next.ui.overlay_opacities.set(OverlayKind::Guide, Some(20));
+    next.ui
+        .overlay_opacities
+        .set(OverlayKind::PobNotes, Some(100));
+    save_live_settings(&file, &base, &next).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        format!("{before}[ui.overlay_opacities]\r\nguide = 20\r\npob_notes = 100\r\n")
+    );
+    assert_eq!(Settings::parse(&file, &saved).unwrap().live_settings(), next);
+
+    let external = saved.replace("pob_notes = 100", "pob_notes = 90 # 유지");
+    fs::write(&file, &external).unwrap();
+    let mut reset = next.clone();
+    reset.ui.overlay_opacities.set(OverlayKind::Guide, None);
+    save_live_settings(&file, &next, &reset).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, external.replace("guide = 20", "guide = 0"));
+    let ui = Settings::parse(&file, &saved).unwrap().ui;
+    assert_eq!(ui.overlay_opacities.get(OverlayKind::Guide), None);
+    assert_eq!(ui.overlay_opacities.get(OverlayKind::PobNotes), Some(90));
+}
+
+#[test]
+fn overlay_overrides_and_missing_ui_keys_save_in_their_own_tables() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    for before in [
+        "[ui.overlay_opacities]\nsearch = 80\n",
+        "[ui]\n[ui.overlay_opacities]\nsearch = 80\n",
+        "[ui]\noverlay_opacities.search = 80\n",
+        "ui.overlay_opacities.search = 80\n",
+        "ui = {}\n",
+        "ui = { overlay_opacities = { search = 80 } }\n",
+        "ui = { overlay_opacities.search = 80 }\n",
+    ] {
+        fs::write(&file, before).unwrap();
+        let base = Settings::parse(&file, before).unwrap().live_settings();
+        let mut next = base.clone();
+        next.ui.overlay_opacity = 40;
+        next.ui.overlay_opacities.set(OverlayKind::Guide, Some(60));
+        save_live_settings(&file, &base, &next).unwrap();
+        let saved = fs::read_to_string(&file).unwrap();
+        assert_eq!(Settings::parse(&file, &saved).unwrap().live_settings(), next);
+    }
+}
+
+#[test]
 fn overlay_settings_round_trip_with_legacy_ui_sections() {
     let dir = TestDir::new();
     let file = dir.file();
@@ -687,10 +758,20 @@ fn overlay_settings_reject_out_of_range_values_on_load_and_save() {
     let dir = TestDir::new();
     let file = dir.file();
     let previous = LiveSettings::default();
-    for opacity in [19, 101] {
+    for opacity in [10, 19, 101] {
         let mut next = previous.clone();
         next.ui.overlay_opacity = opacity;
         assert!(Settings::parse(&file, &format!("[ui]\noverlay_opacity = {opacity}")).is_err());
+        assert!(matches!(save_live_settings(&file, &previous, &next),
+            Err(SettingsSaveError::InvalidOverlayOpacity(value)) if value == opacity));
+
+        let text = format!("[ui.overlay_opacities]\nguide = {opacity}\n");
+        let err = Settings::parse(&file, &text).unwrap_err();
+        assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
+        let mut next = previous.clone();
+        next.ui
+            .overlay_opacities
+            .set(OverlayKind::Guide, Some(opacity));
         assert!(matches!(save_live_settings(&file, &previous, &next),
             Err(SettingsSaveError::InvalidOverlayOpacity(value)) if value == opacity));
     }
@@ -745,6 +826,7 @@ fn custom_live() -> LiveSettings {
             font_family: "Malgun Gothic".into(),
             font_size: 21,
             overlay_opacity: 100,
+            overlay_opacities: OverlayOpacities::default(),
         },
         app: AppSettings::default(),
         guide: LiveGuideSettings {

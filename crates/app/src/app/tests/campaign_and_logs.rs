@@ -269,6 +269,7 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
         cx.set_global(IconSet::load(&session.pack().dir));
     });

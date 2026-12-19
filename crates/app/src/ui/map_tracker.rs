@@ -11,6 +11,7 @@ use exile_core::{
         LeagueMechanic, MapAreaStat, MapNote, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
         estimated_waystone_tier, mechanic_stats,
     },
+    settings::OverlayKind,
     timer::format_time,
 };
 use exile_platform::window::{self, WindowMode};
@@ -694,7 +695,7 @@ fn map_stat_row(
 impl Render for MapTrackerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
         let stats = &self.snapshot.stats;
         let visible_runs = self.visible_runs();
         let run_count = visible_runs.clone().count();

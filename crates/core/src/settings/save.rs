@@ -14,10 +14,10 @@ use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::fields::changed_values;
-use super::validate::{build_shared_tables, check_game_executables};
+use super::validate::{build_shared_tables, check_game_executables, checked_overlay_opacity};
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
-    OVERLAY_OPACITY_RANGE, SettingEdit, Settings, SettingsSaveError, changed_edits,
+    OverlayKind, SettingEdit, Settings, SettingsSaveError, changed_edits,
 };
 
 pub const DEFAULT_SETTINGS_TOML: &str = r#"# PoE2 상점 갱신 표시: off / town / level_up
@@ -154,6 +154,23 @@ datapack_auto_restart = true  # 새 데이터 팩 자동 재시작
 overlay_opacity = 100
 font_family = "Malgun Gothic"
 font_size = 14        # 물리 픽셀, 8~48
+
+[ui.overlay_opacities] # 0이면 전체 불투명도
+guide = 0
+pob_notes = 0
+notepad = 0
+search = 0
+item_menu = 0
+cheat_sheet = 0
+anoints = 0
+map_info = 0
+map_tracker = 0
+lab = 0
+essence_table = 0
+gem_cut = 0
+acquire = 0
+notices = 0
+price_check = 0
 "#;
 
 pub fn default_font_size_for_dpi(scale: f32) -> u8 {
@@ -201,6 +218,18 @@ fn adjacent_line_end(text: &str, after: usize) -> (usize, &'static str) {
     }
 }
 
+// 점으로 쓴 키만 같은 절에 속한다. 별도 헤더가 있는 하위 표 뒤에 부모 키를 넣으면 안 된다.
+fn section_value_end(item: &Item) -> Option<usize> {
+    if let Some(table) = item.as_table_like().filter(|table| table.is_dotted()) {
+        table
+            .iter()
+            .filter_map(|(_, item)| section_value_end(item))
+            .max()
+    } else {
+        item.as_value()?.span().map(|span| span.end)
+    }
+}
+
 fn insert_into_section(
     text: &str,
     section: &str,
@@ -212,7 +241,7 @@ fn insert_into_section(
         .as_table_like()
         .ok_or(SettingsSaveError::NotATable)?
         .iter()
-        .filter_map(|(_, value)| value.span().map(|span| span.end))
+        .filter_map(|(_, value)| section_value_end(value))
         .max();
     let (span, mut separator, next_separator, indent) = if item.is_inline_table() {
         let table = item.span().ok_or(SettingsSaveError::MissingSpan)?;
@@ -249,6 +278,11 @@ fn insert_into_section(
         patch.push_str(indent);
         if dotted {
             write!(patch, "{section}.").unwrap();
+        }
+        if edit.section != section
+            && let Some((_, key)) = edit.section.rsplit_once('.')
+        {
+            write!(patch, "{key}.").unwrap();
         }
         write!(patch, "{} = {}", edit.key, edit.value).unwrap();
         separator = next_separator;
@@ -416,16 +450,18 @@ fn edit_settings_text(
     let mut patches = Vec::with_capacity(edits.len());
     let mut replacement = String::new();
     let mut missing: Vec<(&str, Vec<&SettingEdit>)> = Vec::new();
+    let section_item = |section: &str| {
+        section
+            .split('.')
+            .try_fold(document.as_item(), |item, key| item.get(key))
+    };
     for edit in edits.iter().chain(preserved_layout_edit.iter()) {
-        let value = if edit.section.is_empty() {
-            document.get(edit.key)
+        let item = if edit.section.is_empty() {
+            Some(document.as_item())
         } else {
-            document
-                .get(edit.section)
-                .map(|item| item.as_table_like().ok_or(SettingsSaveError::NotATable))
-                .transpose()?
-                .and_then(|table| table.get(edit.key))
+            section_item(edit.section)
         };
+        let value = item.and_then(|table| table.get(edit.key));
 
         if let Some(value) = value {
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
@@ -443,13 +479,24 @@ fn edit_settings_text(
                 span,
                 replacement: start..replacement.len(),
             });
-        } else if let Some((_, section_edits)) = missing
-            .iter_mut()
-            .find(|(section, _)| *section == edit.section)
-        {
-            section_edits.push(edit);
+            continue;
+        }
+
+        // 인라인 표는 밖에서 확장할 수 없으므로 하위 키도 부모 표 안에 함께 쓴다.
+        let mut section = edit.section;
+        if let Some((parent, _)) = section.rsplit_once('.') {
+            let dotted = item
+                .and_then(Item::as_table_like)
+                .is_some_and(|table| table.is_dotted());
+            if dotted || (item.is_none() && section_item(parent).is_some_and(Item::is_inline_table))
+            {
+                section = parent;
+            }
+        }
+        if let Some((_, edits)) = missing.iter_mut().find(|(name, _)| *name == section) {
+            edits.push(edit);
         } else {
-            missing.push((edit.section, vec![edit]));
+            missing.push((section, vec![edit]));
         }
     }
 
@@ -480,7 +527,11 @@ fn edit_settings_text(
                 span: at..at,
                 replacement: start..replacement.len(),
             });
-        } else if let Some(item) = document.get(section) {
+        } else if let Some(item) = section_item(section).filter(|item| {
+            !item
+                .as_table()
+                .is_some_and(|t| t.is_implicit() && !t.is_dotted())
+        }) {
             let start = replacement.len();
             let span = insert_into_section(text, section, item, &section_edits, &mut replacement)?;
             patches.push(TextEdit {
@@ -580,11 +631,7 @@ pub fn save_live_settings(
     if !FONT_SIZE_RANGE.contains(&next.ui.font_size) {
         return Err(SettingsSaveError::InvalidFontSize(next.ui.font_size));
     }
-    if !OVERLAY_OPACITY_RANGE.contains(&next.ui.overlay_opacity) {
-        return Err(SettingsSaveError::InvalidOverlayOpacity(
-            next.ui.overlay_opacity,
-        ));
-    }
+    checked_overlay_opacity(next.ui.overlay_opacity)?;
     if !AUTO_CLOSE_MINUTES_RANGE.contains(&next.app.auto_close_minutes) {
         return Err(SettingsSaveError::InvalidAutoCloseMinutes(
             next.app.auto_close_minutes,
@@ -595,7 +642,7 @@ pub fn save_live_settings(
             next.guide.guide_fade_seconds,
         ));
     }
-    let edits: Vec<_> = [
+    let mut edits: Vec<_> = [
         (
             "ui",
             "font_family",
@@ -665,6 +712,19 @@ pub fn save_live_settings(
         value,
     })
     .collect();
+    for kind in OverlayKind::ALL {
+        let opacity = next.ui.overlay_opacities.get(kind);
+        if let Some(value) = opacity {
+            checked_overlay_opacity(value)?;
+        }
+        if previous.ui.overlay_opacities.get(kind) != opacity {
+            edits.push(SettingEdit {
+                section: "ui.overlay_opacities",
+                key: kind.name(),
+                value: Value::from(i64::from(opacity.unwrap_or_default())),
+            });
+        }
+    }
     if !edits.is_empty() {
         save_edits(path, &edits)?;
     }

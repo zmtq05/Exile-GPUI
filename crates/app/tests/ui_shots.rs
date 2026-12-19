@@ -187,6 +187,7 @@ fn capture_ui() -> Result<()> {
             font_family: font_family(&fonts).into(),
             font_size: FONT_SIZE,
             overlay_opacity: base.ui.overlay_opacity,
+            overlay_opacities: base.ui.overlay_opacities,
         });
         cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
         let model = cx.new(|_| model);

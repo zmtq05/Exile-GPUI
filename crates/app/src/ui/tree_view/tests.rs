@@ -126,6 +126,7 @@ fn open_header<'a>(
             font_family: crate::ui::theme::FONT_FAMILY.into(),
             font_size: 14,
             overlay_opacity: 100,
+            overlay_opacities: Default::default(),
         });
     });
     let tree = app.new(|_| TreeView::new(session, pair, &tref, Arc::new(data), 100, 100, 2160));

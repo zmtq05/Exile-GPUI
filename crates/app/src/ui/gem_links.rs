@@ -6,6 +6,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, physical_height_ceil},
     guide::SpanKind,
     ids::GemId,
+    settings::OverlayKind,
 };
 use exile_platform::{
     hook::{HookHandle, ScrollRegion},
@@ -341,7 +342,7 @@ impl GemLinksView {
 impl Render for GemLinksView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
         let groups = self
             .sets
             .get(self.selected)

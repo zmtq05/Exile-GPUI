@@ -1,4 +1,8 @@
-use exile_core::{datapack::GemColor, guide::SpanKind};
+use exile_core::{
+    datapack::GemColor,
+    guide::SpanKind,
+    settings::{OverlayKind, OverlayOpacities},
+};
 use gpui::{Global, Pixels, Rgba, SharedString};
 
 pub(super) const fn color(hex: u32) -> Rgba {
@@ -179,11 +183,21 @@ pub struct Theme {
     pub font_family: SharedString,
     pub font_size: u8,
     pub overlay_opacity: u8,
+    pub overlay_opacities: OverlayOpacities,
 }
 
 impl Global for Theme {}
 
 impl Theme {
+    pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
+        Theme {
+            font_family: self.font_family.clone(),
+            font_size: self.font_size,
+            overlay_opacity: self.overlay_opacities.get(kind).unwrap_or(self.overlay_opacity),
+            overlay_opacities: self.overlay_opacities,
+        }
+    }
+
     pub(crate) fn font(&self) -> gpui::Font {
         let mut font = gpui::font(self.font_family.clone());
         let name = self.font_family.to_ascii_lowercase();
@@ -277,7 +291,21 @@ pub fn span_color(kind: SpanKind) -> Rgba {
 
 #[cfg(test)]
 mod tests {
-    use super::Theme;
+    use super::{OverlayKind, Theme};
+
+    #[test]
+    fn overlay_background_uses_its_override_or_global_opacity() {
+        let mut theme = Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 75,
+            overlay_opacities: Default::default(),
+        };
+        assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.75);
+        theme.overlay_opacities.set(OverlayKind::Guide, Some(40));
+        assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.4);
+        assert_eq!(theme.for_overlay(OverlayKind::Lab).background().a, 0.75);
+    }
 
     #[test]
     fn accent_fill_keeps_overlay_opacity() {
@@ -286,6 +314,7 @@ mod tests {
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity,
+                overlay_opacities: Default::default(),
             };
             for amount in [0.12, 0.22] {
                 let fill = theme.accent_fill(amount);
@@ -302,6 +331,7 @@ mod tests {
                 font_family: name.to_owned().into(),
                 font_size: 14,
                 overlay_opacity: 100,
+                overlay_opacities: Default::default(),
             }
             .font()
         };

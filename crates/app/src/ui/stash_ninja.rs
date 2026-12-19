@@ -5,6 +5,7 @@ use super::theme;
 use crate::overlay::{OverlayWindow, open_overlay};
 use exile_core::{
     geometry::PhysicalRect,
+    settings::OverlayKind,
     stash_ninja::{
         Unit,
         view::{BookmarkPanel, Detail, Frame, ProfileCell},
@@ -47,18 +48,17 @@ impl View {
             .border_1()
     }
 
-    fn profile(&self, cell: &ProfileCell, x: i32, y: i32, w: i32) -> AnyElement {
+    fn profile(&self, cell: &ProfileCell, x: i32, y: i32, w: i32, background: Rgba) -> AnyElement {
         let f = &self.frame;
         let (text, fill) = if cell.active {
             (rgb(f.text_color), rgb(f.fill_color))
         } else {
-            (theme::STASH_WHITE, theme::INK)
+            (theme::STASH_WHITE, background)
         };
         let limit = |value: Option<f64>| {
             value.map(|v| {
                 div()
                     .px(self.px(2))
-                    .bg(theme::INK)
                     .border_1()
                     .border_color(theme::STASH_WHITE)
                     .child(format!("{v}"))
@@ -75,7 +75,10 @@ impl View {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(fill)
+                    .bg(Rgba {
+                        a: background.a,
+                        ..fill
+                    })
                     .text_color(text)
                     .border_1()
                     .border_color(theme::STASH_WHITE)
@@ -90,7 +93,7 @@ impl View {
                     .flex_col()
                     .justify_between()
                     .items_start()
-                    .bg(theme::INK)
+                    .bg(background)
                     .border_1()
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
@@ -107,7 +110,7 @@ impl View {
             .into_any_element()
     }
 
-    fn detail(&self, d: &Detail) -> AnyElement {
+    fn detail(&self, d: &Detail, background: Rgba) -> AnyElement {
         let f = &self.frame;
         let pad = (f.font * 0.6).round() as i32;
         let row = f.line();
@@ -128,7 +131,7 @@ impl View {
             .flex()
             .gap(self.px(pad))
             .p(self.px(pad))
-            .bg(theme::INK)
+            .bg(background)
             .border_1()
             .border_color(theme::STASH_WHITE)
             .child(values);
@@ -162,7 +165,7 @@ impl View {
                 div()
                     .flex()
                     .justify_center()
-                    .bg(theme::INK)
+                    .bg(background)
                     .border_1()
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
@@ -215,7 +218,11 @@ impl View {
 }
 
 impl Render for View {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let background = cx
+            .global::<theme::Theme>()
+            .for_overlay(OverlayKind::PriceCheck)
+            .background();
         let f = &self.frame;
         let small = f.small_line();
         let width = exile_core::stash_ninja::panel_width(f.height);
@@ -240,9 +247,12 @@ impl Render for View {
                 self.boxed(b.x, b.y, b.width, b.height)
                     .border_color(theme::STASH_WHITE)
                     .bg(if b.active {
-                        rgb(f.fill_color)
+                        Rgba {
+                            a: background.a,
+                            ..rgb(f.fill_color)
+                        }
                     } else {
-                        theme::INK
+                        background
                     })
                     .child(
                         div()
@@ -265,7 +275,10 @@ impl Render for View {
             root = root.child(
                 self.boxed(b.x, b.y, b.width, small)
                     .border_color(theme::INK)
-                    .bg(rgb(fill))
+                    .bg(Rgba {
+                        a: background.a,
+                        ..rgb(fill)
+                    })
                     .text_color(rgb(text))
                     .flex()
                     .items_center()
@@ -275,7 +288,7 @@ impl Render for View {
             );
         }
         for (i, cell) in f.profiles.iter().enumerate() {
-            root = root.child(self.profile(cell, bar_x + i as i32 * column, bar_y, column));
+            root = root.child(self.profile(cell, bar_x + i as i32 * column, bar_y, column, background));
         }
         root = root.child(
             div()
@@ -283,7 +296,7 @@ impl Render for View {
                 .left(self.px(bar_x))
                 .top(self.px(bar_y + f.line() + column))
                 .px(self.px(4))
-                .bg(theme::INK)
+                .bg(background)
                 .border_1()
                 .border_color(theme::STASH_WHITE)
                 .text_color(theme::STASH_TREND_UP)
@@ -291,10 +304,10 @@ impl Render for View {
                 .child(format!("리그: {}", f.league)),
         );
         if let Some(panel) = &f.bookmarks {
-            root = root.children(self.bookmarks(panel));
+            root = root.children(self.bookmarks(panel, background));
         }
         if let Some(detail) = &f.detail {
-            root = root.child(self.detail(detail));
+            root = root.child(self.detail(detail, background));
         }
         root
     }
@@ -302,13 +315,13 @@ impl Render for View {
 
 impl View {
     /// 상류 북마크 목록: 머리 줄, "개수x 이름"과 가격 줄, 합계와 정규식 칸.
-    fn bookmarks(&self, p: &BookmarkPanel) -> Vec<AnyElement> {
+    fn bookmarks(&self, p: &BookmarkPanel, background: Rgba) -> Vec<AnyElement> {
         let f = &self.frame;
         let row = f.small_line();
         let cell = |x: i32, y: i32, w: i32| {
             self.boxed(x, y, w, row)
                 .border_color(theme::STASH_WHITE)
-                .bg(theme::INK)
+                .bg(background)
                 .flex()
                 .items_center()
                 .overflow_hidden()
@@ -317,7 +330,7 @@ impl View {
         let mut out = vec![
             self.boxed(p.x, p.y, p.width, f.line())
                 .border_color(theme::STASH_WHITE)
-                .bg(theme::INK)
+                .bg(background)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -332,7 +345,10 @@ impl View {
             let mut label = cell(p.x, y, label_width).child(format!(" {}", r.label));
             if r.hovered {
                 label = label
-                    .bg(rgb(f.bookmark_fill_color))
+                    .bg(Rgba {
+                        a: background.a,
+                        ..rgb(f.bookmark_fill_color)
+                    })
                     .text_color(rgb(f.bookmark_text_color));
             }
             out.push(label.into_any_element());

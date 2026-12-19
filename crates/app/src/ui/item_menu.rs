@@ -3,7 +3,10 @@ use gpui::{
     ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 
-use exile_core::item_info::{ItemMod, ModKind};
+use exile_core::{
+    item_info::{ItemMod, ModKind},
+    settings::OverlayKind,
+};
 
 use super::{
     icon_set::IconSet,
@@ -322,10 +325,10 @@ impl EventEmitter<ItemMenuEvent> for ItemMenuWindow {}
 impl Render for ItemMenuWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
         if self.icon_row {
-            return self.render_icon_row(scale, cx).into_any_element();
+            return self.render_icon_row(theme, scale, cx).into_any_element();
         }
-        let theme = cx.global::<Theme>();
         let block = |selector: &'static str| {
             div()
                 .debug_selector(move || selector.into())
@@ -495,8 +498,7 @@ impl Render for ItemMenuWindow {
 }
 
 impl ItemMenuWindow {
-    fn render_icon_row(&self, scale: f32, cx: &mut Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+    fn render_icon_row(&self, theme: &Theme, scale: f32, cx: &mut Context<Self>) -> Div {
         let icons = cx.try_global::<IconSet>();
         let cells = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
