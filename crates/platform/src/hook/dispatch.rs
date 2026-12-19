@@ -214,6 +214,8 @@ enum Completion {
     TreeHold(u8),
     TreeOverview,
     GemCutAlt,
+    OmniHold,
+    OmniRelease,
 }
 
 impl Completion {
@@ -251,6 +253,22 @@ impl Completion {
                 ..
             } => Some(Self::TreeOverview),
             HookEvent::GemCutAlt { .. } => Some(Self::GemCutAlt),
+            HookEvent::Action {
+                action:
+                    Action {
+                        key: ActionKey::Omni,
+                        phase: ActionPhase::Short | ActionPhase::Long,
+                    },
+                ..
+            } => Some(Self::OmniHold),
+            HookEvent::Action {
+                action:
+                    Action {
+                        key: ActionKey::Omni,
+                        phase: ActionPhase::Release,
+                    },
+                ..
+            } => Some(Self::OmniRelease),
             _ => None,
         }
     }
@@ -261,11 +279,15 @@ const TREE_HIDE_RELEASES: usize = 2;
 const ASCENDANCY_RELEASES: usize = 4;
 const OVERVIEW_RELEASES: usize = 1;
 const GEM_CUT_ALT_SLOTS: usize = 1;
+/// 소비한 Omni 누름 하나의 판정(Short·Long)과 Release. 새 Omni 누름은 대기 중인
+/// 이벤트를 모두 보낸 뒤에만 소비하므로 두 누름의 종료가 함께 쌓이지 않는다.
+const OMNI_ENDINGS: usize = 2;
 const RETRY_SLOTS: usize = MODE_AND_DRAG_ENDINGS
     + TREE_HIDE_RELEASES
     + ASCENDANCY_RELEASES
     + OVERVIEW_RELEASES
-    + GEM_CUT_ALT_SLOTS;
+    + GEM_CUT_ALT_SLOTS
+    + OMNI_ENDINGS;
 
 #[derive(Default)]
 pub(super) struct EventRetry {

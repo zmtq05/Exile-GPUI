@@ -379,10 +379,11 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             }
             end_mode(state, token);
         }
+        // 못 보낸 Omni Long은 재전송 대기에 남으므로 뒤따르는 Release도 그 뒤에 남긴다.
         if let Some(action) = verdict
             .action
             .filter(|action| !verdict.ends_mode || action.key == ActionKey::TreeClose)
-            && state.emit_action(action, event.time)
+            && (state.emit_action(action, event.time) || action.key == ActionKey::Omni)
             && let Some(action) = verdict.trailing_action
         {
             state.emit_action(action, event.time);

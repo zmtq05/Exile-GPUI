@@ -20,7 +20,7 @@ export const cal = (v) => {
   return v.cal_active ? "보정 켜짐" : "보정 꺼짐";
 };
 
-const other = { menu: "메뉴 바깥 클릭 감시", key: "키 처리", wgc: "화면 캡처" };
+const other = { menu: "메뉴 바깥 클릭 감시", key: "키 처리", wgc: "화면 캡처", retry: "Omni 이벤트 재전송" };
 export const state = (v) =>
   v.part === "wheel" ? ["젬 링크 휠", links(v)] : v.part === "cal" ? ["보정 키", cal(v)] : other[v.part];
 export const group = (v) => (v.part === "wheel" || v.part === "cal" ? v.part : "other");
