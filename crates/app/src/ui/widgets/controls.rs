@@ -283,10 +283,10 @@ impl ButtonKind {
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
     let (bg, border, text, hover) = match kind {
         ButtonKind::On => (
-            theme.accent_fill(0.12),
+            theme.tint(ACCENT, 0.12),
             ACCENT_BORDER,
             ACCENT_TEXT,
-            theme.accent_fill(0.22),
+            theme.tint(ACCENT, 0.22),
         ),
         ButtonKind::Normal
         | ButtonKind::Primary
@@ -296,6 +296,29 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, s
         | ButtonKind::Disabled
         | ButtonKind::Inert => kind.colors(FILL, SETTINGS_DISABLED),
     };
+    styled_button(label, kind, (bg, border, text, hover), theme, scale)
+}
+
+/// A normal button standing alone over the game rather than on a panel, so its
+/// fill and hover keep the overlay opacity.
+pub fn tile_button(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    let kind = ButtonKind::Normal;
+    let colors = (
+        theme.background(),
+        LINE_STRONG,
+        TEXT,
+        theme.tint(BONE, FILL_STRONG.a),
+    );
+    styled_button(label, kind, colors, theme, scale)
+}
+
+fn styled_button(
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    (bg, border, text, hover): (Rgba, Rgba, Rgba, Rgba),
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let el = div()
         .flex()
         .items_center()
