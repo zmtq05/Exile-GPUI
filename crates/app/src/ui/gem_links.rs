@@ -22,7 +22,7 @@ use super::{
     widgets::{self, is_left_click},
 };
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, TransientPlacement, adopt_overlay, item_tooltip_rect, open_hidden_overlay,
 };
 
 struct GemLabel {
@@ -447,7 +447,7 @@ pub(crate) struct GemLinksWindow {
     interactive: bool,
     applied_max_height: Option<u32>,
     many_sets: bool,
-    placed: Option<PhysicalRect>,
+    placement: TransientPlacement,
 }
 
 impl GemLinksWindow {
@@ -489,7 +489,7 @@ impl GemLinksWindow {
             interactive,
             applied_max_height: None,
             many_sets: interactive,
-            placed: None,
+            placement: TransientPlacement::Hidden,
         })
     }
 
@@ -542,26 +542,7 @@ impl GemLinksWindow {
             content_height.min(max_height),
             self.cursor,
         );
-        if self.placed == Some(rect) {
-            return false;
-        }
-        if self.placed.is_some() {
-            window::place(self.window.hwnd(), rect);
-            window::flush_deferred();
-            self.placed = Some(rect);
-            return false;
-        }
-        let _ = place_overlay_and_measure(self.window.hwnd(), rect);
-        if !foreground() {
-            return false;
-        }
-        let hwnd = self.window.hwnd();
-        if let Err(error) = window::try_show(hwnd) {
-            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-            return false;
-        }
-        self.placed = Some(rect);
-        true
+        self.placement.place(self.window.hwnd(), rect, foreground)
     }
 
     /// 게임 위 맨 휠로 세트를 넘긴다. 위는 -1(이전), 아래는 +1(다음)이다.
@@ -571,9 +552,9 @@ impl GemLinksWindow {
         });
     }
 
-    /// 훅에 알릴 맨 휠 감시 영역. 보이는 다중 세트 창만 `Some`이다.
+    /// 보이는 다중 세트 창의 실측 영역만 맨 휠 훅에 알린다.
     pub fn wheel_watch(&self) -> Option<ScrollRegion> {
-        self.placed
+        self.cover()
             .filter(|_| self.many_sets)
             .map(|rect| ScrollRegion {
                 rect,
@@ -581,9 +562,9 @@ impl GemLinksWindow {
             })
     }
 
-    /// 세트 수와 상관없이 지금 보이는 창의 화면 영역.
+    /// 세트 수와 상관없이 지금 보이는 창의 실측 화면 영역.
     pub fn cover(&self) -> Option<PhysicalRect> {
-        self.placed
+        self.placement.rect()
     }
 
     pub fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
@@ -591,7 +572,7 @@ impl GemLinksWindow {
             hook.set_links_wheel(None);
             hook.set_links_cover(None);
         }
-        if self.placed.is_some() {
+        if self.placement.is_visible() {
             window::hide(self.window.hwnd());
         }
         self.window.close(cx);
@@ -600,7 +581,81 @@ impl GemLinksWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{LinksLayout, group_heading, links_layout, slot_name};
+    use super::*;
+
+    fn unmeasurable_links_window(
+        app: &mut gpui::TestAppContext,
+        client: PhysicalRect,
+    ) -> GemLinksWindow {
+        app.update(|cx| {
+            cx.set_global(super::super::fonts::resolve_theme(&Default::default(), &[]));
+        });
+        let width = item_tooltip_rect(client, 14, 1, None).width;
+        let window = OverlayWindow::test_window(
+            app,
+            GemLinksView {
+                title: GemLabel {
+                    name: "Synthetic gem".into(),
+                    color: theme::TEXT,
+                    target: true,
+                    indented: false,
+                    required_level: 0,
+                },
+                sets: Vec::new(),
+                selected: 0,
+                seen: Rc::default(),
+                wheel: 0.,
+                width,
+                level: None,
+                max_height: None,
+                scroll: ScrollHandle::new(),
+                measured: Rc::default(),
+            },
+        );
+        GemLinksWindow {
+            window,
+            measured: Rc::new(Cell::new(PhysicalSize { width, height: 100 })),
+            font_size: 14,
+            cursor: None,
+            width,
+            interactive: true,
+            applied_max_height: None,
+            many_sets: true,
+            placement: TransientPlacement::Hidden,
+        }
+    }
+
+    const PLACEMENT_CLIENT: PhysicalRect = PhysicalRect {
+        x: 20,
+        y: 30,
+        width: 800,
+        height: 600,
+    };
+
+    #[test]
+    fn gem_placement_failure_links_never_reaches_first_show_gate() {
+        let mut app = gpui::TestAppContext::single();
+        let mut popup = unmeasurable_links_window(&mut app, PLACEMENT_CLIENT);
+        assert!(!popup.place(&mut app.to_async(), PLACEMENT_CLIENT, || {
+            panic!("first show attempted without a verified links rectangle")
+        }));
+        assert!(popup.cover().is_none());
+    }
+
+    #[test]
+    fn gem_placement_failure_links_does_not_publish_unmeasured_wheel_area() {
+        let mut app = gpui::TestAppContext::single();
+        let mut popup = unmeasurable_links_window(&mut app, PLACEMENT_CLIENT);
+        let before = item_tooltip_rect(PLACEMENT_CLIENT, 14, 100, None);
+        popup.placement = TransientPlacement::Shown(Some(before));
+        let moved = PhysicalRect {
+            x: PLACEMENT_CLIENT.x + 200,
+            ..PLACEMENT_CLIENT
+        };
+        assert!(!popup.place(&mut app.to_async(), moved, || true));
+        assert_eq!(popup.wheel_watch().map(|watch| watch.rect), None);
+        assert_eq!(popup.cover(), None);
+    }
 
     #[test]
     fn layout_follows_overflow_both_ways() {

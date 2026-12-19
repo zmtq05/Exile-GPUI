@@ -1,10 +1,10 @@
 --------------------------- MODULE OverlayPipeline ---------------------------
 EXTENDS Naturals
 
-CONSTANTS Profiles, SkipLiveCheck
+CONSTANTS Profiles, SkipLiveCheck, MoveProfiles
 VARIABLE profile, s
 vars == <<profile, s>>
-Product == {"Anoints", "Alarm", "Fixed", "Notice"}
+Product == {"Anoints", "Alarm", "Fixed", "Notice", "Gem"}
 LiveCheck == profile \in Product \ SkipLiveCheck
 EntryCheck == profile \in {"Anoints", "Alarm"}
 Init ==
@@ -12,7 +12,7 @@ Init ==
     /\ s = [phase |-> IF profile \in Product THEN "start" ELSE "ready",
             live |-> TRUE, adopted |-> FALSE, atEntry |-> TRUE,
             measured |-> "none", attempts |-> 0, visible |-> FALSE,
-            confirmed |-> FALSE, trayOpen |-> FALSE, queue |-> 0,
+            confirmed |-> FALSE, cachedNew |-> FALSE, trayOpen |-> FALSE, queue |-> 0,
             latest |-> 0, scheduled |-> FALSE, batch |-> 0,
             generation |-> 1, moved |-> 0, tooltip |-> "old", early |-> FALSE]
 
@@ -73,6 +73,20 @@ Show ==
     /\ \E success \in BOOLEAN:
          s' = [s EXCEPT !.phase = "showReturned", !.visible = success,
                  !.confirmed = success]
+
+\* A visible window moves from A to B. The outcome is final after any
+\* immediate correction. Only caching B suppresses another request for B.
+CanMove == profile \in MoveProfiles /\ s.phase = "showReturned" /\ s.visible
+Reposition ==
+    /\ UNCHANGED profile
+    /\ CanMove
+    /\ \E result \in {"moveFailed", "miss", "unreadable", "match"}:
+         s' = [s EXCEPT !.phase = "repositioned", !.measured = result,
+                 !.cachedNew = (result = "match")]
+RepeatRequest ==
+    /\ UNCHANGED profile
+    /\ s.phase = "repositioned"
+    /\ s' = [s EXCEPT !.phase = IF s.cachedNew THEN "moveSkipped" ELSE "moveRetried"]
 
 \* Attached with an owned window at the reconciliation boundary. Anoints
 \* represents the open-label panels. Alarm has the same label contract.
@@ -135,8 +149,9 @@ ExpireBackoff ==
 Done ==
     /\ UNCHANGED profile
     /\ \/ s.phase \in {"adoptFailed", "shownAndSynced", "skippedAndSynced",
-                       "applied", "tooltipDone", "retryFailed"}
+                       "moveSkipped", "moveRetried", "applied", "tooltipDone", "retryFailed"}
        \/ /\ s.phase \in {"skipped", "showReturned"}
+          /\ ~CanMove
           /\ (profile \notin {"Anoints", "Alarm"} \/ s.attempts = 0)
        \/ /\ profile = "Deferred" /\ s.phase \in {"closed", "reused"} /\ ~s.scheduled
     /\ UNCHANGED vars
@@ -144,6 +159,7 @@ Done ==
 Next ==
     \/ CreateHidden \/ Adopt \/ LoseForeground \/ QueuePlacement
     \/ FlushFirst \/ FlushRetry \/ SkipShow \/ Show \/ ReconcileTray
+    \/ Reposition \/ RepeatRequest
     \/ RequestPlace \/ ReplacePlacement \/ ForgetOnClose \/ ReuseHwnd \/ TakeBatch
     \/ ApplyBatch \/ SetTooltip \/ ExpireBackoff \/ Done
 Spec == Init /\ [][Next]_vars
@@ -156,6 +172,8 @@ RetriedMismatch == s.phase = "measured" /\ s.measured # "match" => s.attempts = 
 VerifiedPlacementBeforeShow == AttemptedShow => s.measured = "match"
 LiveForegroundBeforeShow == AttemptedShow => s.live
 ConfirmedMeansVisible == s.confirmed => s.visible
+RetryFailedMove == s.phase = "moveSkipped" => s.measured = "match"
+SkipVerifiedMove == s.phase = "moveRetried" => s.measured # "match"
 TrayReflectsOwnedWindow == s.phase \in {"shownAndSynced", "skippedAndSynced"} => s.trayOpen
 NoQueuedPlacementAfterClose == s.phase \in {"closed", "reused"} => s.queue = 0
 NoOldPlacementOnReusedHwnd == s.phase = "applied" /\ s.generation = 2 => s.moved = 0

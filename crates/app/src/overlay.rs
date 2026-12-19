@@ -644,5 +644,53 @@ fn schedule_flush(cx: &mut App) {
     .detach();
 }
 
+/// Visibility is independent of whether a visible window's rectangle could be read.
+pub(crate) enum TransientPlacement {
+    Hidden,
+    Shown(Option<PhysicalRect>),
+}
+
+impl TransientPlacement {
+    pub(crate) fn is_visible(&self) -> bool {
+        match self {
+            Self::Hidden => false,
+            Self::Shown(_) => true,
+        }
+    }
+
+    pub(crate) fn rect(&self) -> Option<PhysicalRect> {
+        match self {
+            Self::Hidden => None,
+            Self::Shown(rect) => *rect,
+        }
+    }
+
+    /// Returns true only on the transition to visible.
+    pub(crate) fn place(
+        &mut self,
+        hwnd: Hwnd,
+        rect: PhysicalRect,
+        foreground: impl FnOnce() -> bool,
+    ) -> bool {
+        if self.rect() == Some(rect) {
+            return false;
+        }
+        let measured = place_overlay_and_measure(hwnd, rect);
+        if let Self::Shown(actual) = self {
+            *actual = measured;
+            return false;
+        }
+        if measured != Some(rect) || !foreground() {
+            return false;
+        }
+        if let Err(error) = window::try_show(hwnd) {
+            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+            return false;
+        }
+        *self = Self::Shown(measured);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests;
