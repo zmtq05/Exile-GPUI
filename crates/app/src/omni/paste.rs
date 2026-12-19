@@ -51,8 +51,11 @@ impl ShownPurchase {
 }
 
 impl PasteState {
-    pub fn purchase(&mut self, session: &Session) -> Result<PasteRequest, UiNotice> {
+    pub fn purchase(&mut self, session: &Session) -> Result<PasteRequest, Option<UiNotice>> {
         self.clear();
+        if !session.guide_enabled() {
+            return Err(None);
+        }
         self.view_generation = session.view_generation();
         let act = session.displayed_act();
         // In the hideout Lilly Roth sells every gem, so the whole build is one list.

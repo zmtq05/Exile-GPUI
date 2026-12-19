@@ -220,7 +220,7 @@ fn first_act_waits_for_confirmation_and_empty_purchase_only_informs() {
     paste.popup_shown(&mut session, shown(request.id)).unwrap();
     assert!(session.active_state().acquired.is_empty());
     assert!(paste.toggle(&mut session, request.id, 0).unwrap());
-    let notice = paste.purchase(&session).err().unwrap();
+    let notice = paste.purchase(&session).err().flatten().unwrap();
     assert_eq!(notice.level, NoticeLevel::Info);
     assert!(paste.pending_id().is_none());
     assert_eq!(session.active_state().acquired.len(), 1);
