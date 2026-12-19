@@ -302,6 +302,7 @@ pub(super) struct GuideHint {
     hint: PictureHold,
     layout: PictureHold,
     picks: LayoutPicks,
+    /// 마지막으로 게시한 배치도 숫자키 수. 바뀔 때만 다시 게시하려고 둔다.
     digits: u8,
 }
 
@@ -479,16 +480,13 @@ impl GuideHint {
             .filter_map(|slot| slot.hold.as_mut())
     }
 
-    fn layout_keys(&mut self) -> u8 {
-        self.holds()
-            .filter_map(|hold| hold.layout_window()?.layout_keys())
+    /// 지금 보이는 배치도의 숫자키 수. 닫힌 창은 세지 않는다.
+    fn digit_keys(&self) -> u8 {
+        [&self.hint, &self.layout]
+            .into_iter()
+            .filter_map(|slot| slot.hold.as_ref()?.layout_window()?.layout_keys())
             .max()
             .unwrap_or(0)
-    }
-
-    /// 숫자키 공통 판정에 넘기는 배치도 숫자키 수.
-    fn digit_keys(&self) -> u8 {
-        self.digits
     }
 
     pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
@@ -584,7 +582,7 @@ impl Coordinator {
     }
 
     fn publish_layout_digits(&mut self) {
-        let keys = self.overlays.guide_hint.layout_keys();
+        let keys = self.overlays.guide_hint.digit_keys();
         if keys == 0 && self.overlays.guide_hint.digits == 0 {
             return;
         }
