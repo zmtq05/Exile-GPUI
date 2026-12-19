@@ -166,7 +166,7 @@ impl Coordinator {
             self.close_anoints(cx);
         }
         self.overlays.guide_hint.close(cx);
-        self.overlays.close_map_info(cx);
+        self.close_map_info(cx);
         if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {
             popup.generation != self.foreground_epoch.current()
                 || !self.attached.as_ref().is_some_and(Attached::in_foreground)
@@ -218,7 +218,7 @@ impl Coordinator {
         let recalled = self.overlays.map_info_recalled && self.overlays.map_info.is_some();
         match phase {
             ActionPhase::Press if recalled && !hold => {
-                self.overlays.close_map_info(cx);
+                self.close_map_info(cx);
             }
             ActionPhase::Press => {
                 let Some((report, links)) = self.overlays.last_map_info.clone() else {
@@ -238,7 +238,7 @@ impl Coordinator {
                 self.overlays.map_info_recalled = self.overlays.map_info.is_some();
             }
             ActionPhase::Release if recalled && hold => {
-                self.overlays.close_map_info(cx);
+                self.close_map_info(cx);
             }
             ActionPhase::Release
             | ActionPhase::Pending
@@ -260,7 +260,7 @@ impl Coordinator {
                 .as_ref()
                 .is_some_and(|(popup, _)| popup.dismiss_id() == id)
         {
-            self.overlays.close_map_info(cx);
+            self.close_map_info(cx);
         }
     }
 
@@ -344,7 +344,7 @@ impl Coordinator {
         };
         let count = if popup.placed().is_some() { count } else { 0 };
         popup.digits = count;
-        self.publish_cheatsheet_digits(count);
+        self.publish_shared_digits();
     }
 
     pub(super) fn handle_cheatsheet_digit(
@@ -409,7 +409,7 @@ impl Coordinator {
             }
             return None;
         }
-        let links = self.overlays.close_map_info(cx);
+        let links = self.close_map_info(cx);
         if matches!(event, MapInfoEvent::OpenItemLinks)
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && self.model.read_with(cx, |m, _| m.debug.game_foreground)

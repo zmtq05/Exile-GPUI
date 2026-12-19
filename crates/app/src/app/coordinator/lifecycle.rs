@@ -516,6 +516,7 @@ impl Coordinator {
         self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays.close_transient(cx, hook);
+        self.publish_shared_digits();
         self.calibration.cancel(cx);
     }
 

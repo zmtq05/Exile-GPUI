@@ -60,6 +60,7 @@ impl Coordinator {
         let selector_open = self.slots.borrow().is_open();
         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
             self.overlays.close_map_info(cx);
+            self.publish_shared_digits();
             let cursor = cursor_physical();
             self.overlays.tree.close(cx, hook);
             let fallback = self
