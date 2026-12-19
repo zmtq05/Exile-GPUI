@@ -18,8 +18,8 @@ use super::{
 };
 use crate::overlay::{
     OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure, tree_drag_rect,
-    tree_header_rect, tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size,
-    tree_window_size,
+    tree_header_height, tree_header_rect, tree_physical_scale, tree_rect_for_anchor,
+    tree_rect_for_size, tree_window_size,
 };
 
 pub(super) struct Drag {
@@ -301,7 +301,11 @@ impl TreeWindow {
         let layout_changed = self.update_layout(cx, target, target.tree_scale);
         let now = Instant::now();
         let rect = if self.overview {
-            overview_rect(target.client, self.bounds)
+            overview_rect(
+                target.client,
+                self.bounds,
+                tree_header_height(target.font_size),
+            )
         } else if let Some((rect, start)) =
             Drag::poll(&mut self.drag, now, || right_button_held(target.pid))
         {
@@ -377,18 +381,25 @@ pub(super) fn rect_centering_start(
     })
 }
 
-/// Where the `W` overview shows the whole stage: always at the left edge, centred vertically, so
-/// it opens in the same place for every build. It fits within 90% of the client's height and half
-/// its width, leaving the game tree visible beside it.
-pub(super) fn overview_rect(client: PhysicalRect, bounds: Option<TreeBounds>) -> PhysicalRect {
+/// Where the `W` overview shows the whole stage: always at the left edge, centred vertically
+/// below the tree header, so it opens in the same place for every build and never covers the
+/// header. It fits within 90% of the height under the header and half the client's width, leaving
+/// the game tree visible beside it.
+pub(super) fn overview_rect(
+    client: PhysicalRect,
+    bounds: Option<TreeBounds>,
+    header_height: u32,
+) -> PhysicalRect {
     let (span_x, span_y) = bounds.map_or((4., 3.), |b| {
         ((b.max_x - b.min_x).max(1.), (b.max_y - b.min_y).max(1.))
     });
-    let (client_w, client_h) = (client.width as f32, client.height as f32);
-    let scale = (client_h * 0.9 / span_y).min(client_w / 2. / span_x);
+    let header = header_height.min(client.height.saturating_sub(1));
+    let area_h = client.height - header;
+    let (client_w, area_hf) = (client.width as f32, area_h as f32);
+    let scale = (area_hf * 0.9 / span_y).min(client_w / 2. / span_x);
     let width = (span_x * scale).round().clamp(1., client_w.max(1.)) as u32;
-    let height = (span_y * scale).round().clamp(1., client_h.max(1.)) as u32;
-    let y = (i64::from(client.y) + i64::from(client.height.saturating_sub(height) / 2))
+    let height = (span_y * scale).round().clamp(1., area_hf.max(1.)) as u32;
+    let y = (i64::from(client.y) + i64::from(header) + i64::from(area_h.saturating_sub(height) / 2))
         .min(i64::from(i32::MAX)) as i32;
     PhysicalRect {
         x: client.x,
