@@ -30,7 +30,8 @@ Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..7],
             status : Status, cancelled : BOOLEAN]
 
 Init ==
-    /\ context = [view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
+    /\ \E enabled \in BOOLEAN :
+        context = [guide |-> enabled, view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
                   losses |-> 0, focusEpoch |-> 0, focusHandled |-> TRUE, lastEpoch |-> 0, hook |-> 0, ended |-> 0]
     /\ paste = [lastId |-> 0, pending |-> {}, wheel |-> EmptyWheel,
                 workerMode |-> 0, purchase |-> FALSE, skipped |-> Origin, hasSkipped |-> FALSE]
@@ -69,11 +70,15 @@ Pick ==
     /\ (offer # -2 \/ paste.lastId < 2)
     /\ \E entry \in (IF offer = -2 THEN {"vendor"}
                    ELSE IF ChartSlice THEN {"strings"} ELSE {"strings", "template"}) :
-        /\ LET j == NewRequest(entry, First(entry), 0) IN
-            /\ paste' = [ClearPaste EXCEPT !.lastId = j.id, !.pending = {j.id},
-                         !.purchase = entry = "vendor"]
-            /\ jobs' = Append(jobs, j)
-        /\ popup' = [popup EXCEPT !.backed = FALSE]
+        \* PasteState::purchase clears first. Err(None) submits no worker job.
+        IF entry = "vendor" /\ ~context.guide
+        THEN /\ paste' = ClearPaste
+             /\ UNCHANGED <<jobs, popup>>
+        ELSE LET j == NewRequest(entry, First(entry), 0) IN
+             /\ paste' = [ClearPaste EXCEPT !.lastId = j.id, !.pending = {j.id},
+                          !.purchase = entry = "vendor"]
+             /\ jobs' = Append(jobs, j)
+             /\ popup' = [popup EXCEPT !.backed = FALSE]
     /\ UNCHANGED <<context, input, violations>>
 
 BaseCursor ==
@@ -385,6 +390,18 @@ Next ==
     \/ Done
 
 Spec == Init /\ [][Next]_vars
+
+GuideOffBlocksPurchase ==
+    ~context.guide =>
+        /\ ~paste.purchase /\ paste.wheel.entry # "vendor"
+        /\ \A i \in DOMAIN jobs : jobs[i].entry # "vendor"
+        /\ popup = EmptyPopup
+
+\* Search stays available in both modes. Enabled vendors can still enqueue.
+AllowedPickAvailable ==
+    ((offer = -1 \/ (offer = -2 /\ context.guide))
+     /\ paste.lastId = 0 /\ context.focus /\ context.losses = 0)
+        => ENABLED (Pick /\ paste'.lastId = 1)
 
 NoDigitsWhileHidden == ~popup.native => popup.digits = 0
 NoStaleOrHiddenPurchaseCommit == "purchase" \notin violations
