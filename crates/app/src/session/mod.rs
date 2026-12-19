@@ -222,6 +222,9 @@ pub struct Session {
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
     guide_paused: bool,
+    /// 시작 지역에서 멈춘 뒤 연결된 캐릭터가 아직 확인되지 않았다. 가이드를 꺼도 남아
+    /// 이름 없는 영구 보상을 막고, 연결된 이름의 레벨업이나 슬롯 선택에서 풀린다.
+    character_unconfirmed: bool,
     slot_select_requested: bool,
     slot_selection_generation: u64,
     current_area_safe: bool,
@@ -346,6 +349,7 @@ impl Session {
             guide_xp_penalty_enabled: settings.guide.enabled && settings.guide.guide_xp_penalty,
             current_area_level: None,
             guide_paused: false,
+            character_unconfirmed: false,
             slot_select_requested: false,
             slot_selection_generation: 0,
             current_area_safe: false,

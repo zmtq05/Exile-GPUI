@@ -138,10 +138,11 @@ impl Session {
     }
 
     /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
-    /// 경험치 경고도 함께 멈춘다.
+    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막는다.
     pub(crate) fn disable_guide(&mut self) {
         self.guide_enabled = false;
-        self.resume_guide();
+        self.guide_paused = false;
+        self.slot_select_requested = false;
         self.clear_vendor_alert();
         self.set_campaign_timer_enabled(false);
         self.guide_xp_penalty_enabled = false;
@@ -226,11 +227,13 @@ impl Session {
         self.stop_campaign_timer();
         self.clear_vendor_alert();
         self.guide_paused = true;
+        self.character_unconfirmed = true;
         self.slot_select_requested = true;
     }
 
     pub(super) fn resume_guide(&mut self) {
         self.guide_paused = false;
+        self.character_unconfirmed = false;
         self.slot_select_requested = false;
     }
 
@@ -386,7 +389,9 @@ impl Session {
                     && self.game() == Game::Poe2
                     && character
                         .as_deref()
-                        .is_none_or(|name| name == self.active_state().character_name)
+                        .map_or(!self.character_unconfirmed, |name| {
+                            name == self.active_state().character_name
+                        })
                     && let Some(area) = &self.last_observed_area
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)
@@ -416,6 +421,7 @@ impl Session {
                     }
                     return;
                 }
+                self.character_unconfirmed = false;
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {
                     runtime.state.last_league = Some(league.clone());
