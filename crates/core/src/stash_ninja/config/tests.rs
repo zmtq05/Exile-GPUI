@@ -130,7 +130,7 @@ fn profile_text_drops_trailing_zeros() {
 
 #[test]
 fn config_reads_partial_files() {
-    let c: Config = serde_json::from_str(r#"{"tabs":{"ritual":{"gap":4}}}"#).unwrap();
+    let c = Config::from_json(br#"{"tabs":{"ritual":{"gap":4}}}"#, Game::Poe2).unwrap();
     assert_eq!(c.tab("ritual").gap, Some(4));
     assert_eq!(c.tab("ritual").profiles, default_profiles(Game::Poe2));
     assert_eq!(c.global, default_profiles(Game::Poe2));

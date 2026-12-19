@@ -3,10 +3,9 @@
 
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Config {
-    /// 상류처럼 게임마다 따로 둔다(상태 폴더가 게임별이다). 파일에는 적지 않고 읽은 뒤 정한다.
+    /// 상태 폴더가 게임별이므로 파일에는 적지 않고 읽을 때 지정한다.
     /// 새 탭의 기본 프로필, 폴더 묶음, 받을 수 있는 단위가 게임마다 다르다.
     #[serde(skip)]
     pub game: Game,
@@ -17,6 +16,59 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn from_json(bytes: &[u8], game: Game) -> serde_json::Result<Self> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct SavedConfig {
+            use_global: bool,
+            #[serde(deserialize_with = "profiles")]
+            global: Option<[Profile; 5]>,
+            tabs: BTreeMap<String, SavedTab>,
+        }
+
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct SavedTab {
+            gap: Option<i32>,
+            in_folder: bool,
+            #[serde(deserialize_with = "profiles")]
+            profiles: Option<[Profile; 5]>,
+            bookmarking: bool,
+            bookmarks: [BTreeMap<String, u32>; 5],
+        }
+
+        // 누락만 기본값으로 채운다. 명시한 null은 잘못된 설정이다.
+        fn profiles<'de, D: serde::Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<[Profile; 5]>, D::Error> {
+            <[Profile; 5]>::deserialize(deserializer).map(Some)
+        }
+
+        let saved: SavedConfig = serde_json::from_slice(bytes)?;
+        let tabs = saved
+            .tabs
+            .into_iter()
+            .map(|(id, tab)| {
+                (
+                    id,
+                    TabConfig {
+                        gap: tab.gap,
+                        in_folder: tab.in_folder,
+                        profiles: tab.profiles.unwrap_or_else(|| default_profiles(game)),
+                        bookmarking: tab.bookmarking,
+                        bookmarks: tab.bookmarks,
+                    },
+                )
+            })
+            .collect();
+        Ok(Self {
+            game,
+            use_global: saved.use_global,
+            global: saved.global.unwrap_or_else(|| default_profiles(game)),
+            tabs,
+        })
+    }
+
     pub fn new(game: Game) -> Self {
         Self {
             game,
@@ -33,8 +85,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TabConfig {
     /// 칸 간격(물리 픽셀). `None`이면 상류 기본값(창 높이에 비례)이다.
     pub gap: Option<i32>,

@@ -50,8 +50,8 @@ pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::new(game)),
         Err(e) => return Err(format!("{CONFIG}을 읽지 못했습니다: {e}")),
     };
-    match serde_json::from_slice::<Config>(&bytes) {
-        Ok(config) => Ok(Config { game, ..config }),
+    match Config::from_json(&bytes, game) {
+        Ok(config) => Ok(config),
         Err(parse) => {
             let bad = path.with_extension("json.bad");
             std::fs::rename(&path, &bad).map_err(|e| {
@@ -144,7 +144,10 @@ mod tests {
         assert!(config.use_global);
         assert_eq!(config.global, default_profiles(Game::Poe1));
         assert_eq!(config.tabs["currency"].gap, Some(4));
-        assert_eq!(config.tabs["currency"].profiles, default_profiles(Game::Poe1));
+        assert_eq!(
+            config.tabs["currency"].profiles,
+            default_profiles(Game::Poe1)
+        );
     }
 
     #[test]
