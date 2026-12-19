@@ -21,7 +21,7 @@ use super::{
 use crate::{
     app::{
         MenuInput,
-        pumps::{CopyNoticeInput, sample_campaign_timer},
+        pumps::{CopyNoticeInput, GUIDE_RESET_NOTICE, sample_campaign_timer},
     },
     session::{NoticeLevel, UiNotice},
     startup_messages::GUIDE_STARTUP_NOTICE,
@@ -220,8 +220,9 @@ impl Coordinator {
         match enabled {
             Ok(()) => {
                 self.settings.guide.enabled = true;
-                // 시작할 때 띄운 가이드 오류 알림은 이제 맞지 않으므로 걷는다.
+                // 시작할 때 띄운 가이드 오류 알림과 되돌리기 재시도 알림은 이제 맞지 않으므로 걷는다.
                 self.windows.notices.remove(GUIDE_STARTUP_NOTICE);
+                self.windows.notices.remove(GUIDE_RESET_NOTICE);
                 if let Some(CopyPump { tx, .. }) = &self.copy_pump {
                     let _ = tx.try_send(CopyNoticeInput::Recheck);
                 }

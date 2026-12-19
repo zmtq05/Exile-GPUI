@@ -163,6 +163,13 @@ pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> V
     acts
 }
 
+pub(super) const GUIDE_RESET_NOTICE: &str = "guide-reset";
+
+/// 가이드가 이미 켜졌으면 되돌리기 버튼이 달린 알림은 더는 맞지 않는다. 늦게 도착한 결과도 띄우지 않는다.
+pub(super) fn outdated_guide_retry(notice: &UiNotice, guide_enabled: bool) -> bool {
+    guide_enabled && notice.actions.contains(&NoticeAction::ResetBrokenGuide)
+}
+
 /// 누른 때 가이드를 다시 읽어 아직 오류가 있는 사용자 사본만 backup 폴더로 옮긴다.
 /// 파일 감시가 기본 가이드를 다시 읽어 가이드를 켠다.
 pub(super) fn reset_broken_guide(
@@ -181,7 +188,7 @@ pub(super) fn reset_broken_guide(
     };
     if acts.is_empty() {
         return UiNotice::new(
-            "guide-reset",
+            GUIDE_RESET_NOTICE,
             "되돌릴 오류 사본이 없습니다",
             NoticeLevel::Info,
         );
@@ -204,7 +211,7 @@ pub(super) fn reset_broken_guide(
             }
             detail.push("원인을 고친 뒤 다시 누르면 남은 사본만 되돌립니다".into());
             let mut notice = UiNotice::new(
-                "guide-reset",
+                GUIDE_RESET_NOTICE,
                 format!("{act}막 가이드를 되돌리지 못했습니다"),
                 NoticeLevel::Error,
             )
@@ -218,7 +225,7 @@ pub(super) fn reset_broken_guide(
         done.push(act);
     }
     UiNotice::new(
-        "guide-reset",
+        GUIDE_RESET_NOTICE,
         format!(
             "{}을 기본 가이드로 되돌렸습니다. 이전 사본은 backup 폴더에 있습니다",
             names(&done)

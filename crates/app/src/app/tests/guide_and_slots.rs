@@ -381,9 +381,13 @@ fn broken_guide_reset_failure_reports_done_acts_and_retries_only_the_rest() {
     );
     assert!(!dirs.user_guide.join("act-1.toml").exists());
     assert!(dirs.user_guide.join("act-2.toml").exists());
+    // 사용자가 남은 파일을 고쳐 가이드가 켜진 뒤 도착한 재시도 알림은 띄우지 않는다.
+    assert!(!outdated_guide_retry(&notice, false));
+    assert!(outdated_guide_retry(&notice, true));
 
     let retry = reset_broken_guide(&pack, &files, "20261219000001");
     assert_eq!(retry.level, NoticeLevel::Info);
+    assert!(!outdated_guide_retry(&retry, true));
     assert!(retry.text.starts_with("2막을 기본 가이드로"));
     assert!(!dirs.user_guide.join("act-2.toml").exists());
     assert_eq!(
