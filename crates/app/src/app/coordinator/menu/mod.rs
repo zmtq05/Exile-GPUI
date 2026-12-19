@@ -499,11 +499,11 @@ impl Coordinator {
                                 }
                             }
                             NoticeAction::ResetBrokenGuide => {
-                                if let Some(pump) = &self.copy_pump
-                                    && !self.broken_guide_acts.is_empty()
-                                {
-                                    let acts = std::mem::take(&mut self.broken_guide_acts);
-                                    let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(acts));
+                                if let Some(pump) = &self.copy_pump {
+                                    let pack = self.model.read_with(cx, |model, _| {
+                                        std::sync::Arc::clone(model.session.pack())
+                                    });
+                                    let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(pack));
                                 }
                             }
                             NoticeAction::RestartDatapack

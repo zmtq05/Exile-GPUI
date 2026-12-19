@@ -206,8 +206,6 @@ struct Coordinator {
     search: SearchStrings,
     watch_pump: Option<WatchPump>,
     copy_pump: Option<CopyPump>,
-    /// 시작할 때 오류로 가이드를 끄게 한 사용자 사본의 막 번호. 가이드가 켜지면 비운다.
-    broken_guide_acts: Vec<u8>,
     overlays: TransientOverlays,
     qol: QolState,
     lab: LabState,
@@ -524,11 +522,11 @@ pub(super) fn start(
         notices: startup_notices,
         restart_section,
         datapack_update,
-        broken_guide,
+        guide_off_by_error,
     } = startup;
     // 설정 창은 켠 설정을 그대로 보이고, 실행 중인 값만 끈다. 파일을 고치면 켜기 대기에서 다시 켠다.
     let saved_settings = settings.clone();
-    if broken_guide.is_some() {
+    if guide_off_by_error {
         settings.guide.enabled = false;
     }
     let (copy_tx, copy_rx) = async_channel::unbounded();
@@ -721,9 +719,6 @@ pub(super) fn start(
         search,
         watch_pump,
         copy_pump,
-        broken_guide_acts: broken_guide
-            .map(|broken| broken.reset_acts)
-            .unwrap_or_default(),
         overlays: TransientOverlays {
             acquire: None,
             gem_links: None,
