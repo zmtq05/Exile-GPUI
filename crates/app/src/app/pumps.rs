@@ -1,14 +1,19 @@
 use std::{
     cell::Cell,
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
 use exile_core::{
-    guide::sources::{keep_copy, reset_act, stale_copies},
+    Diagnostic, Severity,
+    datapack::DataPack,
+    guide::{
+        sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
+        view::act_number,
+    },
     input::{Action, ActionKey, OmniProfile},
     log::LogEvent,
     search_strings::SearchStrings,
@@ -146,25 +151,78 @@ pub(super) fn apply_notice_action(
     })
 }
 
-/// 시작을 막은 사용자 사본을 막마다 backup 폴더로 옮긴다. 파일 감시가 기본 가이드를 다시 읽어 가이드를 켠다.
-pub(super) fn reset_broken_guide(acts: &[u8], files: &CopyNoticeFiles, stamp: &str) -> UiNotice {
-    for &act in acts {
-        if let Err(error) = reset_act(act, &files.user_dir, &files.copies_file, stamp) {
-            return UiNotice::new(
-                "guide-reset",
-                format!("{act}막 가이드를 되돌리지 못했습니다\n{error}"),
-                NoticeLevel::Error,
-            );
-        }
-    }
-    let acts = acts
+/// 오류가 난 파일 가운데 사용자 사본의 막 번호를 오름차순으로 찾는다.
+pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> Vec<u8> {
+    let mut acts: Vec<u8> = diagnostics
         .iter()
-        .map(|act| format!("{act}막"))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .filter(|d| d.severity == Severity::Error && d.file.starts_with(user_dir))
+        .filter_map(|d| act_number(&d.file.file_name()?.to_str()?.to_ascii_lowercase()))
+        .collect();
+    acts.sort_unstable();
+    acts.dedup();
+    acts
+}
+
+/// 누른 때 가이드를 다시 읽어 아직 오류가 있는 사용자 사본만 backup 폴더로 옮긴다.
+/// 파일 감시가 기본 가이드를 다시 읽어 가이드를 켠다.
+pub(super) fn reset_broken_guide(
+    pack: &DataPack,
+    files: &CopyNoticeFiles,
+    stamp: &str,
+) -> UiNotice {
+    let sources = SourceDirs {
+        guide_dir: None,
+        user_dir: &files.user_dir,
+        pack_dir: &pack.dir,
+    };
+    let acts = match load_guide(&sources, pack) {
+        Ok(_) => Vec::new(),
+        Err(diagnostics) => broken_copy_acts(&diagnostics, &files.user_dir),
+    };
+    if acts.is_empty() {
+        return UiNotice::new(
+            "guide-reset",
+            "되돌릴 오류 사본이 없습니다",
+            NoticeLevel::Info,
+        );
+    }
+    let names = |acts: &[u8]| {
+        acts.iter()
+            .map(|act| format!("{act}막"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut done = Vec::new();
+    for act in acts {
+        if let Err(error) = reset_act(act, &files.user_dir, &files.copies_file, stamp) {
+            let mut detail = vec![error];
+            if !done.is_empty() {
+                detail.push(format!(
+                    "{}은 되돌렸고 이전 사본은 backup 폴더에 있습니다",
+                    names(&done)
+                ));
+            }
+            detail.push("원인을 고친 뒤 다시 누르면 남은 사본만 되돌립니다".into());
+            let mut notice = UiNotice::new(
+                "guide-reset",
+                format!("{act}막 가이드를 되돌리지 못했습니다"),
+                NoticeLevel::Error,
+            )
+            .with_detail(detail.join("\n"));
+            notice.actions = vec![
+                NoticeAction::ResetBrokenGuide,
+                NoticeAction::DismissGuideError,
+            ];
+            return notice;
+        }
+        done.push(act);
+    }
     UiNotice::new(
         "guide-reset",
-        format!("{acts}을 기본 가이드로 되돌렸습니다. 이전 사본은 backup 폴더에 있습니다"),
+        format!(
+            "{}을 기본 가이드로 되돌렸습니다. 이전 사본은 backup 폴더에 있습니다",
+            names(&done)
+        ),
         NoticeLevel::Info,
     )
 }
@@ -172,7 +230,7 @@ pub(super) fn reset_broken_guide(acts: &[u8], files: &CopyNoticeFiles, stamp: &s
 pub(super) enum CopyNoticeInput {
     Recheck,
     Action(CopyNoticeAction),
-    ResetBroken(Vec<u8>),
+    ResetBroken(Arc<DataPack>),
 }
 
 pub(super) fn copy_notice_pump(
@@ -193,8 +251,8 @@ pub(super) fn copy_notice_pump(
                     };
                     let (completed, outcome) = match input {
                         CopyNoticeInput::Recheck => (None, None),
-                        CopyNoticeInput::ResetBroken(acts) => {
-                            let notice = reset_broken_guide(&acts, &files, &stamp());
+                        CopyNoticeInput::ResetBroken(pack) => {
+                            let notice = reset_broken_guide(&pack, &files, &stamp());
                             (None, Some(PublishedNotice::capture(notice)))
                         }
                         CopyNoticeInput::Action(action) => {

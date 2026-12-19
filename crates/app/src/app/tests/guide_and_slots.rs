@@ -265,7 +265,7 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
     let (startup, guide) =
         load_startup_files(&dirs, &pack, Some(&dirs.user_guide), true, Vec::new(), None).unwrap();
     assert!(guide.files.is_empty());
-    assert!(startup.broken_guide.unwrap().reset_acts.is_empty());
+    assert!(startup.guide_off_by_error);
     assert!(
         startup
             .notices
@@ -274,27 +274,36 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
     );
 }
 
-#[test]
-fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
+const BROKEN_GUIDE: &str = "[meta]\nact = [\n";
+
+/// 1·2막 기본 가이드가 든 팩과, 두 막 모두 깨진 사용자 사본.
+fn broken_copy_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let home = tempfile::tempdir().unwrap();
     let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
     pack.dir = home.path().join("pack");
     std::fs::create_dir_all(pack.dir.join("guide")).unwrap();
-    std::fs::copy(
-        fixtures.join("guide/valid/act-1.toml"),
-        pack.dir.join("guide/act-1.toml"),
-    )
-    .unwrap();
-    let pack = Arc::new(pack);
+    for name in ["act-1.toml", "act-2.toml"] {
+        std::fs::copy(
+            fixtures.join("guide/valid").join(name),
+            pack.dir.join("guide").join(name),
+        )
+        .unwrap();
+    }
     let dirs = AppDirs::new(home.path().join("app"), Game::Poe1);
     dirs.ensure().unwrap();
-    let broken = "[meta]\nact = [\n";
-    std::fs::write(dirs.user_guide.join("act-1.toml"), broken).unwrap();
+    for name in ["act-1.toml", "act-2.toml"] {
+        std::fs::write(dirs.user_guide.join(name), BROKEN_GUIDE).unwrap();
+    }
+    (home, Arc::new(pack), dirs)
+}
 
+#[test]
+fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
+    let (_home, pack, dirs) = broken_copy_fixture();
     let (startup, guide) = load_startup_files(&dirs, &pack, None, true, Vec::new(), None).unwrap();
     assert!(guide.files.is_empty());
-    assert_eq!(startup.broken_guide.as_ref().unwrap().reset_acts, vec![1]);
+    assert!(startup.guide_off_by_error);
     assert!(
         startup
             .notices
@@ -313,42 +322,74 @@ fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
     .unwrap();
     assert!(!session.guide_enabled());
 
+    // 시작한 뒤 1막 사본을 직접 고쳤으면 버튼은 아직 깨진 2막만 옮긴다.
+    let fixed = std::fs::read_to_string(pack.dir.join("guide/act-1.toml")).unwrap();
+    std::fs::write(dirs.user_guide.join("act-1.toml"), &fixed).unwrap();
     let files = startup.copy_files.unwrap();
-    let notice = reset_broken_guide(&[1], &files, "20261219000000");
+    let notice = reset_broken_guide(&pack, &files, "20261219000000");
     assert_eq!(notice.level, NoticeLevel::Info);
-    assert!(notice.text.contains("backup"));
-    assert!(!dirs.user_guide.join("act-1.toml").exists());
+    assert!(notice.text.starts_with("2막을 기본 가이드로"));
     assert_eq!(
-        std::fs::read_to_string(dirs.user_guide.join("backup/act-1.toml.20261219000000")).unwrap(),
-        broken
+        std::fs::read_to_string(dirs.user_guide.join("act-1.toml")).unwrap(),
+        fixed
+    );
+    assert!(!dirs.user_guide.join("act-2.toml").exists());
+    assert!(
+        !dirs
+            .user_guide
+            .join("backup/act-1.toml.20261219000000")
+            .exists()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dirs.user_guide.join("backup/act-2.toml.20261219000000")).unwrap(),
+        BROKEN_GUIDE
     );
     let sources = SourceDirs {
         guide_dir: None,
         user_dir: &dirs.user_guide,
         pack_dir: &pack.dir,
     };
-    assert!(!load_guide(&sources, &pack).unwrap().0.files.is_empty());
+    assert!(load_guide(&sources, &pack).is_ok());
+    let again = reset_broken_guide(&pack, &files, "20261219000001");
+    assert_eq!(again.text, "되돌릴 오류 사본이 없습니다");
 }
 
 #[test]
-fn broken_guide_reset_failure_keeps_the_copy_and_names_the_act() {
-    let (root, dirs, pack_dir) = stale_fixture("broken-reset");
+fn broken_guide_reset_failure_reports_done_acts_and_retries_only_the_rest() {
+    let (_home, pack, dirs) = broken_copy_fixture();
     let files = CopyNoticeFiles {
         user_dir: dirs.user_guide.clone(),
         copies_file: dirs.guide_copies_file.clone(),
-        pack_dir,
+        pack_dir: pack.dir.clone(),
     };
     std::fs::create_dir_all(dirs.user_guide.join("backup")).unwrap();
     std::fs::write(
-        dirs.user_guide.join("backup/act-3.toml.20261219000000"),
+        dirs.user_guide.join("backup/act-2.toml.20261219000000"),
         "기존 백업",
     )
     .unwrap();
-    let notice = reset_broken_guide(&[3], &files, "20261219000000");
+    let notice = reset_broken_guide(&pack, &files, "20261219000000");
     assert_eq!(notice.level, NoticeLevel::Error);
-    assert!(notice.text.starts_with("3막 가이드를 되돌리지 못했습니다"));
-    assert!(dirs.user_guide.join("act-3.toml").exists());
-    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(notice.text, "2막 가이드를 되돌리지 못했습니다");
+    let detail = notice.detail.as_deref().unwrap();
+    assert!(detail.contains("1막은 되돌렸고"));
+    assert!(detail.contains("다시 누르면"));
+    assert!(
+        notice
+            .actions
+            .contains(&crate::session::NoticeAction::ResetBrokenGuide)
+    );
+    assert!(!dirs.user_guide.join("act-1.toml").exists());
+    assert!(dirs.user_guide.join("act-2.toml").exists());
+
+    let retry = reset_broken_guide(&pack, &files, "20261219000001");
+    assert_eq!(retry.level, NoticeLevel::Info);
+    assert!(retry.text.starts_with("2막을 기본 가이드로"));
+    assert!(!dirs.user_guide.join("act-2.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(dirs.user_guide.join("backup/act-2.toml.20261219000000")).unwrap(),
+        "기존 백업"
+    );
 }
 
 #[test]

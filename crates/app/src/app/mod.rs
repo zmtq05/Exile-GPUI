@@ -34,7 +34,6 @@ use exile_core::{
     guide::{
         Guide,
         sources::{SourceDirs, file_hash, load_guide},
-        view::act_number,
     },
     guide_fade::GuideFade,
     http_identity,
@@ -79,7 +78,7 @@ use crate::{
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
-use pumps::{CopyNoticeFiles, DebugRecording};
+use pumps::{CopyNoticeFiles, DebugRecording, broken_copy_acts};
 pub(crate) use startup::{
     default_pack_directory, load_managed_pack, load_startup_pack, startup_game, startup_settings,
     state_recovery_notice,
@@ -458,12 +457,7 @@ struct Startup {
     restart_section: Option<SettingsSection>,
     datapack_update: Option<datapack_update::UpdateProgress>,
     /// 가이드를 켠 설정인데 파일 오류로 이번 실행만 끄고 시작했다.
-    broken_guide: Option<BrokenGuide>,
-}
-
-struct BrokenGuide {
-    /// 오류가 난 사용자 사본의 막 번호. 이 막만 기본 가이드로 되돌릴 수 있다.
-    reset_acts: Vec<u8>,
+    guide_off_by_error: bool,
 }
 
 enum MenuInput {
@@ -806,7 +800,7 @@ pub fn run() -> Result<()> {
     )?;
     // 파일 오류로 끈 가이드는 이번 실행에서만 끈다. 설정 파일과 설정 창에는 켜진 채로 남는다.
     let mut session_settings = settings.clone();
-    session_settings.guide.enabled &= startup.broken_guide.is_none();
+    session_settings.guide.enabled &= !startup.guide_off_by_error;
     let (app_state, mut session) = restore_startup_session(
         &dirs.game_home,
         &dirs.state.join("app.json"),
@@ -916,7 +910,7 @@ fn load_startup_files(
     let (search, search_notice) =
         omni::load_search_strings(&dirs.search_strings_file, pack.meta.game);
     notices.extend(search_notice.map(PublishedNotice::capture));
-    let mut broken_guide = None;
+    let mut guide_off_by_error = false;
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
         Err(diagnostics) if guide_enabled => {
@@ -925,16 +919,11 @@ fn load_startup_files(
                     .iter()
                     .filter(|d| d.severity == exile_core::Severity::Error)
             };
-            let mut reset_acts: Vec<u8> = errors()
-                .filter(|d| guide_dir.is_none() && d.file.starts_with(&dirs.user_guide))
-                .filter_map(|d| act_number(&d.file.file_name()?.to_str()?.to_ascii_lowercase()))
-                .collect();
-            reset_acts.sort_unstable();
-            reset_acts.dedup();
             let user_copy = errors().any(|d| d.file.starts_with(&dirs.user_guide));
             let source = GuideErrorSource {
                 custom_dir: guide_dir.is_some(),
-                user_copy: !reset_acts.is_empty(),
+                user_copy: guide_dir.is_none()
+                    && !broken_copy_acts(&diagnostics, &dirs.user_guide).is_empty(),
                 pack: !user_copy || errors().any(|d| d.file.starts_with(&pack.dir)),
             };
             log::warn!(
@@ -945,7 +934,7 @@ fn load_startup_files(
                 &diagnostics_text(&diagnostics),
                 source,
             )));
-            broken_guide = Some(BrokenGuide { reset_acts });
+            guide_off_by_error = true;
             (Guide::new(Vec::new()), Vec::new())
         }
         Err(diagnostics) => {
@@ -975,7 +964,7 @@ fn load_startup_files(
             notices,
             restart_section,
             datapack_update: None,
-            broken_guide,
+            guide_off_by_error,
         },
         guide,
     ))
