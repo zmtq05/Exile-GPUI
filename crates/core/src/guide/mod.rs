@@ -83,6 +83,20 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
             "가이드 TOML 항목이나 값의 형식이 올바르지 않습니다",
         )]
     })?;
+    if file.meta.act == 0 {
+        let at = locations
+            .get("meta.act")
+            .expect("deserialized meta.act has a recorded location");
+        return Err(vec![Diagnostic {
+            file: path.to_path_buf(),
+            line: at.line,
+            column: at.column,
+            severity: Severity::Error,
+            kind: DiagnosticKind::Parse,
+            message: "막 번호는 1 이상이어야 합니다".to_owned(),
+            suggestions: Vec::new(),
+        }]);
+    }
     file.path = path.to_path_buf();
     file.locations = locations;
     Ok(file)
