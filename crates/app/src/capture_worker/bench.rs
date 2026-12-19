@@ -88,7 +88,7 @@ fn synthetic_detection() {
             source.calls = 0;
             source.pixels = 0;
             let start = Instant::now();
-            let result = black_box(perform(&mut source, job, &stop)).unwrap();
+            let result = black_box(perform(&mut source, job, &stop, None)).unwrap();
             let elapsed = start.elapsed().as_nanos();
             match result {
                 CaptureResult::Detected { list_id } => assert_eq!(Some(list_id.as_str()), expected),
@@ -108,4 +108,59 @@ fn synthetic_detection() {
             samples[(SAMPLES * 95).div_ceil(100) - 1],
         );
     }
+}
+
+#[test]
+#[ignore = "수동 Omni 작업자 왕복 시간 비교 (진단 끔)"]
+fn synthetic_omni_roundtrip_trace_off() {
+    const WARMUP: u64 = 64;
+    const SAMPLES: u64 = 512;
+    let rect = PhysicalRect {
+        x: 160,
+        y: 120,
+        width: 64,
+        height: 24,
+    };
+    let mut image = Image::new(1920, 1080, vec![0; 1920 * 1080 * 4]).unwrap();
+    image.bgra[(120 * 1920 + 160) * 4] = 93;
+    let template = Arc::new(image.crop(rect).unwrap());
+    let (worker, rx) = super::CaptureWorker::start_with(move || {
+        assert!(!log::log_enabled!(target: "exile_perf::omni", log::Level::Trace));
+        Frame {
+            image,
+            calls: 0,
+            pixels: 0,
+        }
+    });
+    let mut samples = Vec::new();
+    for id in 0..WARMUP + SAMPLES {
+        let job = CaptureJob::Detect {
+            targets: vec![DetectTarget {
+                list_id: "A".into(),
+                rect,
+                template: template.clone(),
+            }],
+            client_size: (1920, 1080),
+            tolerance: 0,
+            save_failed: None,
+        };
+        let at = exile_platform::hook::tick_ms();
+        let start = Instant::now();
+        worker.submit_with_omni_press(id, job, Some(at));
+        let (received, result) = rx.recv_blocking().unwrap();
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(received, id);
+        assert!(matches!(result, CaptureResult::Detected { list_id } if list_id == "A"));
+        if id >= WARMUP {
+            samples.push(elapsed);
+        }
+    }
+    worker.stop();
+    samples.sort_unstable();
+    println!(
+        "roundtrip samples={} p50_ns={} p95_ns={}",
+        samples.len(),
+        samples[samples.len() / 2 - 1],
+        samples[(samples.len() * 95).div_ceil(100) - 1]
+    );
 }

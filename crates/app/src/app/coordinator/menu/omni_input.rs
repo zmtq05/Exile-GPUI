@@ -111,7 +111,8 @@ impl Coordinator {
                         client_size,
                     } => {
                         self.detection_ticket = hook.map(HookHandle::mode_ticket);
-                        current.capture.as_ref().expect("캡처 작업자").submit(
+                        let worker = current.capture.as_ref().expect("캡처 작업자");
+                        worker.submit_with_omni_press(
                             id,
                             CaptureJob::Detect {
                                 targets,
@@ -123,6 +124,7 @@ impl Coordinator {
                                     .save_failed_captures
                                     .then(|| self.dirs.logs.join("failed-captures")),
                             },
+                            (!debug).then_some(input.at),
                         );
                     }
                 },
