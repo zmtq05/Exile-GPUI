@@ -382,8 +382,7 @@ fn copy_rejected(id: u64, reason: &str) -> PasteOutcome {
 }
 
 /// 카카오 PoE1이 Ctrl+C에 쓰는 글의 모양(소유 창 없음).
-const KAKAO_ITEM: &str =
-    "아이템 종류: 지도 조각\r\n희귀도: 일반\r\n변형의 조각\r\n--------\r\n아이템 레벨: 70\r\n";
+const KAKAO_ITEM: &str = "아이템 종류: 지도 조각\r\n아이템 희귀도: 일반\r\n의식 실낱\r\n--------\r\n중첩 개수: 1/100\r\n";
 
 fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
     let start = std::time::Instant::now();

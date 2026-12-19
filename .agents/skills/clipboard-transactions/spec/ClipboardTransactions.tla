@@ -31,7 +31,7 @@ VARIABLES
     phase,       \* worker phase of the one request
     clip,        \* who wrote the current clipboard content
     clipKind,    \* "owned": GetClipboardOwner is a window; "ownerless": NULL owner;
-                 \* "ownerlessItem": NULL owner and the text has a `--------` line
+                 \* "ownerlessItem": NULL owner and Kakao item text (header + `--------`)
     clipId,      \* ExileGpuiClipboardWriteIdentity write number on the content (0 = none)
     seq,         \* GetClipboardSequenceNumber
     snap,        \* what Saved::capture_with_sequence would republish
@@ -305,7 +305,7 @@ CopyPoll ==
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, gameArmed>> /\ UNCHANGED tiVars
 
 \* Under one lock: sequence still observed_seq, and the owner is the game pid, or there is
-\* no owner while the game is foreground. Ownerless text without a `--------` line is read
+\* no owner while the game is foreground. Ownerless text that is not Kakao item text is read
 \* but left alone (CopyReject::OwnerlessNotItem). Returns sequence().
 \* Only "game" content is owned by the game pid; "ext" content that is "owned" belongs to
 \* another process, and our own writes are owned by our window.

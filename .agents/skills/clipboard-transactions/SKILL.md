@@ -61,7 +61,7 @@ Guard mutations, each a one-line change to the spec, run with the default config
 | Restore without any guard (`restore_saved` without `restore_when_current` / `restore_our_write`) | `NeverClobberExternalClipboard` fails in 8 states |
 | Publish without the saved-sequence check (`set_private_text` instead of `set_private_text_if_sequence`) | `NeverClobberExternalClipboard` fails in 4 states: save, foreign write, publish |
 | Copy read accepts any owned content (no `owner == Some(pid)`) | `NeverClobberExternalClipboard` fails |
-| Ownerless content accepted without the item check (`looks_like_item_text`) | `NeverClobberExternalClipboard` fails: an ownerless foreign write lands after our Ctrl+C and the restore overwrites it |
+| Ownerless content accepted without the item check (`looks_like_kakao_item`) | `NeverClobberExternalClipboard` fails: an ownerless foreign write lands after our Ctrl+C and the restore overwrites it |
 | Ownerless item text accepted without the foreground check | passes. Within the model the foreground check is a second guard; it only narrows the time in which another program's write could be taken for the game's. |
 | `ForeignOwnerlessItems = TRUE` (another program writes PoE item text with no owner window) | `NeverClobberExternalClipboard` fails. Known limit: the code cannot tell such a write from Kakao PoE1's own ownerless copy, so a write of that kind between our Ctrl+C and the read is restored over. |
 | Restore guarded only by the identity marker (no sequence, no text compare) | `NeverClobberExternalClipboard` fails: the PoB copy overwrites the global `OUR_WRITE`, so its identity matches |
@@ -75,7 +75,7 @@ Known behaviour that the model shows but does not assert: `Saved::capture_open` 
 
 ## Bounds and assumptions
 
-- Kakao PoE1 writes item text with no owner window (`GetClipboardOwner` == NULL; owner report 2026-12-19). `GameWrite` is owned by the game or ownerless item text. `ExtWrite` is owned by another process or ownerless text without a `--------` line. `ForeignOwnerlessItems = FALSE` in both configs assumes no other program writes ownerless PoE item text in the short wait after our Ctrl+C.
+- Kakao PoE1 writes item text with no owner window (`GetClipboardOwner` == NULL; owner report 2026-12-19). `GameWrite` is owned by the game or ownerless item text. `ExtWrite` is owned by another process or ownerless text that does not start with the Kakao item header (`아이템 종류:`, `아이템 희귀도:`, name, then a `--------` line). `ForeignOwnerlessItems = FALSE` in both configs assumes no other program writes ownerless PoE item text in the short wait after our Ctrl+C.
 - One request per behaviour: `paste` (search / purchase `perform`), `copy` (`perform_copy`), or `text`. Foreign writes ≤ 1, PoB writes ≤ 1, text edits ≤ 1, one blur.
 - Key steps are reduced to the payload chord Ctrl↓ V|C↓ V|C↑ Ctrl↑. The Ctrl+F / Delete prefix of `paste_steps` uses the same `run_steps` code.
 - The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gap in `finish_write` is a separate step, so foreign writes can land in it.
