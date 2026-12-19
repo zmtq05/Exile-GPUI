@@ -763,7 +763,10 @@ fn ownerless_private_copy_is_neither_read_nor_restored() {
     let board = fake.clipboard.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 0);
-    assert_eq!(receive(&rx), copy_rejected(1, "클립보드를 읽지 못함"));
+    assert_eq!(
+        receive(&rx),
+        copy_rejected(1, "클립보드 텍스트를 읽지 못함")
+    );
     assert_eq!(*board.lock().unwrap(), Some("item"));
     assert!(
         !calls
@@ -1072,7 +1075,10 @@ fn private_clipboard_is_not_read() {
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 100);
-    assert_eq!(receive(&rx), copy_rejected(1, "비공개 클립보드"));
+    assert_eq!(
+        receive(&rx),
+        copy_rejected(1, "클립보드 텍스트를 읽지 못함")
+    );
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     assert!(calls.lock().unwrap().ends_with(&[
         Call::ReadPublic,
