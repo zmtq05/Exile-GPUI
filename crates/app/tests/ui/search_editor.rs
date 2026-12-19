@@ -1424,6 +1424,41 @@ fn selecting_another_list_reveals_it_and_reloading_resets_the_tree_offset() {
 }
 
 #[test]
+fn add_list_draft_survives_add_button_and_row_clicks() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "custom");
+    editor.replace("search-new-name", "새 목록");
+    for selector in ["search-add-list", "search-list-0", "search-list-1"] {
+        editor.click(selector);
+        assert_eq!(editor.text("search-new-id"), "custom");
+        assert_eq!(editor.text("search-new-name"), "새 목록");
+    }
+    editor.click("search-add-list-submit");
+    assert_eq!(editor.text("search-list-name"), "새 목록");
+
+    editor.right_click("search-list-0");
+    editor.click("settings-menu-duplicate");
+    editor.click("search-add-list");
+    editor.click("search-list-0");
+    assert_eq!(editor.text("search-new-id"), "vendor_copy");
+    editor.click("search-add-list-submit");
+    editor.click("search-save");
+    let parsed = editor.parsed_disk();
+    assert_eq!(parsed.lists[1].id, "vendor_copy");
+    assert_eq!(parsed.lists[1].entries, parsed.lists[0].entries);
+}
+
+#[test]
+fn selecting_a_row_closes_an_empty_add_list_form() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-add-list");
+    editor.click("search-list-1");
+    assert!(!editor.shows("search-new-id"));
+    assert_eq!(editor.text("search-list-name"), "예비");
+}
+
+#[test]
 fn enter_in_the_add_list_form_adds_the_list_only_when_the_id_is_valid() {
     let mut editor = Editor::open(None);
     editor.click("search-add-list");
