@@ -215,6 +215,49 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
 }
 
 #[test]
+fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
+    use exile_app::ui::map_tracker::MapNoteAction;
+    use exile_core::map_tracker::MapRunRecord;
+
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let run = |second: u32| MapRunRecord {
+        started_at: format!("2026-01-01T00:00:{second:02}Z"),
+        area_id: "MapSynthetic".into(),
+        name: "견본 지도".into(),
+        level: 80,
+        elapsed_secs: 75,
+        deaths: 0,
+        portals: 1,
+        mechanics: Vec::new(),
+        note: String::new(),
+    };
+    let mut runs: Vec<_> = (1..=10).rev().map(run).collect();
+    set_map_notes(&mut opened, Vec::new(), runs.clone());
+    opened.click("settings-map-run-edit-9");
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_input("보스");
+
+    runs.insert(0, run(11));
+    set_map_notes(&mut opened, Vec::new(), runs);
+    assert!(opened.shows("settings-map-run-input"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+
+    opened.click("settings-map-run-save");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-map-run-input"));
+    assert_eq!(
+        map_note_events(&opened),
+        [MapNoteAction::EditRun {
+            started_at: "2026-01-01T00:00:01Z".into(),
+            area_id: "MapSynthetic".into(),
+            note: "보스".into(),
+        }]
+    );
+}
+
+#[test]
 fn map_notes_follow_the_running_tracker_not_the_saved_or_draft_settings() {
     let (mut opened, _dir, _path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
