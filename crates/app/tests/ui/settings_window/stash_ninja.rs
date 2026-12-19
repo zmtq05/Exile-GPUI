@@ -291,6 +291,45 @@ fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
     assert!(opened.shows("settings-bookmark_background_color"));
 }
 
+fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
+    settings_edit_input(opened, key).update(opened.cx, |input, cx| input.set_text(text, cx));
+    opened.cx.run_until_parked();
+}
+
+#[test]
+fn disabling_stash_prices_drops_invalid_display_drafts_so_apply_works() {
+    let (mut opened, _dir) = open_stash();
+    set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "49");
+    set_setting_text(&mut opened, SettingKey::StashNinjaTextColor, "ZZ");
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click("settings-stash_ninja-enabled");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert!(!opened.shows("settings-apply-disabled"));
+    assert_eq!(
+        settings_edit_input(&mut opened, SettingKey::StashNinjaTextColor)
+            .read_with(opened.cx, |input, _| input.text().to_owned()),
+        exile_core::settings::StashNinjaSettings::default().text_color
+    );
+}
+
+#[test]
+fn hiding_bookmark_colors_drops_their_invalid_drafts_so_apply_works() {
+    let (mut opened, _dir) = open_stash();
+    let mut config = Config::default();
+    config.tabs.entry("ritual".into()).or_default().bookmarking = true;
+    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
+    opened.click("settings-controller_mode");
+    set_setting_text(&mut opened, SettingKey::StashNinjaBookmarkTextColor, "ZZ");
+    assert!(opened.shows("settings-apply-disabled"));
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    assert!(!opened.shows("settings-bookmark_text_color"));
+    assert!(!opened.shows("settings-apply-disabled"));
+}
+
 #[test]
 fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
     let (mut opened, _dir) = open_stash_for(Game::Poe1);
