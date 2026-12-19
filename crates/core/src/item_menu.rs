@@ -121,16 +121,47 @@ impl ItemMenu {
         });
     }
 
-    fn wiki(&mut self, target: &str, base: Option<&str>, class: Option<&str>, runic_label: bool) {
-        let prefix = if runic_label {
-            "wiki: runic "
+    /// `target`은 영어 위키 문서 이름, `name`은 메뉴에 보일 카카오 이름이다.
+    fn wiki(
+        &mut self,
+        target: &str,
+        name: &str,
+        base: Option<&str>,
+        class: Option<&str>,
+        runic_label: bool,
+    ) {
+        let label = if runic_label {
+            format!("{WIKI}룬 {name}")
         } else {
-            "wiki: "
+            format!("{WIKI}{name}")
         };
-        let mut label = format!("{prefix}{target}");
-        label.make_ascii_lowercase();
         self.add(label, wiki_url(target, base, class), None);
     }
+}
+
+/// 위키 항목의 앞머리. 위키 문서는 영어판이라 그 점을 함께 적는다.
+const WIKI: &str = "위키(영문): ";
+
+/// PoE1 위키 종류 문서의 카카오 이름. 데이터 팩의 아이템 종류 이름을 먼저 쓰고, 아이템 종류가
+/// 아닌 묶음은 poedb.tw/kr의 아이템 이름(`대형 스킬 군 주얼`, `연마의 기폭제` 등)에서 확인한
+/// 낱말을 쓴다. 둘 다 없으면 영어 문서 이름을 그대로 보인다.
+fn poe1_class_name<'a>(pack: &'a DataPack, target: &'a str) -> &'a str {
+    let class = match target {
+        "Cluster Jewels" => return "스킬 군 주얼",
+        "Charm Jewels" => return "부적",
+        "Essence" => return "에센스",
+        "Scarab" => return "갑충석",
+        "Catalyst" => return "기폭제",
+        "Oil" => return "성유",
+        "Memory" => return "기억",
+        "Corpse item" => "Corpses",
+        other => other,
+    };
+    pack.names
+        .item_classes
+        .values()
+        .find(|entry| entry.en.eq_ignore_ascii_case(class) && !entry.ko.trim().is_empty())
+        .map_or(target, |entry| entry.ko.trim())
 }
 
 fn find_ci(text: &str, needle: &str) -> Option<usize> {
@@ -335,9 +366,9 @@ fn poe2_wiki_url(page: &str) -> String {
 }
 
 fn poe2_augment(name_en: Option<&str>, name_ko: &str) -> Option<(&'static str, &'static str)> {
-    let soul_core = ("soul cores", "Soul core");
-    let idol = ("idols", "Idol");
-    let rune = ("runes", "Rune");
+    let soul_core = ("영혼핵", "Soul core");
+    let idol = ("우상", "Idol");
+    let rune = ("룬", "Rune");
     if let Some(name) = name_en {
         let mut words = name.split_whitespace().peekable();
         while let Some(word) = words.next() {
@@ -422,9 +453,12 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
             name
         }
     {
-        let mut label = format!("wiki: {target}");
-        label.make_ascii_lowercase();
-        menu.add(label, poe2_wiki_url(target), None);
+        let name = if unique == Some(false) {
+            item.base.as_deref().unwrap_or(&item.name)
+        } else {
+            &item.name
+        };
+        menu.add(format!("{WIKI}{name}"), poe2_wiki_url(target), None);
     }
 
     let equipment = POE2_EQUIPMENT_CLASSES
@@ -432,16 +466,18 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
         .find(|(name, _)| class.en.eq_ignore_ascii_case(name));
     if unique == Some(false) {
         if let Some(&(class_en, split)) = equipment {
-            let mut label = format!("wiki: {class_en}");
-            label.make_ascii_lowercase();
-            menu.add(label, poe2_wiki_url(poe2_wiki_class_page(class_en)), None);
+            menu.add(
+                format!("{WIKI}{}", class.ko),
+                poe2_wiki_url(poe2_wiki_class_page(class_en)),
+                None,
+            );
             if let Some(mut url) = poe2db_class_page(class_en, split, base) {
                 url.push_str("#ModifiersCalc");
-                menu.add("poe2db: 속성 부여", url, item.item_level);
+                menu.add("PoE2DB: 속성 부여", url, item.item_level);
             }
             if identified && base.is_some() {
                 menu.add(
-                    "craft of exile",
+                    "Craft of Exile",
                     "https://www.craftofexile.com/?game=poe2",
                     None,
                 );
@@ -449,7 +485,7 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
         } else if class.en.eq_ignore_ascii_case(POE2_AUGMENT_CLASS)
             && let Some((label, page)) = poe2_augment(base_en.or(name), &item.name)
         {
-            menu.add(format!("wiki: {label}"), poe2_wiki_url(page), None);
+            menu.add(format!("{WIKI}{label}"), poe2_wiki_url(page), None);
         }
     } else if unique == Some(true)
         && let Some(&(class_en, true)) = equipment
@@ -459,7 +495,7 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
         // PoE2DB 한국어 페이지의 바알 오브 타락 인챈트 절.
         url.push('#');
         url.extend(utf8_percent_encode("바알오브타락인챈트", ENCODE_SET));
-        menu.add("poe2db: 바알 타락 인챈트", url, item.item_level);
+        menu.add("PoE2DB: 바알 타락 인챈트", url, item.item_level);
     }
     if menu.entries.is_empty() {
         // PoE2DB에는 베이스 색인에 없는 종류에도 종류 페이지가 있다.
@@ -527,29 +563,27 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     if base_en.is_some_and(map_like)
         && let Some(reward) = &item.map_reward
     {
-        if let Some(reward) = pack
+        if let Some(reward_en) = pack
             .base_by_ko(reward)
             .map(|b| b.en.as_str())
             .or_else(|| pack.unique_en(reward))
         {
-            menu.wiki(reward, base_en, class, false);
+            menu.wiki(reward_en, reward, base_en, class, false);
         }
         return menu;
     }
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
     let identified = item.unidentified == Some(false);
+    // 변이 고유(`삿된 …`)는 원래 고유의 위키 문서를 열고 그 이름을 보인다.
+    let unique_name = pack
+        .names
+        .client_strings
+        .get("MutatedUniqueName")
+        .and_then(|entry| entry.ko.split_once("{0}"))
+        .and_then(|(prefix, _)| item.name.strip_prefix(prefix))
+        .unwrap_or(&item.name);
     let name = if unique == Some(true) {
-        let mutated = pack
-            .names
-            .client_strings
-            .get("MutatedUniqueName")
-            .and_then(|entry| entry.ko.split_once("{0}"))
-            .map(|(prefix, _)| prefix);
-        pack.unique_en(
-            mutated
-                .and_then(|prefix| item.name.strip_prefix(prefix))
-                .unwrap_or(&item.name),
-        )
+        pack.unique_en(unique_name)
     } else if unique.is_none() {
         None
     } else if item.base.as_deref() == Some(&item.name) {
@@ -571,7 +605,12 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
             name
         }
     {
-        menu.wiki(target, base_en, class, false);
+        let name = if unique == Some(false) {
+            item.base.as_deref().unwrap_or(&item.name)
+        } else {
+            unique_name
+        };
+        menu.wiki(target, name, base_en, class, false);
     }
 
     let mut wiki_class = None;
@@ -599,6 +638,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         if let Some(target) = wiki_class {
             menu.wiki(
                 target,
+                poe1_class_name(pack, target),
                 base_en,
                 Some(class),
                 base_en.is_some_and(|b| contains_ci(b, "Runic ")),
@@ -608,7 +648,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
                 && (base.is_some() || !requires_base_page(class))
             {
                 menu.add(
-                    "poe.db: 속성 부여",
+                    "PoEDB: 속성 부여",
                     poedb_url(class, base, PoedbPage::Modifiers),
                     item.item_level,
                 );
@@ -618,7 +658,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
                 && !matches!(special, Some("Essence" | "Scarab" | "Catalyst" | "Oil"))
             {
                 menu.add(
-                    "craft of exile",
+                    "Craft of Exile",
                     "https://www.craftofexile.com/?game=poe1",
                     None,
                 );
@@ -629,7 +669,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         && (b.armour || b.evasion || b.energy_shield)
     {
         menu.add(
-            "poe.db: 바알 속성 부여",
+            "PoEDB: 바알 속성 부여",
             poedb_url(class, base, PoedbPage::VaalImplicits),
             item.item_level,
         );
@@ -642,21 +682,22 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     }
     if let Some(class) = wiki_class.filter(|c| c.eq_ignore_ascii_case("Cluster Jewels")) {
         menu.add(
-            "poe.db: all clusters",
+            "PoEDB: 스킬 군 주얼 전체",
             poedb_url(class, base, PoedbPage::AllClusters),
             item.item_level,
         );
-        if let Some(name) = base_en {
-            let size = cluster_size(name);
-            let mut label = format!("poe.db: {size} clusters");
-            label.make_ascii_lowercase();
+        if let Some(b) = base {
+            let size = cluster_size(&b.en);
+            let name = Some(b.ko.trim())
+                .filter(|ko| !ko.is_empty())
+                .unwrap_or(&b.en);
             menu.add(
-                label,
+                format!("PoEDB: {name}"),
                 poedb_url(class, base, PoedbPage::Modifiers),
                 item.item_level,
             );
             if size == "Large" {
-                menu.add("cluster calc", "https://clusters.poetools.dev/", None);
+                menu.add("군 주얼 계산기", "https://clusters.poetools.dev/", None);
             }
         }
     }
@@ -672,14 +713,10 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
             l.jewel, l.conqueror, l.seed
         )
         .unwrap();
-        menu.add("vilsol's calculator", url, None);
+        menu.add("무궁한 주얼 계산기", url, None);
     }
     if identified && item.sockets != 0 {
-        menu.add(
-            "chromatic calculator",
-            "https://siveran.github.io/calc.html",
-            None,
-        );
+        menu.add("색채 계산기", "https://siveran.github.io/calc.html", None);
     }
     menu
 }

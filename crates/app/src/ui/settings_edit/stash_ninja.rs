@@ -113,22 +113,30 @@ impl StashPage {
     }
 }
 
-/// 설정 창에 보일 탭 이름.
-fn tab_label(id: &str) -> &str {
-    match id {
-        "currency1" => "화폐",
-        "runes1" => "룬 1",
-        "runes2" => "룬 2",
-        "soulcores" => "영혼핵",
-        "idols" => "우상",
-        "essences" => "에센스",
-        "breach" => "균열",
-        "delirium" => "환영",
-        "ritual" => "의식",
-        "expedition" => "탐험",
-        "abyss" => "심연",
-        "fragments" => "조각",
-        other => other,
+/// 설정 창에 보일 탭 이름. PoE1은 탭에 든 아이템의 카카오 이름(poedb.tw/kr의 `뾰족한 화석`,
+/// `비범한 환영의 오브`, `연마의 기폭제`, `결전 실낱` 등)으로 부른다.
+fn tab_label(game: Game, id: &str) -> &str {
+    match (game, id) {
+        (Game::Poe1, "currency1") => "화폐 1",
+        (Game::Poe1, "currency2") => "화폐 2",
+        (Game::Poe1, "currency3") => "화폐 3",
+        (Game::Poe1, "threads") => "실낱",
+        (Game::Poe1, "delve") => "화석",
+        (Game::Poe1, "blight") => "성유",
+        (Game::Poe1, "ultimatum") => "기폭제",
+        (_, "currency1") => "화폐",
+        (_, "runes1") => "룬 1",
+        (_, "runes2") => "룬 2",
+        (_, "soulcores") => "영혼핵",
+        (_, "idols") => "우상",
+        (_, "essences") => "에센스",
+        (_, "breach") => "균열",
+        (_, "delirium") => "환영",
+        (_, "ritual") => "의식",
+        (_, "expedition") => "탐험",
+        (_, "abyss") => "심연",
+        (_, "fragments") => "조각",
+        (_, other) => other,
     }
 }
 
@@ -399,7 +407,7 @@ impl SettingsWindow {
                             let id = id.clone();
                             move || format!("stash-tab:{id}")
                         })
-                        .child(format!("열린 탭: {}", tab_label(id))),
+                        .child(format!("열린 탭: {}", tab_label(config.game, id))),
                 );
                 let gap = *gap;
                 let step = |label, name, wider| {
@@ -637,5 +645,30 @@ impl SettingsWindow {
             .when(self.edits.pending.base().stash_ninja.enabled, |section| {
                 section.child(self.stash_tab_settings(scale, cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_label;
+    use exile_core::game::Game;
+
+    #[test]
+    fn poe1_tabs_use_kakao_item_names_instead_of_ids() {
+        for (id, label) in [
+            ("currency1", "화폐 1"),
+            ("currency2", "화폐 2"),
+            ("currency3", "화폐 3"),
+            ("fragments", "조각"),
+            ("threads", "실낱"),
+            ("essences", "에센스"),
+            ("delve", "화석"),
+            ("blight", "성유"),
+            ("delirium", "환영"),
+            ("ultimatum", "기폭제"),
+        ] {
+            assert_eq!(tab_label(Game::Poe1, id), label, "{id}");
+        }
+        assert_eq!(tab_label(Game::Poe2, "currency1"), "화폐");
     }
 }

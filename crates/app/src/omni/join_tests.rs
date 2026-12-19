@@ -332,9 +332,9 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
         (
             RING,
             vec![
-                entry("wiki: rings", "https://www.poe2wiki.net/wiki/Rings"),
+                entry("위키(영문): 반지", "https://www.poe2wiki.net/wiki/Rings"),
                 entry(
-                    "poe2db: 속성 부여",
+                    "PoE2DB: 속성 부여",
                     "https://poe2db.tw/kr/Rings#ModifiersCalc",
                 ),
             ],
@@ -342,7 +342,7 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
         (
             armour,
             vec![entry(
-                "wiki: body armours",
+                "위키(영문): 갑옷",
                 "https://www.poe2wiki.net/wiki/Body_armour",
             )],
         ),
@@ -550,7 +550,7 @@ fn gem_short_press_opens_menu() {
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
             Decision::ItemMenu(ItemMenu { entries, .. }) if entries == [MenuEntry {
-                label: "wiki: skill gems".into(),
+                label: "위키(영문): 스킬 젬".into(),
                 urls: vec!["https://www.poewiki.net/wiki/Skill_Gems".into()],
                 clipboard_after: None,
             }]
@@ -739,7 +739,7 @@ fn korean_poe1_map_copy_opens_map_info_with_item_links() {
         links
             .entries
             .iter()
-            .any(|entry| entry.label == "wiki: maps")
+            .any(|entry| entry.label == "위키(영문): 지도")
     );
     assert_eq!(menu.capture.pending_id(), None);
 }
@@ -803,7 +803,7 @@ fn disabled_map_info_keeps_the_poe1_item_menu() {
     );
     assert!(matches!(
         effect,
-        MenuEffect::ItemMenu(links) if links.entries.iter().any(|entry| entry.label == "wiki: maps")
+        MenuEffect::ItemMenu(links) if links.entries.iter().any(|entry| entry.label == "위키(영문): 지도")
     ));
 }
 
@@ -830,7 +830,7 @@ fn gem_class_without_id_waits_then_menu_or_nothing() {
         assert!(matches!(decision(Hold::Down), Decision::WaitForHold));
         assert!(matches!(
             decision(Hold::Short),
-            Decision::ItemMenu(ItemMenu { entries, .. }) if entries[0].label == "wiki: skill gems"
+            Decision::ItemMenu(ItemMenu { entries, .. }) if entries[0].label == "위키(영문): 스킬 젬"
         ));
         assert!(matches!(decision(Hold::Long), Decision::None));
     }
