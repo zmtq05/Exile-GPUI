@@ -9,6 +9,8 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 
 | TLC rule | What it protects |
 | --- | --- |
+| `GuideOffBlocksPurchase` | With the guide off from startup, no vendor job reaches the worker, no vendor wheel starts and no acquisition popup appears. |
+| `AllowedPickAvailable` | An initial search can enqueue in either mode. With the guide on, an eligible vendor request can enqueue too. |
 | `CursorWithinViewBounds` | Every pending or active cursor stays inside the entry snapshot that will render it, including the cursor used to skip oversized text. |
 | `PendingHasJob` | Every pending request points to a modeled worker job or undelivered result. |
 | `OnlyCurrentPasteResult` | Only a matching, current, successful paste can advance the wheel. |
@@ -21,6 +23,10 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 | `OfferReservedAtMostOnce` | Two outstanding gems cannot each reserve the same quest reward. Acquired and skipped gems do not consume capacity. |
 
 ## Coverage
+
+Sync commit `38d4cf2c` (#204). The previous skill had no sync marker, so the comparison starts at `0aee57ba`.
+
+- Previously `Pick` could enqueue any eligible vendor request. In #204, `PasteState::purchase` in `crates/app/src/omni/paste.rs` clears paste state and returns `Err(None)` before generating a regex when the guide is off. The `MenuEffect::Purchase` arm in `crates/app/src/app/coordinator/menu/effects.rs` submits only successful requests. See `disabled_guide_blocks_gem_purchase_in_town_and_hideout` in `crates/app/tests/logic/session.rs`. Lilly uses the manual popup path (`Purchase::auto_acquire`).
 
 - `crates/core/src/search_strings.rs:68–98,424–502` defines the cursor, range, rendering and movement. `crates/app/src/paste.rs:922–939` moves against the retained selection. `crates/app/src/omni/paste.rs:219–372` clones the entry, queues snapshots, skips oversized text and processes outcomes.
 - `crates/app/src/omni/mod.rs:271–285,399–409,425–448` covers view invalidation, foreground loss, wheel-end and pending state. `crates/app/src/omni/paste.rs:45–129,176–216` covers purchase snapshots, result matching and clearing on area changes or wheel-end. `crates/app/src/app/pumps.rs:576–592` invalidates before replacing the search list.
@@ -52,6 +58,8 @@ try {
 
 ## Findings
 
+- #204 mutation checks. In a scratch copy, replace the vendor guard in `Pick` with `FALSE` to violate `GuideOffBlocksPurchase` on the first pick. Replace it with `~context.guide` or `entry = "vendor"` to violate `AllowedPickAvailable` for search or enabled purchases respectively. Run Flow after each independent change and expect exit 12.
+
 - **U-01 · `NoDigitsWhileHidden`.** Failed native show leaves digit ownership unset. Successful show publishes ownership after the native call. Hide revokes ownership first.
 - **A-21 · `NoStaleOrHiddenPurchaseCommit`.** Failed native show produces no `ShownPurchase`. Foreground loss after a successful show revokes digits and hides the window before returning. The existing Rust tests cover failed presentation and digit ownership at the visibility edges. Live Win32 failure and in-game digit input [미검증].
 
@@ -60,6 +68,8 @@ try {
 - **U-03:** The coordinator applies the session edit first, then flips the view only for `Ok(true)`. Dropping the view update creates divergence in the mutation. `AcquireWindow::toggle` discards the fallible GPUI result, so failure would leave the session edit applied. Reachability of that failure on a live current window [미검증]. See `coordinator/menu/omni_input.rs:196–223` and `acquire_popup.rs:192–195,501–505`.
 
 ## Bounds and exclusions
+
+Each run starts with the guide either enabled or disabled and holds that setting fixed. A rejected pick on an empty pipeline leaves state unchanged. The model excludes guide switches during a request, exact regex contents, notice rendering and search entry filtering.
 
 Full runs separate search, purchase and offer scenarios. The search case admits three requests plus one extra scroll for overlapping old and new wheel epochs. The purchase case admits two requests. The outstanding work and result FIFO holds at most two requests. A scenario can have one list/view/area change or one foreground-loss episode. Strings use three entries with one oversized entry, vendor strings use two chunks, and the number template uses 5–6. The purchase case models one representative row, successful and failed initial creation/placement, native show outcomes, act 1 versus later acts and permission failure at edit time. The offer case models two candidates competing for a single offer with acquired/skipped exclusion. Flow omits changes, focus loss and offer allocation, and limits the outstanding FIFO to one.
 
