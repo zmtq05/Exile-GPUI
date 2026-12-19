@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn gem_placement_failure_cut_keeps_same_target_eligible_for_retry() {
+    fn gem_placement_failure_cut_clears_stale_bounds_without_hiding() {
         let mut app = test_app();
         let mut popup = unmeasurable_cut_window(&mut app);
         popup.placement = TransientPlacement::Shown(Some(gem_cut_rect(PLACEMENT_CLIENT, 14)));
@@ -697,7 +697,7 @@ mod tests {
         };
         assert!(!popup.place(moved, || true));
         assert!(popup.visible());
-        assert_ne!(popup.placement.rect(), Some(gem_cut_rect(moved, 14)));
+        assert_eq!(popup.placement.rect(), None);
     }
 
     #[test]
