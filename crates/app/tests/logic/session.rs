@@ -848,6 +848,31 @@ fn starter_gems_stay_out_of_purchase_without_losing_saved_records() {
 }
 
 #[test]
+fn disabled_guide_blocks_gem_purchase_in_town_and_hideout() {
+    use exile_app::omni::PasteState;
+
+    let (pack, guide, slot) = acquisition_fixture();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let mut session = new_session(pack, guide, slot, true, &settings).unwrap();
+    let mut paste = PasteState::default();
+    for area in ["1_1_town", "HideoutFelled"] {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 1,
+                area: AreaId(area.into()),
+                seed: None,
+            },
+            3000,
+        );
+        assert!(matches!(paste.purchase(&session), Err(None)), "{area}");
+        assert!(paste.pending_id().is_none());
+        assert!(paste.popup.is_none());
+        assert!(paste.wheel.is_none());
+    }
+}
+
+#[test]
 fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
     use exile_app::{
         omni::{PasteState, ShownPurchase},
@@ -901,7 +926,7 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
     }
     let acquired = &session.active_state().acquired;
     assert!(acquired.contains(&FREEZING.into()) && acquired.contains(&SURGE.into()));
-    let notice = paste.purchase(&session).err().unwrap();
+    let notice = paste.purchase(&session).err().flatten().unwrap();
     assert_eq!(notice.text, "릴리에게 살 젬이 없습니다");
 }
 

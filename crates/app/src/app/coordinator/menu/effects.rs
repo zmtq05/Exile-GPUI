@@ -186,7 +186,8 @@ impl Coordinator {
                     .read_with(cx, |model, _| self.paste_state.purchase(&model.session));
                 match request {
                     Ok(request) => self.worker.submit_purchase(request),
-                    Err(notice) => self.windows.notices.push(notice),
+                    Err(Some(notice)) => self.windows.notices.push(notice),
+                    Err(None) => {}
                 }
             }
             MenuEffect::PasteNow {

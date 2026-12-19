@@ -164,7 +164,9 @@ pub fn purchase(model: &SessionModel) -> Result<Rc<Purchase>> {
     let mut paste = PasteState::default();
     let id = paste
         .purchase(&model.session)
-        .map_err(|notice| anyhow!(notice.text))?
+        .map_err(|notice| {
+            anyhow!(notice.map_or_else(|| "액트 가이드 꺼짐".to_owned(), |n| n.text))
+        })?
         .id;
     paste.complete(
         PasteOutcome::Done { id, restored: true },
