@@ -910,3 +910,42 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
             .all(|b| b.missing && !b.text.contains("0.00"))
     );
 }
+
+#[test]
+fn regex_box_stays_when_the_total_is_zero() {
+    let (_, open) = open("breach");
+    let s = StashNinjaSettings::default();
+    let trend = Profile {
+        bot: None,
+        top: None,
+        unit: Some(Unit::Trend),
+    };
+    let profiles = [trend; 5];
+    let prices = |id: &str| {
+        Ok(match id {
+            "breachstone" => price(40., 4., 2., &[-5.]),
+            "breach-splinter" => price(0.5, 0.05, 0.001, &[5.]),
+            _ => Price::default(),
+        })
+    };
+    let items = marks(&[("breach splinter", 1), ("breachstone", 1)]);
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        prices,
+        Some(Bookmarks {
+            set: 0,
+            items: &items,
+        }),
+        None,
+        "",
+        &s,
+        14,
+        english,
+    );
+    let p = f.bookmarks.unwrap();
+    // 변동률 평균이 0이면 합계는 없지만 복사할 이름은 그대로다.
+    assert_eq!(p.total, None);
+    assert!(p.regex.is_some());
+}

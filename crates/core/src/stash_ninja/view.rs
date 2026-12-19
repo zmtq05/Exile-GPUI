@@ -446,9 +446,9 @@ fn bookmark_panel(
         format!("{:.2} ", round_to(total, 2))
     });
     let price_width = width * 3 / 10;
-    // 정규식은 이름으로 만들므로 시세 없는 줄 때문에 합계가 빠져도 남긴다.
-    let missing = values.len() < rows.len();
-    let regex = (total.is_some() || (!full && rows.len() > 1 && missing)).then(|| {
+    // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
+    // 상류는 합계가 0이거나 시세 없는 줄 때문에 빠지면 이 칸도 숨긴다.
+    let regex = (!full && rows.len() > 1).then(|| {
         let regex_width = (f.small_font() * 4.).round() as i32;
         Rect {
             x: x + width - price_width - regex_width,
