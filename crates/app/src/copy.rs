@@ -72,6 +72,7 @@ pub(crate) mod action {
 
     pub const CANCEL: &str = "취소";
     pub const CLOSE: &str = "닫기";
+    pub const RESET_GUIDE: &str = "기본 가이드로 되돌리기";
     pub const SAVE: &str = "저장";
     pub const APPLY: &str = "적용";
     pub const ADD: &str = "추가";

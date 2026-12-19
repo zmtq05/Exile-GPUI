@@ -146,9 +146,33 @@ pub(super) fn apply_notice_action(
     })
 }
 
+/// 시작을 막은 사용자 사본을 막마다 backup 폴더로 옮긴다. 파일 감시가 기본 가이드를 다시 읽어 가이드를 켠다.
+pub(super) fn reset_broken_guide(acts: &[u8], files: &CopyNoticeFiles, stamp: &str) -> UiNotice {
+    for &act in acts {
+        if let Err(error) = reset_act(act, &files.user_dir, &files.copies_file, stamp) {
+            return UiNotice::new(
+                "guide-reset",
+                format!("{act}막 가이드를 되돌리지 못했습니다\n{error}"),
+                NoticeLevel::Error,
+            );
+        }
+    }
+    let acts = acts
+        .iter()
+        .map(|act| format!("{act}막"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    UiNotice::new(
+        "guide-reset",
+        format!("{acts}을 기본 가이드로 되돌렸습니다. 이전 사본은 backup 폴더에 있습니다"),
+        NoticeLevel::Info,
+    )
+}
+
 pub(super) enum CopyNoticeInput {
     Recheck,
     Action(CopyNoticeAction),
+    ResetBroken(Vec<u8>),
 }
 
 pub(super) fn copy_notice_pump(
@@ -163,12 +187,18 @@ pub(super) fn copy_notice_pump(
             let files = Arc::clone(&files);
             let result = cx
                 .background_spawn(async move {
+                    let stamp = || {
+                        let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
+                        format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}")
+                    };
                     let (completed, outcome) = match input {
                         CopyNoticeInput::Recheck => (None, None),
+                        CopyNoticeInput::ResetBroken(acts) => {
+                            let notice = reset_broken_guide(&acts, &files, &stamp());
+                            (None, Some(PublishedNotice::capture(notice)))
+                        }
                         CopyNoticeInput::Action(action) => {
-                            let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
-                            let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
-                            let outcome = match apply_notice_action(action, &files, &stamp) {
+                            let outcome = match apply_notice_action(action, &files, &stamp()) {
                                 Ok(notice) => notice,
                                 Err(notice) => Some(notice),
                             };

@@ -24,6 +24,7 @@ use crate::{
         pumps::{CopyNoticeInput, sample_campaign_timer},
     },
     session::{NoticeLevel, UiNotice},
+    startup_messages::GUIDE_STARTUP_NOTICE,
     watch::diagnostics_text,
 };
 
@@ -219,6 +220,9 @@ impl Coordinator {
         match enabled {
             Ok(()) => {
                 self.settings.guide.enabled = true;
+                // 시작할 때 띄운 가이드 오류 알림은 이제 맞지 않으므로 걷는다.
+                self.broken_guide_acts.clear();
+                self.windows.notices.remove(GUIDE_STARTUP_NOTICE);
                 if let Some(CopyPump { tx, .. }) = &self.copy_pump {
                     let _ = tx.try_send(CopyNoticeInput::Recheck);
                 }
