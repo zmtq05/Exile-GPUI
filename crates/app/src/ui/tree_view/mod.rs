@@ -23,8 +23,8 @@ use super::SessionModel;
 use crate::{
     copy::notice,
     overlay::{
-        tree_anchor_screen, tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size,
-        tree_window_size,
+        tree_anchor_screen, tree_header_height, tree_physical_scale, tree_rect_for_anchor,
+        tree_rect_for_size, tree_window_size,
     },
     session::{NoticeLevel, Session, UiNotice},
     tree_cache::{TreeCache, TreeLoaded},
@@ -269,7 +269,11 @@ impl TreeOverlay {
                 }
             };
             if window.overview {
-                let shown = overview_rect(target.client, new_bounds);
+                let shown = overview_rect(
+                    target.client,
+                    new_bounds,
+                    tree_header_height(target.font_size),
+                );
                 window.place_final(cx, target, shown, target.tree_scale);
                 return Ok(Some(next_rect));
             }
@@ -365,7 +369,11 @@ impl TreeOverlay {
             window.overview = overview;
             window.drag = None;
             let rect = if overview {
-                overview_rect(target.client, window.bounds)
+                overview_rect(
+                    target.client,
+                    window.bounds,
+                    tree_header_height(target.font_size),
+                )
             } else {
                 let phys = tree_physical_scale(target.client.height, target.tree_scale);
                 tree_rect_for_size(

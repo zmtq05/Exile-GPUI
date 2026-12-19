@@ -249,8 +249,12 @@ pub(crate) fn tree_header_rect(
         x: (i64::from(client.x) + offset).min(i64::from(i32::MAX)) as i32,
         y: client.y,
         width,
-        height: (TREE_HEADER_HEIGHT * (f32::from(font_size) / 14.0)).ceil() as u32,
+        height: tree_header_height(font_size),
     }
+}
+
+pub(crate) fn tree_header_height(font_size: u8) -> u32 {
+    (TREE_HEADER_HEIGHT * (f32::from(font_size) / 14.0)).ceil() as u32
 }
 
 pub(crate) fn tree_physical_scale(client_height: u32, tree_scale: u8) -> f32 {
