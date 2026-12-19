@@ -194,7 +194,9 @@ impl SettingsWindow {
                 if entry.is_some() {
                     ready.collapsed.remove(&record.id);
                 }
-                rebind_add(inputs, ready, false, cx);
+                if !ready.has_add_draft() {
+                    rebind_add(inputs, ready, false, cx);
+                }
                 ready.reorder = if entry.is_some() {
                     RowGroup::Entry
                 } else {
@@ -369,6 +371,9 @@ impl SettingsWindow {
                 None
             }
             Action::AddForm(adding) => {
+                if adding && ready.adding_list {
+                    return;
+                }
                 rebind_add(inputs, ready, adding, cx);
                 None
             }
