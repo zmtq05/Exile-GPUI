@@ -306,10 +306,12 @@ impl ReadyState {
     }
 
     fn has_pending_discard(&self) -> bool {
-        self.dirty()
-            || self.has_invalid_numbers()
-            || (self.adding_list
-                && (!self.new_id_text.is_empty() || !self.new_name_text.is_empty()))
+        self.dirty() || self.has_invalid_numbers() || self.has_add_draft()
+    }
+
+    /// 목록 추가·복제 폼이 열려 있고 ID나 이름 칸에 글자가 있다.
+    fn has_add_draft(&self) -> bool {
+        self.adding_list && (!self.new_id_text.is_empty() || !self.new_name_text.is_empty())
     }
 
     fn list(&self) -> Option<&List> {
