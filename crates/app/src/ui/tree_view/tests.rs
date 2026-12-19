@@ -404,6 +404,18 @@ fn overview_never_overlaps_the_tree_header() {
 }
 
 #[test]
+fn overview_survives_an_empty_client() {
+    let client = PhysicalRect {
+        x: 10,
+        y: 20,
+        width: 0,
+        height: 0,
+    };
+    let rect = overview_rect(client, tree_header_height(14));
+    assert_eq!((rect.x, rect.y, rect.width, rect.height), (10, 20, 1, 1));
+}
+
+#[test]
 fn held_overview_shows_and_releasing_it_returns_to_the_stage() {
     let session = session_for("asc");
     let (pair, tref) = selected_tree(&session, None).unwrap();

@@ -386,7 +386,7 @@ pub(super) fn overview_rect(client: PhysicalRect, header_height: u32) -> Physica
     let area_h = client.height - header;
     let width = (client.width / 2).max(1);
     let height = ((area_h as f32 * 0.9).round() as u32).clamp(1, area_h.max(1));
-    let y = (i64::from(client.y) + i64::from(header) + i64::from((area_h - height) / 2))
+    let y = (i64::from(client.y) + i64::from(header) + i64::from(area_h.saturating_sub(height) / 2))
         .min(i64::from(i32::MAX)) as i32;
     PhysicalRect {
         x: client.x,
