@@ -478,6 +478,9 @@ impl SettingsWindow {
                 if key == RuneNinjaEnabled && checked {
                     this.edits.reset_rune_display(cx);
                 }
+                if key == StashNinjaEnabled && checked {
+                    this.edits.reset_stash_display(cx);
+                }
                 if key == MapInfoEnabled && checked {
                     for field in super::MAP_THRESHOLDS {
                         let value = (field.value)(this.edits.pending.pending());

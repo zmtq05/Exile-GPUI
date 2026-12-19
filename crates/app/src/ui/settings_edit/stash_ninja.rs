@@ -159,6 +159,8 @@ impl SettingsWindow {
             return;
         }
         let config_changed = page.config != config;
+        let bookmarks_hidden = page.config.as_ref().is_some_and(Config::any_bookmarking)
+            && !config.as_ref().is_some_and(Config::any_bookmarking);
         page.config = config;
         page.error = error;
         page.tab = tab;
@@ -182,6 +184,9 @@ impl SettingsWindow {
                     .entity
                     .update(cx, |entity, cx| entity.set_text(text, cx));
             }
+        }
+        if bookmarks_hidden {
+            self.edits.reset_stash_bookmark_colors(cx);
         }
         cx.notify();
     }

@@ -346,16 +346,40 @@ impl SettingsEdits {
         true
     }
 
+    /// 룬 시세를 끌 때 잠기는 글자 크기·색상 입력을 마지막 유효값으로 되돌린다.
     pub(super) fn reset_rune_display(&mut self, cx: &mut Context<SettingsWindow>) {
         let font_size = self.pending.pending().rune_ninja.font_size;
-        self.set(RuneNinjaFontSize, PendingValue::Number(font_size));
-        self.field_mut(RuneNinjaFontSize)
-            .reset(font_size.to_string(), cx);
+        self.reset_number(RuneNinjaFontSize, font_size, cx);
+        self.reset_texts(
+            &[RuneNinjaColorHigh, RuneNinjaColorStack, RuneNinjaColorUnknown],
+            cx,
+        );
+    }
+
+    /// 창고 시세를 끌 때 잠기는 글자 크기·색상 입력을 마지막 유효값으로 되돌린다.
+    pub(super) fn reset_stash_display(&mut self, cx: &mut Context<SettingsWindow>) {
+        let font_size = self.pending.pending().stash_ninja.font_size;
+        self.reset_number(StashNinjaFontSize, font_size, cx);
+        self.reset_texts(&[StashNinjaTextColor, StashNinjaBackgroundColor], cx);
+        self.reset_stash_bookmark_colors(cx);
+    }
+
+    /// 북마크를 켠 탭이 없어져 감춰지는 북마크 색 입력을 마지막 유효값으로 되돌린다.
+    pub(super) fn reset_stash_bookmark_colors(&mut self, cx: &mut Context<SettingsWindow>) {
+        self.reset_texts(
+            &[StashNinjaBookmarkTextColor, StashNinjaBookmarkBackgroundColor],
+            cx,
+        );
+    }
+
+    fn reset_number(&mut self, key: SettingKey, value: u32, cx: &mut Context<SettingsWindow>) {
+        self.set(key, PendingValue::Number(value));
+        self.field_mut(key).reset(value.to_string(), cx);
+    }
+
+    fn reset_texts(&mut self, keys: &[SettingKey], cx: &mut Context<SettingsWindow>) {
         for (key, text) in ninja_texts(self.pending.pending()) {
-            if matches!(
-                key,
-                RuneNinjaColorHigh | RuneNinjaColorStack | RuneNinjaColorUnknown
-            ) {
+            if keys.contains(&key) {
                 self.set(key, PendingValue::Text(text.clone()));
                 self.field_mut(key).reset(text, cx);
             }
