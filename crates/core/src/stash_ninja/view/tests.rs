@@ -872,6 +872,8 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
     assert_eq!(rows, [dash.as_str(), "80.00 "]);
     // 시세 있는 줄이 하나뿐이라 합계를 두지 않는다(예전에는 0을 더해 "80.00").
     assert_eq!(panel.total, None);
+    // 정규식은 이름으로 만들므로 합계가 없어도 복사 칸은 남는다.
+    assert!(panel.regex.is_some());
 
     let detail = frame_at(Some(splinter)).detail.unwrap();
     assert_eq!(detail.missing, Some(NoPrice::NotListed));
