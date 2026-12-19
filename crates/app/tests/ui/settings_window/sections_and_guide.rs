@@ -1438,6 +1438,17 @@ fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
 }
 
 #[test]
+fn disabling_rune_prices_preserves_stash_color_draft() {
+    let (mut o, _dir, _path) = open_rune_settings();
+    let color = settings_edit_input(&mut o, SettingKey::StashNinjaTextColor);
+    color.update(o.cx, |input, cx| input.set_text("ABC", cx));
+    o.cx.run_until_parked();
+    o.click("settings-rune_ninja-enabled");
+    assert_eq!(color.read_with(o.cx, |i, _| i.text().to_owned()), "ABC");
+    assert!(o.shows("settings-apply-disabled"));
+}
+
+#[test]
 fn rune_ninja_edits_validate_revert_and_save() {
     use SettingKey::*;
     let (mut o, _dir, path) = open_rune_settings();
