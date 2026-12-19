@@ -363,7 +363,7 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
-                        .when(!notepad, |tab| tab.opacity(0.5).cursor_default())
+                        .when(!notepad, |tab| tab.opacity(0.5))
                         .id(id.clone())
                         .debug_selector(move || id.to_string())
                         .on_mouse_down(

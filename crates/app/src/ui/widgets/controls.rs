@@ -32,14 +32,30 @@ pub(crate) struct Look {
 }
 
 impl Look {
-    /// Writes the control's text in `tone`, such as a warning or error color.
+    /// Writes the text of a responding control in `tone`, such as a warning or
+    /// error color, at rest and under the pointer. A control that ignores the
+    /// pointer keeps its disabled text.
     pub(crate) fn toned(self, tone: Rgba) -> Look {
-        Look {
-            rest: Paint {
-                text: tone,
-                ..self.rest
+        match self.hover {
+            Some(hover) => Look {
+                rest: Paint {
+                    text: tone,
+                    ..self.rest
+                },
+                hover: Some(Paint {
+                    text: tone,
+                    ..hover
+                }),
             },
-            hover: self.hover,
+            None => self,
+        }
+    }
+
+    /// The same colors, ignoring the pointer when not `enabled`.
+    fn enabled(self, enabled: bool) -> Look {
+        Look {
+            rest: self.rest,
+            hover: self.hover.filter(|_| enabled),
         }
     }
 
@@ -128,8 +144,7 @@ pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
 
 /// A tab that is not `enabled` keeps its colors and ignores the pointer.
 pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
-    let _ = enabled;
-    if active {
+    let look = if active {
         let rest = Paint {
             bg: FILL_STRONG,
             border: ACCENT,
@@ -152,7 +167,8 @@ pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
                 text: TEXT,
             }),
         }
-    }
+    };
+    look.enabled(enabled)
 }
 
 pub(crate) fn ledger_tab(
@@ -257,13 +273,7 @@ impl ChipState {
 
 /// A chip that is not `enabled` keeps its colors and ignores the pointer.
 pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
-    let _ = enabled;
-    let off_hover = Paint {
-        bg: FILL_STRONG,
-        border: LINE_STRONG,
-        text: BONE,
-    };
-    match state {
+    let look = match state {
         ChipState::On => Look {
             rest: Paint {
                 bg: ACCENT_BG,
@@ -282,7 +292,11 @@ pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
                 border: LINE,
                 text: MUTED_TEXT,
             },
-            hover: Some(off_hover),
+            hover: Some(Paint {
+                bg: FILL_STRONG,
+                border: LINE_STRONG,
+                text: BONE,
+            }),
         },
         ChipState::Excluded => Look {
             rest: Paint {
@@ -290,9 +304,14 @@ pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
                 border: DANGER_BORDER,
                 text: DANGER_TEXT,
             },
-            hover: Some(off_hover),
+            hover: Some(Paint {
+                bg: DANGER_BG,
+                border: DANGER,
+                text: DANGER_TEXT,
+            }),
         },
-    }
+    };
+    look.enabled(enabled)
 }
 
 pub(crate) fn filter_chip(
