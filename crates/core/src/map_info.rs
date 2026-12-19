@@ -723,7 +723,7 @@ static POE1_RULES: &[MapModRule] = &[
     ),
     rule(
         "monster_res",
-        "몬스터 원소·카오스 저항",
+        "몬스터 원소, 카오스 저항",
         Monsters,
         Info,
         &[
