@@ -461,6 +461,26 @@ mod tests {
     }
 
     #[test]
+    fn preserved_tab_warning_becomes_a_startup_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(&path, "[hotkeys]\ntoggle_guide = 'tab'\n").unwrap();
+        let mut notices = Vec::new();
+
+        let settings = load_settings(&path, &mut notices);
+
+        assert_eq!(settings.hotkeys.guide_hint, None);
+        assert_eq!(
+            notices,
+            [UiNotice::new(
+                "settings-guide-hint",
+                "기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다",
+                NoticeLevel::Info,
+            )]
+        );
+    }
+
+    #[test]
     fn app_and_slot_state_recovery_shows_only_the_backup_basename() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("private-dir-xyz");

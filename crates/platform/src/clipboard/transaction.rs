@@ -390,10 +390,12 @@ mod tests {
     #[test]
     fn private_rollback_only_empties() {
         let mut board = FakeBoard::failing(&[4]);
-        assert!(matches!(
-            replace(&mut board, &Saved::private(), OURS, true),
-            Err(ClipboardError::RolledBack)
-        ));
+        assert_eq!(
+            replace(&mut board, &Saved::private(), OURS, true)
+                .unwrap_err()
+                .to_string(),
+            "클립보드에 쓰지 못해 비웠습니다. 개인정보로 표시된 원래 내용은 보존하지 않아 되돌릴 수 없습니다"
+        );
         assert_eq!(
             board.ops,
             [
