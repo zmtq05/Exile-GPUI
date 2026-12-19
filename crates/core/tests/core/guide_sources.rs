@@ -1000,10 +1000,7 @@ mod transfer {
             import(&temp, false, &text),
             Err(ImportError::FileConflict(name)) if name == "act-1.toml"
         ));
-        assert_eq!(
-            fs::read_to_string(temp.2.join("act-1.toml")).unwrap(),
-            act3
-        );
+        assert_eq!(fs::read_to_string(temp.2.join("act-1.toml")).unwrap(), act3);
         assert!(!temp.2.join("backup").exists());
     }
 

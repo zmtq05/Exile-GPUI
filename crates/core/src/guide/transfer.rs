@@ -80,7 +80,8 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, String> {
 /// 지금 읽히는 다른 막과 합쳐 검사해 오류가 하나라도 있으면 아무것도 쓰지 않는다.
 /// `guide_dir`가 있으면 그 폴더에, 없으면 사용자 사본 폴더에 쓴다. 지금 읽히는 파일 가운데
 /// 같은 `meta.act`인 파일이 있으면 이름이 달라도 그 이름으로 덮어쓰고, 없으면 `act-N.toml`로
-/// 쓴다. 덮어쓰는 파일은 같은 폴더의 `backup/<파일 이름>.<stamp>`에 먼저 복사한다.
+/// 쓴다. `act-N.toml`이 다른 막으로 읽히면 아무것도 쓰지 않고 [`ImportError::FileConflict`]를
+/// 돌려준다. 덮어쓰는 파일은 같은 폴더의 `backup/<파일 이름>.<stamp>`에 먼저 복사한다.
 pub fn import_text(
     text: &str,
     dirs: &SourceDirs<'_>,
@@ -132,13 +133,24 @@ pub fn import_text(
     let mut imported: Vec<(GuideFile, &str, String)> = Vec::with_capacity(parsed.len());
     for (mut file, chunk) in parsed {
         let act = file.meta.act;
-        let name = existing
-            .iter()
-            .find(|(_, read)| {
-                read.as_ref()
-                    .is_ok_and(|guide| guide.files.iter().any(|file| file.meta.act == act))
-            })
-            .map_or_else(|| format!("act-{act}.toml"), |(name, _)| name.clone());
+        let same_act = existing.iter().find(|(_, read)| {
+            read.as_ref()
+                .is_ok_and(|guide| guide.files.iter().any(|file| file.meta.act == act))
+        });
+        let name = match same_act {
+            Some((name, _)) => name.clone(),
+            None => {
+                let name = format!("act-{act}.toml");
+                // 같은 막이 든 파일이 없으니 이 이름으로 읽히는 파일은 다른 막을 담고 있다.
+                if existing
+                    .iter()
+                    .any(|(other, read)| *other == name && read.is_ok())
+                {
+                    return Err(ImportError::FileConflict(name));
+                }
+                name
+            }
+        };
         if imported.iter().any(|(_, _, other)| *other == name) {
             return Err(ImportError::FileConflict(name));
         }
