@@ -906,15 +906,14 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn closing_a_numbered_layout_hands_the_digit_keys_on(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn digit_ownership_ignores_the_cached_count_of_a_layout_that_is_not_open() {
         use super::{DigitsOwner, GuideHint, digits_owner};
-        // 번호 있는 배치도가 숫자키 3개를 게시한 뒤 지도 정보·치트시트와 함께 닫힌다.
-        let mut hint = GuideHint {
+        // 마지막으로 게시한 숫자키 수(digits)가 남아 있어도 열린 배치도가 없으면 소유자가 아니다.
+        let hint = GuideHint {
             digits: 3,
             ..Default::default()
         };
-        hint.close(&mut cx.to_async());
         assert_eq!(hint.digit_keys(), 0);
         assert_eq!(
             digits_owner(false, hint.digit_keys() != 0, false, true),
