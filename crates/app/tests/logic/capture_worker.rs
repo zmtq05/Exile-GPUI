@@ -413,6 +413,38 @@ fn factory_keeps_non_send_source_on_one_worker_thread() {
 }
 
 #[test]
+fn failed_builtin_and_user_captures_keep_both_regions_when_png_ids_collide() {
+    use exile_core::rune_ninja::RUNESHAPING_ID;
+    let dir = tempfile::tempdir().unwrap();
+    let mut frame = image(8, 18, 17);
+    frame.bgra[4..8].copy_from_slice(&[9, 9, 9, 255]);
+    let (worker, rx) = start(fake(vec![Ok(frame)]));
+    let rx = receive_channel(rx);
+    let mut user = target("builtin_runeshaping", 7);
+    user.rect.x += 1;
+    worker.submit(
+        1,
+        detect(
+            vec![target(RUNESHAPING_ID, 7), user],
+            Some(dir.path().into()),
+        ),
+    );
+    assert!(matches!(receive(&rx), (1, CaptureResult::NoMatch)));
+    worker.stop();
+    let mut pixels: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|file| {
+            image::open(file.unwrap().path())
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)[0]
+        })
+        .collect();
+    pixels.sort_unstable();
+    assert_eq!(pixels, [8, 9]);
+}
+
+#[test]
 fn failed_rune_captures_save_both_pngs() {
     use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
     let dir = tempfile::tempdir().unwrap();
