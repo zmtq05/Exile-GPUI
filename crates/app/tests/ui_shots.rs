@@ -1156,9 +1156,9 @@ fn item_info_menu() -> ItemMenuWindow {
         emphasis,
     };
     ItemMenuWindow::new(vec![
-        "wiki: one hand axes".into(),
-        "poe.db: 속성 부여".into(),
-        "craft of exile".into(),
+        "위키(영문): 한손 도끼".into(),
+        "PoEDB: 속성 부여".into(),
+        "Craft of Exile".into(),
     ])
     .with_stats(vec![
         stat("DPS", "247.5", true),

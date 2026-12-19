@@ -285,7 +285,8 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let mut notes = vec![format!("에센스 등급 {}: {}", index + 1, TIERS[index])];
+    // 등급 낱말은 카카오 아이템 이름에 이미 보이므로 영어 등급 이름 대신 순번만 적는다.
+    let mut notes = vec![format!("에센스 등급 {}/{}", index + 1, TIERS.len())];
     if matches!(family, "misery" | "envy" | "dread" | "scorn") {
         notes.push("몬스터 타락 시 특수 에센스로 변환 가능".into());
         for english in SPECIAL {

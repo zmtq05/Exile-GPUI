@@ -32,9 +32,9 @@ fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestCon
     set_theme(app);
     let (view, cx) = app.add_window_view(|_, _| {
         ItemMenuWindow::new(vec![
-            "wiki: 장비".into(),
-            "poe.db: 속성 부여".into(),
-            "craft of exile".into(),
+            "위키(영문): 장비".into(),
+            "PoEDB: 속성 부여".into(),
+            "Craft of Exile".into(),
         ])
         .with_notes(vec!["에센스 타락 안내".into()])
     });
@@ -47,9 +47,9 @@ fn renders_entries_in_order() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app);
     let note = cx.debug_bounds("item-note-0").unwrap();
-    let wiki = cx.debug_bounds("wiki: 장비").unwrap();
-    let mods = cx.debug_bounds("poe.db: 속성 부여").unwrap();
-    let craft = cx.debug_bounds("craft of exile").unwrap();
+    let wiki = cx.debug_bounds("위키(영문): 장비").unwrap();
+    let mods = cx.debug_bounds("PoEDB: 속성 부여").unwrap();
+    let craft = cx.debug_bounds("Craft of Exile").unwrap();
     assert!(note.bottom() <= wiki.top());
     assert!(wiki.bottom() <= mods.top() && mods.bottom() <= craft.top());
 }
@@ -94,7 +94,7 @@ fn header_close_emits_close_without_picking() {
     });
     let header = cx.debug_bounds("item-menu-header").unwrap();
     let close = cx.debug_bounds("item-menu-close").unwrap();
-    let row = cx.debug_bounds("wiki: 장비").unwrap();
+    let row = cx.debug_bounds("위키(영문): 장비").unwrap();
     let scale = cx.update(|window, _| window.scale_factor());
     assert_eq!(header.size.height, px(30. / scale));
     assert_eq!(row.size.height, px(34. / scale));
@@ -135,7 +135,7 @@ fn only_a_complete_left_click_emits_the_picked_index() {
     let note = cx.debug_bounds("item-note-0").unwrap().center();
     cx.simulate_click(note, Modifiers::default());
     assert!(picks.borrow().is_empty());
-    for (clicks_before, label) in ["craft of exile", "wiki: 장비", "poe.db: 속성 부여"]
+    for (clicks_before, label) in ["Craft of Exile", "위키(영문): 장비", "PoEDB: 속성 부여"]
         .into_iter()
         .enumerate()
     {
@@ -160,8 +160,8 @@ fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
     cx.run_until_parked();
 
     let list = cx.debug_bounds("item-links").unwrap();
-    let top = cx.debug_bounds("wiki: 장비").unwrap().top();
-    assert!(cx.debug_bounds("craft of exile").unwrap().bottom() > list.bottom());
+    let top = cx.debug_bounds("위키(영문): 장비").unwrap().top();
+    assert!(cx.debug_bounds("Craft of Exile").unwrap().bottom() > list.bottom());
     let track = cx.debug_bounds("item-menu-scrollbar").unwrap();
     assert_eq!(track.top(), list.top());
     assert_eq!(track.bottom(), list.bottom());
@@ -170,13 +170,13 @@ fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    let last = cx.debug_bounds("craft of exile").unwrap();
+    let last = cx.debug_bounds("Craft of Exile").unwrap();
     assert!(last.top() >= list.top() && last.bottom() <= list.bottom());
     cx.simulate_click(
         point(track.center().x, track.top() + px(1.)),
         Modifiers::default(),
     );
-    assert_eq!(cx.debug_bounds("wiki: 장비").unwrap().top(), top);
+    assert_eq!(cx.debug_bounds("위키(영문): 장비").unwrap().top(), top);
 }
 
 #[test]
