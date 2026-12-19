@@ -9,15 +9,19 @@
  *              (controls.rs:59-85 set_links_wheel / links_wheel_passes, thread.rs:219-223,
  *              mouse.rs:34-41, 181-238, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
  *   - "cal":   calibration key ownership (keyboard.rs:95-135 calibration_pressed)
+ *   - "retry": EventRetry for a consumed Omni press under a full hook queue
+ *              (dispatch.rs Completion::OmniHold/OmniRelease, EventRetry::emit/flush,
+ *              accepts_input; keyboard.rs trailing Omni Release, emit_deadlines Long;
+ *              foreground.rs watchdog flush; consumer omni_input.rs omni_down)
  *
  * The parts share no variable. `part` picks one part per behavior, so TLC explores the
  * sum of the parts instead of their product. Every invariant reads one part only, so a
  * state that breaks it in the product projects to a reachable state of that part alone.
  *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 CONSTANTS
-    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "cal"}
+    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "cal", "retry"}
     Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
     WatchSet,        \* subset of {"off", "fixed", "scroll"}; must contain "off"
     UseModifiers,    \* Ctrl/Shift/Alt/Win toggles
@@ -72,7 +76,15 @@ VARIABLES
     cal_last,            \* "none" | "consumed" | "passed" : verdict of the last key-down
     cal_last_fresh,      \* the last key-down was a new physical press, not auto-repeat
     cal_last_active,     \* calibration was active at the last key-down
-    cal_last_emitted     \* the last key-down emitted HookEvent::Calibration
+    cal_last_emitted,    \* the last key-down emitted HookEvent::Calibration
+    \* EventRetry for one Omni key (queue capacity RtCap)
+    rt_queue,            \* hook event channel contents (oldest first)
+    rt_pending,          \* EventRetry::completions holding Omni endings (oldest first)
+    rt_key,              \* "up" | "owned" (consumed, latched) | "passed" (went to the game)
+    rt_long,             \* the deadline already emitted Omni Long for this press
+    rt_app_down,         \* coordinator omni_down: set by Press/Pending, cleared by Short/Release
+    rt_press_while_down, \* the coordinator received a press before the previous press ended
+    rt_long_after_end    \* the coordinator received Long after that press had ended
 
 menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
                mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
@@ -87,15 +99,25 @@ wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_fa
                 wh_last_watch, wh_last_active, wh_last_event, wh_last_contended>>
 cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_down,
               cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
-vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
+rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_app_down, rt_press_while_down,
+             rt_long_after_end>>
+vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 
 Watches == {"off", "fixed", "scroll"}
 
-MenuFrame == part = "menu" /\ UNCHANGED <<part, key_vars, wgc_vars, wheel_vars, cal_vars>>
-KeyFrame == part = "key" /\ UNCHANGED <<part, menu_vars, wgc_vars, wheel_vars, cal_vars>>
-WgcFrame == part = "wgc" /\ UNCHANGED <<part, menu_vars, key_vars, wheel_vars, cal_vars>>
-WheelFrame == part = "wheel" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, cal_vars>>
-CalFrame == part = "cal" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, wheel_vars>>
+MenuFrame == part = "menu" /\ UNCHANGED <<part, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+KeyFrame == part = "key" /\ UNCHANGED <<part, menu_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+WgcFrame == part = "wgc" /\ UNCHANGED <<part, menu_vars, key_vars, wheel_vars, cal_vars, rt_vars>>
+WheelFrame == part = "wheel" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, cal_vars, rt_vars>>
+CalFrame == part = "cal" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, wheel_vars, rt_vars>>
+RetryFrame == part = "retry" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
+
+RtCap == 1
+RtEvents == {"press", "short", "long", "release", "other"}
+\* Completion::of: the Omni events EventRetry keeps when the queue is full.
+OmniEnding == {"short", "long", "release"}
+\* Events that end the press for the coordinator (omni_input.rs clears omni_down).
+OmniEnd == {"short", "release"}
 
 
 TypeOK ==
@@ -132,6 +154,11 @@ TypeOK ==
     /\ cal_game_down \in BOOLEAN /\ cal_game_up_eaten \in BOOLEAN
     /\ cal_last \in {"none", "consumed", "passed"}
     /\ cal_last_fresh \in BOOLEAN /\ cal_last_active \in BOOLEAN /\ cal_last_emitted \in BOOLEAN
+    /\ rt_queue \in Seq(RtEvents) /\ Len(rt_queue) <= RtCap
+    /\ rt_pending \in Seq(OmniEnding) /\ Len(rt_pending) <= 2
+    /\ rt_key \in {"up", "owned", "passed"}
+    /\ rt_long \in BOOLEAN /\ rt_app_down \in BOOLEAN
+    /\ rt_press_while_down \in BOOLEAN /\ rt_long_after_end \in BOOLEAN
 
 Init ==
     /\ part \in Parts
@@ -156,6 +183,8 @@ Init ==
     /\ cal_game_down = FALSE /\ cal_game_up_eaten = FALSE
     /\ cal_last = "none" /\ cal_last_fresh = FALSE /\ cal_last_active = FALSE
     /\ cal_last_emitted = FALSE
+    /\ rt_queue = <<>> /\ rt_pending = <<>> /\ rt_key = "up" /\ rt_long = FALSE
+    /\ rt_app_down = FALSE /\ rt_press_while_down = FALSE /\ rt_long_after_end = FALSE
 
 \* ---------------------------------------------------------------------------
 \* MenuWatch 7-atomic seqlock protocol (controls.rs:139-238)
@@ -692,8 +721,101 @@ CalRecover ==
 CalNext == CalToggle \/ CalKeyDown \/ CalKeyUp \/ CalKeyUpLost \/ CalRecover
 
 \* ---------------------------------------------------------------------------
+\* EventRetry and one Omni key (dispatch.rs EventRetry, keyboard.rs handle_key)
 
-Next == MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext
+\* EventRetry::flush: send retained events oldest first until the queue is full.
+RECURSIVE Flush(_, _)
+Flush(q, p) ==
+    IF p = <<>> \/ Len(q) >= RtCap THEN <<q, p>>
+    ELSE Flush(Append(q, Head(p)), Tail(p))
+
+\* EventRetry::emit: flush first; a new event goes out only behind every retained one.
+\* An unsent Omni ending is retained; any other unsent event is dropped (overflow).
+Emit(q, p, e) ==
+    LET f == Flush(q, p) IN
+    IF f[2] = <<>> /\ Len(f[1]) < RtCap THEN <<Append(f[1], e), f[2]>>
+    ELSE <<f[1], IF e \in OmniEnding THEN Append(f[2], e) ELSE f[2]>>
+
+\* keyboard.rs: Long and its trailing Release from one key-up. The Release follows
+\* even when Long was only retained.
+Emit2(q, p, e1, e2) ==
+    LET a == Emit(q, p, e1) IN Emit(a[1], a[2], e2)
+
+\* An unrelated hook event (DismissItemMenu, wheel, ...) takes the free slot.
+RtOther ==
+    /\ RetryFrame
+    /\ Len(rt_queue) < RtCap
+    /\ rt_queue' = Append(rt_queue, "other")
+    /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_app_down, rt_press_while_down,
+                   rt_long_after_end>>
+
+\* A new Omni down: accepts_input consumes it only after every retained event is sent
+\* and a slot is still free; otherwise the key goes to the game.
+RtPress ==
+    /\ RetryFrame
+    /\ rt_key = "up"
+    /\ LET f == Flush(rt_queue, rt_pending) IN
+       IF f[2] = <<>> /\ Len(f[1]) < RtCap
+       THEN /\ rt_queue' = Append(f[1], "press")
+            /\ rt_pending' = f[2]
+            /\ rt_key' = "owned"
+       ELSE /\ rt_queue' = f[1]
+            /\ rt_pending' = f[2]
+            /\ rt_key' = "passed"
+    /\ rt_long' = FALSE
+    /\ UNCHANGED <<rt_app_down, rt_press_while_down, rt_long_after_end>>
+
+\* emit_deadlines: the Omni long-press deadline (ShortLong profile).
+RtDeadline ==
+    /\ RetryFrame
+    /\ rt_key = "owned" /\ ~rt_long
+    /\ LET r == Emit(rt_queue, rt_pending, "long") IN
+       rt_queue' = r[1] /\ rt_pending' = r[2]
+    /\ rt_long' = TRUE
+    /\ UNCHANGED <<rt_key, rt_app_down, rt_press_while_down, rt_long_after_end>>
+
+\* Omni up (or reconcile_held_keys releasing it). Owned: after a deadline Long only
+\* Release; otherwise Short, or Long + trailing Release, or Immediate's Release.
+RtRelease ==
+    /\ RetryFrame
+    /\ rt_key /= "up"
+    /\ IF rt_key = "passed"
+       THEN UNCHANGED <<rt_queue, rt_pending>>
+       ELSE \E r \in IF rt_long
+                     THEN {Emit(rt_queue, rt_pending, "release")}
+                     ELSE {Emit(rt_queue, rt_pending, "short"),
+                           Emit(rt_queue, rt_pending, "release"),
+                           Emit2(rt_queue, rt_pending, "long", "release")}:
+                /\ rt_queue' = r[1] /\ rt_pending' = r[2]
+    /\ rt_key' = "up"
+    /\ rt_long' = FALSE
+    /\ UNCHANGED <<rt_app_down, rt_press_while_down, rt_long_after_end>>
+
+\* foreground.rs watchdog: EventRetry::flush.
+RtWatchdog ==
+    /\ RetryFrame
+    /\ rt_pending /= <<>>
+    /\ LET f == Flush(rt_queue, rt_pending) IN
+       rt_queue' = f[1] /\ rt_pending' = f[2]
+    /\ UNCHANGED <<rt_key, rt_long, rt_app_down, rt_press_while_down, rt_long_after_end>>
+
+\* The coordinator receives the oldest event (omni_input.rs handle_omni_input).
+RtConsume ==
+    /\ RetryFrame
+    /\ rt_queue /= <<>>
+    /\ LET e == Head(rt_queue) IN
+       /\ rt_queue' = Tail(rt_queue)
+       /\ rt_app_down' = IF e = "press" THEN TRUE
+                         ELSE IF e \in OmniEnd THEN FALSE ELSE rt_app_down
+       /\ rt_press_while_down' = (rt_press_while_down \/ (e = "press" /\ rt_app_down))
+       /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_app_down))
+    /\ UNCHANGED <<rt_pending, rt_key, rt_long>>
+
+RetryNext == RtOther \/ RtPress \/ RtDeadline \/ RtRelease \/ RtWatchdog \/ RtConsume
+
+\* ---------------------------------------------------------------------------
+
+Next == MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
 
 Spec == Init /\ [][Next]_vars
 
@@ -775,5 +897,24 @@ CalibrationPressReachesOverlay ==
 CalibrationGameKeyUpPasses == ~cal_game_up_eaten
 
 CalibrationSaveDoesNotRepeat == cal_last_emitted => cal_last_fresh
+
+HasEnd(s) == \E i \in 1..Len(s) : s[i] \in OmniEnd
+
+\* Once the consumed Omni key is up, its Short or Release is queued, retained, or has
+\* already cleared omni_down; the essence table never outlives the key.
+OmniEndNotLost ==
+    (rt_key /= "owned" /\ ~HasEnd(rt_queue) /\ ~HasEnd(rt_pending)) => ~rt_app_down
+
+\* The coordinator sees the previous press end before the next press starts.
+OmniEndBeforeNextPress == ~rt_press_while_down
+
+\* A retained Long reaches the coordinator before the Release that follows it.
+OmniLongBeforeEnd == ~rt_long_after_end
+
+\* OMNI_ENDINGS: at most one Short/Long and one Release wait, so per-kind dedupe
+\* (discard_completion) never drops a needed ending.
+OmniRetrySlotsSuffice ==
+    /\ Len(SelectSeq(rt_pending, LAMBDA e : e = "release")) <= 1
+    /\ Len(SelectSeq(rt_pending, LAMBDA e : e \in {"short", "long"})) <= 1
 
 ====
