@@ -389,6 +389,22 @@ fn uncompressed_rgba_item_art_is_staged_whole() {
 }
 
 #[test]
+fn assets_without_currency_icons_stage_and_drop_stale_ones() {
+    let build = Build::new();
+    build.stage();
+    assert!(build.staging().join("icons/currency_chaos.png").is_file());
+    let mut manifest = manifest();
+    manifest["icons"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|icon| !icon["kind"].as_str().unwrap().starts_with("currency_"));
+    build.write_manifest(&manifest);
+    build.stage();
+    assert!(!build.staging().join("icons/currency_chaos.png").exists());
+    assert!(build.staging().join("icons/quest.png").is_file());
+}
+
+#[test]
 fn unsupported_dds_format_is_an_error() {
     let build = Build::new();
     fs::write(build.raw().join("icons/sheets/test.dds"), dds(80)).unwrap();

@@ -48,19 +48,25 @@ struct Icon {
 }
 
 fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
-    ICON_KINDS
-        .into_iter()
-        .chain(Unit::ALL.into_iter().filter_map(Unit::icon_kind))
-        .map(str::to_owned)
-        .chain(
-            fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),
-        )
+    ICON_KINDS.into_iter().map(str::to_owned).chain(
+        fast_travel_icon_destinations(game).map(|destination| format!("travel_{destination}")),
+    )
+}
+
+/// 없어도 팩을 만드는 그림(창고 시세 화폐). `-AssetsFrom`으로 이 그림을 뽑기 전의 에셋을
+/// 다시 쓸 수 있고, 앱은 그림이 없으면 단위 이름을 적는다.
+fn optional_icon_kinds() -> impl Iterator<Item = &'static str> {
+    Unit::ALL.into_iter().filter_map(Unit::icon_kind)
 }
 
 pub(crate) fn staged_files(game: Game) -> impl Iterator<Item = String> {
     icon_kinds(game)
         .map(|kind| icon_path(&kind))
         .chain(DIRECTION_STEPS.map(direction_path))
+}
+
+pub(crate) fn optional_staged_files() -> impl Iterator<Item = String> {
+    optional_icon_kinds().map(icon_path)
 }
 
 fn icon_path(kind: &str) -> String {
@@ -77,7 +83,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     let incomplete = staging.join(INCOMPLETE_FILE);
     staging::mark_incomplete(&incomplete)?;
     let source_patch_file = staging.join(SOURCE_PATCH_FILE);
-    for relative in staged_files(cfg.game) {
+    for relative in staged_files(cfg.game).chain(optional_staged_files()) {
         staging::metadata_if_present(&staging.join(relative))?;
     }
     staging::metadata_if_present(&source_patch_file)?;
@@ -97,6 +103,15 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     );
     validate_icons(&manifest.icons, cfg.game)?;
     fs::create_dir_all(staging.join("icons"))?;
+    for kind in optional_icon_kinds() {
+        if !manifest.icons.iter().any(|icon| icon.kind == kind) {
+            let stale = staging.join(icon_path(kind));
+            if staging::metadata_if_present(&stale)?.is_some() {
+                fs::remove_file(&stale)
+                    .with_context(|| format!("{} 제거 실패", stale.display()))?;
+            }
+        }
+    }
     manifest
         .icons
         .sort_unstable_by(|a, b| a.sheet.cmp(&b.sheet));
@@ -154,7 +169,9 @@ fn validate_icons(icons: &[Icon], game: Game) -> anyhow::Result<()> {
     for icon in icons {
         let kind = icon.kind.as_str();
         ensure!(
-            kind == "direction" || required.iter().any(|known| known == kind),
+            kind == "direction"
+                || required.iter().any(|known| known == kind)
+                || optional_icon_kinds().any(|known| known == kind),
             "알 수 없는 아이콘: {kind}"
         );
         ensure!(kinds.insert(kind), "중복 아이콘: {kind}");
@@ -322,14 +339,12 @@ mod tests {
 
     #[test]
     fn currency_icons_are_staged_where_the_app_loads_them() {
-        for game in [Game::Poe1, Game::Poe2] {
-            let staged: Vec<_> = staged_files(game).collect();
-            for unit in [Unit::Chaos, Unit::Exalted, Unit::Divine] {
-                let path = unit.icon_path().expect("화폐 단위");
-                assert!(staged.contains(&path), "{game:?} {path}");
-            }
-            assert_eq!(Unit::Trend.icon_path(), None);
+        let staged: Vec<_> = optional_staged_files().collect();
+        for unit in [Unit::Chaos, Unit::Exalted, Unit::Divine] {
+            let path = unit.icon_path().expect("화폐 단위");
+            assert!(staged.contains(&path), "{path}");
         }
+        assert_eq!(Unit::Trend.icon_path(), None);
     }
 
     #[test]
