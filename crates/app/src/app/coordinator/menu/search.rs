@@ -64,6 +64,7 @@ impl Coordinator {
                 self.rune_ninja.cancel(cx);
                 self.close_stash(cx);
                 self.foreground_epoch.foreground(false);
+                self.close_foreground_overlays(cx);
                 self.menu_state
                     .capture
                     .rebase_calibration(previous_epoch, self.foreground_epoch.current());
