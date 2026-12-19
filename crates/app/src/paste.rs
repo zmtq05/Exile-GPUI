@@ -368,11 +368,9 @@ enum CopyReject {
     OwnerlessBackground,
     /// 소유 창이 없고 아이템 구분선(`--------`)이 없어 게임이 쓴 글로 보지 않았다.
     OwnerlessNotItem,
-    /// 게임이 쓴 내용이지만 비공개 표시가 있어 읽지 않았다.
-    Private,
     /// 기다리는 동안 클립보드를 열지 못했거나 읽는 사이 번호가 계속 바뀌었다.
     Busy,
-    /// 소유 창이 없는 비공개 내용이거나 글을 읽다가 실패했다.
+    /// 글을 얻지 못했다. 비공개 표시, 글 형식 없음, 읽기 실패를 플랫폼이 구분해 주지 않는다.
     Unreadable,
 }
 
@@ -382,9 +380,8 @@ impl CopyReject {
             Self::Owner(_) => "다른 프로그램이 쓴 클립보드",
             Self::OwnerlessBackground => "게임이 전경이 아님",
             Self::OwnerlessNotItem => "아이템 글이 아님",
-            Self::Private => "비공개 클립보드",
             Self::Busy => "클립보드를 열지 못함",
-            Self::Unreadable => "클립보드를 읽지 못함",
+            Self::Unreadable => "클립보드 텍스트를 읽지 못함",
         }
     }
 
@@ -1017,7 +1014,7 @@ fn perform_copy(
     }
     match text {
         Some(text) => Ok(Some(text)),
-        None => Err(reject(CopyReject::Private)),
+        None => Err(reject(CopyReject::Unreadable)),
     }
 }
 
@@ -1042,7 +1039,6 @@ fn reject(reason: CopyReject) -> CopyFailure {
         }
         CopyReject::OwnerlessBackground
         | CopyReject::OwnerlessNotItem
-        | CopyReject::Private
         | CopyReject::Busy
         | CopyReject::Unreadable => log::info!("복사 거절: {}", reason.reason()),
     }

@@ -338,7 +338,7 @@ CopyRestore ==
           /\ OurWriteGhost
           /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
        \/ seq # pubSeq /\ UNCHANGED clipVars       \* Restore::Skipped
-    \* Copied, or CopyFailed (CopyReject::Private) when the game's own content was private.
+    \* Copied, or CopyFailed (CopyReject::Unreadable) when the game's own content gave no text.
     /\ Finish("Copied")
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
