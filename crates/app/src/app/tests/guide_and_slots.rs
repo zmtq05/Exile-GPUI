@@ -262,9 +262,93 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
         assert!(session.build_plan().is_some());
         session.delete_slot(session.active_slot()).unwrap();
     }
+    let (startup, guide) =
+        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), true, Vec::new(), None).unwrap();
+    assert!(guide.files.is_empty());
+    assert!(startup.broken_guide.unwrap().reset_acts.is_empty());
     assert!(
-        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), true, Vec::new(), None).is_err()
+        startup
+            .notices
+            .iter()
+            .any(|notice| notice.key() == crate::startup_messages::GUIDE_STARTUP_NOTICE)
     );
+}
+
+#[test]
+fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let home = tempfile::tempdir().unwrap();
+    let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.dir = home.path().join("pack");
+    std::fs::create_dir_all(pack.dir.join("guide")).unwrap();
+    std::fs::copy(
+        fixtures.join("guide/valid/act-1.toml"),
+        pack.dir.join("guide/act-1.toml"),
+    )
+    .unwrap();
+    let pack = Arc::new(pack);
+    let dirs = AppDirs::new(home.path().join("app"), Game::Poe1);
+    dirs.ensure().unwrap();
+    let broken = "[meta]\nact = [\n";
+    std::fs::write(dirs.user_guide.join("act-1.toml"), broken).unwrap();
+
+    let (startup, guide) = load_startup_files(&dirs, &pack, None, true, Vec::new(), None).unwrap();
+    assert!(guide.files.is_empty());
+    assert_eq!(startup.broken_guide.as_ref().unwrap().reset_acts, vec![1]);
+    assert!(
+        startup
+            .notices
+            .iter()
+            .any(|notice| notice.key() == crate::startup_messages::GUIDE_STARTUP_NOTICE)
+    );
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    let (_, session) = restore_startup_session(
+        &dirs.game_home,
+        &dirs.state.join("app.json"),
+        Arc::clone(&pack),
+        guide,
+        &settings,
+    )
+    .unwrap();
+    assert!(!session.guide_enabled());
+
+    let files = startup.copy_files.unwrap();
+    let notice = reset_broken_guide(&[1], &files, "20261219000000");
+    assert_eq!(notice.level, NoticeLevel::Info);
+    assert!(notice.text.contains("backup"));
+    assert!(!dirs.user_guide.join("act-1.toml").exists());
+    assert_eq!(
+        std::fs::read_to_string(dirs.user_guide.join("backup/act-1.toml.20261219000000")).unwrap(),
+        broken
+    );
+    let sources = SourceDirs {
+        guide_dir: None,
+        user_dir: &dirs.user_guide,
+        pack_dir: &pack.dir,
+    };
+    assert!(!load_guide(&sources, &pack).unwrap().0.files.is_empty());
+}
+
+#[test]
+fn broken_guide_reset_failure_keeps_the_copy_and_names_the_act() {
+    let (root, dirs, pack_dir) = stale_fixture("broken-reset");
+    let files = CopyNoticeFiles {
+        user_dir: dirs.user_guide.clone(),
+        copies_file: dirs.guide_copies_file.clone(),
+        pack_dir,
+    };
+    std::fs::create_dir_all(dirs.user_guide.join("backup")).unwrap();
+    std::fs::write(
+        dirs.user_guide.join("backup/act-3.toml.20261219000000"),
+        "기존 백업",
+    )
+    .unwrap();
+    let notice = reset_broken_guide(&[3], &files, "20261219000000");
+    assert_eq!(notice.level, NoticeLevel::Error);
+    assert!(notice.text.starts_with("3막 가이드를 되돌리지 못했습니다"));
+    assert!(dirs.user_guide.join("act-3.toml").exists());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

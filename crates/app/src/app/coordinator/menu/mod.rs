@@ -498,9 +498,18 @@ impl Coordinator {
                                     self.finish_guide_select_input(cx);
                                 }
                             }
+                            NoticeAction::ResetBrokenGuide => {
+                                if let Some(pump) = &self.copy_pump
+                                    && !self.broken_guide_acts.is_empty()
+                                {
+                                    let acts = std::mem::take(&mut self.broken_guide_acts);
+                                    let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(acts));
+                                }
+                            }
                             NoticeAction::RestartDatapack
                             | NoticeAction::DismissDatapack
-                            | NoticeAction::DismissMissingPob => {}
+                            | NoticeAction::DismissMissingPob
+                            | NoticeAction::DismissGuideError => {}
                         }
                     }
                     continue;

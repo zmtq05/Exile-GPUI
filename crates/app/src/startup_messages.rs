@@ -2,7 +2,7 @@ use std::fmt;
 
 use exile_core::{settings::SettingsSaveError, state::Notice};
 
-use crate::session::{NoticeLevel, UiNotice};
+use crate::session::{NoticeAction, NoticeLevel, UiNotice};
 
 /// A redacted startup message suitable for the fatal dialog and log.
 #[derive(Debug)]
@@ -68,34 +68,47 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
 pub(crate) struct GuideErrorSource {
     /// `[paths] guide_dir` is set, so only that folder is read.
     pub custom_dir: bool,
-    /// A broken file is the player's own copy in the user guide folder.
+    /// A broken file is the player's own copy in the user guide folder, so it can be reset.
     pub user_copy: bool,
     /// A broken file is the data pack's built-in guide.
     pub pack: bool,
 }
 
-/// The app cannot start with the guide turned on while its files have errors.
-pub(crate) fn guide_startup_error(
-    diagnostics: &str,
-    source: GuideErrorSource,
-) -> PublicStartupError {
+pub(crate) const GUIDE_STARTUP_NOTICE: &str = "guide-startup";
+
+/// The guide is off for this run because its files have errors. Fixing the files turns it back on.
+pub(crate) fn guide_startup_notice(diagnostics: &str, source: GuideErrorSource) -> UiNotice {
     let mut advice = Vec::new();
+    let can_reset = !source.custom_dir && source.user_copy;
     if source.custom_dir {
-        advice.push("settings.toml의 [paths] guide_dir에 지정한 폴더에서 가이드 파일을 고치거나 이 설정을 비운 뒤 다시 실행하세요");
+        advice.push(
+            "settings.toml의 [paths] guide_dir 폴더에서 파일을 고쳐 저장하면 가이드가 다시 켜집니다",
+        );
     } else {
         if source.user_copy {
-            advice.push("가이드 사본을 고친 뒤 다시 실행하세요. 기본 가이드로 되돌리려면 exile-gpui.exe guide reset <막 번호>를 실행하세요");
+            advice.push("사본을 고쳐 저장하거나 기본 가이드로 되돌리면 다시 켜집니다. 되돌릴 때 지금 사본은 backup 폴더에 남깁니다");
         }
         if source.pack {
             advice.push(
-                "데이터 팩에 든 기본 가이드에 오류가 있습니다. 데이터 팩을 정상 팩으로 교체하세요",
+                "데이터 팩의 기본 가이드에 오류가 있습니다. 데이터 팩을 정상 팩으로 교체하세요",
             );
         }
     }
-    PublicStartupError(format!(
-        "가이드 파일에 오류가 있어 시작하지 못했습니다\n{diagnostics}\n{}",
-        advice.join("\n")
-    ))
+    let mut notice = UiNotice::new(
+        GUIDE_STARTUP_NOTICE,
+        "가이드 파일 오류로 가이드를 끄고 시작했습니다",
+        NoticeLevel::Error,
+    )
+    .with_detail(format!("{diagnostics}\n{}", advice.join("\n")));
+    notice.actions = if can_reset {
+        vec![
+            NoticeAction::ResetBrokenGuide,
+            NoticeAction::DismissGuideError,
+        ]
+    } else {
+        vec![NoticeAction::DismissGuideError]
+    };
+    notice
 }
 
 #[cfg(test)]
@@ -115,10 +128,10 @@ mod tests {
     }
 
     #[test]
-    fn guide_startup_error_names_the_broken_line_and_the_fix_for_its_source() {
+    fn guide_startup_notice_keeps_the_app_running_and_offers_reset_only_for_copies() {
         let diagnostics = "act-2.toml:7: 가이드 TOML 문법이 올바르지 않습니다";
-        let text = |custom_dir, user_copy, pack| {
-            guide_startup_error(
+        let notice = |custom_dir, user_copy, pack| {
+            guide_startup_notice(
                 diagnostics,
                 GuideErrorSource {
                     custom_dir,
@@ -126,22 +139,40 @@ mod tests {
                     pack,
                 },
             )
-            .to_string()
         };
-        let copy = text(false, true, false);
-        let pack = text(false, false, true);
-        let custom = text(true, false, false);
-        for text in [&copy, &pack, &custom] {
-            assert!(text.starts_with("가이드 파일에 오류가 있어 시작하지 못했습니다\n"));
-            assert!(text.contains(diagnostics));
+        let copy = notice(false, true, false);
+        let pack = notice(false, false, true);
+        let custom = notice(true, true, false);
+        for notice in [&copy, &pack, &custom] {
+            assert_eq!(notice.key, GUIDE_STARTUP_NOTICE);
+            assert_eq!(notice.text, "가이드 파일 오류로 가이드를 끄고 시작했습니다");
+            assert!(notice.detail.as_deref().unwrap().starts_with(diagnostics));
+            assert_eq!(
+                notice.actions.last(),
+                Some(&NoticeAction::DismissGuideError)
+            );
         }
-        assert!(copy.contains("guide reset"));
-        assert!(!copy.contains("정상 팩으로 교체"));
-        assert!(pack.contains("정상 팩으로 교체"));
-        assert!(!pack.contains("guide reset"));
-        assert!(custom.contains("[paths] guide_dir"));
-        assert!(!custom.contains("guide reset"));
-        let both = text(false, true, true);
-        assert!(both.contains("guide reset") && both.contains("정상 팩으로 교체"));
+        assert_eq!(
+            copy.actions,
+            vec![
+                NoticeAction::ResetBrokenGuide,
+                NoticeAction::DismissGuideError
+            ]
+        );
+        assert!(copy.detail.as_deref().unwrap().contains("backup"));
+        assert!(!pack.actions.contains(&NoticeAction::ResetBrokenGuide));
+        assert!(pack.detail.as_deref().unwrap().contains("정상 팩으로 교체"));
+        assert!(!custom.actions.contains(&NoticeAction::ResetBrokenGuide));
+        assert!(
+            custom
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("[paths] guide_dir")
+        );
+        let both = notice(false, true, true);
+        let detail = both.detail.as_deref().unwrap();
+        assert!(detail.contains("backup") && detail.contains("정상 팩으로 교체"));
+        assert!(both.actions.contains(&NoticeAction::ResetBrokenGuide));
     }
 }

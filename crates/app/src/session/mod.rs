@@ -58,6 +58,9 @@ pub enum NoticeAction {
     DismissDatapack,
     OpenSlotSelect,
     DismissMissingPob,
+    /// 시작할 때 오류가 난 가이드 사본을 백업하고 기본 가이드로 되돌린다.
+    ResetBrokenGuide,
+    DismissGuideError,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +90,9 @@ impl NoticeAction {
             Self::RestartDatapack
             | Self::DismissDatapack
             | Self::OpenSlotSelect
-            | Self::DismissMissingPob => None,
+            | Self::DismissMissingPob
+            | Self::ResetBrokenGuide
+            | Self::DismissGuideError => None,
         }
     }
 
@@ -97,7 +102,8 @@ impl NoticeAction {
             Self::RestartDatapack => action::RESTART_NOW,
             Self::DismissDatapack => "나중에",
             Self::OpenSlotSelect => feature::SLOT_SELECT,
-            Self::DismissMissingPob => action::CLOSE,
+            Self::DismissMissingPob | Self::DismissGuideError => action::CLOSE,
+            Self::ResetBrokenGuide => action::RESET_GUIDE,
         }
     }
 }
