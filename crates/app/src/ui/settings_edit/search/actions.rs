@@ -194,9 +194,7 @@ impl SettingsWindow {
                 if entry.is_some() {
                     ready.collapsed.remove(&record.id);
                 }
-                if !ready.has_add_draft() {
-                    rebind_add(inputs, ready, false, cx);
-                }
+                hide_add(inputs, ready, cx);
                 ready.reorder = if entry.is_some() {
                     RowGroup::Entry
                 } else {
@@ -236,7 +234,7 @@ impl SettingsWindow {
                     ready.selected_entry = Some(to);
                     ready.selected_string = None;
                     ready.reorder = RowGroup::Entry;
-                    rebind_add(inputs, ready, false, cx);
+                    hide_add(inputs, ready, cx);
                     reset_scroll(editor_scroll);
                     Some(Field::ListName)
                 } else {
@@ -250,7 +248,7 @@ impl SettingsWindow {
                 None
             }
             Action::DuplicateList(index) => {
-                if ready.adding_list {
+                if ready.adding_list || ready.has_add_draft() {
                     return;
                 }
                 let Some(list) = ready.draft.lists.get(index).cloned() else {
@@ -374,7 +372,11 @@ impl SettingsWindow {
                 if adding && ready.adding_list {
                     return;
                 }
-                rebind_add(inputs, ready, adding, cx);
+                if adding && ready.has_add_draft() {
+                    ready.adding_list = true;
+                } else {
+                    rebind_add(inputs, ready, adding, cx);
+                }
                 None
             }
             Action::AddList => {
@@ -431,7 +433,7 @@ impl SettingsWindow {
                     if add_universal {
                         return;
                     }
-                    rebind_add(inputs, ready, false, cx);
+                    hide_add(inputs, ready, cx);
                 }
                 if add_universal {
                     let lists = &mut ready.draft.lists;

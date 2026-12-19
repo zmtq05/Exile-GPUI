@@ -1429,11 +1429,23 @@ fn add_list_draft_survives_add_button_and_row_clicks() {
     editor.click("search-add-list");
     editor.replace("search-new-id", "custom");
     editor.replace("search-new-name", "새 목록");
-    for selector in ["search-add-list", "search-list-0", "search-list-1"] {
+    editor.click("search-add-list");
+    for (selector, name) in [("search-list-0", "상인"), ("search-list-1", "예비")] {
         editor.click(selector);
+        assert!(!editor.shows("search-new-id"));
+        assert_eq!(editor.text("search-list-name"), name);
+        editor.click("search-add-list");
         assert_eq!(editor.text("search-new-id"), "custom");
         assert_eq!(editor.text("search-new-name"), "새 목록");
     }
+    editor.click("search-list-0");
+    editor.right_click("search-list-0");
+    assert!(editor.shows("settings-menu-duplicate-disabled"));
+    editor.click("settings-menu-backdrop");
+    editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    editor.click("search-add-list");
+    assert_eq!(editor.text("search-new-id"), "custom");
     editor.click("search-add-list-submit");
     assert_eq!(editor.text("search-list-name"), "새 목록");
 
@@ -1441,6 +1453,7 @@ fn add_list_draft_survives_add_button_and_row_clicks() {
     editor.click("settings-menu-duplicate");
     editor.click("search-add-list");
     editor.click("search-list-0");
+    editor.click("search-add-list");
     assert_eq!(editor.text("search-new-id"), "vendor_copy");
     editor.click("search-add-list-submit");
     editor.click("search-save");

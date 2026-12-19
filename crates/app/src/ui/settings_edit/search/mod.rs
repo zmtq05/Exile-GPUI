@@ -309,9 +309,9 @@ impl ReadyState {
         self.dirty() || self.has_invalid_numbers() || self.has_add_draft()
     }
 
-    /// 목록 추가·복제 폼이 열려 있고 ID나 이름 칸에 글자가 있다.
+    /// 목록 추가·복제 폼의 ID나 이름 칸에 글자가 있다. 폼을 숨겨도 추가하거나 취소할 때까지 남는다.
     fn has_add_draft(&self) -> bool {
-        self.adding_list && (!self.new_id_text.is_empty() || !self.new_name_text.is_empty())
+        !self.new_id_text.is_empty() || !self.new_name_text.is_empty()
     }
 
     fn list(&self) -> Option<&List> {
@@ -839,6 +839,19 @@ struct ListDuplicate {
     preserve_selection: bool,
 }
 
+/// 다른 편집기를 열며 목록 추가 폼을 닫는다. 글이 있으면 초안을 남겨 `+ 목록`이 다시 연다.
+fn hide_add(
+    inputs: &mut [SearchInput; 8],
+    ready: &mut ReadyState,
+    cx: &mut Context<SettingsWindow>,
+) {
+    if ready.has_add_draft() {
+        ready.adding_list = false;
+    } else {
+        rebind_add(inputs, ready, false, cx);
+    }
+}
+
 fn rebind_add(
     inputs: &mut [SearchInput; 8],
     ready: &mut ReadyState,
@@ -1075,8 +1088,9 @@ impl SettingsWindow {
         !self.search_blocked(cx) && !self.search.has_number_parse_error()
     }
 
-    pub(in crate::ui::settings_window) fn search_adding_list(&self) -> bool {
-        matches!(&self.search.state, LoadState::Ready(ready) if ready.adding_list)
+    /// 목록 추가 폼이 열려 있거나 숨긴 추가 초안이 있다. 목록 복제는 그 폼을 덮어쓰므로 막는다.
+    pub(in crate::ui::settings_window) fn search_add_pending(&self) -> bool {
+        matches!(&self.search.state, LoadState::Ready(ready) if ready.adding_list || ready.has_add_draft())
     }
 
     fn search_blocked(&self, cx: &App) -> bool {
