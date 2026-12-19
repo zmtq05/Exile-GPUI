@@ -199,7 +199,7 @@ impl Render for TreeView {
                 .expect("선택한 전직 화면"),
         });
         let overview = screen == TreeScreen::Overview;
-        // The overview window is sized to fit the stage, so the diagram fills it.
+        // The overview panel has a fixed size, so the diagram is fitted inside it.
         let phys_scale =
             (!overview).then(|| tree_physical_scale(self.client_height, self.tree_scale));
         let frame = div().size_full().overflow_hidden();

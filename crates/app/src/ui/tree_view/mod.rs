@@ -269,11 +269,7 @@ impl TreeOverlay {
                 }
             };
             if window.overview {
-                let shown = overview_rect(
-                    target.client,
-                    new_bounds,
-                    tree_header_height(target.font_size),
-                );
+                let shown = overview_rect(target.client, tree_header_height(target.font_size));
                 window.place_final(cx, target, shown, target.tree_scale);
                 return Ok(Some(next_rect));
             }
@@ -369,11 +365,7 @@ impl TreeOverlay {
             window.overview = overview;
             window.drag = None;
             let rect = if overview {
-                overview_rect(
-                    target.client,
-                    window.bounds,
-                    tree_header_height(target.font_size),
-                )
+                overview_rect(target.client, tree_header_height(target.font_size))
             } else {
                 let phys = tree_physical_scale(target.client.height, target.tree_scale);
                 tree_rect_for_size(
