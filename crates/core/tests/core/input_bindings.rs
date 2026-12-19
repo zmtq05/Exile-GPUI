@@ -115,8 +115,21 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     let path = Path::new("settings.toml");
     let old = "[hotkeys]\ntoggle_guide = 'tab'\n";
     let (settings, warning) = Settings::parse_with_warning(path, old).unwrap();
-    assert!(warning.is_some());
+    assert_eq!(
+        warning,
+        Some("기존 Tab 단축키를 유지하기 위해 그림 힌트와 지역 배치도 키를 배정하지 않았습니다")
+    );
     assert_eq!(settings.hotkeys.guide_hint, None);
+    assert_eq!(settings.hotkeys.zone_layout, None);
+
+    let layout_kept = format!("{old}zone_layout = 'F3'\n");
+    let (settings, warning) = Settings::parse_with_warning(path, &layout_kept).unwrap();
+    assert_eq!(
+        warning,
+        Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다")
+    );
+    assert_eq!(settings.hotkeys.guide_hint, None);
+    assert!(settings.hotkeys.zone_layout.is_some());
     let tables = build_tables(&settings, fake).unwrap();
     assert_eq!(
         tables[0].get(0x0F, 0).unwrap().action,
