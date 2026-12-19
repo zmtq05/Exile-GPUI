@@ -137,11 +137,12 @@ impl Session {
         Ok(())
     }
 
-    /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고, 캠페인 타이머와 경험치 경고도
-    /// 함께 멈춘다.
+    /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
+    /// 경험치 경고도 함께 멈춘다.
     pub(crate) fn disable_guide(&mut self) {
         self.guide_enabled = false;
         self.resume_guide();
+        self.clear_vendor_alert();
         self.set_campaign_timer_enabled(false);
         self.guide_xp_penalty_enabled = false;
         self.advance_view();

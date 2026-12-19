@@ -81,6 +81,7 @@ impl Session {
 
     /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, and character name,
     /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
+    /// Resetting the active slot also drops the vendor alert of the previous character's level.
     pub fn reset_progress(&mut self, slot: u8) -> Result<(), UiNotice> {
         let runtime = self.bank.slot_mut(slot)?;
         if !runtime.writable {
@@ -117,6 +118,8 @@ impl Session {
         if slot == self.bank.active {
             self.slot_selection_generation += 1;
             self.resume_guide();
+            self.vendor_level = None;
+            self.clear_vendor_alert();
             self.refresh_guide_page_warning();
         }
         self.bank.invalidate_import(slot);
