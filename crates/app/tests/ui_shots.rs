@@ -315,6 +315,28 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-general-opacity",
+                    (settings_size.0, settings_size.1 * 2),
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-overlay-opacity-expand");
+                        click(cx, "settings-opacity-follow-guide");
+                        click(cx, "settings-opacity-follow-search");
+                    },
+                )
+                .await;
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(

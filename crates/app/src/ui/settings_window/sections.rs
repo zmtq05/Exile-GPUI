@@ -830,6 +830,16 @@ impl SettingsWindow {
     fn overlay_opacity_rows(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let inherited = SharedString::from(format!("{}%", self.live.ui.overlay_opacity));
+        // 이름 길이와 개별 값 유무에 상관없이 각 열이 같은 폭에서 줄바꿈되게 한다.
+        let label_width = theme.px(96., scale);
+        let column = || {
+            widgets::settings_single_row(theme, scale)
+                .w(label_width * 2. + theme.px(theme::SETTINGS_GROUP_GAP, scale))
+                .min_w_0()
+                .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
+                .flex_grow(1.)
+                .justify_end()
+        };
         let rows = OverlayKind::ALL.into_iter().map(|kind| {
             let value = self.live.ui.overlay_opacities.get(kind);
             let toggle = Self::bind_button(
@@ -853,18 +863,25 @@ impl SettingsWindow {
             );
             let control = match value {
                 Some(value) => Self::opacity_slider(Some(kind), value, scale, cx),
-                None => widgets::settings_secondary(theme, scale).child(inherited.clone()),
+                None => div()
+                    .text_color(theme::SETTINGS_LABEL)
+                    .child(inherited.clone()),
             };
             widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .flex_wrap()
+                    .gap_y(theme.px(theme::SETTINGS_GAP, scale))
                     .child(
-                        widgets::settings_single_row(theme, scale)
+                        column()
                             .flex_wrap()
-                            .child(self.setting_label(overlay_name(kind), None, theme, scale))
+                            .child(
+                                self.setting_label(overlay_name(kind), None, theme, scale)
+                                    .w(label_width)
+                                    .flex_grow(1.),
+                            )
                             .child(toggle),
                     )
-                    .child(control),
+                    .child(column().child(control)),
             )
         });
         widgets::settings_card_rows(rows, theme, scale)
