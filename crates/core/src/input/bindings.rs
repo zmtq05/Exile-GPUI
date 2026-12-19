@@ -257,12 +257,13 @@ pub(crate) fn build_tables_focused(
             BindingKind::ShortLong,
         ),
     ];
-    let mut placed = [None; COMMON_BINDINGS + TREE_KEYS.len() + 8];
+    let mut placed = [None::<(u16, u8, &str, Option<Mode>)>; COMMON_BINDINGS + TREE_KEYS.len() + 8];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
     };
-    let mut insert = |table: &mut Bindings, mode, setting, key: ResolvedKey, action, kind| {
+    // `owner`가 `None`이면 세 표에 모두 복제되는 공통 키, `Some(mode)`면 그 모드 표에만 있는 키다.
+    let mut insert = |table: &mut Bindings, owner, setting, key: ResolvedKey, action, kind| {
         let index = key.index();
         let slot = table
             .slot_mut(index, key.modifiers)
@@ -277,10 +278,10 @@ pub(crate) fn build_tables_focused(
             let first = placed
                 .iter()
                 .flatten()
-                .find(|(i, m, _, owner)| {
+                .find(|(i, m, _, placed_owner)| {
                     *i == index
                         && *m == key.modifiers
-                        && (*owner == Mode::Default || *owner == mode)
+                        && (placed_owner.is_none() || *placed_owner == owner)
                 })
                 .map_or(setting, |p| p.2);
             if focus.is_some_and(|focus| focus != first && focus != setting) {
@@ -296,7 +297,7 @@ pub(crate) fn build_tables_focused(
             consume: kind != BindingKind::Observe,
             kind,
         });
-        placed[placed_len] = Some((index, key.modifiers, setting, mode));
+        placed[placed_len] = Some((index, key.modifiers, setting, owner));
         placed_len += 1;
         Ok(())
     };
@@ -305,7 +306,7 @@ pub(crate) fn build_tables_focused(
         if enabled && let Some(hotkey) = hotkey {
             insert(
                 &mut default,
-                Mode::Default,
+                None,
                 setting,
                 resolve_setting(setting, hotkey)?,
                 action,
@@ -316,7 +317,7 @@ pub(crate) fn build_tables_focused(
     let mut wheel = default.clone();
     insert(
         &mut wheel,
-        Mode::Wheel,
+        Some(Mode::Wheel),
         "wheel_exit",
         resolve_setting(
             "wheel_exit",
@@ -333,7 +334,7 @@ pub(crate) fn build_tables_focused(
     if let Some(hotkey) = &settings.hotkeys.menu_widget {
         insert(
             &mut default,
-            Mode::Default,
+            Some(Mode::Default),
             "menu_widget",
             resolve_setting("menu_widget", hotkey)?,
             ActionKey::MenuWidget,
@@ -346,7 +347,7 @@ pub(crate) fn build_tables_focused(
     {
         insert(
             &mut default,
-            Mode::Default,
+            Some(Mode::Default),
             "portal_reminder",
             resolve_setting("portal_reminder", hotkey)?,
             ActionKey::PortalReminder,
@@ -383,7 +384,7 @@ pub(crate) fn build_tables_focused(
     for (setting, vk, scan, action) in TREE_KEYS {
         insert(
             &mut tree,
-            Mode::Tree,
+            Some(Mode::Tree),
             setting,
             ResolvedKey {
                 vk: vk.into(),
@@ -403,7 +404,7 @@ pub(crate) fn build_tables_focused(
     };
     insert(
         &mut tree,
-        Mode::Tree,
+        Some(Mode::Tree),
         "tree_esc",
         escape,
         ActionKey::TreeClose,
@@ -413,7 +414,7 @@ pub(crate) fn build_tables_focused(
     if (passive_tree.index(), passive_tree.modifiers) != (escape.index(), escape.modifiers) {
         insert(
             &mut tree,
-            Mode::Tree,
+            Some(Mode::Tree),
             "game_passive_tree",
             passive_tree,
             ActionKey::TreeClose,
@@ -423,7 +424,7 @@ pub(crate) fn build_tables_focused(
     for (setting, vk, extended) in [("tree_lalt", 0xA4, false), ("tree_ralt", 0xA5, true)] {
         insert(
             &mut tree,
-            Mode::Tree,
+            Some(Mode::Tree),
             setting,
             ResolvedKey {
                 vk,
@@ -445,7 +446,7 @@ pub(crate) fn build_tables_focused(
     if tree.get(overview.index(), 0).is_none() {
         insert(
             &mut tree,
-            Mode::Tree,
+            Some(Mode::Tree),
             "tree_w",
             overview,
             ActionKey::TreeOverview,
