@@ -959,6 +959,41 @@ mod transfer {
     }
 
     #[test]
+    fn reimporting_an_export_replaces_acts_in_their_renamed_files() {
+        let temp = Temp::new("renamed-reimport");
+        temp.put("user/act-1.toml", &valid(1));
+        temp.put("user/act-3.toml", &valid(2));
+        let text = export_text(&temp.dirs(false)).unwrap();
+        assert_eq!(import(&temp, false, &text).unwrap(), [1, 2]);
+        assert!(!temp.2.join("act-2.toml").exists());
+        assert_eq!(
+            fs::read_to_string(temp.2.join(format!("backup/act-3.toml.{STAMP}"))).unwrap(),
+            valid(2)
+        );
+        assert!(load_guide(&temp.dirs(false), &pack()).is_ok());
+    }
+
+    #[test]
+    fn act_zero_is_refused_by_load_export_and_import_alike() {
+        let zero = valid(1).replacen("act = 1", "act = 0", 1);
+        let temp = Temp::new("act-zero");
+        temp.put("user/act-1.toml", &zero);
+        assert!(load_guide(&temp.dirs(false), &pack()).is_err());
+        assert!(
+            export_text(&temp.dirs(false))
+                .unwrap_err()
+                .starts_with("act-1.toml: ")
+        );
+        let Err(ImportError::Diagnostics(diagnostics)) =
+            import(&Temp::new("act-zero-import"), false, &zero)
+        else {
+            panic!("act 0 is a guide diagnostic");
+        };
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].line, 3);
+    }
+
+    #[test]
     fn export_needs_a_guide_file() {
         assert!(export_text(&Temp::new("export-empty").dirs(false)).is_err());
     }
