@@ -489,6 +489,21 @@ fn datapack_min_compares_numbers_not_strings() {
 }
 
 #[test]
+fn datapack_min_uses_the_games_league_numbers() {
+    let mut pack = pack();
+    pack.meta.patch = "1.0.1".into();
+    let text = doc("1.0.2", OK_BODY);
+    let guide = inline(&text);
+    assert!(check(&guide, &pack).is_empty());
+    pack.meta.game = Game::Poe2;
+    let diagnostics = check(&guide, &pack);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].line, line_containing(&text, "datapack_min"));
+    assert_eq!(diagnostics[0].kind, DiagnosticKind::Parse);
+    assert!(check(&inline(&doc("1.0.1.9", OK_BODY)), &pack).is_empty());
+}
+
+#[test]
 fn unparseable_datapack_min() {
     let text = doc("abc", OK_BODY);
     let d = check_inline(&text);
