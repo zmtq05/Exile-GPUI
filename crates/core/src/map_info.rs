@@ -524,6 +524,16 @@ static POE1_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
+        "withered",
+        "명중 시 위축",
+        Monsters,
+        Warn,
+        &[
+            "명중 시 #초 동안 위축 유발",
+            "inflict Withered for # seconds on Hit",
+        ],
+    ),
+    rule(
         "monster_damage",
         "몬스터 피해 증가",
         Monsters,

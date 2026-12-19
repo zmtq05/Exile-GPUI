@@ -289,6 +289,28 @@ fn recognizes_reduced_leech_cap_as_a_player_warning() {
 }
 
 #[test]
+fn profane_withered_on_hit_is_a_monster_warning() {
+    for clip in [
+        "몬스터가 물리 피해의 23(21-25)%를 추가 카오스 피해로 획득\n몬스터가 명중 시 2초 동안 위축 유발",
+        "Monsters gain 23% of their Physical Damage as Extra Chaos Damage\nMonsters Inflict Withered for 2 seconds on Hit",
+    ] {
+        let report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
+        assert!(
+            report.unknown_mods.is_empty(),
+            "{clip}: {:?}",
+            report.unknown_mods
+        );
+        let withered = report
+            .mods
+            .iter()
+            .find(|modifier| modifier.id == "withered")
+            .expect(clip);
+        assert_eq!(withered.category, ModCategory::Monsters);
+        assert_eq!(withered.danger, ModDanger::Warn);
+    }
+}
+
+#[test]
 fn korean_330_usage_is_ignored_and_atlas_drops_are_distinct() {
     let settings = MapInfoSettings::default();
     let clip = "지도 등급: 16
