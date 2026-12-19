@@ -292,9 +292,15 @@ impl SettingsWindow {
                     let select_id = id.clone();
                     let selector = format!("settings-preset-{slug}-chip-{id}");
                     Self::bind_button(
-                        widgets::filter_chip(chip.name.clone(), chip.active, theme, scale)
-                            .id(SharedString::from(selector.clone()))
-                            .debug_selector(move || selector.clone()),
+                        widgets::filter_chip(
+                            chip.name.clone(),
+                            widgets::ChipState::on(chip.active),
+                            writable && !busy,
+                            theme,
+                            scale,
+                        )
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone()),
                         writable && !busy,
                         ButtonPress::Left,
                         cx,

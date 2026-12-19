@@ -32,6 +32,17 @@ pub(crate) struct Look {
 }
 
 impl Look {
+    /// Writes the control's text in `tone`, such as a warning or error color.
+    pub(crate) fn toned(self, tone: Rgba) -> Look {
+        Look {
+            rest: Paint {
+                text: tone,
+                ..self.rest
+            },
+            hover: self.hover,
+        }
+    }
+
     /// Sets the rest colors and, when the control responds, the hand cursor and
     /// hover colors. The caller must not set its own `hover`.
     pub(crate) fn apply(self, el: Div) -> Div {
@@ -115,7 +126,9 @@ pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
         .child(if active { glyph::MARK } else { glyph::MARK_OFF })
 }
 
-pub(crate) fn tab_look(active: bool) -> Look {
+/// A tab that is not `enabled` keeps its colors and ignores the pointer.
+pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
+    let _ = enabled;
     if active {
         let rest = Paint {
             bg: FILL_STRONG,
@@ -145,6 +158,7 @@ pub(crate) fn tab_look(active: bool) -> Look {
 pub(crate) fn ledger_tab(
     label: impl Into<SharedString>,
     active: bool,
+    enabled: bool,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -159,7 +173,7 @@ pub(crate) fn ledger_tab(
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .child(label.into());
-    tab_look(active)
+    tab_look(active, enabled)
         .apply(tab)
         .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
 }
@@ -223,9 +237,34 @@ pub(crate) fn ledger_tag(
         .child(label)
 }
 
-pub(crate) fn chip_look(active: bool) -> Look {
-    if active {
-        Look {
+/// What a filter chip says about its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChipState {
+    /// Not filtering by this item.
+    Off,
+    /// Keeping only matches of this item.
+    On,
+    /// Dropping matches of this item.
+    Excluded,
+}
+
+impl ChipState {
+    /// `On` when `active`, otherwise `Off`.
+    pub(crate) fn on(active: bool) -> Self {
+        if active { Self::On } else { Self::Off }
+    }
+}
+
+/// A chip that is not `enabled` keeps its colors and ignores the pointer.
+pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
+    let _ = enabled;
+    let off_hover = Paint {
+        bg: FILL_STRONG,
+        border: LINE_STRONG,
+        text: BONE,
+    };
+    match state {
+        ChipState::On => Look {
             rest: Paint {
                 bg: ACCENT_BG,
                 border: ACCENT_BORDER,
@@ -236,26 +275,30 @@ pub(crate) fn chip_look(active: bool) -> Look {
                 border: ACCENT,
                 text: BONE,
             }),
-        }
-    } else {
-        Look {
+        },
+        ChipState::Off => Look {
             rest: Paint {
                 bg: FILL,
                 border: LINE,
                 text: MUTED_TEXT,
             },
-            hover: Some(Paint {
-                bg: FILL_STRONG,
-                border: LINE_STRONG,
-                text: BONE,
-            }),
-        }
+            hover: Some(off_hover),
+        },
+        ChipState::Excluded => Look {
+            rest: Paint {
+                bg: DANGER_BG,
+                border: DANGER_BORDER,
+                text: DANGER_TEXT,
+            },
+            hover: Some(off_hover),
+        },
     }
 }
 
 pub(crate) fn filter_chip(
     label: impl Into<SharedString>,
-    active: bool,
+    state: ChipState,
+    enabled: bool,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -272,7 +315,9 @@ pub(crate) fn filter_chip(
         .line_height(theme.px(14., scale))
         .whitespace_nowrap()
         .child(label.into());
-    chip_look(active).apply(chip).when(active, selected_label)
+    chip_look(state, enabled)
+        .apply(chip)
+        .when(state == ChipState::On, selected_label)
 }
 
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
@@ -331,7 +376,13 @@ impl ButtonKind {
         let (bg, border, text, hover_bg, hover_text) = match self {
             Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG, BONE),
             Self::Primary => (BONE, BONE, INK, color(0xFFFFFF), INK),
-            Self::On => (ACCENT_BG, ACCENT_BORDER, ACCENT_TEXT, ACCENT_BG, ACCENT_TEXT),
+            Self::On => (
+                ACCENT_BG,
+                ACCENT_BORDER,
+                ACCENT_TEXT,
+                ACCENT_BG,
+                ACCENT_TEXT,
+            ),
             Self::Quiet => (CLEAR, CLEAR, MUTED_TEXT, FILL_STRONG, BONE),
             Self::Danger => (CLEAR, CLEAR, DANGER_TEXT, DANGER_BG, BONE),
             Self::DangerConfirm => (
@@ -510,4 +561,44 @@ pub(crate) fn key_combo(label: &str, small: bool, theme: &Theme, scale: f32) -> 
         row = row.child(cap);
     }
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluded_chip_stays_red_under_the_pointer() {
+        let look = chip_look(ChipState::Excluded, true);
+        let hover = look.hover.expect("an enabled chip responds to the pointer");
+        assert_eq!(hover.text, DANGER_TEXT);
+        assert_ne!(look.hover, chip_look(ChipState::Off, true).hover);
+    }
+
+    #[test]
+    fn disabled_chips_and_tabs_keep_their_state_and_ignore_the_pointer() {
+        for state in [ChipState::Off, ChipState::On, ChipState::Excluded] {
+            let disabled = chip_look(state, false);
+            assert_eq!(disabled.rest, chip_look(state, true).rest, "{state:?}");
+            assert_eq!(disabled.hover, None, "{state:?}");
+        }
+        for active in [false, true] {
+            let disabled = tab_look(active, false);
+            assert_eq!(disabled.rest, tab_look(active, true).rest, "{active}");
+            assert_eq!(disabled.hover, None, "{active}");
+        }
+    }
+
+    #[test]
+    fn toned_button_keeps_its_tone_until_disabled() {
+        for tone in [WARNING, DANGER_TEXT] {
+            let look = ButtonKind::Quiet.look(FILL, SETTINGS_DISABLED).toned(tone);
+            assert_eq!(look.rest.text, tone);
+            assert_eq!(look.hover.map(|hover| hover.text), Some(tone));
+
+            let inert = ButtonKind::Quiet.enabled(false);
+            let look = inert.look(FILL, SETTINGS_DISABLED).toned(tone);
+            assert_eq!(look, inert.look(FILL, SETTINGS_DISABLED));
+        }
+    }
 }

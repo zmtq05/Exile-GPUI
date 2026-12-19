@@ -22,6 +22,13 @@ use super::{
 };
 use crate::copy::feature;
 
+/// The button shown while the notes are collapsed. No panel sits behind it.
+fn collapsed_toggle(theme: &Theme, scale: f32) -> gpui::Div {
+    widgets::button(feature::POB_NOTES, ButtonKind::Normal, theme, scale)
+        .px(theme.px(8., scale))
+        .text_size(theme.px(theme::TEXT_MD, scale))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PobNotesEvent {
     Size(Option<PhysicalSize>),
@@ -226,9 +233,7 @@ impl Render for PobNotesView {
                 .max_h(theme::px(limits.height as f32, scale))
         } else {
             div().flex_shrink_0().child(
-                widgets::button(feature::POB_NOTES, ButtonKind::Normal, theme, scale)
-                    .px(theme.px(8., scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
+                collapsed_toggle(theme, scale)
                     .id("pob-notes-toggle")
                     .debug_selector(|| "pob-notes-toggle".into())
                     .on_click(cx.listener(toggle)),
@@ -244,5 +249,30 @@ impl Render for PobNotesView {
             measure(size, cx, &entity);
         })
         .items_end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::Styled as _;
+
+    use super::{Theme, collapsed_toggle};
+
+    #[test]
+    fn collapsed_toggle_keeps_the_overlay_opacity() {
+        for overlay_opacity in [20, 65, 100] {
+            let theme = Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity,
+                overlay_opacities: Default::default(),
+            };
+            let mut toggle = collapsed_toggle(&theme, 1.);
+            assert_eq!(
+                toggle.style().background,
+                Some(theme.background().into()),
+                "{overlay_opacity}"
+            );
+        }
     }
 }

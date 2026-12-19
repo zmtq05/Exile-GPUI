@@ -597,14 +597,22 @@ impl Render for MapInfoView {
                     let id = chip.id.clone();
                     let active = chip.active;
                     let selector = format!("map-info-preset-{id}");
-                    widgets::filter_chip(chip.name.clone(), active, theme, scale)
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector.clone())
-                        .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                    widgets::filter_chip(
+                        chip.name.clone(),
+                        widgets::ChipState::on(active),
+                        true,
+                        theme,
+                        scale,
+                    )
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .on_click(cx.listener(
+                        move |_, event: &ClickEvent, _, cx| {
                             if is_left_click(event) && !active {
                                 cx.emit(MapInfoEvent::SelectPreset(id.clone()));
                             }
-                        }))
+                        },
+                    ))
                 }))
         });
         let body = div()

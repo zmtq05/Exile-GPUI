@@ -1095,7 +1095,7 @@ impl SettingsWindow {
                     .border_b(theme::px(1., scale))
                     .border_color(theme::LINE)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
-                        widgets::ledger_tab(label, selected == tab, theme, scale)
+                        widgets::ledger_tab(label, selected == tab, true, theme, scale)
                             .id(id)
                             .debug_selector(move || id.into())
                             .capture_any_mouse_down(cx.listener(Self::block_composing_press))

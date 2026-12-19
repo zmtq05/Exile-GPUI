@@ -1,13 +1,37 @@
-use gpui::{Div, FontWeight, Pixels, SharedString, div, prelude::*};
+use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 
 use super::{
     super::theme::*,
-    controls::{ButtonKind, key_combo, keycap, selected_label, selection_rail},
+    controls::{ButtonKind, Look, key_combo, keycap, selected_label, selection_rail},
 };
 
 pub(crate) fn settings_control(
     label: impl Into<SharedString>,
     kind: ButtonKind,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let look = kind.look(SETTINGS_BUTTON, SETTINGS_DISABLED);
+    settings_control_look(label, kind, look, theme, scale)
+}
+
+/// A settings button whose text carries a severity `tone`, such as a warning
+/// or error color.
+pub(crate) fn settings_control_toned(
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    tone: Rgba,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let look = kind.look(SETTINGS_BUTTON, SETTINGS_DISABLED).toned(tone);
+    settings_control_look(label, kind, look, theme, scale)
+}
+
+fn settings_control_look(
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    look: Look,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -24,7 +48,7 @@ pub(crate) fn settings_control(
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
         .child(label.into());
-    kind.look(SETTINGS_BUTTON, SETTINGS_DISABLED).apply(button)
+    look.apply(button)
 }
 
 pub(crate) fn settings_control_hover(element: Div, selected: bool) -> Div {

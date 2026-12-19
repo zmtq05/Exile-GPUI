@@ -56,14 +56,20 @@ pub(crate) fn filters<V: 'static>(
         .justify_end()
         .debug_selector(|| "character-gem-filter-toolbar".into())
         .children([("전체", false), ("미획득", true)].map(|(text, value)| {
-            widgets::filter_chip(text, selected == value, theme, scale)
-                .id(("gem-filter", value as usize))
-                .debug_selector(move || format!("character-gem-filter-{value}"))
-                .on_click(cx.listener(move |this, click, _, cx| {
-                    if is_action_click(click) {
-                        set(this, value, cx);
-                    }
-                }))
+            widgets::filter_chip(
+                text,
+                widgets::ChipState::on(selected == value),
+                true,
+                theme,
+                scale,
+            )
+            .id(("gem-filter", value as usize))
+            .debug_selector(move || format!("character-gem-filter-{value}"))
+            .on_click(cx.listener(move |this, click, _, cx| {
+                if is_action_click(click) {
+                    set(this, value, cx);
+                }
+            }))
         }))
 }
 

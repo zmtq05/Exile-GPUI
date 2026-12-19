@@ -263,9 +263,9 @@ impl Render for AnointsView {
             }));
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
             if chip {
-                widgets::filter_chip(label, active, theme, scale)
+                widgets::filter_chip(label, widgets::ChipState::on(active), true, theme, scale)
             } else {
-                widgets::ledger_tab(label, active, theme, scale)
+                widgets::ledger_tab(label, active, true, theme, scale)
             }
             .id(id)
             .debug_selector(move || id.into())
@@ -356,14 +356,14 @@ impl Render for AnointsView {
                 } else {
                     label.to_owned()
                 };
-                widgets::filter_chip(label, included, theme, scale)
+                let state = if excluded {
+                    widgets::ChipState::Excluded
+                } else {
+                    widgets::ChipState::on(included)
+                };
+                widgets::filter_chip(label, state, true, theme, scale)
                     .id(("anoints-keyword", index))
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
-                    .when(excluded, |chip| {
-                        chip.bg(theme::DANGER_BG)
-                            .border_color(theme::DANGER_BORDER)
-                            .text_color(theme::DANGER_TEXT)
-                    })
                     .on_click(cx.listener(move |view, click, _, cx| {
                         if is_left_click(click) {
                             view.toggle_keyword(index, false);

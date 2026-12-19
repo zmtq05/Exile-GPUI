@@ -159,26 +159,32 @@ impl SettingsWindow {
                 .untracked_mechanics
                 .iter()
                 .any(|untracked| untracked == id);
-            widgets::filter_chip(mechanic.label(), tracked, theme, scale)
-                .id(id)
-                .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
-                .when(ready, |chip| {
-                    chip.on_click(cx.listener(move |this, click, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
-                            this.edits.edit_string_list(
-                                SettingKey::MapTrackerUntrackedMechanics,
-                                |list| {
-                                    if tracked {
-                                        list.push(id.to_owned());
-                                    } else {
-                                        list.retain(|untracked| untracked != id);
-                                    }
-                                },
-                            );
-                            cx.notify();
-                        }
-                    }))
-                })
+            widgets::filter_chip(
+                mechanic.label(),
+                widgets::ChipState::on(tracked),
+                ready,
+                theme,
+                scale,
+            )
+            .id(id)
+            .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
+            .when(ready, |chip| {
+                chip.on_click(cx.listener(move |this, click, _, cx| {
+                    if is_left_click(click) && !this.any_composing(cx) {
+                        this.edits.edit_string_list(
+                            SettingKey::MapTrackerUntrackedMechanics,
+                            |list| {
+                                if tracked {
+                                    list.push(id.to_owned());
+                                } else {
+                                    list.retain(|untracked| untracked != id);
+                                }
+                            },
+                        );
+                        cx.notify();
+                    }
+                }))
+            })
         });
         self.field_row(
             SettingKey::MapTrackerUntrackedMechanics,

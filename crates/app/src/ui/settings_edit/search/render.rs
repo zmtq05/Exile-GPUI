@@ -748,12 +748,24 @@ impl SearchSection<'_, '_> {
                         )
                     },
                 );
-                self.button(
-                    format!("search-issue-{index}"),
-                    "",
-                    ButtonKind::Quiet,
-                    true,
-                    Action::Select(issue.list, issue.entry),
+                let action = Action::Select(issue.list, issue.entry);
+                let enabled = self.button_enabled(true, &action);
+                let tone = if issue.warning {
+                    theme::SETTINGS_CAUTION
+                } else {
+                    theme::SETTINGS_ERROR
+                };
+                self.bind_button(
+                    widgets::settings_control_toned(
+                        "",
+                        ButtonKind::Quiet.enabled(enabled),
+                        tone,
+                        self.theme,
+                        self.scale,
+                    ),
+                    format!("search-issue-{index}").into(),
+                    enabled,
+                    action,
                 )
                 .justify_start()
                 .gap(self.px(8.))
@@ -763,11 +775,6 @@ impl SearchSection<'_, '_> {
                     issue.message
                 )))
                 .child(div().flex_shrink_0().child("이동 →"))
-                .text_color(if issue.warning {
-                    theme::SETTINGS_CAUTION
-                } else {
-                    theme::SETTINGS_ERROR
-                })
             }))
             .when(copy_failed, |content| {
                 content.child(

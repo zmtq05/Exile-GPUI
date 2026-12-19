@@ -359,6 +359,7 @@ impl SettingsWindow {
                                 title.to_owned()
                             },
                             index == notes.active_tab,
+                            notepad,
                             theme,
                             scale,
                         )

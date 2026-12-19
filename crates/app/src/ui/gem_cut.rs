@@ -418,17 +418,25 @@ impl Render for GemCutView {
                     .gap_x(theme.px(3., scale))
                     .flex_shrink_0()
                     .children(self.sets.iter().enumerate().map(|(index, set)| {
-                        widgets::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
-                            .id(("skill-set", index))
-                            .debug_selector(move || format!("gem-cut-set-{index}"))
-                            .max_w_full()
-                            .on_click(cx.listener(move |view, event, _, cx| {
+                        widgets::ledger_tab(
+                            set.title.clone(),
+                            index == self.selected,
+                            true,
+                            theme,
+                            scale,
+                        )
+                        .id(("skill-set", index))
+                        .debug_selector(move || format!("gem-cut-set-{index}"))
+                        .max_w_full()
+                        .on_click(cx.listener(
+                            move |view, event, _, cx| {
                                 if is_left_click(event) && view.selected != index {
                                     view.selected = index;
                                     view.scroll.set_offset(point(px(0.), px(0.)));
                                     cx.notify();
                                 }
-                            }))
+                            },
+                        ))
                     })),
             );
         let body = if let Some(set) = self.sets.get(self.selected) {
@@ -506,14 +514,20 @@ impl Render for GemCutView {
         })
         .when(self.model.is_some(), |panel| {
             panel.child(
-                widgets::filter_chip("미획득, 세공 가능만 보기", self.only_eligible, theme, scale)
-                    .id("eligible-gems")
-                    .debug_selector(|| "gem-cut-eligible-gems".into())
-                    .on_click(cx.listener(|view, event, _, cx| {
-                        if is_left_click(event) {
-                            view.update_gems(None, cx);
-                        }
-                    })),
+                widgets::filter_chip(
+                    "미획득, 세공 가능만 보기",
+                    widgets::ChipState::on(self.only_eligible),
+                    true,
+                    theme,
+                    scale,
+                )
+                .id("eligible-gems")
+                .debug_selector(|| "gem-cut-eligible-gems".into())
+                .on_click(cx.listener(|view, event, _, cx| {
+                    if is_left_click(event) {
+                        view.update_gems(None, cx);
+                    }
+                })),
             )
         })
         .child(widgets::scroll_area(body, &self.scroll, "gem-cut", scale).flex_1());
