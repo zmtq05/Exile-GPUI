@@ -52,6 +52,7 @@ pub struct MatchedMod {
     pub label: &'static str,
     pub category: ModCategory,
     pub danger: ModDanger,
+    /// 이 규칙에 걸린 원문 줄. 한 규칙에 서로 다른 줄이 여럿 걸리면 줄바꿈으로 모두 잇는다.
     pub raw_line: String,
 }
 
@@ -927,13 +928,21 @@ static POE1_RULES: &[MapModRule] = &[
             "희귀 몬스터가 사망 시 일시적으로 부활",
             "희귀 몬스터가 쉐이퍼의 손길에 닿음",
             "희귀 몬스터가 사망 시 #%의 확률로 분쇄됨",
-            "고유 몬스터가 무작위 성소 버프",
             "increased number of Rare Monsters",
             "Rare Monsters each have # additional Modifier",
             "Rare Monsters have Volatile Cores",
             "Temporarily Revive on death",
             "Rare monsters in area are Shaper-Touched",
             "chance for Rare Monsters to Fracture on death",
+        ],
+    ),
+    rule(
+        "unique_shrine_buff",
+        "고유 몬스터 성소 버프",
+        Monsters,
+        Warn,
+        &[
+            "고유 몬스터가 무작위 성소 버프",
             "Unique Monsters have a random Shrine Buff",
         ],
     ),
@@ -1602,7 +1611,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
         blocks.next();
     }
 
-    let mut matched = vec![None; rules.len()];
+    let mut matched: Vec<Option<MatchedMod>> = vec![None; rules.len()];
     let mut seen_explicit = false;
     let mut normalized = String::new();
     while let Some(block) = blocks.next() {
@@ -1754,13 +1763,23 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     for found in matches {
                         let index = patterns.pattern_to_rule[found.pattern().as_usize()];
                         let rule = &rules[index];
-                        matched[index].get_or_insert_with(|| MatchedMod {
-                            id: rule.id,
-                            label: rule.label,
-                            category: rule.category,
-                            danger: rule.default_danger,
-                            raw_line: raw_line.to_owned(),
-                        });
+                        match &mut matched[index] {
+                            Some(modifier) => {
+                                if !modifier.raw_line.lines().any(|seen| seen == raw_line) {
+                                    modifier.raw_line.push('\n');
+                                    modifier.raw_line.push_str(raw_line);
+                                }
+                            }
+                            None => {
+                                matched[index] = Some(MatchedMod {
+                                    id: rule.id,
+                                    label: rule.label,
+                                    category: rule.category,
+                                    danger: rule.default_danger,
+                                    raw_line: raw_line.to_owned(),
+                                })
+                            }
+                        }
                     }
                 }
             }
