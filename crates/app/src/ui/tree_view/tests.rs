@@ -363,7 +363,7 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
 }
 
 #[test]
-fn overview_sits_beside_the_game_tree_inside_the_client() {
+fn overview_opens_at_the_left_edge_for_every_build_shape() {
     use exile_core::tree::layout::Bounds;
     let client = PhysicalRect {
         x: 100,
@@ -380,8 +380,8 @@ fn overview_sits_beside_the_game_tree_inside_the_client() {
     assert_eq!(
         overview_rect(client, Some(wide)),
         PhysicalRect {
-            x: 100 + 480,
-            y: 50 + 1080 - 480,
+            x: 100,
+            y: 50 + 300,
             width: 960,
             height: 480,
         }
@@ -396,9 +396,9 @@ fn overview_sits_beside_the_game_tree_inside_the_client() {
         overview_rect(client, Some(tall)),
         PhysicalRect {
             x: 100,
-            y: 50 + 220,
-            width: 640,
-            height: 640,
+            y: 50 + 60,
+            width: 960,
+            height: 960,
         }
     );
     let narrow = Bounds {

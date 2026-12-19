@@ -377,38 +377,21 @@ pub(super) fn rect_centering_start(
     })
 }
 
-/// Where the `W` overview shows the whole stage: a wide build spans half the client's width at
-/// the bottom centre, a tall one fills 90% of the height (at most a third of the width) at the
-/// left edge, so the game tree stays visible beside it.
+/// Where the `W` overview shows the whole stage: always at the left edge, centred vertically, so
+/// it opens in the same place for every build. It fits within 90% of the client's height and half
+/// its width, leaving the game tree visible beside it.
 pub(super) fn overview_rect(client: PhysicalRect, bounds: Option<TreeBounds>) -> PhysicalRect {
     let (span_x, span_y) = bounds.map_or((4., 3.), |b| {
         ((b.max_x - b.min_x).max(1.), (b.max_y - b.min_y).max(1.))
     });
     let (client_w, client_h) = (client.width as f32, client.height as f32);
-    let wide = span_x / span_y >= 1.25;
-    let scale = if wide {
-        client_w / 2. / span_x
-    } else {
-        (client_h * 0.9 / span_y).min(client_w / 3. / span_x)
-    };
+    let scale = (client_h * 0.9 / span_y).min(client_w / 2. / span_x);
     let width = (span_x * scale).round().clamp(1., client_w.max(1.)) as u32;
     let height = (span_y * scale).round().clamp(1., client_h.max(1.)) as u32;
-    let at = |origin: i32, offset: u32| {
-        (i64::from(origin) + i64::from(offset)).min(i64::from(i32::MAX)) as i32
-    };
-    let (x, y) = if wide {
-        (
-            at(client.x, client.width.saturating_sub(width) / 2),
-            at(client.y, client.height.saturating_sub(height)),
-        )
-    } else {
-        (
-            client.x,
-            at(client.y, client.height.saturating_sub(height) / 2),
-        )
-    };
+    let y = (i64::from(client.y) + i64::from(client.height.saturating_sub(height) / 2))
+        .min(i64::from(i32::MAX)) as i32;
     PhysicalRect {
-        x,
+        x: client.x,
         y,
         width,
         height,
