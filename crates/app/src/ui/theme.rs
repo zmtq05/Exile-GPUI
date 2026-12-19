@@ -251,14 +251,14 @@ impl Theme {
         }
     }
 
-    /// The overlay background with `amount` of [`ACCENT`] mixed in, keeping the
+    /// The overlay background with `amount` of `tint` mixed in, keeping the
     /// overlay opacity so a tinted control never shows the game through it.
-    pub fn accent_fill(&self, amount: f32) -> Rgba {
+    pub fn tint(&self, tint: Rgba, amount: f32) -> Rgba {
         let background = self.background();
         Rgba {
-            r: background.r + (ACCENT.r - background.r) * amount,
-            g: background.g + (ACCENT.g - background.g) * amount,
-            b: background.b + (ACCENT.b - background.b) * amount,
+            r: background.r + (tint.r - background.r) * amount,
+            g: background.g + (tint.g - background.g) * amount,
+            b: background.b + (tint.b - background.b) * amount,
             a: background.a,
         }
     }
@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn accent_fill_keeps_overlay_opacity() {
+    fn tint_keeps_overlay_opacity() {
         for overlay_opacity in [20, 65, 100] {
             let theme = Theme {
                 font_family: "Malgun Gothic".into(),
@@ -320,9 +320,11 @@ mod tests {
                 overlay_opacities: Default::default(),
             };
             for amount in [0.12, 0.22] {
-                let fill = theme.accent_fill(amount);
-                assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
-                assert!(fill.g > theme.background().g);
+                for tint in [super::ACCENT, super::BONE] {
+                    let fill = theme.tint(tint, amount);
+                    assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
+                    assert!(fill.g > theme.background().g);
+                }
             }
         }
     }

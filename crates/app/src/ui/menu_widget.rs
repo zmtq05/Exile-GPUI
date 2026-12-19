@@ -299,9 +299,7 @@ impl Render for MenuWidget {
                     let button = if on {
                         widgets::button(label, ButtonKind::On, theme, scale)
                     } else {
-                        widgets::button(label, ButtonKind::Normal, theme, scale)
-                            .bg(theme.background())
-                            .border_color(theme::LINE_STRONG)
+                        widgets::tile_button(label, theme, scale)
                     }
                     .size_full()
                     .px(theme.px(4., scale))
