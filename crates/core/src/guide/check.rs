@@ -385,7 +385,7 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
 
         if let Some(pack_patch) = &pack_patch {
             match PatchVersion::parse(&file.meta.datapack_min) {
-                Ok(min) if min.league() > pack_patch.league() => {
+                Ok(min) if min.league_numbers(game) > pack_patch.league_numbers(game) => {
                     sink.push(
                         "meta.datapack_min",
                         DiagnosticKind::Parse,
