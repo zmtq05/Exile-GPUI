@@ -23,8 +23,9 @@ pub(crate) struct Paint {
     pub(crate) text: Rgba,
 }
 
-/// A control's colors at rest and under the pointer. A control without `hover`
-/// ignores the pointer: its colors stay and the cursor stays an arrow.
+/// A control's colors at rest and under the pointer. Without `hover` the
+/// colors stay and the cursor stays an arrow under the pointer. `Look` only
+/// paints; whether clicks and right clicks do anything is up to the caller.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Look {
     pub(crate) rest: Paint,
@@ -32,9 +33,9 @@ pub(crate) struct Look {
 }
 
 impl Look {
-    /// Writes the text of a responding control in `tone`, such as a warning or
-    /// error color, at rest and under the pointer. A control that ignores the
-    /// pointer keeps its disabled text.
+    /// Writes the text of a control with `hover` in `tone`, such as a warning
+    /// or error color, at rest and under the pointer. A control without
+    /// `hover` keeps its disabled text.
     pub(crate) fn toned(self, tone: Rgba) -> Look {
         match self.hover {
             Some(hover) => Look {
@@ -51,7 +52,7 @@ impl Look {
         }
     }
 
-    /// The same colors, ignoring the pointer when not `enabled`.
+    /// The same colors, without `hover` when not `enabled`.
     fn enabled(self, enabled: bool) -> Look {
         Look {
             rest: self.rest,
@@ -59,8 +60,8 @@ impl Look {
         }
     }
 
-    /// Sets the rest colors and, when the control responds, the hand cursor and
-    /// hover colors. The caller must not set its own `hover`.
+    /// Sets the rest colors and, with `hover`, the hand cursor and hover colors.
+    /// The caller must not set its own `hover`.
     pub(crate) fn apply(self, el: Div) -> Div {
         let Paint { bg, border, text } = self.rest;
         el.bg(bg)
@@ -142,7 +143,7 @@ pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
         .child(if active { glyph::MARK } else { glyph::MARK_OFF })
 }
 
-/// A tab that is not `enabled` keeps its colors and ignores the pointer.
+/// A tab that is not `enabled` keeps its colors and shows no hover.
 pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
     let look = if active {
         let rest = Paint {
@@ -271,7 +272,7 @@ impl ChipState {
     }
 }
 
-/// A chip that is not `enabled` keeps its colors and ignores the pointer.
+/// A chip that is not `enabled` keeps its colors and shows no hover.
 pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
     let look = match state {
         ChipState::On => Look {
