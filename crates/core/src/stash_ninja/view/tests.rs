@@ -517,6 +517,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
     let b = Bookmarks {
         set: 1,
         items: &items,
+        names: &BTreeMap::new(),
     };
     // 프로필 2(카오스 10 이상)는 균열석만 통과하지만 북마크한 파편도 보인다.
     let f = frame(
@@ -564,6 +565,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     let b = Bookmarks {
         set: 2,
         items: &items,
+        names: &BTreeMap::new(),
     };
     let stone = index_of(&open, "breachstone");
     // 프로필 2: 카오스. 파편 3 × 0.5 = 1.5, 균열석 2 × 40 = 80.
@@ -631,6 +633,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let b = Bookmarks {
         set: 0,
         items: &one,
+        names: &BTreeMap::new(),
     };
     let f = frame(
         &open,
@@ -660,6 +663,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let b = Bookmarks {
         set: 0,
         items: &many,
+        names: &BTreeMap::new(),
     };
     let f = frame(
         &open,
@@ -716,4 +720,36 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
         .map(|(u, _)| *u)
         .collect();
     assert_eq!(units, [Unit::Chaos, Unit::Divine]);
+}
+
+#[test]
+fn bookmark_rows_show_the_game_name_and_fall_back_to_english() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
+    let names: BTreeMap<String, String> =
+        [("breach splinter".to_owned(), "균열 파편".to_owned())].into();
+    let b = Bookmarks {
+        set: 0,
+        items: &items,
+        names: &names,
+    };
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.unwrap();
+    let labels: Vec<_> = p.rows.iter().map(|r| r.label.as_str()).collect();
+    // 한국어 이름이 있으면 그것을, 없으면 영어 이름을 적는다. 가격은 영어 이름으로 찾는다.
+    assert_eq!(labels, ["3x 균열 파편", "2x breachstone"]);
+    let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim()).collect();
+    assert_eq!(prices, ["1.50", "80.00"]);
 }

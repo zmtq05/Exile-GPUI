@@ -130,6 +130,8 @@ pub struct Bookmarks<'a> {
     /// 0부터 센다.
     pub set: usize,
     pub items: &'a BTreeMap<String, u32>,
+    /// 영어 이름마다 게임 화면의 이름(한국어 클라이언트면 한국어). 없으면 영어로 적는다.
+    pub names: &'a BTreeMap<String, String>,
 }
 
 /// 왼쪽 아래 북마크 목록(상류 `Stash`의 bookmarking 부분). 좌표는 물리 픽셀이다.
@@ -352,7 +354,7 @@ pub fn frame(
     frame
 }
 
-/// 상류 북마크 목록: 패널 왼쪽 아래, 너비는 패널의 절반. 줄마다 "개수x 이름"과 가격
+/// 상류 북마크 목록: 패널 왼쪽 아래, 너비는 패널의 절반. 줄마다 "개수x 이름"(게임 화면의 이름)과 가격
 /// (개수 × 단가, 변동률이면 마지막 값). 화면 아래에 닿으면 그 줄에서 멈추고 합계를 빼며,
 /// 두 줄 이상일 때 합계(변동률이면 평균)와 그 왼쪽의 정규식 칸을 둔다.
 fn bookmark_panel(
@@ -389,7 +391,10 @@ fn bookmark_panel(
         );
         values.push(value);
         rows.push(BookmarkRow {
-            label: format!("{count}x {name}"),
+            label: format!(
+                "{count}x {}",
+                b.names.get(name).map_or(name.as_str(), String::as_str)
+            ),
             price: format!("{value:.2} "),
             hovered: hovered == Some(name.as_str()),
         });

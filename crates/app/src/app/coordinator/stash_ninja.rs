@@ -496,12 +496,26 @@ impl Coordinator {
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
         let profiles = self.stash.config.profiles(open.id());
         let tab = self.stash.config.tab(open.id());
-        let bookmarks = tab.bookmarking.then(|| {
-            let set = self.stash_bookmark_set(open.id());
-            view::Bookmarks {
-                set,
-                items: &tab.bookmarks[set],
-            }
+        let set = self.stash_bookmark_set(open.id());
+        // 정규식 복사와 같이 데이터 팩의 한국어 이름으로 적는다.
+        let names: BTreeMap<String, String> = if tab.bookmarking {
+            let pack = self
+                .model
+                .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
+            tab.bookmarks[set]
+                .keys()
+                .map(|n| {
+                    let local = exile_core::stash_ninja::local_name(&pack.items, n);
+                    (n.clone(), local.to_owned())
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let bookmarks = tab.bookmarking.then(|| view::Bookmarks {
+            set,
+            items: &tab.bookmarks[set],
+            names: &names,
         });
         let mode = if self.stash.numbers {
             Mode::Numbers
