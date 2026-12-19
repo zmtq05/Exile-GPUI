@@ -964,9 +964,12 @@ fn dirty_close_waits_for_an_explicit_discard() {
     let view = handle.root(&mut app).unwrap();
     let events = Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
+    // 창을 열면 이 PC의 게임 설정 파일이 있을 때만 GameKeysRead가 나오므로 닫기만 센다.
     let _subscription = app.update(|cx| {
         cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
-            seen.borrow_mut().push(event.clone());
+            if *event == super::SettingsEvent::Close {
+                seen.borrow_mut().push(event.clone());
+            }
         })
     });
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
