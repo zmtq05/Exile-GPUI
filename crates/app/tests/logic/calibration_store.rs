@@ -565,6 +565,32 @@ fn missing_png_marks_entry_invalid() {
 }
 
 #[test]
+fn corrupt_png_is_not_missing() {
+    use exile_app::omni::CalibrationNeed;
+    let dir = TempDir::new();
+    let vendor = entry("vendor");
+    save_template(dir.path(), vendor.clone(), &image()).unwrap();
+    fs::write(&dir.pngs()[0], b"broken").unwrap();
+    let cache = cache_templates(load_templates(dir.path()).0);
+    assert_ne!(cache.calibration_need("vendor", &vendor.context), CalibrationNeed::FileMissing);
+}
+
+#[test]
+fn missing_png_is_not_hidden_by_another_hdr_mode() {
+    use exile_app::omni::CalibrationNeed;
+    let dir = TempDir::new();
+    let mut vendor = entry("vendor");
+    save_template(dir.path(), vendor.clone(), &image()).unwrap();
+    fs::remove_file(&dir.pngs()[0]).unwrap();
+    vendor.context.hdr = true;
+    save_template(dir.path(), vendor.clone(), &image()).unwrap();
+    let cache = cache_templates(load_templates(dir.path()).0);
+    assert_eq!(cache.calibration_need("vendor", &vendor.context), CalibrationNeed::Ready);
+    vendor.context.hdr = false;
+    assert_eq!(cache.calibration_need("vendor", &vendor.context), CalibrationNeed::FileMissing);
+}
+
+#[test]
 fn png_size_mismatch_marks_entry_invalid() {
     let dir = TempDir::new();
     save_template(dir.path(), entry("vendor"), &image()).unwrap();
