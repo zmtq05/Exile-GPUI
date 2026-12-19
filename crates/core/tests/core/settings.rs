@@ -1886,6 +1886,33 @@ fn validate_conflict_marks_last_edited_only() {
 }
 
 #[test]
+fn tree_conflict_names_the_tree_key_past_a_default_only_shortcut() {
+    let mut pending = Settings::default();
+    pending.hotkeys.menu_widget = Some(Hotkey::parse("Q").unwrap());
+    pending.hotkeys.game_passive_tree = Hotkey::parse("Q").unwrap();
+    assert_eq!(
+        validate(&pending, None, resolve)
+            .iter()
+            .map(|e| (e.key, e.message.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            Some(SettingKey::GamePassiveTree),
+            "트리 도식의 Q과(와) 같은 키입니다"
+        )]
+    );
+    assert_eq!(
+        pending.hotkey_conflict(Game::Poe1, SettingKey::MenuWidget, resolve),
+        None
+    );
+    assert_eq!(
+        pending
+            .hotkey_conflict(Game::Poe1, SettingKey::GamePassiveTree, resolve)
+            .map(|conflict| conflict.label),
+        Some("트리 도식의 Q")
+    );
+}
+
+#[test]
 fn poe2_can_save_a_shortcut_using_a_poe1_tree_key() {
     let dir = TestDir::new();
     let file = dir.file();
