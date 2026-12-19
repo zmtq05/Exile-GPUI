@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 use std::thread;
 
 use anyhow::{Context, ensure};
-use dds::{ColorFormat, Decoder, Format, ImageViewMut};
+use dds::{ColorFormat, Decoder, Format, ImageViewMut, header::Header};
 use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
@@ -185,15 +185,19 @@ fn decode_sheet(path: &Path) -> anyhow::Result<RgbaImage> {
     let file_len = file.metadata()?.len();
     let mut decoder = Decoder::new(BufReader::new(file))?;
     ensure!(decoder.layout().is_texture(), "단일 DDS 텍스처가 아닙니다");
+    // UI 시트는 BC7, 아이템 그림(`Art/2DItems/`)은 압축하지 않은 RGBA다.
     ensure!(
-        decoder.format() == Format::BC7_UNORM,
+        matches!(decoder.format(), Format::BC7_UNORM | Format::R8G8B8A8_UNORM),
         "지원하지 않는 DDS 형식: {:?}",
         decoder.format()
     );
-    const DX10_HEADER_LEN: u64 = 148;
+    let header_len: u64 = match decoder.header() {
+        Header::Dx9(_) => 128,
+        Header::Dx10(_) => 148,
+    };
     let first_mip = decoder.surface_info().context("DDS 첫 밉이 없습니다")?;
     ensure!(
-        first_mip.data_len() <= file_len.saturating_sub(DX10_HEADER_LEN),
+        first_mip.data_len() <= file_len.saturating_sub(header_len),
         "DDS 첫 밉 데이터가 잘렸습니다"
     );
     let size = first_mip.size();
