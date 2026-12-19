@@ -774,8 +774,9 @@ RtDeadline ==
     /\ rt_long' = TRUE
     /\ UNCHANGED <<rt_key, rt_app_down, rt_press_while_down, rt_long_after_end>>
 
-\* Omni up (or reconcile_held_keys releasing it). Owned: after a deadline Long only
-\* Release; otherwise Short, or Long + trailing Release, or Immediate's Release.
+\* A received Omni key-up. Owned: after a deadline Long only Release; otherwise
+\* Short, or Long + trailing Release, or Immediate's Release. reconcile_held_keys
+\* resets the Omni state without sending Release and is not modelled here.
 RtRelease ==
     /\ RetryFrame
     /\ rt_key /= "up"
@@ -900,8 +901,9 @@ CalibrationSaveDoesNotRepeat == cal_last_emitted => cal_last_fresh
 
 HasEnd(s) == \E i \in 1..Len(s) : s[i] \in OmniEnd
 
-\* Once the consumed Omni key is up, its Short or Release is queued, retained, or has
-\* already cleared omni_down; the essence table never outlives the key.
+\* Once a received key-up ends the consumed Omni press, its Short or Release is queued,
+\* retained, or has already cleared omni_down: a received end event is never lost.
+\* The table may stay open while that end event waits in the queue or retry slots.
 OmniEndNotLost ==
     (rt_key /= "owned" /\ ~HasEnd(rt_queue) /\ ~HasEnd(rt_pending)) => ~rt_app_down
 
