@@ -275,7 +275,7 @@ impl SettingsWindow {
                                 item(
                                     "duplicate",
                                     menu::LIST_DUPLICATE,
-                                    enabled && !self.search_adding_list(),
+                                    enabled && !self.search_add_pending(),
                                     MenuPress::Click,
                                     false,
                                     search(SearchAction::DuplicateList(index)),
