@@ -516,6 +516,18 @@ fn missing_staged_asset_cannot_publish_pack() {
 }
 
 #[test]
+fn pack_from_assets_without_currency_icons_still_builds() {
+    // `-AssetsFrom`으로 화폐 그림을 뽑기 전의 에셋을 다시 쓰는 경우. 앱은 단위 이름을 적는다.
+    let repo = Repo::new();
+    for unit in ["chaos", "exalted", "divine"] {
+        fs::remove_file(repo.staging().join(format!("icons/currency_{unit}.png"))).unwrap();
+    }
+    let folder = repo.run().unwrap();
+    assert!(!folder.join("icons/currency_chaos.png").exists());
+    assert!(folder.join("icons/dir_7.png").is_file());
+}
+
+#[test]
 fn missing_asset_source_patch_cannot_publish_pack() {
     let repo = Repo::new();
     fs::remove_file(repo.staging().join(ASSETS_PATCH_PATH)).unwrap();
