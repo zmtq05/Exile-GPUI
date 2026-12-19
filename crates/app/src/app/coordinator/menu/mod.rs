@@ -25,7 +25,7 @@ use crate::{
     app::{
         MenuInput,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
-        pumps::{CopyNoticeInput, DebugRecording, sample_queued_foreground},
+        pumps::{CopyNoticeInput, DebugRecording, outdated_guide_retry, sample_queued_foreground},
         settings_door::{NativeSettings, SettingsGame, settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
         take_menu_input,
@@ -526,7 +526,9 @@ impl Coordinator {
                         Vec::new()
                     };
                     self.windows.notices.reconcile_copies(notices, completed);
-                    if let Some(notice) = outcome {
+                    if let Some(notice) = outcome
+                        && !outdated_guide_retry(notice.notice(), self.settings.guide.enabled)
+                    {
                         self.windows.notices.publish(notice);
                     }
                     continue;

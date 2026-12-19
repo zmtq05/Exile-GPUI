@@ -114,6 +114,10 @@ impl PublishedNotice {
         Self::new(notice, anchor)
     }
 
+    pub(crate) fn notice(&self) -> &UiNotice {
+        &self.notice
+    }
+
     pub fn key(&self) -> &str {
         &self.notice.key
     }
