@@ -856,6 +856,7 @@ impl SettingsWindow {
             || self.search.has_unsaved_changes()
             || !self.note_drafts.is_empty()
             || self.preset_draft.is_some()
+            || self.map_notes.has_unsaved_run_note(cx)
             || self.character.read(cx).has_unsaved_guide_name(cx)
     }
 
