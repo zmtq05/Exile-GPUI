@@ -460,8 +460,14 @@ pub(crate) fn guide_row_label(number: u8, label: &str) -> String {
     format!("{number}. {}", single_line(label))
 }
 
-fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f32) -> Div {
-    div()
+fn condition_toggle(
+    label: &'static str,
+    checked: bool,
+    writable: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let toggle = div()
         .flex()
         .items_center()
         .justify_between()
@@ -469,7 +475,12 @@ fn condition_toggle(label: &'static str, checked: bool, theme: &Theme, scale: f3
         .min_w_0()
         .gap(theme.px(theme::SETTINGS_GAP, scale))
         .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(widgets::settings_toggle(checked, theme, scale))
+        .child(widgets::settings_toggle(checked, theme, scale));
+    if writable {
+        widgets::settings_control_hover(toggle, false)
+    } else {
+        toggle
+    }
 }
 
 fn column() -> Div {
@@ -505,21 +516,18 @@ impl CharacterSettings {
         let state = session.active_state();
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
-            item.when(writable, |item| {
-                widgets::settings_control_hover(item, false)
-            })
-            .debug_selector(move || format!("character-condition-{id}"))
-            .id(id)
-            .when(writable, |item| {
-                item.on_click(cx.listener(move |view, click, _, cx| {
-                    if is_action_click(click)
-                        && view.model.read(cx).session.view_generation() == generation
-                    {
-                        view.draft = Some(conditions);
-                        cx.notify();
-                    }
-                }))
-            })
+            item.debug_selector(move || format!("character-condition-{id}"))
+                .id(id)
+                .when(writable, |item| {
+                    item.on_click(cx.listener(move |view, click, _, cx| {
+                        if is_action_click(click)
+                            && view.model.read(cx).session.view_generation() == generation
+                        {
+                            view.draft = Some(conditions);
+                            cx.notify();
+                        }
+                    }))
+                })
         };
         let button = |label: &'static str, event, enabled| {
             Self::action(
@@ -743,7 +751,7 @@ impl CharacterSettings {
                                             widgets::settings_gem_choice(
                                                 label.to_owned(),
                                                 selected,
-                                                false,
+                                                writable,
                                                 theme,
                                                 scale,
                                             ),
@@ -756,7 +764,7 @@ impl CharacterSettings {
             })
             .child(ruled_row(theme, scale).child(stage(
                 "league-start",
-                condition_toggle("리그 시작", draft.league_start, theme, scale),
+                condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
                 Conditions {
                     league_start: !draft.league_start,
                     ..draft
@@ -765,7 +773,7 @@ impl CharacterSettings {
             .when(session.guide_uses_optionals(), |section| {
                 section.child(ruled_row(theme, scale).child(stage(
                     "optionals",
-                    condition_toggle("선택사항", draft.optionals, theme, scale),
+                    condition_toggle("선택사항", draft.optionals, writable, theme, scale),
                     Conditions {
                         optionals: !draft.optionals,
                         ..draft
@@ -775,7 +783,7 @@ impl CharacterSettings {
             .when(poe1, |section| {
                 section.child(ruled_row(theme, scale).child(stage(
                     "library",
-                    condition_toggle("도서관", draft.library, theme, scale),
+                    condition_toggle("도서관", draft.library, writable, theme, scale),
                     Conditions {
                         library: !draft.library,
                         ..draft
