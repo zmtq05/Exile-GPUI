@@ -4,6 +4,7 @@ mod hotkeys_and_macros;
 mod maps_and_presets;
 mod search_and_menus;
 mod sections_and_guide;
+mod stash_ninja;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
 
@@ -198,8 +199,11 @@ fn open_with_slots(
             applied.borrow_mut().push(outcome.clone())
         })
         .detach();
+        // 게임 설정 파일이 있는 PC에서만 오는 이벤트라 기록하지 않는다.
         cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
-            sink.borrow_mut().push(event.clone())
+            if !matches!(event, SettingsEvent::GameKeysRead { .. }) {
+                sink.borrow_mut().push(event.clone())
+            }
         })
         .detach()
     });
@@ -308,7 +312,9 @@ impl Opened {
                 SettingsEvent::Changed(live) => Some(live.clone()),
                 SettingsEvent::Close
                 | SettingsEvent::Calibrate { .. }
-                | SettingsEvent::MapNote(_) => None,
+                | SettingsEvent::GameKeysRead { .. }
+                | SettingsEvent::MapNote(_)
+                | SettingsEvent::StashNinja(_) => None,
             })
             .collect()
     }

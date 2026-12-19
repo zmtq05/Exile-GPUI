@@ -90,7 +90,7 @@ impl TextInputClipboard {
         written
     }
 
-    pub(super) fn copy_text(text: String, cx: &mut App) -> impl Future<Output = bool> + use<> {
+    pub(crate) fn copy_text(text: String, cx: &mut App) -> impl Future<Output = bool> + use<> {
         let written = if let Some(io) = cx.try_global::<Self>() {
             Some(io.write(text, cx))
         } else {

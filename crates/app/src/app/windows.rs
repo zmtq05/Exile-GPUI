@@ -3,6 +3,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use exile_core::{
     detect::{CaptureContext, CaptureMethod},
+    game_config::GameKeys,
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into},
     state::AppState,
 };
@@ -33,6 +34,7 @@ const PANEL_CALIBRATE: usize = 3;
 pub(super) const PANEL_GUIDE_SELECT: usize = 4;
 pub(super) const PANEL_NOTEPAD: usize = 5;
 pub(super) const PANEL_NOTES: usize = 6;
+pub(super) const PANEL_QUICK_NOTE: usize = 7;
 const NOTES_GAP: i64 = 4;
 
 pub(super) fn notes_rect(
@@ -133,6 +135,7 @@ pub struct PanelVisibilityInput {
     pub acquire_open: bool,
     pub notepad_pinned: bool,
     pub has_pob_notes: bool,
+    pub quick_note: bool,
 }
 
 impl PanelVisibilityInput {
@@ -151,10 +154,11 @@ pub struct PanelVisibility {
     pub acquire: bool,
     pub notepad: bool,
     pub pob_notes: bool,
+    pub quick_note: bool,
 }
 
 impl PanelVisibility {
-    pub(super) fn window_flags(self) -> [bool; 7] {
+    pub(super) fn window_flags(self) -> [bool; 8] {
         [
             self.guide,
             self.debug,
@@ -163,6 +167,7 @@ impl PanelVisibility {
             self.guide_select,
             self.notepad,
             self.pob_notes,
+            self.quick_note,
         ]
     }
 
@@ -190,6 +195,7 @@ impl PanelVisibility {
             guide_select,
             notepad,
             pob_notes,
+            quick_note,
         ] = std::array::from_fn(|index| {
             let was_shown = previous[index];
             let shown = desired[index] && place(index, was_shown);
@@ -206,6 +212,7 @@ impl PanelVisibility {
             guide_select,
             notepad,
             pob_notes,
+            quick_note,
             acquire: self.acquire,
         }
     }
@@ -222,7 +229,35 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         acquire: visible && input.acquire_open,
         notepad: visible && input.notepad_pinned,
         pob_notes: visible && input.guide_open && input.has_pob_notes,
+        quick_note: visible && input.quick_note,
     }
+}
+
+/// 원본 빠른 메모처럼 게임 화면 위쪽 가운데에 글 길이만큼의 한 줄 창을 둔다.
+/// 창이 글자를 재지 않으므로 넓은 글자(한글·한자)는 넉넉히, 나머지는 반쯤으로 어림한다.
+pub(super) fn quick_note_rect(client: PhysicalRect, note: &str, font_size: u8) -> PhysicalRect {
+    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let text: u32 = note.chars().map(|c| if is_wide(c) { 19 } else { 11 }).sum();
+    let padding = crate::ui::notepad::QUICK_NOTE_PADDING as u32;
+    let width = scaled(text + 2 * padding).min(client.width);
+    let height = scaled(40).min(client.height);
+    clamp_into(
+        PhysicalRect {
+            x: client.x.saturating_add(((client.width - width) / 2) as i32),
+            y: client.y,
+            width,
+            height,
+        },
+        client,
+    )
+}
+
+fn is_wide(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6
+    )
 }
 
 fn notepad_rect(
@@ -294,14 +329,51 @@ fn notepad_rect(
     .expect("four notepad candidates")
 }
 
+/// 고정 메모 패널 안에서 메모마다 차지한 영역 중 페이지가 여럿인 메모의 것. `notes`는 메모마다
+/// (제목 포함 줄 수, 페이지가 여럿인지)다. 휠 훅이 순번으로 메모를 찾으므로 패널 밖으로 잘린
+/// 메모도 높이 0인 영역으로 자리를 지킨다. `scale`은 메모 창 자체의 DPI 배율이다.
+pub(super) fn notepad_page_rects(
+    panel: PhysicalRect,
+    notes: &[(usize, bool)],
+    font_size: u8,
+    scale: f32,
+) -> Vec<PhysicalRect> {
+    // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
+    // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
+    let device = |base: f32| {
+        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
+        ((logical * scale).abs() - 0.5).ceil()
+    };
+    let row = f64::from((device(20.) / scale * scale).ceil());
+    let pad = f64::from(device(8.));
+    let bottom = f64::from(panel.y) + f64::from(panel.height);
+    let mut top = f64::from(panel.y) + pad;
+    let mut rects = Vec::new();
+    for &(rows, paged) in notes {
+        let next = top + row * rows as f64;
+        if paged {
+            let (y, end) = (top.min(bottom), next.min(bottom));
+            rects.push(PhysicalRect {
+                x: panel.x,
+                y: y as i32,
+                width: panel.width,
+                height: (end - y).max(0.) as u32,
+            });
+        }
+        top = next;
+    }
+    rects
+}
+
 pub(super) struct Windows {
-    pub(super) hwnds: [Hwnd; 7],
+    pub(super) hwnds: [Hwnd; 8],
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) guide_preview: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
+    pub(super) quick_note: Option<String>,
     pub(super) select_size: (u32, u32),
     pub(super) notes_size: Option<PhysicalSize>,
     pub(super) menu_rect: PhysicalRect,
@@ -337,6 +409,11 @@ impl Windows {
                     width: 1,
                     height: 1,
                 }),
+            ),
+            PANEL_QUICK_NOTE => quick_note_rect(
+                client,
+                self.quick_note.as_deref().unwrap_or_default(),
+                self.font_size,
             ),
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
@@ -446,6 +523,8 @@ pub(super) struct Attached {
     pub(super) log_pump: Option<Task<()>>,
     pub(super) pumps: Vec<Task<()>>,
     pub(super) capture: Option<CaptureWorker>,
+    /// 지금 훅의 단축키 표를 만들 때 쓴 게임 설정 키.
+    pub(super) game_keys: GameKeys,
 }
 
 impl Attached {
@@ -644,6 +723,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quick_note_sits_at_the_top_center_and_grows_with_its_text() {
+        let client = PhysicalRect {
+            x: -800,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        let short = quick_note_rect(client, "포탈", 14);
+        assert_eq!((short.y, short.height), (100, 40));
+        assert_eq!(short.width, 2 * 19 + 24);
+        assert_eq!(short.x - client.x, (800 - short.width as i32) / 2);
+        let latin = quick_note_rect(client, "ab", 14);
+        assert!(latin.width < short.width);
+        let large = quick_note_rect(client, "포탈", 28);
+        assert_eq!((large.width, large.height), (2 * short.width, 80));
+        let long = quick_note_rect(client, &"가".repeat(100), 14);
+        assert_eq!((long.x, long.width), (client.x, client.width));
+        for quick_note in [false, true] {
+            let shown = panel_visibility(PanelVisibilityInput {
+                attached: true,
+                foreground: true,
+                quick_note,
+                ..Default::default()
+            });
+            assert_eq!(shown.quick_note, quick_note);
+        }
+        assert!(
+            !panel_visibility(PanelVisibilityInput {
+                attached: true,
+                quick_note: true,
+                ..Default::default()
+            })
+            .quick_note
+        );
+    }
+
+    #[test]
     fn pinned_notes_require_attach_and_foreground_and_never_hold_guide() {
         for attached in [false, true] {
             for foreground in [false, true] {
@@ -669,6 +785,55 @@ mod tests {
             }
             .holds_guide()
         );
+    }
+
+    #[test]
+    fn paged_note_wheel_areas_follow_the_pinned_rows_and_keep_their_order() {
+        let panel = PhysicalRect {
+            x: 24,
+            y: 124,
+            width: 300,
+            height: 200,
+        };
+        // 제목+2줄(한 페이지), 제목+3줄(여러 페이지), 패널 밖으로 잘린 여러 페이지 메모.
+        let rects = notepad_page_rects(panel, &[(3, false), (4, true), (5, true)], 14, 1.);
+        assert_eq!(
+            rects,
+            [
+                PhysicalRect {
+                    x: 24,
+                    y: 192,
+                    width: 300,
+                    height: 80
+                },
+                PhysicalRect {
+                    x: 24,
+                    y: 272,
+                    width: 300,
+                    height: 52
+                },
+            ]
+        );
+        let cut = notepad_page_rects(panel, &[(10, false), (2, true)], 14, 1.);
+        assert_eq!(cut[0].height, 0);
+    }
+
+    #[test]
+    fn paged_note_wheel_areas_add_rows_snapped_like_the_screen() {
+        let panel = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 2000,
+        };
+        // 글자 15px이면 줄 높이 21.43px는 화면에서 21px, 여백 8.57px는 9px이다.
+        let rects = notepad_page_rects(panel, &[(39, false), (2, true)], 15, 1.25);
+        assert_eq!(rects[0].y, 9 + 39 * 21);
+        assert_eq!(rects[0].height, 2 * 21);
+        // 글자 40px·배율 175%: 줄 높이 57px를 배율로 나눴다 곱하면 57을 조금 넘어 58px로 잰다.
+        let rects = notepad_page_rects(panel, &[(3, false), (2, true)], 40, 1.75);
+        assert_eq!(rects[0].y, 23 + 3 * 58);
+        assert_eq!(rects[0].height, 2 * 58);
     }
 
     #[test]
@@ -714,7 +879,8 @@ mod tests {
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), left.into());
         let windows = Windows {
-            hwnds: [Hwnd(0); 7],
+            hwnds: [Hwnd(0); 8],
+            quick_note: None,
             notices: NoticeWindows::default(),
             guide_size: PhysicalSize {
                 width: 440,

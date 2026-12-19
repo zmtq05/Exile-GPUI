@@ -624,7 +624,7 @@ fn short_before_200_long_at_200_only_once() {
         .on_key(ev(index, false, 101), true, Mode::Default, profile, || true)
         .unwrap();
     assert!(up.consume);
-    assert_eq!(up.action, None);
+    assert_eq!(up.action, Some(omni_action(ActionPhase::Release)));
     assert_eq!(d.next_deadline(101), None);
 }
 

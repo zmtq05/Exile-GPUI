@@ -23,14 +23,28 @@ fn path_text(settings: &Settings, key: SettingKey) -> String {
     }
 }
 
-fn ninja_texts(s: &Settings) -> [(SettingKey, String); 5] {
+fn ninja_texts(s: &Settings) -> [(SettingKey, String); 10] {
     let r = &s.rune_ninja;
     [
         (RuneNinjaLeague, r.league.clone()),
         (StashNinjaLeague, s.stash_ninja.league.clone()),
+        (StashNinjaLeaguePoe1, s.stash_ninja.league_poe1.clone()),
         (RuneNinjaColorHigh, r.color_high.clone()),
         (RuneNinjaColorStack, r.color_stack.clone()),
         (RuneNinjaColorUnknown, r.color_unknown.clone()),
+        (StashNinjaTextColor, s.stash_ninja.text_color.clone()),
+        (
+            StashNinjaBackgroundColor,
+            s.stash_ninja.background_color.clone(),
+        ),
+        (
+            StashNinjaBookmarkTextColor,
+            s.stash_ninja.bookmark_text_color.clone(),
+        ),
+        (
+            StashNinjaBookmarkBackgroundColor,
+            s.stash_ninja.bookmark_background_color.clone(),
+        ),
     ]
 }
 
@@ -129,7 +143,7 @@ pub(super) struct DeletedMacroRow {
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     paths: [EditInput; PATHS.len()],
-    ninja_texts: [EditInput; 5],
+    ninja_texts: [EditInput; 10],
     list_drafts: [EditInput; 3],
     timings: [EditInput; TIMINGS.len()],
     other_numbers: [EditInput; OTHER_NUMBERS.len()],
@@ -338,7 +352,10 @@ impl SettingsEdits {
         self.field_mut(RuneNinjaFontSize)
             .reset(font_size.to_string(), cx);
         for (key, text) in ninja_texts(self.pending.pending()) {
-            if !matches!(key, RuneNinjaLeague | StashNinjaLeague) {
+            if !matches!(
+                key,
+                RuneNinjaLeague | StashNinjaLeague | StashNinjaLeaguePoe1
+            ) {
                 self.set(key, PendingValue::Text(text.clone()));
                 self.field_mut(key).reset(text, cx);
             }

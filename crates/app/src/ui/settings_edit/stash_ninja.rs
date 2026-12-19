@@ -1,70 +1,636 @@
-use super::SettingsWindow;
+use super::{SettingsWindow, rows::edit_button};
 use crate::ui::{
+    pending_settings::PendingValue,
+    settings_window::{ButtonPress, InputPress, SettingsEvent},
+    text_input::TextInput,
     theme::{self, Theme},
     widgets,
 };
-use exile_core::settings::SettingKey::*;
-use gpui::{Context, Div, div, prelude::*};
+use exile_core::{
+    game::Game,
+    rune_ninja::parse_hex_rgb,
+    settings::{SettingKey::*, StashNinjaSettings},
+    stash_ninja::{
+        Profile,
+        config::{Config, Edit, Field, ProfileText, Scope},
+    },
+};
+use gpui::{Context, Div, Entity, Subscription, div, prelude::*};
+
+/// 상류 프로필 입력란의 순서: 단위, 상한, 하한.
+const FIELDS: [(Field, &str); 3] = [
+    (Field::Unit, "단위 (c, e, d, %)"),
+    (Field::Top, "상한"),
+    (Field::Bot, "하한"),
+];
+
+/// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
+/// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
+pub(in crate::ui::settings_window) struct StashPage {
+    /// 앱이 아직 설정 파일을 읽지 않았거나 읽지 못했으면 `None`이고 고칠 수 없다.
+    config: Option<Config>,
+    /// 설정 파일을 읽지 못한 까닭.
+    error: Option<String>,
+    /// 열린 탭과 지금 칸 간격.
+    tab: Option<(String, i32)>,
+    /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
+    scope: Option<Scope>,
+    inputs: Vec<ProfileInput>,
+    /// 칸마다 앱이 아직 반영을 알리지 않은 마지막으로 보낸 값. 빠르게 되돌린 입력도 보내려고
+    /// 저장값 대신 이것과 견준다. 앱의 반영 응답이 오면 비우고 입력과 다시 맞춘다.
+    sent: [Option<Profile>; 5],
+}
+
+struct ProfileInput {
+    index: usize,
+    field: Field,
+    entity: Entity<TextInput>,
+    _observer: Subscription,
+}
+
+impl StashPage {
+    pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
+        let inputs = (0..5)
+            .flat_map(|index| FIELDS.map(|(field, _)| (index, field)))
+            .map(|(index, field)| {
+                let entity = cx.new(|cx| TextInput::new("", cx));
+                let observer = cx.observe(&entity, move |view, _, cx| {
+                    view.stash_profile_typed(index, cx);
+                });
+                ProfileInput {
+                    index,
+                    field,
+                    entity,
+                    _observer: observer,
+                }
+            })
+            .collect();
+        Self {
+            config: None,
+            error: None,
+            tab: None,
+            scope: None,
+            inputs,
+            sent: [None; 5],
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn inputs(
+        &self,
+    ) -> impl Iterator<Item = &Entity<TextInput>> {
+        self.inputs.iter().map(|input| &input.entity)
+    }
+
+    fn scope(&self) -> Option<Scope> {
+        let config = self.config.as_ref()?;
+        if config.use_global {
+            Some(Scope::Global)
+        } else {
+            self.tab.as_ref().map(|(id, _)| Scope::Tab(id.clone()))
+        }
+    }
+
+    /// 한 프로필 칸의 세 입력란 글.
+    fn text(&self, index: usize, cx: &gpui::App) -> ProfileText {
+        let mut text = ProfileText::default();
+        for input in self.inputs.iter().filter(|i| i.index == index) {
+            text.set(input.field, input.entity.read(cx).text().to_owned());
+        }
+        text
+    }
+
+    /// 프로필 단위 검사가 게임마다 다르다(PoE1은 엑잘이 없다).
+    fn game(&self) -> Game {
+        self.config.as_ref().map_or(Game::Poe2, |c| c.game)
+    }
+
+    fn profiles(&self, scope: &Scope) -> Option<[Profile; 5]> {
+        let config = self.config.as_ref()?;
+        Some(match scope {
+            Scope::Global => config.global,
+            Scope::Tab(id) => config.tab(id).profiles,
+        })
+    }
+}
+
+/// 설정 창에 보일 탭 이름.
+fn tab_label(id: &str) -> &str {
+    match id {
+        "currency1" => "화폐",
+        "runes1" => "룬 1",
+        "runes2" => "룬 2",
+        "soulcores" => "영혼핵",
+        "idols" => "우상",
+        "essences" => "에센스",
+        "breach" => "균열",
+        "delirium" => "환영",
+        "ritual" => "의식",
+        "expedition" => "탐험",
+        "abyss" => "심연",
+        "fragments" => "조각",
+        other => other,
+    }
+}
 
 impl SettingsWindow {
-    /// 상류 `stash-ninja` 설정의 [settings] 칸. 탭별 간격·프로필은 다음 단계에서 붙인다.
+    /// 프로필 입력란. `index`는 0부터 센다.
+    pub fn stash_profile_input(&self, index: usize, field: Field) -> Option<&Entity<TextInput>> {
+        self.stash
+            .inputs
+            .iter()
+            .find(|i| i.index == index && i.field == field)
+            .map(|i| &i.entity)
+    }
+
+    /// 앱이 반영한 탭 설정. `Ok(None)`은 아직 읽지 않았고 `Err`는 읽지 못했다.
+    /// `tab`은 열렸거나 게임 창이 뒤로 가서 접힌 탭과 지금 간격이다.
+    pub fn set_stash_config(
+        &mut self,
+        config: Result<Option<Config>, String>,
+        tab: Option<(String, i32)>,
+        cx: &mut Context<Self>,
+    ) {
+        let (config, error) = match config {
+            Ok(config) => (config, None),
+            Err(e) => (None, Some(e)),
+        };
+        let page = &mut self.stash;
+        if page.config == config && page.error == error && page.tab == tab {
+            return;
+        }
+        let config_changed = page.config != config;
+        page.config = config;
+        page.error = error;
+        page.tab = tab;
+        page.sent = [None; 5];
+        let scope = page.scope();
+        if scope == page.scope {
+            // 보낸 뒤 더 고친 입력이 반영과 다르면 다시 보낸다.
+            if config_changed {
+                for index in 0..5 {
+                    self.stash_profile_typed(index, cx);
+                }
+            }
+        } else {
+            page.scope = scope.clone();
+            let profiles = scope.as_ref().and_then(|s| page.profiles(s));
+            for input in &page.inputs {
+                let text = profiles
+                    .map(|p| ProfileText::of(&p[input.index]).get(input.field).to_owned())
+                    .unwrap_or_default();
+                input
+                    .entity
+                    .update(cx, |entity, cx| entity.set_text(text, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
+    /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 세 칸을 함께 보낸다.
+    /// 입력과 반영 응답 모두 여기서 보낸다. 그 칸의 입력란 중 하나라도 입력기 조합 중이면
+    /// 확정되지 않은 글을 보내지 않고, 조합이 끝나 입력란이 다시 알릴 때 보낸다.
+    fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
+        let page = &self.stash;
+        let Some(scope) = page.scope.clone() else {
+            return;
+        };
+        if page
+            .inputs
+            .iter()
+            .any(|i| i.index == index && i.entity.read(cx).is_composing())
+        {
+            return;
+        }
+        let text = page.text(index, cx);
+        let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
+        if let Some(profile) = text.parse(page.game())
+            && last != Some(profile)
+        {
+            self.stash.sent[index] = Some(profile);
+            cx.emit(SettingsEvent::StashNinja(Edit::Profile {
+                scope,
+                index,
+                text,
+            }));
+        }
+        cx.notify();
+    }
+
+    fn stash_edit_button(
+        &self,
+        label: &'static str,
+        id: &'static str,
+        edit: Edit,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        edit_button(
+            label,
+            id.into(),
+            true,
+            cx.global::<Theme>(),
+            scale,
+            cx,
+            move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
+        )
+    }
+
+    fn stash_toggle(
+        &self,
+        id: &'static str,
+        checked: bool,
+        edit: Edit,
+        cx: &Context<Self>,
+        scale: f32,
+    ) -> gpui::Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        Self::bind_button(
+            widgets::settings_control_hover(widgets::settings_toggle(checked, theme, scale), false)
+                .id(id)
+                .debug_selector(move || format!("{id}:{checked}")),
+            true,
+            ButtonPress::Left,
+            cx,
+            move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
+        )
+    }
+
+    fn stash_row(
+        &self,
+        label: &'static str,
+        control: impl IntoElement,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(self.setting_label(label, None, theme, scale))
+                .child(control),
+        )
+    }
+
+    fn stash_note(text: &'static str, theme: &Theme, scale: f32) -> Div {
+        widgets::settings_card_row(theme, scale)
+            .child(widgets::settings_secondary(theme, scale).child(text))
+    }
+
+    /// 상류 `Settings_stash_profiles`: 다섯 칸마다 단위, 상한, 하한.
+    fn stash_profiles(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let page = &self.stash;
+        let texts: Vec<_> = (0..5).map(|i| page.text(i, cx)).collect();
+        let width = theme.px(64., scale);
+        let label_width = theme.px(110., scale);
+        let cell = |input: &ProfileInput| {
+            let valid = !texts[input.index].invalid(input.field, page.game());
+            let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
+            let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
+            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
+            div().w(width).flex().debug_selector(move || name).child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .border_1()
+                    .border_color(if valid {
+                        theme::SETTINGS_CONTROL_BORDER
+                    } else {
+                        theme::DANGER
+                    })
+                    .debug_selector(move || state)
+                    .child(
+                        widgets::input_with_placeholder(input.entity.clone(), None, theme, scale)
+                            .capture_any_mouse_down(Self::input_press(
+                                &input.entity,
+                                InputPress::Left,
+                                cx,
+                            )),
+                    ),
+            )
+        };
+        let header = div()
+            .flex()
+            .gap(theme.px(6., scale))
+            .child(div().w(label_width).child("프로필"))
+            .children((1..=5).map(|n| div().w(width).flex().justify_center().child(n.to_string())));
+        let game = page.game();
+        let rows = FIELDS.map(|(field, label)| {
+            // 상류 PoE1 프로필은 엑잘 단위를 받지 않는다.
+            let label = match (field, game) {
+                (Field::Unit, Game::Poe1) => "단위 (c, d, %)",
+                _ => label,
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(6., scale))
+                .child(div().w(label_width).child(label))
+                .children(page.inputs.iter().filter(|i| i.field == field).map(cell))
+        });
+        widgets::settings_card_row(theme, scale).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.px(4., scale))
+                .child(header)
+                .children(rows)
+                .child(widgets::settings_secondary(theme, scale).child(
+                    "단위를 비우면 그 프로필은 꺼집니다. 오버레이에서 숫자키 1~5로 프로필을 고릅니다.",
+                )),
+        )
+    }
+
+    /// 상류 `Settings_stash`의 아래쪽: 공통 프로필과 열린 탭 설정. 고치는 즉시 반영한다.
+    fn stash_tab_settings(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
+        let page = &self.stash;
+        if let Some(error) = &page.error {
+            return card(vec![
+                widgets::settings_card_row(theme, scale)
+                    .debug_selector(|| "stash-config-failed".into())
+                    .child(widgets::settings_secondary(theme, scale).child(format!(
+                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. ({error})"
+                    ))),
+            ]);
+        }
+        let Some(config) = &page.config else {
+            return card(vec![
+                Self::stash_note(
+                    "게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "stash-config-unloaded".into()),
+            ]);
+        };
+        let global = self.stash_toggle(
+            "stash-use-global",
+            config.use_global,
+            Edit::UseGlobal(!config.use_global),
+            cx,
+            scale,
+        );
+        let mut common = vec![self.stash_row("모든 탭에 공통 프로필 쓰기", global, scale, cx)];
+        if config.use_global {
+            common.push(self.stash_profiles(scale, cx));
+        }
+        let mut tab_rows = Vec::new();
+        match &page.tab {
+            None => tab_rows.push(
+                Self::stash_note(
+                    "열린 탭: 없음. 창고 탭의 아이템 위에서 Omni 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "stash-tab-none".into()),
+            ),
+            Some((id, gap)) => {
+                let tab = config.tab(id);
+                tab_rows.push(
+                    widgets::settings_card_row(theme, scale)
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("stash-tab:{id}")
+                        })
+                        .child(format!("열린 탭: {}", tab_label(id))),
+                );
+                let gap = *gap;
+                let step = |label, name, wider| {
+                    self.stash_edit_button(
+                        label,
+                        name,
+                        Edit::Gap {
+                            tab: id.clone(),
+                            wider,
+                        },
+                        scale,
+                        cx,
+                    )
+                };
+                let stepper = widgets::number_stepper(
+                    step("-", "stash-gap-minus", false),
+                    widgets::settings_stepper_value(theme, scale)
+                        .debug_selector(move || format!("stash-gap:{gap}"))
+                        .child(gap.to_string()),
+                    step("+", "stash-gap-plus", true),
+                    theme,
+                    scale,
+                );
+                tab_rows.push(self.stash_row(
+                    "칸 간격 (px)",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(6., scale))
+                        .child(stepper)
+                        .child(self.stash_edit_button(
+                            "기본값",
+                            "stash-gap-reset",
+                            Edit::GapReset(id.clone()),
+                            scale,
+                            cx,
+                        )),
+                    scale,
+                    cx,
+                ));
+                tab_rows.push(Self::stash_note(
+                    "간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다.",
+                    theme,
+                    scale,
+                ));
+                let folder = self.stash_toggle(
+                    "stash-in-folder",
+                    tab.in_folder,
+                    Edit::Folder(id.clone()),
+                    cx,
+                    scale,
+                );
+                tab_rows.push(self.stash_row("폴더 안의 탭", folder, scale, cx));
+                let bookmarking = self.stash_toggle(
+                    "stash-bookmarking",
+                    tab.bookmarking,
+                    Edit::Bookmarking(id.clone()),
+                    cx,
+                    scale,
+                );
+                tab_rows.push(self.stash_row("북마크", bookmarking, scale, cx));
+                if tab.bookmarking {
+                    tab_rows.push(Self::stash_note(
+                        "칸 위에서 Space로 더하고 왼쪽 Alt로 뺍니다. Shift나 Ctrl과 1~5로 묶음을 고르고, 목록의 정규식 칸을 누르면 검색어를 복사합니다.",
+                        theme,
+                        scale,
+                    ));
+                }
+                if !config.use_global {
+                    tab_rows.push(self.stash_profiles(scale, cx));
+                }
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(card(common))
+            .child(card(tab_rows))
+    }
+
+    /// 상류 `stash-ninja` 설정. 위쪽은 저장해야 반영되는 설정이고, 아래쪽 탭 설정은 즉시 반영한다.
     pub(in crate::ui::settings_window) fn stash_section(
         &self,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        if self.poe1 {
-            return widgets::settings_card_row(theme, scale)
-                .debug_selector(|| "stash-poe2-only".into())
-                .child("PoE2 전용 기능입니다.");
-        }
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = s.enabled;
-        let league = if enabled {
-            self.text_field(
-                StashNinjaLeague,
-                Some("비우면 활성 리그 자동 선택"),
-                scale,
-                cx,
-            )
+        let ready = enabled && !self.edits.is_saving();
+        let field = |key, placeholder| {
+            if enabled {
+                self.text_field(key, placeholder, scale, cx)
+            } else {
+                div().flex_1().min_w_0().child(widgets::read_only_field(
+                    self.edit_input(key)
+                        .expect("입력 칸")
+                        .read(cx)
+                        .text()
+                        .to_owned(),
+                    theme,
+                    scale,
+                ))
+            }
+        };
+        // 설정 파일은 두 게임이 함께 쓰므로 리그는 게임마다 따로 고른다.
+        let league = if self.poe1 {
+            StashNinjaLeaguePoe1
         } else {
-            div().flex_1().min_w_0().child(widgets::read_only_field(
-                self.edit_input(StashNinjaLeague)
-                    .expect("리그 입력 칸")
-                    .read(cx)
-                    .text()
-                    .to_owned(),
-                theme,
-                scale,
-            ))
+            StashNinjaLeague
         };
         let mut rows = vec![self.field_row(
-            StashNinjaLeague,
-            Some(StashNinjaLeague.label()),
             league,
+            Some(league.label()),
+            field(league, Some("비우면 활성 리그 자동 선택")),
             scale,
             cx,
         )];
-        rows.extend(
-            [
-                (StashNinjaControllerMode, s.controller_mode),
-                (StashNinjaHistory, s.history),
-                (StashNinjaShowExalt, s.show_exalt),
-            ]
-            .map(|(key, value)| {
-                self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
-            }),
-        );
+        let mut toggles = vec![
+            (StashNinjaControllerMode, s.controller_mode),
+            (StashNinjaHistory, s.history),
+        ];
+        // 상류 PoE1은 엑잘 환산을 보이지 않는다.
+        if !self.poe1 {
+            toggles.push((StashNinjaShowExalt, s.show_exalt));
+        }
+        rows.extend(toggles.into_iter().map(|(key, value)| {
+            self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
+        }));
+        let mut display = vec![
+            self.field_row(
+                StashNinjaFontSize,
+                Some(super::STASH_FONT.label),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .child(self.number_control(&super::STASH_FONT, enabled, scale, cx))
+                    .child(edit_button(
+                        "앱 글자 크기",
+                        "stash-font-reset".into(),
+                        ready && s.font_size != 0,
+                        theme,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            this.edits.set(StashNinjaFontSize, PendingValue::Number(0));
+                            this.edits
+                                .field_mut(StashNinjaFontSize)
+                                .reset("0".into(), cx);
+                            cx.notify();
+                        },
+                    )),
+                scale,
+                cx,
+            ),
+        ];
+        let defaults = StashNinjaSettings::default();
+        let mut colors = vec![
+            (StashNinjaTextColor, &s.text_color, defaults.text_color),
+            (
+                StashNinjaBackgroundColor,
+                &s.background_color,
+                defaults.background_color,
+            ),
+        ];
+        // 상류처럼 북마크를 켠 탭이 있을 때만 북마크 색을 보인다.
+        if self
+            .stash
+            .config
+            .as_ref()
+            .is_some_and(Config::any_bookmarking)
+        {
+            colors.extend([
+                (
+                    StashNinjaBookmarkTextColor,
+                    &s.bookmark_text_color,
+                    defaults.bookmark_text_color,
+                ),
+                (
+                    StashNinjaBookmarkBackgroundColor,
+                    &s.bookmark_background_color,
+                    defaults.bookmark_background_color,
+                ),
+            ]);
+        }
+        for (key, value, default) in colors {
+            display.push(
+                self.field_row(
+                    key,
+                    Some(key.label()),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(6., scale))
+                        .w(theme.px(215., scale))
+                        .child(
+                            div()
+                                .size(theme.px(18., scale))
+                                .flex_shrink_0()
+                                .rounded(theme.px(3., scale))
+                                .bg(gpui::rgb(parse_hex_rgb(value).unwrap_or_default())),
+                        )
+                        .child(field(key, Some("RRGGBB")))
+                        .child(edit_button(
+                            "기본값",
+                            format!("stash-reset-{}", key.name()),
+                            ready,
+                            theme,
+                            scale,
+                            cx,
+                            move |this, cx| {
+                                this.edits.field_mut(key).reset(default.clone(), cx);
+                                this.edits.set(key, PendingValue::Text(default.clone()));
+                                cx.notify();
+                            },
+                        )),
+                    scale,
+                    cx,
+                ),
+            );
+        }
+        let dim = |card: Div| {
+            card.flex_shrink_0()
+                .when(!enabled, |card| card.opacity(0.55))
+        };
         div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(self.module_switch(StashNinjaEnabled, enabled, scale, cx))
-            .child(
-                widgets::settings_card_rows(rows, theme, scale)
-                    .flex_shrink_0()
-                    .when(!enabled, |card| card.opacity(0.55)),
-            )
+            .child(dim(widgets::settings_card_rows(rows, theme, scale)))
+            .child(dim(widgets::settings_card_rows(display, theme, scale)))
+            .when(self.edits.pending.base().stash_ninja.enabled, |section| {
+                section.child(self.stash_tab_settings(scale, cx))
+            })
     }
 }

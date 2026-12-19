@@ -4,7 +4,7 @@ use exile_core::{
     state::store::utc_civil,
 };
 use exile_platform::{
-    Hwnd,
+    Hwnd, WgcTiming,
     capture::{Capturer, hdr_active},
     game,
 };
@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 pub struct DetectTarget {
@@ -67,6 +67,13 @@ const WORKER_STOPPED: &str = "화면 캡처 작업자가 멈췄습니다";
 
 pub trait CaptureSource: 'static {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String>;
+    fn capture_with_timing(
+        &mut self,
+        region: PhysicalRect,
+        _timing: Option<&mut WgcTiming>,
+    ) -> Result<Image, String> {
+        self.capture(region)
+    }
     fn client_size(&mut self) -> Result<(u32, u32), String>;
 }
 
@@ -85,10 +92,21 @@ impl WgcSource {
 }
 impl CaptureSource for WgcSource {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String> {
+        self.capture_with_timing(region, None)
+    }
+    fn capture_with_timing(
+        &mut self,
+        region: PhysicalRect,
+        timing: Option<&mut WgcTiming>,
+    ) -> Result<Image, String> {
         if self.capturer.is_none() {
             self.capturer = Some(Capturer::new().map_err(|error| error.to_string())?);
         }
-        let result = self.capturer.as_mut().unwrap().capture(self.hwnd, region);
+        let result = self
+            .capturer
+            .as_mut()
+            .unwrap()
+            .capture_with_timing(self.hwnd, region, timing);
         if result.as_ref().is_err_and(|error| error.is_device_lost()) {
             self.capturer = None;
         }
@@ -115,8 +133,31 @@ pub fn current_context(
     })
 }
 
+struct Request {
+    id: u64,
+    job: CaptureJob,
+    pressed_at: Option<u32>,
+}
+
+#[derive(Default)]
+struct OmniTiming {
+    capture: Option<Duration>,
+    wgc: WgcTiming,
+    search: Option<Duration>,
+}
+
+impl OmniTiming {
+    fn report(&self, status: &str, key_to_result_ms: u32) {
+        let us =
+            |d: Option<Duration>| d.map_or_else(|| "na".to_owned(), |d| d.as_micros().to_string());
+        log::trace!(target: "exile_perf::omni",
+            "status={status} key_to_result_ms={key_to_result_ms} capture_us={} frame_select_us={} read_region_us={} search_us={}",
+            us(self.capture), us(self.wgc.frame_select), us(self.wgc.read_region), us(self.search));
+    }
+}
+
 pub struct CaptureWorker {
-    queue: async_channel::Sender<(u64, CaptureJob)>,
+    queue: async_channel::Sender<Request>,
     done: async_channel::Sender<(u64, CaptureResult)>,
     stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -133,7 +174,7 @@ impl CaptureWorker {
         let worker = thread::spawn(move || {
             struct Pending<'a> {
                 in_flight: Option<u64>,
-                rx: &'a async_channel::Receiver<(u64, CaptureJob)>,
+                rx: &'a async_channel::Receiver<Request>,
                 done: &'a async_channel::Sender<(u64, CaptureResult)>,
             }
             impl Drop for Pending<'_> {
@@ -150,8 +191,8 @@ impl CaptureWorker {
                     if let Some(id) = self.in_flight {
                         fail(id);
                     }
-                    while let Ok((id, _)) = self.rx.try_recv() {
-                        fail(id);
+                    while let Ok(request) = self.rx.try_recv() {
+                        fail(request.id);
                     }
                 }
             }
@@ -161,17 +202,55 @@ impl CaptureWorker {
                 done: &worker_done,
             };
             let mut source = factory();
-            while let Ok((id, job)) = requests.recv_blocking() {
+            while let Ok(Request {
+                id,
+                job,
+                pressed_at,
+            }) = requests.recv_blocking()
+            {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
                 pending.in_flight = Some(id);
-                let result = perform(&mut source, job, &stop);
+                let mut timing = pressed_at
+                    .filter(|_| {
+                        matches!(&job, CaptureJob::Detect { .. })
+                            && log::log_enabled!(target: "exile_perf::omni", log::Level::Trace)
+                    })
+                    .map(|at| (at, OmniTiming::default()));
+                let result = perform(&mut source, job, &stop, timing.as_mut().map(|(_, t)| t));
                 pending.in_flight = None;
-                let Some(result) = result else {
-                    break;
+                let sample = timing.map(|(at, timing)| {
+                    (
+                        timing,
+                        exile_core::input::elapsed_ticks(at, exile_platform::hook::tick_ms()),
+                    )
+                });
+                let (sent, status) = match result {
+                    Some(result) => {
+                        let status = if sample.is_some() {
+                            match &result {
+                                CaptureResult::Detected { .. } | CaptureResult::RuneNinja(_) => {
+                                    Some("match")
+                                }
+                                CaptureResult::NoMatch => Some("no_match"),
+                                CaptureResult::Error(_) => Some("error"),
+                                CaptureResult::FullClient(_) => None,
+                            }
+                        } else {
+                            None
+                        };
+                        match worker_done.send_blocking((id, result)) {
+                            Ok(()) => (true, status),
+                            Err(_) => (false, Some("receiver_closed")),
+                        }
+                    }
+                    None => (false, Some("cancelled")),
                 };
-                if worker_done.send_blocking((id, result)).is_err() {
+                if let Some(((timing, ms), status)) = sample.zip(status) {
+                    timing.report(status, ms);
+                }
+                if !sent {
                     break;
                 }
             }
@@ -187,7 +266,18 @@ impl CaptureWorker {
         )
     }
     pub fn submit(&self, id: u64, job: CaptureJob) {
-        if self.queue.try_send((id, job)).is_err() {
+        self.submit_with_omni_press(id, job, None);
+    }
+    pub(crate) fn submit_with_omni_press(&self, id: u64, job: CaptureJob, pressed_at: Option<u32>) {
+        if self
+            .queue
+            .try_send(Request {
+                id,
+                job,
+                pressed_at,
+            })
+            .is_err()
+        {
             let _ = self
                 .done
                 .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
@@ -215,6 +305,7 @@ fn perform(
     source: &mut impl CaptureSource,
     job: CaptureJob,
     stop: &AtomicBool,
+    mut timing: Option<&mut OmniTiming>,
 ) -> Option<CaptureResult> {
     match job {
         CaptureJob::FullClient => {
@@ -253,7 +344,12 @@ fn perform(
             if stop.load(Ordering::Acquire) {
                 return None;
             }
-            let result = source.capture(bounds);
+            let capturing = timing.as_ref().map(|_| Instant::now());
+            let result =
+                source.capture_with_timing(bounds, timing.as_deref_mut().map(|t| &mut t.wgc));
+            if let Some((timing, start)) = timing.as_deref_mut().zip(capturing) {
+                timing.capture = Some(start.elapsed());
+            }
             if stop.load(Ordering::Acquire) {
                 return None;
             }
@@ -272,13 +368,18 @@ fn perform(
                     y: target.rect.y - bounds.y,
                     ..target.rect
                 });
+                let searching = timing.as_ref().map(|_| Instant::now());
                 let found = if let Some(local) = local {
-                    match find_in(&target.template, &frame, local, tolerance) {
-                        Ok(found) => found,
-                        Err(error) => return Some(CaptureResult::Error(error.to_string())),
-                    }
+                    find_in(&target.template, &frame, local, tolerance)
                 } else {
-                    find(&target.template, &frame, tolerance)
+                    Ok(find(&target.template, &frame, tolerance))
+                };
+                if let Some((timing, start)) = timing.as_deref_mut().zip(searching) {
+                    *timing.search.get_or_insert(Duration::ZERO) += start.elapsed();
+                }
+                let found = match found {
+                    Ok(found) => found,
+                    Err(error) => return Some(CaptureResult::Error(error.to_string())),
                 };
                 if found.is_some() {
                     if let Some((rect, controller_mode)) = target.rune_rect(client_size) {
@@ -406,6 +507,7 @@ fn detect_crops_runeshaping_from_one_frame() {
                 save_failed: None,
             },
             &AtomicBool::new(false),
+            None,
         )
         .unwrap();
         assert_eq!(source.calls, 1);
@@ -420,3 +522,6 @@ fn detect_crops_runeshaping_from_one_frame() {
         assert_eq!(capture.image, expected);
     }
 }
+
+#[cfg(test)]
+mod timing_tests;

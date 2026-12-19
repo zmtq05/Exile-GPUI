@@ -46,6 +46,15 @@ pub mod capture {
         ) -> Result<Image, CaptureError> {
             match self.never {}
         }
+
+        pub fn capture_with_timing(
+            &mut self,
+            _hwnd: Hwnd,
+            _region: PhysicalRect,
+            _timing: Option<&mut crate::WgcTiming>,
+        ) -> Result<Image, CaptureError> {
+            match self.never {}
+        }
     }
 
     pub fn hdr_active(_hwnd: Hwnd) -> Result<bool, CaptureError> {
@@ -333,6 +342,18 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn set_links_cover(&self, _rect: Option<PhysicalRect>) {
+            match self.never {}
+        }
+
+        pub fn set_essence_cover(&self, _rect: Option<PhysicalRect>) {
+            match self.never {}
+        }
+
+        pub fn set_notepad_wheel(&self, _pages: Vec<PhysicalRect>) {
+            match self.never {}
+        }
+
         pub fn prepare_item_menu(&self, _id: u64) {
             match self.never {}
         }
@@ -366,6 +387,10 @@ pub mod hook {
         }
 
         pub fn clear_escape_menu(&self) {
+            match self.never {}
+        }
+
+        pub fn watch_stash_keys(&self, _keys: crate::hook::StashKeys) {
             match self.never {}
         }
 

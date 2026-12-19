@@ -193,7 +193,12 @@ fn wgc_second_capture_without_change_succeeds() {
     let window = TestWindow::new(true);
     let mut capturer = Capturer::new().unwrap();
     assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
-    assert_quadrants(&capturer.capture(window.hwnd(), REGION).unwrap(), 0);
+    let mut timing = exile_platform::WgcTiming::default();
+    let frame = capturer
+        .capture_with_timing(window.hwnd(), REGION, Some(&mut timing))
+        .unwrap();
+    assert_quadrants(&frame, 0);
+    assert!(timing.frame_select.is_some() && timing.read_region.is_some());
 }
 
 #[test]

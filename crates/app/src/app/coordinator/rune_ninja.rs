@@ -7,7 +7,7 @@ use crate::{
     },
     session::{NoticeLevel, UiNotice},
 };
-use exile_core::{http_identity, rune_ninja::PriceIndex};
+use exile_core::{game::Game, http_identity, rune_ninja::PriceIndex};
 use gpui::AsyncApp;
 impl Coordinator {
     pub(super) fn rune_target(&self) -> Option<Target> {
@@ -68,7 +68,7 @@ impl Coordinator {
                 let result = (|| {
                     let agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))
                         .map_err(|e| e.to_string())?;
-                    match economy::fetch_leagues(&agent) {
+                    match economy::fetch_leagues(Game::Poe2, &agent) {
                         Ok(fetched) if !fetched.is_empty() => leagues = fetched,
                         Ok(_) => log::warn!("poe.ninja: 빈 리그 목록"),
                         Err(e) => log::warn!("poe.ninja: {e}"),

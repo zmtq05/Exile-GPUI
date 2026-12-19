@@ -6,18 +6,29 @@ use exile_core::{
 use gpui::{prelude::*, *};
 
 use super::{SettingsWindow, TextInput, context_menu::MenuTarget};
-use crate::copy::{action, menu};
+use crate::copy::{action, feature, menu};
 use crate::ui::{
     text_input::TextInputEvent,
     theme::{self, Theme},
     widgets::{self, ButtonKind},
 };
 
+const QUICK_NOTE_NEEDS_APPLY: &str =
+    "메모장을 켠 설정을 먼저 적용해야 빠른 메모가 게임 위에 보입니다.";
+const QUICK_NOTE_NEEDS_RESTART: &str =
+    "메모장을 켠 설정은 저장됐지만 앱을 재시작해야 빠른 메모가 게임 위에 보입니다.";
+const QUICK_NOTE_REASONS: [&str; 2] = [QUICK_NOTE_NEEDS_APPLY, QUICK_NOTE_NEEDS_RESTART];
+
 impl SettingsWindow {
     pub(super) fn rebuild_note_inputs(&mut self, cx: &mut Context<Self>) {
         self.preset_input = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe(&self.preset_input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.add_alarm_preset(cx),
+        })
+        .detach();
+        self.quick_note_input = cx.new(|cx| TextInput::new("", cx));
+        cx.subscribe(&self.quick_note_input, |this, _, event, cx| match event {
+            TextInputEvent::Submit => this.show_quick_note(cx),
         })
         .detach();
         self.timer_name_input = cx.new(|cx| TextInput::new("", cx));
@@ -145,6 +156,54 @@ impl SettingsWindow {
         }
     }
 
+    /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
+    fn show_quick_note(&mut self, cx: &mut Context<Self>) {
+        if self.any_composing(cx) {
+            return;
+        }
+        // 게임 위 표시는 실행 중 설정을 따른다. 꺼져 있으면 입력한 글을 남기고 이유를 알린다.
+        if !self.settings.read(cx).running().qol.notepad_enabled {
+            if let Some(reason) = self.quick_note_block(cx) {
+                self.qol_error = Some(reason.into());
+                cx.notify();
+            }
+            return;
+        }
+        if self
+            .qol_error
+            .as_deref()
+            .is_some_and(|error| QUICK_NOTE_REASONS.contains(&error))
+        {
+            self.qol_error = None;
+        }
+        let text = self.quick_note_input.read(cx).text().to_owned();
+        self.set_quick_note(&text, cx);
+        self.quick_note_input
+            .update(cx, |input, cx| input.set_text("", cx));
+    }
+
+    /// 빠른 메모가 게임 위에 보이지 않는 이유. 안내는 표시할 때마다 지금 설정으로 다시 고른다.
+    fn quick_note_block(&self, cx: &App) -> Option<&'static str> {
+        if self.settings.read(cx).running().qol.notepad_enabled {
+            None
+        } else if self.edits.pending.base().qol.notepad_enabled {
+            Some(QUICK_NOTE_NEEDS_RESTART)
+        } else if self.edits.pending.pending().qol.notepad_enabled {
+            Some(QUICK_NOTE_NEEDS_APPLY)
+        } else {
+            None
+        }
+    }
+
+    fn set_quick_note(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.qol.update(cx, |model, cx| {
+            if model.set_quick_note(text) {
+                cx.notify();
+            }
+        });
+        cx.notify();
+    }
+
     fn add_named_timer(&mut self, cx: &mut Context<Self>) {
         if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
             return;
@@ -243,7 +302,11 @@ impl SettingsWindow {
         let mut notes = self.qol.read(cx).notes.clone();
         let deleting_active = notes.active_tab == index;
         notes.delete_tab(index);
-        if self.save_qol(notes, cx) && deleting_active {
+        let deleted = self.save_qol(notes, cx);
+        if deleted {
+            self.qol.update(cx, |model, _| model.forget_tab_page(index));
+        }
+        if deleted && deleting_active {
             self.note_drafts.clear();
             self.qol_error = None;
             self.refresh_note_inputs(cx);
@@ -273,6 +336,7 @@ impl SettingsWindow {
         let settings = self.edits.pending.pending();
         let notepad = settings.qol.notepad_enabled;
         let alarm = settings.qol.alarm_enabled;
+        let quick_note_block = self.quick_note_block(cx);
         let model = self.qol.read(cx);
         let notes = &model.notes;
         let row = || div().flex().items_center().gap(theme.px(6., scale));
@@ -462,7 +526,15 @@ impl SettingsWindow {
                             this.refresh_note_line_inputs(cx);
                         }
                     },
-                )));
+                )))
+                .child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| "qol-page-hint".to_owned())
+                        .child(
+                            "`#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                        ),
+                );
         }
         let presets = row()
             .flex_wrap()
@@ -494,6 +566,47 @@ impl SettingsWindow {
                 cx,
             ))
             .child(editor)
+            .child(
+                row()
+                    .child(feature::QUICK_NOTE)
+                    .child(self.qol_input(
+                        "qol-quick-note-input".into(),
+                        &self.quick_note_input,
+                        notepad,
+                        scale,
+                        cx,
+                    ))
+                    .child(self.settings_button(
+                        "qol-show-quick-note",
+                        "띄우기",
+                        notepad,
+                        scale,
+                        cx,
+                        Self::show_quick_note,
+                    ))
+                    .child(self.settings_button(
+                        "qol-clear-quick-note",
+                        "내리기",
+                        model.quick_note.is_some(),
+                        scale,
+                        cx,
+                        |this, cx| this.set_quick_note("", cx),
+                    )),
+            )
+            .when(notepad, |section| {
+                section.child(
+                    div()
+                        .text_color(theme::MUTED_TEXT)
+                        .debug_selector(|| match &model.quick_note {
+                            Some(note) => format!("qol-quick-note-shown:{note}"),
+                            None => "qol-quick-note-hint".into(),
+                        })
+                        .child(match &model.quick_note {
+                            Some(note) => format!("게임 위 가운데에 띄운 메모: {note}"),
+                            None => "한 줄을 적고 Enter를 누르면 게임 화면 위쪽 가운데에 띄웁니다. 앱을 다시 켜면 사라집니다.".to_owned(),
+                        }),
+                )
+            })
             .child(self.module_switch(SettingKey::AlarmEnabled, alarm, scale, cx))
             .child(self.key_row(
                 SettingKey::ToggleAlarm,
@@ -581,10 +694,18 @@ impl SettingsWindow {
                     )),
             )
             .when_some(
-                self.qol_error.as_ref().or(model.load_warning.as_ref()),
+                match self.qol_error.as_deref() {
+                    Some(error) if QUICK_NOTE_REASONS.contains(&error) => quick_note_block,
+                    other => other,
+                }
+                .or(model.load_warning.as_deref())
+                .map(str::to_owned),
                 |section, error| {
-                    section
-                        .child(widgets::settings_notice(false, theme, scale).child(error.clone()))
+                    section.child(
+                        widgets::settings_notice(false, theme, scale)
+                            .debug_selector(|| "qol-error".into())
+                            .child(error),
+                    )
                 },
             )
     }

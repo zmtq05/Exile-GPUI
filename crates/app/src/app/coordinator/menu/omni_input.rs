@@ -36,6 +36,18 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("연결");
         let hook = current.hook.as_deref();
         let debug = input.rune_debug(self.app_state.game, &self.settings.rune_ninja);
+        // 에센스 표는 Omni를 누르는 동안만 보인다. 새로 누르거나 떼면 닫는다.
+        match input.phase {
+            ActionPhase::Press | ActionPhase::Pending => {
+                self.overlays.close_essence_table(cx);
+                self.overlays.omni_down = true;
+            }
+            ActionPhase::Release | ActionPhase::Short => {
+                self.overlays.close_essence_table(cx);
+                self.overlays.omni_down = false;
+            }
+            ActionPhase::Long => {}
+        }
         if input.phase == ActionPhase::Press {
             self.rune_ninja.reset_scan(cx);
             self.rune_ninja.on_omni_press(input.generation, debug);
@@ -56,6 +68,8 @@ impl Coordinator {
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
             // The clipboard worker waits for Alt-up, which would lose the debug chord.
+            // PoE1 Stash-Ninja의 Alt+Omni 정수 표도 누를 때의 Alt를 기억해야 한다.
+            let alt = exile_platform::send::alt_held();
             let mut skipped_copy = None;
             route_omni_press(
                 &mut self.menu_state,
@@ -97,7 +111,8 @@ impl Coordinator {
                         client_size,
                     } => {
                         self.detection_ticket = hook.map(HookHandle::mode_ticket);
-                        current.capture.as_ref().expect("캡처 작업자").submit(
+                        let worker = current.capture.as_ref().expect("캡처 작업자");
+                        worker.submit_with_omni_press(
                             id,
                             CaptureJob::Detect {
                                 targets,
@@ -109,10 +124,12 @@ impl Coordinator {
                                     .save_failed_captures
                                     .then(|| self.dirs.logs.join("failed-captures")),
                             },
+                            (!debug).then_some(input.at),
                         );
                     }
                 },
             );
+            self.menu_state.set_omni_alt(input.generation, alt);
             if let Some(id) = skipped_copy {
                 self.menu_state.omni_copy(id, input.generation, None);
                 return Some(self.resolve_omni(cx, input.generation));

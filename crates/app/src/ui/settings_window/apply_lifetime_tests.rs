@@ -10,11 +10,12 @@ use std::{
 };
 
 use exile_core::{
+    game_config::GameKeys,
     geometry::PhysicalRect,
     log::LogEvent,
     notepad,
     search_strings::SearchStrings,
-    settings::{SettingKey, Settings},
+    settings::{Hotkey, KeyName, Modifiers as HotkeyModifiers, SettingKey, Settings},
 };
 use exile_platform::log_reader::LogStatus;
 use gpui::{
@@ -23,12 +24,12 @@ use gpui::{
     VisualTestContext, WindowHandle, point, px, size,
 };
 
-use super::{SettingsSection, SettingsStore, SettingsWindow};
+use super::{GameIni, SettingsSection, SettingsStore, SettingsWindow};
 use crate::{
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
     overlay::settings_rect,
-    ui::{SessionModel, theme::Theme},
+    ui::{SessionModel, pending_settings::PendingValue, theme::Theme},
 };
 
 const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
@@ -1128,6 +1129,53 @@ fn note_window_with_write_failure(
     });
     std::fs::remove_file(path).unwrap();
     (dir, handle)
+}
+
+#[test]
+fn quick_note_keeps_its_text_while_the_running_notepad_is_off() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "quick-note-restart", |_| Ok(()));
+    // 저장값은 켜짐이지만 재시작에 실패해 실행값이 꺼진 상태다.
+    settings.update(&mut app, |store, _| {
+        store.running.qol.notepad_enabled = false
+    });
+    let model = app.new(|_| crate::ui::notepad::QolModel::default());
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session,
+            Vec::new(),
+            SettingsSection::Qol,
+            window,
+            cx,
+        )
+        .with_qol(model.clone(), cx)
+    });
+    std::fs::remove_file(path).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input("포탈 열기");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-error").is_some());
+    assert!(cx.debug_bounds("qol-quick-note-hint").is_some());
+    model.read_with(cx, |model, _| assert!(model.quick_note.is_none()));
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(view.quick_note_input.read(cx).text(), "포탈 열기");
+        })
+        .unwrap();
+
+    // 재시작 없이 메모장이 켜지면 남은 재시작 안내는 사라진다.
+    settings.update(cx, |store, cx| {
+        store.running.qol.notepad_enabled = true;
+        cx.notify();
+    });
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-error").is_none());
 }
 
 #[test]
@@ -2596,7 +2644,10 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
     for (state, shown) in [(None, false), (Some(true), false), (Some(false), true)] {
         handle
             .update(cx, |view, _, cx| {
-                view.dialogue_to_chat = state;
+                view.game_ini = state.map(|dialogue_to_chat| GameIni {
+                    dialogue_to_chat,
+                    keys: GameKeys::default(),
+                });
                 cx.notify();
             })
             .unwrap();
@@ -2606,6 +2657,67 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
             shown,
             "{state:?}"
         );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn chat_macro_key_shows_which_game_key_takes_it() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "macro-key-clash", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let f = |n| {
+        Some(Hotkey {
+            modifiers: HotkeyModifiers(0),
+            key: KeyName::F(n),
+        })
+    };
+    handle
+        .update(cx, |view, _, cx| {
+            let pending = &mut view.edits.pending;
+            pending.set(SettingKey::FastTravel, PendingValue::Hotkey(f(5)));
+            pending.set(SettingKey::CustomMacros, PendingValue::Hotkey(f(9)));
+            cx.notify();
+        })
+        .unwrap();
+    let clash = |cx: &mut VisualTestContext| {
+        [
+            cx.debug_bounds("settings-fast_travel-game-key-clash"),
+            cx.debug_bounds("settings-custom_macros-game-key-clash"),
+        ]
+        .map(|bounds| bounds.is_some())
+    };
+    let cases = [
+        (None, [false, false]),
+        (Some(GameKeys::default()), [false, false]),
+        (
+            Some(GameKeys {
+                portal: f(5),
+                passive_tree: None,
+            }),
+            [true, false],
+        ),
+        (
+            Some(GameKeys {
+                portal: f(6),
+                passive_tree: f(9),
+            }),
+            [false, true],
+        ),
+    ];
+    for (keys, shown) in cases {
+        handle
+            .update(cx, |view, _, cx| {
+                view.game_ini = keys.map(|keys| GameIni {
+                    dialogue_to_chat: true,
+                    keys,
+                });
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(clash(cx), shown, "{keys:?}");
     }
     std::fs::remove_file(path).unwrap();
 }

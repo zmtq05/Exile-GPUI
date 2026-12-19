@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::ScrollRegion;
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    ReplayTap,
+    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, stash_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
@@ -68,9 +68,14 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
                 overlay_escape: AtomicU64::default(),
+                stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
                 links_wheel: Default::default(),
+                links_cover: Default::default(),
+                essence_cover: Default::default(),
+                notepad_wheel_active: Default::default(),
+                notepad_wheel: Default::default(),
                 digits_rect: Default::default(),
                 bindings: Default::default(),
             }),
@@ -568,6 +573,120 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
 }
 
 #[test]
+fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
+    let (controls, rx) = short_long_keyboard();
+    let mut keys = StashKeys {
+        id: 41,
+        sets: true,
+        item: false,
+    };
+    controls.watch_stash_keys(keys);
+    // Shift나 Ctrl과 함께 누른 1~5만 묶음을 고른다. 뗄 때까지 게임에 가지 않는다.
+    for (modifier, digit, set) in [(0x2a, 0x02, 1), (0x1d, 0x06, 5)] {
+        let _ = key_input(modifier, true, 100);
+        assert!(key_input(digit, true, 101));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::StashKey {
+                id: 41,
+                key: StashKey::Bookmark(set),
+                cursor: None,
+            })
+        );
+        assert!(key_input(digit, true, 102), "자동 반복도 막는다");
+        assert!(rx.try_recv().is_err(), "자동 반복은 알리지 않는다");
+        assert!(key_input(digit, false, 103));
+        let _ = key_input(modifier, false, 104);
+    }
+    // Alt와 함께나 6은 보지 않는다. 커서가 칸 위가 아니면 Space도 넘긴다.
+    let _ = key_input(0x38, true, 110);
+    assert!(!key_input(0x02, true, 111));
+    assert!(!key_input(0x02, false, 112));
+    let _ = key_input(0x38, false, 113);
+    let _ = key_input(0x2a, true, 114);
+    assert!(!key_input(0x07, true, 115));
+    assert!(!key_input(0x07, false, 116));
+    let _ = key_input(0x2a, false, 117);
+    assert!(!key_input(SPACE_SCAN, true, 118));
+    assert!(!key_input(SPACE_SCAN, false, 119));
+    assert!(rx.try_recv().is_err());
+
+    keys.item = true;
+    controls.watch_stash_keys(keys);
+    assert!(key_input(SPACE_SCAN, true, 120));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(HookEvent::StashKey {
+            id: 41,
+            key: StashKey::Add,
+            ..
+        })
+    ));
+    assert!(key_input(SPACE_SCAN, false, 121));
+    assert!(
+        !key_input(LEFT_ALT_SCAN, true, 122),
+        "왼쪽 Alt는 게임에도 간다"
+    );
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(HookEvent::StashKey {
+            id: 41,
+            key: StashKey::Remove,
+            ..
+        })
+    ));
+    assert!(!key_input(LEFT_ALT_SCAN, true, 123));
+    assert!(rx.try_recv().is_err(), "누르고 있는 Alt는 한 번만 알린다");
+    assert!(!key_input(LEFT_ALT_SCAN, false, 124));
+    assert!(!key_input(0x138, true, 125), "오른쪽 Alt는 보지 않는다");
+    assert!(!key_input(0x138, false, 126));
+    assert!(rx.try_recv().is_err());
+
+    controls.watch_stash_keys(StashKeys::default());
+    assert!(!key_input(SPACE_SCAN, true, 130));
+    assert!(!key_input(SPACE_SCAN, false, 131));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn stash_key_needs_shift_or_ctrl_alone() {
+    use exile_core::settings::Modifiers;
+    let keys = StashKeys {
+        id: 7,
+        sets: true,
+        item: true,
+    };
+    assert_eq!(
+        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::CTRL),
+        Some(StashKey::Bookmark(2))
+    );
+    assert_eq!(stash_key(keys, 0x03, 0), None, "맨 숫자는 프로필이다");
+    assert_eq!(
+        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::ALT),
+        None
+    );
+    assert_eq!(stash_key(keys, SPACE_SCAN, Modifiers::SHIFT), None);
+    assert_eq!(
+        stash_key(
+            StashKeys {
+                sets: false,
+                ..keys
+            },
+            0x03,
+            Modifiers::SHIFT
+        ),
+        None
+    );
+    assert_eq!(stash_key(StashKeys { id: 0, ..keys }, SPACE_SCAN, 0), None);
+    let packed = StashKeys {
+        id: 1 << 40,
+        sets: false,
+        item: true,
+    };
+    assert_eq!(StashKeys::unpack(packed.pack()), packed);
+}
+
+#[test]
 fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     let (controls, rx) = short_long_keyboard();
     controls.watch_overlay_escape(Some(41));
@@ -910,7 +1029,7 @@ fn shortlong_omni_emits_pending_then_short() {
 }
 
 #[test]
-fn shortlong_omni_emits_pending_then_long() {
+fn shortlong_omni_emits_pending_then_long_then_release() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, 100));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
@@ -919,6 +1038,18 @@ fn shortlong_omni_emits_pending_then_long() {
     with_state(|s| emit_deadlines(s, 300));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
     assert!(key_input(0x3a, false, 301));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn shortlong_omni_released_before_its_timer_emits_long_then_release() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    assert!(key_input(0x3a, false, 301));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
     assert!(rx.try_recv().is_err());
 }
 
@@ -2483,6 +2614,177 @@ fn scrollable_gem_links_keeps_wheel_inside_the_window() {
     assert!(rx.try_recv().is_err());
     assert!(wheel_at(-120, 0, 0));
     assert_eq!(rx.try_recv(), links_wheel_event(false));
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    let second = PhysicalRect {
+        y: 400,
+        ..LINKS_RECT
+    };
+    assert!(state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
+    assert!(!state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    assert!(wheel_at(120, 150, 150));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: true
+        }))
+    );
+    assert!(wheel_at(-120, 150, 450));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 1,
+            up: false
+        }))
+    );
+    // 메모 밖의 휠과 Ctrl+휠은 게임 조작이다.
+    assert!(!wheel_at(120, 0, 0));
+    key_input(0x1D, true, 200);
+    while rx.try_recv().is_ok() {}
+    assert!(!wheel_at(120, 150, 150));
+    key_input(0x1D, false, 210);
+    while rx.try_recv().is_ok() {}
+    assert!(rx.try_recv().is_err());
+
+    assert!(controls.set_notepad_wheel(Vec::new()));
+    with_state(|s| {
+        sync_mode_at(s, tick_ms(), || panic!("notepad wheel is off"));
+        assert!(s.mouse_hook.is_none());
+    });
+    assert!(!wheel_at(120, 150, 150));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
+    for scrollable in [false, true] {
+        let (controls, rx) = links_wheel_state(scrollable);
+        let behind = PhysicalRect {
+            x: 50,
+            y: 150,
+            width: 400,
+            height: 100,
+        };
+        assert!(controls.set_notepad_wheel(vec![behind]));
+        // 겹친 곳은 앞의 젬 링크 창 몫이다.
+        assert_eq!(wheel_at(120, 150, 200), !scrollable);
+        if scrollable {
+            assert!(rx.try_recv().is_err());
+        } else {
+            assert_eq!(rx.try_recv(), links_wheel_event(true));
+        }
+        // 젬 링크 창 밖의 메모 부분은 메모 페이지를 넘긴다.
+        assert!(wheel_at(-120, 60, 200));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+                index: 0,
+                up: false
+            }))
+        );
+        STATE.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+#[test]
+fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    let behind = PhysicalRect {
+        x: 50,
+        y: 150,
+        width: 400,
+        height: 100,
+    };
+    assert!(state.controls.set_notepad_wheel(vec![behind]));
+    // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
+    state.controls.set_links_cover(Some(LINKS_RECT));
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    // 겹친 곳의 휠은 젬 링크 창이 스크롤하도록 넘긴다.
+    assert!(!wheel_at(120, 150, 200));
+    assert!(rx.try_recv().is_err());
+    // 젬 링크 창 밖의 메모 부분은 메모 페이지를 넘긴다.
+    assert!(wheel_at(-120, 60, 200));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: false
+        }))
+    );
+    // 창이 닫히면 겹쳤던 곳도 다시 메모 몫이다.
+    controls.set_links_cover(None);
+    assert!(wheel_at(120, 150, 200));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: true
+        }))
+    );
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn essence_table_over_a_paged_note_keeps_its_wheel() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    state.wheel = None;
+    store_mode(&state.controls.mode, Mode::Default);
+    let behind = PhysicalRect {
+        x: 50,
+        y: 150,
+        width: 400,
+        height: 100,
+    };
+    assert!(state.controls.set_notepad_wheel(vec![behind]));
+    state.controls.set_essence_cover(Some(LINKS_RECT));
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    let controls = Arc::clone(&state.controls);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+
+    // 겹친 곳의 휠은 에센스 표가 스크롤하도록 넘긴다.
+    assert!(!wheel_at(120, 150, 200));
+    assert!(rx.try_recv().is_err());
+    // 표 밖의 메모 부분은 메모 페이지를 넘긴다.
+    assert!(wheel_at(-120, 60, 200));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: false
+        }))
+    );
+    controls.set_essence_cover(None);
+    assert!(wheel_at(120, 150, 200));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            index: 0,
+            up: true
+        }))
+    );
     STATE.with(|slot| *slot.borrow_mut() = None);
 }
 

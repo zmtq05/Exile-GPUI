@@ -574,7 +574,7 @@ mod tests {
         let log_text = format!("설정을 저장하지 못했습니다: {detail}");
         let outcome = ApplyResult::SaveFailed(detail);
         for text in [log_text.as_str(), outcome.error_message().unwrap()] {
-            assert!(text.contains("settings.toml:2:"), "{text}");
+            assert!(text.contains("settings.toml 2행 "), "{text}");
             assert!(!text.contains("private-dir-xyz"));
             assert!(!text.contains("secret-macro-val"));
         }

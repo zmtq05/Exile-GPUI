@@ -20,7 +20,7 @@ use crate::{
         item_menu::ItemMenuPlacement,
         windows::{
             PANEL_GUIDE, PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH,
-            PanelVisibilityInput, notes_limits, panel_visibility,
+            PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
         },
     },
     capture_worker::CaptureResult,
@@ -30,6 +30,7 @@ use crate::{
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
+        essence_table::EssenceTableWindow,
         gem_links::GemLinksWindow,
         guide_select::GuideSelect,
         map_info::MapInfoPlacement,
@@ -257,16 +258,21 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
-        let (has_pins, rows) = self.settings_wiring.qol.read_with(cx, |data, _| {
-            (
-                data.notes.has_pinned_tab(),
-                data.notes
-                    .pinned_tabs()
-                    .map(|tab| tab.lines.len() + 1)
-                    .sum(),
-            )
-        });
+        let old_quick_note = self.windows.quick_note.take();
+        let (has_pins, note_rows, quick_note) =
+            self.settings_wiring.qol.read_with(cx, |data, _| {
+                (
+                    data.notes.has_pinned_tab(),
+                    data.pinned_pages()
+                        .iter()
+                        .map(|tab| (tab.rows(), tab.pages > 1))
+                        .collect::<Vec<_>>(),
+                    data.quick_note.clone(),
+                )
+            });
+        let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
+        self.windows.quick_note = quick_note;
         let panel_input = PanelVisibilityInput {
             menu_open,
             slots_open,
@@ -279,6 +285,7 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .is_some_and(|current| current.in_foreground()),
+            quick_note: self.settings.qol.notepad_enabled && self.windows.quick_note.is_some(),
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
@@ -396,6 +403,7 @@ impl Coordinator {
                 || prev_guide_size != self.windows.guide_size
                 || desired.guide != self.shown.guide,
             false,
+            guide_client_changed || old_quick_note != self.windows.quick_note,
         ];
         if desired.pob_notes
             && let Some(current) = &self.attached
@@ -459,6 +467,21 @@ impl Coordinator {
             },
             |index| window::hide(hwnds[index]),
         );
+        let notepad_wheel = match &self.attached {
+            Some(current) if self.shown.notepad => notepad_page_rects(
+                self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    PANEL_NOTEPAD,
+                    desired.guide,
+                ),
+                &note_rows,
+                self.windows.font_size,
+                // 메모 창이 다른 모니터에 있으면 게임 창이 아니라 메모 창의 배율로 그려진다.
+                game::dpi_scale(hwnds[PANEL_NOTEPAD]),
+            ),
+            _ => Vec::new(),
+        };
         let alarm_shown = if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
@@ -580,6 +603,27 @@ impl Coordinator {
                     .as_ref()
                     .and_then(GemLinksWindow::wheel_watch),
             );
+            hook.set_links_cover(
+                self.overlays
+                    .gem_links
+                    .as_ref()
+                    .and_then(GemLinksWindow::cover),
+            );
+            hook.set_essence_cover(
+                self.overlays
+                    .essence_table
+                    .as_ref()
+                    .and_then(EssenceTableWindow::rect),
+            );
+            hook.set_notepad_wheel(notepad_wheel);
+        }
+        if self.overlays.essence_table.is_some()
+            && !self
+                .attached
+                .as_ref()
+                .is_some_and(|a| foreground && a.in_foreground())
+        {
+            self.overlays.close_essence_table(cx);
         }
         let mut gem_cut_shown = false;
         if let Some(popup) = &mut self.overlays.gem_cut {

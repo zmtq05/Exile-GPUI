@@ -162,9 +162,14 @@ impl HookThread {
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
             overlay_escape: AtomicU64::default(),
+            stash_keys: AtomicU64::default(),
             calibration: Default::default(),
             links_wheel_active: Default::default(),
             links_wheel: Default::default(),
+            links_cover: Default::default(),
+            essence_cover: Default::default(),
+            notepad_wheel_active: Default::default(),
+            notepad_wheel: Default::default(),
             digits_rect: Default::default(),
             bindings: Default::default(),
         });
@@ -251,6 +256,23 @@ impl HookHandle {
         }
     }
 
+    /// 보이는 젬 링크 창의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
+    pub fn set_links_cover(&self, rect: Option<PhysicalRect>) {
+        self.controls.set_links_cover(rect);
+    }
+
+    /// 열린 에센스 표의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
+    pub fn set_essence_cover(&self, rect: Option<PhysicalRect>) {
+        self.controls.set_essence_cover(rect);
+    }
+
+    /// 페이지가 여럿인 고정 메모의 영역들. 비면 휠을 지켜보지 않고 마우스 훅을 맞춘다.
+    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) {
+        if self.controls.set_notepad_wheel(pages) {
+            self.post(WM_SYNC_MENUS, WPARAM(0));
+        }
+    }
+
     /// 숨겨진 메뉴의 ID로 마우스 훅 설치를 요청한다. 아직 입력을 관찰하지 않는다.
     pub fn prepare_item_menu(&self, id: u64) {
         self.controls.item_menu.prepare(id);
@@ -303,6 +325,11 @@ impl HookHandle {
     }
 
     /// ESC로 닫는 오버레이가 열려 있는 동안 키보드 훅에 그 ID를 알린다.
+    /// 창고 시세 북마크 키를 본다. 끝나면 `StashKeys::default()`로 끈다.
+    pub fn watch_stash_keys(&self, keys: super::StashKeys) {
+        self.controls.watch_stash_keys(keys);
+    }
+
     pub fn watch_overlay_escape(&self, id: Option<u64>) {
         self.controls.watch_overlay_escape(id);
     }

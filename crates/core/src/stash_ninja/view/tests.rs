@@ -5,7 +5,7 @@ const H: i32 = 1440;
 fn open(tab: &str) -> (Layout, OpenTab) {
     let layout = Layout::poe2();
     let index = layout.tab(tab).unwrap();
-    let open = OpenTab::new(&layout, index, H, false);
+    let open = OpenTab::new(&layout, index, H, false, &TabConfig::default());
     (layout, open)
 }
 
@@ -36,15 +36,21 @@ fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
     let ok = r#"{"core": {"primary": "exalted", "rates": {"chaos": 1, "divine": 1}},
         "items": [], "lines": [{"id": "a", "primaryValue": 2}]}"#;
     let empty = r#"{"core": {"primary": "exalted", "rates": {}}, "items": [], "lines": []}"#;
-    let merged = collect_group(vec![("A", Ok(ok.into()))]).unwrap();
+    let merged = collect_group(Game::Poe2, vec![("A", Ok(ok.into()))]).unwrap();
     assert_eq!(merged["a"].units[1], 2.);
-    let failed = collect_group(vec![("A", Ok(ok.into())), ("B", Err("timeout".into()))]);
+    let failed = collect_group(
+        Game::Poe2,
+        vec![("A", Ok(ok.into())), ("B", Err("timeout".into()))],
+    );
     assert_eq!(failed, Err("B: timeout".into()));
     assert_eq!(
-        collect_group(vec![("A", Ok(ok.into())), ("B", Ok(empty.into()))]),
+        collect_group(
+            Game::Poe2,
+            vec![("A", Ok(ok.into())), ("B", Ok(empty.into()))]
+        ),
         Err("B: 빈 응답".into())
     );
-    assert!(collect_group(vec![("A", Ok("{".into()))]).is_err());
+    assert!(collect_group(Game::Poe2, vec![("A", Ok("{".into()))]).is_err());
 }
 
 #[test]
@@ -55,21 +61,45 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
     let currency = layout.tab("currency1").unwrap();
     // 한 탭에만 있는 이름은 커서 없이도 연다.
     assert_eq!(
-        pick_tab(&layout, "Orb of Transmutation", None, H, false),
+        pick_tab(
+            &layout,
+            "Orb of Transmutation",
+            None,
+            H,
+            false,
+            &Config::default()
+        ),
         Some(currency)
     );
     // 두 탭에 있는 이름은 커서 없이 고르지 않는다.
-    assert_eq!(pick_tab(&layout, "breachstone", None, H, false), None);
-    let in_breach = OpenTab::new(&layout, breach, H, false);
+    assert_eq!(
+        pick_tab(&layout, "breachstone", None, H, false, &Config::default()),
+        None
+    );
+    let in_breach = OpenTab::new(&layout, breach, H, false, &TabConfig::default());
     let stone = &in_breach.slots[index_of(&in_breach, "breachstone")];
     let point = PhysicalPoint {
         x: stone.x + 1,
         y: stone.y + 1,
     };
-    let picked = pick_tab(&layout, "breachstone", Some(point), H, false);
+    let picked = pick_tab(
+        &layout,
+        "breachstone",
+        Some(point),
+        H,
+        false,
+        &Config::default(),
+    );
     assert!(picked == Some(breach) || picked == Some(fragments));
     assert_eq!(
-        pick_tab(&layout, "no such item", Some(point), H, false),
+        pick_tab(
+            &layout,
+            "no such item",
+            Some(point),
+            H,
+            false,
+            &Config::default()
+        ),
         None
     );
 }
@@ -80,13 +110,23 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     // 프로필 2: 카오스 10 이상.
-    let frame = frame(&open, &profiles, Some(1), breach_prices, None, "L", &s, 14);
+    let frame = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        None,
+        None,
+        "L",
+        &s,
+        14,
+    );
     assert_eq!(frame.badges.len(), 1);
     let stone = &open.slots[index_of(&open, "breachstone")];
     let badge = &frame.badges[0];
     assert_eq!(badge.x, stone.x);
-    assert_eq!(badge.width, open.box_size);
-    assert_eq!(badge.y, stone.y + open.box_size - frame.small_line());
+    assert_eq!(badge.width, stone.width);
+    assert_eq!(badge.y, stone.y + stone.height - frame.small_line());
     assert_eq!(
         badge.text,
         format!(
@@ -116,8 +156,9 @@ fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
     let frame = frame(
         &open,
         &profiles,
-        Some(0),
+        Mode::Prices(Some(0)),
         |_| Price::default(),
+        None,
         None,
         "",
         &s,
@@ -148,8 +189,9 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     let frame = frame(
         &open,
         &profiles,
-        Some(1),
+        Mode::Prices(Some(1)),
         breach_prices,
+        None,
         Some(stone),
         "L",
         &s,
@@ -174,8 +216,9 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     let detail = super::frame(
         &open,
         &profiles,
-        Some(1),
+        Mode::Prices(Some(1)),
         breach_prices,
+        None,
         Some(stone),
         "L",
         &s,
@@ -194,11 +237,32 @@ fn font_size_zero_follows_the_app_font() {
     let profiles = default_profiles(crate::game::Game::Poe2);
     let mut s = StashNinjaSettings::default();
     assert_eq!(
-        frame(&open, &profiles, Some(0), breach_prices, None, "", &s, 16).font,
+        frame(
+            &open,
+            &profiles,
+            Mode::Prices(Some(0)),
+            breach_prices,
+            None,
+            None,
+            "",
+            &s,
+            16
+        )
+        .font,
         16.
     );
     s.font_size = 20;
-    let f = frame(&open, &profiles, Some(0), breach_prices, None, "", &s, 16);
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        None,
+        None,
+        "",
+        &s,
+        16,
+    );
     assert_eq!(f.font, 20.);
     assert_eq!(f.small_font(), 17.);
 }
@@ -239,7 +303,17 @@ fn price_box_rounds_like_the_badge() {
         _ => Price::default(),
     };
     let s = StashNinjaSettings::default();
-    let frame = frame(&open, &profiles, Some(2), prices, Some(stone), "L", &s, 14);
+    let frame = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(2)),
+        prices,
+        None,
+        Some(stone),
+        "L",
+        &s,
+        14,
+    );
     let detail = frame.detail.unwrap();
     assert_eq!(frame.badges[0].text.trim(), "5.13");
     assert_eq!(detail.values[0].1, "5.13 ");
@@ -289,4 +363,357 @@ fn requests_follow_the_league_setting() {
     assert!(r.begin("fragments", ""));
     assert!(r.finish("fragments", "", "", "Fate", None, 2000));
     assert_eq!(r.league(""), "Fate");
+}
+
+#[test]
+fn numbers_mode_labels_every_item_slot_in_layout_order() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let stone = index_of(&open, "breachstone");
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Numbers,
+        breach_prices,
+        None,
+        Some(stone),
+        "L",
+        &s,
+        14,
+    );
+    let items = open
+        .slots
+        .iter()
+        .filter(|s| s.item_name().is_some())
+        .count();
+    assert_eq!(f.badges.len(), items, "프로필과 커서를 보지 않고 모든 칸");
+    let texts: Vec<_> = f.badges.iter().map(|b| b.text.trim().to_owned()).collect();
+    let expected: Vec<_> = (1..=items).map(|n| n.to_string()).collect();
+    assert_eq!(texts, expected);
+    assert!(f.detail.is_none());
+    assert!(
+        f.profiles.iter().all(|p| !p.active),
+        "시험 표시에는 고른 프로필이 없다"
+    );
+}
+
+#[test]
+fn colors_come_from_the_settings() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let mut s = StashNinjaSettings::default();
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        None,
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!((f.text_color, f.fill_color), (0x000000, 0x00CC00));
+    s.text_color = "FFFFFF".into();
+    s.background_color = "#123456".into();
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        None,
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!((f.text_color, f.fill_color), (0xFFFFFF, 0x123456));
+}
+
+#[test]
+fn tab_config_moves_the_slots() {
+    let layout = Layout::poe2();
+    let breach = layout.tab("breach").unwrap();
+    let base = OpenTab::new(&layout, breach, H, false, &TabConfig::default());
+    let wide = TabConfig {
+        gap: Some(base_gap(&layout, breach) + 5),
+        ..TabConfig::default()
+    };
+    let folder = TabConfig {
+        in_folder: true,
+        ..TabConfig::default()
+    };
+    let wide = OpenTab::new(&layout, breach, H, false, &wide);
+    let folder = OpenTab::new(&layout, breach, H, false, &folder);
+    let moved = |other: &OpenTab| {
+        base.slots
+            .iter()
+            .zip(&other.slots)
+            .map(|(a, b)| (b.x - a.x, b.y - a.y))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        moved(&wide).iter().any(|&(dx, dy)| dx > 0 && dy == 0),
+        "간격은 x만 늘린다"
+    );
+    assert!(moved(&wide).iter().all(|&(_, dy)| dy == 0));
+    assert!(
+        moved(&folder).iter().all(|&(dx, dy)| dx == 0 && dy == 47),
+        "1440p 폴더는 47 아래"
+    );
+}
+
+#[test]
+fn pick_tab_uses_each_tab_config() {
+    let layout = Layout::poe2();
+    let breach = layout.tab("breach").unwrap();
+    let mut config = Config::default();
+    config.tabs.insert(
+        "breach".into(),
+        TabConfig {
+            in_folder: true,
+            ..TabConfig::default()
+        },
+    );
+    let moved = OpenTab::new(&layout, breach, H, false, &config.tab("breach"));
+    let stone = &moved.slots[index_of(&moved, "breachstone")];
+    let below = PhysicalPoint {
+        x: stone.x + 1,
+        y: stone.y + stone.height - 1,
+    };
+    // 폴더로 내려간 칸 아래쪽은 기본 배치의 균열 칸 밖이다.
+    assert_eq!(
+        pick_tab(&layout, "breachstone", Some(below), H, false, &config),
+        Some(breach)
+    );
+    assert_ne!(
+        pick_tab(
+            &layout,
+            "breachstone",
+            Some(below),
+            H,
+            false,
+            &Config::default()
+        ),
+        Some(breach)
+    );
+}
+
+fn base_gap(layout: &Layout, tab: usize) -> i32 {
+    layout.tabs[tab].default_gap(H)
+}
+
+fn marks(items: &[(&str, u32)]) -> BTreeMap<String, u32> {
+    items.iter().map(|&(n, c)| (n.to_owned(), c)).collect()
+}
+
+#[test]
+fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let items = marks(&[("breach splinter", 3)]);
+    let b = Bookmarks {
+        set: 1,
+        items: &items,
+    };
+    // 프로필 2(카오스 10 이상)는 균열석만 통과하지만 북마크한 파편도 보인다.
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!(f.badges.len(), 2);
+    let splinter = &open.slots[index_of(&open, "breach splinter")];
+    let badge = f.badges.iter().find(|b| b.x == splinter.x).unwrap();
+    assert!(badge.bookmarked);
+    assert!(f.badges.iter().filter(|b| b.bookmarked).count() == 1);
+    assert_eq!(
+        (f.bookmark_text_color, f.bookmark_fill_color),
+        (0x000000, 0x00CCCC)
+    );
+    // 북마크를 켜지 않은 탭이면 프로필만 본다.
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        None,
+        None,
+        "",
+        &s,
+        14,
+    );
+    assert_eq!(f.badges.len(), 1);
+    assert!(f.bookmarks.is_none());
+}
+
+#[test]
+fn bookmark_panel_lists_counts_prices_and_total() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
+    let b = Bookmarks {
+        set: 2,
+        items: &items,
+    };
+    let stone = index_of(&open, "breachstone");
+    // 프로필 2: 카오스. 파편 3 × 0.5 = 1.5, 균열석 2 × 40 = 80.
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        Some(stone),
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    assert_eq!(p.set, 3);
+    assert_eq!(p.x, open.offset.0);
+    assert_eq!(p.width, panel_width(H) / 2);
+    let rows: Vec<_> = p
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.price.trim(), r.hovered))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("3x breach splinter", "1.50", false),
+            ("2x breachstone", "80.00", true),
+        ]
+    );
+    assert_eq!(p.total.as_deref().map(str::trim), Some("81.50"));
+    let regex = p.regex.unwrap();
+    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
+    assert_eq!(regex.y, p.y + f.line() + f.small_line() * 2);
+
+    // 변동률 프로필이면 개수를 곱하지 않고 마지막 값, 합계는 평균이다.
+    let trend = [Profile {
+        bot: None,
+        top: None,
+        unit: Some(Unit::Trend),
+    }; 5];
+    let f = frame(
+        &open,
+        &trend,
+        Mode::Prices(Some(0)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
+    assert_eq!(prices, ["0.00", "5.00"]);
+    assert_eq!(p.total.as_deref().map(str::trim), Some("2.50"));
+}
+
+#[test]
+fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
+    let (_, open) = open("breach");
+    let profiles = default_profiles(crate::game::Game::Poe2);
+    let s = StashNinjaSettings::default();
+    let one = marks(&[("breachstone", 1)]);
+    let b = Bookmarks {
+        set: 0,
+        items: &one,
+    };
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        14,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    assert_eq!(p.rows.len(), 1);
+    assert!(
+        p.total.is_none() && p.regex.is_none(),
+        "한 줄이면 합계가 없다"
+    );
+
+    // 화면 아래에 닿는 줄에서 멈추고 합계를 뺀다.
+    let names: Vec<String> = open
+        .slots
+        .iter()
+        .filter_map(|s| s.item_name().map(str::to_owned))
+        .collect();
+    let many: BTreeMap<String, u32> = names.iter().map(|n| (n.clone(), 1)).collect();
+    let b = Bookmarks {
+        set: 0,
+        items: &many,
+    };
+    let f = frame(
+        &open,
+        &profiles,
+        Mode::Prices(Some(1)),
+        breach_prices,
+        Some(b),
+        None,
+        "",
+        &s,
+        48,
+    );
+    let p = f.bookmarks.clone().unwrap();
+    assert!(
+        p.rows.len() < many.len(),
+        "큰 글자에서는 다 들어가지 않는다"
+    );
+    let last = p.y + f.line() + f.small_line() * p.rows.len() as i32;
+    assert!(last + f.small_line() >= H);
+    assert!(p.total.is_none() && p.regex.is_none());
+}
+
+#[test]
+fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
+    let layout = Layout::poe1();
+    let delve = layout.tab("delve").unwrap();
+    let open = OpenTab::new(&layout, delve, H, false, &TabConfig::new(Game::Poe1));
+    assert_eq!(open.group(), "delve");
+    let prime = index_of(&open, "prime chaotic resonator");
+    let s = StashNinjaSettings {
+        show_exalt: true,
+        ..StashNinjaSettings::default()
+    };
+    let frame = super::frame(
+        &open,
+        &default_profiles(Game::Poe1),
+        Mode::Prices(Some(2)),
+        |_| price(12., 0., 0.06, &[]),
+        None,
+        Some(prime),
+        "L",
+        &s,
+        14,
+    );
+    let slot = &open.slots[prime];
+    let badge = &frame.badges[0];
+    assert_eq!(badge.width, slot.width);
+    assert_eq!(badge.y, slot.y + slot.height - frame.small_line());
+    let units: Vec<_> = frame
+        .detail
+        .unwrap()
+        .values
+        .iter()
+        .map(|(u, _)| *u)
+        .collect();
+    assert_eq!(units, [Unit::Chaos, Unit::Divine]);
 }

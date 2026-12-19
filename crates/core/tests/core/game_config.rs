@@ -2,7 +2,7 @@ use std::path::Path;
 
 use exile_core::game::Game;
 use exile_core::game_config::{
-    GameKeys, config_path, dialogue_to_chat, parse_game_keys, with_game_keys,
+    GameKey, GameKeys, config_path, dialogue_to_chat, parse_game_keys, with_game_keys,
 };
 use exile_core::settings::{Hotkey, Settings};
 
@@ -94,6 +94,11 @@ fn game_keys_take_chat_macro_keys_back() {
     assert_eq!(merged.hotkeys.fast_travel, None);
     assert_eq!(merged.hotkeys.custom_macros, None);
     assert_eq!(merged.hotkeys.portal_reminder, key("F5"));
+
+    assert_eq!(keys.clash(key("F5")), Some(GameKey::Portal));
+    assert_eq!(keys.clash(key("F9")), Some(GameKey::PassiveTree));
+    assert_eq!(keys.clash(key("F6")), None);
+    assert_eq!(keys.clash(None), None, "빈 매크로 키는 겹치지 않는다");
 
     let merged = with_game_keys(&settings, GameKeys::default());
     assert_eq!(merged.hotkeys.fast_travel, key("F5"));

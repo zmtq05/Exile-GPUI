@@ -318,10 +318,15 @@ fn key_section(key: SettingKey) -> SettingsSection {
         | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
         StashNinjaEnabled
         | StashNinjaLeague
+        | StashNinjaLeaguePoe1
         | StashNinjaControllerMode
         | StashNinjaFontSize
         | StashNinjaHistory
-        | StashNinjaShowExalt => SettingsSection::StashNinja,
+        | StashNinjaShowExalt
+        | StashNinjaTextColor
+        | StashNinjaBackgroundColor
+        | StashNinjaBookmarkTextColor
+        | StashNinjaBookmarkBackgroundColor => SettingsSection::StashNinja,
         Universal => SettingsSection::SearchStrings,
     }
 }

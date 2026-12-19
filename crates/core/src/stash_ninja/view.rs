@@ -1,17 +1,18 @@
 //! 열린 창고 탭 한 장면의 계산(상류 `Stash`, `Stash_PriceInfo`, `Stash_Hotkeys`).
 //! 좌표는 모두 게임 창 왼쪽 위 기준 물리 픽셀이다.
 
-use super::*;
-use crate::settings::StashNinjaSettings;
+use super::{config::Config, config::TabConfig, *};
+use crate::{rune_ninja::parse_hex_rgb, settings::StashNinjaSettings};
 
 /// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
 pub fn collect_group(
+    game: Game,
     responses: Vec<(&str, Result<String, String>)>,
 ) -> Result<BTreeMap<String, Price>, String> {
     let mut prices = BTreeMap::new();
     for (kind, response) in responses {
         let rows = response
-            .and_then(|body| parse_overview(&body).map_err(|e| e.to_string()))
+            .and_then(|body| parse_overview(&body, game).map_err(|e| e.to_string()))
             .map_err(|e| format!("{kind}: {e}"))?;
         if rows.is_empty() {
             return Err(format!("{kind}: 빈 응답"));
@@ -38,20 +39,26 @@ pub fn hover_at(
 pub struct OpenTab {
     pub tab: usize,
     pub id: String,
+    pub game: Game,
     pub slots: Vec<Slot>,
-    pub box_size: i32,
     pub height: i32,
     pub offset: (i32, i32),
 }
 
 impl OpenTab {
-    pub fn new(layout: &Layout, tab: usize, height: i32, controller: bool) -> Self {
-        let place = placement(&layout.tabs[tab], height, controller);
+    pub fn new(
+        layout: &Layout,
+        tab: usize,
+        height: i32,
+        controller: bool,
+        config: &TabConfig,
+    ) -> Self {
+        let place = placement(&layout.tabs[tab], height, controller, config);
         Self {
             tab,
             id: layout.tabs[tab].id.clone(),
+            game: layout.game,
             slots: layout.tabs[tab].slots(place),
-            box_size: layout.tabs[tab].box_size(height),
             height,
             offset: place.offset,
         }
@@ -62,16 +69,16 @@ impl OpenTab {
     }
 
     pub fn group(&self) -> &str {
-        price_group(&self.id)
+        price_group(self.game, &self.id)
     }
 }
 
-/// 탭별 설정(간격·폴더)은 다음 단계에서 붙인다. 지금은 상류 기본값이다.
-pub fn placement(tab: &TabLayout, height: i32, controller: bool) -> Placement {
+/// 탭별 간격과 폴더 설정을 반영한 배치. 간격을 고치지 않았으면 상류 기본값이다.
+pub fn placement(tab: &TabLayout, height: i32, controller: bool, config: &TabConfig) -> Placement {
     Placement {
         height,
-        gap: tab.default_gap(height),
-        in_folder: false,
+        gap: config.gap.unwrap_or_else(|| tab.default_gap(height)),
+        in_folder: config.in_folder,
         offset: if controller {
             controller_offset(height)
         } else {
@@ -87,9 +94,14 @@ pub fn pick_tab(
     cursor: Option<PhysicalPoint>,
     height: i32,
     controller: bool,
+    config: &Config,
 ) -> Option<usize> {
     cursor
-        .and_then(|p| layout.pick(name, p, |tab| placement(tab, height, controller)))
+        .and_then(|p| {
+            layout.pick(name, p, |tab| {
+                placement(tab, height, controller, &config.tab(&tab.id))
+            })
+        })
         .or_else(|| {
             let mut tabs = layout
                 .tabs
@@ -108,13 +120,64 @@ pub struct Badge {
     pub y: i32,
     pub width: i32,
     pub text: String,
+    /// 지금 북마크 묶음에 든 칸. 북마크 색으로 그린다.
+    pub bookmarked: bool,
+}
+
+/// 북마크를 켠 탭의 지금 묶음(상류 `settings.stash[tab].bookmarks[bookmark]`).
+#[derive(Debug, Clone, Copy)]
+pub struct Bookmarks<'a> {
+    /// 0부터 센다.
+    pub set: usize,
+    pub items: &'a BTreeMap<String, u32>,
+}
+
+/// 왼쪽 아래 북마크 목록(상류 `Stash`의 bookmarking 부분). 좌표는 물리 픽셀이다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookmarkPanel {
+    pub x: i32,
+    /// 머리 줄("북마크 N")의 위쪽.
+    pub y: i32,
+    pub width: i32,
+    /// 1부터 센다.
+    pub set: usize,
+    pub rows: Vec<BookmarkRow>,
+    /// 가격 칸의 너비. 합계와 정규식 칸이 이 너비에 맞춰 선다.
+    pub price_width: i32,
+    /// 두 줄 이상이고 목록이 화면 아래로 넘치지 않을 때의 합계(변동률이면 평균).
+    pub total: Option<String>,
+    /// 합계 줄 왼쪽의 정규식 칸. 누르면 정규식을 복사한다.
+    pub regex: Option<Rect>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BookmarkRow {
+    pub label: String,
+    pub price: String,
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub fn contains(&self, p: PhysicalPoint) -> bool {
+        (self.x..self.x + self.width).contains(&p.x)
+            && (self.y..self.y + self.height).contains(&p.y)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabButton {
     pub x: i32,
     pub y: i32,
-    pub size: i32,
+    pub width: i32,
+    pub height: i32,
     pub active: bool,
 }
 
@@ -147,9 +210,25 @@ pub struct Frame {
     pub profiles: Vec<ProfileCell>,
     pub league: String,
     pub detail: Option<Detail>,
+    pub bookmarks: Option<BookmarkPanel>,
     pub height: i32,
     pub offset: (i32, i32),
     pub font: f32,
+    /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
+    pub text_color: u32,
+    pub fill_color: u32,
+    /// 상류 배지 색 5·6: 북마크한 칸과 목록에서 커서 아래 줄.
+    pub bookmark_text_color: u32,
+    pub bookmark_fill_color: u32,
+}
+
+/// 오버레이가 보일 것.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// 고른 프로필을 통과한 칸의 시세. 켜진 프로필이 없으면 `None`.
+    Prices(Option<usize>),
+    /// 상류 시험 표시: 간격을 고친 뒤 모든 칸에 번호를 적어 칸이 맞는지 본다.
+    Numbers,
 }
 
 impl Frame {
@@ -177,13 +256,19 @@ pub fn line_height(font: f32) -> i32 {
 pub fn frame(
     open: &OpenTab,
     profiles: &[Profile; 5],
-    current: Option<usize>,
+    mode: Mode,
     prices: impl Fn(&str) -> Price,
+    bookmarks: Option<Bookmarks<'_>>,
     hover: Option<usize>,
     league: &str,
     s: &StashNinjaSettings,
     app_font: u32,
 ) -> Frame {
+    let current = match mode {
+        Mode::Prices(current) => current,
+        Mode::Numbers => None,
+    };
+    let numbers = mode == Mode::Numbers;
     let profile = current.and_then(|i| profiles.get(i));
     let unit = profile.and_then(|p| p.unit).unwrap_or(Unit::Chaos);
     let font = if s.font_size == 0 {
@@ -192,36 +277,56 @@ pub fn frame(
         s.font_size
     } as f32;
     let small_line = line_height((font - 3.).max(6.));
-    let dbox = open.box_size;
     let mut frame = Frame {
         badges: Vec::new(),
         buttons: Vec::new(),
         profiles: Vec::new(),
         league: league.into(),
         detail: None,
+        bookmarks: None,
         height: open.height,
         offset: open.offset,
         font,
+        text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
+        fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
+        bookmark_text_color: parse_hex_rgb(&s.bookmark_text_color).unwrap_or_default(),
+        bookmark_fill_color: parse_hex_rgb(&s.bookmark_background_color).unwrap_or_default(),
     };
-    for i in visible_slots(&open.slots, profile, &prices, hover) {
+    let marked = |name: &str| bookmarks.is_some_and(|b| b.items.contains_key(name));
+    let shown = if numbers {
+        (0..open.slots.len()).collect()
+    } else {
+        visible_slots(&open.slots, profile, &prices, marked, hover)
+    };
+    let mut number = 0;
+    for i in shown {
         let slot = &open.slots[i];
         match &slot.kind {
             SlotKind::Button { tab } => frame.buttons.push(TabButton {
                 x: slot.x,
                 y: slot.y,
-                size: slot.size,
+                width: slot.width,
+                height: slot.height,
                 active: tab == open.id(),
             }),
             SlotKind::Item { name, ninja_id } => {
                 let price = prices(ninja_id);
+                number += 1;
+                let text = if numbers {
+                    number.to_string()
+                } else {
+                    badge_text(&price, unit)
+                };
                 let badge = Badge {
                     x: slot.x,
-                    y: slot.y + dbox - small_line,
-                    width: dbox,
-                    text: format!("{} ", badge_text(&price, unit)),
+                    y: slot.y + slot.height - small_line,
+                    width: slot.width,
+                    text: format!("{text} "),
+                    bookmarked: !numbers && marked(name),
                 };
-                if hover == Some(i) {
-                    frame.detail = Some(detail(&badge, name, &price, s));
+                if !numbers && hover == Some(i) {
+                    let exalt = open.game == Game::Poe2 && s.show_exalt;
+                    frame.detail = Some(detail(&badge, name, &price, exalt, s));
                 }
                 frame.badges.push(badge);
             }
@@ -240,13 +345,96 @@ pub fn frame(
             })
         })
         .collect();
+    frame.bookmarks = bookmarks.map(|b| {
+        let hovered = hover.and_then(|i| open.slots.get(i)?.item_name());
+        bookmark_panel(open, b, unit, &prices, hovered, &frame)
+    });
     frame
 }
 
-fn detail(badge: &Badge, name: &str, price: &Price, s: &StashNinjaSettings) -> Detail {
+/// 상류 북마크 목록: 패널 왼쪽 아래, 너비는 패널의 절반. 줄마다 "개수x 이름"과 가격
+/// (개수 × 단가, 변동률이면 마지막 값). 화면 아래에 닿으면 그 줄에서 멈추고 합계를 빼며,
+/// 두 줄 이상일 때 합계(변동률이면 평균)와 그 왼쪽의 정규식 칸을 둔다.
+fn bookmark_panel(
+    open: &OpenTab,
+    b: Bookmarks<'_>,
+    unit: Unit,
+    prices: &impl Fn(&str) -> Price,
+    hovered: Option<&str>,
+    f: &Frame,
+) -> BookmarkPanel {
+    let width = panel_width(open.height) / 2;
+    let x = open.offset.0;
+    let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
+        - panel_width(open.height) / 10
+        - f.line();
+    let row = f.small_line();
+    let ninja_id = |name: &str| {
+        open.slots.iter().find_map(|s| match &s.kind {
+            SlotKind::Item { name: n, ninja_id } if n == name => Some(ninja_id.as_str()),
+            _ => None,
+        })
+    };
+    let mut rows = Vec::new();
+    let mut values = Vec::new();
+    let mut full = false;
+    for (name, &count) in b.items {
+        let price = ninja_id(name).map(prices).unwrap_or_default();
+        let value = round_to(
+            match unit {
+                Unit::Trend => price.trend_last(),
+                unit => f64::from(count) * price.value(unit),
+            },
+            2,
+        );
+        values.push(value);
+        rows.push(BookmarkRow {
+            label: format!("{count}x {name}"),
+            price: format!("{value:.2} "),
+            hovered: hovered == Some(name.as_str()),
+        });
+        let bottom = y + f.line() + row * rows.len() as i32;
+        if bottom + row >= open.height {
+            full = true;
+            break;
+        }
+    }
+    let sum: f64 = values.iter().sum();
+    let total = (!full && sum != 0. && values.len() > 1).then(|| {
+        let total = if unit == Unit::Trend {
+            sum / values.len() as f64
+        } else {
+            sum
+        };
+        format!("{:.2} ", round_to(total, 2))
+    });
+    let price_width = width * 3 / 10;
+    let regex = total.as_ref().map(|_| {
+        let regex_width = (f.small_font() * 4.).round() as i32;
+        Rect {
+            x: x + width - price_width - regex_width,
+            y: y + f.line() + row * rows.len() as i32,
+            width: regex_width,
+            height: row,
+        }
+    });
+    BookmarkPanel {
+        x,
+        y,
+        width,
+        set: b.set + 1,
+        rows,
+        price_width,
+        total,
+        regex,
+    }
+}
+
+/// 엑잘 환산은 PoE2에서 설정을 켰을 때만 보인다(상류 PoE1 `show_exalt`는 늘 0).
+fn detail(badge: &Badge, name: &str, price: &Price, exalt: bool, s: &StashNinjaSettings) -> Detail {
     let values = [Unit::Chaos, Unit::Exalted, Unit::Divine]
         .into_iter()
-        .filter(|&unit| unit != Unit::Exalted || s.show_exalt)
+        .filter(|&unit| unit != Unit::Exalted || exalt)
         .map(|unit| (unit, format!("{:.2} ", round_to(price.value(unit), 2))))
         .collect();
     let trend = if s.history {

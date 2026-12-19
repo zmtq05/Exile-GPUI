@@ -25,10 +25,12 @@ pub(crate) mod feature {
     pub const CAMPAIGN_BONUSES: &str = "캠페인 영구 보너스";
     pub const GEM_CUT: &str = "젬 세공";
     pub const MAP_INFO: &str = "지도 정보";
+    pub const ESSENCE_TABLE: &str = "에센스 표";
     pub const MAP_TRACKER: &str = "맵핑 트래커";
     pub const CHEAT_SHEETS: &str = "치트시트";
     pub const ANOINTS: &str = "성유 / 감정";
     pub const NOTEPAD: &str = "고정 메모";
+    pub const QUICK_NOTE: &str = "빠른 메모";
     pub const ALARM: &str = "알람";
     pub const FAST_TRAVEL: &str = "빠른 이동";
     pub const SEARCH_LISTS: &str = "검색 목록";

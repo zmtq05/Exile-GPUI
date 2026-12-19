@@ -70,6 +70,7 @@ impl Coordinator {
             self.windows.notices.push(settings_open_failed(error));
         }
         self.sync_map_tracker_view(cx);
+        self.sync_stash_settings(cx);
     }
 
     pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {

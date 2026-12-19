@@ -432,8 +432,11 @@ fn closing_requires_confirmation_when_only_the_add_list_form_has_text() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     editor.cx.update(|_, cx| {
+        // 게임 설정 파일이 있는 PC에서만 오는 이벤트라 기록하지 않는다.
         cx.subscribe(&editor.view, move |_, event: &SettingsEvent, _| {
-            sink.borrow_mut().push(event.clone());
+            if !matches!(event, SettingsEvent::GameKeysRead { .. }) {
+                sink.borrow_mut().push(event.clone());
+            }
         })
         .detach();
     });

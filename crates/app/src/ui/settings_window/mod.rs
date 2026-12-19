@@ -3,6 +3,7 @@ use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Ar
 
 use exile_core::{
     game::Game,
+    game_config::{self, GameKeys},
     geometry::PhysicalRect,
     settings::{Hotkey, KeyName, LiveSettings, Modifiers as HotkeyModifiers, SettingKey, Settings},
 };
@@ -67,7 +68,13 @@ pub enum SettingsEvent {
         test: bool,
     },
     Changed(LiveSettings),
+    /// 창이 활성화될 때 게임 설정 파일에서 다시 읽은 키.
+    GameKeysRead {
+        game: Game,
+        keys: GameKeys,
+    },
     MapNote(super::map_tracker::MapNoteAction),
+    StashNinja(exile_core::stash_ninja::config::Edit),
     Close,
 }
 
@@ -320,8 +327,9 @@ pub struct SettingsWindow {
     modal_scroll: ScrollHandle,
     modal_active_slot: u8,
     poe1: bool,
-    dialogue_to_chat: Option<bool>,
-    _dialogue_to_chat_read: Task<()>,
+    /// 게임 설정 파일에서 읽은 값. 파일을 못 읽으면 `None`이다.
+    game_ini: Option<GameIni>,
+    _game_ini_read: Task<()>,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
     filtered_fonts: Vec<usize>,
@@ -350,6 +358,7 @@ pub struct SettingsWindow {
     /// 지금 탭의 글자색·배경색 입력란(`RRGGBB`). 탭이 없으면 비어 있다.
     note_color_inputs: Vec<Entity<TextInput>>,
     preset_input: Entity<TextInput>,
+    quick_note_input: Entity<TextInput>,
     timer_name_input: Entity<TextInput>,
     timer_time_input: Entity<TextInput>,
     qol_error: Option<String>,
@@ -368,6 +377,7 @@ pub struct SettingsWindow {
     edits: SettingsEdits,
     search: SearchEdits,
     rune: editing::RunePage,
+    stash: editing::StashPage,
     close_armed: bool,
     restart_blocked: bool,
     help_open: bool,
@@ -415,23 +425,39 @@ impl SizeAnchor {
     }
 }
 
+/// 설정 창이 경고에 쓰는 게임 설정 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GameIni {
+    dialogue_to_chat: bool,
+    keys: GameKeys,
+}
+
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
 
 impl SettingsWindow {
-    fn read_dialogue_to_chat(game: Game, cx: &mut Context<Self>) -> Task<()> {
+    fn read_game_ini(game: Game, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |view, cx| {
-            let dialogue_to_chat = cx
+            let game_ini = cx
                 .background_executor()
                 .spawn(async move {
                     let documents = exile_platform::instance::documents_dir()?;
-                    let path = exile_core::game_config::config_path(&documents, game);
+                    let path = game_config::config_path(&documents, game);
                     let text = std::fs::read_to_string(path).ok()?;
-                    Some(exile_core::game_config::dialogue_to_chat(&text))
+                    Some(GameIni {
+                        dialogue_to_chat: game_config::dialogue_to_chat(&text),
+                        keys: game_config::parse_game_keys(&text),
+                    })
                 })
                 .await;
             view.update(cx, |view, cx| {
-                if view.dialogue_to_chat != dialogue_to_chat {
-                    view.dialogue_to_chat = dialogue_to_chat;
+                if let Some(ini) = game_ini {
+                    cx.emit(SettingsEvent::GameKeysRead {
+                        game,
+                        keys: ini.keys,
+                    });
+                }
+                if view.game_ini != game_ini {
+                    view.game_ini = game_ini;
                     cx.notify();
                 }
             })
@@ -450,7 +476,7 @@ impl SettingsWindow {
         let live = settings.read(cx).live().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let dialogue_to_chat_read = Self::read_dialogue_to_chat(game, cx);
+        let game_ini_read = Self::read_game_ini(game, cx);
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
         let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
         let size_input =
@@ -563,8 +589,7 @@ impl SettingsWindow {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this._dialogue_to_chat_read =
-                        Self::read_dialogue_to_chat(this.edits.pending.game(), cx);
+                    this._game_ini_read = Self::read_game_ini(this.edits.pending.game(), cx);
                 } else {
                     this.close_menu(cx);
                     this.cancel_search_button_action();
@@ -589,9 +614,11 @@ impl SettingsWindow {
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
         let preset_input = cx.new(|cx| TextInput::new("", cx));
+        let quick_note_input = cx.new(|cx| TextInput::new("", cx));
         let timer_name_input = cx.new(|cx| TextInput::new("", cx));
         let timer_time_input = cx.new(|cx| TextInput::new("", cx));
         let map_notes = map_notes::MapNotes::new(cx);
+        let stash = editing::StashPage::new(cx);
         let mut this = Self {
             map_notes,
             presets: cx.new(|_| crate::presets::PresetModel::default()),
@@ -604,6 +631,7 @@ impl SettingsWindow {
             note_drafts: BTreeMap::new(),
             note_color_inputs: Vec::new(),
             preset_input,
+            quick_note_input,
             timer_name_input,
             timer_time_input,
             qol_error: None,
@@ -622,8 +650,8 @@ impl SettingsWindow {
             session,
             live,
             poe1,
-            dialogue_to_chat: None,
-            _dialogue_to_chat_read: dialogue_to_chat_read,
+            game_ini: None,
+            _game_ini_read: game_ini_read,
             fonts,
             font_search_keys,
             filtered_fonts,
@@ -658,6 +686,7 @@ impl SettingsWindow {
             edits,
             search,
             rune: Default::default(),
+            stash,
             close_armed: false,
             restart_blocked: false,
             help_open: false,

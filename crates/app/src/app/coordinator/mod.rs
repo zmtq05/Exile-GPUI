@@ -384,6 +384,9 @@ pub(super) fn start(
     let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx)
     })?;
+    let quick_note_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+        crate::ui::notepad::QuickNoteView::new(qol.clone(), cx)
+    })?;
     let notes_tx = menu_tx.clone();
     let mut notes_entity = None;
     let mut notes_subscription = None;
@@ -413,6 +416,11 @@ pub(super) fn start(
             notes_panel.hwnd(),
             WindowMode::Interactive,
             feature::POB_NOTES,
+        ),
+        (
+            quick_note_panel.hwnd(),
+            WindowMode::Passive,
+            feature::QUICK_NOTE,
         ),
     ];
     let slot_view = slot_entity.expect("슬롯 선택 창 엔티티");
@@ -633,7 +641,7 @@ pub(super) fn start(
             .filter_map(|id| LeagueMechanic::from_id(id))
             .collect(),
     );
-    let build_coordinator = move |hwnds: [Hwnd; 7], tray| Coordinator {
+    let build_coordinator = move |hwnds: [Hwnd; 8], tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
         dirs,
@@ -688,6 +696,7 @@ pub(super) fn start(
         windows: Windows {
             hwnds,
             notepad_rows: 0,
+            quick_note: None,
             notices: NoticeWindows::default(),
             select_size: guide_select::physical_size(14, 1),
             notes_size: None,
@@ -708,6 +717,8 @@ pub(super) fn start(
             acquire: None,
             gem_links: None,
             gem_links_seen: Default::default(),
+            essence_table: None,
+            omni_down: false,
             gem_cut: None,
             item_menu: None,
             map_info: None,
@@ -735,7 +746,7 @@ pub(super) fn start(
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
         }),
-        stash: stash_ninja::StashState::default(),
+        stash: stash_ninja::StashState::new(game),
         menu_state,
         paste_state: PasteState::default(),
         attached: None,
@@ -787,6 +798,7 @@ pub(super) fn start(
                     slot_panel.close(cx);
                     notepad_panel.close(cx);
                     notes_panel.close(cx);
+                    quick_note_panel.close(cx);
                     cx.quit();
                 });
                 return;

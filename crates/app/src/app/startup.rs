@@ -24,7 +24,7 @@ use crate::{
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
-    startup_messages::settings_parse_error,
+    startup_messages::{io_reason, settings_parse_error, settings_read_error},
 };
 
 pub(crate) const FORMAT_NOTICE: &str = "datapack-format";
@@ -124,13 +124,17 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
     let parsed = std::fs::read_to_string(path)
         .map_err(|error| {
             format!(
-                "settings.toml: 설정 파일을 읽지 못했습니다 ({:?})",
-                error.kind()
+                "{}. 트레이 메뉴의 설정 폴더 열기로 파일을 확인한 뒤 재시작하세요",
+                settings_read_error(error.kind())
             )
         })
         .and_then(|text| {
-            Settings::parse_with_warning(path, &text)
-                .map_err(|d| settings_parse_error(d.line, d.column))
+            Settings::parse_with_warning(path, &text).map_err(|d| {
+                format!(
+                    "{}. 그 줄을 고친 뒤 재시작하세요",
+                    settings_parse_error(d.line, d.column)
+                )
+            })
         });
     match parsed {
         Ok((settings, warning)) => {
@@ -142,7 +146,7 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
         Err(error) => {
             notices.push(UiNotice::new(
                 "settings",
-                format!("설정을 읽지 못해 기본값을 사용합니다\n{error}"),
+                format!("기본 설정으로 시작했습니다\n{error}"),
                 NoticeLevel::Error,
             ));
             Settings::default()
@@ -167,8 +171,8 @@ pub(crate) fn startup_settings(home: &Path, notices: &mut Vec<UiNotice>) -> Resu
     let file = AppDirs::settings_path(home);
     std::fs::create_dir_all(home).map_err(|error| {
         PublicStartupError(format!(
-            "settings.toml: 설정 폴더 생성 실패 ({:?})",
-            error.kind()
+            "설정 폴더를 만들지 못했습니다 ({}). 폴더 쓰기 권한과 백신 차단을 확인하세요",
+            io_reason(error.kind())
         ))
     })?;
     let initial_font_size = exile_platform::window::settings_work_area(None)
@@ -227,7 +231,7 @@ pub fn load_launch_pack(
     let exe_dir = executable_directory()?;
     let default_dir = paths::datapack_dir(&exe_dir, home, game);
     let (pack_dir, pack) = load_startup_pack(&default_dir, override_dir, game);
-    launch_pack(pack, pack_dir, &exe_dir, home, game, override_dir)
+    launch_pack(pack, pack_dir, &exe_dir, home, game, override_dir, false)
 }
 
 pub(crate) fn load_managed_pack(
@@ -256,7 +260,7 @@ pub(crate) fn load_managed_pack(
             RepairOutcome::Failed => {}
         }
     }
-    let loaded = launch_pack(pack, &pack_dir, &exe_dir, home, game, None)?;
+    let loaded = launch_pack(pack, &pack_dir, &exe_dir, home, game, None, true)?;
     let previous = pack_dir.with_extension("prev");
     if previous.exists()
         && let Err(error) = std::fs::remove_dir_all(&previous)
@@ -276,6 +280,7 @@ fn launch_pack(
     home: &Path,
     game: Game,
     override_dir: Option<&Path>,
+    managed: bool,
 ) -> Result<(DataPack, &'static str)> {
     let pack = pack.map_err(|error| {
         startup_pack_error(
@@ -285,6 +290,7 @@ fn launch_pack(
             home,
             game,
             override_dir.filter(|dir| *dir == pack_dir),
+            managed,
         )
     })?;
     Ok((pack, pack_source(pack_dir, exe_dir, home, game)))
@@ -293,11 +299,11 @@ fn launch_pack(
 fn pack_source(pack_dir: &Path, exe_dir: &Path, home: &Path, game: Game) -> &'static str {
     let folder = paths::datapack_dir_name(game);
     if pack_dir == exe_dir.join(folder) {
-        "번들"
+        "실행 파일 옆 폴더"
     } else if pack_dir == home.join(folder) {
         "사용자 폴더"
     } else {
-        "[paths] datapack_dir"
+        "[paths] datapack_dir 폴더"
     }
 }
 
@@ -313,9 +319,11 @@ fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
     };
     match error {
         LoadError::Missing { file } => format!("데이터 팩 파일이 없습니다 ({})", file_label(file)),
-        LoadError::Io { file, .. } => {
-            format!("데이터 팩 파일을 읽을 수 없습니다 ({})", file_label(file))
-        }
+        LoadError::Io { file, kind, .. } => format!(
+            "데이터 팩 파일을 읽을 수 없습니다 ({}, {})",
+            file_label(file),
+            io_reason(*kind)
+        ),
         LoadError::Parse {
             file, line, column, ..
         } => {
@@ -332,7 +340,7 @@ fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
             expected,
             found,
         } => format!(
-            "데이터 팩의 게임이 설정과 다릅니다 ({}, 기대 {}, 팩 {})",
+            "데이터 팩 게임이 설정과 다릅니다 ({}, 기대 {}, 팩 {})",
             file_label(file),
             expected.label(),
             found.label(),
@@ -343,6 +351,7 @@ fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
     }
 }
 
+/// `managed` means the app downloads and repairs the pack in the user folder itself.
 pub(super) fn startup_pack_error(
     error: LoadError,
     pack_dir: &Path,
@@ -350,46 +359,59 @@ pub(super) fn startup_pack_error(
     home: &Path,
     game: Game,
     override_dir: Option<&Path>,
+    managed: bool,
 ) -> PublicStartupError {
     let source = pack_source(pack_dir, exe_dir, home, game);
     let reason = pack_load_failure(&error, pack_dir);
+    let folder = paths::datapack_dir_name(game);
+    let bundled = exe_dir.join(folder);
+    let missing = matches!(error, LoadError::Missing { .. });
+    let unzip = format!("데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요");
     let advice = match error {
-        LoadError::Missing { .. } => {
-            let folder = paths::datapack_dir_name(game);
-            let bundled = exe_dir.join(folder);
-            let advice = if pack_dir == bundled {
-                let mut advice = format!(
-                    "실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
-                );
-                if override_dir == Some(bundled.as_path()) {
-                    advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
-                }
-                advice
-            } else {
-                let mut advice = format!(
-                    "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요",
-                );
-                if override_dir.is_some() {
-                    advice.push_str(". [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요");
-                } else if pack_dir == home.join(folder) {
-                    advice = format!(
-                        "앱을 다시 실행하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {advice}"
-                    );
-                }
-                advice
-            };
-            Some(advice)
-        }
-        LoadError::NewerFormat { .. } => Some(
+        LoadError::NewerFormat { .. } => {
             "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
-                .to_owned(),
+                .to_owned()
+        }
+        LoadError::Io {
+            kind: std::io::ErrorKind::InvalidFilename | std::io::ErrorKind::NotADirectory,
+            ..
+        } if override_dir.is_some() => {
+            "[paths] datapack_dir 경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요".to_owned()
+        }
+        // UTF-8이 아닌 내용만 팩 교체 대상이다. 나머지는 OS가 읽기를 막은 경우다.
+        // Windows 공유 위반은 PermissionDenied가 아니라 Uncategorized로 온다.
+        LoadError::Io { kind, .. } if kind != std::io::ErrorKind::InvalidData => {
+            "백신이나 다른 프로그램이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요"
+                .to_owned()
+        }
+        _ if pack_dir == bundled => {
+            let mut advice = format!(
+                "실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요",
+            );
+            if override_dir == Some(bundled.as_path()) {
+                advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
+            }
+            advice
+        }
+        _ if override_dir.is_some() && missing => format!(
+            "{unzip}. [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요"
         ),
-        _ => None,
+        _ if override_dir.is_some() => {
+            "[paths] datapack_dir에 지정한 폴더를 정상 데이터 팩으로 통째로 바꾸거나 설정을 비우세요"
+                .to_owned()
+        }
+        _ if managed && missing => {
+            format!("앱을 다시 실행하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {unzip}")
+        }
+        _ if managed => format!(
+            "사용자 폴더의 {folder} 폴더 이름을 바꿔 백업한 뒤 앱을 다시 실행하면 데이터 팩을 새로 받습니다"
+        ),
+        // 설정한 datapack_dir가 다른 게임용이라 사용자 폴더로 넘어온 경우다. 자동 관리는 꺼져 있다.
+        _ => format!(
+            "[paths] datapack_dir 설정이 있어 데이터 팩을 자동으로 받지 않습니다. 이 설정을 비우거나 사용자 폴더의 {folder} 폴더에 정상 데이터 팩을 넣으세요"
+        ),
     };
-    PublicStartupError(match advice {
-        Some(advice) => format!("{advice}: {reason} ({source})"),
-        None => format!("{reason} ({source})"),
-    })
+    PublicStartupError(format!("{source}의 {reason}. {advice}"))
 }
 
 pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
@@ -426,12 +448,13 @@ mod tests {
         assert!(
             notices[0]
                 .text
-                .contains("settings.toml: 설정 파일을 읽지 못했습니다 (NotFound)")
+                .contains("settings.toml을 읽지 못했습니다 (파일 없음)")
         );
-        assert!(notices[1].text.contains("settings.toml:2:"));
+        assert!(notices[1].text.contains("settings.toml 2행 "));
+        assert!(notices[1].text.contains("그 줄을 고친 뒤 재시작하세요"));
         for notice in notices {
             assert_eq!(notice.key, "settings");
-            assert!(notice.text.contains("기본값을 사용합니다"));
+            assert!(notice.text.starts_with("기본 설정으로 시작했습니다\n"));
             assert!(!notice.text.contains("private-dir-xyz"));
             assert!(!notice.text.contains("secret-macro-val"));
         }
@@ -489,7 +512,7 @@ mod tests {
         let bundled_dir = exe_dir.join(folder);
         let home_dir = home.join(folder);
         for (pack_dir, source) in [
-            (&bundled_dir, "번들"),
+            (&bundled_dir, "실행 파일 옆 폴더"),
             (&home_dir, "사용자 폴더"),
             (&override_dir, "[paths] datapack_dir"),
         ] {
@@ -500,6 +523,7 @@ mod tests {
                 &home,
                 game,
                 (pack_dir == &override_dir).then_some(override_dir.as_path()),
+                pack_dir == &home_dir,
             );
             let text = format!("{error:#}");
             assert!(text.contains(source));
@@ -522,6 +546,7 @@ mod tests {
             &home,
             game,
             Some(&override_dir),
+            false,
         );
         let text = format!("{error:#}");
         assert!(text.contains("meta.json:4:5"));
@@ -536,6 +561,100 @@ mod tests {
         let warning = pack_load_failure(&mismatch, &override_dir);
         assert!(warning.contains("meta.json"));
         assert!(!warning.contains("private-"));
+    }
+
+    #[test]
+    fn broken_pack_startup_failures_say_what_to_do_for_each_location() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_dir = dir.path().join("exe");
+        let home = dir.path().join("home");
+        let override_dir = dir.path().join("override");
+        let game = Game::Poe1;
+        let folder = paths::datapack_dir_name(game);
+        let broken = |pack_dir: &Path| LoadError::Parse {
+            file: pack_dir.join("meta.json"),
+            line: 1,
+            column: 2,
+            message: String::new(),
+        };
+        let text = |error: LoadError, pack_dir: &Path, override_dir: Option<&Path>, managed| {
+            startup_pack_error(
+                error,
+                pack_dir,
+                &exe_dir,
+                &home,
+                game,
+                override_dir,
+                managed,
+            )
+            .to_string()
+        };
+        let home_dir = home.join(folder);
+
+        let bundled = text(
+            broken(&exe_dir.join(folder)),
+            &exe_dir.join(folder),
+            None,
+            false,
+        );
+        assert!(bundled.starts_with(
+            "실행 파일 옆 폴더의 데이터 팩 JSON이 올바르지 않습니다 (meta.json:1:2). "
+        ));
+        assert!(bundled.contains("통째로 바꾸거나 지우세요"));
+        let managed = text(broken(&home_dir), &home_dir, None, true);
+        assert!(managed.contains(&format!(
+            "사용자 폴더의 {folder} 폴더 이름을 바꿔 백업한 뒤"
+        )));
+        let fallback = text(broken(&home_dir), &home_dir, None, false);
+        assert!(
+            fallback
+                .contains("[paths] datapack_dir 설정이 있어 데이터 팩을 자동으로 받지 않습니다")
+        );
+        assert!(!fallback.contains("새로 받습니다"));
+        let configured = text(
+            broken(&override_dir),
+            &override_dir,
+            Some(&override_dir),
+            false,
+        );
+        assert!(configured.contains("[paths] datapack_dir에 지정한 폴더를"));
+
+        let io = |kind| LoadError::Io {
+            file: home_dir.join("meta.json"),
+            kind,
+            message: String::new(),
+        };
+        let fix = "그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요";
+        let denied = text(
+            io(std::io::ErrorKind::PermissionDenied),
+            &home_dir,
+            None,
+            true,
+        );
+        assert!(denied.contains("(meta.json, 접근 거부)"));
+        assert!(denied.contains(fix));
+        // Windows ERROR_SHARING_VIOLATION arrives as Uncategorized, which tests cannot build.
+        let shared = text(
+            io(std::io::ErrorKind::Other),
+            &override_dir,
+            Some(&override_dir),
+            false,
+        );
+        assert!(shared.contains(fix));
+        assert!(!shared.contains("통째로 바꾸거나"));
+        let bad_path = text(
+            io(std::io::ErrorKind::InvalidFilename),
+            &override_dir,
+            Some(&override_dir),
+            false,
+        );
+        assert!(bad_path.contains(", 잘못된 경로)"));
+        assert!(bad_path.contains("경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요"));
+        assert!(!bad_path.contains(fix));
+        let not_text = text(io(std::io::ErrorKind::InvalidData), &home_dir, None, true);
+        assert!(not_text.contains("(meta.json, UTF-8 텍스트가 아님)"));
+        assert!(!not_text.contains("백신"));
+        assert!(not_text.contains("이름을 바꿔 백업한 뒤"));
     }
 
     fn copy_dir(from: &Path, to: &Path) {

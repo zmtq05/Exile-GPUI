@@ -66,7 +66,9 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
             .filter_map(|event| match event {
                 SettingsEvent::MapNote(action) => Some(action.clone()),
                 SettingsEvent::Changed(_)
+                | SettingsEvent::GameKeysRead { .. }
                 | SettingsEvent::Close
+                | SettingsEvent::StashNinja(_)
                 | SettingsEvent::Calibrate { .. } => None,
             })
             .collect()

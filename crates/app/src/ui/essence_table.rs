@@ -1,0 +1,449 @@
+//! PoE1 에센스 위에서 Omni를 누르는 동안 띄우는 장비별 효과 표.
+//! 상류 Exile-UI `qol tools.ahk:392` `EssenceTooltip`를 옮겼다. 칸 위에 커서를 두면 다음 등급
+//! 값을 한 줄 더 보이고, 다음 등급에만 있는 장비 줄은 흐리게 둔다(상류는 둘 다 라임색이지만
+//! 이 앱에서 라임은 선택·포커스에만 쓰므로 커서를 둔 줄에만 쓴다).
+
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
+
+use exile_core::{
+    essence::{EssenceRow, EssenceTable},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into, physical_height_ceil},
+};
+use exile_platform::{
+    Hwnd, game,
+    hook::HookHandle,
+    window::{self, WindowMode},
+};
+use gpui::{
+    AnyElement, App, AsyncApp, Bounds, Context, ElementId, Pixels, Render, ScrollHandle, Window,
+    div, prelude::*,
+};
+
+use super::{
+    theme::{self, Theme},
+    widgets,
+};
+use crate::overlay::{
+    OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
+    place_overlay_and_measure,
+};
+
+/// 상류 자리: 커서 오른쪽으로 게임 창 폭의 1%, 세로로는 커서가 표 가운데에 오게 둔다.
+fn first_rect(client: PhysicalRect, cursor: PhysicalPoint, size: PhysicalSize) -> PhysicalRect {
+    clamp_into(
+        PhysicalRect {
+            x: cursor.x.saturating_add_unsigned(client.width / 100),
+            y: cursor.y.saturating_sub_unsigned(size.height / 2),
+            width: size.width,
+            height: size.height,
+        },
+        client,
+    )
+}
+
+/// 커서를 둔 줄이 늘어나 크기가 바뀌어도 상류처럼 자리를 지킨다.
+fn resized_rect(client: PhysicalRect, placed: PhysicalRect, size: PhysicalSize) -> PhysicalRect {
+    clamp_into(
+        PhysicalRect {
+            width: size.width,
+            height: size.height,
+            ..placed
+        },
+        client,
+    )
+}
+
+/// 화면에 실제로 놓인 표의 영역. 훅에도 같은 영역을 알려 뒤의 고정 메모가 표 위 휠을
+/// 가져가지 않게 한다.
+#[derive(Default)]
+struct Cover {
+    hook: Weak<HookHandle>,
+}
+
+impl Cover {
+    fn set(&self, rect: Option<PhysicalRect>) {
+        if let Some(hook) = self.hook.upgrade() {
+            hook.set_essence_cover(rect);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Placed {
+    hwnd: Hwnd,
+    client: PhysicalRect,
+    rect: PhysicalRect,
+}
+
+pub struct EssenceTableView {
+    rows: Vec<EssenceRow>,
+    hovered: Option<usize>,
+    scale: f32,
+    /// 표 크기의 상한(물리 픽셀). 게임보다 넓으면 값 열을 줄바꿈하고, 높으면 스크롤한다.
+    max_size: Option<PhysicalSize>,
+    scroll: ScrollHandle,
+    measured: Rc<Cell<PhysicalSize>>,
+    placed: Rc<Cell<Option<Placed>>>,
+    cover: Rc<Cover>,
+}
+
+impl EssenceTableView {
+    pub fn new(table: EssenceTable, scale: f32) -> Self {
+        Self {
+            rows: table.rows,
+            hovered: None,
+            scale,
+            max_size: None,
+            scroll: ScrollHandle::new(),
+            measured: Rc::default(),
+            placed: Rc::default(),
+            cover: Rc::default(),
+        }
+    }
+
+    pub fn with_max_size(mut self, max_size: PhysicalSize) -> Self {
+        self.max_size = Some(max_size);
+        self
+    }
+
+    pub fn hover(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        let next = if hovered {
+            Some(index)
+        } else if self.hovered == Some(index) {
+            None
+        } else {
+            self.hovered
+        };
+        if next != self.hovered {
+            self.hovered = next;
+            cx.notify();
+        }
+    }
+
+    fn cells(
+        &self,
+        index: usize,
+        row: &EssenceRow,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> [AnyElement; 2] {
+        let scale = self.scale;
+        let cell = || {
+            div()
+                .px(theme.px(6., scale))
+                .py(theme.px(2., scale))
+                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .border_color(theme::LINE)
+        };
+        let Some(current) = row.current.clone() else {
+            let next = row.next.clone().unwrap_or_default();
+            return [
+                cell()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme::DIM_TEXT)
+                    .child(row.label.clone())
+                    .into_any_element(),
+                cell()
+                    .debug_selector(move || format!("essence-value-{index}"))
+                    .text_color(theme::DIM_TEXT)
+                    .child(next)
+                    .into_any_element(),
+            ];
+        };
+        let expanded = self.hovered == Some(index);
+        let label = cell()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(row.label.clone());
+        let label = if row.next.is_some() {
+            label
+                .id(ElementId::NamedInteger("essence-row".into(), index as u64))
+                .debug_selector(move || format!("essence-row-{index}"))
+                .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                    view.hover(index, *hovered, cx);
+                }))
+                .into_any_element()
+        } else {
+            label.into_any_element()
+        };
+        let value = cell()
+            .debug_selector(move || format!("essence-value-{index}"))
+            .flex()
+            .flex_col()
+            .child(current)
+            .when_some(row.next.clone().filter(|_| expanded), |value, next| {
+                value.child(div().text_color(theme::ACCENT_TEXT).child(next))
+            });
+        [label, value.into_any_element()]
+    }
+}
+
+impl Render for EssenceTableView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>();
+        let scale = self.scale;
+        let table = div().grid().grid_cols_max_content(2).children(
+            self.rows
+                .iter()
+                .enumerate()
+                .flat_map(|(index, row)| self.cells(index, row, theme, cx)),
+        );
+        let body = div()
+            .id("essence-table-scroll")
+            .debug_selector(|| "essence-table-scroll".into())
+            .child(table);
+        // 창이 표 크기로 줄어들어도 표가 따라 눌리지 않아야 커진 줄을 잴 수 있다.
+        let panel = widgets::panel_frame(theme, scale)
+            .debug_selector(|| "essence-table".into())
+            .flex_shrink_0()
+            .gap_0()
+            .p(theme.px(4., scale))
+            .pr(theme::px(widgets::TRACK_WIDTH, scale))
+            .when_some(self.max_size, |panel, max| {
+                panel
+                    .max_w(theme::px(max.width as f32, scale))
+                    .max_h(theme::px(max.height as f32, scale))
+            })
+            .child(widgets::scroll_area_in_gutter(
+                body,
+                &self.scroll,
+                "essence-table",
+                scale,
+            ));
+        let measured = Rc::clone(&self.measured);
+        let placed = Rc::clone(&self.placed);
+        let cover = Rc::clone(&self.cover);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, _, cx: &mut App| {
+                let Some(panel) = bounds.first() else { return };
+                let size = PhysicalSize {
+                    width: physical_height_ceil(panel.size.width.into(), scale),
+                    height: physical_height_ceil(panel.size.height.into(), scale),
+                };
+                measured.set(size);
+                if let Some(mut now) = placed.get() {
+                    let rect = resized_rect(now.client, now.rect, size);
+                    if rect != now.rect {
+                        now.rect = rect;
+                        placed.set(Some(now));
+                        let placed = Rc::clone(&placed);
+                        let cover = Rc::clone(&cover);
+                        cx.spawn(async move |_| apply_resize(&placed, &cover, now.hwnd, rect))
+                            .detach();
+                    }
+                }
+            })
+            .child(panel)
+    }
+}
+
+/// 커진 표를 App 대여 밖에서 배치하고, 같은 자리에서 실제 창 영역을 휠 영역으로 알린다.
+/// 배치가 실패하면 실제 영역이 이전 그대로라 휠 영역도 보이는 표와 맞는다. 그 사이 표가
+/// 닫혔거나 더 새 크기가 요청됐으면 건너뛴다.
+fn apply_resize(placed: &Cell<Option<Placed>>, cover: &Cover, hwnd: Hwnd, rect: PhysicalRect) {
+    if placed.get().is_none_or(|latest| latest.rect != rect) {
+        return;
+    }
+    if let Err(error) = window::place_now(hwnd, rect) {
+        log::warn!("에센스 표 배치 실패: {error}");
+    }
+    cover.set(window::outer_rect(hwnd));
+}
+
+pub(crate) struct EssenceTableWindow {
+    window: OverlayWindow<EssenceTableView>,
+    placed: Rc<Cell<Option<Placed>>>,
+    cover: Rc<Cover>,
+}
+
+impl EssenceTableWindow {
+    /// 표를 열고 바로 보인다. 커서를 둔 칸을 알아야 하므로 마우스를 받는 창이다.
+    pub(crate) fn open(
+        cx: &mut AsyncApp,
+        view: EssenceTableView,
+        client: PhysicalRect,
+        scale: f32,
+        cursor: PhysicalPoint,
+        pid: u32,
+        hook: Option<&Rc<HookHandle>>,
+    ) -> anyhow::Result<Self> {
+        let mut view = view.with_max_size(PhysicalSize {
+            width: client.width,
+            height: client.height,
+        });
+        view.cover = Rc::new(Cover {
+            hook: hook.map_or_else(Weak::new, Rc::downgrade),
+        });
+        let measured = Rc::clone(&view.measured);
+        let placed = Rc::clone(&view.placed);
+        let cover = Rc::clone(&view.cover);
+        let opened = cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| view))?;
+        let hwnd = opened.hwnd();
+        let show = || -> anyhow::Result<()> {
+            adopt_overlay(hwnd, WindowMode::Interactive)?;
+            let size = measured.get();
+            anyhow::ensure!(size.height != 0, "에센스 표의 크기를 측정하지 못했습니다");
+            let rect = first_rect(client, cursor, size);
+            let measured_rect = place_overlay_and_measure(hwnd, rect);
+            anyhow::ensure!(
+                check_initial_overlay_placement(
+                    rect,
+                    measured_rect,
+                    game::foreground_pid() == Some(pid)
+                )?,
+                "게임 포커스 변경"
+            );
+            placed.set(Some(Placed { hwnd, client, rect }));
+            window::try_show(hwnd)?;
+            cover.set(Some(rect));
+            Ok(())
+        };
+        if let Err(error) = show() {
+            placed.set(None);
+            cover.set(None);
+            opened.close(cx);
+            return Err(error);
+        }
+        Ok(Self {
+            window: opened,
+            placed,
+            cover,
+        })
+    }
+
+    /// 화면에 실제로 놓인 표의 영역. 뒤의 고정 메모가 표의 휠을 가져가지 않게 한다.
+    pub(crate) fn rect(&self) -> Option<PhysicalRect> {
+        self.placed
+            .get()
+            .and_then(|placed| window::outer_rect(placed.hwnd))
+    }
+
+    pub(crate) fn close(self, cx: &mut AsyncApp) {
+        self.placed.set(None);
+        self.cover.set(None);
+        window::hide(self.window.hwnd());
+        self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use exile_core::{
+        essence::poe1_table_for,
+        geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
+    };
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+
+    use super::{EssenceTableView, first_rect, resized_rect};
+    use crate::ui::theme::{self, Theme};
+
+    const MAX: PhysicalSize = PhysicalSize {
+        width: 600,
+        height: 300,
+    };
+
+    fn large_font_app() -> TestAppContext {
+        let app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 48,
+                overlay_opacity: 100,
+            })
+        });
+        app
+    }
+
+    #[test]
+    fn table_wider_than_the_game_wraps_its_values_inside_the_width_cap() {
+        let mut app = large_font_app();
+        let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
+        let (_, cx) =
+            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_size(MAX));
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("essence-table").unwrap();
+        assert!(panel.size.width <= px(600.));
+        // 가장 긴 값(방어구 줄)도 패널 안에서 줄바꿈된다.
+        let value = cx.debug_bounds("essence-value-2").unwrap();
+        assert!(value.right() <= panel.right());
+    }
+
+    #[test]
+    fn table_taller_than_the_game_scrolls_to_its_last_row() {
+        let app = large_font_app();
+        let table = poe1_table_for("Shrieking Essence of Zeal").unwrap();
+        assert_eq!(table.rows.len(), 11);
+        let last = "essence-value-10";
+        let mut app = app;
+        let (_, cx) =
+            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_size(MAX));
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("essence-table").unwrap();
+        let list = cx.debug_bounds("essence-table-scroll").unwrap();
+        let track = cx.debug_bounds("essence-table-scrollbar").unwrap();
+        let is_visible = |cx: &mut VisualTestContext| {
+            cx.debug_bounds(last)
+                .is_some_and(|row| list.contains(&row.center()))
+        };
+        assert!(panel.size.height <= px(300.));
+        assert!(track.right() <= panel.right());
+        assert!(!is_visible(cx));
+
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert!(is_visible(cx));
+    }
+
+    const CLIENT: PhysicalRect = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 2000,
+        height: 1000,
+    };
+    const SIZE: PhysicalSize = PhysicalSize {
+        width: 300,
+        height: 200,
+    };
+
+    #[test]
+    fn table_opens_right_of_cursor_centered_vertically() {
+        let rect = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
+        assert_eq!((rect.x, rect.y), (520, 300));
+        let edge = first_rect(CLIENT, PhysicalPoint { x: 2050, y: 60 }, SIZE);
+        assert_eq!((edge.x, edge.y), (1800, 50));
+    }
+
+    #[test]
+    fn table_keeps_its_place_when_a_row_expands() {
+        let placed = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
+        let grown = resized_rect(
+            CLIENT,
+            placed,
+            PhysicalSize {
+                width: 340,
+                height: 230,
+            },
+        );
+        assert_eq!(
+            (grown.x, grown.y, grown.width, grown.height),
+            (520, 300, 340, 230)
+        );
+        let bottom = resized_rect(CLIENT, PhysicalRect { y: 900, ..placed }, SIZE);
+        assert_eq!(bottom.y, 850);
+    }
+}

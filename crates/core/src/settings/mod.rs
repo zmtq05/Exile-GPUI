@@ -497,8 +497,10 @@ impl Default for RuneNinjaSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct StashNinjaSettings {
     pub enabled: bool,
-    /// 비우면 poe.ninja의 첫 경제 리그를 쓴다.
+    /// PoE2 리그. 비우면 poe.ninja의 첫 경제 리그를 쓴다.
     pub league: String,
+    /// PoE1 리그. 설정 파일은 두 게임이 함께 쓰므로 따로 둔다.
+    pub league_poe1: String,
     /// 상류 `settings.general.input_method`: 컨트롤러 화면이면 칸 좌표를 옮긴다.
     pub controller_mode: bool,
     /// 0이면 상류처럼 앱 글자 크기를 따른다.
@@ -506,16 +508,31 @@ pub struct StashNinjaSettings {
     pub font_size: u32,
     pub history: bool,
     pub show_exalt: bool,
+    /// 상류 배지 색 1·2(글자, 배경).
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub text_color: String,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub background_color: String,
+    /// 상류 배지 색 5·6: 북마크한 칸의 글자, 배경.
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub bookmark_text_color: String,
+    #[serde(deserialize_with = "validate::hex_color")]
+    pub bookmark_background_color: String,
 }
 impl Default for StashNinjaSettings {
     fn default() -> Self {
         Self {
             enabled: false,
             league: String::new(),
+            league_poe1: String::new(),
             controller_mode: false,
             font_size: 0,
             history: true,
             show_exalt: true,
+            text_color: "000000".into(),
+            background_color: "00CC00".into(),
+            bookmark_text_color: "000000".into(),
+            bookmark_background_color: "00CCCC".into(),
         }
     }
 }
@@ -724,7 +741,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 82] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 87] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -771,10 +788,15 @@ RuneNinjaAutocorrect => autocorrect: Strings,
     stash_ninja {
         StashNinjaEnabled => enabled: Flag,
         StashNinjaLeague => league: Text,
+        StashNinjaLeaguePoe1 => league_poe1: Text,
         StashNinjaControllerMode => controller_mode: Flag,
         StashNinjaFontSize => font_size: Number,
         StashNinjaHistory => history: Flag,
         StashNinjaShowExalt => show_exalt: Flag,
+        StashNinjaTextColor => text_color: Text,
+        StashNinjaBackgroundColor => background_color: Text,
+        StashNinjaBookmarkTextColor => bookmark_text_color: Text,
+        StashNinjaBookmarkBackgroundColor => bookmark_background_color: Text,
     },
     paths {
         GameDir => game_dir: Text,
@@ -881,10 +903,15 @@ impl SettingKey {
             Self::RuneNinjaAutocorrect => "자동 교정 사전",
             Self::StashNinjaEnabled => "창고 시세",
             Self::StashNinjaLeague => "리그",
+            Self::StashNinjaLeaguePoe1 => "리그",
             Self::StashNinjaControllerMode => "컨트롤러 화면",
             Self::StashNinjaFontSize => "글자 크기 (px, 0이면 앱 글자 크기)",
             Self::StashNinjaHistory => "7일 시세 흐름 표시",
             Self::StashNinjaShowExalt => "엑잘티드 오브 환산 표시",
+            Self::StashNinjaTextColor => "배지 글자 색",
+            Self::StashNinjaBackgroundColor => "배지 배경 색",
+            Self::StashNinjaBookmarkTextColor => "북마크 글자 색",
+            Self::StashNinjaBookmarkBackgroundColor => "북마크 배경 색",
             Self::LayoutScale => "지역 배치도 크기",
             Self::HintScale => "그림 힌트 크기",
             Self::GuideEnabled => "액트 가이드",

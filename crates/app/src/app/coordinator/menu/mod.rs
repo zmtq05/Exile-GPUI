@@ -159,6 +159,14 @@ impl Coordinator {
                 continue;
             }
             if let MenuInput::Hook {
+                event: HookEvent::StashKey { id, key, cursor },
+                ..
+            } = event
+            {
+                self.handle_stash_key(cx, id, key, cursor);
+                continue;
+            }
+            if let MenuInput::Hook {
                 event: HookEvent::Action { action, .. },
                 generation,
             } = &event
@@ -225,6 +233,10 @@ impl Coordinator {
                 self.apply_saved_settings(cx).await;
                 continue;
             }
+            if let MenuInput::GameKeysRead { game, keys } = event {
+                self.apply_game_keys(cx, game, keys).await;
+                continue;
+            }
             if let Some(popup) = take_dismissed_item_menu(
                 &mut self.overlays.item_menu,
                 &event,
@@ -246,6 +258,7 @@ impl Coordinator {
                     self.windows.notices.push(settings_open_failed(error));
                 }
                 self.sync_map_tracker_view(cx);
+                self.sync_stash_settings(cx);
                 continue;
             }
             if self.settings.guide.enabled
@@ -624,6 +637,20 @@ impl Coordinator {
                     }
                     continue;
                 }
+                MenuInput::Hook {
+                    event: HookEvent::Mouse(MouseEvent::NotepadWheel { index, up }),
+                    generation,
+                } => {
+                    // 패널 높이는 다음 `sync_panels`가 바뀐 줄 수에 맞춘다.
+                    if self.foreground_epoch.accepts(generation) {
+                        self.settings_wiring.qol.update(cx, |model, cx| {
+                            if model.turn_page(index, up) {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    continue;
+                }
                 MenuInput::ToggleMenuWidget { generation } => {
                     if let Some(popup) = self.overlays.menu_widget.take() {
                         popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
@@ -742,8 +769,16 @@ impl Coordinator {
                     self.handle_rank_digit(cx, id, index, generation);
                     continue;
                 }
-                MenuInput::StashNinjaDisk(id, cache) => {
-                    self.handle_stash_disk(cx, id, cache);
+                MenuInput::StashNinjaDisk(id, cache, config) => {
+                    self.handle_stash_disk(cx, id, cache, config);
+                    continue;
+                }
+                MenuInput::StashNinjaRegexCopied(result) => {
+                    self.handle_stash_regex_copied(result);
+                    continue;
+                }
+                MenuInput::StashNinjaEdit(edit) => {
+                    self.handle_stash_edit(cx, &edit);
                     continue;
                 }
                 MenuInput::StashNinjaPrices {

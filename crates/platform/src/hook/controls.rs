@@ -4,6 +4,7 @@ use std::sync::{Mutex, RwLock};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
+use super::StashKeys;
 use crate::{PhysicalRect, ScrollRegion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +40,18 @@ pub(super) struct Controls {
     pub(super) gem_cut: AtomicU64,
     /// ESC로 닫는 오버레이(창고 시세). 0이면 없다.
     pub(super) overlay_escape: AtomicU64,
+    /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
+    pub(super) stash_keys: AtomicU64,
     pub(super) calibration: AtomicU64,
     pub(super) links_wheel_active: AtomicBool,
     pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
+    /// 세트 수와 상관없이 보이는 젬 링크 창의 화면 영역. 뒤의 메모가 휠을 가져가지 않게 한다.
+    pub(super) links_cover: RwLock<Option<PhysicalRect>>,
+    /// 열린 에센스 표의 화면 영역. 표가 스크롤할 휠을 뒤의 메모가 가져가지 않게 한다.
+    pub(super) essence_cover: RwLock<Option<PhysicalRect>>,
+    pub(super) notepad_wheel_active: AtomicBool,
+    /// 페이지가 여럿인 고정 메모마다 그 메모가 차지한 화면 영역.
+    pub(super) notepad_wheel: RwLock<Vec<PhysicalRect>>,
     pub(super) digits_rect: RwLock<Option<PhysicalRect>>,
     /// 훅 스레드가 다음 `WM_SET_BINDINGS`에서 가져갈 새 단축키·시간.
     pub(super) bindings: Mutex<Option<Box<NewBindings>>>,
@@ -127,6 +137,57 @@ impl Controls {
         watch.is_none_or(|watch| watch.scrollable && watch.rect.contains(point))
     }
 
+    pub(super) fn set_links_cover(&self, rect: Option<PhysicalRect>) {
+        if *self.links_cover.read().expect("links cover") != rect {
+            *self.links_cover.write().expect("links cover") = rect;
+        }
+    }
+
+    pub(super) fn set_essence_cover(&self, rect: Option<PhysicalRect>) {
+        if *self.essence_cover.read().expect("essence cover") != rect {
+            *self.essence_cover.write().expect("essence cover") = rect;
+        }
+    }
+
+    /// 젬 링크 창이나 에센스 표가 떠 있고 그 창 안이면 앞에 있는 창이 휠을 받는다.
+    /// 세트가 하나인 창도 스크롤하거나 게임에 넘겨야 하므로 메모가 가져가지 않는다.
+    pub(super) fn links_wheel_covers(&self, point: PhysicalPoint) -> bool {
+        let watched = self.links_wheel_active()
+            && self
+                .links_wheel
+                .try_read()
+                .is_ok_and(|watch| watch.is_some_and(|watch| watch.rect.contains(point)));
+        // 읽기 잠금을 못 얻으면 메모 페이지를 넘기지 않는 쪽이 안전하다.
+        let covers = |cover: &RwLock<Option<PhysicalRect>>| {
+            cover
+                .try_read()
+                .map_or(true, |cover| cover.is_some_and(|rect| rect.contains(point)))
+        };
+        watched || covers(&self.links_cover) || covers(&self.essence_cover)
+    }
+
+    pub(super) fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) -> bool {
+        if pages.is_empty() {
+            let was_active = self.notepad_wheel_active.swap(false, Ordering::AcqRel);
+            self.notepad_wheel.write().expect("notepad wheel").clear();
+            return was_active;
+        }
+        if *self.notepad_wheel.read().expect("notepad wheel") != pages {
+            *self.notepad_wheel.write().expect("notepad wheel") = pages;
+        }
+        !self.notepad_wheel_active.swap(true, Ordering::AcqRel)
+    }
+
+    pub(super) fn notepad_wheel_active(&self) -> bool {
+        self.notepad_wheel_active.load(Ordering::Acquire)
+    }
+
+    /// 휠이 넘길 고정 메모의 순번. 잠겨 있으면 게임에 넘긴다.
+    pub(super) fn notepad_wheel_target(&self, point: PhysicalPoint) -> Option<usize> {
+        let pages = self.notepad_wheel.try_read().ok()?;
+        pages.iter().position(|rect| rect.contains(point))
+    }
+
     pub(super) fn menus(&self) -> [&MenuWatch; 2] {
         [&self.item_menu, &self.escape_menu]
     }
@@ -155,6 +216,14 @@ impl Controls {
 
     pub(super) fn overlay_escape_id(&self) -> u64 {
         self.overlay_escape.load(Ordering::Acquire)
+    }
+
+    pub(super) fn stash_keys(&self) -> StashKeys {
+        StashKeys::unpack(self.stash_keys.load(Ordering::Acquire))
+    }
+
+    pub(super) fn watch_stash_keys(&self, keys: StashKeys) {
+        self.stash_keys.store(keys.pack(), Ordering::Release);
     }
 
     pub(super) fn watch_overlay_escape(&self, id: Option<u64>) {

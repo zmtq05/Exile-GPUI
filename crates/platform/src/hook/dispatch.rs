@@ -22,6 +22,62 @@ pub(super) enum EscapeEffect {
     Dismiss,
 }
 
+/// 창고 시세가 북마크에 쓰는 키(상류 `Stash_Hotkeys`). `id`가 0이면 아무 키도 보지 않는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StashKeys {
+    pub id: u64,
+    /// Shift나 Ctrl과 함께 누른 1~5로 북마크 묶음을 고른다.
+    pub sets: bool,
+    /// 커서가 아이템 칸 위에 있다. Space는 막아 +1, 왼쪽 Alt는 게임에 넘기며 -1로 알린다.
+    pub item: bool,
+}
+
+impl StashKeys {
+    pub(crate) fn pack(self) -> u64 {
+        assert!(self.id <= u64::MAX >> 2);
+        (self.id << 2) | u64::from(self.sets) | (u64::from(self.item) << 1)
+    }
+
+    pub(crate) fn unpack(value: u64) -> Self {
+        Self {
+            id: value >> 2,
+            sets: value & 1 != 0,
+            item: value & 2 != 0,
+        }
+    }
+}
+
+/// Space와 왼쪽 Alt의 스캔 코드.
+pub const SPACE_SCAN: u16 = 0x39;
+pub const LEFT_ALT_SCAN: u16 = 0x38;
+
+/// 상류 `Stash_Hotkeys`의 키 판단. 숫자 `1`~`5`(스캔 2~6)는 Shift나 Ctrl만 함께 눌렸을 때,
+/// Space는 수정키 없이, 왼쪽 Alt는 언제나 커서가 아이템 칸 위일 때만 본다.
+pub fn stash_key(keys: StashKeys, index: u16, modifiers: u8) -> Option<StashKey> {
+    use exile_core::settings::Modifiers;
+    if keys.id == 0 {
+        return None;
+    }
+    let shift_or_ctrl = modifiers != 0 && modifiers & !(Modifiers::SHIFT | Modifiers::CTRL) == 0;
+    match index {
+        2..=6 if keys.sets && shift_or_ctrl => Some(StashKey::Bookmark(index as u8 - 1)),
+        SPACE_SCAN if keys.item && modifiers == 0 => Some(StashKey::Add),
+        LEFT_ALT_SCAN if keys.item => Some(StashKey::Remove),
+        _ => None,
+    }
+}
+
+/// 창고 시세 북마크 키 하나.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StashKey {
+    /// Shift나 Ctrl과 함께 누른 1~5. 1부터 센다.
+    Bookmark(u8),
+    /// Space: 커서 아래 아이템 +1.
+    Add,
+    /// 왼쪽 Alt: 커서 아래 아이템 -1.
+    Remove,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
     /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
@@ -50,6 +106,13 @@ pub enum HookEvent {
     },
     OverlayEscape {
         id: u64,
+    },
+    /// `cursor`는 Space와 왼쪽 Alt를 누른 때의 커서(화면 물리 좌표)다. 처리할 때가 아니라
+    /// 누른 때의 칸을 고르려고 함께 보낸다.
+    StashKey {
+        id: u64,
+        key: StashKey,
+        cursor: Option<exile_core::geometry::PhysicalPoint>,
     },
     GemCutAlt {
         id: u64,
@@ -577,7 +640,17 @@ impl Dispatcher {
         match binding.kind {
             BindingKind::ShortLong | BindingKind::HoldTap => {
                 let raw = if pressed { RawKey::Down } else { RawKey::Up };
-                let result = self.machine(binding.action)?.on_event(raw, time);
+                let machine = self.machine(binding.action)?;
+                // 길게 누름이 이미 나간 Omni는 떼기도 알린다. 누르는 동안만 보이는
+                // 에센스 표(상류 `omni-key.ahk:62`)가 마을·은신처에서도 닫혀야 한다.
+                if !pressed && binding.action == ActionKey::Omni && machine.is_hold_open() {
+                    machine.reset();
+                    return Some(Action {
+                        key: ActionKey::Omni,
+                        phase: ActionPhase::Release,
+                    });
+                }
+                let result = machine.on_event(raw, time);
                 if pressed && binding.action == ActionKey::Omni {
                     Some(Action {
                         key: ActionKey::Omni,
@@ -683,6 +756,31 @@ impl Dispatcher {
         })
     }
 
+    /// 창고 시세 북마크 키: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
+    /// 다른 단축키가 잡은 키는 `None`이라 평소 처리로 간다. 큐가 가득 차면 게임에 넘긴다.
+    pub(super) fn take_stash_key(
+        &mut self,
+        ev: KeyEvent,
+        accepts_input: impl FnOnce() -> bool,
+    ) -> Option<Verdict> {
+        let slot = ev.index as usize;
+        if ev.ours || !ev.pressed || !self.is_fresh(ev.index) {
+            return None;
+        }
+        if !accepts_input() {
+            self.passed[slot] = true;
+            return Self::verdict(ev, false, None);
+        }
+        self.blocked[slot] = true;
+        Self::verdict(ev, true, None)
+    }
+
+    /// 이 키가 눌린 채가 아니다(자동 반복이 아닌 새 누름).
+    pub(super) fn is_fresh(&self, index: u16) -> bool {
+        let slot = usize::from(index);
+        slot < KEYS && !self.passed[slot] && !self.blocked[slot] && self.latched[slot].is_none()
+    }
+
     pub(super) fn cancel_escape(&mut self) {
         self.escape_hold = None;
     }
@@ -765,7 +863,18 @@ impl Dispatcher {
                 let consume = std::mem::take(&mut self.blocked[slot]);
                 if binding.kind != BindingKind::HoldTap {
                     let action = self.feed(binding, false, ev.time);
-                    return Self::verdict(ev, consume, action);
+                    let mut verdict = Self::verdict(ev, consume, action)?;
+                    // 기한 타이머보다 긴 떼기가 먼저 오면 Omni는 길게 누름과 떼기를 함께
+                    // 알린다. 누르는 동안만 보이는 에센스 표가 남지 않게 한다.
+                    if binding.action == ActionKey::Omni
+                        && action.is_some_and(|action| action.phase == ActionPhase::Long)
+                    {
+                        verdict.trailing_action = Some(Action {
+                            key: ActionKey::Omni,
+                            phase: ActionPhase::Release,
+                        });
+                    }
+                    return Some(verdict);
                 }
                 let machine = self.machine(binding.action)?;
                 let was_open = machine.is_hold_open();
@@ -965,6 +1074,37 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::{input::build_tables, settings::Settings};
+
+    #[test]
+    fn shortlong_omni_released_past_threshold_before_the_timer_closes_right_after_long() {
+        let tables = build_tables(&Settings::default(), crate::keys::resolve).unwrap();
+        let mut dispatcher = Dispatcher::new(tables, 1000, 200, 200);
+        let mut key = |pressed, time| {
+            let ev = KeyEvent {
+                index: 0x3a,
+                pressed,
+                time,
+                injected: false,
+                ours: false,
+            };
+            dispatcher
+                .on_key(ev, true, Mode::Default, OmniProfile::ShortLong, || true)
+                .unwrap()
+        };
+        let omni = |phase| {
+            Some(Action {
+                key: ActionKey::Omni,
+                phase,
+            })
+        };
+
+        assert_eq!(key(true, 100).action, omni(ActionPhase::Pending));
+        // 기한 타이머가 돌기 전에 기준 시간을 넘긴 떼기가 먼저 온다.
+        let up = key(false, 301);
+        assert_eq!(up.action, omni(ActionPhase::Long));
+        assert_eq!(up.trailing_action, omni(ActionPhase::Release));
+    }
 
     #[test]
     fn full_queue_preserves_both_tree_hide_releases_and_each_tree_hold_release() {

@@ -96,6 +96,7 @@ fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: 
     OmniJoin {
         rune_enabled: false,
         stash_enabled: false,
+        alt: false,
         id: 1,
         generation: 2,
         profile,
@@ -125,6 +126,58 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
         matches!(decide(true), Decision::ItemMenu(menu) if menu.entries.is_empty() && !menu.notes.is_empty())
     );
     assert!(matches!(decide(false), Decision::None));
+}
+
+#[test]
+fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    let decide = |hold, enabled| {
+        decide_by(
+            Game::Poe1,
+            &join(OmniProfile::Immediate, Some(clip), tree(), hold),
+            item,
+            &MapInfoSettings::default(),
+            enabled,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    assert!(matches!(decide(Hold::Down, true), Decision::WaitForHold));
+    assert!(matches!(
+        decide(Hold::Long, true),
+        Decision::EssenceTable(table) if table.rows.iter().all(|row| row.current.is_some())
+    ));
+    assert!(
+        matches!(decide(Hold::Short, true), Decision::ItemMenu(menu) if !menu.notes.is_empty())
+    );
+    assert!(matches!(decide(Hold::Down, false), Decision::None));
+}
+
+#[test]
+fn poe1_stash_ninja_takes_long_omni_on_essences_unless_alt_is_held() {
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    let decide = |stash_enabled, alt| {
+        let mut request = join(OmniProfile::Immediate, Some(clip), tree(), Hold::Long);
+        request.stash_enabled = stash_enabled;
+        request.alt = alt;
+        decide_by(
+            Game::Poe1,
+            &request,
+            item,
+            &MapInfoSettings::default(),
+            true,
+            ANOINTS_CLOSED,
+            Fallback::Search,
+            |_| (),
+        )
+    };
+    assert!(matches!(
+        decide(true, false),
+        Decision::StashNinja(name) if name == "Shrieking Essence of Misery"
+    ));
+    assert!(matches!(decide(true, true), Decision::EssenceTable(_)));
+    assert!(matches!(decide(false, false), Decision::EssenceTable(_)));
 }
 
 #[test]
@@ -1347,13 +1400,13 @@ name='Legacy2'",
 }
 
 #[test]
-fn long_omni_on_a_stash_tab_item_opens_stash_prices_only_on_poe2_when_enabled() {
-    let mut pack = PACK.clone();
-    pack.meta.game = Game::Poe2;
+fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
     let clip =
         "아이템 종류: 화폐\n아이템 희귀도: 화폐\nOrb of Transmutation\n--------\n중첩 개수: 7/40\n";
-    let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
     let decide = |game, enabled, hold| {
+        let mut pack = PACK.clone();
+        pack.meta.game = game;
+        let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
         let mut request = join(OmniProfile::ShortLong, Some(clip), stash(), hold);
         request.stash_enabled = enabled;
         decide_by(
@@ -1367,18 +1420,21 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_only_on_poe2_when_enabled() 
             |_| (),
         )
     };
-    assert!(matches!(
-        decide(Game::Poe2, true, Hold::Down),
-        Decision::WaitForHold
-    ));
-    assert!(matches!(
-        decide(Game::Poe2, true, Hold::Long),
-        Decision::StashNinja(name) if name == "Orb of Transmutation"
-    ));
+    for game in Game::ALL {
+        assert!(matches!(
+            decide(game, true, Hold::Down),
+            Decision::WaitForHold
+        ));
+        // 두 게임 배치 자료 모두 화폐 탭에 변화의 오브가 있다.
+        assert!(matches!(
+            decide(game, true, Hold::Long),
+            Decision::StashNinja(name) if name == "Orb of Transmutation"
+        ));
+    }
     for (game, enabled, hold) in [
         (Game::Poe2, true, Hold::Short),
         (Game::Poe2, false, Hold::Long),
-        (Game::Poe1, true, Hold::Long),
+        (Game::Poe1, false, Hold::Long),
     ] {
         assert!(!matches!(
             decide(game, enabled, hold),
@@ -1407,4 +1463,15 @@ fn stash_prices_skip_items_whose_base_differs_from_the_name() {
         ),
         Decision::StashNinja(_) | Decision::WaitForHold
     ));
+}
+
+#[test]
+fn omni_alt_is_kept_for_the_press_that_started_it() {
+    let mut menu = MenuState::default();
+    menu.begin_omni(7, OmniProfile::ShortLong, 100, Fallback::Search, None);
+    let alt = |menu: &MenuState| menu.omni.as_ref().unwrap().join.alt;
+    menu.set_omni_alt(6, true);
+    assert!(!alt(&menu), "다른 누름의 Alt는 적지 않는다");
+    menu.set_omni_alt(7, true);
+    assert!(alt(&menu));
 }

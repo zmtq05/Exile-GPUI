@@ -510,12 +510,14 @@ impl Coordinator {
             log_pump: None,
             pumps: Vec::new(),
             capture: None,
+            game_keys: GameKeys::default(),
         };
         let game_kind = self.settings.game;
         let game_keys = cx
             .background_executor()
             .spawn(async move { read_game_keys(game_kind) })
             .await;
+        current.game_keys = game_keys;
         match game_key_tables(&self.settings, game_keys) {
             Ok(tables) => {
                 let created = HookThread::start(
@@ -616,7 +618,7 @@ impl Coordinator {
         if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
             self.load_rune_cache(cx);
         }
-        if active_game == GameKind::Poe2 && self.settings.stash_ninja.enabled {
+        if self.settings.stash_ninja.enabled {
             self.load_stash_cache(cx);
         }
         self.health.game_restart_failed = restart_failure_after_attachment(

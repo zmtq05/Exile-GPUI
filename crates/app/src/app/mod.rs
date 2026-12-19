@@ -62,6 +62,7 @@ use crate::{
     save_queue::{SaveQueue, SaveTracker},
     session::{CopyNoticeAction, DisplayedStep, NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
+    startup_messages::{GuideErrorSource, guide_startup_error},
     tree_cache::TreeLoaded,
     ui::{
         acquire_popup::Input as AcquireInput,
@@ -465,7 +466,15 @@ enum MenuInput {
     RuneNinjaLeaguesLoaded(u64, Vec<exile_core::rune_ninja::NinjaLeague>),
     RuneNinjaDisk(u64, crate::rune_ninja::economy::EconomyCache),
     RuneNinjaDebugClose(u64),
-    StashNinjaDisk(u64, exile_core::stash_ninja::PriceCache),
+    StashNinjaDisk(
+        u64,
+        exile_core::stash_ninja::PriceCache,
+        Result<exile_core::stash_ninja::config::Config, String>,
+    ),
+    /// 북마크 정규식을 클립보드에 넣은 결과.
+    StashNinjaRegexCopied(bool),
+    /// 설정 창에서 고친 창고 시세 탭 설정. 상류처럼 바로 반영하고 저장한다.
+    StashNinjaEdit(exile_core::stash_ninja::config::Edit),
     StashNinjaPrices {
         group: String,
         /// 요청할 때의 리그 설정. 응답이 지금 설정의 것인지 가린다.
@@ -646,6 +655,11 @@ enum MenuInput {
     RestartStarted,
     /// 설정 창이 재시작 없이 반영할 설정을 저장했다.
     SettingsApplied,
+    /// 설정 창이 게임 설정 파일에서 포털·패시브 트리 키를 다시 읽었다.
+    GameKeysRead {
+        game: Game,
+        keys: exile_core::game_config::GameKeys,
+    },
 }
 
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";
@@ -892,7 +906,18 @@ fn load_startup_files(
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
         Err(diagnostics) if guide_enabled => {
-            return Err(anyhow::anyhow!(diagnostics_text(&diagnostics)));
+            let errors = || {
+                diagnostics
+                    .iter()
+                    .filter(|d| d.severity == exile_core::Severity::Error)
+            };
+            let user_copy = errors().any(|d| d.file.starts_with(&dirs.user_guide));
+            let source = GuideErrorSource {
+                custom_dir: guide_dir.is_some(),
+                user_copy,
+                pack: !user_copy || errors().any(|d| d.file.starts_with(&pack.dir)),
+            };
+            return Err(guide_startup_error(&diagnostics_text(&diagnostics), source).into());
         }
         Err(diagnostics) => {
             log::warn!(

@@ -36,7 +36,10 @@ fn zero_x_advances_by_box_and_gap_and_zero_y_keeps_previous() {
     let layout = Layout::poe2();
     let slots = tab_slots(&layout, "breach", placement(&layout, "breach", 1440));
     let splinter = slot(&slots, "breach splinter");
-    assert_eq!((splinter.x, splinter.y, splinter.size), (364, 305, 72));
+    assert_eq!(
+        (splinter.x, splinter.y, splinter.width, splinter.height),
+        (364, 305, 72, 72)
+    );
     let stone = slot(&slots, "breachstone");
     assert_eq!((stone.x, stone.y), (364 + 72 + 18, 305));
 }
@@ -107,18 +110,18 @@ fn sub_tab_buttons_are_square_and_name_their_target() {
     let buttons: Vec<_> = slots
         .iter()
         .filter_map(|s| match &s.kind {
-            SlotKind::Button { tab } => Some((tab.as_str(), s.x, s.y, s.size)),
+            SlotKind::Button { tab } => Some((tab.as_str(), s.x, s.y, s.width, s.height)),
             SlotKind::Item { .. } => None,
         })
         .collect();
     assert_eq!(
         buttons,
         [
-            ("runes1", 243, 176, 72),
-            ("runes2", 326, 176, 72),
-            ("soulcores", 409, 176, 72),
+            ("runes1", 243, 176, 72, 72),
+            ("runes2", 326, 176, 72, 72),
+            ("soulcores", 409, 176, 72, 72),
             // 상류는 x/1440을 소수 열 자리로 자른 뒤 곱해 내림하므로 491이 490이 된다.
-            ("idols", 490, 176, 72),
+            ("idols", 490, 176, 72, 72),
         ]
     );
 }
@@ -154,40 +157,48 @@ fn slot_bounds_include_both_edges() {
         kind: SlotKind::Button { tab: "x".into() },
         x: 10,
         y: 20,
-        size: 5,
+        width: 5,
+        height: 7,
     };
     let at = |x, y| PhysicalPoint { x, y };
-    assert!(s.contains(at(10, 20)) && s.contains(at(15, 25)));
-    assert!(!s.contains(at(16, 25)) && !s.contains(at(10, 19)));
+    assert!(s.contains(at(10, 20)) && s.contains(at(15, 27)));
+    assert!(!s.contains(at(16, 25)) && !s.contains(at(10, 19)) && !s.contains(at(15, 28)));
 }
 
 #[test]
 fn price_groups_and_types_follow_upstream() {
-    assert_eq!(price_group("currency1"), "currency");
-    assert_eq!(price_group("runes2"), "runes");
-    assert_eq!(price_group("breach"), "fragments");
-    assert_eq!(price_group("idols"), "idols");
-    assert_eq!(fetch_types("fragments"), ["Fragments", "Breach", "Ritual"]);
+    assert_eq!(price_group(Game::Poe2, "currency1"), "currency");
+    assert_eq!(price_group(Game::Poe2, "runes2"), "runes");
+    assert_eq!(price_group(Game::Poe2, "breach"), "fragments");
+    assert_eq!(price_group(Game::Poe2, "idols"), "idols");
+    assert_eq!(
+        fetch_types(Game::Poe2, "fragments"),
+        ["Fragments", "Breach", "Ritual"]
+    );
     // 상류는 균열 탭을 fragments로 바꾼 뒤 종류 표를 찾는다. Catalysts는 받지 않는다.
     assert_eq!(
-        fetch_types(price_group("breach")),
+        fetch_types(Game::Poe2, price_group(Game::Poe2, "breach")),
         ["Fragments", "Breach", "Ritual"]
     );
     for tab in Layout::poe2().tabs {
-        assert!(!fetch_types(price_group(&tab.id)).is_empty(), "{}", tab.id);
+        assert!(
+            !fetch_types(Game::Poe2, price_group(Game::Poe2, &tab.id)).is_empty(),
+            "{}",
+            tab.id
+        );
     }
     assert_eq!(
-        folder_group("idols"),
+        folder_group(Game::Poe2, "idols"),
         ["runes1", "runes2", "soulcores", "idols"]
     );
-    assert_eq!(folder_group("breach"), ["breach"]);
+    assert_eq!(folder_group(Game::Poe2, "breach"), ["breach"]);
 }
 
 #[test]
 fn panel_and_controller_geometry() {
     assert_eq!(panel_width(1440), 888);
     assert_eq!(controller_offset(1440), (346 - 48, 260 - 204));
-    assert_eq!(button_size(1080), 54);
+    assert_eq!(button_size(Game::Poe2, "runes1", 1080), (54, 54));
 }
 
 fn price(units: [f64; 3], trend: &[f64]) -> Price {
@@ -242,7 +253,7 @@ fn parse_overview_converts_primary_value_to_three_units() {
             {"id": "breach-splinter", "primaryValue": 2}
         ]
     }"#;
-    let prices = parse_overview(json).unwrap();
+    let prices = parse_overview(json, Game::Poe2).unwrap();
     assert_eq!(
         prices["breachstone"],
         price([100., 200., 2.], &[1.5, 0., -2.])
@@ -273,9 +284,11 @@ fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
 
 #[test]
 fn pick_refuses_when_two_tabs_have_the_name_under_the_cursor() {
-    let layout =
-        Layout::parse(r#"{"breach": [[100, 100, "x", "x"]], "fragments": [[100, 100, "x", "x"]]}"#)
-            .unwrap();
+    let layout = Layout::parse(
+        r#"{"breach": [[100, 100, "x", "x"]], "fragments": [[100, 100, "x", "x"]]}"#,
+        Game::Poe2,
+    )
+    .unwrap();
     let place = |_: &TabLayout| Placement {
         height: 1440,
         gap: 0,
@@ -290,8 +303,8 @@ fn pick_refuses_when_two_tabs_have_the_name_under_the_cursor() {
 
 #[test]
 fn parse_rejects_tabs_missing_from_the_tab_table() {
-    assert!(Layout::parse(r#"{"scarabs": [[1, 1, "x", "x"]]}"#).is_err());
-    assert!(Layout::parse(r#"{"breach": [[1, 1]]}"#).is_err());
+    assert!(Layout::parse(r#"{"scarabs": [[1, 1, "x", "x"]]}"#, Game::Poe2).is_err());
+    assert!(Layout::parse(r#"{"breach": [[1, 1]]}"#, Game::Poe2).is_err());
 }
 
 #[test]
@@ -347,11 +360,11 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
         units: [1., 0., 0.],
         trend: vec![],
     };
-    let all = visible_slots(&slots, Some(&profile), price, None);
+    let all = visible_slots(&slots, Some(&profile), price, |_| false, None);
     assert_eq!(all.len(), slots.len());
     let item = slots.iter().position(|s| s.item_name().is_some()).unwrap();
     assert_eq!(
-        visible_slots(&slots, Some(&profile), price, Some(item)),
+        visible_slots(&slots, Some(&profile), price, |_| false, Some(item)),
         [item]
     );
     let button = slots
@@ -359,14 +372,17 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
         .position(|s| matches!(s.kind, SlotKind::Button { .. }))
         .unwrap();
     assert_eq!(
-        visible_slots(&slots, Some(&profile), price, Some(button)),
+        visible_slots(&slots, Some(&profile), price, |_| false, Some(button)),
         all
     );
     let buttons = slots
         .iter()
         .filter(|s| matches!(s.kind, SlotKind::Button { .. }))
         .count();
-    assert_eq!(visible_slots(&slots, None, price, None).len(), buttons);
+    assert_eq!(
+        visible_slots(&slots, None, price, |_| false, None).len(),
+        buttons
+    );
 }
 
 #[test]
@@ -395,4 +411,125 @@ fn english_name_falls_back_to_the_clipboard_name() {
     );
     assert_eq!(english_name(&items, "균열 파편"), "Breach Splinter");
     assert_eq!(english_name(&items, "Breach Splinter"), "Breach Splinter");
+    // 배치 자료는 소문자 영어 이름이다. 북마크 정규식은 게임 화면 이름을 쓴다.
+    assert_eq!(local_name(&items, "breach splinter"), "균열 파편");
+    assert_eq!(local_name(&items, "breachstone"), "breachstone");
+}
+
+#[test]
+fn embedded_layout_has_all_poe1_tabs() {
+    let layout = Layout::poe1();
+    assert_eq!(layout.game, Game::Poe1);
+    let mut ids: Vec<_> = layout.tabs.iter().map(|t| t.id.as_str()).collect();
+    ids.sort();
+    let mut expected: Vec<_> = POE1_TABS.iter().map(|(id, ..)| *id).collect();
+    expected.sort();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn poe1_short_names_expand_like_upstream() {
+    let layout = Layout::poe1();
+    let has = |tab: &str, name: &str| layout.tabs[layout.tab(tab).unwrap()].has_item(name);
+    assert!(has("essences", "Deafening Essence of Greed"));
+    assert!(has("essences", "Whispering Essence of Greed"));
+    assert!(has("essences", "Essence of Hysteria"));
+    assert!(has("blight", "Clear Oil"));
+    assert!(has("delirium", "Singular Delirium Orb"));
+    assert!(has("delirium", "Simulacrum Splinter"));
+    assert!(has("ultimatum", "Sinistral Catalyst"));
+    assert!(has("delve", "Jagged Fossil"));
+    assert!(has("delve", "Primitive Chaotic Resonator"));
+    assert!(!has("delve", "Primitive Chaotic Resonator Fossil"));
+    assert!(has("currency1", "Chaos Orb"));
+}
+
+#[test]
+fn poe1_resonators_are_taller_and_powerful_ones_wider() {
+    let layout = Layout::poe1();
+    let slots = tab_slots(&layout, "delve", placement(&layout, "delve", 1440));
+    let size = |name: &str| {
+        let s = slot(&slots, name);
+        (s.width, s.height)
+    };
+    assert_eq!(size("jagged fossil"), (72, 72));
+    assert_eq!(size("primitive chaotic resonator"), (72, 72));
+    assert_eq!(size("potent chaotic resonator"), (72, 120));
+    assert_eq!(size("powerful chaotic resonator"), (120, 120));
+    assert_eq!(size("prime chaotic resonator"), (120, 120));
+}
+
+#[test]
+fn poe1_essence_gap_is_fixed_and_buttons_are_wide() {
+    let layout = Layout::poe1();
+    let essences = &layout.tabs[layout.tab("essences").unwrap()];
+    assert_eq!(essences.default_gap(1080), 4);
+    assert_eq!(essences.default_gap(2160), 4);
+    let delve = &layout.tabs[layout.tab("delve").unwrap()];
+    assert_eq!(delve.default_gap(1440), 18);
+
+    let buttons = |tab: &str| -> Vec<_> {
+        tab_slots(&layout, tab, placement(&layout, tab, 1440))
+            .into_iter()
+            .filter_map(|s| match s.kind {
+                SlotKind::Button { tab } => Some((tab, s.width, s.height)),
+                SlotKind::Item { .. } => None,
+            })
+            .collect()
+    };
+    let wide = |tab: &str, w, h| (tab.to_string(), w, h);
+    assert_eq!(
+        buttons("currency2"),
+        [
+            wide("currency1", 180, 40),
+            wide("currency2", 180, 40),
+            wide("currency3", 180, 40)
+        ]
+    );
+    assert_eq!(
+        buttons("threads"),
+        [wide("fragments", 152, 38), wide("threads", 152, 38)]
+    );
+}
+
+#[test]
+fn poe1_price_groups_types_and_folders_follow_upstream() {
+    for tab in ["currency1", "currency2", "currency3", "ultimatum"] {
+        assert_eq!(price_group(Game::Poe1, tab), "currency");
+    }
+    // 상류 PoE1은 실 탭의 종류 표가 없다. 같은 폴더의 fragments 묶음으로 받는다.
+    assert_eq!(price_group(Game::Poe1, "threads"), "fragments");
+    assert_eq!(price_group(Game::Poe1, "delve"), "delve");
+    assert_eq!(fetch_types(Game::Poe1, "delve"), ["Fossil", "Resonator"]);
+    assert_eq!(
+        fetch_types(Game::Poe1, "delirium"),
+        ["DeliriumOrb", "Fragment"]
+    );
+    assert_eq!(
+        fetch_types(Game::Poe1, "fragments"),
+        ["Fragment", "Currency"]
+    );
+    for tab in Layout::poe1().tabs {
+        let group = price_group(Game::Poe1, &tab.id);
+        assert!(!fetch_types(Game::Poe1, group).is_empty(), "{}", tab.id);
+    }
+    assert_eq!(
+        folder_group(Game::Poe1, "currency2"),
+        ["currency1", "currency2", "currency3"]
+    );
+    assert_eq!(
+        folder_group(Game::Poe1, "threads"),
+        ["fragments", "threads"]
+    );
+    assert_eq!(folder_group(Game::Poe2, "fragments"), ["fragments"]);
+}
+
+#[test]
+fn poe1_overview_has_no_exalted_value() {
+    let json = r#"{
+        "core": {"primary": "chaos", "rates": {"divine": 0.005, "exalted": 0.1}},
+        "lines": [{"id": "jagged-fossil", "primaryValue": 4}]
+    }"#;
+    let prices = parse_overview(json, Game::Poe1).unwrap();
+    assert_eq!(prices["jagged-fossil"].units, [4., 0., 0.02]);
 }

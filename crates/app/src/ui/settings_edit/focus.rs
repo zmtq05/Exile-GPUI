@@ -96,11 +96,13 @@ impl SettingsWindow {
             .chain(self.note_color_inputs.iter())
             .chain([
                 &self.preset_input,
+                &self.quick_note_input,
                 &self.timer_name_input,
                 &self.timer_time_input,
                 &self.preset_name,
             ])
             .chain(self.map_notes.inputs())
+            .chain(self.stash.inputs())
     }
 
     fn focused_input(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {

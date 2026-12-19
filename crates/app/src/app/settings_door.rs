@@ -177,8 +177,17 @@ pub(super) fn settings_events(
                 test: *test,
             });
         }
+        SettingsEvent::GameKeysRead { game, keys } => {
+            let _ = tx.try_send(MenuInput::GameKeysRead {
+                game: *game,
+                keys: *keys,
+            });
+        }
         SettingsEvent::MapNote(action) => {
             let _ = tx.try_send(MenuInput::MapNote(action.clone()));
+        }
+        SettingsEvent::StashNinja(edit) => {
+            let _ = tx.try_send(MenuInput::StashNinjaEdit(edit.clone()));
         }
         SettingsEvent::Close => {
             close_requested.set(true);

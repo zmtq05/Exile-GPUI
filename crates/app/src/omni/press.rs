@@ -4,6 +4,7 @@ use exile_core::{
     anoints::{AnointDatabase, anoint_notes, anointed_amulet},
     datapack::{DataPack, GemKind, Names, is_hideout},
     detect::CaptureContext,
+    essence::EssenceTable,
     game::Game,
     gem_links::{LinkSet, LinkTarget, links_for},
     geometry::PhysicalPoint,
@@ -58,6 +59,8 @@ pub enum Fallback {
 pub(super) struct OmniJoin {
     pub(super) rune_enabled: bool,
     pub(super) stash_enabled: bool,
+    /// 결과를 고를 때 Alt를 누르고 있었다. PoE1 Stash-Ninja를 켜 두면 Alt+Omni만 정수 표를 연다.
+    pub(super) alt: bool,
     pub(super) id: u64,
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
@@ -78,6 +81,7 @@ pub(super) enum Decision<C> {
     Wait,
     WaitForHold,
     Gem(LinkTarget),
+    EssenceTable(EssenceTable),
     GemCut {
         kind: GemKind,
         level: Option<u32>,
@@ -142,6 +146,17 @@ pub(super) fn decide_by<'p, C>(
                         Hold::Short => {}
                     }
                 }
+                // 상류 omni-key.ahk:282: Stash-Ninja를 켜 두면 Alt+Omni일 때만 이 표를 연다.
+                if essence_tooltip
+                    && (!join.stash_enabled || join.alt)
+                    && let Some(table) = exile_core::essence::poe1_table(&item, pack)
+                {
+                    match join.hold {
+                        Hold::Down => return Decision::WaitForHold,
+                        Hold::Long => return Decision::EssenceTable(table),
+                        Hold::Short => {}
+                    }
+                }
                 let stock = anoints
                     .enabled
                     .then(|| exile_core::anoints::clipboard_stock(clip, pack))
@@ -152,9 +167,8 @@ pub(super) fn decide_by<'p, C>(
                     return Decision::AnointsStock { tier, count };
                 }
                 // 상류 omni-key.ahk 317~326행: 보관함 칸 이름이면 누르고 있는 동안 기다렸다가 연다.
-                if game == Game::Poe2
-                    && join.stash_enabled
-                    && let Some(name) = stash_name(&item, pack)
+                if join.stash_enabled
+                    && let Some(name) = stash_name(game, &item, pack)
                 {
                     match join.hold {
                         Hold::Down => return Decision::WaitForHold,
@@ -200,12 +214,12 @@ pub(super) fn decide_by<'p, C>(
 }
 
 /// 이름에 베이스가 따로 없고(화폐 등) 배치 자료 어느 탭에든 칸이 있으면 그 영어 이름.
-fn stash_name(item: &ItemText, pack: &DataPack) -> Option<String> {
+fn stash_name(game: Game, item: &ItemText, pack: &DataPack) -> Option<String> {
     if item.base.as_ref().is_some_and(|base| *base != item.name) {
         return None;
     }
     let name = exile_core::stash_ninja::english_name(&pack.items, &item.name);
-    crate::stash_ninja::layout()
+    crate::stash_ninja::layout(game)
         .has_item(name)
         .then(|| name.to_owned())
 }
@@ -315,7 +329,7 @@ pub(crate) fn initial_link_set(
 }
 
 pub(super) struct OmniPress {
-    join: OmniJoin,
+    pub(super) join: OmniJoin,
     pressed_at: u32,
     cursor: Option<PhysicalPoint>,
     fallback: Fallback,
@@ -348,6 +362,7 @@ impl MenuState {
             join: OmniJoin {
                 rune_enabled: self.rune_target.is_some(),
                 stash_enabled: self.stash_ninja,
+                alt: false,
                 id,
                 generation,
                 profile,
@@ -363,6 +378,18 @@ impl MenuState {
             invalid: Vec::new(),
         });
         id
+    }
+
+    /// Omni를 누를 때의 Alt 상태. 복사는 Alt를 뗀 뒤에야 끝나므로 결과를 고를 때가 아니라
+    /// 누를 때 기억한다. 그 누름으로 시작한 판정에만 적는다.
+    pub fn set_omni_alt(&mut self, generation: u64, alt: bool) {
+        if let Some(press) = self
+            .omni
+            .as_mut()
+            .filter(|press| press.join.generation == generation)
+        {
+            press.join.alt = alt;
+        }
     }
 
     pub fn prepare_detection(
@@ -550,6 +577,7 @@ impl MenuState {
             Decision::Wait
             | Decision::WaitForHold
             | Decision::Gem(_)
+            | Decision::EssenceTable(_)
             | Decision::GemCut { .. }
             | Decision::OpenAnoints
             | Decision::AnointsStock { .. }
@@ -593,6 +621,10 @@ impl MenuState {
         match decision {
             Decision::Gem(target) => MenuEffect::GemLinks {
                 target,
+                cursor: press.cursor,
+            },
+            Decision::EssenceTable(table) => MenuEffect::EssenceTable {
+                table,
                 cursor: press.cursor,
             },
             Decision::GemCut { kind, level } => MenuEffect::GemCut {
