@@ -1518,6 +1518,33 @@ fn bound_session(game: Game) -> Session {
 }
 
 #[test]
+fn disabling_a_paused_guide_keeps_tracking_the_bound_character() {
+    let mut session = bound_session(Game::Poe2);
+    session.apply_log(&generated("G1_1"), 1);
+    assert!(session.guide_paused());
+    session.disable_guide();
+    session.apply_log(&generated("G1_2"), 2);
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureBound".into(),
+            level: 11,
+        },
+        3,
+    );
+    session.apply_log(
+        &LogEvent::PermanentReward {
+            character: None,
+            kind: exile_core::permanent_bonuses::RewardKind::ColdResistance,
+            delta: 10,
+            gained: true,
+        },
+        4,
+    );
+    assert_eq!(session.active_state().last_level, Some(11));
+    assert!(!session.active_state().permanent_bonuses.is_empty());
+    assert!(!session.take_slot_select_request());
+}
+#[test]
 fn paused_guide_drops_rewards_levels_and_timer_edits() {
     for character in [None, Some("FixtureBound".to_owned())] {
         let mut session = bound_session(Game::Poe2);
