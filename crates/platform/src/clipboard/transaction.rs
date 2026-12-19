@@ -101,10 +101,12 @@ fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
     for format in &saved.formats {
         restored &= board.republish(format);
     }
-    if restored {
-        ClipboardError::RolledBack
-    } else {
+    if !restored {
         ClipboardError::MutatedNotRestored
+    } else if saved.private {
+        ClipboardError::Cleared
+    } else {
+        ClipboardError::RolledBack
     }
 }
 
@@ -297,6 +299,7 @@ mod tests {
 
     fn public() -> Saved {
         Saved {
+            private: false,
             formats: vec![
                 SavedFormat::Global {
                     format: 0xc000,

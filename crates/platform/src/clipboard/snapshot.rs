@@ -58,6 +58,7 @@ pub(super) enum SavedFormat {
 impl Saved {
     pub fn private() -> Self {
         Self {
+            private: true,
             formats: Vec::new(),
         }
     }
@@ -91,7 +92,10 @@ impl Saved {
         loop {
             format = next(format)?;
             if format == 0 {
-                return Ok(Self { formats });
+                return Ok(Self {
+                    private: false,
+                    formats,
+                });
             }
             let mut name = [0u16; 256];
             let name = if (0xc000..=0xffff).contains(&format) {

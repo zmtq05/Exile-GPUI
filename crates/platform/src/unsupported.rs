@@ -73,6 +73,10 @@ pub mod clipboard {
         Write,
         #[error("클립보드에 쓰지 못해 원래 내용을 되돌렸습니다")]
         RolledBack,
+        #[error(
+            "클립보드에 쓰지 못해 비웠습니다. 개인정보로 표시된 원래 내용은 보존하지 않아 되돌릴 수 없습니다"
+        )]
+        Cleared,
         #[error("클립보드에 쓰지 못했고 원래 내용도 되돌리지 못했습니다")]
         MutatedNotRestored,
         #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]

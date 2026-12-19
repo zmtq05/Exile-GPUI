@@ -33,6 +33,7 @@ fn write_error_preserves_publication_state() {
         ClipboardError::Open,
         ClipboardError::Write,
         ClipboardError::RolledBack,
+        ClipboardError::Cleared,
         ClipboardError::MutatedNotRestored,
         ClipboardError::Read,
         ClipboardError::TooLarge,

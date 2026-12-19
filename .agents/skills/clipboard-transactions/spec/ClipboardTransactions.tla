@@ -178,7 +178,8 @@ Publish ==
                /\ UNCHANGED <<outcome, extLeft, pobLeft>>
             \/ \* EmptyClipboard failed: ClipboardError::Write, clipboard untouched
                Finish("Failed") /\ UNCHANGED clipVars
-            \/ \* a publish failed after empty: roll_back republishes saved (RolledBack)
+            \/ \* a publish failed after empty: roll_back republishes saved (RolledBack;
+               \* Cleared when snap is private, which republishes nothing)
                /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
                /\ OurWriteGhost /\ Finish("Failed")
                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>

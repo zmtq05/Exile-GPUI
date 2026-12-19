@@ -139,7 +139,11 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
     match parsed {
         Ok((settings, warning)) => {
             if let Some(message) = warning {
-                log::warn!("{message}");
+                notices.push(UiNotice::new(
+                    "settings-guide-hint",
+                    message,
+                    NoticeLevel::Info,
+                ));
             }
             settings
         }
