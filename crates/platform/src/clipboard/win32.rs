@@ -171,18 +171,26 @@ pub(super) fn next_format(previous: u32) -> Result<u32, ClipboardError> {
 
 pub(super) fn read_emf(remaining: usize) -> Result<Vec<u8>, ClipboardError> {
     // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
+    #[cfg(test)]
+    super::capture_probe::stage("GetClipboardData (enhanced metafile)");
     let handle =
         unsafe { GetClipboardData(CF_ENHMETAFILE.0.into()) }.map_err(|_| ClipboardError::Read)?;
     let handle = HENHMETAFILE(handle.0);
     // SAFETY: 클립보드를 열어 둔 동안 핸들이 유효하다. 먼저 필요한 크기를 얻는다.
+    #[cfg(test)]
+    super::capture_probe::stage("GetEnhMetaFileBits size");
     let size = unsafe { GetEnhMetaFileBits(handle, None) };
     check_read_size(size as usize, remaining)?;
     let mut bytes = Vec::new();
+    #[cfg(test)]
+    super::capture_probe::stage("enhanced metafile allocation");
     bytes
         .try_reserve_exact(size as usize)
         .map_err(|_| ClipboardError::Read)?;
     bytes.resize(size as usize, 0);
     // SAFETY: 조회한 크기만큼 쓰기 가능한 버퍼를 전달한다.
+    #[cfg(test)]
+    super::capture_probe::stage("GetEnhMetaFileBits copy");
     if unsafe { GetEnhMetaFileBits(handle, Some(&mut bytes)) } != size {
         return Err(ClipboardError::Read);
     }
@@ -216,6 +224,8 @@ impl Block {
     }
 
     pub(super) fn read(format: u32, remaining: usize) -> Result<Self, ClipboardError> {
+        #[cfg(test)]
+        super::capture_probe::stage("GetClipboardData");
         // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
         let handle = unsafe {
             HGLOBAL(
@@ -232,8 +242,12 @@ impl Block {
     pub(super) unsafe fn lock(handle: HGLOBAL, remaining: usize) -> Result<Self, ClipboardError> {
         // SAFETY: 호출자가 수명을 보장하는 전역 메모리를 잠그고 Drop에서 잠금을 해제한다.
         unsafe {
+            #[cfg(test)]
+            super::capture_probe::stage("GlobalSize / limit");
             let size = GlobalSize(handle);
             check_read_size(size, remaining)?;
+            #[cfg(test)]
+            super::capture_probe::stage("GlobalLock");
             let pointer = GlobalLock(handle).cast::<u8>();
             if pointer.is_null() {
                 return Err(ClipboardError::Read);
@@ -247,6 +261,8 @@ impl Block {
     }
 
     pub(super) fn copy_opaque(&self) -> Result<Vec<MaybeUninit<u8>>, ClipboardError> {
+        #[cfg(test)]
+        super::capture_probe::stage("snapshot block allocation");
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(self.size)

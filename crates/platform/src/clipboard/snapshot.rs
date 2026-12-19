@@ -76,6 +76,8 @@ impl Saved {
     }
 
     fn capture_open(_open: &Clipboard) -> Result<Self, ClipboardError> {
+        #[cfg(test)]
+        super::capture_probe::stage("privacy markers");
         if holds_private_content()? {
             return Ok(Self::private());
         }
@@ -90,6 +92,8 @@ impl Saved {
         let mut formats = Vec::new();
         let mut format = 0;
         loop {
+            #[cfg(test)]
+            super::capture_probe::enumerating();
             format = next(format)?;
             if format == 0 {
                 return Ok(Self {
@@ -105,6 +109,8 @@ impl Saved {
             } else {
                 &[]
             };
+            #[cfg(test)]
+            super::capture_probe::format(format, name);
             let (saved, size) = match copy_method(format, name) {
                 CopyMethod::Global => {
                     let block = read(format, remaining)?;
@@ -119,6 +125,8 @@ impl Saved {
                 CopyMethod::Skip => continue,
             };
             remaining -= size;
+            #[cfg(test)]
+            super::capture_probe::stage("snapshot list allocation");
             formats.try_reserve(1).map_err(|_| ClipboardError::Read)?;
             formats.push(saved);
         }
