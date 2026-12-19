@@ -323,18 +323,24 @@ impl GemLinksView {
                 cx.stop_propagation();
             }))
             .children(self.sets.iter().enumerate().map(|(index, set)| {
-                widgets::ledger_tab(set.title.clone(), index == self.selected, theme, scale)
-                    .id(("gem-links-set", index))
-                    .debug_selector(move || format!("gem-links-set-{index}"))
-                    .min_w_0()
-                    .max_w_full()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .on_click(cx.listener(move |view, event, _, cx| {
-                        if is_left_click(event) {
-                            view.select(index, cx);
-                        }
-                    }))
+                widgets::ledger_tab(
+                    set.title.clone(),
+                    index == self.selected,
+                    true,
+                    theme,
+                    scale,
+                )
+                .id(("gem-links-set", index))
+                .debug_selector(move || format!("gem-links-set-{index}"))
+                .min_w_0()
+                .max_w_full()
+                .whitespace_nowrap()
+                .truncate()
+                .on_click(cx.listener(move |view, event, _, cx| {
+                    if is_left_click(event) {
+                        view.select(index, cx);
+                    }
+                }))
             }))
     }
 }

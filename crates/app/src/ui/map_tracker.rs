@@ -754,7 +754,7 @@ impl Render for MapTrackerView {
                     id: &'static str,
                     active: bool,
                     change: fn(&mut HistoryFilters)| {
-            widgets::filter_chip(text, active, theme, scale)
+            widgets::filter_chip(text, widgets::ChipState::on(active), true, theme, scale)
                 .px(theme.px(6., scale))
                 .id(id)
                 .debug_selector(move || id.into())
@@ -772,7 +772,7 @@ impl Render for MapTrackerView {
                 .flex_shrink_0()
                 .debug_selector(move || selector)
                 .child(
-                    widgets::ledger_tab(text, self.tab == choice, theme, scale)
+                    widgets::ledger_tab(text, self.tab == choice, true, theme, scale)
                         .id(id)
                         .debug_selector(move || id.into())
                         .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
@@ -785,17 +785,23 @@ impl Render for MapTrackerView {
                 )
         };
         let sort_chip = |text: &'static str, id: &'static str, choice: MapSort| {
-            widgets::filter_chip(text, self.sort == choice, theme, scale)
-                .px(theme.px(6., scale))
-                .id(id)
-                .debug_selector(move || id.into())
-                .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                    if is_left_click(click) && view.sort != choice {
-                        view.sort = choice;
-                        view.scroll.set_offset(gpui::Point::default());
-                        cx.notify();
-                    }
-                }))
+            widgets::filter_chip(
+                text,
+                widgets::ChipState::on(self.sort == choice),
+                true,
+                theme,
+                scale,
+            )
+            .px(theme.px(6., scale))
+            .id(id)
+            .debug_selector(move || id.into())
+            .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                if is_left_click(click) && view.sort != choice {
+                    view.sort = choice;
+                    view.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }
+            }))
         };
         let history = &self.snapshot.history;
         let no_runs_yet = || {

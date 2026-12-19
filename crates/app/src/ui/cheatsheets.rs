@@ -876,6 +876,7 @@ impl Render for CheatSheetView {
                 widgets::ledger_tab(
                     label,
                     self.active_tab == ActiveTab::Builtin(choice),
+                    true,
                     theme,
                     scale,
                 )
@@ -891,6 +892,7 @@ impl Render for CheatSheetView {
                 widgets::ledger_tab(
                     sheet.name.clone(),
                     self.active_tab == ActiveTab::User(index),
+                    true,
                     theme,
                     scale,
                 )
@@ -914,6 +916,7 @@ impl Render for CheatSheetView {
                             "+ 붙여넣기"
                         },
                         false,
+                        !pasting,
                         theme,
                         scale,
                     )
@@ -1035,18 +1038,22 @@ impl Render for CheatSheetView {
                                     let id = chip.id.clone();
                                     let active = chip.active;
                                     let selector = format!("betrayal-preset-{id}");
-                                    widgets::filter_chip(chip.name.clone(), active, theme, scale)
-                                        .id(selector.clone())
-                                        .debug_selector(move || selector.clone())
-                                        .on_click(cx.listener(
-                                            move |_, event: &ClickEvent, _, cx| {
-                                                if is_left_click(event) && !active {
-                                                    cx.emit(CheatSheetEvent::SelectPreset(
-                                                        id.clone(),
-                                                    ));
-                                                }
-                                            },
-                                        ))
+                                    widgets::filter_chip(
+                                        chip.name.clone(),
+                                        widgets::ChipState::on(active),
+                                        true,
+                                        theme,
+                                        scale,
+                                    )
+                                    .id(selector.clone())
+                                    .debug_selector(move || selector.clone())
+                                    .on_click(cx.listener(
+                                        move |_, event: &ClickEvent, _, cx| {
+                                            if is_left_click(event) && !active {
+                                                cx.emit(CheatSheetEvent::SelectPreset(id.clone()));
+                                            }
+                                        },
+                                    ))
                                 })),
                         )
                     },
@@ -1059,21 +1066,30 @@ impl Render for CheatSheetView {
                         .items_center()
                         .gap(theme.px(5., scale))
                         .child(
-                            widgets::filter_chip("추천만", self.high_only, theme, scale)
-                                .id("cheatsheet-filter-high")
-                                .debug_selector(|| "cheatsheet-filter-high".into())
-                                .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                            widgets::filter_chip(
+                                "추천만",
+                                widgets::ChipState::on(self.high_only),
+                                true,
+                                theme,
+                                scale,
+                            )
+                            .id("cheatsheet-filter-high")
+                            .debug_selector(|| "cheatsheet-filter-high".into())
+                            .on_click(cx.listener(
+                                |view, event: &ClickEvent, _, cx| {
                                     if is_left_click(event) {
                                         view.high_only = !view.high_only;
                                         view.reset_scroll();
                                         cx.notify();
                                     }
-                                })),
+                                },
+                            )),
                         )
                         .children(filters.map(|(filter, label, selector)| {
                             widgets::filter_chip(
                                 label,
-                                self.selected_filter == filter,
+                                widgets::ChipState::on(self.selected_filter == filter),
+                                true,
                                 theme,
                                 scale,
                             )
