@@ -814,7 +814,7 @@ fn key_first_pressed_during_outage_passes_repeat_and_release() {
 }
 
 #[test]
-fn a_consumed_press_keeps_ownership_even_if_the_release_cannot_be_sent() {
+fn a_consumed_omni_press_keeps_ownership_and_retries_its_release() {
     let (controls, _) = short_long_keyboard();
     controls
         .omni_profile
@@ -831,6 +831,76 @@ fn a_consumed_press_keeps_ownership_even_if_the_release_cannot_be_sent() {
         assert_eq!(snapshot(&s.stats).overflow, 1);
         assert_eq!(snapshot(&s.stats).passthrough, 0);
     });
+    with_state(watchdog);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Action {
+            action: Action {
+                key: ActionKey::Omni,
+                phase: ActionPhase::Release
+            },
+            at: 102,
+        })
+    );
+}
+
+#[test]
+fn a_retried_omni_short_arrives_before_the_next_omni_press() {
+    let _ = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+
+    assert!(key_input(0x3a, true, 100));
+    assert!(key_input(0x3a, false, 150));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    assert!(rx.is_empty());
+
+    // 다시 보낸 Short가 큐를 채우므로 이 누름은 게임으로 넘어간다.
+    assert!(!key_input(0x3a, true, 200));
+    assert!(!key_input(0x3a, false, 210));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Short);
+    assert!(rx.is_empty());
+
+    assert!(key_input(0x3a, true, 300));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+}
+
+#[test]
+fn a_late_omni_release_retries_both_long_and_release_in_order() {
+    let _ = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+
+    assert!(key_input(0x3a, true, 100));
+    assert!(key_input(0x3a, false, 400));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    assert!(rx.is_empty());
+
+    with_state(watchdog);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    with_state(watchdog);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    with_state(watchdog);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn an_omni_release_after_a_dropped_deadline_long_still_follows_it() {
+    let _ = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+
+    assert!(key_input(0x3a, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    assert!(key_input(0x3a, false, 400));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+
+    with_state(watchdog);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    with_state(watchdog);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    with_state(watchdog);
+    assert!(rx.is_empty());
 }
 
 #[test]
