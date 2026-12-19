@@ -548,6 +548,21 @@ pub enum Unit {
 
 impl Unit {
     pub const ALL: [Unit; 4] = [Unit::Chaos, Unit::Exalted, Unit::Divine, Unit::Trend];
+
+    /// 데이터 팩의 화폐 그림 이름(상류 `img/GUI/currency/`). 변동률은 그림이 없다.
+    pub fn icon_kind(self) -> Option<&'static str> {
+        match self {
+            Unit::Chaos => Some("currency_chaos"),
+            Unit::Exalted => Some("currency_exalted"),
+            Unit::Divine => Some("currency_divine"),
+            Unit::Trend => None,
+        }
+    }
+
+    /// 화폐 그림의 데이터 팩 안 경로.
+    pub fn icon_path(self) -> Option<String> {
+        self.icon_kind().map(|kind| format!("icons/{kind}.png"))
+    }
 }
 
 /// 프로필 하나: 하한·상한·단위. 단위가 없으면 꺼진 프로필이다.

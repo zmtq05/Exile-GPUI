@@ -1,7 +1,7 @@
 //! 창고 시세 오버레이: 게임 창 전체를 덮는 클릭 통과 창에 배지, 하위 탭 버튼, 프로필 막대,
 //! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
 
-use super::theme;
+use super::{icon_set::IconSet, theme};
 use crate::overlay::{OverlayWindow, open_overlay};
 use exile_core::{
     geometry::PhysicalRect,
@@ -13,7 +13,7 @@ use exile_core::{
 use exile_platform::window::WindowMode;
 use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Window, div, prelude::*, px, rgb};
 
-/// 단위 이름. 상류는 화폐 그림을 쓰지만 게임 그림을 싣지 않고 글자로 적는다.
+/// 단위 이름. 데이터 팩에 화폐 그림이 없을 때(옛 팩, 변동률) 그림 대신 적는다.
 fn unit_label(unit: Unit) -> &'static str {
     match unit {
         Unit::Chaos => "카오스",
@@ -47,7 +47,22 @@ impl View {
             .border_1()
     }
 
-    fn profile(&self, cell: &ProfileCell, x: i32, y: i32, w: i32) -> AnyElement {
+    /// 단위 그림(상류 `img/GUI/currency/`), 없으면 단위 이름.
+    fn unit(&self, icons: Option<&IconSet>, unit: Unit, size: i32) -> AnyElement {
+        match icons.and_then(|icons| icons.currency(unit, self.px(size))) {
+            Some(icon) => icon.into_any_element(),
+            None => div().child(unit_label(unit)).into_any_element(),
+        }
+    }
+
+    fn profile(
+        &self,
+        icons: Option<&IconSet>,
+        cell: &ProfileCell,
+        x: i32,
+        y: i32,
+        w: i32,
+    ) -> AnyElement {
         let f = &self.frame;
         let (text, fill) = if cell.active {
             (rgb(f.text_color), rgb(f.fill_color))
@@ -63,6 +78,17 @@ impl View {
                     .border_color(theme::STASH_WHITE)
                     .child(format!("{v}"))
             })
+        };
+        // 상류는 칸 너비만 한 화폐 그림을 깔고 한도 글자를 검은 상자로 얹는다.
+        let icon = icons.and_then(|icons| icons.currency(cell.unit, self.px(w - 2)));
+        let center = if icon.is_some() {
+            div()
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(unit_label(cell.unit))
         };
         div()
             .absolute()
@@ -85,6 +111,7 @@ impl View {
             )
             .child(
                 div()
+                    .relative()
                     .h(self.px(w))
                     .flex()
                     .flex_col()
@@ -94,20 +121,25 @@ impl View {
                     .border_1()
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
-                    .child(limit(cell.top).unwrap_or_else(div))
-                    .child(
+                    .children(icon.map(|icon| {
                         div()
-                            .w_full()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
                             .flex()
+                            .items_center()
                             .justify_center()
-                            .child(unit_label(cell.unit)),
-                    )
+                            .child(icon)
+                    }))
+                    .child(limit(cell.top).unwrap_or_else(div))
+                    .child(center)
                     .child(limit(cell.bot).unwrap_or_else(div)),
             )
             .into_any_element()
     }
 
-    fn detail(&self, d: &Detail) -> AnyElement {
+    fn detail(&self, icons: Option<&IconSet>, d: &Detail) -> AnyElement {
         let f = &self.frame;
         let pad = (f.font * 0.6).round() as i32;
         let row = f.line();
@@ -122,7 +154,11 @@ impl View {
                     .justify_end()
                     .gap(self.px(pad / 2))
                     .child(text.clone())
-                    .child(div().text_color(theme::MUTED_TEXT).child(unit_label(*unit)))
+                    .child(div().text_color(theme::MUTED_TEXT).child(self.unit(
+                        icons,
+                        *unit,
+                        row - 2,
+                    )))
             }));
         let mut body = div()
             .flex()
@@ -215,7 +251,8 @@ impl View {
 }
 
 impl Render for View {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icons = cx.try_global::<IconSet>();
         let f = &self.frame;
         let small = f.small_line();
         let width = exile_core::stash_ninja::panel_width(f.height);
@@ -275,7 +312,7 @@ impl Render for View {
             );
         }
         for (i, cell) in f.profiles.iter().enumerate() {
-            root = root.child(self.profile(cell, bar_x + i as i32 * column, bar_y, column));
+            root = root.child(self.profile(icons, cell, bar_x + i as i32 * column, bar_y, column));
         }
         root = root.child(
             div()
@@ -294,7 +331,7 @@ impl Render for View {
             root = root.children(self.bookmarks(panel));
         }
         if let Some(detail) = &f.detail {
-            root = root.child(self.detail(detail));
+            root = root.child(self.detail(icons, detail));
         }
         root
     }

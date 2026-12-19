@@ -164,6 +164,11 @@ fn manifest() -> Value {
         json!({"kind":kind,"sheet":"sheets/test.dds","x":((i-1)%3)*4,"y":12+((i-1)/3)*4,"width":4,"height":4})
     })
     .collect();
+    for kind in ["currency_chaos", "currency_exalted", "currency_divine"] {
+        icons.push(json!({
+            "kind":kind,"sheet":"sheets/test.dds","x":0,"y":12,"width":4,"height":4
+        }));
+    }
     for destination in [
         "hideout",
         "kingsmarch",
