@@ -5,7 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::{anoints::AnointDatabase, game::Game};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 const RECIPES: &str = r#"{
     "amulets":{
@@ -69,6 +69,52 @@ fn anoints_chips_include_exclude_reset_and_follow_the_tab() {
     assert!(cx.debug_bounds("anoints-keyword-0-off").is_none());
     click(cx, "anoints-amulets", MouseButton::Left);
     assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
+}
+
+#[test]
+fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        Game::Poe1,
+        AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
+        vec![],
+    );
+    let chip = "anoints-keyword-0-exclude";
+    click(cx, "anoints-keyword-0-off", MouseButton::Right);
+    let bounds = cx.debug_bounds(chip).unwrap();
+    let paint = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let bounds = bounds.scale(window.scale_factor());
+            let mut chip = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds == bounds);
+            let fill = chip
+                .find(|quad| quad.border_widths.top.as_f32() == 0.)
+                .expect("the excluded chip paints its fill");
+            let edge = chip
+                .find(|quad| quad.border_widths.top.as_f32() > 0.)
+                .expect("the excluded chip paints its border");
+            (fill.background, edge.border_color)
+        })
+    };
+    let rest = (
+        gpui::Background::from(theme::DANGER_BG),
+        gpui::Hsla::from(theme::DANGER_BORDER),
+    );
+    let hover = (
+        gpui::Background::from(theme::DANGER_BG),
+        gpui::Hsla::from(theme::DANGER),
+    );
+
+    let outside = point(px(1.), px(1.));
+    for _ in 0..2 {
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        assert_eq!(paint(cx), hover);
+        cx.simulate_mouse_move(outside, None, Modifiers::default());
+        assert_eq!(paint(cx), rest);
+    }
 }
 
 #[test]
