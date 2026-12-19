@@ -355,6 +355,47 @@ enum PasteFailure {
 enum CopyFailure {
     Cancelled,
     Clipboard(clipboard::ClipboardError),
+    /// 앱이 보낸 Ctrl+C 뒤 클립보드는 바뀌었지만 게임이 쓴 아이템 글로 받지 않았다.
+    Rejected(CopyReject),
+}
+
+/// 바뀐 클립보드를 받지 않은 이유. 로그와 알림에 그대로 쓴다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyReject {
+    /// 다른 프로세스 창이 가진 내용이다. 0은 소유 창의 PID를 확인하지 못한 경우다.
+    Owner(u32),
+    /// 소유 창이 없는데 읽는 순간 게임이 전경이 아니다.
+    OwnerlessBackground,
+    /// 소유 창이 없고 아이템 구분선(`--------`)이 없어 게임이 쓴 글로 보지 않았다.
+    OwnerlessNotItem,
+    /// 게임이 쓴 내용이지만 비공개 표시가 있어 읽지 않았다.
+    Private,
+    /// 기다리는 동안 클립보드를 열지 못했거나 읽는 사이 번호가 계속 바뀌었다.
+    Busy,
+    /// 소유 창이 없는 비공개 내용이거나 글을 읽다가 실패했다.
+    Unreadable,
+}
+
+impl CopyReject {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Owner(_) => "다른 프로그램이 쓴 클립보드",
+            Self::OwnerlessBackground => "게임이 전경이 아님",
+            Self::OwnerlessNotItem => "아이템 글이 아님",
+            Self::Private => "비공개 클립보드",
+            Self::Busy => "클립보드를 열지 못함",
+            Self::Unreadable => "클립보드를 읽지 못함",
+        }
+    }
+
+    fn notice(self) -> String {
+        format!("복사한 아이템을 읽지 못했습니다 ({})", self.reason())
+    }
+}
+
+/// 게임이 복사한 아이템 글에는 항상 `--------` 구분선 줄이 있다.
+fn looks_like_item_text(text: &str) -> bool {
+    text.lines().any(|line| line.trim() == "--------")
 }
 
 struct Queued {
@@ -557,26 +598,18 @@ impl PasteWorker {
                                     error: error.to_string(),
                                 }
                             }
+                            (false, Err(CopyFailure::Rejected(reject))) => {
+                                PasteOutcome::CopyFailed {
+                                    id: *id,
+                                    error: reject.notice(),
+                                }
+                            }
                         };
                         ("복사", outcome)
                     }
                     Request::Write { .. } => unreachable!(),
                 };
-                let kind = match &outcome {
-                    PasteOutcome::Done { .. } => "Done",
-                    PasteOutcome::ModifiersHeld { .. } => "ModifiersHeld",
-                    PasteOutcome::Cancelled { .. } => "Cancelled",
-                    PasteOutcome::Failed { .. } => "Failed",
-                    PasteOutcome::Copied { .. } => "Copied",
-                    PasteOutcome::CopyFailed { .. } => "CopyFailed",
-                    PasteOutcome::CopyCancelled { .. } => "CopyCancelled",
-                    PasteOutcome::WriteFailed { .. } => "WriteFailed",
-                    PasteOutcome::Written { .. } => "Written",
-                    PasteOutcome::WriteSkipped { .. } => "WriteSkipped",
-                    PasteOutcome::ChatFailed { .. } => "ChatFailed",
-                    PasteOutcome::InputBlocked { .. } => "InputBlocked",
-                    PasteOutcome::PostSendWarning { .. } => "PostSendWarning",
-                };
+                let kind = outcome_kind(&outcome);
                 log::info!("{operation} outcome={kind}");
                 let _ = done.send_blocking(outcome);
             }
@@ -736,6 +769,26 @@ impl Drop for PasteWorker {
         {
             log::error!("paste worker panicked");
         }
+    }
+}
+
+/// 로그에 남기는 결과 이름. 클립보드가 바뀌지 않은 복사는 `Copied`로 적지 않는다.
+fn outcome_kind(outcome: &PasteOutcome) -> &'static str {
+    match outcome {
+        PasteOutcome::Done { .. } => "Done",
+        PasteOutcome::ModifiersHeld { .. } => "ModifiersHeld",
+        PasteOutcome::Cancelled { .. } => "Cancelled",
+        PasteOutcome::Failed { .. } => "Failed",
+        PasteOutcome::Copied { text: Some(_), .. } => "Copied",
+        PasteOutcome::Copied { text: None, .. } => "CopyEmpty",
+        PasteOutcome::CopyFailed { .. } => "CopyFailed",
+        PasteOutcome::CopyCancelled { .. } => "CopyCancelled",
+        PasteOutcome::WriteFailed { .. } => "WriteFailed",
+        PasteOutcome::Written { .. } => "Written",
+        PasteOutcome::WriteSkipped { .. } => "WriteSkipped",
+        PasteOutcome::ChatFailed { .. } => "ChatFailed",
+        PasteOutcome::InputBlocked { .. } => "InputBlocked",
+        PasteOutcome::PostSendWarning { .. } => "PostSendWarning",
     }
 }
 
@@ -918,32 +971,82 @@ fn perform_copy(
     let mut deadline = backend.now() + Duration::from_millis(u64::from(wait_ms));
     let mut observed_seq = backend.sequence();
     while observed_seq == 0 || observed_seq == seq0 {
-        let now = backend.now();
-        if cancelled() {
-            deadline = deadline.min(now + Duration::from_millis(120));
-        }
-        let remaining = deadline.saturating_duration_since(now);
-        if remaining.is_zero() {
+        if !wait_copy(backend, &mut deadline, cancel) {
+            log::info!("복사: 클립보드 번호가 바뀌지 않았습니다");
             return Ok(None);
         }
-        backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
         observed_seq = backend.sequence();
-        if backend.now() >= deadline {
-            return Ok(None);
-        }
     }
-    let Some((seq, text)) =
-        backend.read_text_if_public_at(observed_seq, |owner| owner == Some(pid))
-    else {
-        return Ok(None);
+    // 카카오 PoE1은 소유 창 없이(GetClipboardOwner == NULL) 클립보드를 쓴다.
+    // 앱이 보낸 Ctrl+C 뒤 번호가 바뀌었고 게임이 전경이면 소유자 없는 아이템 글도 받는다.
+    // 다른 프로세스 창이 가진 내용은 받지 않는다.
+    let (seq, text, ownerless) = loop {
+        let foreground = backend.game_foreground(pid);
+        let mut seen = None;
+        let read = backend.read_text_if_public_at(observed_seq, |owner| {
+            seen = Some(owner);
+            owner == Some(pid) || (owner.is_none() && foreground)
+        });
+        match (seen, read) {
+            (Some(owner), Some((seq, text))) => break (seq, text, owner.is_none()),
+            (None, _) => {
+                // 열지 못했거나 열기 전에 번호가 또 바뀌었다. 게임이 여러 번에 나눠 쓸 수 있다.
+                if !wait_copy(backend, &mut deadline, cancel) {
+                    return Err(reject(CopyReject::Busy));
+                }
+                observed_seq = backend.sequence();
+            }
+            (Some(Some(owner)), None) if owner != pid => {
+                return Err(reject(CopyReject::Owner(owner)));
+            }
+            (Some(None), None) if !foreground => {
+                return Err(reject(CopyReject::OwnerlessBackground));
+            }
+            (Some(_), None) => return Err(reject(CopyReject::Unreadable)),
+        }
     };
     if seq == 0 || seq == seq0 {
-        return Ok(None);
+        return Err(reject(CopyReject::Unreadable));
+    }
+    if ownerless && !text.as_deref().is_some_and(looks_like_item_text) {
+        // 다른 프로그램이 소유 창 없이 쓴 글일 수 있으니 복원하지 않고 그대로 둔다.
+        return Err(reject(CopyReject::OwnerlessNotItem));
     }
     if retry_restore(backend, |backend| backend.restore_if_sequence(&saved, seq)).is_err() {
         log::warn!("복사 클립보드를 복원하지 못했습니다");
     }
-    Ok(text)
+    match text {
+        Some(text) => Ok(Some(text)),
+        None => Err(reject(CopyReject::Private)),
+    }
+}
+
+/// 남은 시간 안에서 한 번 쉰다. 시간이 다 됐으면 false. 취소되면 정리 시간 120ms만 남긴다.
+fn wait_copy(backend: &mut impl PasteBackend, deadline: &mut Instant, cancel: &AtomicBool) -> bool {
+    let now = backend.now();
+    if cancel.load(Ordering::SeqCst) {
+        *deadline = (*deadline).min(now + Duration::from_millis(120));
+    }
+    let remaining = deadline.saturating_duration_since(now);
+    if remaining.is_zero() {
+        return false;
+    }
+    backend.sleep_ms(remaining.as_millis().clamp(1, 5) as u32);
+    backend.now() < *deadline
+}
+
+fn reject(reason: CopyReject) -> CopyFailure {
+    match reason {
+        CopyReject::Owner(owner) => {
+            log::info!("복사 거절: {} (owner_pid={owner})", reason.reason());
+        }
+        CopyReject::OwnerlessBackground
+        | CopyReject::OwnerlessNotItem
+        | CopyReject::Private
+        | CopyReject::Busy
+        | CopyReject::Unreadable => log::info!("복사 거절: {}", reason.reason()),
+    }
+    CopyFailure::Rejected(reason)
 }
 
 fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<bool, String> {
@@ -1049,6 +1152,31 @@ impl WheelSession {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    #[test]
+    fn unchanged_clipboard_is_not_logged_as_copied() {
+        assert_eq!(
+            outcome_kind(&PasteOutcome::Copied {
+                id: 1,
+                text: Some("아이템".into()),
+            }),
+            "Copied"
+        );
+        assert_eq!(
+            outcome_kind(&PasteOutcome::Copied { id: 1, text: None }),
+            "CopyEmpty"
+        );
+    }
+
+    #[test]
+    fn item_text_needs_a_separator_line() {
+        assert!(looks_like_item_text(
+            "아이템 종류: 지도 조각\r\n희귀도: 일반\r\n--------\r\n아이템 레벨: 70\r\n"
+        ));
+        assert!(looks_like_item_text("Item Class: Gems\n--------\nLevel: 1"));
+        assert!(!looks_like_item_text("/hideout"));
+        assert!(!looks_like_item_text("가격 -------- 협상"));
+    }
 
     #[test]
     fn chat_commands_report_pending_while_queued_and_sending() {

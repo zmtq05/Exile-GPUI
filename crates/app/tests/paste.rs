@@ -72,6 +72,8 @@ struct Fake {
     replace_after_read: bool,
     sequence_at_read: Option<u32>,
     cancel_after_copy: bool,
+    background_after_copy: bool,
+    read_busy: u32,
     owner: Option<u32>,
     foreign_before_read: bool,
     image: Arc<Mutex<Option<Vec<u8>>>>,
@@ -108,6 +110,8 @@ impl Fake {
             replace_after_read: false,
             sequence_at_read: None,
             cancel_after_copy: false,
+            background_after_copy: false,
+            read_busy: 0,
             owner: Some(GAME),
             foreign_before_read: false,
             image: Arc::default(),
@@ -273,6 +277,9 @@ impl PasteBackend for Fake {
         if self.cancel_after_copy {
             cancel.store(true, Ordering::SeqCst);
         }
+        if self.background_after_copy {
+            self.game_foreground.store(false, Ordering::SeqCst);
+        }
         true
     }
 
@@ -285,6 +292,11 @@ impl PasteBackend for Fake {
         &mut self,
         accept: impl FnOnce(Option<u32>) -> bool,
     ) -> Option<(u32, Option<String>)> {
+        if self.read_busy > 0 {
+            // 클립보드를 열지 못했다: 소유자를 확인하기 전에 None.
+            self.read_busy -= 1;
+            return None;
+        }
         if self.foreign_before_read {
             self.sequence = 7;
             *self.clipboard.lock().unwrap() = self
@@ -295,6 +307,10 @@ impl PasteBackend for Fake {
                 .then_some("replacement");
         }
         if !accept(self.owner) {
+            return None;
+        }
+        // read_text_with_sequence: 소유 창이 없는 비공개 내용은 읽지 않고 None.
+        if self.owner.is_none() && self.private_copy {
             return None;
         }
         self.record(Call::ReadPublic);
@@ -357,6 +373,17 @@ fn post_send_warning(text: &str) -> PasteOutcome {
         notice: UiNotice::new("post-send", text, NoticeLevel::Error),
     }
 }
+
+fn copy_rejected(id: u64, reason: &str) -> PasteOutcome {
+    PasteOutcome::CopyFailed {
+        id,
+        error: format!("복사한 아이템을 읽지 못했습니다 ({reason})"),
+    }
+}
+
+/// 카카오 PoE1이 Ctrl+C에 쓰는 글의 모양(소유 창 없음).
+const KAKAO_ITEM: &str =
+    "아이템 종류: 지도 조각\r\n희귀도: 일반\r\n변형의 조각\r\n--------\r\n아이템 레벨: 70\r\n";
 
 fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
     let start = std::time::Instant::now();
@@ -629,6 +656,7 @@ fn copy_reads_new_text_and_restores_previous() {
             Call::Sequence(5),
             Call::Copy(copy_steps(), GAME),
             Call::Sequence(6),
+            Call::Foreground(GAME),
             Call::ReadPublic,
             Call::RestoreSequence(6, Restore::Restored(None)),
         ]
@@ -653,6 +681,7 @@ fn copy_restores_using_the_sequence_from_the_read_session() {
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     assert!(calls.lock().unwrap().ends_with(&[
         Call::Sequence(6),
+        Call::Foreground(GAME),
         Call::ReadPublic,
         Call::RestoreSequence(8, Restore::Restored(None)),
     ]));
@@ -675,7 +704,10 @@ fn foreign_owner_preserves_replacement_before_read_and_as_first_change() {
             let calls = fake.calls.clone();
             let (worker, rx) = start(fake);
             worker.copy(1, 100);
-            assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+            assert_eq!(
+                receive(&rx),
+                copy_rejected(1, "다른 프로그램이 쓴 클립보드")
+            );
             assert_eq!(
                 *board.lock().unwrap(),
                 (format != "image").then_some("replacement")
@@ -694,7 +726,7 @@ fn foreign_owner_preserves_replacement_before_read_and_as_first_change() {
 }
 
 #[test]
-fn ownerless_public_text_or_file_list_is_preserved() {
+fn ownerless_non_item_text_or_file_list_is_preserved() {
     for file_list in [false, true] {
         let mut fake = Fake::new();
         fake.owner = None;
@@ -706,7 +738,7 @@ fn ownerless_public_text_or_file_list_is_preserved() {
         let calls = fake.calls.clone();
         let (worker, rx) = start(fake);
         worker.copy(1, 100);
-        assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+        assert_eq!(receive(&rx), copy_rejected(1, "아이템 글이 아님"));
         assert_eq!(
             *clipboard.lock().unwrap(),
             (!file_list).then_some("replacement")
@@ -717,7 +749,7 @@ fn ownerless_public_text_or_file_list_is_preserved() {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|call| matches!(call, Call::ReadPublic | Call::RestoreSequence(..)))
+                .any(|call| matches!(call, Call::RestoreSequence(..)))
         );
     }
 }
@@ -731,7 +763,7 @@ fn ownerless_private_copy_is_neither_read_nor_restored() {
     let board = fake.clipboard.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 0);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(receive(&rx), copy_rejected(1, "클립보드를 읽지 못함"));
     assert_eq!(*board.lock().unwrap(), Some("item"));
     assert!(
         !calls
@@ -740,6 +772,124 @@ fn ownerless_private_copy_is_neither_read_nor_restored() {
             .iter()
             .any(|call| matches!(call, Call::ReadPublic | Call::RestoreSequence(..)))
     );
+}
+
+#[test]
+fn ownerless_item_text_from_the_foreground_game_is_read_and_restored() {
+    let mut fake = Fake::new();
+    fake.owner = None;
+    fake.copied = Some(KAKAO_ITEM);
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::Copied {
+            id: 1,
+            text: Some(KAKAO_ITEM.into())
+        }
+    );
+    assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
+    assert!(calls.lock().unwrap().ends_with(&[
+        Call::Sequence(6),
+        Call::Foreground(GAME),
+        Call::ReadPublic,
+        Call::RestoreSequence(6, Restore::Restored(None)),
+    ]));
+}
+
+#[test]
+fn ownerless_item_text_is_not_read_after_the_game_loses_foreground() {
+    let mut fake = Fake::new();
+    fake.owner = None;
+    fake.copied = Some(KAKAO_ITEM);
+    fake.background_after_copy = true;
+    let calls = fake.calls.clone();
+    let clipboard = fake.clipboard.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(receive(&rx), copy_rejected(1, "게임이 전경이 아님"));
+    assert_eq!(*clipboard.lock().unwrap(), Some(KAKAO_ITEM));
+    assert!(
+        !calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| matches!(call, Call::ReadPublic | Call::RestoreSequence(..)))
+    );
+}
+
+#[test]
+fn busy_clipboard_is_retried_until_the_copy_deadline() {
+    for (busy, wait_ms) in [(1, 100), (u32::MAX, 100), (1, 0)] {
+        let mut fake = Fake::new();
+        fake.read_busy = busy;
+        let calls = fake.calls.clone();
+        let clipboard = fake.clipboard.clone();
+        let (worker, rx) = start(fake);
+        worker.copy(1, wait_ms);
+        let read = busy == 1 && wait_ms > 0;
+        let expected = if read {
+            PasteOutcome::Copied {
+                id: 1,
+                text: Some("item".into()),
+            }
+        } else {
+            copy_rejected(1, "클립보드를 열지 못함")
+        };
+        assert_eq!(receive(&rx), expected);
+        assert_eq!(
+            *clipboard.lock().unwrap(),
+            Some(if read { "previous" } else { "item" })
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.contains(&Call::ReadPublic), read);
+        let waited: u32 = calls
+            .iter()
+            .filter_map(|call| match call {
+                Call::Sleep(ms) => Some(ms),
+                _ => None,
+            })
+            .sum();
+        assert!(waited <= wait_ms, "waited {waited} ms");
+    }
+}
+
+#[test]
+fn rejected_copy_stops_omni_instead_of_purchase_or_search() {
+    for phase in [ActionPhase::Long, ActionPhase::Short] {
+        let mut fake = Fake::new();
+        fake.owner = Some(GAME + 1);
+        let (worker, rx) = start(fake);
+        let mut menu = MenuState::new(Game::Poe1);
+        let search = SearchStrings { lists: Vec::new() };
+        let templates = TemplateCache::default();
+        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        menu.prepare_detection(Err("no capture".into()), &search, &templates);
+        assert!(menu.omni_hold(1, phase, 400, 200));
+        worker.copy(id, 100);
+        let outcome = receive(&rx);
+        assert_eq!(outcome, copy_rejected(id, "다른 프로그램이 쓴 클립보드"));
+        assert!(menu.omni_copy_outcome(outcome, 1));
+        let effect = menu.omni_effect(
+            Default::default(),
+            1,
+            |_| unreachable!("거절한 복사는 아이템으로 읽지 않는다"),
+            &search,
+            || unreachable!("거절한 복사는 화면 감지로 넘어가지 않는다"),
+            &templates,
+        );
+        assert!(matches!(effect, MenuEffect::None));
+        assert_eq!(
+            menu.take_notices(),
+            [UiNotice::new(
+                "paste",
+                "복사한 아이템을 읽지 못했습니다 (다른 프로그램이 쓴 클립보드)",
+                NoticeLevel::Error,
+            )]
+        );
+    }
 }
 
 #[test]
@@ -922,7 +1072,7 @@ fn private_clipboard_is_not_read() {
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
     worker.copy(1, 100);
-    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
+    assert_eq!(receive(&rx), copy_rejected(1, "비공개 클립보드"));
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     assert!(calls.lock().unwrap().ends_with(&[
         Call::ReadPublic,
@@ -972,7 +1122,7 @@ fn copy_and_paste_requests_are_serialized() {
 }
 
 #[test]
-fn copied_text_is_never_logged() {
+fn copy_logs_reasons_but_never_copied_text() {
     struct Capture(Mutex<Vec<String>>);
     impl log::Log for Capture {
         fn enabled(&self, _: &log::Metadata<'_>) -> bool {
@@ -996,8 +1146,39 @@ fn copied_text_is_never_logged() {
     assert!(
         matches!(receive(&rx), PasteOutcome::Copied { id: 1, text: Some(text) } if text == TEXT)
     );
+    worker.stop();
+
+    let mut fake = Fake::new();
+    fake.copied = Some(TEXT);
+    fake.owner = Some(GAME + 1);
+    let (worker, rx) = start(fake);
+    worker.copy(2, 100);
+    assert!(matches!(
+        receive(&rx),
+        PasteOutcome::CopyFailed { id: 2, .. }
+    ));
+    worker.stop();
+
+    let mut fake = Fake::new();
+    fake.copied = None;
+    let (worker, rx) = start(fake);
+    worker.copy(3, 100);
+    assert_eq!(receive(&rx), PasteOutcome::Copied { id: 3, text: None });
+    worker.stop();
+
     let lines = LOG.0.lock().unwrap();
-    assert!(lines.iter().any(|line| line.contains("outcome=Copied")));
+    for expected in [
+        "outcome=Copied",
+        "복사 거절: 다른 프로그램이 쓴 클립보드 (owner_pid=4243)",
+        "outcome=CopyFailed",
+        "복사: 클립보드 번호가 바뀌지 않았습니다",
+        "outcome=CopyEmpty",
+    ] {
+        assert!(
+            lines.iter().any(|line| line.contains(expected)),
+            "로그에 {expected:?}가 없습니다"
+        );
+    }
     assert!(lines.iter().all(|line| !line.contains(TEXT)));
 }
 

@@ -16,18 +16,18 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 
 ## Coverage record
 
-- **Sync commit:** `0689b05`
+- **Sync commit:** the Omni ownerless-copy fix on top of `52481b4` (`perform_copy` accepts ownerless item text)
 - **Covered code → model action:**
   - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_with_sequence`, `capture_open` (private content → `Saved::private()`) → `Save`
   - `crates/platform/src/clipboard/transaction.rs` `set_private_text_inner`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `restore_our_write`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`
   - `crates/platform/src/clipboard/win32.rs` `Clipboard::finish_write` (close, relock, owner + handle check, `OUR_SEQUENCE` store) → `FinishWrite`
   - `crates/platform/src/clipboard/mod.rs` `OUR_WRITE`, `OUR_SEQUENCE`, `is_our_current_write`, `matches_write_sequence`, `read_text_with_sequence` → `ourWrite`, `ourSeq`, `PasteRestoreGuard`, `CopyRead`
   - `crates/platform/src/send.rs` `run_steps`, `release_held` (`is_final_release`, `RELEASE_RETRIES`), `run_paste` (`sent_v`), `run_copy` (`sent_c`) → `SendStep`, `SendDone`, `Release`
-  - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `StillOk`, `LoseForeground`
+  - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid or ownerless item text while the game is foreground, `CopyReject`, `wait_copy` retry), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `StillOk`, `LoseForeground`
   - `crates/app/src/app/slots.rs` `CharacterEvent::CopyPob` (`set_private_text_if_sequence` on the background executor) → `PobWrite`
   - `crates/app/src/ui/text_input.rs` `TextInputClipboard`, `copy_selection(cut)`, `paste`, `watch_clipboard_focus`, `clipboard_edit_is_current`, `notify_edit` → `TiStart`, `TiUserEdit`, `TiBlur`, `TiWorker`, `TiApply`
 - **Spec:** `.agents/skills/clipboard-transactions/spec/ClipboardTransactions.tla`
-- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 4,607 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 447 states, used for the chart)
+- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 7,088 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 571 states, used for the chart)
 - **View:** `spec/view.mjs`
 
 Move the sync commit forward only after you confirm that the spec still describes every covered function at the new commit.
@@ -48,7 +48,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboar
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboard-transactions-flow" -config ClipboardTransactionsFlow.cfg ClipboardTransactions.tla
 ```
 
-Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 4,607 distinct states (depth 15) for the default config and 447 for Flow.
+Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 7,088 distinct states for the default config and 571 for Flow.
 
 ## Status at sync commit
 
@@ -60,7 +60,10 @@ Guard mutations, each a one-line change to the spec, run with the default config
 |---|---|
 | Restore without any guard (`restore_saved` without `restore_when_current` / `restore_our_write`) | `NeverClobberExternalClipboard` fails in 8 states |
 | Publish without the saved-sequence check (`set_private_text` instead of `set_private_text_if_sequence`) | `NeverClobberExternalClipboard` fails in 4 states: save, foreign write, publish |
-| Copy read without `owner == Some(pid)` | `NeverClobberExternalClipboard` fails in 11 states |
+| Copy read accepts any owned content (no `owner == Some(pid)`) | `NeverClobberExternalClipboard` fails |
+| Ownerless content accepted without the item check (`looks_like_item_text`) | `NeverClobberExternalClipboard` fails: an ownerless foreign write lands after our Ctrl+C and the restore overwrites it |
+| Ownerless item text accepted without the foreground check | passes. Within the model the foreground check is a second guard; it only narrows the time in which another program's write could be taken for the game's. |
+| `ForeignOwnerlessItems = TRUE` (another program writes PoE item text with no owner window) | `NeverClobberExternalClipboard` fails. Known limit: the code cannot tell such a write from Kakao PoE1's own ownerless copy, so a write of that kind between our Ctrl+C and the read is restored over. |
 | Restore guarded only by the identity marker (no sequence, no text compare) | `NeverClobberExternalClipboard` fails: the PoB copy overwrites the global `OUR_WRITE`, so its identity matches |
 | Restore without the sequence checks, identity and text compare kept | passes. Within the model, identity plus text compare already block every foreign writer, so the sequence check is a second guard. |
 | Cancel returns without `release_held` | `NoStuckSyntheticKeys` fails in 7 states |
@@ -72,6 +75,7 @@ Known behaviour that the model shows but does not assert: `Saved::capture_open` 
 
 ## Bounds and assumptions
 
+- Kakao PoE1 writes item text with no owner window (`GetClipboardOwner` == NULL; owner report 2026-12-19). `GameWrite` is owned by the game or ownerless item text. `ExtWrite` is owned by another process or ownerless text without a `--------` line. `ForeignOwnerlessItems = FALSE` in both configs assumes no other program writes ownerless PoE item text in the short wait after our Ctrl+C.
 - One request per behaviour: `paste` (search / purchase `perform`), `copy` (`perform_copy`), or `text`. Foreign writes ≤ 1, PoB writes ≤ 1, text edits ≤ 1, one blur.
 - Key steps are reduced to the payload chord Ctrl↓ V|C↓ V|C↑ Ctrl↑. The Ctrl+F / Delete prefix of `paste_steps` uses the same `run_steps` code.
 - The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gap in `finish_write` is a separate step, so foreign writes can land in it.

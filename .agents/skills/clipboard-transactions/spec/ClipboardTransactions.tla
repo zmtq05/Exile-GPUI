@@ -1,7 +1,7 @@
 ---------------------------- MODULE ClipboardTransactions ----------------------------
 (***************************************************************************)
 (* XB-8: clipboard ownership, conditional restore, and synthetic key       *)
-(* delivery in Exile-GPUI at commit 0689b05.                                *)
+(* delivery in Exile-GPUI (synced in SKILL.md).                            *)
 (*                                                                         *)
 (* One request per behaviour. scen picks which code path runs:             *)
 (*   "paste" : paste.rs perform()      (search / purchase paste)           *)
@@ -23,12 +23,15 @@ CONSTANTS
     ExtWrites,               \* budget of writes by other processes / write_text
     PobWrites,               \* budget of in-app PoB private writes
     TextEdits,               \* budget of user edits in the text-input scenario
-    PermanentReleaseFailure  \* TRUE: SendInput key-up can fail on every retry
+    PermanentReleaseFailure, \* TRUE: SendInput key-up can fail on every retry
+    ForeignOwnerlessItems    \* TRUE: another process may write PoE item text with no owner window
 
 VARIABLES
     scen,        \* "paste" | "copy" | "text"
     phase,       \* worker phase of the one request
     clip,        \* who wrote the current clipboard content
+    clipKind,    \* "owned": GetClipboardOwner is a window; "ownerless": NULL owner;
+                 \* "ownerlessItem": NULL owner and the text has a `--------` line
     clipId,      \* ExileGpuiClipboardWriteIdentity write number on the content (0 = none)
     seq,         \* GetClipboardSequenceNumber
     snap,        \* what Saved::capture_with_sequence would republish
@@ -53,7 +56,7 @@ VARIABLES
     tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft,
     tiStale      \* ghost: a clipboard result was applied to a changed input
 
-clipVars == <<clip, clipId, seq, ourWrite, ourSeq, extLeft, pobLeft, extFresh, clobbered>>
+clipVars == <<clip, clipKind, clipId, seq, ourWrite, ourSeq, extLeft, pobLeft, extFresh, clobbered>>
 sendVars == <<pc, held, keyDowns, sendFail, finalRelease, sendRun>>
 txVars   == <<snap, snapSeq, pubSeq, observed, gameArmed>>
 tiVars   == <<tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft, tiStale>>
@@ -71,7 +74,7 @@ Steps == <<[k |-> "Ctrl", up |-> FALSE], [k |-> "Key", up |-> FALSE],
 Init ==
     /\ scen \in Scenarios
     /\ phase = "idle"
-    /\ clip = "orig" /\ clipId = 0 /\ seq = 1
+    /\ clip = "orig" /\ clipKind = "owned" /\ clipId = 0 /\ seq = 1
     /\ snap = "orig" /\ snapSeq = 0 /\ pubSeq = 0 /\ observed = 0
     /\ ourWrite = 0 /\ ourSeq = 0
     /\ fg = TRUE /\ cancel = FALSE
@@ -104,6 +107,8 @@ ExtWrite ==
     /\ Game /\ extLeft > 0
     /\ extLeft' = extLeft - 1
     /\ clip' = "ext" /\ clipId' = 0 /\ seq' = seq + 1
+    /\ clipKind' \in (IF ForeignOwnerlessItems THEN {"owned", "ownerless", "ownerlessItem"}
+                                            ELSE {"owned", "ownerless"})
     /\ extFresh' = (phase # "idle")
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, ourWrite, ourSeq, pobLeft, clobbered>>
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
@@ -113,17 +118,19 @@ ExtWrite ==
 PobWrite ==
     /\ Game /\ pobLeft > 0
     /\ pobLeft' = pobLeft - 1
-    /\ clip' = "pob" /\ clipId' = PobId /\ seq' = seq + 1
+    /\ clip' = "pob" /\ clipKind' = "owned" /\ clipId' = PobId /\ seq' = seq + 1
     /\ ourWrite' = PobId /\ ourSeq' = seq + 1
     /\ extFresh' = (phase # "idle")
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, extLeft, clobbered>>
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 \* The game answers a delivered Ctrl+C by writing the clipboard (or never does).
+\* Kakao PoE1 writes item text with no owner window (GetClipboardOwner == NULL).
 GameWrite ==
     /\ scen = "copy" /\ gameArmed
     /\ gameArmed' = FALSE
     /\ clip' = "game" /\ clipId' = 0 /\ seq' = seq + 1
+    /\ clipKind' \in {"owned", "ownerlessItem"}
     /\ extFresh' = FALSE
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, ourWrite, ourSeq, extLeft, pobLeft, clobbered>>
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, observed>> /\ UNCHANGED tiVars
@@ -165,18 +172,18 @@ Publish ==
     /\ IF cancel \/ ~fg \/ seq # snapSeq
        THEN Finish("Cancelled") /\ UNCHANGED clipVars
        ELSE \/ \* replace(): empty + four formats published; OUR_SEQUENCE=0, OUR_WRITE=write
-               /\ clip' = "ours" /\ clipId' = OurId /\ seq' = seq + 1
+               /\ clip' = "ours" /\ clipKind' = "owned" /\ clipId' = OurId /\ seq' = seq + 1
                /\ ourWrite' = OurId /\ ourSeq' = 0
                /\ OurWriteGhost /\ phase' = "closing"
                /\ UNCHANGED <<outcome, extLeft, pobLeft>>
             \/ \* EmptyClipboard failed: ClipboardError::Write, clipboard untouched
                Finish("Failed") /\ UNCHANGED clipVars
             \/ \* a publish failed after empty: roll_back republishes saved (RolledBack)
-               /\ clip' = snap /\ clipId' = 0 /\ seq' = seq + 1
+               /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
                /\ OurWriteGhost /\ Finish("Failed")
                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
             \/ \* roll_back failed too: MutatedNotRestored
-               /\ clip' = "empty" /\ clipId' = 0 /\ seq' = seq + 1
+               /\ clip' = "empty" /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
                /\ OurWriteGhost /\ Finish("Failed")
                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
@@ -190,7 +197,7 @@ FinishWrite ==
           /\ UNCHANGED outcome
        \/ \* owner changed, or the relock stayed busy through RECOVERY_DELAYS_MS: PublishedWrite
           /\ Finish("Failed") /\ UNCHANGED <<pubSeq, ourSeq>>
-    /\ UNCHANGED <<scen, fg, cancel, clip, clipId, seq, ourWrite, extLeft, pobLeft, extFresh, clobbered>>
+    /\ UNCHANGED <<scen, fg, cancel, clip, clipKind, clipId, seq, ourWrite, extLeft, pobLeft, extFresh, clobbered>>
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, observed, gameArmed>> /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
@@ -280,7 +287,7 @@ PasteRestore ==
     /\ \/ \* lock stayed busy through every RECOVERY_DELAYS_MS retry
           UNCHANGED clipVars
        \/ /\ PasteRestoreGuard
-          /\ clip' = snap /\ clipId' = 0 /\ seq' = seq + 1
+          /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
           /\ OurWriteGhost
           /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
        \/ ~PasteRestoreGuard /\ UNCHANGED clipVars   \* Restore::Skipped
@@ -293,28 +300,45 @@ PasteRestore ==
 CopyPoll ==
     /\ scen = "copy" /\ phase = "polling"
     /\ \/ seq # pubSeq /\ observed' = seq /\ phase' = "reading" /\ UNCHANGED outcome
-       \/ seq = pubSeq /\ Finish("CopiedNone") /\ UNCHANGED observed   \* deadline
+       \/ seq = pubSeq /\ Finish("CopyEmpty") /\ UNCHANGED observed   \* deadline
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, gameArmed>> /\ UNCHANGED tiVars
 
-\* Under one lock: sequence still observed_seq, owner is the game pid; returns sequence().
+\* Under one lock: sequence still observed_seq, and the owner is the game pid, or there is
+\* no owner while the game is foreground. Ownerless text without a `--------` line is read
+\* but left alone (CopyReject::OwnerlessNotItem). Returns sequence().
+\* Only "game" content is owned by the game pid; "ext" content that is "owned" belongs to
+\* another process, and our own writes are owned by our window.
+CopyAccepts ==
+    \/ clip = "game" /\ clipKind = "owned"
+    \/ clipKind = "ownerlessItem" /\ fg
+
 CopyRead ==
     /\ scen = "copy" /\ phase = "reading"
-    /\ IF seq = observed /\ clip = "game"
-       THEN \/ pubSeq' = seq /\ phase' = "restoring" /\ UNCHANGED outcome
-            \/ Finish("CopiedNone") /\ UNCHANGED pubSeq   \* lock busy
-       ELSE Finish("CopiedNone") /\ UNCHANGED pubSeq
+    /\ \/ /\ seq = observed /\ CopyAccepts
+          /\ pubSeq' = seq /\ phase' = "restoring" /\ UNCHANGED <<outcome, observed>>
+       \/ \* lock busy, or the sequence moved again: wait and read the new sequence
+          \* (CopyReject::Busy once the deadline passes)
+          /\ seq # observed
+          /\ \/ observed' = seq /\ UNCHANGED <<phase, outcome>>
+             \/ Finish("CopyFailed") /\ UNCHANGED observed
+          /\ UNCHANGED pubSeq
+       \/ \* not accepted (Owner, OwnerlessBackground, OwnerlessNotItem), or the lock stayed
+          \* busy to the deadline (Busy), or the read failed (Unreadable): nothing is restored
+          /\ seq = observed
+          /\ Finish("CopyFailed") /\ UNCHANGED <<pubSeq, observed>>
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
-    /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, observed, gameArmed>> /\ UNCHANGED tiVars
+    /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, gameArmed>> /\ UNCHANGED tiVars
 
 CopyRestore ==
     /\ scen = "copy" /\ phase = "restoring"
     /\ \/ UNCHANGED clipVars                       \* lock busy: logged, not restored
        \/ /\ seq = pubSeq
-          /\ clip' = snap /\ clipId' = 0 /\ seq' = seq + 1
+          /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
           /\ OurWriteGhost
           /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
        \/ seq # pubSeq /\ UNCHANGED clipVars       \* Restore::Skipped
+    \* Copied, or CopyFailed (CopyReject::Private) when the game's own content was private.
     /\ Finish("Copied")
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
@@ -385,6 +409,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ scen \in {"paste", "copy", "text"}
     /\ clip \in Contents /\ snap \in Contents
+    /\ clipKind \in {"owned", "ownerless", "ownerlessItem"}
     /\ held \subseteq {"Ctrl", "Key"}
     /\ pc \in 1..5
     /\ sendRun \in {"none", "Done", "Stopped", "Blocked"}
