@@ -486,6 +486,11 @@ impl GuideHint {
             .unwrap_or(0)
     }
 
+    /// 숫자키 공통 판정에 넘기는 배치도 숫자키 수.
+    fn digit_keys(&self) -> u8 {
+        self.digits
+    }
+
     pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
         guide_shown && self.hint.hold.is_some()
     }
@@ -591,7 +596,7 @@ impl Coordinator {
         let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
             return;
         };
-        let layouts = self.overlays.guide_hint.digits;
+        let layouts = self.overlays.guide_hint.digit_keys();
         let map_rank = self
             .overlays
             .map_info
@@ -900,6 +905,22 @@ mod tests {
         assert_eq!(
             digits_owner(true, true, true, true),
             DigitsOwner::StashNinja
+        );
+    }
+
+    #[gpui::test]
+    fn closing_a_numbered_layout_hands_the_digit_keys_on(cx: &mut gpui::TestAppContext) {
+        use super::{DigitsOwner, GuideHint, digits_owner};
+        // 번호 있는 배치도가 숫자키 3개를 게시한 뒤 지도 정보·치트시트와 함께 닫힌다.
+        let mut hint = GuideHint {
+            digits: 3,
+            ..Default::default()
+        };
+        hint.close(&mut cx.to_async());
+        assert_eq!(hint.digit_keys(), 0);
+        assert_eq!(
+            digits_owner(false, hint.digit_keys() != 0, false, true),
+            DigitsOwner::CheatSheet
         );
     }
 
