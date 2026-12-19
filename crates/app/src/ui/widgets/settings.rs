@@ -11,7 +11,6 @@ pub(crate) fn settings_control(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let (background, border, text, hover) = kind.colors(SETTINGS_BUTTON, SETTINGS_DISABLED);
     let button = div()
         .flex()
         .items_center()
@@ -22,17 +21,10 @@ pub(crate) fn settings_control(
         .px(theme.px(10., scale))
         .rounded(theme.px(SETTINGS_RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
-        .border_color(border)
-        .bg(background)
-        .text_color(text)
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
         .child(label.into());
-    button.when(kind.interactive(), |button| {
-        button
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover).text_color(kind.hover_text()))
-    })
+    kind.look(SETTINGS_BUTTON, SETTINGS_DISABLED).apply(button)
 }
 
 pub(crate) fn settings_control_hover(element: Div, selected: bool) -> Div {
