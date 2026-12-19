@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn pending_omni_routes_ritual_thread_to_stash() {
+    use exile_core::datapack::{BaseEntry, NameEntry};
+    let mut pack = empty_session().pack().as_ref().clone();
+    let class = exile_core::ids::ItemClassId::from("MapFragment");
+    pack.names.item_classes.insert(
+        class.clone(),
+        NameEntry {
+            en: "Map Fragments".into(),
+            ko: "지도 조각".into(),
+        },
+    );
+    pack.items.bases.insert(
+        "thread".into(),
+        BaseEntry {
+            en: "Ritual Thread".into(),
+            ko: "의식 실낱".into(),
+            class,
+            armour: false,
+            evasion: false,
+            energy_shield: false,
+        },
+    );
+    let search = SearchStrings { lists: vec![] };
+    let templates = TemplateCache::default();
+    let mut menu = MenuState::new(Game::Poe1);
+    let mut copy = None;
+    route_omni_press(
+        &mut menu,
+        OmniInput {
+            phase: ActionPhase::Pending,
+            at: 100,
+            generation: 1,
+            debug_chord: false,
+        },
+        None,
+        OmniBarriers {
+            stash_enabled: true,
+            debug: false,
+            calibrating: false,
+            selector_open: false,
+            links_open: false,
+            fallback: omni::Fallback::Search,
+        },
+        (&search, &templates),
+        || Err("no capture".into()),
+        |command| {
+            if let OmniCommand::Copy(id) = command {
+                copy = Some(id)
+            }
+        },
+    );
+    assert!(menu.omni_hold(1, ActionPhase::Long, 400, 200));
+    assert!(menu.omni_copy(copy.unwrap(),1,Some("아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱\n--------\n중첩 개수: 1/100\n--------\n지역에 실낱을 꿰어 의식 제단을 등장시킵니다.\n--------\n전용 지도 장치에서 지도에 콘텐츠를 추가할 수 있습니다.".into())));
+    let effect = menu.omni_effect(
+        Default::default(),
+        1,
+        |clip| item_text::parse(clip, &pack).map(|item| (item, &pack)),
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(matches!(effect,MenuEffect::StashNinja{name,..} if name=="Ritual Thread"));
+}
+
+#[test]
 fn calibrate_requires_attachment_and_foreground() {
     assert_eq!(
         panel_visibility(PanelVisibilityInput {
@@ -92,6 +157,7 @@ fn next_omni_closes_menu_and_processes_press() {
             input,
             None,
             OmniBarriers {
+                stash_enabled: false,
                 debug: false,
                 calibrating: false,
                 selector_open: false,
@@ -372,6 +438,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                 },
                 None,
                 OmniBarriers {
+                    stash_enabled: false,
                     debug: false,
                     calibrating,
                     selector_open,
@@ -483,6 +550,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             press,
             None,
             OmniBarriers {
+                stash_enabled: false,
                 debug: false,
                 calibrating: false,
                 selector_open: false,
@@ -615,6 +683,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
         )
     };
     let barriers = || OmniBarriers {
+        stash_enabled: false,
         debug: false,
         calibrating: false,
         selector_open: false,

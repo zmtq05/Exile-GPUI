@@ -366,7 +366,7 @@ enum CopyReject {
     Owner(u32),
     /// 소유 창이 없는데 읽는 순간 게임이 전경이 아니다.
     OwnerlessBackground,
-    /// 소유 창이 없고 아이템 구분선(`--------`)이 없어 게임이 쓴 글로 보지 않았다.
+    /// 소유 창이 없고 카카오 아이템 글 모양이 아니어서 게임이 쓴 글로 보지 않았다.
     OwnerlessNotItem,
     /// 기다리는 동안 클립보드를 열지 못했거나 읽는 사이 번호가 계속 바뀌었다.
     Busy,
@@ -390,9 +390,18 @@ impl CopyReject {
     }
 }
 
-/// 게임이 복사한 아이템 글에는 항상 `--------` 구분선 줄이 있다.
-fn looks_like_item_text(text: &str) -> bool {
-    text.lines().any(|line| line.trim() == "--------")
+/// 카카오 PoE가 복사한 아이템 글: `아이템 종류:`, `아이템 희귀도: `, 이름 줄로 시작하고
+/// `--------` 구분선 줄이 있다. 소유 창이 없는 글은 이 모양일 때만 게임이 쓴 것으로 본다.
+fn looks_like_kakao_item(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim_end);
+    lines
+        .next()
+        .is_some_and(|line| line.starts_with("아이템 종류:"))
+        && lines
+            .next()
+            .is_some_and(|line| line.starts_with("아이템 희귀도: "))
+        && lines.next().is_some_and(|line| !line.trim().is_empty())
+        && lines.any(|line| line.trim() == "--------")
 }
 
 struct Queued {
@@ -1005,7 +1014,7 @@ fn perform_copy(
     if seq == 0 || seq == seq0 {
         return Err(reject(CopyReject::Unreadable));
     }
-    if ownerless && !text.as_deref().is_some_and(looks_like_item_text) {
+    if ownerless && !text.as_deref().is_some_and(looks_like_kakao_item) {
         // 다른 프로그램이 소유 창 없이 쓴 글일 수 있으니 복원하지 않고 그대로 둔다.
         return Err(reject(CopyReject::OwnerlessNotItem));
     }
@@ -1165,13 +1174,20 @@ mod tests {
     }
 
     #[test]
-    fn item_text_needs_a_separator_line() {
-        assert!(looks_like_item_text(
-            "아이템 종류: 지도 조각\r\n희귀도: 일반\r\n--------\r\n아이템 레벨: 70\r\n"
+    fn ownerless_text_must_look_like_a_kakao_item() {
+        assert!(looks_like_kakao_item(
+            "아이템 종류: 지도 조각\r\n아이템 희귀도: 일반\r\n의식 실낱\r\n--------\r\n중첩 개수: 1/100\r\n"
         ));
-        assert!(looks_like_item_text("Item Class: Gems\n--------\nLevel: 1"));
-        assert!(!looks_like_item_text("/hideout"));
-        assert!(!looks_like_item_text("가격 -------- 협상"));
+        assert!(!looks_like_kakao_item(
+            "Item Class: Skill Gems\nRarity: Gem\nFireball\n--------\nLevel: 1"
+        ));
+        assert!(!looks_like_kakao_item(
+            "아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱"
+        ));
+        assert!(!looks_like_kakao_item(
+            "메모\n아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱\n--------"
+        ));
+        assert!(!looks_like_kakao_item("가격\n--------\n협상"));
     }
 
     #[test]
