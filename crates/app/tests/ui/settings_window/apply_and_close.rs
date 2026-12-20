@@ -483,8 +483,8 @@ fn initial_missing_path_warns_without_an_edit() {
 
 #[test]
 fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
-    let source = "# keep the working settings\n";
-    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    let source = format!("# keep the working settings\n{NO_RUNNING_GAME}");
+    let (mut opened, dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     write_guide_pack_fixture(&dir.path().join("datapack"));
     let folder = dir.path().join("custom-guide");
     std::fs::create_dir(&folder).unwrap();
@@ -544,16 +544,16 @@ fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
 fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
     for game in [Game::Poe1, Game::Poe2] {
         let source = if game == Game::Poe1 {
-            "[guide]\nenabled = false\n"
+            format!("{NO_RUNNING_GAME}[guide]\nenabled = false\n")
         } else {
-            ""
+            NO_RUNNING_GAME.to_owned()
         };
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("last-game.txt"), game.token()).unwrap();
         let path = dir.path().join("settings.toml");
-        std::fs::write(&path, source).unwrap();
+        std::fs::write(&path, &source).unwrap();
         let store = SettingsStore::new(
-            Settings::parse(&path, source).unwrap(),
+            Settings::parse(&path, &source).unwrap(),
             path.clone(),
             dir.path().join("search_strings.toml"),
             |_| Ok(()),
@@ -596,7 +596,7 @@ fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
 
 #[test]
 fn switching_to_poe2_allows_an_empty_guide_folder() {
-    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let (mut opened, dir, path) = open_pending_on(NO_RUNNING_GAME, SettingsSection::Advanced);
     let game_dir = dir.path().join("Path of Exile 2");
     let guide_dir = dir.path().join("empty-guide");
     for folder in [&game_dir, &guide_dir] {
@@ -623,7 +623,7 @@ fn switching_to_poe2_allows_an_empty_guide_folder() {
 fn custom_guide_uses_the_staged_poe1_pack() {
     use exile_core::datapack::DataPack;
 
-    let (mut opened, dir, path) = open_pending_on("", SettingsSection::Advanced);
+    let (mut opened, dir, path) = open_pending_on(NO_RUNNING_GAME, SettingsSection::Advanced);
     let home = dir.path();
     let live = home.join("datapack");
     let staged = home.join("datapack.staged/datapack");
@@ -674,7 +674,7 @@ fn custom_guide_uses_the_staged_poe1_pack() {
                 matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(patch)),
                 "expected rejection against the staged pack, got {outcomes:?}",
             );
-            assert!(saved.is_empty());
+            assert_eq!(saved, NO_RUNNING_GAME);
         }
         assert_eq!(std::fs::read_to_string(&staged_meta).unwrap(), meta);
         assert_eq!(
@@ -689,8 +689,8 @@ fn custom_guide_uses_the_staged_poe1_pack() {
 fn custom_guide_is_checked_against_live_pack_when_staged_pack_is_damaged() {
     use exile_core::datapack::DataPack;
 
-    let source = "# keep existing settings\n";
-    let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    let source = format!("# keep existing settings\n{NO_RUNNING_GAME}");
+    let (mut opened, dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     let home = dir.path();
     let live = home.join("datapack");
     let staged = home.join("datapack.staged/datapack");

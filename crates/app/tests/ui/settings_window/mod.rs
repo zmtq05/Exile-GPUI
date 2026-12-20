@@ -468,6 +468,8 @@ fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held:
 }
 
 const CHAT_MACRO_SETTINGS: &str = "[chat_macros]\nfast_travel = ['guild', 'heist']\n";
+/// 이 PC에서 실행 중인 게임이 [`SettingsStore`]의 가이드 검사 대상을 바꾸지 않게 한다.
+const NO_RUNNING_GAME: &str = "[paths]\ngame_exe_names = ['not-a-running-game.exe']\n";
 const HOTKEY_RESET: &str = "settings-hotkeys-reset";
 const EXE_ADD: &str = "settings-game_exe_names-add";
 const EXE_ADD_DISABLED: &str = "settings-game_exe_names-add-disabled";
