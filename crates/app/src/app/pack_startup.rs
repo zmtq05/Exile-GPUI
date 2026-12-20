@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, anyhow};
 use exile_core::{datapack::DataPack, datapack::manifest::ManifestError, settings::Settings};
 use exile_platform::instance::{open_folder, open_url};
 use futures::future::{Either, select};
-use gpui::{AsyncApp, WindowHandle};
+use gpui::{App, AsyncApp};
 
 use super::startup::{PublicStartupError, load_launch_pack, load_managed_pack, load_settings};
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
         apply_staged, has_user_pack,
     },
     dirs::{AppDirs, manages_pack},
-    overlay::open_startup_window,
+    overlay::OverlayWindow,
     session::UiNotice,
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
 };
@@ -43,7 +43,7 @@ pub(super) struct ReadyToLaunch {
     pub(super) settings_notices: Vec<UiNotice>,
     pub(super) prepared: PreparedPack,
     /// 본 UI의 창이 열린 뒤 닫아야 한다. 마지막 창이 닫히면 GPUI가 앱을 끝낸다.
-    pub(super) window: Option<WindowHandle<StartupWindow>>,
+    pub(super) window: Option<OverlayWindow<StartupWindow>>,
 }
 
 fn prepare_pack(
@@ -134,20 +134,30 @@ pub(super) fn spawn_prepare<G>(
     (worker, control, events)
 }
 
-struct Screen {
+struct Screen<O> {
     source: PackSource,
-    window: Option<WindowHandle<StartupWindow>>,
+    open: O,
+    window: Option<OverlayWindow<StartupWindow>>,
     sender: async_channel::Sender<StartupInput>,
 }
 
-impl Screen {
+impl<O> Screen<O>
+where
+    O: FnMut(
+        &mut App,
+        StartupWindow,
+        async_channel::Sender<StartupInput>,
+    ) -> Result<OverlayWindow<StartupWindow>>,
+{
     fn show(&mut self, cx: &mut AsyncApp, state: StartupState) -> Result<()> {
         if let Some(window) = &self.window {
-            return window.update(cx, |view, _, cx| view.set_state(state, cx));
+            return window
+                .handle()
+                .update(cx, |view, _, cx| view.set_state(state, cx));
         }
         let view = StartupWindow::new(self.source.game, state, self.sender.clone());
         let closes = self.sender.clone();
-        self.window = Some(cx.update(|cx| open_startup_window(cx, view, closes))?);
+        self.window = Some(cx.update(|cx| (self.open)(cx, view, closes))?);
         Ok(())
     }
 }
@@ -158,6 +168,11 @@ pub(super) async fn prepare(
     source: PackSource,
     mut settings: Settings,
     mut settings_notices: Vec<UiNotice>,
+    open: impl FnMut(
+        &mut App,
+        StartupWindow,
+        async_channel::Sender<StartupInput>,
+    ) -> Result<OverlayWindow<StartupWindow>>,
     mut start: impl FnMut(
         PackSource,
         String,
@@ -166,6 +181,7 @@ pub(super) async fn prepare(
     let (sender, inputs) = async_channel::unbounded();
     let mut screen = Screen {
         source: source.clone(),
+        open,
         window: None,
         sender,
     };

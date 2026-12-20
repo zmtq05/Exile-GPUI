@@ -6,6 +6,6 @@ disallowed-methods = [
     { path = "gpui::KeyBinding::new", reason = "잘못된 키 문자열에 패닉하며 v1 게임 입력은 OS 훅 경로를 사용합니다." },
     { path = "gpui::App::bind_keys", reason = "v1 게임 전경 키 입력은 OS 훅 경로를 사용하며 GPUI 전역 키맵을 사용하지 않습니다." },
     { path = "gpui::Keystroke::parse", reason = "&'static str 전용이며 잘못된 문자열에 패닉하므로 사용자 단축키에 쓰지 않습니다." },
-    { path = "gpui::App::open_window", reason = "모든 창은 overlay::open_hidden_overlay·open_settings_window를 통해 숨김 PopUp으로 엽니다. 시작 창만 open_startup_window로 엽니다." },
+    { path = "gpui::App::open_window", reason = "모든 창은 overlay::open_hidden_overlay·open_settings_window를 통해 숨김 PopUp으로 엽니다." },
     { path = "gpui::ListState::reset", reason = "ListState는 reset 대신 splice·remeasure_items를 사용합니다." },
 ]

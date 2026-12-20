@@ -46,6 +46,20 @@ fn source(home: &Path) -> PackSource {
     }
 }
 
+fn open_test_window(
+    cx: &mut App,
+    view: StartupWindow,
+    inputs: async_channel::Sender<StartupInput>,
+) -> Result<OverlayWindow<StartupWindow>> {
+    OverlayWindow::open_test_window(cx, |window, cx| {
+        window.on_window_should_close(cx, move |_, _| {
+            let _ = inputs.try_send(StartupInput::Close);
+            false
+        });
+        view
+    })
+}
+
 fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
     cx.update(|cx| {
         cx.set_quit_mode(gpui::QuitMode::Explicit);
@@ -63,6 +77,7 @@ fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
             source,
             Settings::default(),
             Vec::new(),
+            open_test_window,
             |_, datapack_dir| {
                 let control = Arc::new(UpdateControl::new().0);
                 let (sender, events) = async_channel::unbounded();

@@ -434,6 +434,22 @@ impl<V: 'static + Render> OverlayWindow<V> {
             hwnd: Hwnd(0),
         }
     }
+
+    #[cfg(test)]
+    #[expect(clippy::disallowed_methods, reason = "시험 플랫폼에는 HWND가 없다")]
+    pub(crate) fn open_test_window(
+        cx: &mut App,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> Result<Self> {
+        let handle = cx.open_window(Default::default(), |window, cx| {
+            cx.new(|cx| build(window, cx))
+        })?;
+        Ok(Self {
+            handle,
+            hwnd: Hwnd(0),
+        })
+    }
+
     pub fn handle(&self) -> WindowHandle<V> {
         self.handle
     }
@@ -536,51 +552,44 @@ fn hidden_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
     }
 }
 
-/// 본 UI보다 먼저 뜨는 일반 창. 게임에 가려져도 찾을 수 있게 작업 표시줄에 나타나고,
-/// 게임 전경을 가져가지 않게 활성화하지 않고 보인다. 닫기는 입력으로만 전하고 창은 그대로 둔다.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "시작 창은 오버레이가 아니라서 숨김 PopUp 정책의 예외다"
-)]
+/// 본 UI보다 먼저 뜨는 창. 다른 오버레이처럼 게임 전경과 작업 표시줄을 건드리지 않고 게임 위에 보인다.
+/// 닫기는 입력으로만 전하고 창은 그대로 둔다.
 pub(crate) fn open_startup_window(
     cx: &mut App,
     view: StartupWindow,
     inputs: async_channel::Sender<StartupInput>,
-) -> Result<WindowHandle<StartupWindow>> {
+) -> Result<OverlayWindow<StartupWindow>> {
     let (area, scale) = window::settings_work_area(None)?;
     let PhysicalSize { width, height } =
         StartupWindow::physical_size(cx.global::<Theme>().font_size);
-    let rect = PhysicalRect {
-        x: area.x + (area.width.saturating_sub(width) / 2) as i32,
-        y: area.y + (area.height.saturating_sub(height) / 2) as i32,
-        width: width.min(area.width),
-        height: height.min(area.height),
-    };
-    let options = WindowOptions {
-        kind: WindowKind::Normal,
-        focus: false,
-        show: true,
-        is_movable: true,
-        is_minimizable: true,
-        window_background: WindowBackgroundAppearance::Opaque,
-        titlebar: Some(TitlebarOptions {
-            title: Some("Exile-GPUI".into()),
-            ..Default::default()
-        }),
-        ..hidden_options(rect, scale)
-    };
-    cx.open_window(options, |window, cx| {
-        window.on_window_should_close(cx, move |_, _| {
-            let _ = inputs.try_send(StartupInput::Close);
-            false
-        });
-        cx.new(|_| view)
-    })
+    let rect = clamp_into(
+        PhysicalRect {
+            x: area.x + (area.width.saturating_sub(width) / 2) as i32,
+            y: area.y + (area.height / 8) as i32,
+            width,
+            height,
+        },
+        area,
+    );
+    open_overlay(
+        cx,
+        WindowMode::Interactive,
+        rect,
+        scale,
+        true,
+        |window, cx| {
+            window.on_window_should_close(cx, move |_, _| {
+                let _ = inputs.try_send(StartupInput::Close);
+                false
+            });
+            view
+        },
+    )
 }
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "오버레이 창 생성 진입점: 숨김 PopUp 정책을 한 곳에서 강제한다"
+    reason = "유일한 창 생성 진입점: 숨김 PopUp 정책을 한 곳에서 강제한다"
 )]
 fn open_hidden<V: 'static + Render>(
     cx: &mut App,
