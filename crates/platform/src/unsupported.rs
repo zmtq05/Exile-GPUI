@@ -527,24 +527,6 @@ pub mod mouse_pos {
     }
 }
 
-pub mod progress {
-    use std::io;
-    use std::sync::atomic::{AtomicBool, AtomicU64};
-
-    use exile_core::datapack::install::InstallCancellation;
-
-    pub fn run_progress(
-        _titles: [&str; 2],
-        _received: &AtomicU64,
-        _total: u64,
-        _installing: &AtomicBool,
-        _done: &AtomicBool,
-        _cancel: &InstallCancellation,
-    ) -> io::Result<()> {
-        Err(super::unsupported())
-    }
-}
-
 pub mod send {
     pub fn hold_lcontrol(_pid: u32) -> bool {
         false

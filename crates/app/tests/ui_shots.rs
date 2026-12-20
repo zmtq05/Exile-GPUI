@@ -31,6 +31,7 @@ use exile_app::{
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
         settings_window::{SettingsSection, SettingsStore, SettingsWindow},
+        startup_window::{StartupState, StartupWindow},
         theme::{self, Theme},
         toast::{NoticeQueue, NoticeView},
     },
@@ -783,6 +784,37 @@ fn capture_ui() -> Result<()> {
                     NoticeView::new(id, &notice, None, (432, 56), Rc::default())
                 })
                 .await;
+            for (name, state) in [
+                (
+                    "startup-download",
+                    StartupState::Working {
+                        text: "다운로드 중 6.0/14.5 MB".into(),
+                        progress: Some(0.41),
+                        can_cancel: true,
+                    },
+                ),
+                (
+                    "startup-failed",
+                    StartupState::Failed {
+                        message: "PoE1 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 받은 팩 폴더를 [paths] datapack_dir에 지정하세요".into(),
+                        needs_newer_app: false,
+                    },
+                ),
+                (
+                    "startup-newer",
+                    StartupState::Failed {
+                        message: "프로그램을 최신 버전으로 업데이트하세요".into(),
+                        needs_newer_app: true,
+                    },
+                ),
+            ] {
+                let size = StartupWindow::physical_size(FONT_SIZE);
+                gallery
+                    .shot(cx, name, (size.width, size.height), |_, _| {
+                        StartupWindow::new(exile_core::game::Game::Poe1, state, async_channel::unbounded().0)
+                    })
+                    .await;
+            }
             for name in std::mem::take(&mut gallery.only) {
                 gallery.report(&name, Err(anyhow!("unknown screenshot name")));
             }

@@ -252,7 +252,7 @@ fn missing_home_pack_error_explains_automatic_and_manual_install() {
             true,
         );
         let text = format!("{error:#}");
-        assert!(text.starts_with("사용자 폴더의 데이터 팩 파일이 없습니다 (meta.json). 앱을 다시 실행하면 데이터 팩을 자동으로 받습니다."));
+        assert!(text.starts_with("사용자 폴더의 데이터 팩 파일이 없습니다 (meta.json). 다시 시도하면 데이터 팩을 자동으로 받습니다."));
         assert!(text.contains(&format!(
             "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요"
         )));

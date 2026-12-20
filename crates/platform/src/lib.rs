@@ -34,7 +34,6 @@ pub mod mouse_pos;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
-pub mod progress;
 #[cfg(windows)]
 pub mod send;
 #[cfg(windows)]
@@ -44,8 +43,7 @@ pub mod window;
 mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::{
-    capture, clipboard, dpi, file_id, fonts, game, instance, log_reader, mouse_pos, progress, send,
-    window,
+    capture, clipboard, dpi, file_id, fonts, game, instance, log_reader, mouse_pos, send, window,
 };
 
 pub use exile_core::geometry::{PhysicalPoint, PhysicalRect};

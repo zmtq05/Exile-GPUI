@@ -34,7 +34,7 @@ fn main() {
         &rc_path,
         format!(
             r#"LANGUAGE 9, 1
-101 ICON "exile-gpui.ico"
+1 ICON "exile-gpui.ico"
 
 1 VERSIONINFO
 FILEVERSION {numeric_version}

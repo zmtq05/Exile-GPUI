@@ -1,16 +1,12 @@
 use std::{
     fmt::Write as _,
     fs::{self, File},
-    future::pending,
+    future::{Pending, pending},
     io::{self, Write},
-    marker::PhantomData,
     path::{Path, PathBuf},
     pin::pin,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc,
-    },
+    rc::Rc,
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
@@ -46,22 +42,6 @@ const MANIFEST_BYTES: u64 = 64 * 1024;
 const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
 const PACK_READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const UPDATE_NOTICE: &str = "datapack-update";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UpdatePhase {
-    Downloading,
-    Installing,
-}
-
-impl UpdatePhase {
-    fn title(self, game: Game) -> String {
-        let game = game.label();
-        match self {
-            Self::Downloading => format!("{game} 데이터 팩 다운로드"),
-            Self::Installing => format!("{game} 데이터 팩 설치 중"),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UpdateFailureKind {
@@ -116,29 +96,178 @@ fn local(message: &'static str) -> anyhow::Error {
     fail(UpdateFailureKind::LocalInstall, message)
 }
 
-pub(crate) fn first_install(
-    home: &Path,
-    game: Game,
-    client: &Arc<ReqwestClient>,
-    user_agent: &str,
-    release_url: &str,
-) -> Result<Option<UiNotice>, PublicStartupError> {
-    if let Err(error) = restore_backup(home, game) {
-        log::warn!("{error}");
-        return Err(startup_failure(game, UpdateFailureKind::LocalInstall));
+/// Where one game's managed pack lives and where it is downloaded from.
+#[derive(Clone)]
+pub(crate) struct PackSource {
+    pub(crate) home: PathBuf,
+    pub(crate) game: Game,
+    pub(crate) client: Arc<ReqwestClient>,
+    pub(crate) user_agent: String,
+    pub(crate) release_url: String,
+}
+
+/// One cancellable run against a [`PackSource`]. It blocks, so it belongs on a worker thread.
+pub(crate) struct PackJob<'a> {
+    pub(crate) source: &'a PackSource,
+    cancel: &'a InstallCancellation,
+    // The requests share one abort waker and never wait concurrently.
+    cancelled: Abortable<Pending<()>>,
+    report: &'a dyn Fn(UpdateState),
+}
+
+impl<'a> PackJob<'a> {
+    pub(crate) fn new(
+        source: &'a PackSource,
+        control: &'a UpdateControl,
+        registration: AbortRegistration,
+        report: &'a dyn Fn(UpdateState),
+    ) -> Self {
+        Self {
+            source,
+            cancel: &control.cancel,
+            cancelled: Abortable::new(pending(), registration),
+            report,
+        }
     }
-    let pack = fetch_manifest(Arc::clone(client), game, release_url, pending::<()>())
-        .map_err(|error| manifest_failure(game, &error))?;
-    match download_and_install(home, game, &pack, user_agent, release_url) {
-        Ok(()) => Ok(Some(UiNotice::new(
-            UPDATE_NOTICE,
-            format!("데이터 팩 패치 {}를 설치했습니다", pack.patch),
-            NoticeLevel::Info,
-        ))),
-        Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(None),
-        Err(error) => {
-            log::warn!("데이터 팩 설치 실패: {error}");
-            Err(startup_failure(game, UpdateFailureKind::of(&error)))
+
+    fn fetch_manifest(&self) -> Result<Pack> {
+        (self.report)(UpdateState::Checking);
+        let manifest = fetch_manifest(
+            Arc::clone(&self.source.client),
+            self.source.game,
+            &self.source.release_url,
+            self.cancelled.clone(),
+        );
+        self.cancelled_first(manifest)
+    }
+
+    /// Downloads `pack` and installs it under `home`, which is either the live or the staging home.
+    fn install(&self, home: &Path, pack: &Pack) -> Result<()> {
+        let total = pack.size;
+        (self.report)(UpdateState::Downloading { received: 0, total });
+        let mut shown = 0;
+        let installed = fetch_and_install(
+            home,
+            pack,
+            &self.source.user_agent,
+            &self.source.release_url,
+            self.cancel,
+            self.cancelled.clone(),
+            |received| {
+                let step = received >> 20;
+                if step != shown || received == total {
+                    shown = step;
+                    (self.report)(UpdateState::Downloading { received, total });
+                }
+            },
+            || (self.report)(UpdateState::Installing),
+        );
+        self.cancelled_first(installed)
+    }
+
+    /// An accepted cancellation outranks whatever error it caused.
+    fn cancelled_first<T>(&self, result: Result<T>) -> Result<T> {
+        if self.cancel.is_cancelled() {
+            Err(InstallError::Cancelled.into())
+        } else {
+            result
+        }
+    }
+
+    /// `Ok(None)` means the user cancelled.
+    pub(crate) fn first_install(&self) -> Result<Option<UiNotice>> {
+        let PackSource { home, game, .. } = self.source;
+        if let Err(error) = restore_backup(home, *game) {
+            log::warn!("{error}");
+            return Err(startup_failure(*game, UpdateFailureKind::LocalInstall).into());
+        }
+        let installed = self
+            .fetch_manifest()
+            .and_then(|pack| self.install(home, &pack).map(|()| pack));
+        match installed {
+            Ok(pack) => Ok(Some(UiNotice::new(
+                UPDATE_NOTICE,
+                format!("데이터 팩 패치 {}를 설치했습니다", pack.patch),
+                NoticeLevel::Info,
+            ))),
+            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(None),
+            Err(error) => {
+                log::warn!("데이터 팩 설치 실패: {error}");
+                Err(first_install_failure(*game, error))
+            }
+        }
+    }
+
+    pub(crate) fn repair(&self, update_attempted: &mut bool) -> RepairOutcome {
+        let PackSource { home, game, .. } = self.source;
+        match restore_loadable_backup(home, *game) {
+            Ok(true) => {
+                return RepairOutcome::Repaired(UiNotice::new(
+                    UPDATE_NOTICE,
+                    "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다",
+                    NoticeLevel::Info,
+                ));
+            }
+            Ok(false) if !*update_attempted => {}
+            Ok(false) => return RepairOutcome::Failed,
+            Err(error) => {
+                log::warn!("데이터 팩 복구 실패: {error}");
+                return RepairOutcome::Failed;
+            }
+        }
+        *update_attempted = true;
+        let installed = self
+            .fetch_manifest()
+            .and_then(|pack| self.install(home, &pack).map(|()| pack));
+        match installed {
+            Ok(pack) => RepairOutcome::Repaired(UiNotice::new(
+                UPDATE_NOTICE,
+                format!("손상된 데이터 팩을 패치 {}로 다시 설치했습니다", pack.patch),
+                NoticeLevel::Info,
+            )),
+            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
+                RepairOutcome::Cancelled
+            }
+            Err(error) => {
+                log::warn!("데이터 팩 복구 실패: {error}");
+                RepairOutcome::Failed
+            }
+        }
+    }
+
+    /// Stages a newer pack next to the live one for [`apply_staged`] at the next start.
+    fn stage_update(&self) -> UpdateState {
+        let PackSource { home, game, .. } = self.source;
+        let pack = match self.fetch_manifest() {
+            Ok(pack) => pack,
+            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
+                return UpdateState::Cancelled;
+            }
+            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
+                return UpdateState::NeedsNewerApp;
+            }
+            Err(error) => {
+                log::warn!("데이터 팩 목록 확인 실패: {error}");
+                return UpdateState::CheckFailed(error.to_string());
+            }
+        };
+        let meta = home.join(datapack_dir_name(*game)).join("meta.json");
+        if file_hash(&meta).is_ok_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256)) {
+            return UpdateState::UpToDate;
+        }
+        let staging = staging_home(home, *game);
+        let staged = fs::create_dir_all(&staging)
+            .map_err(|_| local("데이터 팩 다운로드 폴더를 만들지 못했습니다"))
+            .and_then(|()| self.install(&staging, &pack));
+        match staged {
+            Ok(()) => UpdateState::Ready { patch: pack.patch },
+            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
+                UpdateState::Cancelled
+            }
+            Err(error) => {
+                log::warn!("데이터 팩 갱신 실패: {error}");
+                UpdateState::Failed(error.to_string())
+            }
         }
     }
 }
@@ -224,10 +353,13 @@ impl UpdateControl {
         )
     }
 
-    pub(crate) fn cancel(&self) {
-        if self.cancel.request_cancel() {
+    /// Returns false once the disk swap has started and the run can only finish.
+    pub(crate) fn cancel(&self) -> bool {
+        let accepted = self.cancel.request_cancel();
+        if accepted {
             self.abort.abort();
         }
+        accepted
     }
 }
 
@@ -236,13 +368,14 @@ pub(crate) struct UpdateProgress {
     pub(crate) states: async_channel::Receiver<UpdateState>,
 }
 
-pub(crate) struct UpdateWorker<'g> {
-    _guard: PhantomData<&'g ()>,
+/// Holds the single-instance guard until the worker thread has stopped touching the home folder.
+pub(crate) struct UpdateWorker<G> {
     control: Arc<UpdateControl>,
     thread: Option<thread::JoinHandle<()>>,
+    _guard: Rc<G>,
 }
 
-impl Drop for UpdateWorker<'_> {
+impl<G> Drop for UpdateWorker<G> {
     fn drop(&mut self) {
         self.control.cancel();
         if let Some(thread) = self.thread.take()
@@ -253,16 +386,8 @@ impl Drop for UpdateWorker<'_> {
     }
 }
 
-pub(crate) struct BackgroundUpdate {
-    pub(crate) home: PathBuf,
-    pub(crate) game: Game,
-    pub(crate) client: Arc<ReqwestClient>,
-    pub(crate) user_agent: String,
-    pub(crate) release_url: String,
-}
-
-impl BackgroundUpdate {
-    pub(crate) fn spawn<'g, G>(self, _guard: &'g G) -> (UpdateWorker<'g>, UpdateProgress) {
+impl PackSource {
+    pub(crate) fn spawn_update<G>(self, guard: Rc<G>) -> (UpdateWorker<G>, UpdateProgress) {
         let (control, registration) = UpdateControl::new();
         let control = Arc::new(control);
         let (sender, receiver) = async_channel::unbounded();
@@ -271,10 +396,10 @@ impl BackgroundUpdate {
         let spawned = thread::Builder::new()
             .name("datapack-update".into())
             .spawn(move || {
-                let last = self.run(&worker.cancel, registration, |state| {
+                let send = |state| {
                     let _ = report.send_blocking(state);
-                });
-                let _ = report.send_blocking(last);
+                };
+                send(PackJob::new(&self, &worker, registration, &send).stage_update());
             });
         if spawned.is_err() {
             let _ = sender.try_send(UpdateState::Failed(
@@ -284,86 +409,14 @@ impl BackgroundUpdate {
         (
             UpdateWorker {
                 control: Arc::clone(&control),
-                _guard: PhantomData,
                 thread: spawned.ok(),
+                _guard: guard,
             },
             UpdateProgress {
                 control,
                 states: receiver,
             },
         )
-    }
-
-    fn run(
-        &self,
-        cancel: &InstallCancellation,
-        registration: AbortRegistration,
-        report: impl Fn(UpdateState),
-    ) -> UpdateState {
-        report(UpdateState::Checking);
-        // The two requests share one abort waker and never wait concurrently.
-        let cancelled = Abortable::new(pending::<()>(), registration);
-        let manifest = fetch_manifest(
-            Arc::clone(&self.client),
-            self.game,
-            &self.release_url,
-            cancelled.clone(),
-        );
-        if cancel.is_cancelled() {
-            return UpdateState::Cancelled;
-        }
-        let pack = match manifest {
-            Ok(pack) => pack,
-            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
-                return UpdateState::Cancelled;
-            }
-            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
-                return UpdateState::NeedsNewerApp;
-            }
-            Err(error) => {
-                log::warn!("데이터 팩 목록 확인 실패: {error}");
-                return UpdateState::CheckFailed(error.to_string());
-            }
-        };
-        let meta = self
-            .home
-            .join(datapack_dir_name(self.game))
-            .join("meta.json");
-        if file_hash(&meta).is_ok_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256)) {
-            return UpdateState::UpToDate;
-        }
-        let staging = staging_home(&self.home, self.game);
-        let total = pack.size;
-        report(UpdateState::Downloading { received: 0, total });
-        let mut shown = 0;
-        let result = fs::create_dir_all(&staging)
-            .map_err(|_| local("데이터 팩 다운로드 폴더를 만들지 못했습니다"))
-            .and_then(|()| {
-                fetch_and_install(
-                    &staging,
-                    &pack,
-                    &self.user_agent,
-                    &self.release_url,
-                    cancel,
-                    cancelled,
-                    |received| {
-                        let step = received >> 20;
-                        if step != shown || received == total {
-                            shown = step;
-                            report(UpdateState::Downloading { received, total });
-                        }
-                    },
-                    || report(UpdateState::Installing),
-                )
-            });
-        match result {
-            Ok(()) => UpdateState::Ready { patch: pack.patch },
-            Err(_) if cancel.is_cancelled() => UpdateState::Cancelled,
-            Err(error) => {
-                log::warn!("데이터 팩 갱신 실패: {error}");
-                UpdateState::Failed(error.to_string())
-            }
-        }
     }
 }
 
@@ -465,51 +518,6 @@ pub(crate) enum RepairOutcome {
     Failed,
 }
 
-pub(crate) fn repair(
-    home: &Path,
-    game: Game,
-    client: &Arc<ReqwestClient>,
-    user_agent: &str,
-    release_url: &str,
-    update_attempted: &mut bool,
-) -> RepairOutcome {
-    match restore_loadable_backup(home, game) {
-        Ok(true) => {
-            return RepairOutcome::Repaired(UiNotice::new(
-                UPDATE_NOTICE,
-                "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다",
-                NoticeLevel::Info,
-            ));
-        }
-        Ok(false) if !*update_attempted => {}
-        Ok(false) => return RepairOutcome::Failed,
-        Err(error) => {
-            log::warn!("데이터 팩 복구 실패: {error}");
-            return RepairOutcome::Failed;
-        }
-    }
-    *update_attempted = true;
-    let result =
-        fetch_manifest(Arc::clone(client), game, release_url, pending::<()>()).and_then(|pack| {
-            download_and_install(home, game, &pack, user_agent, release_url)?;
-            Ok(pack)
-        });
-    match result {
-        Ok(pack) => RepairOutcome::Repaired(UiNotice::new(
-            UPDATE_NOTICE,
-            format!("손상된 데이터 팩을 패치 {}로 다시 설치했습니다", pack.patch),
-            NoticeLevel::Info,
-        )),
-        Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
-            RepairOutcome::Cancelled
-        }
-        Err(error) => {
-            log::warn!("데이터 팩 복구 실패: {error}");
-            RepairOutcome::Failed
-        }
-    }
-}
-
 fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError> {
     let live = home.join(datapack_dir_name(game));
     let previous = live.with_extension("prev");
@@ -535,11 +543,13 @@ fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError
     Ok(true)
 }
 
-fn manifest_failure(game: Game, error: &anyhow::Error) -> PublicStartupError {
+fn first_install_failure(game: Game, error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) {
-        PublicStartupError("프로그램을 최신 버전으로 업데이트하세요".to_owned())
+        error.context(PublicStartupError(
+            "프로그램을 최신 버전으로 업데이트하세요".to_owned(),
+        ))
     } else {
-        startup_failure(game, UpdateFailureKind::of(error))
+        startup_failure(game, UpdateFailureKind::of(&error)).into()
     }
 }
 
@@ -626,85 +636,6 @@ async fn response_body(
         return Err(network("데이터 팩 서버가 오류로 응답했습니다"));
     }
     Ok(response.into_body())
-}
-
-struct SignalDone<'a>(&'a AtomicBool);
-
-impl Drop for SignalDone<'_> {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
-
-fn show_progress(
-    game: Game,
-    received: &AtomicU64,
-    total: u64,
-    downloaded: &AtomicBool,
-    done: &AtomicBool,
-    cancel: &InstallCancellation,
-) {
-    let titles = [UpdatePhase::Downloading, UpdatePhase::Installing].map(|phase| phase.title(game));
-    if exile_platform::progress::run_progress(
-        [&titles[0], &titles[1]],
-        received,
-        total,
-        downloaded,
-        done,
-        cancel,
-    )
-    .is_err()
-    {
-        log::warn!("데이터 팩 진행 창을 열거나 갱신하지 못했습니다");
-    }
-}
-
-fn download_and_install(
-    home: &Path,
-    game: Game,
-    pack: &Pack,
-    user_agent: &str,
-    release_url: &str,
-) -> Result<()> {
-    let received = AtomicU64::new(0);
-    let downloaded = AtomicBool::new(false);
-    let done = AtomicBool::new(false);
-    let cancel = InstallCancellation::default();
-    let (abort, registration) = AbortHandle::new_pair();
-    thread::scope(|scope| {
-        let signal_done = SignalDone(&done);
-        let (received, downloaded, cancel) = (&received, &downloaded, &cancel);
-        let worker = thread::Builder::new()
-            .name("datapack-install".into())
-            .spawn_scoped(scope, move || {
-                let _done = signal_done;
-                fetch_and_install(
-                    home,
-                    pack,
-                    user_agent,
-                    release_url,
-                    cancel,
-                    Abortable::new(pending::<()>(), registration),
-                    |bytes| received.store(bytes, Ordering::Relaxed),
-                    || downloaded.store(true, Ordering::Relaxed),
-                )
-            })
-            .map_err(|_| local("데이터 팩 다운로드 작업을 시작하지 못했습니다"))?;
-        show_progress(game, received, pack.size, downloaded, &done, cancel);
-        if cancel.is_cancelled() {
-            abort.abort();
-        }
-        let result = worker
-            .join()
-            .map_err(|_| local("데이터 팩 다운로드 작업이 중단되었습니다"))?;
-        result.map_err(|error| {
-            if cancel.is_cancelled() {
-                InstallError::Cancelled.into()
-            } else {
-                error
-            }
-        })
-    })
 }
 
 #[allow(clippy::too_many_arguments)]

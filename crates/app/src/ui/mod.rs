@@ -30,6 +30,7 @@ pub(crate) mod rank_digit;
 
 pub mod search_menu;
 pub mod settings_window;
+pub mod startup_window;
 pub mod text_input;
 pub mod toast;
 pub mod tree_view;
