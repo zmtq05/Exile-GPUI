@@ -37,6 +37,8 @@ pub enum StartupState {
 pub struct StartupWindow {
     game: Game,
     state: StartupState,
+    /// 상태를 바꿀 때마다 늘어난다. 그리기 전에 이전 프레임에서 눌린 버튼을 가려낸다.
+    screen: u64,
     inputs: async_channel::Sender<StartupInput>,
 }
 
@@ -58,12 +60,14 @@ impl StartupWindow {
         Self {
             game,
             state,
+            screen: 0,
             inputs,
         }
     }
 
     pub(crate) fn set_state(&mut self, state: StartupState, cx: &mut Context<Self>) {
         self.state = state;
+        self.screen += 1;
         cx.notify();
     }
 
@@ -80,12 +84,13 @@ impl StartupWindow {
             .id(id)
             .debug_selector(move || id.into())
             .when(kind.interactive(), |el| {
-                let inputs = self.inputs.clone();
-                el.on_click(move |event, _, _| {
-                    if is_action_click(event) {
-                        let _ = inputs.try_send(input);
+                let drawn = self.screen;
+                el.on_click(cx.listener(move |view, event, _, _| {
+                    let current = view.screen == drawn || input == StartupInput::Close;
+                    if is_action_click(event) && current {
+                        let _ = view.inputs.try_send(input);
                     }
-                })
+                }))
             })
     }
 }

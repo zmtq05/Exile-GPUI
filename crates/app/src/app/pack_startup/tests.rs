@@ -322,6 +322,66 @@ async fn closing_a_silent_retry_ends_startup_whatever_the_worker_returns(cx: &mu
     }
 }
 
+fn dispatch_click(
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+    position: gpui::Point<gpui::Pixels>,
+) {
+    let button = gpui::MouseButton::Left;
+    for event in [
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }),
+    ] {
+        window.dispatch_event(event, cx);
+    }
+}
+
+#[gpui::test]
+fn a_click_on_a_stale_frame_answers_only_with_close(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(crate::ui::fonts::resolve_theme(
+            &Settings::default().ui,
+            &[],
+        ));
+    });
+    let failed = |message: &str| StartupState::Failed {
+        message: message.into(),
+        needs_newer_app: false,
+    };
+    let (sender, inputs) = async_channel::unbounded();
+    let handle = cx.add_window(|_, _| StartupWindow::new(Game::Poe1, failed("첫 실패"), sender));
+    let view = handle.root(cx).unwrap();
+    let mut cx = VisualTestContext::from_window(handle.into(), cx);
+    cx.run_until_parked();
+    let [retry, quit] =
+        ["startup-retry", "startup-quit"].map(|id| cx.debug_bounds(id).unwrap().center());
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_state(failed("다음 실패"), cx));
+        dispatch_click(window, cx, retry);
+        assert!(
+            inputs.is_empty(),
+            "그리지 않은 실패가 이전 화면의 클릭을 받았다"
+        );
+        dispatch_click(window, cx, quit);
+        assert_eq!(inputs.try_recv(), Ok(StartupInput::Close));
+    });
+
+    cx.run_until_parked();
+    cx.update(|window, cx| dispatch_click(window, cx, retry));
+    assert_eq!(inputs.try_recv(), Ok(StartupInput::Retry));
+}
+
 #[gpui::test]
 async fn a_second_retry_click_does_not_answer_the_next_failure(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
@@ -335,22 +395,7 @@ async fn a_second_retry_click_does_not_answer_the_next_failure(cx: &mut TestAppC
     let center = view.debug_bounds("startup-retry").unwrap().center();
     view.update(|window, cx| {
         for _ in 0..2 {
-            for event in [
-                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                    button: gpui::MouseButton::Left,
-                    position: center,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                    button: gpui::MouseButton::Left,
-                    position: center,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-            ] {
-                window.dispatch_event(event, cx);
-            }
+            dispatch_click(window, cx, center);
         }
     });
 

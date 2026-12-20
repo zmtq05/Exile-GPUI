@@ -189,7 +189,7 @@ pub(super) async fn prepare(
                     closing = true;
                     control.cancel();
                     let state = StartupState::Working {
-                        text: "취소하는 중".into(),
+                        text: "작업이 끝나면 종료합니다".into(),
                         progress: None,
                         can_cancel: false,
                     };
