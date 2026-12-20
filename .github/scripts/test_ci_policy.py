@@ -1,12 +1,58 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
 from ci_policy import check_results, classify, select
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+MAIN_PUSH_EXPR = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+
+def rust_cache_save_ifs(text):
+    """Return {job_id: save_if_value_or_None} for jobs using Swatinem/rust-cache."""
+    lines = text.splitlines()
+    jobs = {}
+    in_jobs = False
+    job = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line == "jobs:":
+            in_jobs = True
+            i += 1
+            continue
+        if in_jobs and line and not line[0].isspace() and not line.startswith("#"):
+            in_jobs = False
+            job = None
+        if in_jobs:
+            m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+            if m:
+                job = m.group(1)
+            elif job and re.match(r"^\s+-\s+uses:\s+Swatinem/rust-cache@", line):
+                step_indent = len(line) - len(line.lstrip())
+                save_if = None
+                j = i + 1
+                while j < len(lines):
+                    sub = lines[j]
+                    stripped = sub.lstrip()
+                    if stripped and not stripped.startswith("#"):
+                        indent = len(sub) - len(stripped)
+                        if indent <= step_indent:
+                            break
+                        sm = re.match(r"^\s+save-if:\s*(.+?)\s*$", sub)
+                        if sm:
+                            save_if = sm.group(1)
+                    j += 1
+                jobs[job] = save_if
+                i = j
+                continue
+        i += 1
+    return jobs
 
 
 class CiPolicyTest(unittest.TestCase):
@@ -135,3 +181,30 @@ class CiPolicyTest(unittest.TestCase):
             self.assertIn("[Job logs](https://github.com/example/app/actions/runs/1)", report)
             self.assertIn("| windows | success | skipped |", report)
             self.assertIn("| extract | skipped | skipped |", report)
+
+    def test_rust_cache_saves_only_on_main_push(self):
+        main_push_save = f"${{{{ {MAIN_PUSH_EXPR} }}}}"
+        ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(
+            rust_cache_save_ifs(ci_text),
+            {"windows": main_push_save, "windows-release": None, "ubuntu": main_push_save},
+        )
+        self.assertRegex(
+            ci_text,
+            rf"(?ms)^  windows-release:\n    if: {re.escape(MAIN_PUSH_EXPR)}\n",
+        )
+
+        ui_shots_text = (WORKFLOWS / "ui-shots.yml").read_text(encoding="utf-8")
+        self.assertEqual(rust_cache_save_ifs(ui_shots_text), {"linux": main_push_save})
+
+        release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertEqual(rust_cache_save_ifs(release_text), {"windows": "false"})
+        self.assertIn("CARGO_PROFILE_DEV_DEBUG: line-tables-only", release_text)
+
+    def test_rust_cache_policy_rejects_missing_save_if(self):
+        ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        without_save_if = re.sub(r"^\s+save-if:.*\n", "", ci_text, flags=re.MULTILINE)
+        self.assertEqual(
+            rust_cache_save_ifs(without_save_if),
+            {"windows": None, "windows-release": None, "ubuntu": None},
+        )

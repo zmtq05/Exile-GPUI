@@ -76,8 +76,8 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # PR 스코프 캐시가 10 GiB 상한을 넘겨 main 캐시를 밀어내지 않도록 main에서만 저장한다.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # PR 스코프 캐시가 10 GiB 상한을 넘겨 main 캐시를 밀어내지 않도록 main 푸시에서만 저장한다.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -118,7 +118,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # 데이터 팩 쪽만 바뀐 PR은 Windows 작업이 돌지 않으므로 여기서 fmt·clippy도 본다.
       - if: needs.changes.outputs.app != 'true'
         run: cargo fmt --check

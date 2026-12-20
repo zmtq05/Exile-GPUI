@@ -13,6 +13,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # ci.yml의 windows 잡과 캐시 키를 맞춰 clippy·test 의존성 캐시를 재사용한다(release 빌드에는 영향 없음).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   windows:
@@ -27,7 +29,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # 태그 릴리스·수동 예행연습이 별도 캐시를 쌓아 main 캐시를 밀어내지 않게 읽기만 한다.
+          # main의 CI.windows 캐시를 읽기만 하고, 태그 릴리스·수동 예행연습에서는 별도 캐시를 저장하지 않는다.
           save-if: false
       - name: Resolve version
         id: version
