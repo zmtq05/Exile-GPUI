@@ -513,6 +513,15 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
     open_hidden(cx, settings_options(rect, scale), build)
 }
 
+/// DPI 반올림으로 요청과 몇 픽셀 다른 것은 받아들이고, 창 전체가 작업 영역 안에 있는지만 본다.
+fn check_startup_placement(measured: Option<PhysicalRect>, area: PhysicalRect) -> Result<()> {
+    anyhow::ensure!(
+        measured.is_some_and(|rect| clamp_into(rect, area) == rect),
+        "시작 창을 작업 영역 안에 배치하지 못했습니다"
+    );
+    Ok(())
+}
+
 fn overlay_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
     WindowOptions {
         kind: WindowKind::PopUp,
@@ -584,7 +593,7 @@ pub(crate) fn open_startup_window(
     })?;
     let hwnd = opened.hwnd();
     let shown = adopt_overlay(hwnd, WindowMode::Interactive).and_then(|()| {
-        place_overlay_and_measure(hwnd, rect);
+        check_startup_placement(place_overlay_and_measure(hwnd, rect), area)?;
         Ok(window::try_show(hwnd)?)
     });
     if let Err(error) = shown {

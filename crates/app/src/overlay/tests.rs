@@ -515,3 +515,32 @@ fn window_options_always_open_hidden_popups() {
     assert!(settings.is_movable);
     assert!(settings.titlebar.is_some());
 }
+
+#[test]
+fn startup_window_must_land_inside_the_game_monitor() {
+    let area = PhysicalRect {
+        x: -1920,
+        y: 0,
+        width: 1920,
+        height: 1040,
+    };
+    let at = |x, y| PhysicalRect {
+        x,
+        y,
+        width: 480,
+        height: 200,
+    };
+    assert!(check_startup_placement(Some(at(-1200, 130)), area).is_ok());
+    let rounded = PhysicalRect {
+        width: 481,
+        height: 199,
+        ..at(-1201, 131)
+    };
+    assert!(check_startup_placement(Some(rounded), area).is_ok());
+    for misplaced in [None, Some(at(100, 100)), Some(at(-240, 130))] {
+        assert!(
+            check_startup_placement(misplaced, area).is_err(),
+            "{misplaced:?}"
+        );
+    }
+}
