@@ -347,7 +347,7 @@ fn dispatch_click(
 }
 
 #[gpui::test]
-fn a_click_on_a_stale_frame_answers_only_with_close(cx: &mut TestAppContext) {
+fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut TestAppContext) {
     cx.update(|cx| {
         cx.set_global(crate::ui::fonts::resolve_theme(
             &Settings::default().ui,
@@ -380,6 +380,15 @@ fn a_click_on_a_stale_frame_answers_only_with_close(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| dispatch_click(window, cx, retry));
     assert_eq!(inputs.try_recv(), Ok(StartupInput::Retry));
+
+    // 한 화면에서 누르고 다음 화면이 그려진 뒤에 뗀다.
+    for (button, expected) in [(retry, None), (quit, Some(StartupInput::Close))] {
+        cx.simulate_mouse_down(button, gpui::MouseButton::Left, Modifiers::default());
+        view.update(&mut cx, |view, cx| view.set_state(failed("또 실패"), cx));
+        cx.run_until_parked();
+        cx.simulate_mouse_up(button, gpui::MouseButton::Left, Modifiers::default());
+        assert_eq!(inputs.try_recv().ok(), expected);
+    }
 }
 
 #[gpui::test]

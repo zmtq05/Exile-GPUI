@@ -2,7 +2,8 @@
 
 use exile_core::{game::Game, geometry::PhysicalSize};
 use gpui::{
-    Context, Div, IntoElement, Render, SharedString, Stateful, Window, div, prelude::*, relative,
+    Context, Div, ElementId, IntoElement, Render, SharedString, Stateful, Window, div, prelude::*,
+    relative,
 };
 
 use super::{
@@ -80,8 +81,15 @@ impl StartupWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        // GPUI는 ID가 같은 버튼의 누른 상태를 다음 프레임으로 넘긴다. 닫기만 화면이 바뀌어도 이어지게 한다.
+        let element_id = match input {
+            StartupInput::Close => ElementId::from(id),
+            StartupInput::Retry | StartupInput::OpenFolder | StartupInput::OpenReleases => {
+                ElementId::from((id, self.screen))
+            }
+        };
         button(label, kind, cx.global::<Theme>(), scale)
-            .id(id)
+            .id(element_id)
             .debug_selector(move || id.into())
             .when(kind.interactive(), |el| {
                 let drawn = self.screen;
