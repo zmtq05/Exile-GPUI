@@ -1,4 +1,4 @@
-use std::mem::MaybeUninit;
+use std::mem::{MaybeUninit, offset_of};
 
 use windows::Win32::Graphics::Gdi::SetEnhMetaFileBits;
 use windows::Win32::System::DataExchange::GetClipboardFormatNameW;
@@ -6,9 +6,10 @@ use windows::Win32::System::Ole::{
     CF_DIB, CF_DIBV5, CF_DIF, CF_ENHMETAFILE, CF_HDROP, CF_PENDATA, CF_RIFF, CF_SYLK, CF_TIFF,
     CF_UNICODETEXT, CF_WAVE, CLIPBOARD_FORMAT,
 };
+use windows::Win32::UI::Shell::{DROPFILES, FILEDESCRIPTORW};
 use windows::core::Owned;
 
-use super::win32::{Block, Clipboard, ClipboardMemory, allocate, next_format, present, read_emf};
+use super::win32::{Block, Clipboard, ClipboardMemory, allocate, next_format, read_emf};
 use super::{ClipboardError, MAX_PUBLIC_BYTES, Saved, holds_private_content, sequence};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -18,29 +19,14 @@ enum CopyMethod {
     Skip,
 }
 
-fn is_named(registered_name: &[u16], names: &[&str]) -> bool {
-    names.iter().any(|name| {
-        name.len() == registered_name.len()
-            && registered_name
-                .iter()
-                .zip(name.bytes())
-                .all(|(&wide, ascii)| {
-                    u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(&ascii))
-                })
-    })
-}
-
-/// 셸의 가상 파일 형식. `FileContents`는 파일 번호를 지정해 OLE로만 받을 수 있어 탐색기가
-/// 알리더라도 `GetClipboardData`는 실패한다. 설명자는 내용 없이는 쓸 수 없어 함께 다룬다.
-fn is_virtual_file(registered_name: &[u16]) -> bool {
-    is_named(
-        registered_name,
-        &[
-            "FileContents",
-            "FileGroupDescriptor",
-            "FileGroupDescriptorW",
-        ],
-    )
+fn is_named(registered_name: &[u16], name: &str) -> bool {
+    name.len() == registered_name.len()
+        && registered_name
+            .iter()
+            .zip(name.bytes())
+            .all(|(&wide, ascii)| {
+                u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(&ascii))
+            })
 }
 
 fn copy_method(format: u32, registered_name: &[u16]) -> CopyMethod {
@@ -51,7 +37,9 @@ fn copy_method(format: u32, registered_name: &[u16]) -> CopyMethod {
         CF_UNICODETEXT | CF_DIB | CF_DIBV5 | CF_HDROP | CF_RIFF | CF_WAVE | CF_SYLK | CF_DIF
         | CF_TIFF | CF_PENDATA => CopyMethod::Global,
         CLIPBOARD_FORMAT(0xc000..=0xffff) => {
-            if is_named(registered_name, &["DataObject", "Ole Private Data"]) {
+            if is_named(registered_name, "DataObject")
+                || is_named(registered_name, "Ole Private Data")
+            {
                 CopyMethod::Skip
             } else {
                 CopyMethod::Global
@@ -96,27 +84,23 @@ impl Saved {
         if holds_private_content()? {
             return Ok(Self::private());
         }
-        Self::capture_public(
-            MAX_PUBLIC_BYTES,
-            present(CF_HDROP.0.into()),
-            next_format,
-            Block::read,
-        )
+        Self::capture_public(MAX_PUBLIC_BYTES, next_format, Block::read)
     }
 
-    /// 실제 파일 목록이 있으면 그것으로 붙여넣을 수 있으므로 가상 파일 형식은 건너뛴다.
-    /// 가상 파일만 있으면 되돌릴 수 없으므로 읽기 실패로 거부한다.
     fn capture_public(
         mut remaining: usize,
-        has_file_list: bool,
         mut next: impl FnMut(u32) -> Result<u32, ClipboardError>,
         mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
     ) -> Result<Self, ClipboardError> {
         let mut formats = Vec::new();
+        let mut files = CopiedFiles::default();
         let mut format = 0;
         loop {
             format = next(format)?;
             if format == 0 {
+                if files.contents_unread && !files.paths_cover_contents(&formats) {
+                    return Err(ClipboardError::Read);
+                }
                 return Ok(Self {
                     private: false,
                     formats,
@@ -130,12 +114,20 @@ impl Saved {
             } else {
                 &[]
             };
-            if has_file_list && is_virtual_file(name) {
-                continue;
-            }
             let (saved, size) = match copy_method(format, name) {
                 CopyMethod::Global => {
-                    let block = read(format, remaining)?;
+                    let block = match read(format, remaining) {
+                        Err(ClipboardError::Read) if is_named(name, "FileContents") => {
+                            files.contents_unread = true;
+                            continue;
+                        }
+                        block => block?,
+                    };
+                    if format == u32::from(CF_HDROP.0) {
+                        files.paths = Some(formats.len());
+                    } else if is_named(name, "FileGroupDescriptorW") {
+                        files.descriptor = Some(formats.len());
+                    }
                     let bytes = block.copy_opaque()?;
                     (SavedFormat::Global { format, bytes }, block.size)
                 }
@@ -151,6 +143,81 @@ impl Saved {
             formats.push(saved);
         }
     }
+}
+
+/// 탐색기는 `FileContents`를 알리지만 이 형식은 파일 번호를 지정해 OLE로만 받을 수 있어
+/// `GetClipboardData`가 실패한다. 저장한 경로가 같은 파일을 가리킬 때만 이 실패를 넘긴다.
+#[derive(Default)]
+struct CopiedFiles {
+    contents_unread: bool,
+    /// 저장한 `CF_HDROP`의 위치.
+    paths: Option<usize>,
+    /// 저장한 `FileGroupDescriptorW`의 위치.
+    descriptor: Option<usize>,
+}
+
+impl CopiedFiles {
+    fn paths_cover_contents(&self, formats: &[SavedFormat]) -> bool {
+        let bytes = |index: Option<usize>| match &formats[index?] {
+            SavedFormat::Global { bytes, .. } => Some(bytes.as_slice()),
+            SavedFormat::Emf(_) => None,
+        };
+        let dropped = bytes(self.paths).and_then(dropped_names);
+        let described = bytes(self.descriptor).and_then(described_names);
+        dropped.is_some_and(|names| !names.is_empty() && described == Some(names))
+    }
+}
+
+/// `CF_HDROP` 경로들의 파일 이름. 유니코드 목록이 아니거나 형식이 어긋나면 `None`이다.
+fn dropped_names(bytes: &[MaybeUninit<u8>]) -> Option<Vec<Vec<u16>>> {
+    if read_u32(bytes, offset_of!(DROPFILES, fWide))? == 0 {
+        return None;
+    }
+    let mut rest = bytes.get(read_u32(bytes, offset_of!(DROPFILES, pFiles))? as usize..)?;
+    let mut names = Vec::new();
+    loop {
+        let path = utf16_until_nul(rest)?;
+        if path.is_empty() {
+            return Some(names);
+        }
+        rest = &rest[(path.len() + 1) * size_of::<u16>()..];
+        let name = path.rsplit(|&unit| unit == u16::from(b'\\')).next()?;
+        names.push(name.to_vec());
+    }
+}
+
+/// `FileGroupDescriptorW`에 적힌 이름. 형식이 어긋나면 `None`이다.
+fn described_names(bytes: &[MaybeUninit<u8>]) -> Option<Vec<Vec<u16>>> {
+    let count = read_u32(bytes, 0)? as usize;
+    let (entries, _) = bytes[size_of::<u32>()..].as_chunks::<{ size_of::<FILEDESCRIPTORW>() }>();
+    let mut entries = entries.iter();
+    let mut names = Vec::new();
+    for _ in 0..count {
+        let name = &entries.next()?[offset_of!(FILEDESCRIPTORW, cFileName)..];
+        names.push(utf16_until_nul(name)?);
+    }
+    Some(names)
+}
+
+fn read_u32(bytes: &[MaybeUninit<u8>], offset: usize) -> Option<u32> {
+    let bytes = bytes.get(offset..)?.first_chunk::<4>()?;
+    // SAFETY: 셸 형식의 머리 필드이며 원본 프로그램이 초기화해 게시한다.
+    Some(u32::from_ne_bytes(
+        bytes.map(|byte| unsafe { byte.assume_init() }),
+    ))
+}
+
+fn utf16_until_nul(bytes: &[MaybeUninit<u8>]) -> Option<Vec<u16>> {
+    let mut units = Vec::new();
+    for unit in bytes.as_chunks::<{ size_of::<u16>() }>().0 {
+        // SAFETY: 셸 형식의 문자열은 NUL까지 초기화되어 있고, NUL 뒤는 읽지 않는다.
+        let unit = u16::from_ne_bytes(unsafe { [unit[0].assume_init(), unit[1].assume_init()] });
+        if unit == 0 {
+            return Some(units);
+        }
+        units.push(unit);
+    }
+    None
 }
 
 impl SavedFormat {
@@ -267,7 +334,6 @@ mod tests {
             let mut formats = [FILES, IGNORED, TEXT].into_iter();
             Saved::capture_public(
                 limit,
-                true,
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
                     let handle = match format {
@@ -311,7 +377,6 @@ mod tests {
             let mut reads = Vec::new();
             let result = Saved::capture_public(
                 MAX_PUBLIC_BYTES,
-                false,
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
                     reads.push(format);
@@ -327,42 +392,147 @@ mod tests {
         }
     }
 
+    fn dropped(paths: &[&str], wide: bool) -> Vec<u8> {
+        let header = DROPFILES {
+            pFiles: size_of::<DROPFILES>() as u32,
+            fWide: wide.into(),
+            ..Default::default()
+        };
+        // SAFETY: 패딩이 없는 packed 구조체의 바이트를 읽는다.
+        let header: [u8; size_of::<DROPFILES>()] = unsafe { std::mem::transmute(header) };
+        let mut bytes = header.to_vec();
+        for path in paths {
+            bytes.extend(path.encode_utf16().chain([0]).flat_map(u16::to_ne_bytes));
+        }
+        bytes.extend([0, 0]);
+        bytes
+    }
+
+    fn described(names: &[&str]) -> Vec<u8> {
+        let mut bytes = (names.len() as u32).to_ne_bytes().to_vec();
+        for name in names {
+            let mut entry = vec![0; size_of::<FILEDESCRIPTORW>()];
+            for (unit, target) in name.encode_utf16().zip(
+                entry[offset_of!(FILEDESCRIPTORW, cFileName)..]
+                    .as_chunks_mut::<2>()
+                    .0,
+            ) {
+                target.copy_from_slice(&unit.to_ne_bytes());
+            }
+            bytes.extend(entry);
+        }
+        bytes
+    }
+
     #[test]
-    fn unreadable_virtual_files_are_skipped_only_beside_a_real_file_list() {
+    fn unread_file_contents_need_a_path_for_every_described_file() {
         const FILES: u32 = CF_HDROP.0 as u32;
         // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
-        let [descriptor, contents] = unsafe {
+        let [descriptor, contents, other] = unsafe {
             [
                 RegisterClipboardFormatW(w!("FileGroupDescriptorW")),
                 RegisterClipboardFormatW(w!("FileContents")),
+                RegisterClipboardFormatW(w!("ExileGpuiTestFormat")),
             ]
         };
-        let memory = allocate(b"test file block\0").unwrap();
-        let capture = |listed: &[u32]| {
-            let mut formats = listed.iter().copied();
+        let capture = |listed: &[(u32, Option<Vec<u8>>)]| {
+            let memory: Vec<_> = listed
+                .iter()
+                .map(|(format, bytes)| (*format, bytes.as_ref().map(|b| allocate(b).unwrap())))
+                .collect();
+            let mut formats = listed.iter().map(|(format, _)| *format);
             Saved::capture_public(
                 MAX_PUBLIC_BYTES,
-                listed.contains(&FILES),
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
-                    if format == contents {
-                        return Err(ClipboardError::Read);
-                    }
+                    let (_, memory) = memory.iter().find(|(id, _)| *id == format).unwrap();
+                    let memory = memory.as_ref().ok_or(ClipboardError::Read)?;
                     // SAFETY: 시험이 캡처가 끝날 때까지 할당을 소유한다.
-                    unsafe { Block::lock(*memory, remaining) }
+                    unsafe { Block::lock(**memory, remaining) }
                 },
             )
+            .map(|saved| {
+                let ids = saved.formats.iter().map(|format| match format {
+                    SavedFormat::Global { format, .. } => *format,
+                    SavedFormat::Emf(_) => unreachable!("시험 형식"),
+                });
+                ids.collect::<Vec<_>>()
+            })
         };
-        for listed in [[FILES, descriptor, contents], [contents, descriptor, FILES]] {
-            let saved = capture(&listed).unwrap();
-            assert!(matches!(
-                saved.formats[..],
-                [SavedFormat::Global { format: FILES, .. }]
-            ));
+        let two = [r"C:\a\one.txt", r"D:\둘.md"];
+        let names = ["one.txt", "둘.md"];
+
+        for listed in [
+            [
+                (contents, None),
+                (FILES, Some(dropped(&two, true))),
+                (descriptor, Some(described(&names))),
+            ],
+            [
+                (descriptor, Some(described(&names))),
+                (FILES, Some(dropped(&two, true))),
+                (contents, None),
+            ],
+        ] {
+            let mut kept: Vec<_> = listed.iter().map(|(format, _)| *format).collect();
+            kept.retain(|&format| format != contents);
+            assert_eq!(capture(&listed).unwrap(), kept);
         }
-        assert!(matches!(
-            capture(&[descriptor, contents]),
-            Err(ClipboardError::Read)
-        ));
+
+        let mut truncated = described(&names);
+        truncated.truncate(size_of::<FILEDESCRIPTORW>());
+        for (case, paths, descriptor_bytes) in [
+            (
+                "이름이 다름",
+                dropped(&two, true),
+                described(&["one.txt", "other"]),
+            ),
+            (
+                "설명이 더 많음",
+                dropped(&two[..1], true),
+                described(&names),
+            ),
+            (
+                "경로가 더 많음",
+                dropped(&two, true),
+                described(&names[..1]),
+            ),
+            ("둘 다 비어 있음", dropped(&[], true), described(&[])),
+            ("ANSI 경로", dropped(&two, false), described(&names)),
+            ("잘린 설명", dropped(&two, true), truncated),
+            (
+                "잘린 경로",
+                dropped(&two, true)[..10].to_vec(),
+                described(&names),
+            ),
+        ] {
+            let listed = [
+                (FILES, Some(paths)),
+                (descriptor, Some(descriptor_bytes)),
+                (contents, None),
+            ];
+            assert!(
+                matches!(capture(&listed), Err(ClipboardError::Read)),
+                "{case}"
+            );
+        }
+        for listed in [
+            vec![(descriptor, Some(described(&names))), (contents, None)],
+            vec![(FILES, Some(dropped(&two, true))), (contents, None)],
+            vec![
+                (FILES, Some(dropped(&two, true))),
+                (descriptor, Some(described(&names))),
+                (contents, None),
+                (other, None),
+            ],
+        ] {
+            assert!(matches!(capture(&listed), Err(ClipboardError::Read)));
+        }
+
+        let readable = [
+            (descriptor, Some(described(&names))),
+            (contents, Some(vec![1])),
+        ];
+        assert_eq!(capture(&readable).unwrap(), [descriptor, contents]);
     }
 }
