@@ -1,59 +1,98 @@
 #![cfg(windows)]
 
-//! 격리한 window station의 클립보드를 쓰므로 사용자의 실제 클립보드를 건드리지 않는다.
+//! 새로 만든 window station의 클립보드만 쓴다. 사용자나 다른 프로세스의 클립보드는 건드리지 않는다.
 //! 프로세스 전체의 window station을 바꾸므로 이 파일에는 시험을 하나만 둔다.
 
-use exile_platform::clipboard::{Saved, restore_if_sequence, sequence, write_text};
-use windows::Win32::Foundation::{GENERIC_ALL, HGLOBAL};
-use windows::Win32::System::Com::IBindCtx;
+use std::path::{Path, PathBuf};
+
+use exile_platform::clipboard::{Restore, Saved, restore_if_sequence, sequence, write_text};
+use windows::Win32::Foundation::{E_ACCESSDENIED, GENERIC_ALL, HGLOBAL};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, IBindCtx};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_HDROP, OleInitialize, OleUninitialize};
+use windows::Win32::System::Ole::{CF_HDROP, OleGetClipboard, OleInitialize, OleUninitialize};
 use windows::Win32::System::StationsAndDesktops::{
     CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, SetProcessWindowStation,
     SetThreadDesktop,
 };
 use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, IContextMenu, IShellItem,
-    SHCreateItemFromParsingName,
+    BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, DragQueryFileW, FOF_NO_UI, FileOperation,
+    HDROP, IContextMenu, IFileOperation, ILCreateFromPathW, ILFree, IShellItem,
+    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists,
 };
-use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
+use windows::Win32::UI::WindowsAndMessaging::{CWF_CREATE_ONLY, CreatePopupMenu, DestroyMenu};
 use windows::core::{HSTRING, PCWSTR, s, w};
 
 #[test]
 fn files_copied_in_explorer_survive_an_item_copy() {
-    isolate_clipboard();
+    if !isolate_clipboard() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI에서는 새 window station을 만들 수 있어야 한다"
+        );
+        eprintln!("건너뜀: 새 window station을 만들려면 관리자 권한이 필요합니다");
+        return;
+    }
     // SAFETY: 이 스레드에서 초기화하고 아래에서 짝을 맞춰 해제한다.
     unsafe { OleInitialize(None) }.unwrap();
-    copy_with_shell(concat!(env!("CARGO_MANIFEST_DIR"), "\\Cargo.toml"));
+    let dir = tempfile::tempdir().unwrap();
+    let files = [("one.txt", "첫째"), ("둘.md", "둘째")].map(|(name, text)| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    });
+
+    copy_with_shell(&files);
     // SAFETY: 등록된 형식의 존재 여부만 조회한다.
     assert!(
         unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("FileContents"))) }.is_ok(),
         "셸이 FileContents를 알리지 않으면 이 시험은 결함을 재현하지 못한다"
     );
-    let before = file_formats();
+    let before = copied_files();
+    let (saved, item_seq) = replace_with_item();
+    assert!(restore_if_sequence(&saved, item_seq).unwrap().is_restored());
+    assert_eq!(copied_files(), before);
+    assert_eq!(before.0, files);
 
-    let (saved, _) = Saved::capture_with_sequence().unwrap();
-    write_text("아이템 종류: 시험").unwrap();
-    assert!(
-        restore_if_sequence(&saved, sequence())
-            .unwrap()
-            .is_restored()
+    let target = dir.path().join("pasted");
+    std::fs::create_dir(&target).unwrap();
+    paste_with_shell(&target);
+    for file in &files {
+        let pasted = target.join(file.file_name().unwrap());
+        assert_eq!(
+            std::fs::read(pasted).unwrap(),
+            std::fs::read(file).unwrap(),
+            "{file:?}"
+        );
+    }
+
+    copy_with_shell(&files[..1]);
+    let (saved, item_seq) = replace_with_item();
+    copy_with_shell(&files[1..]);
+    assert_eq!(
+        restore_if_sequence(&saved, item_seq).unwrap(),
+        Restore::Skipped
     );
+    assert_eq!(copied_files().0, files[1..]);
 
-    assert_eq!(file_formats(), before);
     // SAFETY: 위 초기화와 짝을 이룬다.
     unsafe { OleUninitialize() };
 }
 
-/// 이후 이 프로세스의 클립보드 호출은 새 window station의 빈 클립보드만 본다.
-fn isolate_clipboard() {
+/// 새 window station을 확보했을 때만 전환한다. 이름 없는 station은 같은 로그온 세션의
+/// 프로세스가 공유할 수 있어 쓰지 않는다. 이름을 붙이는 데 필요한 권한이 없으면 `false`다.
+fn isolate_clipboard() -> bool {
+    let name = HSTRING::from(format!("exile-clipboard-test-{}", std::process::id()));
     // SAFETY: 이 스레드에는 아직 창이 없다. 핸들은 프로세스가 끝날 때까지 유지한다.
     unsafe {
-        let station = CreateWindowStationW(PCWSTR::null(), 0, GENERIC_ALL.0, None).unwrap();
+        let station = match CreateWindowStationW(&name, CWF_CREATE_ONLY, GENERIC_ALL.0, None) {
+            Ok(station) => station,
+            Err(error) if error.code() == E_ACCESSDENIED => return false,
+            Err(error) => panic!("새 window station 생성 실패: {error}"),
+        };
         SetProcessWindowStation(station).unwrap();
         let desktop = CreateDesktopW(
             w!("clipboard-test"),
@@ -66,15 +105,27 @@ fn isolate_clipboard() {
         .unwrap();
         SetThreadDesktop(desktop).unwrap();
     }
+    true
+}
+
+/// Omni처럼 저장한 뒤 아이템 글로 덮어쓰고, 그 글을 확인한 시점의 번호를 돌려준다.
+fn replace_with_item() -> (Saved, u32) {
+    let (saved, _) = Saved::capture_with_sequence().unwrap();
+    write_text("아이템 종류: 시험").unwrap();
+    (saved, sequence())
 }
 
 /// 탐색기 상황 메뉴의 "복사"와 같은 셸 명령을 실행한다.
-fn copy_with_shell(path: &str) {
-    // SAFETY: OLE를 초기화한 스레드에서 호출하며 메뉴와 문자열은 호출이 끝날 때까지 유효하다.
+fn copy_with_shell(files: &[PathBuf]) {
+    // SAFETY: OLE를 초기화한 스레드에서 호출하며 ID 목록·메뉴·문자열은 호출이 끝날 때까지 유효하다.
     unsafe {
-        let item: IShellItem =
-            SHCreateItemFromParsingName(&HSTRING::from(path), None::<&IBindCtx>).unwrap();
-        let menu: IContextMenu = item
+        let ids: Vec<_> = files
+            .iter()
+            .map(|file| ILCreateFromPathW(&HSTRING::from(file.as_path())).cast_const())
+            .collect();
+        assert!(ids.iter().all(|id| !id.is_null()));
+        let menu: IContextMenu = SHCreateShellItemArrayFromIDLists(&ids)
+            .unwrap()
             .BindToHandler(None::<&IBindCtx>, &BHID_SFUIObject)
             .unwrap();
         let popup = CreatePopupMenu().unwrap();
@@ -88,27 +139,49 @@ fn copy_with_shell(path: &str) {
         })
         .unwrap();
         DestroyMenu(popup).unwrap();
+        for id in ids {
+            ILFree(Some(id));
+        }
     }
 }
 
-/// 탐색기 붙여넣기에 필요한 파일 목록과 복사·이동 구분.
-fn file_formats() -> [Vec<u8>; 2] {
-    // SAFETY: 클립보드를 연 동안 Windows가 소유한 메모리를 잠그고 크기만큼만 복사한다.
+/// 클립보드의 데이터 객체를 셸 파일 작업에 넘겨 폴더에 붙여넣는다.
+fn paste_with_shell(target: &Path) {
+    // SAFETY: OLE를 초기화한 스레드에서 호출하며 모든 객체가 작업이 끝날 때까지 살아 있다.
+    unsafe {
+        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).unwrap();
+        operation.SetOperationFlags(FOF_NO_UI).unwrap();
+        let target: IShellItem =
+            SHCreateItemFromParsingName(&HSTRING::from(target), None::<&IBindCtx>).unwrap();
+        operation
+            .CopyItems(&OleGetClipboard().unwrap(), &target)
+            .unwrap();
+        operation.PerformOperations().unwrap();
+        assert!(!operation.GetAnyOperationsAborted().unwrap().as_bool());
+    }
+}
+
+/// 클립보드의 파일 경로와 복사·이동 구분.
+fn copied_files() -> (Vec<PathBuf>, u32) {
+    // SAFETY: 클립보드를 연 동안 Windows가 소유한 핸들만 조회하고, DWORD 크기를 확인한 뒤 읽는다.
     unsafe {
         OpenClipboard(None).unwrap();
-        let formats = [
-            CF_HDROP.0.into(),
-            RegisterClipboardFormatW(w!("Preferred DropEffect")),
-        ]
-        .map(|format| {
-            let handle = HGLOBAL(GetClipboardData(format).unwrap().0);
-            let pointer = GlobalLock(handle).cast::<u8>();
-            assert!(!pointer.is_null());
-            let bytes = std::slice::from_raw_parts(pointer, GlobalSize(handle)).to_vec();
-            let _ = GlobalUnlock(handle);
-            bytes
-        });
+        let drop = HDROP(GetClipboardData(CF_HDROP.0.into()).unwrap().0);
+        let files = (0..DragQueryFileW(drop, u32::MAX, None))
+            .map(|index| {
+                let mut path = vec![0; DragQueryFileW(drop, index, None) as usize + 1];
+                let length = DragQueryFileW(drop, index, Some(&mut path));
+                PathBuf::from(String::from_utf16(&path[..length as usize]).unwrap())
+            })
+            .collect();
+        let effect = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+        let effect = HGLOBAL(GetClipboardData(effect).unwrap().0);
+        assert!(GlobalSize(effect) >= size_of::<u32>());
+        let pointer = GlobalLock(effect).cast::<u32>();
+        assert!(!pointer.is_null());
+        let value = pointer.read_unaligned();
+        let _ = GlobalUnlock(effect);
         CloseClipboard().unwrap();
-        formats
+        (files, value)
     }
 }
