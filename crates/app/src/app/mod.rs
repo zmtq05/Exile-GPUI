@@ -696,7 +696,6 @@ pub fn run() -> Result<()> {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
-    let instance = Rc::new(instance);
     crate::dev_reload::cleanup_old_exe();
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
@@ -740,61 +739,67 @@ pub fn run() -> Result<()> {
     let restart_section = restart_request.and_then(|request| request.section);
     let startup_error = Rc::new(Cell::new(None));
     let callback_error = Rc::clone(&startup_error);
-    // GPUI가 끝난 뒤 이 함수가 돌아가기 전에 작업 스레드를 끝낸다.
-    let update_worker = Rc::new(RefCell::new(None));
-    let worker_slot = Rc::clone(&update_worker);
-    let worker_guard = Rc::clone(&instance);
-    gpui_platform::application().run(move |cx| {
-        cx.set_http_client(http_client);
-        fonts::install(&settings.ui, cx);
-        cx.set_global(TextInputClipboard::platform());
-        cx.spawn(async move |cx| {
-            let ready = pack_startup::prepare(
-                cx,
-                source.clone(),
-                settings,
-                settings_notices,
-                pack_startup::spawn_prepare,
-            )
-            .await;
-            let launched = match ready {
-                Ok(Some(ready)) => {
-                    let window = ready.window;
-                    let launched = cx.update(|cx| {
-                        launch(
-                            cx,
-                            dirs,
-                            source,
-                            worker_guard,
-                            ready,
-                            startup_notices,
-                            restart_section,
-                            Rc::clone(&callback_error),
-                        )
-                    });
-                    if let Some(window) = window {
-                        let _ = window.update(cx, |_, window, _| window.remove_window());
+    hold_instance(instance, |worker_guard, worker_slot| {
+        gpui_platform::application().run(move |cx| {
+            cx.set_http_client(http_client);
+            fonts::install(&settings.ui, cx);
+            cx.set_global(TextInputClipboard::platform());
+            cx.spawn(async move |cx| {
+                let ready = pack_startup::prepare(
+                    cx,
+                    source.clone(),
+                    settings,
+                    settings_notices,
+                    pack_startup::spawn_prepare,
+                )
+                .await;
+                let launched = match ready {
+                    Ok(Some(ready)) => {
+                        let window = ready.window;
+                        let launched = cx.update(|cx| {
+                            launch(
+                                cx,
+                                dirs,
+                                source,
+                                worker_guard,
+                                ready,
+                                startup_notices,
+                                restart_section,
+                                Rc::clone(&callback_error),
+                            )
+                        });
+                        if let Some(window) = window {
+                            let _ = window.update(cx, |_, window, _| window.remove_window());
+                        }
+                        launched.map(Some)
                     }
-                    launched.map(Some)
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error),
+                };
+                match launched {
+                    Ok(Some(worker)) => *worker_slot.borrow_mut() = worker,
+                    Ok(None) => cx.update(|cx| cx.quit()),
+                    Err(error) => {
+                        callback_error.set(Some(error));
+                        cx.update(|cx| cx.quit());
+                    }
                 }
-                Ok(None) => Ok(None),
-                Err(error) => Err(error),
-            };
-            match launched {
-                Ok(Some(worker)) => *worker_slot.borrow_mut() = worker,
-                Ok(None) => cx.update(|cx| cx.quit()),
-                Err(error) => {
-                    callback_error.set(Some(error));
-                    cx.update(|cx| cx.quit());
-                }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        });
     });
-    drop(update_worker.take());
-    // 업데이트 작업이 없던 실행에서도 단일 실행 잠금은 여기까지 쥔다.
-    drop(instance);
     startup_error.take().map_or(Ok(()), Err)
+}
+
+type WorkerSlot<G> = Rc<RefCell<Option<datapack_update::UpdateWorker<G>>>>;
+
+/// `run_ui`가 받은 잠금을 일찍 놓아도 단일 실행 잠금은 `run_ui`와 업데이트 작업이 끝날 때까지 쥔다.
+fn hold_instance<G>(guard: G, run_ui: impl FnOnce(Rc<G>, WorkerSlot<G>)) {
+    let guard = Rc::new(guard);
+    let slot = WorkerSlot::default();
+    run_ui(Rc::clone(&guard), Rc::clone(&slot));
+    drop(slot.take());
+    drop(guard);
 }
 
 /// 준비된 팩으로 본 UI를 시작한다.
@@ -994,6 +999,61 @@ fn load_startup_files(
         },
         guide,
     ))
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    struct Lock(Rc<Cell<bool>>);
+
+    impl Drop for Lock {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    #[test]
+    fn instance_lock_outlives_a_ui_that_starts_no_update() {
+        let released = Rc::new(Cell::new(false));
+        hold_instance(Lock(Rc::clone(&released)), |guard, _| {
+            drop(guard);
+            assert!(
+                !released.get(),
+                "앱이 도는 동안 두 번째 실행을 막지 못합니다"
+            );
+        });
+        assert!(released.get());
+    }
+
+    #[test]
+    fn instance_lock_outlives_the_update_worker() {
+        let home = tempfile::tempdir().unwrap();
+        let released = Rc::new(Cell::new(false));
+        let mut states = None;
+        hold_instance(Lock(Rc::clone(&released)), |guard, slot| {
+            let (worker, progress) = datapack_update::PackSource {
+                home: home.path().to_owned(),
+                game: Game::Poe1,
+                client: Arc::new(
+                    reqwest_client::ReqwestClient::proxy_and_user_agent(None, "exile-gpui-test")
+                        .unwrap(),
+                ),
+                user_agent: "exile-gpui-test".into(),
+                release_url: "http://127.0.0.1:9/".into(),
+            }
+            .spawn_update(guard);
+            *slot.borrow_mut() = Some(worker);
+            states = Some(progress.states);
+            assert!(!released.get());
+        });
+        assert!(released.get());
+        // 작업 스레드가 끝나야 보내는 쪽이 닫힌다.
+        assert!(
+            states.unwrap().is_closed(),
+            "업데이트 작업이 아직 돌고 있습니다"
+        );
+    }
 }
 
 #[cfg(test)]
