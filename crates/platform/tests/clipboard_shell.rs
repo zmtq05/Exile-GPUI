@@ -55,7 +55,7 @@ fn files_copied_in_explorer_survive_an_item_copy() {
     let (saved, item_seq) = replace_with_item();
     assert!(restore_if_sequence(&saved, item_seq).unwrap().is_restored());
     assert_eq!(copied_files(), before);
-    assert_eq!(before.0, files);
+    assert_eq!(resolved(&before.0), resolved(&files));
 
     let target = dir.path().join("pasted");
     std::fs::create_dir(&target).unwrap();
@@ -76,7 +76,7 @@ fn files_copied_in_explorer_survive_an_item_copy() {
         restore_if_sequence(&saved, item_seq).unwrap(),
         Restore::Skipped
     );
-    assert_eq!(copied_files().0, files[1..]);
+    assert_eq!(resolved(&copied_files().0), resolved(&files[1..]));
 
     // SAFETY: 위 초기화와 짝을 이룬다.
     unsafe { OleUninitialize() };
@@ -159,6 +159,14 @@ fn paste_with_shell(target: &Path) {
         operation.PerformOperations().unwrap();
         assert!(!operation.GetAnyOperationsAborted().unwrap().as_bool());
     }
+}
+
+/// 셸은 `RUNNER~1` 같은 짧은 이름을 긴 이름으로 바꿔 게시하므로 실제 경로로 비교한다.
+fn resolved(files: &[PathBuf]) -> Vec<PathBuf> {
+    files
+        .iter()
+        .map(|file| file.canonicalize().unwrap())
+        .collect()
 }
 
 /// 클립보드의 파일 경로와 복사·이동 구분.
