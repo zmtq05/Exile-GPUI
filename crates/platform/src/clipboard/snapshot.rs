@@ -98,8 +98,8 @@ impl Saved {
         loop {
             format = next(format)?;
             if format == 0 {
-                if files.contents_unread && !files.paths_cover_contents(&formats) {
-                    return Err(ClipboardError::Read);
+                if files.contents_unread {
+                    formats.remove(files.replaced_descriptor().ok_or(ClipboardError::Read)?);
                 }
                 return Ok(Self {
                     private: false,
@@ -124,9 +124,10 @@ impl Saved {
                         block => block?,
                     };
                     if format == u32::from(CF_HDROP.0) {
-                        files.paths = Some(formats.len());
+                        files.dropped = dropped_names(&block.copy_initialized()?);
                     } else if is_named(name, "FileGroupDescriptorW") {
-                        files.descriptor = Some(formats.len());
+                        files.described = described_names(&block.copy_initialized()?)
+                            .map(|names| (formats.len(), names));
                     }
                     let bytes = block.copy_opaque()?;
                     (SavedFormat::Global { format, bytes }, block.size)
@@ -150,26 +151,23 @@ impl Saved {
 #[derive(Default)]
 struct CopiedFiles {
     contents_unread: bool,
-    /// 저장한 `CF_HDROP`의 위치.
-    paths: Option<usize>,
-    /// 저장한 `FileGroupDescriptorW`의 위치.
-    descriptor: Option<usize>,
+    /// `CF_HDROP` 경로들의 파일 이름.
+    dropped: Option<Vec<Vec<u16>>>,
+    /// 저장한 `FileGroupDescriptorW`의 위치와 거기 적힌 이름.
+    described: Option<(usize, Vec<Vec<u16>>)>,
 }
 
 impl CopiedFiles {
-    fn paths_cover_contents(&self, formats: &[SavedFormat]) -> bool {
-        let bytes = |index: Option<usize>| match &formats[index?] {
-            SavedFormat::Global { bytes, .. } => Some(bytes.as_slice()),
-            SavedFormat::Emf(_) => None,
-        };
-        let dropped = bytes(self.paths).and_then(dropped_names);
-        let described = bytes(self.descriptor).and_then(described_names);
-        dropped.is_some_and(|names| !names.is_empty() && described == Some(names))
+    /// 경로 목록이 같은 파일을 대신하면, 내용 없이는 쓸 수 없는 설명자의 위치를 돌려준다.
+    fn replaced_descriptor(&self) -> Option<usize> {
+        let (descriptor, described) = self.described.as_ref()?;
+        let dropped = self.dropped.as_ref()?;
+        (!dropped.is_empty() && dropped == described).then_some(*descriptor)
     }
 }
 
 /// `CF_HDROP` 경로들의 파일 이름. 유니코드 목록이 아니거나 형식이 어긋나면 `None`이다.
-fn dropped_names(bytes: &[MaybeUninit<u8>]) -> Option<Vec<Vec<u16>>> {
+fn dropped_names(bytes: &[u8]) -> Option<Vec<Vec<u16>>> {
     if read_u32(bytes, offset_of!(DROPFILES, fWide))? == 0 {
         return None;
     }
@@ -187,37 +185,24 @@ fn dropped_names(bytes: &[MaybeUninit<u8>]) -> Option<Vec<Vec<u16>>> {
 }
 
 /// `FileGroupDescriptorW`에 적힌 이름. 형식이 어긋나면 `None`이다.
-fn described_names(bytes: &[MaybeUninit<u8>]) -> Option<Vec<Vec<u16>>> {
+fn described_names(bytes: &[u8]) -> Option<Vec<Vec<u16>>> {
     let count = read_u32(bytes, 0)? as usize;
     let (entries, _) = bytes[size_of::<u32>()..].as_chunks::<{ size_of::<FILEDESCRIPTORW>() }>();
-    let mut entries = entries.iter();
-    let mut names = Vec::new();
-    for _ in 0..count {
-        let name = &entries.next()?[offset_of!(FILEDESCRIPTORW, cFileName)..];
-        names.push(utf16_until_nul(name)?);
-    }
-    Some(names)
+    entries
+        .get(..count)?
+        .iter()
+        .map(|entry| utf16_until_nul(&entry[offset_of!(FILEDESCRIPTORW, cFileName)..]))
+        .collect()
 }
 
-fn read_u32(bytes: &[MaybeUninit<u8>], offset: usize) -> Option<u32> {
-    let bytes = bytes.get(offset..)?.first_chunk::<4>()?;
-    // SAFETY: 셸 형식의 머리 필드이며 원본 프로그램이 초기화해 게시한다.
-    Some(u32::from_ne_bytes(
-        bytes.map(|byte| unsafe { byte.assume_init() }),
-    ))
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_ne_bytes(*bytes.get(offset..)?.first_chunk()?))
 }
 
-fn utf16_until_nul(bytes: &[MaybeUninit<u8>]) -> Option<Vec<u16>> {
-    let mut units = Vec::new();
-    for unit in bytes.as_chunks::<{ size_of::<u16>() }>().0 {
-        // SAFETY: 셸 형식의 문자열은 NUL까지 초기화되어 있고, NUL 뒤는 읽지 않는다.
-        let unit = u16::from_ne_bytes(unsafe { [unit[0].assume_init(), unit[1].assume_init()] });
-        if unit == 0 {
-            return Some(units);
-        }
-        units.push(unit);
-    }
-    None
+fn utf16_until_nul(bytes: &[u8]) -> Option<Vec<u16>> {
+    let units = bytes.as_chunks().0.iter().copied().map(u16::from_ne_bytes);
+    let text: Vec<_> = units.clone().take_while(|&unit| unit != 0).collect();
+    (text.len() < units.len()).then_some(text)
 }
 
 impl SavedFormat {
@@ -474,9 +459,7 @@ mod tests {
                 (contents, None),
             ],
         ] {
-            let mut kept: Vec<_> = listed.iter().map(|(format, _)| *format).collect();
-            kept.retain(|&format| format != contents);
-            assert_eq!(capture(&listed).unwrap(), kept);
+            assert_eq!(capture(&listed).unwrap(), [FILES]);
         }
 
         let mut truncated = described(&names);
@@ -530,9 +513,10 @@ mod tests {
         }
 
         let readable = [
-            (descriptor, Some(described(&names))),
+            (FILES, Some(dropped(&two, true))),
+            (descriptor, Some(described(&["other"]))),
             (contents, Some(vec![1])),
         ];
-        assert_eq!(capture(&readable).unwrap(), [descriptor, contents]);
+        assert_eq!(capture(&readable).unwrap(), [FILES, descriptor, contents]);
     }
 }
