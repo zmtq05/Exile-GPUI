@@ -1,0 +1,16 @@
+name: Codex review outbox
+
+on:
+  push:
+    branches: [review-outbox]
+    paths: [review-request.json]
+
+permissions: {}
+
+jobs:
+  pickup:
+    if: github.repository == 'zmtq05/Exile-GPUI' && github.repository_id == '1485015483'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: 'true'
