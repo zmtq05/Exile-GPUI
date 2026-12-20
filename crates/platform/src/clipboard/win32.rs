@@ -11,10 +11,12 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
     IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
 };
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::{CF_ENHMETAFILE, CF_UNICODETEXT};
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
@@ -256,6 +258,27 @@ impl Block {
             std::ptr::copy_nonoverlapping(self.pointer.cast(), bytes.as_mut_ptr(), self.size);
             bytes.set_len(self.size);
         }
+        Ok(bytes)
+    }
+
+    /// 원본이 채우지 않은 바이트가 있어도 초기화된 값으로 해석할 수 있게 OS가 버퍼를 채운다.
+    pub(super) fn copy_initialized(&self) -> Result<Vec<u8>, ClipboardError> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.size)
+            .map_err(|_| ClipboardError::Read)?;
+        bytes.resize(self.size, 0);
+        // SAFETY: 잠근 GlobalSize 범위를 같은 크기의 초기화된 버퍼로 복사한다.
+        unsafe {
+            ReadProcessMemory(
+                GetCurrentProcess(),
+                self.pointer.cast(),
+                bytes.as_mut_ptr().cast(),
+                self.size,
+                None,
+            )
+        }
+        .map_err(|_| ClipboardError::Read)?;
         Ok(bytes)
     }
 }
