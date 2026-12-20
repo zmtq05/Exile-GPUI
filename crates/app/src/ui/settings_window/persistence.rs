@@ -521,6 +521,7 @@ mod tests {
         let act = folder.path().join("act-1.toml");
         std::fs::copy(root.join("guide/datapack_too_old.toml"), &act).unwrap();
         let mut base = Settings::default();
+        base.paths.game_exe_names.clear(); // 이 PC에서 실행 중인 게임을 찾지 않는다.
         base.paths.datapack_dir = active_pack.dir.to_str().unwrap().into();
         let mut pending = base.clone();
         pending.paths.guide_dir = folder.path().to_str().unwrap().into();
@@ -545,7 +546,8 @@ mod tests {
         let mut active = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
         active.dir = home.path().join("datapack");
         let active = Arc::new(active);
-        let base = Settings::default();
+        let mut base = Settings::default();
+        base.paths.game_exe_names.clear(); // 이 PC에서 실행 중인 게임을 찾지 않는다.
         let mut pending = base.clone();
         pending.paths.guide_dir = home.path().to_str().unwrap().into();
         let guide = home.path().join("act-1.toml");
