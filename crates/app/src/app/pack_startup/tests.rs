@@ -47,20 +47,35 @@ fn source(home: &Path) -> PackSource {
 }
 
 fn open_test_window(
-    cx: &mut App,
+    cx: &mut AsyncApp,
     view: StartupWindow,
     inputs: async_channel::Sender<StartupInput>,
 ) -> Result<OverlayWindow<StartupWindow>> {
-    OverlayWindow::open_test_window(cx, |window, cx| {
-        window.on_window_should_close(cx, move |_, _| {
-            let _ = inputs.try_send(StartupInput::Close);
-            false
-        });
-        view
+    cx.update(|cx| {
+        OverlayWindow::open_test_window(cx, |window, cx| {
+            window.on_window_should_close(cx, move |_, _| {
+                let _ = inputs.try_send(StartupInput::Close);
+                false
+            });
+            view
+        })
     })
 }
 
 fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
+    start_with(cx, home, open_test_window)
+}
+
+fn start_with(
+    cx: &mut TestAppContext,
+    home: &Path,
+    open: impl FnMut(
+        &mut AsyncApp,
+        StartupWindow,
+        async_channel::Sender<StartupInput>,
+    ) -> Result<OverlayWindow<StartupWindow>>
+    + 'static,
+) -> (Outcome, Attempts) {
     cx.update(|cx| {
         cx.set_quit_mode(gpui::QuitMode::Explicit);
         cx.set_global(crate::ui::fonts::resolve_theme(
@@ -77,7 +92,7 @@ fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
             source,
             Settings::default(),
             Vec::new(),
-            open_test_window,
+            open,
             |_, datapack_dir| {
                 let control = Arc::new(UpdateControl::new().0);
                 let (sender, events) = async_channel::unbounded();
@@ -429,4 +444,31 @@ async fn a_second_retry_click_does_not_answer_the_next_failure(cx: &mut TestAppC
         "한 화면의 두 번째 클릭이 세 번째 시도를 시작했다"
     );
     assert!(shows(cx, "startup-retry"));
+}
+
+#[gpui::test]
+async fn startup_ends_with_the_reason_when_its_window_cannot_be_shown(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    for (event, reason) in [
+        (failure("팩 실패 이유"), "팩 실패 이유"),
+        (
+            PackEvent::Progress(UpdateState::Checking),
+            "시작 창을 표시하지 못했습니다",
+        ),
+    ] {
+        let (task, attempts) = start_with(cx, home.path(), |_, _, _| Err(anyhow!("표시 실패")));
+        let (_, _, events) = attempts.next(cx);
+        events.try_send(event).unwrap();
+        cx.run_until_parked();
+
+        assert!(task.is_ready(), "보이지 않는 창의 입력을 기다린다");
+        let error = task.await.err().unwrap();
+        assert_eq!(
+            error
+                .downcast_ref::<PublicStartupError>()
+                .unwrap()
+                .to_string(),
+            reason
+        );
+    }
 }

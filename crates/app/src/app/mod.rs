@@ -45,6 +45,7 @@ use exile_core::{
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
+    game::find_game,
     hook::HookEvent,
     instance::{InstanceGuard, message_box, single_instance},
     mouse_pos::cursor_physical,
@@ -739,6 +740,7 @@ pub fn run() -> Result<()> {
     };
     let restart_section = restart_request.and_then(|request| request.section);
     let startup_error = Rc::new(Cell::new(None));
+    let game_exe_names = settings.paths.game_exe_names.clone();
     let callback_error = Rc::clone(&startup_error);
     hold_instance(instance, |worker_guard, worker_slot| {
         gpui_platform::application().run(move |cx| {
@@ -751,7 +753,10 @@ pub fn run() -> Result<()> {
                     source.clone(),
                     settings,
                     settings_notices,
-                    open_startup_window,
+                    |cx, view, inputs| {
+                        let game = find_game(&game_exe_names).map(|game| game.hwnd);
+                        open_startup_window(cx, view, inputs, game)
+                    },
                     |source, datapack_dir| {
                         let (worker, control, events) = pack_startup::spawn_prepare(
                             source,
