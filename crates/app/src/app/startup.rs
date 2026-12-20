@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use exile_core::{
-    datapack::{DATAPACK_FORMAT, DataPack, LoadError},
+    datapack::{DATAPACK_FORMAT, DataPack, LoadError, manifest::ManifestError},
     game::Game,
     guide::Guide,
     paths,
@@ -17,7 +17,7 @@ use exile_core::{
 };
 
 use super::{GuideFadeWatch, RuntimeAppState};
-pub(crate) use crate::dirs::{manages_pack, startup_game};
+pub(crate) use crate::dirs::startup_game;
 pub use crate::startup_messages::PublicStartupError;
 pub(crate) use crate::startup_messages::{settings_save_error, state_recovery_notice};
 use crate::{
@@ -313,7 +313,8 @@ fn launch_pack(
     managed: bool,
 ) -> Result<(DataPack, &'static str)> {
     let pack = pack.map_err(|error| {
-        startup_pack_error(
+        let newer = matches!(error, LoadError::NewerFormat { .. });
+        let public = startup_pack_error(
             error,
             pack_dir,
             exe_dir,
@@ -321,7 +322,12 @@ fn launch_pack(
             game,
             override_dir.filter(|dir| *dir == pack_dir),
             managed,
-        )
+        );
+        if newer {
+            anyhow::Error::new(ManifestError::NeedsNewerApp).context(public)
+        } else {
+            public.into()
+        }
     })?;
     Ok((pack, pack_source(pack_dir, exe_dir, home, game)))
 }
@@ -410,7 +416,7 @@ pub(super) fn startup_pack_error(
             "[paths] datapack_dir 경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요".to_owned()
         }
         _ if blocked => {
-            "백신이나 다른 프로그램이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요"
+            "백신이나 다른 프로그램이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 시도하세요"
                 .to_owned()
         }
         _ if pack_dir == bundled => {
@@ -430,10 +436,13 @@ pub(super) fn startup_pack_error(
                 .to_owned()
         }
         _ if managed && missing => {
-            format!("앱을 다시 실행하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {unzip}")
+            format!("다시 시도하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {unzip}")
         }
+        LoadError::GameMismatch { .. } if managed => format!(
+            "사용자 폴더의 {folder} 폴더 이름을 바꿔 백업한 뒤 다시 시도하면 데이터 팩을 새로 받습니다"
+        ),
         _ if managed => format!(
-            "사용자 폴더의 {folder} 폴더 이름을 바꿔 백업한 뒤 앱을 다시 실행하면 데이터 팩을 새로 받습니다"
+            "다시 시도하면 데이터 팩을 새로 받습니다. 계속 실패하면 인터넷 연결을 확인하거나 {unzip}"
         ),
         // 설정한 datapack_dir가 다른 게임용이라 사용자 폴더로 넘어온 경우다. 자동 관리는 꺼져 있다.
         _ => format!(
@@ -652,7 +661,15 @@ mod tests {
         assert!(bundled.contains("통째로 바꾸거나 지우세요"));
         let managed = text(broken(&home_dir), &home_dir, None, true);
         assert!(managed.contains(&format!(
-            "사용자 폴더의 {folder} 폴더 이름을 바꿔 백업한 뒤"
+            "다시 시도하면 데이터 팩을 새로 받습니다. 계속 실패하면 인터넷 연결을 확인하거나 데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에"
+        )));
+        let mismatch = LoadError::GameMismatch {
+            file: home_dir.join("meta.json"),
+            expected: game,
+            found: Game::Poe2,
+        };
+        assert!(text(mismatch, &home_dir, None, true).contains(&format!(
+            "사용자 폴더의 {folder} 폴더 이름을 바꿔 백업한 뒤 다시 시도하면"
         )));
         let fallback = text(broken(&home_dir), &home_dir, None, false);
         assert!(
@@ -673,7 +690,7 @@ mod tests {
             kind,
             message: String::new(),
         };
-        let fix = "그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요";
+        let fix = "그 프로그램을 닫거나 차단을 확인한 뒤 다시 시도하세요";
         let denied = text(
             io(std::io::ErrorKind::PermissionDenied),
             &home_dir,
@@ -703,7 +720,7 @@ mod tests {
         let not_text = text(io(std::io::ErrorKind::InvalidData), &home_dir, None, true);
         assert!(not_text.contains("(meta.json, UTF-8 텍스트가 아님)"));
         assert!(!not_text.contains("백신"));
-        assert!(not_text.contains("이름을 바꿔 백업한 뒤"));
+        assert!(not_text.contains("다시 시도하면 데이터 팩을 새로 받습니다"));
     }
 
     fn copy_dir(from: &Path, to: &Path) {
@@ -720,6 +737,8 @@ mod tests {
 
     #[test]
     fn bundled_or_configured_packs_are_never_managed() {
+        use crate::dirs::manages_pack;
+
         let dir = tempfile::tempdir().unwrap();
         let exe_dir = dir.path();
         let folder = paths::datapack_dir_name(Game::Poe1);

@@ -2,17 +2,16 @@
 (*
  * Formal model of Exile-GPUI's startup, restart handoff, and datapack install/rollback lifecycle:
  *   Restart token handoff -> single-instance lock -> ensure datapack -> atomic swap & rollback
- *   -> progress window cancel vs commit race -> load/repair budget -> GPUI launch or startup error.
+ *   -> startup window cancel vs commit race -> load/repair budget -> main UI launch, or a failure
+ *   screen that retries the whole pack stage or quits.
  *
- * Coverage baseline 0689b05, with the atomic cancel/commit transition from the current fix:
+ * Covered code:
  *   - crates/app/src/restart.rs (RestartRequest, RESTART_ENV, may_check_single_instance)
- *   - crates/app/src/app/mod.rs:580-726 (run, downloaded budget, startup_error)
- *   - crates/app/src/app/startup.rs:298-364 (checks_pack_update, manages_pack, load_managed_pack)
- *   - crates/app/src/datapack_update.rs:121-281, 393-474 (Ensured, ensure, has_user_pack, repair,
- *       restore_loadable_backup, SignalDone, download_and_install)
- *   - crates/core/src/datapack/install.rs:69-136 (extract_and_install, check_cancel, had_live,
- *       had_previous, displaced, rollback, staging.keep)
- *   - crates/platform/src/progress.rs:27-218 (run_progress, pump, WM_TIMER, cancel/done)
+ *   - crates/app/src/app/mod.rs (run, launch, startup_error)
+ *   - crates/app/src/app/pack_startup.rs (prepare, prepare_pack, spawn_prepare)
+ *   - crates/app/src/app/startup.rs (load_managed_pack)
+ *   - crates/app/src/datapack_update.rs (PackJob, has_user_pack, restore_loadable_backup)
+ *   - crates/core/src/datapack/install.rs (extract_and_install, replace_live, begin_commit)
  *)
 EXTENDS Naturals
 
@@ -20,16 +19,16 @@ CONSTANT AllowLateCancel
 
 VARIABLES
     phase,                   \* Main thread startup phase
-    restart_kind,            \* "none" | "settings" | "switch" (consumed after checks_pack_update)
+    restart_kind,            \* "none" | "settings" | "switch" (consumed once the pack stage starts)
     parent_wait,             \* "na" | "waiting" | "exited" | "timeout" | "error"
     lock_held,               \* Single-instance mutex Local\Exile-GPUI acquired
     live,                    \* "unseen" | "missing" | "valid" | "damaged"
     prev,                    \* "unseen" | "missing" | "valid" | "damaged"
-    downloaded_flag,         \* app::run local `downloaded` (Ensured.downloaded)
-    download_attempts,       \* Total download_and_install invocations in this startup
-    dl_caller,               \* "none" | "ensure" | "repair"
-    worker,                  \* Scoped datapack-install worker thread phase
-    progress,                \* "closed" | "open" (Win32 progress window pump)
+    downloaded_flag,         \* prepare_pack local `update_attempted`
+    download_attempts,       \* PackJob::install invocations in this attempt; Retry starts a new attempt
+    dl_caller,               \* "none" | "ensure" (first_install) | "repair"
+    worker,                  \* datapack-startup worker thread phase
+    progress,                \* "closed" | "open" (startup window still offers Cancel)
     cancel,                  \* Progress window accepted cancellation
     committing,              \* Worker won the atomic transition into the disk swap
     had_live,                \* install.rs:101 / ensure:138 had_live snapshot
@@ -38,7 +37,7 @@ VARIABLES
     displaced,               \* "none" | "in_prev" | "in_staging"
     rollback_attempted,      \* TRUE if install.rs:117 attempted fs::rename(displaced, live)
     install_failed,          \* TRUE if download/stage/swap returned an error
-    reported_success         \* TRUE if download_and_install returned Ok(()) (success notice)
+    reported_success         \* TRUE if PackJob::install returned Ok(()) (success notice)
 
 vars == <<
     phase, restart_kind, parent_wait, lock_held, live, prev,
@@ -51,6 +50,7 @@ TypeOK ==
     /\ phase \in {
         "init", "wait_parent", "acquire_lock", "check_ensure",
         "dl_install", "load_pack", "launch_gpui",
+        "pack_failed",
         "running", "already_running", "cancelled_exit", "startup_error"
        }
     /\ restart_kind \in {"none", "settings", "switch"}
@@ -229,7 +229,7 @@ EnsureBackupRestoreFail ==
     /\ phase = "check_ensure"
     /\ live = "missing"
     /\ prev = "valid"
-    /\ phase' = "startup_error"
+    /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
@@ -251,7 +251,7 @@ EnsureSkipSettingsRestart ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* Manifest matches live meta.json OR manifest fetch fails while a user pack exists (keep existing)
+\* A user pack exists, so startup goes straight to loading it
 EnsureKeepExistingNoDownload ==
     /\ phase = "check_ensure"
     /\ restart_kind /= "settings"
@@ -265,13 +265,13 @@ EnsureKeepExistingNoDownload ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* First install (no live, no backup) and manifest fetch fails or needs newer app
+\* First install (no live, no loadable backup) and manifest fetch fails or needs newer app
 EnsureManifestFailNoPack ==
     /\ phase = "check_ensure"
     /\ live = "missing"
-    /\ prev = "missing"
+    /\ prev /= "valid"
     /\ restart_kind' = "none"
-    /\ phase' = "startup_error"
+    /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
@@ -279,11 +279,11 @@ EnsureManifestFailNoPack ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* ensure enters download_and_install (first install OR remote meta_sha256 differs from live)
+\* first_install downloads. An existing pack is never replaced here; updates are staged in the background.
 EnsureStartDownload ==
     /\ phase = "check_ensure"
-    /\ ~(live = "missing" /\ prev = "valid")
-    /\ (restart_kind /= "settings" \/ live = "missing")
+    /\ live = "missing"
+    /\ prev /= "valid"
     /\ download_attempts < 2
     /\ restart_kind' = "none"
     /\ phase' = "dl_install"
@@ -302,10 +302,9 @@ EnsureStartDownload ==
     /\ reported_success' = FALSE
     /\ UNCHANGED <<parent_wait, lock_held, live, prev, downloaded_flag>>
 
-\* --- Stage 3: Concurrent download_and_install + progress window + extract_and_install ---
-\* (datapack_update.rs:426-474, install.rs:69-136, progress.rs:171-215)
+\* --- Stage 3: install worker thread racing the startup window ---
 
-\* A Cancel click or window close must win the atomic transition to close the pump.
+\* A Cancel click or window close must win the atomic transition (UpdateControl::cancel).
 UserCancelProgress ==
     /\ phase = "dl_install"
     /\ progress = "open"
@@ -319,7 +318,7 @@ UserCancelProgress ==
         install_failed, reported_success
        >>
 
-\* Progress window 200ms WM_TIMER observes done == TRUE (SignalDone::drop) and exits pump
+\* The worker sends PackEvent::Finished, after which Cancel has nothing to cancel
 ProgressWindowClosesOnDone ==
     /\ phase = "dl_install"
     /\ progress = "open"
@@ -332,7 +331,7 @@ ProgressWindowClosesOnDone ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* Main thread called abort.abort() after show_progress returned with cancel == TRUE (datapack_update.rs:468)
+\* UpdateControl::cancel aborts the pending request
 DownloadAborted ==
     /\ phase = "dl_install"
     /\ worker = "downloading"
@@ -445,7 +444,7 @@ DisplaceLiveOk ==
         reported_success
        >>
 
-\* install.rs:115 fs::rename(&staged, &live) succeeds, removes .prev (L126), SignalDone drops (done=TRUE)
+\* install.rs:115 fs::rename(&staged, &live) succeeds, removes .prev (L126)
 CommitSwapOk ==
     /\ phase = "dl_install"
     /\ worker = "displaced"
@@ -495,7 +494,7 @@ CommitSwapFailsRollbackFails ==
         reported_success
        >>
 
-\* After the progress pump closes, an accepted cancellation takes precedence
+\* An accepted cancellation (PackJob::cancelled_first) takes precedence
 \* over pre-commit worker errors. Rename failures retain their outcome.
 WorkerOutcome ==
     IF worker = "done_failed" /\ cancel /\ ~committing
@@ -535,7 +534,7 @@ JoinWorkerFromEnsure ==
                  /\ phase' = "load_pack"
                ELSE
                  /\ downloaded_flag' = FALSE
-                 /\ phase' = "startup_error"
+                 /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, download_attempts,
         progress, cancel, committing, install_failed
@@ -557,7 +556,7 @@ JoinWorkerFromRepair ==
     /\ CASE WorkerOutcome = "done_ok" ->
             /\ reported_success' = TRUE
             /\ prev' = "missing"
-            /\ phase' = IF live = "valid" THEN "launch_gpui" ELSE "startup_error"
+            /\ phase' = IF live = "valid" THEN "launch_gpui" ELSE "pack_failed"
          [] WorkerOutcome = "done_cancelled" ->
             /\ reported_success' = FALSE
             /\ UNCHANGED prev
@@ -565,7 +564,7 @@ JoinWorkerFromRepair ==
          [] WorkerOutcome = "done_failed" ->
             /\ reported_success' = FALSE
             /\ UNCHANGED prev
-            /\ phase' = "startup_error"
+            /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, downloaded_flag,
         download_attempts, progress, cancel, committing, install_failed
@@ -606,7 +605,7 @@ RepairFromBackupFail ==
     /\ phase = "load_pack"
     /\ live \in {"missing", "damaged"}
     /\ prev = "valid"
-    /\ phase' = "startup_error"
+    /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
@@ -643,7 +642,7 @@ RepairManifestFails ==
     /\ live \in {"missing", "damaged"}
     /\ prev /= "valid"
     /\ ~downloaded_flag
-    /\ phase' = "startup_error"
+    /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
@@ -657,7 +656,7 @@ RepairBudgetExhausted ==
     /\ live \in {"missing", "damaged"}
     /\ prev /= "valid"
     /\ downloaded_flag
-    /\ phase' = "startup_error"
+    /\ phase' = "pack_failed"
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
@@ -665,7 +664,34 @@ RepairBudgetExhausted ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* --- Stage 5: GPUI runtime publish or startup_error (app/mod.rs:705-725) ---
+\* --- Failure screen (pack_startup.rs prepare) ---
+
+\* "다시 시도" reruns prepare_pack from scratch with a fresh UpdateControl and download budget
+RetryPack ==
+    /\ phase = "pack_failed"
+    /\ phase' = "check_ensure"
+    /\ downloaded_flag' = FALSE
+    /\ download_attempts' = 0
+    /\ cancel' = FALSE
+    /\ committing' = FALSE
+    /\ install_failed' = FALSE
+    /\ reported_success' = FALSE
+    /\ UNCHANGED <<
+        restart_kind, parent_wait, lock_held, live, prev, dl_caller, worker,
+        progress, had_live, saved_live, had_prev, displaced, rollback_attempted
+       >>
+
+QuitAfterPackFailure ==
+    /\ phase = "pack_failed"
+    /\ phase' = "cancelled_exit"
+    /\ UNCHANGED <<
+        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        download_attempts, dl_caller, worker, progress, cancel,
+        committing, had_live, saved_live, had_prev, displaced,
+        rollback_attempted, install_failed, reported_success
+       >>
+
+\* --- Stage 5: main UI launch or startup_error (app/mod.rs launch) ---
 
 LaunchGpuiOk ==
     /\ phase = "launch_gpui"
@@ -729,6 +755,8 @@ Next ==
     \/ RepairStartDownload
     \/ RepairManifestFails
     \/ RepairBudgetExhausted
+    \/ RetryPack
+    \/ QuitAfterPackFailure
     \/ LaunchGpuiOk
     \/ LaunchGpuiError
     \/ StartupDone
@@ -747,7 +775,7 @@ LiveRestoredOnFailedSwap ==
     (worker \in {"done_failed", "done_cancelled"} /\ had_live) =>
         (live /= "missing" \/ (rollback_attempted /\ (prev /= "missing" \/ displaced = "in_staging")))
 
-\* 3. At most one network download_and_install attempt is made per startup.
+\* 3. At most one network install attempt is made per pack attempt.
 AtMostOneDownloadAttempt ==
     download_attempts <= 1
 

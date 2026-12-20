@@ -39,6 +39,8 @@ export const state = (v) => {
       return "다운로드 및 검증";
     case "load_pack":
       return "팩 로드 및 복구";
+    case "pack_failed":
+      return "실패 화면 (다시 시도 / 종료)";
     case "launch_gpui":
     case "running":
       return "정상 실행";
@@ -74,6 +76,7 @@ export const group = (v) => {
       }
       return "install";
     case "load_pack":
+    case "pack_failed":
       return "recovery";
     case "launch_gpui":
     case "running":

@@ -5,8 +5,8 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -15,17 +15,6 @@ use std::{
 use anyhow::anyhow;
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack};
 use serde_json::{Value, json};
-use windows::{
-    Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        UI::WindowsAndMessaging::{
-            FindWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
-            GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE, WM_LBUTTONDOWN,
-            WM_LBUTTONUP, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-        },
-    },
-    core::w,
-};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::*;
@@ -33,11 +22,6 @@ use super::*;
 const OLD_PATCH: &str = "3.29.3.4";
 const NEW_PATCH: &str = "3.29.3.5";
 const ZIP_FILE: &str = "datapack-poe1-test.zip";
-
-fn serial() -> MutexGuard<'static, ()> {
-    static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
-}
 
 #[derive(Clone)]
 enum Reply {
@@ -269,8 +253,31 @@ fn client() -> Arc<ReqwestClient> {
     Arc::new(ReqwestClient::proxy_and_user_agent(None, "exile-gpui-test").unwrap())
 }
 
-fn run(home: &Path, server: &Server) -> Result<Option<UiNotice>, PublicStartupError> {
-    first_install(home, Game::Poe1, &client(), "exile-gpui-test", &server.base)
+fn source(home: &Path, base: &str) -> PackSource {
+    PackSource {
+        home: home.to_owned(),
+        game: Game::Poe1,
+        client: client(),
+        user_agent: "exile-gpui-test".into(),
+        release_url: base.into(),
+    }
+}
+
+fn with_job<T>(
+    home: &Path,
+    base: &str,
+    report: impl Fn(&UpdateControl, UpdateState),
+    run: impl FnOnce(&PackJob<'_>) -> T,
+) -> T {
+    let (control, registration) = UpdateControl::new();
+    let source = source(home, base);
+    run(&PackJob::new(&source, &control, registration, &|state| {
+        report(&control, state)
+    }))
+}
+
+fn run(home: &Path, server: &Server) -> Result<Option<UiNotice>> {
+    with_job(home, &server.base, |_, _| {}, |job| job.first_install())
 }
 
 fn live(home: &Path) -> PathBuf {
@@ -295,18 +302,8 @@ fn home_with(release: &Release) -> tempfile::TempDir {
     home
 }
 
-fn background_update(home: &Path, base: &str) -> BackgroundUpdate {
-    BackgroundUpdate {
-        home: home.to_owned(),
-        game: Game::Poe1,
-        client: client(),
-        user_agent: "exile-gpui-test".into(),
-        release_url: base.into(),
-    }
-}
-
 fn background(home: &Path, base: &str) -> Vec<UpdateState> {
-    let (_worker, progress) = background_update(home, base).spawn(&());
+    let (_worker, progress) = source(home, base).spawn_update(Rc::new(()));
     std::iter::from_fn(|| progress.states.recv_blocking().ok()).collect()
 }
 
@@ -326,18 +323,6 @@ const NETWORK_ADVICE: &str = "PoE1 데이터 팩을 내려받지 못했습니다
 const INVALID_ADVICE: &str = "PoE1 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나";
 const LOCAL_ADVICE: &str = "PoE1 데이터 팩을 설치하지 못했습니다.";
 const KEPT_PACK: &str = "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다";
-
-#[test]
-fn progress_titles_name_the_game_and_the_phase() {
-    assert_eq!(
-        UpdatePhase::Downloading.title(Game::Poe1),
-        "PoE1 데이터 팩 다운로드"
-    );
-    assert_eq!(
-        UpdatePhase::Installing.title(Game::Poe2),
-        "PoE2 데이터 팩 설치 중"
-    );
-}
 
 #[test]
 fn first_install_failures_name_the_game_and_one_recovery_step() {
@@ -379,13 +364,14 @@ fn update_errors_sort_into_failure_kinds() {
 
 #[test]
 fn automatic_first_install_errors_omit_private_details() {
-    let error = manifest_failure(Game::Poe2, &anyhow!("private-url private-os-error")).to_string();
+    let error =
+        first_install_failure(Game::Poe2, anyhow!("private-url private-os-error")).to_string();
     assert!(error.contains("%APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 datapack-poe2 폴더"));
     assert!(!error.contains("private-"));
 
-    let error = manifest_failure(
+    let error = first_install_failure(
         Game::Poe2,
-        &anyhow::Error::new(ManifestError::NeedsNewerApp).context("private-manifest-path"),
+        anyhow::Error::new(ManifestError::NeedsNewerApp).context("private-manifest-path"),
     )
     .to_string();
     assert_eq!(error, "프로그램을 최신 버전으로 업데이트하세요");
@@ -452,7 +438,6 @@ fn background_states_read_as_settings_labels_and_notices() {
 
 #[test]
 fn first_install_downloads_verifies_and_installs() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let home = tempfile::tempdir().unwrap();
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
@@ -469,7 +454,6 @@ fn first_install_downloads_verifies_and_installs() {
 
 #[test]
 fn current_pack_skips_the_download() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let home = home_with(&new);
     let server = Server::start(routes(manifest(&new.entry), Reply::Status(500)));
@@ -483,7 +467,6 @@ fn current_pack_skips_the_download() {
 
 #[test]
 fn background_update_stages_the_pack_until_the_next_start() {
-    let _serial = serial();
     let home = home_with(&release(OLD_PATCH));
     let new = release(NEW_PATCH);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
@@ -544,7 +527,6 @@ fn interrupted_background_download_leaves_nothing_to_apply() {
 
 #[test]
 fn unreadable_staged_pack_leaves_live_and_backup_in_place() {
-    let _serial = serial();
     let home = home_with(&release(OLD_PATCH));
     let previous = live(home.path()).with_extension("prev");
     copy_dir(&fixture(), &previous);
@@ -560,7 +542,6 @@ fn unreadable_staged_pack_leaves_live_and_backup_in_place() {
 
 #[test]
 fn unreachable_server_keeps_the_pack_or_explains_manual_install() {
-    let _serial = serial();
     let base = offline_base();
     let home = home_with(&release(OLD_PATCH));
     let states = background(home.path(), &base);
@@ -571,15 +552,9 @@ fn unreachable_server_keeps_the_pack_or_explains_manual_install() {
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 
     let empty = tempfile::tempdir().unwrap();
-    let error = first_install(
-        empty.path(),
-        Game::Poe1,
-        &client(),
-        "exile-gpui-test",
-        &base,
-    )
-    .unwrap_err()
-    .to_string();
+    let error = with_job(empty.path(), &base, |_, _| {}, |job| job.first_install())
+        .unwrap_err()
+        .to_string();
     assert!(error.starts_with(NETWORK_ADVICE), "{error}");
     assert!(error.contains("%APPDATA%\\Exile-GPUI 폴더"), "{error}");
     assert!(!error.contains("127.0.0.1"), "{error}");
@@ -588,7 +563,6 @@ fn unreachable_server_keeps_the_pack_or_explains_manual_install() {
 
 #[test]
 fn silent_manifest_server_falls_back_within_the_deadline() {
-    let _serial = serial();
     let home = home_with(&release(OLD_PATCH));
     let server = Server::start(routes(Reply::Hang, Reply::Status(500)));
 
@@ -602,7 +576,6 @@ fn silent_manifest_server_falls_back_within_the_deadline() {
 
 #[test]
 fn broken_downloads_keep_the_old_pack_and_fail_first_install() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let mut corrupt = new.zip.clone();
     *corrupt.last_mut().unwrap() ^= 0xff;
@@ -647,7 +620,6 @@ fn broken_downloads_keep_the_old_pack_and_fail_first_install() {
 fn local_install_failures_keep_the_pack_or_point_at_the_folder() {
     use std::os::windows::fs::OpenOptionsExt as _;
 
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
 
@@ -695,7 +667,6 @@ fn local_install_failures_keep_the_pack_or_point_at_the_folder() {
 
 #[test]
 fn manifest_for_a_newer_app_keeps_the_pack_or_asks_for_an_update() {
-    let _serial = serial();
     let mut entry = release(NEW_PATCH).entry;
     entry["format_version"] = json!(DATAPACK_FORMAT + 1);
     let server = Server::start(routes(manifest(&entry), Reply::Status(500)));
@@ -720,15 +691,15 @@ fn manifest_for_a_newer_app_keeps_the_pack_or_asks_for_an_update() {
 fn aborted_manifest_check_skips_the_request_and_reports_cancellation() {
     let home = tempfile::tempdir().unwrap();
     let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));
-    let (abort, registration) = AbortHandle::new_pair();
 
-    let state = background_update(home.path(), &server.base).run(
-        &InstallCancellation::default(),
-        registration,
-        |state| {
+    let state = with_job(
+        home.path(),
+        &server.base,
+        |control, state| {
             assert_eq!(state, UpdateState::Checking);
-            abort.abort();
+            control.cancel();
         },
+        |job| job.stage_update(),
     );
 
     assert_eq!(state, UpdateState::Cancelled);
@@ -778,7 +749,7 @@ fn cancelling_a_pending_manifest_keeps_the_installed_pack() {
 
     for send_partial_body in [false, true] {
         let (server, ready) = held_manifest(send_partial_body);
-        let (_worker, progress) = background_update(home.path(), &server.base).spawn(&());
+        let (_worker, progress) = source(home.path(), &server.base).spawn_update(Rc::new(()));
         assert_eq!(
             progress.states.recv_blocking().unwrap(),
             UpdateState::Checking
@@ -799,7 +770,6 @@ fn cancelling_a_pending_manifest_keeps_the_installed_pack() {
 
 #[test]
 fn cancelling_a_background_download_keeps_the_pack() {
-    let _serial = serial();
     let home = home_with(&release(OLD_PATCH));
     let new = release(NEW_PATCH);
     let server = Server::start(routes(
@@ -810,7 +780,7 @@ fn cancelling_a_background_download_keeps_the_pack() {
         },
     ));
 
-    let (_worker, progress) = background_update(home.path(), &server.base).spawn(&());
+    let (_worker, progress) = source(home.path(), &server.base).spawn_update(Rc::new(()));
     let mut seen = Vec::new();
     while let Ok(state) = progress.states.recv_blocking() {
         if matches!(state, UpdateState::Downloading { received: 0, .. }) {
@@ -829,180 +799,59 @@ fn cancelling_a_background_download_keeps_the_pack() {
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 }
 
-#[derive(Clone, Copy)]
-enum Dismiss {
-    CloseButton,
-    CancelButton,
-}
-
-fn own_progress_window() -> Option<HWND> {
-    let mut after = None;
-    loop {
-        // SAFETY: Lookup by class name reads no caller memory beyond the static strings.
-        let window =
-            unsafe { FindWindowExW(None, after, w!("ExileGpuiStartupProgress"), None) }.ok()?;
-        let mut process = 0;
-        // SAFETY: `process` outlives the call.
-        unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-        if process == std::process::id() {
-            return Some(window);
-        }
-        after = Some(window);
+/// Cancels the run once the stalled ZIP is being received.
+fn cancel_download(control: &UpdateControl, state: UpdateState) {
+    if matches!(state, UpdateState::Downloading { .. }) {
+        assert!(control.cancel());
     }
-}
-
-fn wait_for_progress_window() -> HWND {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        // SAFETY: Visibility can be queried for a window owned by another thread.
-        if let Some(window) =
-            own_progress_window().filter(|&window| unsafe { IsWindowVisible(window).as_bool() })
-        {
-            return window;
-        }
-        assert!(Instant::now() < deadline, "진행 창이 열리지 않았습니다");
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn window_title(window: HWND) -> String {
-    let mut title = [0; 64];
-    // SAFETY: The buffer outlives the call and its length bounds the write.
-    let length = unsafe { GetWindowTextW(window, &mut title) };
-    String::from_utf16_lossy(&title[..length as usize])
-}
-
-fn press_cancel(window: HWND) {
-    // SAFETY: The window belongs to another thread of this process; posting is asynchronous.
-    unsafe {
-        let button: HWND = FindWindowExW(Some(window), None, w!("BUTTON"), None).unwrap();
-        let inside = LPARAM((5 << 16) | 5);
-        PostMessageW(Some(button), WM_LBUTTONDOWN, WPARAM(1), inside).unwrap();
-        PostMessageW(Some(button), WM_LBUTTONUP, WPARAM(0), inside).unwrap();
-    }
-}
-
-fn dismiss_progress(how: Dismiss, finished: Arc<AtomicBool>) -> JoinHandle<()> {
-    thread::spawn(move || {
-        let window = wait_for_progress_window();
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
-        // SAFETY: Reading the foreground window has no preconditions.
-        assert_ne!(
-            unsafe { GetForegroundWindow() },
-            window,
-            "진행 창이 전경을 가져갔습니다"
-        );
-        match how {
-            // SAFETY: The window belongs to another thread of this process; posting is asynchronous.
-            Dismiss::CloseButton => unsafe {
-                PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
-            },
-            Dismiss::CancelButton => press_cancel(window),
-        }
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !finished.load(Ordering::Relaxed) {
-            if Instant::now() >= deadline {
-                // SAFETY: As above; the window may already be gone, so the result is ignored.
-                let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-                panic!("진행 창이 취소 입력에 반응하지 않았습니다");
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    })
-}
-
-fn dismissed<T>(how: Dismiss, run: impl FnOnce() -> T) -> T {
-    let finished = Arc::new(AtomicBool::new(false));
-    let dismiss = dismiss_progress(how, Arc::clone(&finished));
-    let result = run();
-    finished.store(true, Ordering::Relaxed);
-    dismiss.join().unwrap();
-    result
-}
-
-fn run_dismissed(
-    home: &Path,
-    server: &Server,
-    how: Dismiss,
-) -> Result<Option<UiNotice>, PublicStartupError> {
-    dismissed(how, || run(home, server))
 }
 
 #[test]
-fn cancelling_the_download_window_exits_first_install_or_keeps_the_pack() {
-    let _serial = serial();
+fn cancelling_the_download_ends_first_install_without_an_error_and_keeps_the_pack() {
     let new = release(NEW_PATCH);
     let stalled = Reply::Stall {
         head: new.zip[..new.zip.len() / 2].to_vec(),
         total: new.zip.len(),
     };
-    for how in [Dismiss::CloseButton, Dismiss::CancelButton] {
-        let server = Server::start(routes(manifest(&new.entry), stalled.clone()));
+    let server = Server::start(routes(manifest(&new.entry), stalled));
 
-        let empty = tempfile::tempdir().unwrap();
-        assert!(run_dismissed(empty.path(), &server, how).unwrap().is_none());
-        assert!(!live(empty.path()).exists());
-
-        let home = home_with(&release(OLD_PATCH));
-        assert!(run_dismissed(home.path(), &server, how).unwrap().is_none());
-        assert_eq!(installed_patch(home.path()), OLD_PATCH);
-        assert!(!live(home.path()).with_extension("prev").exists());
+    let empty = tempfile::tempdir().unwrap();
+    let home = home_with(&release(OLD_PATCH));
+    for home in [empty.path(), home.path()] {
+        let cancelled = with_job(home, &server.base, cancel_download, |job| {
+            job.first_install()
+        });
+        assert!(cancelled.unwrap().is_none());
     }
+
+    assert!(!live(empty.path()).exists());
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+    assert!(!live(home.path()).with_extension("prev").exists());
 }
 
 #[test]
-fn install_phase_retitles_the_download_window_and_keeps_cancel() {
-    let _serial = serial();
-    let received = AtomicU64::new(0);
-    let downloaded = AtomicBool::new(false);
-    let done = AtomicBool::new(false);
-    let cancel = InstallCancellation::default();
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            let _done = SignalDone(&done);
-            let window = wait_for_progress_window();
-            assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
-            // SAFETY: Reading the style of a window owned by another thread has no preconditions.
-            let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
-            assert_eq!(
-                style & (WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0),
-                WS_EX_APPWINDOW.0,
-                "진행 창이 작업 표시줄에 나타나지 않습니다"
-            );
-            downloaded.store(true, Ordering::Relaxed);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while window_title(window) != "PoE1 데이터 팩 설치 중" {
-                assert!(
-                    Instant::now() < deadline,
-                    "진행 창 제목이 바뀌지 않았습니다"
-                );
-                thread::sleep(Duration::from_millis(20));
+fn cancelling_in_the_install_phase_leaves_the_folder_empty() {
+    let new = release(NEW_PATCH);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
+    let home = tempfile::tempdir().unwrap();
+
+    let cancelled = with_job(
+        home.path(),
+        &server.base,
+        |control, state| {
+            if state == UpdateState::Installing {
+                assert!(control.cancel());
             }
-            assert_eq!(own_progress_window(), Some(window));
-            press_cancel(window);
-            while !cancel.is_cancelled() {
-                assert!(
-                    Instant::now() < deadline,
-                    "설치 단계에서 취소가 반영되지 않았습니다"
-                );
-                thread::sleep(Duration::from_millis(20));
-            }
-        });
-        show_progress(Game::Poe1, &received, 100, &downloaded, &done, &cancel);
-    });
-    assert!(cancel.is_cancelled());
+        },
+        |job| job.first_install(),
+    );
+
+    assert!(cancelled.unwrap().is_none());
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
 fn repair_run(home: &Path, base: &str) -> RepairOutcome {
-    repair(
-        home,
-        Game::Poe1,
-        &client(),
-        "exile-gpui-test",
-        base,
-        &mut false,
-    )
+    with_job(home, base, |_, _| {}, |job| job.repair(&mut false))
 }
 
 fn offline_base() -> String {
@@ -1037,7 +886,6 @@ fn load_after_repair(home: &Path, base: &str) -> anyhow::Result<Option<(DataPack
 
 #[test]
 fn damaged_pack_with_a_current_meta_is_reinstalled_once_at_startup() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let (home, names) = home_missing_names(&new);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
@@ -1070,7 +918,6 @@ fn damaged_pack_with_a_current_meta_is_reinstalled_once_at_startup() {
 
 #[test]
 fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let (home, names) = home_missing_names(&new);
     let offline = offline_base();
@@ -1083,12 +930,11 @@ fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
         head: new.zip[..new.zip.len() / 2].to_vec(),
         total: new.zip.len(),
     };
-    for how in [Dismiss::CloseButton, Dismiss::CancelButton] {
-        let server = Server::start(routes(manifest(&new.entry), stalled.clone()));
-        let loaded = dismissed(how, || load_after_repair(home.path(), &server.base));
-        assert!(loaded.unwrap().is_none());
-        assert!(server.requested(ZIP_FILE));
-    }
+    let server = Server::start(routes(manifest(&new.entry), stalled));
+    let outcome = with_job(home.path(), &server.base, cancel_download, |job| {
+        job.repair(&mut false)
+    });
+    assert!(matches!(outcome, RepairOutcome::Cancelled));
 
     assert!(!names.exists());
     assert!(live(home.path()).join("meta.json").is_file());
@@ -1097,7 +943,6 @@ fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
 
 #[test]
 fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
-    let _serial = serial();
     let (home, _) = home_missing_names(&release(NEW_PATCH));
     let previous = live(home.path()).with_extension("prev");
     copy_dir(&fixture(), &previous);
@@ -1138,7 +983,6 @@ fn damaged_old_pack_with_backup() -> tempfile::TempDir {
 
 #[test]
 fn failed_update_download_keeps_the_backup_for_a_local_restore() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     for zip in [Reply::Status(404), Reply::Body(new.zip[..10].to_vec())] {
         let home = damaged_old_pack_with_backup();
@@ -1154,13 +998,11 @@ fn failed_update_download_keeps_the_backup_for_a_local_restore() {
         let mut notices = Vec::new();
         let (pack, _) =
             crate::app::load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-                repair(
+                with_job(
                     home.path(),
-                    Game::Poe1,
-                    &client(),
-                    "exile-gpui-test",
                     &server.base,
-                    &mut true,
+                    |_, _| {},
+                    |job| job.repair(&mut true),
                 )
             })
             .unwrap()
@@ -1174,7 +1016,6 @@ fn failed_update_download_keeps_the_backup_for_a_local_restore() {
 
 #[test]
 fn live_folder_without_meta_uses_the_backup_offline() {
-    let _serial = serial();
     let home = damaged_old_pack_with_backup();
     fs::remove_file(live(home.path()).join("meta.json")).unwrap();
 
@@ -1187,7 +1028,6 @@ fn live_folder_without_meta_uses_the_backup_offline() {
 fn unreadable_backup_is_kept_until_it_can_be_restored() {
     use std::os::windows::fs::OpenOptionsExt as _;
 
-    let _serial = serial();
     let home = damaged_old_pack_with_backup();
     let previous = live(home.path()).with_extension("prev");
     let offline = offline_base();
@@ -1216,19 +1056,16 @@ fn unreadable_backup_is_kept_until_it_can_be_restored() {
 
 #[test]
 fn repair_respects_and_consumes_the_startup_download_budget() {
-    let _serial = serial();
     let new = release(NEW_PATCH);
     let (home, _) = home_missing_names(&new);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
     let mut downloaded = true;
     let repair_once = |downloaded: &mut bool| {
-        repair(
+        with_job(
             home.path(),
-            Game::Poe1,
-            &client(),
-            "exile-gpui-test",
             &server.base,
-            downloaded,
+            |_, _| {},
+            |job| job.repair(downloaded),
         )
     };
     assert!(matches!(

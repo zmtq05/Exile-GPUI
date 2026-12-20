@@ -3,6 +3,7 @@ mod guide_mover;
 mod item_menu;
 mod lab_import;
 mod menu_widget;
+mod pack_startup;
 mod pumps;
 mod settings_door;
 mod slots;
@@ -17,7 +18,7 @@ pub use startup::{PublicStartupError, load_launch_pack};
 pub use windows::{PanelVisibility, PanelVisibilityInput, panel_visibility};
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     path::Path,
     rc::Rc,
     sync::Arc,
@@ -45,11 +46,11 @@ use exile_core::{
 };
 use exile_platform::{
     hook::HookEvent,
-    instance::{message_box, single_instance},
+    instance::{InstanceGuard, message_box, single_instance},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
 };
-use gpui::WindowId;
+use gpui::{App, WindowId};
 
 use crate::{
     capture_worker::{CaptureResult, DetectTarget},
@@ -80,11 +81,13 @@ use crate::{
 
 use pumps::{CopyNoticeFiles, DebugRecording, broken_copy_acts};
 pub(crate) use startup::{
-    default_pack_directory, load_managed_pack, load_startup_pack, startup_game, startup_settings,
+    default_pack_directory, load_startup_pack, startup_game, startup_settings,
     state_recovery_notice,
 };
 use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
 
+#[cfg(test)]
+pub(crate) use startup::load_managed_pack;
 #[cfg(test)]
 use {
     crate::slots::SlotBank,
@@ -689,10 +692,11 @@ pub fn run() -> Result<()> {
     } else {
         None
     };
-    let Some(_instance) = instance else {
+    let Some(instance) = instance else {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
+    let instance = Rc::new(instance);
     crate::dev_reload::cleanup_old_exe();
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
@@ -715,71 +719,117 @@ pub fn run() -> Result<()> {
     if dpi_failed {
         log::warn!("{DPI_WARNING}");
     }
-    let mut startup_notices: Vec<_> = settings_notices
-        .into_iter()
-        .map(PublishedNotice::capture)
-        .collect();
+    let mut startup_notices = Vec::new();
     if logging::crash_marker_exists(&dirs.logs) {
         log::warn!("지난 실행이 오류로 종료되었습니다");
         startup_notices.push(PublishedNotice::capture(crash_notice()));
     }
-    let override_dir =
-        (!settings.paths.datapack_dir.is_empty()).then(|| Path::new(&settings.paths.datapack_dir));
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
         reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent).context(
             PublicStartupError("앱 HTTP 클라이언트를 초기화하지 못했습니다".into()),
         )?,
     );
-    let managed = startup::manages_pack(&startup::executable_directory()?, override_dir, game);
-    let mut staged_apply_failed = false;
-    let applied = managed
-        && datapack_update::apply_staged(&dirs.home, game).unwrap_or_else(|notice| {
-            staged_apply_failed = true;
-            startup_notices.push(PublishedNotice::capture(notice));
-            false
-        });
-    let has_user_pack = managed && datapack_update::has_user_pack(&dirs.home, game);
-    let mut update_attempted = applied;
-    if managed && !has_user_pack {
-        let Some(notice) = datapack_update::first_install(
-            &dirs.home,
-            game,
-            &http_client,
-            &user_agent,
-            datapack_update::RELEASE_URL,
-        )?
-        else {
-            return Ok(());
-        };
-        update_attempted = true;
-        startup_notices.push(PublishedNotice::capture(notice));
-    } else if !managed {
-        log::info!("데이터 팩 자동 확인을 건너뜁니다 (지정 폴더 또는 번들)");
-    }
-    let (pack, pack_source) = if managed {
-        let mut repair_notices = Vec::new();
-        let loaded = load_managed_pack(&dirs.home, game, &mut repair_notices, || {
-            datapack_update::repair(
-                &dirs.home,
-                game,
-                &http_client,
-                &user_agent,
-                datapack_update::RELEASE_URL,
-                &mut update_attempted,
-            )
-        })?;
-        let Some(loaded) = loaded else {
-            return Ok(());
-        };
-        if applied && repair_notices.is_empty() {
-            repair_notices.push(datapack_update::applied_notice(&loaded.0.meta.patch));
-        }
-        startup_notices.extend(repair_notices.into_iter().map(PublishedNotice::capture));
-        loaded
-    } else {
-        load_launch_pack(&dirs.home, game, override_dir)?
+    let source = datapack_update::PackSource {
+        home: dirs.home.clone(),
+        game,
+        client: Arc::clone(&http_client),
+        user_agent,
+        release_url: datapack_update::RELEASE_URL.to_owned(),
     };
+    let restart_section = restart_request.and_then(|request| request.section);
+    let startup_error = Rc::new(Cell::new(None));
+    let callback_error = Rc::clone(&startup_error);
+    // GPUI가 끝난 뒤 이 함수가 돌아가기 전에 작업 스레드를 끝낸다.
+    let update_worker = Rc::new(RefCell::new(None));
+    let worker_slot = Rc::clone(&update_worker);
+    let worker_guard = Rc::clone(&instance);
+    gpui_platform::application().run(move |cx| {
+        cx.set_http_client(http_client);
+        fonts::install(&settings.ui, cx);
+        cx.set_global(TextInputClipboard::platform());
+        cx.spawn(async move |cx| {
+            let ready = pack_startup::prepare(
+                cx,
+                source.clone(),
+                settings,
+                settings_notices,
+                pack_startup::spawn_prepare,
+            )
+            .await;
+            let launched = match ready {
+                Ok(Some(ready)) => {
+                    let window = ready.window;
+                    let launched = cx.update(|cx| {
+                        launch(
+                            cx,
+                            dirs,
+                            source,
+                            worker_guard,
+                            ready,
+                            startup_notices,
+                            restart_section,
+                            Rc::clone(&callback_error),
+                        )
+                    });
+                    if let Some(window) = window {
+                        let _ = window.update(cx, |_, window, _| window.remove_window());
+                    }
+                    launched.map(Some)
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            };
+            match launched {
+                Ok(Some(worker)) => *worker_slot.borrow_mut() = worker,
+                Ok(None) => cx.update(|cx| cx.quit()),
+                Err(error) => {
+                    callback_error.set(Some(error));
+                    cx.update(|cx| cx.quit());
+                }
+            }
+        })
+        .detach();
+    });
+    drop(update_worker.take());
+    // 업데이트 작업이 없던 실행에서도 단일 실행 잠금은 여기까지 쥔다.
+    drop(instance);
+    startup_error.take().map_or(Ok(()), Err)
+}
+
+/// 준비된 팩으로 본 UI를 시작한다.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "`run`이 준비한 값을 한 번만 넘긴다"
+)]
+fn launch(
+    cx: &mut App,
+    dirs: AppDirs,
+    source: datapack_update::PackSource,
+    instance: Rc<InstanceGuard>,
+    ready: pack_startup::ReadyToLaunch,
+    crash_notices: Vec<PublishedNotice>,
+    restart_section: Option<SettingsSection>,
+    startup_error: Rc<Cell<Option<anyhow::Error>>>,
+) -> Result<Option<datapack_update::UpdateWorker<InstanceGuard>>> {
+    let pack_startup::ReadyToLaunch {
+        settings,
+        settings_notices,
+        prepared,
+        window: _,
+    } = ready;
+    let pack_startup::PreparedPack {
+        pack,
+        pack_source,
+        notices: pack_notices,
+        check_for_update,
+    } = prepared;
+    let mut startup_notices: Vec<_> = settings_notices
+        .into_iter()
+        .map(PublishedNotice::capture)
+        .collect();
+    startup_notices.extend(crash_notices);
+    startup_notices.extend(pack_notices.into_iter().map(PublishedNotice::capture));
     let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
         log::warn!("{}", notice.text);
@@ -789,7 +839,6 @@ pub fn run() -> Result<()> {
     let pack_dir = pack.dir.clone();
     let guide_dir =
         (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
-    let restart_section = restart_request.and_then(|request| request.section);
     let (mut startup, guide) = load_startup_files(
         &dirs,
         &pack,
@@ -822,45 +871,22 @@ pub fn run() -> Result<()> {
                 notice,
             )));
     }
-    let startup_error = Rc::new(Cell::new(None));
-    let callback_error = Rc::clone(&startup_error);
-    let _update_worker = should_spawn_background_update(
-        has_user_pack,
-        staged_apply_failed,
-        update_attempted,
-        restart_section.is_some(),
-    )
-    .then(|| {
-        let (worker, progress) = datapack_update::BackgroundUpdate {
-            home: dirs.home.clone(),
-            game,
-            client: Arc::clone(&http_client),
-            user_agent,
-            release_url: datapack_update::RELEASE_URL.to_owned(),
-        }
-        .spawn(&_instance);
-        startup.datapack_update = Some(progress);
-        worker
-    });
-    gpui_platform::application().run(move |cx| {
-        cx.set_http_client(http_client);
-        fonts::install(&settings.ui, cx);
-        cx.set_global(IconSet::load(&pack_dir));
-        cx.set_global(TextInputClipboard::platform());
-        if let Err(error) = coordinator::start(
-            cx,
-            dirs,
-            settings,
-            startup,
-            app_state,
-            session,
-            Rc::clone(&callback_error),
-        ) {
-            callback_error.set(Some(error));
-            cx.quit();
-        }
-    });
-    startup_error.take().map_or(Ok(()), Err)
+    fonts::install(&settings.ui, cx);
+    cx.set_global(IconSet::load(&pack_dir));
+    let update =
+        (check_for_update && restart_section.is_none()).then(|| source.spawn_update(instance));
+    let (worker, progress) = update.unzip();
+    startup.datapack_update = progress;
+    coordinator::start(
+        cx,
+        dirs,
+        settings,
+        startup,
+        app_state,
+        session,
+        startup_error,
+    )?;
+    Ok(worker)
 }
 
 fn startup_pack_summary(pack: &DataPack, source: &str) -> String {
@@ -968,24 +994,6 @@ fn load_startup_files(
         },
         guide,
     ))
-}
-
-fn should_spawn_background_update(
-    has_user_pack: bool,
-    staged_apply_failed: bool,
-    update_attempted: bool,
-    reopen_settings: bool,
-) -> bool {
-    has_user_pack && !staged_apply_failed && !update_attempted && !reopen_settings
-}
-
-#[test]
-fn datapack_background_update_only_on_clean_cold_start() {
-    assert!(should_spawn_background_update(true, false, false, false));
-    assert!(!should_spawn_background_update(true, true, false, false));
-    assert!(!should_spawn_background_update(true, false, true, false));
-    assert!(!should_spawn_background_update(true, false, false, true));
-    assert!(!should_spawn_background_update(false, false, false, false));
 }
 
 #[cfg(test)]
