@@ -278,7 +278,7 @@ foreach ($forbiddenDir in @('docs\archive', 'docs\plans')) {
 }
 
 $allowedDocsRootFiles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-$allowedDocsRootList = @('development.md', 'guide-glossary.md', 'notices.md', 'owner-checks-todo.md', 'usage.md')
+$allowedDocsRootList = @('development.md', 'guide-glossary.md', 'notices.md', 'owner-checks-todo.md', 'dot-review-publisher.md', 'usage.md')
 foreach ($name in $allowedDocsRootList) {
     [void]$allowedDocsRootFiles.Add($name)
 }
