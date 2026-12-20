@@ -688,6 +688,22 @@ fn manifest_for_a_newer_app_keeps_the_pack_or_asks_for_an_update() {
 }
 
 #[test]
+fn repair_that_needs_a_newer_app_says_so() {
+    let new = release(NEW_PATCH);
+    let mut entry = new.entry.clone();
+    entry["format_version"] = json!(DATAPACK_FORMAT + 1);
+    let server = Server::start(routes(manifest(&entry), Reply::Status(500)));
+    let (home, names) = home_missing_names(&new);
+
+    let error = load_after_repair(home.path(), &server.base).unwrap_err();
+
+    assert_eq!(error.to_string(), "프로그램을 최신 버전으로 업데이트하세요");
+    assert_eq!(error.downcast_ref(), Some(&ManifestError::NeedsNewerApp));
+    assert!(!server.requested(ZIP_FILE));
+    assert!(!names.exists());
+}
+
+#[test]
 fn aborted_manifest_check_skips_the_request_and_reports_cancellation() {
     let home = tempfile::tempdir().unwrap();
     let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));

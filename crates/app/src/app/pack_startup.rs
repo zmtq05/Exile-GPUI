@@ -1,6 +1,6 @@
 //! 본 UI를 시작하기 전에 데이터 팩을 준비한다. 팩을 바로 읽을 수 있으면 창을 띄우지 않는다.
 
-use std::{path::Path, pin::pin, sync::Arc, thread};
+use std::{path::Path, pin::pin, rc::Rc, sync::Arc, thread};
 
 use anyhow::{Context as _, Result, anyhow};
 use exile_core::{datapack::DataPack, datapack::manifest::ManifestError, settings::Settings};
@@ -11,8 +11,8 @@ use gpui::{AsyncApp, WindowHandle};
 use super::startup::{PublicStartupError, load_launch_pack, load_managed_pack, load_settings};
 use crate::{
     datapack_update::{
-        PackJob, PackSource, UpdateControl, UpdateState, applied_notice, apply_staged,
-        has_user_pack,
+        PackJob, PackSource, UpdateControl, UpdateState, UpdateWorker, applied_notice,
+        apply_staged, has_user_pack,
     },
     dirs::{AppDirs, manages_pack},
     overlay::open_startup_window,
@@ -98,10 +98,16 @@ fn prepare_pack(
 }
 
 /// 작업 스레드가 끝나면 마지막으로 `Finished`를 보낸다. 패닉하면 보내지 못하고 채널만 닫힌다.
-pub(super) fn spawn_prepare(
+/// 돌려준 `UpdateWorker`를 놓으면 작업을 취소하고 끝나기를 기다린다.
+pub(super) fn spawn_prepare<G>(
     source: PackSource,
     datapack_dir: String,
-) -> (Arc<UpdateControl>, async_channel::Receiver<PackEvent>) {
+    guard: Rc<G>,
+) -> (
+    UpdateWorker<G>,
+    Arc<UpdateControl>,
+    async_channel::Receiver<PackEvent>,
+) {
     let (control, registration) = UpdateControl::new();
     let control = Arc::new(control);
     let (sender, events) = async_channel::unbounded();
@@ -118,13 +124,14 @@ pub(super) fn spawn_prepare(
             let _ =
                 sender.send_blocking(PackEvent::Finished(prepared.map(|pack| pack.map(Box::new))));
         });
-    if let Err(error) = spawned {
+    if let Err(error) = &spawned {
         log::error!(
             "데이터 팩 준비 작업을 시작하지 못했습니다 ({:?})",
             error.kind()
         );
     }
-    (control, events)
+    let worker = UpdateWorker::new(Arc::clone(&control), spawned.ok(), guard);
+    (worker, control, events)
 }
 
 struct Screen {
@@ -164,11 +171,11 @@ pub(super) async fn prepare(
     };
     loop {
         let (control, events) = start(source.clone(), settings.paths.datapack_dir.clone());
-        let mut cancelling = false;
+        let mut closing = false;
         let finished = loop {
             match select(pin!(events.recv()), pin!(inputs.recv())).await {
                 Either::Left((Ok(PackEvent::Progress(state)), _)) => {
-                    if !cancelling {
+                    if !closing {
                         screen.show(cx, working(&state))?;
                     }
                 }
@@ -179,17 +186,16 @@ pub(super) async fn prepare(
                     )));
                 }
                 Either::Right((Ok(StartupInput::Close), _)) => {
-                    if control.cancel() {
-                        cancelling = true;
-                        let state = StartupState::Working {
-                            text: "취소하는 중".into(),
-                            progress: None,
-                            can_cancel: false,
-                        };
-                        screen.show(cx, state)?;
-                    }
+                    closing = true;
+                    control.cancel();
+                    let state = StartupState::Working {
+                        text: "취소하는 중".into(),
+                        progress: None,
+                        can_cancel: false,
+                    };
+                    screen.show(cx, state)?;
                 }
-                // 실패 화면에서 두 번 누른 버튼이 다음 시도 중에 도착한 경우다.
+                // 이전 실패 화면에서 온 입력이다.
                 Either::Right((
                     Ok(StartupInput::Retry | StartupInput::OpenFolder | StartupInput::OpenReleases)
                     | Err(_),
@@ -197,6 +203,13 @@ pub(super) async fn prepare(
                 )) => {}
             }
         };
+        // 결과와 함께 도착한 입력은 이전 화면의 것이다. 닫기만 따르고 나머지는 버린다.
+        while let Ok(input) = inputs.try_recv() {
+            closing |= input == StartupInput::Close;
+        }
+        if closing {
+            return Ok(None);
+        }
         let error = match finished {
             Ok(Some(prepared)) => {
                 return Ok(Some(ReadyToLaunch {
@@ -231,6 +244,12 @@ pub(super) async fn prepare(
         settings_notices.clear();
         settings = load_settings(&AppDirs::settings_path(&source.home), &mut settings_notices);
         settings.game = source.game;
+        let reading = StartupState::Working {
+            text: "데이터 팩을 읽는 중".into(),
+            progress: None,
+            can_cancel: true,
+        };
+        screen.show(cx, reading)?;
     }
 }
 

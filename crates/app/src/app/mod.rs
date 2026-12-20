@@ -750,7 +750,15 @@ pub fn run() -> Result<()> {
                     source.clone(),
                     settings,
                     settings_notices,
-                    pack_startup::spawn_prepare,
+                    |source, datapack_dir| {
+                        let (worker, control, events) = pack_startup::spawn_prepare(
+                            source,
+                            datapack_dir,
+                            Rc::clone(&worker_guard),
+                        );
+                        *worker_slot.borrow_mut() = Some(worker);
+                        (control, events)
+                    },
                 )
                 .await;
                 let launched = match ready {
@@ -793,7 +801,7 @@ pub fn run() -> Result<()> {
 
 type WorkerSlot<G> = Rc<RefCell<Option<datapack_update::UpdateWorker<G>>>>;
 
-/// `run_ui`가 받은 잠금을 일찍 놓아도 단일 실행 잠금은 `run_ui`와 업데이트 작업이 끝날 때까지 쥔다.
+/// `run_ui`가 받은 잠금을 일찍 놓아도 단일 실행 잠금은 `run_ui`와 데이터 팩 작업이 끝날 때까지 쥔다.
 fn hold_instance<G>(guard: G, run_ui: impl FnOnce(Rc<G>, WorkerSlot<G>)) {
     let guard = Rc::new(guard);
     let slot = WorkerSlot::default();
@@ -1013,6 +1021,19 @@ mod instance_tests {
         }
     }
 
+    fn source(home: &Path, release_url: String) -> datapack_update::PackSource {
+        datapack_update::PackSource {
+            home: home.to_owned(),
+            game: Game::Poe1,
+            client: Arc::new(
+                reqwest_client::ReqwestClient::proxy_and_user_agent(None, "exile-gpui-test")
+                    .unwrap(),
+            ),
+            user_agent: "exile-gpui-test".into(),
+            release_url,
+        }
+    }
+
     #[test]
     fn instance_lock_outlives_a_ui_that_starts_no_update() {
         let released = Rc::new(Cell::new(false));
@@ -1032,17 +1053,8 @@ mod instance_tests {
         let released = Rc::new(Cell::new(false));
         let mut states = None;
         hold_instance(Lock(Rc::clone(&released)), |guard, slot| {
-            let (worker, progress) = datapack_update::PackSource {
-                home: home.path().to_owned(),
-                game: Game::Poe1,
-                client: Arc::new(
-                    reqwest_client::ReqwestClient::proxy_and_user_agent(None, "exile-gpui-test")
-                        .unwrap(),
-                ),
-                user_agent: "exile-gpui-test".into(),
-                release_url: "http://127.0.0.1:9/".into(),
-            }
-            .spawn_update(guard);
+            let (worker, progress) =
+                source(home.path(), "http://127.0.0.1:9/".into()).spawn_update(guard);
             *slot.borrow_mut() = Some(worker);
             states = Some(progress.states);
             assert!(!released.get());
@@ -1053,6 +1065,35 @@ mod instance_tests {
             states.unwrap().is_closed(),
             "업데이트 작업이 아직 돌고 있습니다"
         );
+    }
+
+    #[test]
+    fn instance_lock_outlives_a_pack_attempt_the_ui_abandoned() {
+        // 연결은 받지만 답하지 않아 준비 작업이 목록을 기다린다.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let released = Rc::new(Cell::new(false));
+        let mut abandoned = None;
+        hold_instance(Lock(Rc::clone(&released)), |guard, slot| {
+            let source = source(
+                home.path(),
+                format!("http://{}/", server.local_addr().unwrap()),
+            );
+            let (worker, _, events) = pack_startup::spawn_prepare(source, String::new(), guard);
+            *slot.borrow_mut() = Some(worker);
+            assert!(matches!(
+                events.recv_blocking(),
+                Ok(pack_startup::PackEvent::Progress(_))
+            ));
+            abandoned = Some(events);
+        });
+        assert!(released.get());
+        let events = abandoned.unwrap();
+        assert!(events.is_closed(), "준비 작업이 아직 돌고 있습니다");
+        assert!(matches!(
+            events.try_recv(),
+            Ok(pack_startup::PackEvent::Finished(Ok(None)))
+        ));
     }
 }
 

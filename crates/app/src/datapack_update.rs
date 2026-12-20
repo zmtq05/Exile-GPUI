@@ -228,6 +228,9 @@ impl<'a> PackJob<'a> {
             Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
                 RepairOutcome::Cancelled
             }
+            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
+                RepairOutcome::NeedsNewerApp
+            }
             Err(error) => {
                 log::warn!("데이터 팩 복구 실패: {error}");
                 RepairOutcome::Failed
@@ -375,13 +378,27 @@ pub(crate) struct UpdateWorker<G> {
     _guard: Rc<G>,
 }
 
+impl<G> UpdateWorker<G> {
+    pub(crate) fn new(
+        control: Arc<UpdateControl>,
+        thread: Option<thread::JoinHandle<()>>,
+        guard: Rc<G>,
+    ) -> Self {
+        Self {
+            control,
+            thread,
+            _guard: guard,
+        }
+    }
+}
+
 impl<G> Drop for UpdateWorker<G> {
     fn drop(&mut self) {
         self.control.cancel();
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
         {
-            log::warn!("데이터 팩 갱신 작업이 중단되었습니다");
+            log::warn!("데이터 팩 작업이 중단되었습니다");
         }
     }
 }
@@ -407,11 +424,7 @@ impl PackSource {
             ));
         }
         (
-            UpdateWorker {
-                control: Arc::clone(&control),
-                thread: spawned.ok(),
-                _guard: guard,
-            },
+            UpdateWorker::new(Arc::clone(&control), spawned.ok(), guard),
             UpdateProgress {
                 control,
                 states: receiver,
@@ -515,6 +528,7 @@ fn restore_backup(home: &Path, game: Game) -> Result<(), InstallError> {
 pub(crate) enum RepairOutcome {
     Repaired(UiNotice),
     Cancelled,
+    NeedsNewerApp,
     Failed,
 }
 
@@ -543,11 +557,15 @@ fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError
     Ok(true)
 }
 
+pub(crate) fn needs_newer_app() -> anyhow::Error {
+    anyhow::Error::new(ManifestError::NeedsNewerApp).context(PublicStartupError(
+        "프로그램을 최신 버전으로 업데이트하세요".to_owned(),
+    ))
+}
+
 fn first_install_failure(game: Game, error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) {
-        error.context(PublicStartupError(
-            "프로그램을 최신 버전으로 업데이트하세요".to_owned(),
-        ))
+        needs_newer_app()
     } else {
         startup_failure(game, UpdateFailureKind::of(&error)).into()
     }
