@@ -99,7 +99,11 @@ impl Saved {
             format = next(format)?;
             if format == 0 {
                 if files.contents_unread {
-                    formats.remove(files.replaced_descriptor().ok_or(ClipboardError::Read)?);
+                    formats.remove(
+                        files
+                            .replaced_descriptor(&mut read)
+                            .ok_or(ClipboardError::Read)?,
+                    );
                 }
                 return Ok(Self {
                     private: false,
@@ -123,11 +127,10 @@ impl Saved {
                         }
                         block => block?,
                     };
-                    if format == u32::from(CF_HDROP.0) {
-                        files.dropped = dropped_names(&block.copy_initialized()?);
-                    } else if is_named(name, "FileGroupDescriptorW") {
-                        files.described = described_names(&block.copy_initialized()?)
-                            .map(|names| (formats.len(), names));
+                    if is_named(name, "FileGroupDescriptorW") {
+                        files.descriptor = Some((formats.len(), format));
+                    } else if is_named(name, "FileGroupDescriptor") {
+                        files.ansi_descriptor = true;
                     }
                     let bytes = block.copy_opaque()?;
                     (SavedFormat::Global { format, bytes }, block.size)
@@ -151,18 +154,29 @@ impl Saved {
 #[derive(Default)]
 struct CopiedFiles {
     contents_unread: bool,
-    /// `CF_HDROP` 경로들의 파일 이름.
-    dropped: Option<Vec<Vec<u16>>>,
-    /// 저장한 `FileGroupDescriptorW`의 위치와 거기 적힌 이름.
-    described: Option<(usize, Vec<Vec<u16>>)>,
+    /// 저장한 `FileGroupDescriptorW`의 위치와 형식 번호.
+    descriptor: Option<(usize, u32)>,
+    /// 이름을 대조하지 않는 ANSI 설명자도 있다.
+    ansi_descriptor: bool,
 }
 
 impl CopiedFiles {
     /// 경로 목록이 같은 파일을 대신하면, 내용 없이는 쓸 수 없는 설명자의 위치를 돌려준다.
-    fn replaced_descriptor(&self) -> Option<usize> {
-        let (descriptor, described) = self.described.as_ref()?;
-        let dropped = self.dropped.as_ref()?;
-        (!dropped.is_empty() && dropped == described).then_some(*descriptor)
+    fn replaced_descriptor(
+        &self,
+        mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
+    ) -> Option<usize> {
+        if self.ansi_descriptor {
+            return None;
+        }
+        let (index, format) = self.descriptor?;
+        let mut bytes = |format| {
+            let block = read(format, isize::MAX as usize).ok()?;
+            block.copy_initialized().ok()
+        };
+        let dropped = dropped_names(&bytes(CF_HDROP.0.into())?)?;
+        let described = described_names(&bytes(format)?)?;
+        (!dropped.is_empty() && dropped == described).then_some(index)
     }
 }
 
@@ -413,9 +427,10 @@ mod tests {
     fn unread_file_contents_need_a_path_for_every_described_file() {
         const FILES: u32 = CF_HDROP.0 as u32;
         // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
-        let [descriptor, contents, other] = unsafe {
+        let [descriptor, ansi_descriptor, contents, other] = unsafe {
             [
                 RegisterClipboardFormatW(w!("FileGroupDescriptorW")),
+                RegisterClipboardFormatW(w!("FileGroupDescriptor")),
                 RegisterClipboardFormatW(w!("FileContents")),
                 RegisterClipboardFormatW(w!("ExileGpuiTestFormat")),
             ]
@@ -430,8 +445,10 @@ mod tests {
                 MAX_PUBLIC_BYTES,
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
-                    let (_, memory) = memory.iter().find(|(id, _)| *id == format).unwrap();
-                    let memory = memory.as_ref().ok_or(ClipboardError::Read)?;
+                    let memory = memory.iter().find(|(id, _)| *id == format);
+                    let memory = memory
+                        .and_then(|(_, memory)| memory.as_ref())
+                        .ok_or(ClipboardError::Read)?;
                     // SAFETY: 시험이 캡처가 끝날 때까지 할당을 소유한다.
                     unsafe { Block::lock(**memory, remaining) }
                 },
@@ -507,6 +524,12 @@ mod tests {
                 (descriptor, Some(described(&names))),
                 (contents, None),
                 (other, None),
+            ],
+            vec![
+                (FILES, Some(dropped(&two, true))),
+                (descriptor, Some(described(&names))),
+                (ansi_descriptor, Some(vec![1])),
+                (contents, None),
             ],
         ] {
             assert!(matches!(capture(&listed), Err(ClipboardError::Read)));
