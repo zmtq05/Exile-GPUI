@@ -17,7 +17,10 @@ use windows::{
 
 const CLASS: PCWSTR = w!("ExileGpuiStartupProgress");
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0);
-const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0);
+/// The window never takes focus, so the taskbar button is the only way back once a game covers it.
+const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0 | WS_EX_APPWINDOW.0);
+/// The icon resource that `crates/app/build.rs` embeds in the executable.
+const ICON_ID: usize = 101;
 const TIMER_ID: usize = 1;
 const CANCEL_MESSAGE: u32 = WM_APP + 1;
 
@@ -40,6 +43,7 @@ pub fn run_progress(
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
+            hIcon: LoadIconW(Some(instance), PCWSTR(ICON_ID as *const u16)).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
             lpszClassName: CLASS,
