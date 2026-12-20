@@ -2,6 +2,8 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result};
@@ -238,6 +240,29 @@ pub fn load_launch_pack(
     launch_pack(pack, pack_dir, &exe_dir, home, game, override_dir, false)
 }
 
+/// UTF-8이 아닌 내용만 팩 손상이다. 나머지 읽기 오류는 OS나 다른 프로그램이 막은 경우다.
+/// Windows 공유 위반은 PermissionDenied가 아니라 Uncategorized로 온다.
+fn read_blocked(error: &LoadError) -> bool {
+    matches!(error, LoadError::Io { kind, .. } if *kind != std::io::ErrorKind::InvalidData)
+}
+
+/// 백신 검사처럼 곧 풀리는 잠금은 기다렸다가 다시 읽는다.
+fn load_when_unblocked(
+    pack_dir: &Path,
+    game: Game,
+    mut wait: impl FnMut(Duration),
+) -> Result<DataPack, LoadError> {
+    let mut pack = DataPack::load(pack_dir, game);
+    for delay in [100, 300, 600].map(Duration::from_millis) {
+        if !pack.as_ref().is_err_and(read_blocked) {
+            break;
+        }
+        wait(delay);
+        pack = DataPack::load(pack_dir, game);
+    }
+    pack
+}
+
 pub(crate) fn load_managed_pack(
     home: &Path,
     game: Game,
@@ -246,14 +271,15 @@ pub(crate) fn load_managed_pack(
 ) -> Result<Option<(DataPack, &'static str)>> {
     let exe_dir = executable_directory()?;
     let pack_dir = home.join(paths::datapack_dir_name(game));
-    let mut pack = DataPack::load(&pack_dir, game);
-    if matches!(
-        pack,
-        Err(LoadError::Missing { .. }
-            | LoadError::Io { .. }
-            | LoadError::Parse { .. }
-            | LoadError::Invalid { .. })
-    ) {
+    let mut pack = load_when_unblocked(&pack_dir, game, thread::sleep);
+    let damaged = match &pack {
+        Ok(_) | Err(LoadError::NewerFormat { .. } | LoadError::GameMismatch { .. }) => false,
+        Err(error @ LoadError::Io { .. }) => !read_blocked(error),
+        Err(LoadError::Missing { .. } | LoadError::Parse { .. } | LoadError::Invalid { .. }) => {
+            true
+        }
+    };
+    if damaged {
         log::warn!("데이터 팩이 손상되어 복구합니다");
         match repair() {
             RepairOutcome::Repaired(notice) => {
@@ -370,6 +396,7 @@ pub(super) fn startup_pack_error(
     let folder = paths::datapack_dir_name(game);
     let bundled = exe_dir.join(folder);
     let missing = matches!(error, LoadError::Missing { .. });
+    let blocked = read_blocked(&error);
     let unzip = format!("데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요");
     let advice = match error {
         LoadError::NewerFormat { .. } => {
@@ -382,9 +409,7 @@ pub(super) fn startup_pack_error(
         } if override_dir.is_some() => {
             "[paths] datapack_dir 경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요".to_owned()
         }
-        // UTF-8이 아닌 내용만 팩 교체 대상이다. 나머지는 OS가 읽기를 막은 경우다.
-        // Windows 공유 위반은 PermissionDenied가 아니라 Uncategorized로 온다.
-        LoadError::Io { kind, .. } if kind != std::io::ErrorKind::InvalidData => {
+        _ if blocked => {
             "백신이나 다른 프로그램이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 실행하세요"
                 .to_owned()
         }
@@ -721,6 +746,53 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(!previous.exists());
+    }
+
+    #[test]
+    fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let home = tempfile::tempdir().unwrap();
+        let live = home.path().join(paths::datapack_dir_name(Game::Poe1));
+        let previous = live.with_extension("prev");
+        copy_dir(&fixture, &live);
+        copy_dir(&fixture, &previous);
+        let names = live.join("game/names.json");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&names)
+            .unwrap();
+        let mut notices = Vec::new();
+        let calls = std::cell::Cell::new(0);
+        let error = load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
+            calls.set(calls.get() + 1);
+            RepairOutcome::Failed
+        })
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert_eq!(calls.get(), 0, "잠긴 팩을 손상으로 처리했습니다");
+        assert!(text.contains("백신이나 다른 프로그램"), "{text}");
+        assert!(previous.is_dir());
+
+        let mut lock = Some(lock);
+        let mut waits = 0;
+        load_when_unblocked(&live, Game::Poe1, |_| {
+            waits += 1;
+            drop(lock.take());
+        })
+        .unwrap();
+        assert_eq!(waits, 1);
+
+        fs::write(&names, [0xff]).unwrap();
+        load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
+            calls.set(calls.get() + 1);
+            RepairOutcome::Failed
+        })
+        .unwrap_err();
+        assert_eq!(calls.get(), 1, "UTF-8이 아닌 파일은 손상입니다");
     }
 
     #[test]
