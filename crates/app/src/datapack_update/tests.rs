@@ -19,8 +19,9 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         UI::WindowsAndMessaging::{
-            FindWindowExW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-            IsWindowVisible, PostMessageW, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            FindWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
+            GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
         },
     },
     core::w,
@@ -962,6 +963,13 @@ fn install_phase_retitles_the_download_window_and_keeps_cancel() {
             let _done = SignalDone(&done);
             let window = wait_for_progress_window();
             assert_eq!(window_title(window), "PoE1 데이터 팩 다운로드");
+            // SAFETY: Reading the style of a window owned by another thread has no preconditions.
+            let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
+            assert_eq!(
+                style & (WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0),
+                WS_EX_APPWINDOW.0,
+                "진행 창이 작업 표시줄에 나타나지 않습니다"
+            );
             downloaded.store(true, Ordering::Relaxed);
             let deadline = Instant::now() + Duration::from_secs(10);
             while window_title(window) != "PoE1 데이터 팩 설치 중" {
