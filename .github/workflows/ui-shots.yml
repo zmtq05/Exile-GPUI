@@ -61,7 +61,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # 컴파일은 시간 제한 밖에서 끝내 둔다.
       - run: cargo test -p exile-app --test ui_shots --no-run
       - run: tools/ui-shots.sh --timeout 600
