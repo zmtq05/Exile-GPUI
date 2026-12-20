@@ -14,7 +14,7 @@ MAIN_PUSH_EXPR = "github.event_name == 'push' && github.ref == 'refs/heads/main'
 
 
 def rust_cache_save_ifs(text):
-    """Return {job_id: save_if_value_or_None} for jobs using Swatinem/rust-cache."""
+    """Return {job_id: [save_if_value_or_None, ...]} for jobs using Swatinem/rust-cache."""
     lines = text.splitlines()
     jobs = {}
     in_jobs = False
@@ -48,11 +48,28 @@ def rust_cache_save_ifs(text):
                         if sm:
                             save_if = sm.group(1)
                     j += 1
-                jobs[job] = save_if
+                jobs.setdefault(job, []).append(save_if)
                 i = j
                 continue
         i += 1
     return jobs
+
+
+def workflow_env(text):
+    """Return active key-value pairs from the top-level workflow `env:` block."""
+    env = {}
+    in_env = False
+    for line in text.splitlines():
+        if line == "env:":
+            in_env = True
+            continue
+        if in_env:
+            if line and not line[0].isspace() and not line.startswith("#"):
+                break
+            m = re.match(r"^  ([A-Za-z0-9_]+):\s*(.+?)\s*$", line)
+            if m:
+                env[m.group(1)] = m.group(2)
+    return env
 
 
 class CiPolicyTest(unittest.TestCase):
@@ -187,7 +204,7 @@ class CiPolicyTest(unittest.TestCase):
         ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertEqual(
             rust_cache_save_ifs(ci_text),
-            {"windows": main_push_save, "windows-release": None, "ubuntu": main_push_save},
+            {"windows": [main_push_save], "windows-release": [None], "ubuntu": [main_push_save]},
         )
         self.assertRegex(
             ci_text,
@@ -195,16 +212,31 @@ class CiPolicyTest(unittest.TestCase):
         )
 
         ui_shots_text = (WORKFLOWS / "ui-shots.yml").read_text(encoding="utf-8")
-        self.assertEqual(rust_cache_save_ifs(ui_shots_text), {"linux": main_push_save})
+        self.assertEqual(rust_cache_save_ifs(ui_shots_text), {"linux": [main_push_save]})
 
         release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-        self.assertEqual(rust_cache_save_ifs(release_text), {"windows": "false"})
-        self.assertIn("CARGO_PROFILE_DEV_DEBUG: line-tables-only", release_text)
+        self.assertEqual(rust_cache_save_ifs(release_text), {"windows": ["false"]})
+        ci_dev_debug = workflow_env(ci_text).get("CARGO_PROFILE_DEV_DEBUG")
+        release_dev_debug = workflow_env(release_text).get("CARGO_PROFILE_DEV_DEBUG")
+        self.assertTrue(ci_dev_debug)
+        self.assertEqual(release_dev_debug, ci_dev_debug)
 
     def test_rust_cache_policy_rejects_missing_save_if(self):
         ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         without_save_if = re.sub(r"^\s+save-if:.*\n", "", ci_text, flags=re.MULTILINE)
         self.assertEqual(
             rust_cache_save_ifs(without_save_if),
-            {"windows": None, "windows-release": None, "ubuntu": None},
+            {"windows": [None], "windows-release": [None], "ubuntu": [None]},
         )
+        duplicated = ci_text.replace(
+            "      - uses: Swatinem/rust-cache@",
+            "      - uses: Swatinem/rust-cache@deadbeef\n      - uses: Swatinem/rust-cache@",
+            1,
+        )
+        self.assertEqual(rust_cache_save_ifs(duplicated)["windows"][0], None)
+        commented_env = re.sub(
+            r"^  (CARGO_PROFILE_DEV_DEBUG:.*)$", r"  # \1",
+            (WORKFLOWS / "release.yml").read_text(encoding="utf-8"),
+            flags=re.MULTILINE,
+        )
+        self.assertIsNone(workflow_env(commented_env).get("CARGO_PROFILE_DEV_DEBUG"))
