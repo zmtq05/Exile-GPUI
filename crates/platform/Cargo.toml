@@ -52,6 +52,7 @@ windows = { workspace = true, features = [
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true
 windows = { workspace = true, features = [
     "Win32_System_Registry",
     "Win32_System_StationsAndDesktops",
