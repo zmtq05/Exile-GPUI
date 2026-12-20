@@ -58,6 +58,7 @@ use crate::{
     dirs::AppDirs,
     logging,
     omni::{self, MenuState, TemplateCache, TemplateUpdate},
+    overlay::open_startup_window,
     paste::PasteOutcome,
     restart,
     save_queue::{SaveQueue, SaveTracker},
@@ -750,6 +751,7 @@ pub fn run() -> Result<()> {
                     source.clone(),
                     settings,
                     settings_notices,
+                    open_startup_window,
                     |source, datapack_dir| {
                         let (worker, control, events) = pack_startup::spawn_prepare(
                             source,
@@ -762,8 +764,8 @@ pub fn run() -> Result<()> {
                 )
                 .await;
                 let launched = match ready {
-                    Ok(Some(ready)) => {
-                        let window = ready.window;
+                    Ok(Some(mut ready)) => {
+                        let window = ready.window.take();
                         let launched = cx.update(|cx| {
                             launch(
                                 cx,
@@ -777,7 +779,7 @@ pub fn run() -> Result<()> {
                             )
                         });
                         if let Some(window) = window {
-                            let _ = window.update(cx, |_, window, _| window.remove_window());
+                            window.close(cx);
                         }
                         launched.map(Some)
                     }

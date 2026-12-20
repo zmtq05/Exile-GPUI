@@ -8,7 +8,10 @@ use gpui::{
 
 use super::{
     theme::*,
-    widgets::{ButtonKind, button, is_action_click},
+    widgets::{
+        ButtonKind, button, close_button, is_action_click, overlay_header, overlay_panel,
+        panel_footer,
+    },
 };
 use crate::copy;
 
@@ -49,7 +52,7 @@ impl StartupWindow {
         let side = |base: u32| (base * u32::from(font_size)).div_ceil(FONT_SIZE as u32);
         PhysicalSize {
             width: side(480),
-            height: side(230),
+            height: side(200),
         }
     }
 
@@ -171,38 +174,32 @@ impl Render for StartupWindow {
                 )
             }
         };
+        let inputs = self.inputs.clone();
+        let header = overlay_header(title, None, theme, scale)
+            .child(div().flex_1())
+            .child(close_button(
+                "startup-close",
+                move |_, _, _| {
+                    let _ = inputs.try_send(StartupInput::Close);
+                },
+                theme,
+                scale,
+            ));
+        let body = body
+            .id("startup-body")
+            .flex_1()
+            .min_h_0()
+            .p(theme.px(14., scale))
+            .overflow_y_scroll();
+        let footer = panel_footer(theme, scale)
+            .justify_end()
+            .gap(theme.px(GAP, scale))
+            .children(buttons);
+        // 안내문은 오버레이 불투명도와 관계없이 읽혀야 한다.
         div()
             .size_full()
-            .flex()
-            .flex_col()
-            .gap(theme.px(12., scale))
-            .p(theme.px(18., scale))
             .bg(BACKGROUND)
-            .font(theme.font())
-            .text_size(theme.px(FONT_SIZE, scale))
-            .text_color(BODY_TEXT)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(theme.px(TEXT_LG, scale))
-                    .text_color(BONE)
-                    .child(title),
-            )
-            .child(
-                body.id("startup-body")
-                    .debug_selector(|| "startup-body".into())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll(),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .justify_end()
-                    .gap(theme.px(GAP, scale))
-                    .children(buttons),
-            )
+            .child(overlay_panel(header, body, Some(footer), theme, scale).size_full())
     }
 }
 

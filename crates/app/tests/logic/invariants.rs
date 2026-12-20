@@ -447,12 +447,12 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
 
     found.sort();
     let expected = vec![
-        ("crates/app/src/overlay.rs".to_string(), 2),
+        ("crates/app/src/overlay.rs".to_string(), 1),
         ("crates/platform/src/window.rs".to_string(), 2),
     ];
     assert_eq!(
         found, expected,
-        "only overlay::{{open_hidden, open_startup_window}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
@@ -465,12 +465,9 @@ fn overlay_window_kinds_and_win32_style_invariants() {
     for file in &app_files {
         let rel = rel_path(&root, file);
         let code = strip_comments_strings_and_tests(&fs::read_to_string(file).unwrap());
-        // 시작 창은 본 UI보다 먼저 떴다 닫히고, 게임에 가려지면 작업 표시줄로만 찾을 수 있다.
-        let normal = usize::from(rel == "crates/app/src/overlay.rs");
         assert!(
-            code.matches("WindowKind::Normal").count() == normal
-                && !code.contains("WindowKind::Floating"),
-            "{rel}: all windows except overlay::open_startup_window must use WindowKind::PopUp to avoid exposing taskbar over fullscreen game"
+            !code.contains("WindowKind::Normal") && !code.contains("WindowKind::Floating"),
+            "{rel}: all windows must use WindowKind::PopUp to avoid exposing taskbar over fullscreen game"
         );
         if rel.starts_with("crates/app/src/ui/") && rel != "crates/app/src/ui/text_input.rs" {
             assert!(
