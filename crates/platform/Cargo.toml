@@ -50,3 +50,10 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = [
+    "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
+    "Win32_UI_Shell_Common",
+] }
