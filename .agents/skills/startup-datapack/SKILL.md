@@ -48,13 +48,13 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config .agents/skills/start
 ## Cancel and commit
 
 - Cancellation stays available during download, extraction, and validation. Just before the first disk rename, the worker atomically claims the commit state. A cancellation that wins first prevents the swap.
-- Once commit starts, button clicks and window-close requests cannot claim cancellation. `UpdateControl::cancel` then returns false and the startup window keeps showing the run until it finishes.
+- Once commit starts, button clicks and window-close requests cannot claim cancellation. `UpdateControl::cancel` then returns false. The swap finishes, and startup still exits because the user closed the window.
 - TLC passes all configured invariants with `AllowLateCancel = FALSE`. Set `AllowLateCancel = TRUE` in a scratch config to reproduce the `NoSuccessAfterCancelOrFailure` violation. Manual click timing at the swap boundary [미검증].
 
 ## Bounds and Exclusions
 
 - **Verified:** All interleavings of cold/settings-restart/switch-restart handoff, parent wait exit/timeout/error, single-instance lock acquired/busy/error, all 6 initial managed `(live, prev)` disk states (`missing`/`valid`/`damaged` x `missing`/`valid`), `has_user_pack` backup restore, the install worker racing the startup window's Cancel, atomic swap/displace/rollback (including `had_previous` -> `staging.keep()`), single download budget per attempt across `first_install` and `repair`, Retry and Quit on the failure screen, and main UI launch vs `startup_error`.
-- **Not covered:** `apply_staged` and background staging, waiting for a locked pack file, unmanaged packs (bundled beside exe or `[paths] datapack_dir`), Windows PID reuse during `OpenProcess`, ZIP-slip/SHA-256 validation internals, `restore_loadable_backup`'s own double-rename `trash.keep()` branch, OS filesystem rename atomicity, and post-launch coordinator lifecycle.
+- **Not covered:** `apply_staged` and background staging, waiting for a locked pack file, inputs queued on an earlier startup screen, startup-window creation errors, unmanaged packs (bundled beside exe or `[paths] datapack_dir`), Windows PID reuse during `OpenProcess`, ZIP-slip/SHA-256 validation internals, `restore_loadable_backup`'s own double-rename `trash.keep()` branch, OS filesystem rename atomicity, and post-launch coordinator lifecycle.
 - **Diagram:** `spec/view.mjs` folds internal states and hides secondary exit shortcuts. TLC explores the underlying transitions.
 
 ## Interpreting Failures & Updating

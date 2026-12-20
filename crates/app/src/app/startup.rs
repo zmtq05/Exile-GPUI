@@ -21,7 +21,7 @@ pub(crate) use crate::dirs::startup_game;
 pub use crate::startup_messages::PublicStartupError;
 pub(crate) use crate::startup_messages::{settings_save_error, state_recovery_notice};
 use crate::{
-    datapack_update::RepairOutcome,
+    datapack_update::{RepairOutcome, needs_newer_app},
     dirs::{AppDirs, migrate_legacy_poe1},
     save_queue::{SaveQueue, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
@@ -287,6 +287,7 @@ pub(crate) fn load_managed_pack(
                 pack = DataPack::load(&pack_dir, game);
             }
             RepairOutcome::Cancelled => return Ok(None),
+            RepairOutcome::NeedsNewerApp => return Err(needs_newer_app()),
             RepairOutcome::Failed => {}
         }
     }

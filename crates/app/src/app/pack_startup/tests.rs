@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::VecDeque, fs, path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    fs,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use exile_core::{game::Game, paths::datapack_dir_name};
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
@@ -11,12 +17,16 @@ type Attempt = (String, Arc<UpdateControl>, Events);
 
 /// `prepare`가 시작한 시도마다 작업 스레드 대신 테스트가 사건을 보낸다.
 #[derive(Clone, Default)]
-struct Attempts(Rc<RefCell<VecDeque<Attempt>>>);
+struct Attempts(Rc<RefCell<VecDeque<Attempt>>>, Rc<Cell<bool>>);
 
 impl Attempts {
     fn next(&self, cx: &mut TestAppContext) -> Attempt {
         cx.run_until_parked();
         self.0.borrow_mut().pop_front().expect("시작한 시도")
+    }
+
+    fn fail_next_at_once(&self) {
+        self.1.set(true);
     }
 
     fn none(&self) -> bool {
@@ -56,6 +66,9 @@ fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
             |_, datapack_dir| {
                 let control = Arc::new(UpdateControl::new().0);
                 let (sender, events) = async_channel::unbounded();
+                if recorded.1.take() {
+                    sender.try_send(failure("즉시 실패")).unwrap();
+                }
                 recorded
                     .0
                     .borrow_mut()
@@ -272,4 +285,79 @@ fn only_an_untouched_managed_pack_is_checked_for_updates() {
         .unwrap()
         .unwrap();
     assert!(!configured.check_for_update);
+}
+
+async fn failed_once(
+    cx: &mut TestAppContext,
+    home: &Path,
+) -> (Outcome, Attempts, Arc<UpdateControl>, Events) {
+    let (task, attempts) = start(cx, home);
+    let (_, _, events) = attempts.next(cx);
+    events.try_send(failure("첫 실패")).unwrap();
+    click(cx, "startup-retry");
+    let (_, control, events) = attempts.next(cx);
+    (task, attempts, control, events)
+}
+
+#[gpui::test]
+async fn closing_a_silent_retry_ends_startup_whatever_the_worker_returns(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    for result in [prepared as fn() -> PackEvent, || failure("늦은 실패")] {
+        let (task, attempts, control, events) = failed_once(cx, home.path()).await;
+        window(cx).simulate_close();
+        cx.run_until_parked();
+        assert!(!control.cancel(), "작업에 취소를 이미 전했다");
+        assert!(!task.is_ready(), "작업이 끝나기 전에 나갔다");
+
+        events.try_send(result()).unwrap();
+        cx.run_until_parked();
+
+        assert!(task.is_ready(), "종료했는데 시작 창이 남았다");
+        assert!(task.await.unwrap().is_none());
+        assert!(attempts.none());
+        for window in cx.windows() {
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+#[gpui::test]
+async fn a_second_retry_click_does_not_answer_the_next_failure(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (_task, attempts) = start(cx, home.path());
+    let (_, _, events) = attempts.next(cx);
+    events.try_send(failure("첫 실패")).unwrap();
+
+    // 다음 시도의 실패와 두 번째 클릭이 같은 차례에 도착한다.
+    attempts.fail_next_at_once();
+    let mut view = window(cx);
+    let center = view.debug_bounds("startup-retry").unwrap().center();
+    view.update(|window, cx| {
+        for _ in 0..2 {
+            for event in [
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position: center,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position: center,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+            ] {
+                window.dispatch_event(event, cx);
+            }
+        }
+    });
+
+    attempts.next(cx);
+    assert!(
+        attempts.none(),
+        "한 화면의 두 번째 클릭이 세 번째 시도를 시작했다"
+    );
+    assert!(shows(cx, "startup-retry"));
 }
