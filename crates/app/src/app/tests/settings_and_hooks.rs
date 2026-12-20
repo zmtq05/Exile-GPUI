@@ -521,6 +521,13 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
                 }
             })
         });
+        // 설정 파일이 없는 PC에서도 위 필터를 거치게 한다.
+        view.update(&mut app, |_, cx| {
+            cx.emit(SettingsEvent::GameKeysRead {
+                game: exile_core::game::Game::Poe1,
+                keys: Default::default(),
+            });
+        });
         let mut async_app = app.to_async();
         let mut host = RecordingSettings(
             Vec::new(),
