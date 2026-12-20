@@ -1,0 +1,91 @@
+name: Codex review publisher
+run-name: Codex review pickup ${{ github.event.workflow_run.id }} at ${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows: [Codex review outbox]
+    types: [completed]
+    branches: [review-outbox]
+
+permissions: {}
+
+concurrency:
+  group: codex-review-publisher
+  queue: max
+
+env:
+  EXILE_REVIEW_PRODUCER_ID: ${{ vars.EXILE_REVIEW_PRODUCER_ID }}
+  EXILE_REVIEW_PUBLISH_ENABLED: ${{ vars.EXILE_REVIEW_PUBLISH_ENABLED }}
+
+jobs:
+  validate:
+    if: >-
+      github.repository == 'zmtq05/Exile-GPUI'
+      && github.repository_id == '1485015483'
+      && github.ref == 'refs/heads/main'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      operation: ${{ steps.validate.outputs.operation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/codex_review_publisher.py validate
+
+  app:
+    needs: validate
+    if: >-
+      needs.validate.outputs.operation == 'verify-app'
+      || (needs.validate.outputs.operation == 'publish' && vars.EXILE_REVIEW_PUBLISH_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    environment:
+      name: codex-review-publisher
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate App configuration
+        env:
+          EXILE_REVIEW_OPERATION: ${{ needs.validate.outputs.operation }}
+          EXILE_REVIEW_APP_ID: ${{ vars.EXILE_REVIEW_APP_ID }}
+          EXILE_REVIEW_APP_BOT_LOGIN: ${{ vars.EXILE_REVIEW_APP_BOT_LOGIN }}
+          EXILE_REVIEW_APP_INSTALLATION_ID: ${{ vars.EXILE_REVIEW_APP_INSTALLATION_ID }}
+        run: python3 -B .github/scripts/codex_review_publisher.py check-app
+      - name: Mint review token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.EXILE_REVIEW_APP_ID }}
+          private-key: ${{ secrets.EXILE_REVIEW_APP_PRIVATE_KEY }}
+          owner: zmtq05
+          repositories: Exile-GPUI
+          permission-pull-requests: ${{ needs.validate.outputs.operation == 'publish' && 'write' || 'read' }}
+      - name: Verify App scope or publish neutral review
+        env:
+          EXILE_REVIEW_OPERATION: ${{ needs.validate.outputs.operation }}
+          EXILE_REVIEW_APP_ID: ${{ vars.EXILE_REVIEW_APP_ID }}
+          EXILE_REVIEW_APP_BOT_LOGIN: ${{ vars.EXILE_REVIEW_APP_BOT_LOGIN }}
+          EXILE_REVIEW_APP_INSTALLATION_ID: ${{ vars.EXILE_REVIEW_APP_INSTALLATION_ID }}
+          GH_TOKEN: ${{ github.token }}
+          EXILE_REVIEW_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          EXILE_REVIEW_MINTED_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          EXILE_REVIEW_MINTED_INSTALLATION_ID: ${{ steps.app-token.outputs.installation-id }}
+        run: python3 -B .github/scripts/codex_review_publisher.py app
