@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, anyhow};
 use exile_core::{datapack::DataPack, datapack::manifest::ManifestError, settings::Settings};
 use exile_platform::instance::{open_folder, open_url};
 use futures::future::{Either, select};
-use gpui::{App, AsyncApp};
+use gpui::AsyncApp;
 
 use super::startup::{PublicStartupError, load_launch_pack, load_managed_pack, load_settings};
 use crate::{
@@ -144,7 +144,7 @@ struct Screen<O> {
 impl<O> Screen<O>
 where
     O: FnMut(
-        &mut App,
+        &mut AsyncApp,
         StartupWindow,
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
@@ -157,7 +157,10 @@ where
         }
         let view = StartupWindow::new(self.source.game, state, self.sender.clone());
         let closes = self.sender.clone();
-        self.window = Some(cx.update(|cx| (self.open)(cx, view, closes))?);
+        self.window = Some(
+            (self.open)(cx, view, closes)
+                .context(PublicStartupError("시작 창을 표시하지 못했습니다".into()))?,
+        );
         Ok(())
     }
 }
@@ -169,7 +172,7 @@ pub(super) async fn prepare(
     mut settings: Settings,
     mut settings_notices: Vec<UiNotice>,
     open: impl FnMut(
-        &mut App,
+        &mut AsyncApp,
         StartupWindow,
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
@@ -242,7 +245,11 @@ pub(super) async fn prepare(
         if let StartupState::Failed { message, .. } = &failed {
             log::error!("{message}");
         }
-        screen.show(cx, failed)?;
+        if let Err(window_error) = screen.show(cx, failed) {
+            // 버튼을 누를 창이 없으면 이유를 오류 대화상자로 알리고 끝낸다.
+            log::error!("시작 창 표시 실패: {window_error:#}");
+            return Err(error);
+        }
         loop {
             match inputs.recv().await.context("시작 창 입력이 끊겼습니다")? {
                 StartupInput::Close => return Ok(None),

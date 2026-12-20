@@ -12,7 +12,7 @@ use exile_core::{
 use exile_platform::window::{self, WindowMode};
 use exile_platform::{Hwnd, capture};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Render, TitlebarOptions, Window,
+    App, AppContext as _, AsyncApp, Bounds, Context, Render, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
     size,
 };
@@ -553,15 +553,17 @@ fn hidden_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
 }
 
 /// 본 UI보다 먼저 뜨는 창. 다른 오버레이처럼 게임 전경과 작업 표시줄을 건드리지 않고 게임 위에 보인다.
-/// 닫기는 입력으로만 전하고 창은 그대로 둔다.
+/// 닫기는 입력으로만 전하고 창은 그대로 둔다. 시작 흐름이 이 창의 입력을 기다리므로, 보이지 못하면
+/// 창을 닫고 오류를 돌려준다. `near`는 같은 모니터에 띄울 게임 창이다.
 pub(crate) fn open_startup_window(
-    cx: &mut App,
+    cx: &mut AsyncApp,
     view: StartupWindow,
     inputs: async_channel::Sender<StartupInput>,
+    near: Option<Hwnd>,
 ) -> Result<OverlayWindow<StartupWindow>> {
-    let (area, scale) = window::settings_work_area(None)?;
+    let (area, scale) = window::settings_work_area(near)?;
     let PhysicalSize { width, height } =
-        StartupWindow::physical_size(cx.global::<Theme>().font_size);
+        StartupWindow::physical_size(cx.update(|cx| cx.global::<Theme>().font_size));
     let rect = clamp_into(
         PhysicalRect {
             x: area.x + (area.width.saturating_sub(width) / 2) as i32,
@@ -571,20 +573,25 @@ pub(crate) fn open_startup_window(
         },
         area,
     );
-    open_overlay(
-        cx,
-        WindowMode::Interactive,
-        rect,
-        scale,
-        true,
-        |window, cx| {
+    let opened = cx.update(|cx| {
+        open_hidden_overlay(cx, rect, scale, |window, cx| {
             window.on_window_should_close(cx, move |_, _| {
                 let _ = inputs.try_send(StartupInput::Close);
                 false
             });
             view
-        },
-    )
+        })
+    })?;
+    let hwnd = opened.hwnd();
+    let shown = adopt_overlay(hwnd, WindowMode::Interactive).and_then(|()| {
+        place_overlay_and_measure(hwnd, rect);
+        Ok(window::try_show(hwnd)?)
+    });
+    if let Err(error) = shown {
+        opened.close(cx);
+        return Err(error);
+    }
+    Ok(opened)
 }
 
 #[expect(
