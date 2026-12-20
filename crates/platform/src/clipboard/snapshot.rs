@@ -8,7 +8,7 @@ use windows::Win32::System::Ole::{
 };
 use windows::core::Owned;
 
-use super::win32::{Block, Clipboard, ClipboardMemory, allocate, next_format, read_emf};
+use super::win32::{Block, Clipboard, ClipboardMemory, allocate, next_format, present, read_emf};
 use super::{ClipboardError, MAX_PUBLIC_BYTES, Saved, holds_private_content, sequence};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -16,6 +16,31 @@ enum CopyMethod {
     Global,
     Emf,
     Skip,
+}
+
+fn is_named(registered_name: &[u16], names: &[&str]) -> bool {
+    names.iter().any(|name| {
+        name.len() == registered_name.len()
+            && registered_name
+                .iter()
+                .zip(name.bytes())
+                .all(|(&wide, ascii)| {
+                    u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(&ascii))
+                })
+    })
+}
+
+/// 셸의 가상 파일 형식. `FileContents`는 파일 번호를 지정해 OLE로만 받을 수 있어 탐색기가
+/// 알리더라도 `GetClipboardData`는 실패한다. 설명자는 내용 없이는 쓸 수 없어 함께 다룬다.
+fn is_virtual_file(registered_name: &[u16]) -> bool {
+    is_named(
+        registered_name,
+        &[
+            "FileContents",
+            "FileGroupDescriptor",
+            "FileGroupDescriptorW",
+        ],
+    )
 }
 
 fn copy_method(format: u32, registered_name: &[u16]) -> CopyMethod {
@@ -26,15 +51,7 @@ fn copy_method(format: u32, registered_name: &[u16]) -> CopyMethod {
         CF_UNICODETEXT | CF_DIB | CF_DIBV5 | CF_HDROP | CF_RIFF | CF_WAVE | CF_SYLK | CF_DIF
         | CF_TIFF | CF_PENDATA => CopyMethod::Global,
         CLIPBOARD_FORMAT(0xc000..=0xffff) => {
-            if ["DataObject", "Ole Private Data"].iter().any(|name| {
-                name.len() == registered_name.len()
-                    && registered_name
-                        .iter()
-                        .zip(name.bytes())
-                        .all(|(&wide, ascii)| {
-                            u8::try_from(wide).is_ok_and(|byte| byte.eq_ignore_ascii_case(&ascii))
-                        })
-            }) {
+            if is_named(registered_name, &["DataObject", "Ole Private Data"]) {
                 CopyMethod::Skip
             } else {
                 CopyMethod::Global
@@ -79,11 +96,19 @@ impl Saved {
         if holds_private_content()? {
             return Ok(Self::private());
         }
-        Self::capture_public(MAX_PUBLIC_BYTES, next_format, Block::read)
+        Self::capture_public(
+            MAX_PUBLIC_BYTES,
+            present(CF_HDROP.0.into()),
+            next_format,
+            Block::read,
+        )
     }
 
+    /// 실제 파일 목록이 있으면 그것으로 붙여넣을 수 있으므로 가상 파일 형식은 건너뛴다.
+    /// 가상 파일만 있으면 되돌릴 수 없으므로 읽기 실패로 거부한다.
     fn capture_public(
         mut remaining: usize,
+        has_file_list: bool,
         mut next: impl FnMut(u32) -> Result<u32, ClipboardError>,
         mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
     ) -> Result<Self, ClipboardError> {
@@ -105,6 +130,9 @@ impl Saved {
             } else {
                 &[]
             };
+            if has_file_list && is_virtual_file(name) {
+                continue;
+            }
             let (saved, size) = match copy_method(format, name) {
                 CopyMethod::Global => {
                     let block = read(format, remaining)?;
@@ -147,7 +175,9 @@ impl SavedFormat {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
     use windows::Win32::System::Memory::GlobalSize;
+    use windows::core::w;
 
     use super::*;
 
@@ -237,6 +267,7 @@ mod tests {
             let mut formats = [FILES, IGNORED, TEXT].into_iter();
             Saved::capture_public(
                 limit,
+                true,
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
                     let handle = match format {
@@ -280,6 +311,7 @@ mod tests {
             let mut reads = Vec::new();
             let result = Saved::capture_public(
                 MAX_PUBLIC_BYTES,
+                false,
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
                     reads.push(format);
@@ -293,5 +325,44 @@ mod tests {
             assert!(matches!(result, Err(ClipboardError::Read)));
             assert_eq!(reads, listed);
         }
+    }
+
+    #[test]
+    fn unreadable_virtual_files_are_skipped_only_beside_a_real_file_list() {
+        const FILES: u32 = CF_HDROP.0 as u32;
+        // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
+        let [descriptor, contents] = unsafe {
+            [
+                RegisterClipboardFormatW(w!("FileGroupDescriptorW")),
+                RegisterClipboardFormatW(w!("FileContents")),
+            ]
+        };
+        let memory = allocate(b"test file block\0").unwrap();
+        let capture = |listed: &[u32]| {
+            let mut formats = listed.iter().copied();
+            Saved::capture_public(
+                MAX_PUBLIC_BYTES,
+                listed.contains(&FILES),
+                |_| Ok(formats.next().unwrap_or_default()),
+                |format, remaining| {
+                    if format == contents {
+                        return Err(ClipboardError::Read);
+                    }
+                    // SAFETY: 시험이 캡처가 끝날 때까지 할당을 소유한다.
+                    unsafe { Block::lock(*memory, remaining) }
+                },
+            )
+        };
+        for listed in [[FILES, descriptor, contents], [contents, descriptor, FILES]] {
+            let saved = capture(&listed).unwrap();
+            assert!(matches!(
+                saved.formats[..],
+                [SavedFormat::Global { format: FILES, .. }]
+            ));
+        }
+        assert!(matches!(
+            capture(&[descriptor, contents]),
+            Err(ClipboardError::Read)
+        ));
     }
 }
