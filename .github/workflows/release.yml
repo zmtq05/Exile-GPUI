@@ -26,6 +26,9 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # 태그 릴리스·수동 예행연습이 별도 캐시를 쌓아 main 캐시를 밀어내지 않게 읽기만 한다.
+          save-if: false
       - name: Resolve version
         id: version
         shell: pwsh
