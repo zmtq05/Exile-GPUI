@@ -431,21 +431,6 @@ impl Inbox {
         }
     }
 
-    /// 기존 명령을 다 비운 뒤 대기 중이던 결과 한 건을 다음 회차로 넘긴다.
-    fn worker_after_commands(
-        &self,
-        captures: Option<&async_channel::Receiver<(u64, CaptureResult)>>,
-        outcomes: &async_channel::Receiver<PasteOutcome>,
-    ) -> Option<WorkerResult> {
-        if !self.ready.is_empty() || !self.commands.is_empty() {
-            return None;
-        }
-        if let Some((id, result)) = captures.and_then(|rx| rx.try_recv().ok()) {
-            return Some(WorkerResult::Capture { id, result });
-        }
-        outcomes.try_recv().ok().map(WorkerResult::Paste)
-    }
-
     async fn wait(
         &mut self,
         captures: Option<&async_channel::Receiver<(u64, CaptureResult)>>,

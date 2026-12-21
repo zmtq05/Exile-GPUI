@@ -18,7 +18,7 @@ description: "Check the Exile-GPUI Omni copy/capture/hold join, capture routing,
 
 `cdb951c` changed the implementation of two existing promises. It drops the search guard through `close_search` before preparing the chat menu, and updates the active search rectangle via `update_item_menu_rect`. The later `12ebcdf` controls refactor retained separate item and ESC watchers. Gem-link and anoints changes move the out-of-scope outcomes of `decide_by` and do not change the modeled join. `21514e9` adds map rank interaction while retaining the outside-click watcher lifecycle.
 
-캡처 작업자와 결과 수신기는 `Attached`가 함께 보유한다. 명령을 다 처리한 뒤 도착해 있던 작업자 결과 한 건을 `Inbox::worker_after_commands`가 다음 회차에 넘긴다. 다음 회차의 종료·연결 검사 후 결과를 적용한다. 대기 중 명령과 결과가 동시에 준비되면 `Inbox::wait`는 명령부터 꺼낸다. 이 순서와 채널 종료는 Rust의 `commands_arriving_between_turns_do_not_starve_ready_workers`, `worker_results_do_not_reenter_the_command_queue`에서 확인한다. 명령 대기열이 한 번도 비지 않는 경우의 처리 기한은 보장하지 않는다.
+캡처 작업자와 결과 수신기는 `Attached`가 함께 보유한다. 명령을 다 처리한 뒤 도착해 있던 작업자 결과 한 건을 즉시 완료되는 타이머를 받은 `Inbox::wait`가 다음 회차에 넘긴다. 다음 회차의 종료·연결 검사 후 결과를 적용한다. 대기 중 명령과 결과가 동시에 준비되면 `Inbox::wait`는 명령부터 꺼낸다. 이 순서와 채널 종료는 Rust의 `commands_arriving_between_turns_do_not_starve_ready_workers`, `worker_results_do_not_reenter_the_command_queue`에서 확인한다. 명령 대기열이 한 번도 비지 않는 경우의 처리 기한은 보장하지 않는다.
 
 ## Properties
 

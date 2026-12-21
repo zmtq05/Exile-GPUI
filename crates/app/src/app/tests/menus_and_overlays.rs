@@ -11,18 +11,22 @@ fn commands_arriving_between_turns_do_not_starve_ready_workers() {
     send.try_send(MenuInput::SettingsApplied).unwrap();
     capture.try_send((7, CaptureResult::NoMatch)).unwrap();
     paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
-    assert!(
+    let poll = |inbox: &mut Inbox| {
         inbox
-            .worker_after_commands(Some(&captures), &outcomes)
-            .is_none()
-    );
+            .wait(Some(&captures), &outcomes, std::future::ready(()))
+            .now_or_never()
+            .unwrap()
+    };
+    assert!(poll(&mut inbox).is_none());
+    assert!(poll(&mut inbox).is_none());
+    drop(capture);
     for turn in 0..2 {
         assert!(matches!(
             inbox.next(None, || false),
             Some(MenuInput::SettingsApplied)
         ));
         assert!(inbox.next(None, || false).is_none());
-        let selected = inbox.worker_after_commands(Some(&captures), &outcomes);
+        let selected = poll(&mut inbox);
         send.try_send(MenuInput::SettingsApplied).unwrap();
         let result = selected.or_else(|| {
             inbox

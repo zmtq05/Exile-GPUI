@@ -392,7 +392,12 @@ impl Coordinator {
             }
             completed = self
                 .inbox
-                .worker_after_commands(self.attached.as_ref().map(|a| &a.captures), &self.outcomes);
+                .wait(
+                    self.attached.as_ref().map(|a| &a.captures),
+                    &self.outcomes,
+                    std::future::ready(()),
+                )
+                .await;
             self.poll_settings_calibration(cx);
             self.sync_pending_map_tracker_open(cx);
             self.poll_campaign_timer(cx);
