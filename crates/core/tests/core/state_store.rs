@@ -246,64 +246,42 @@ fn atomic_save_removes_temporary_after_rename_failure() {
 }
 
 #[test]
-fn conditional_save_creates_an_absent_file() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    assert_eq!(
-        save_atomic_if_matches(&path, None, b"draft").unwrap(),
-        ConditionalSave::Saved
-    );
-    assert_eq!(fs::read(path).unwrap(), b"draft");
-}
-
-#[test]
-fn conditional_create_preserves_an_external_file() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"external").unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, None, b"draft").unwrap(),
-        ConditionalSave::Stale
-    );
-    assert_eq!(fs::read(path).unwrap(), b"external");
-}
-
-#[test]
-fn conditional_save_replaces_matching_bytes() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"loaded").unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
-        ConditionalSave::Saved
-    );
-    assert_eq!(fs::read(&path).unwrap(), b"draft");
-    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
-}
-
-#[test]
-fn conditional_save_preserves_an_external_edit() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"external").unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
-        ConditionalSave::Stale
-    );
-    assert_eq!(fs::read(path).unwrap(), b"external");
-}
-
-#[test]
-fn conditional_save_does_not_recreate_a_deleted_file() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"loaded").unwrap();
-    fs::remove_file(&path).unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
-        ConditionalSave::Stale
-    );
-    assert!(!path.exists());
+fn conditional_save_respects_external_changes() {
+    use ConditionalSave::{Saved, Stale};
+    let loaded = Some(&b"loaded"[..]);
+    let external = Some(&b"external"[..]);
+    let draft = Some(&b"draft"[..]);
+    for (observed, current, outcome, final_bytes) in [
+        (None, None, Saved, draft),
+        (None, external, Stale, external),
+        (loaded, loaded, Saved, draft),
+        (loaded, external, Stale, external),
+        (loaded, None, Stale, None),
+    ] {
+        let dir = TestDir::new();
+        let path = dir.file();
+        if let Some(bytes) = observed {
+            save_atomic_bytes(&path, bytes).unwrap();
+        }
+        if current != observed {
+            match current {
+                Some(bytes) => save_atomic_bytes(&path, bytes).unwrap(),
+                None => fs::remove_file(&path).unwrap(),
+            }
+        }
+        assert_eq!(
+            save_atomic_if_matches(&path, observed, b"draft").unwrap(),
+            outcome
+        );
+        match final_bytes {
+            Some(bytes) => assert_eq!(fs::read(&path).unwrap(), bytes),
+            None => assert!(!path.exists()),
+        }
+        assert_eq!(
+            fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            usize::from(final_bytes.is_some())
+        );
+    }
 }
 
 fn saving_backup(path: &std::path::Path) -> PathBuf {
