@@ -210,7 +210,6 @@ struct Coordinator {
     model: Entity<SessionModel>,
     presets: PresetState,
     pob_notes: Entity<PobNotesView>,
-    picker: gpui::WeakEntity<GuideSelect>,
     menu: Entity<SearchMenu>,
     calibration: Calibration,
     menu_hwnd: Hwnd,
@@ -663,7 +662,6 @@ pub(super) fn start(
     let lab = LabState::new(&dirs.game_home);
     let build_coordinator = move |hwnds: [Hwnd; 8], tray| Coordinator {
         pob_notes,
-        picker: slot_view.downgrade(),
         _subscriptions: subscriptions,
         dirs,
         app_file,
@@ -708,6 +706,7 @@ pub(super) fn start(
         settings_store,
         app_state,
         windows: Windows {
+            picker: slot_view.downgrade(),
             hwnds,
             notepad_rows: 0,
             quick_note: None,

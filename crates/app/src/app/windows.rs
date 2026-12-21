@@ -337,6 +337,7 @@ pub(super) fn notepad_page_rects(
 }
 
 pub(super) struct Windows {
+    pub(super) picker: gpui::WeakEntity<crate::ui::guide_select::GuideSelect>,
     pub(super) hwnds: [Hwnd; 8],
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
@@ -833,6 +834,7 @@ mod tests {
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), left.into());
         let windows = Windows {
+            picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
             quick_note: None,
             notices: NoticeWindows::default(),

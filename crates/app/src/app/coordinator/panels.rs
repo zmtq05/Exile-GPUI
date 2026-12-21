@@ -441,7 +441,7 @@ impl Coordinator {
                     return !placement_changed[index] || self.windows.place_panel(index, rect);
                 }
                 if index == PANEL_GUIDE_SELECT {
-                    let _ = self.picker.update(cx, |view, cx| {
+                    let _ = self.windows.picker.update(cx, |view, cx| {
                         view.reset_scroll();
                         cx.notify();
                     });
