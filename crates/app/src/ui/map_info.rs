@@ -60,6 +60,12 @@ impl MapRollThresholds {
     }
 }
 
+#[derive(Default)]
+struct PanelSize {
+    limits: Cell<Option<(u32, u32)>>,
+    height: Cell<u32>,
+}
+
 pub struct MapInfoView {
     presets: Vec<crate::presets::PresetChip>,
     thresholds: MapRollThresholds,
@@ -72,8 +78,7 @@ pub struct MapInfoView {
     ranked: Option<RankDigit<&'static str>>,
     preset_revision: u64,
     scroll: ScrollHandle,
-    limits: Option<(u32, u32)>,
-    measured: Rc<Cell<u32>>,
+    size: Rc<PanelSize>,
 }
 
 impl MapInfoView {
@@ -141,8 +146,7 @@ impl MapInfoView {
             ranked: None,
             preset_revision: 0,
             scroll: ScrollHandle::new(),
-            limits: None,
-            measured: Rc::default(),
+            size: Rc::default(),
         }
     }
     pub fn with_thresholds(mut self, thresholds: MapRollThresholds) -> Self {
@@ -802,14 +806,15 @@ impl Render for MapInfoView {
             .flex_shrink_0()
             .w_full()
             .max_h_full()
-            .when_some(self.limits, |panel, (width, max_height)| {
+            .when_some(self.size.limits.get(), |panel, (width, max_height)| {
                 panel
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(max_height as f32, scale))
             });
-        let measured = Rc::clone(&self.measured);
+        let size = Rc::clone(&self.size);
         widgets::measured_viewport(panel, move |panel, _, _| {
-            measured.set(physical_height_ceil(panel.size.height.into(), scale));
+            size.height
+                .set(physical_height_ceil(panel.size.height.into(), scale));
         })
     }
 }
@@ -843,10 +848,9 @@ pub(crate) struct MapInfoWindow {
     _subscription: Subscription,
     rank_hover: Option<u64>,
     watch: Option<ClickWatch>,
-    measured: Rc<Cell<u32>>,
+    size: Rc<PanelSize>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
-    limits: (u32, u32),
     placed: Option<PhysicalRect>,
 }
 
@@ -864,20 +868,19 @@ impl MapInfoWindow {
 
     pub fn open(
         cx: &mut AsyncApp,
-        mut view: MapInfoView,
+        view: MapInfoView,
         client: PhysicalRect,
         scale: f32,
         cursor: Option<PhysicalPoint>,
         hook: Option<Rc<HookHandle>>,
         mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let measured = Rc::clone(&view.measured);
+        let size = Rc::clone(&view.size);
         let mut subscription = None;
-        let (opened, font_size, limits) = cx.update(|cx| {
+        let (opened, font_size) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_size;
             let initial = item_tooltip_rect(client, font_size, max_height(font_size), cursor);
-            let limits = (initial.width, initial.height);
-            view.limits = Some(limits);
+            size.limits.set(Some((initial.width, initial.height)));
             open_hidden_overlay(cx, initial, scale, |window, cx| {
                 let id = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(
@@ -888,10 +891,10 @@ impl MapInfoWindow {
                 ));
                 view
             })
-            .map(|opened| (opened, font_size, limits))
+            .map(|opened| (opened, font_size))
         })?;
         let opened = opened.adopt(cx, WindowMode::Interactive)?;
-        if measured.get() == 0 {
+        if size.height.get() == 0 {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
         }
@@ -904,10 +907,9 @@ impl MapInfoWindow {
             _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
             rank_hover: None,
             watch,
-            measured,
+            size,
             font_size,
             cursor,
-            limits,
             placed: None,
         })
     }
@@ -980,17 +982,13 @@ impl MapInfoWindow {
             self.cursor,
         );
         let limits = (rect.width, rect.height);
-        if self.limits != limits {
-            self.limits = limits;
-            let _ = self.window.handle().update(cx, |view, _, cx| {
-                view.limits = Some(limits);
-                cx.notify();
-            });
+        if self.size.limits.replace(Some(limits)) != Some(limits) {
+            let _ = self.window.handle().update(cx, |_, _, cx| cx.notify());
         }
         let rect = item_tooltip_rect(
             client,
             self.font_size,
-            self.measured.get().min(limits.1),
+            self.size.height.get().min(limits.1),
             self.cursor,
         );
         let hwnd = self.window.hwnd();
