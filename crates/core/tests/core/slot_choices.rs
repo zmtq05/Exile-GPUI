@@ -197,10 +197,16 @@ fn explicit_tree_selection_is_never_replaced_even_when_invalid() {
 }
 
 #[test]
-fn slot_requires_current_version_and_a_tree_selection_list() {
-    let mut json = serde_json::to_value(SlotState::default()).unwrap();
-    json["format_version"] = serde_json::json!(1);
-    assert!(serde_json::from_value::<SlotState>(json).is_err());
+fn slot_rejects_unknown_versions_and_a_null_tree_selection() {
+    for (version, supported) in [(0, false), (1, true), (2, true), (3, false)] {
+        let mut json = serde_json::to_value(SlotState::default()).unwrap();
+        json["format_version"] = serde_json::json!(version);
+        assert_eq!(
+            serde_json::from_value::<SlotState>(json).ok(),
+            supported.then(SlotState::default),
+            "version {version}"
+        );
+    }
     let mut json = serde_json::to_value(SlotState::default()).unwrap();
     json["tree_selection"] = serde_json::Value::Null;
     assert!(serde_json::from_value::<SlotState>(json).is_err());

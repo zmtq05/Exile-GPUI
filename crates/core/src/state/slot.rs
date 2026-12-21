@@ -199,7 +199,7 @@ fn null_as_no_position<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Pro
 
 fn deserialize_slot_format<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     match u32::deserialize(deserializer)? {
-        SLOT_FORMAT => Ok(SLOT_FORMAT),
+        1 | SLOT_FORMAT => Ok(SLOT_FORMAT),
         _ => Err(serde::de::Error::custom("지원하지 않는 슬롯 형식입니다")),
     }
 }

@@ -528,6 +528,32 @@ fn bulk_skill_and_tree_selections_save_once_and_independently() {
 }
 
 #[test]
+fn saved_slot_without_a_tree_selection_selects_every_tree_of_its_pob() {
+    let mut json = serde_json::to_value(SlotState {
+        pob: Some(PobRaw {
+            raw: RAW.into(),
+            imported_at: "synthetic".into(),
+        }),
+        ..starting_slot()
+    })
+    .unwrap();
+    json.as_object_mut().unwrap().remove("tree_selection");
+    let value = serde_json::from_value(json).unwrap();
+    let s = session(
+        BTreeMap::from([(
+            1,
+            Loaded {
+                value,
+                writable: true,
+                notices: Vec::new(),
+            },
+        )]),
+        1,
+    );
+    assert_eq!(s.slot_state(1).unwrap().tree_selection, [true; 9]);
+}
+
+#[test]
 fn mismatched_saved_selections_cannot_be_bulk_changed() {
     let state = SlotState {
         pob: Some(PobRaw {

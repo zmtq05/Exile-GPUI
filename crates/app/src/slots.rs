@@ -7,7 +7,10 @@ use exile_core::{
     guide::{Guide, VisibleStep, validate_acquire_anchors, visible_steps},
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
-    state::{Loaded, SlotState, to_json_bytes, validate_skill_selection, validate_tree_selection},
+    state::{
+        Loaded, SlotState, initial_tree_selection, to_json_bytes, validate_skill_selection,
+        validate_tree_selection,
+    },
 };
 
 use crate::copy::notice;
@@ -472,14 +475,18 @@ impl RuntimeSlot {
         guide_enabled: bool,
         notices: &mut Vec<UiNotice>,
     ) -> Result<Self, String> {
-        if let Some(pob) = &pob
-            && let Err(error) = validate_tree_selection(&state.tree_selection, pob)
-        {
-            notices.push(UiNotice::new(
-                "pob-tree-selection",
-                error,
-                NoticeLevel::Error,
-            ));
+        if let Some(pob) = &pob {
+            if state.tree_selection.is_empty() {
+                // 저장된 선택이 없으면 가져올 때처럼 모든 트리를 고른다.
+                state.tree_selection = initial_tree_selection(pob);
+            }
+            if let Err(error) = validate_tree_selection(&state.tree_selection, pob) {
+                notices.push(UiNotice::new(
+                    "pob-tree-selection",
+                    error,
+                    NoticeLevel::Error,
+                ));
+            }
         }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
