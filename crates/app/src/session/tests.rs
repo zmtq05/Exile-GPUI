@@ -725,13 +725,7 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
         level,
         seed: None,
     };
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureCharacter".into(),
-            level: 1,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureCharacter", 1), 0);
     session.apply_log(&area(10), 0);
     let displayed = session.displayed();
     let generation = session.guide_page_generation();
@@ -772,13 +766,7 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
     let guide = valid_guide();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureCharacter".into(),
-            level: 42,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureCharacter", 42), 0);
     session.set_tree_stage(5).unwrap();
     assert!(session.set_gem_cut_only_eligible(true));
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/><Spec title="Level 30" classId="3" ascendClassId="0"/><Spec title="Level 60" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
@@ -827,13 +815,7 @@ fn resetting_progress_or_turning_the_guide_off_drops_the_vendor_badge() {
             ..Settings::default()
         };
         let mut session = Session::new(pack.clone(), guide, bank, &settings).unwrap();
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: "FixtureCharacter".into(),
-                level: 10,
-            },
-            100,
-        );
+        session.apply_log(&level_event("FixtureCharacter", 10), 100);
         session.apply_log(&generated("SyntheticTown"), 200);
         assert!(session.vendor_badge(200).is_some());
         match action {
@@ -987,13 +969,7 @@ fn reward_test_session() -> Session {
     let guide = Guide::new(vec![]);
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureOwner".into(),
-            level: 12,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureOwner", 12), 0);
     session
 }
 
@@ -1421,13 +1397,7 @@ fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
     assert_eq!(session.active_state().last_level, None);
     assert_eq!(session.vendor_badge(0), None);
     assert_eq!(session.take_slot_saves().len(), 1);
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureMain".into(),
-            level: 17,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureMain", 17), 0);
     assert_eq!(session.active_state().character_name, "FixtureMain");
     assert_eq!(session.active_state().last_level, Some(17));
     assert_eq!(session.active_state().guide_name, "FixtureGuide");
@@ -1441,13 +1411,7 @@ fn another_characters_level_ups_are_noticed_once_per_character() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let level_up = |session: &mut Session, character: &str, level| {
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: character.into(),
-                level,
-            },
-            0,
-        );
+        session.apply_log(&level_event(character, level), 0);
         session
             .take_notices()
             .iter()
@@ -1583,6 +1547,13 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
     }
 }
 
+fn level_event(character: &str, level: u32) -> LogEvent {
+    LogEvent::LevelUp {
+        character: character.into(),
+        level,
+    }
+}
+
 fn generated(id: &str) -> LogEvent {
     LogEvent::AreaGenerated {
         area: id.into(),
@@ -1599,13 +1570,7 @@ fn bound_session(game: Game) -> Session {
     let mut settings = Settings::default();
     settings.guide.enabled = true;
     let mut session = Session::new(Arc::new(pack), guide, bank, &settings).unwrap();
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureBound".into(),
-            level: 10,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureBound", 10), 0);
     session
 }
 
@@ -1629,13 +1594,7 @@ fn disabling_a_paused_guide_keeps_tracking_the_bound_character() {
     assert!(session.guide_paused());
     session.disable_guide();
     session.apply_log(&generated("G1_2"), 2);
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureBound".into(),
-            level: 11,
-        },
-        3,
-    );
+    session.apply_log(&level_event("FixtureBound", 11), 3);
     session.apply_log(
         &LogEvent::PermanentReward {
             character: None,
@@ -1656,13 +1615,7 @@ fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
     session.apply_log(&generated("G1_1"), 1);
     session.disable_guide();
     session.apply_log(&generated("G1_2"), 2);
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureOther".into(),
-            level: 2,
-        },
-        3,
-    );
+    session.apply_log(&level_event("FixtureOther", 2), 3);
     session.apply_log(
         &LogEvent::PermanentReward {
             character: None,
@@ -1732,13 +1685,7 @@ fn paused_guide_drops_rewards_levels_and_timer_edits() {
         session.take_slot_saves();
         session.reset_log_status();
         session.apply_log(&generated("G1_2"), 2);
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: "FixtureBound".into(),
-                level: 11,
-            },
-            3,
-        );
+        session.apply_log(&level_event("FixtureBound", 11), 3);
         let reward = LogEvent::PermanentReward {
             character,
             kind: exile_core::permanent_bonuses::RewardKind::ColdResistance,
@@ -1770,13 +1717,7 @@ fn paused_guide_resumes_only_for_active_slot_choices_or_lost_binding() {
     ] {
         let mut session = bound_session(Game::Poe1);
         session.add_slot().unwrap();
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: "FixtureOther".into(),
-                level: 4,
-            },
-            0,
-        );
+        session.apply_log(&level_event("FixtureOther", 4), 0);
         session.select_slot(1).unwrap();
         session.apply_log(&generated("1_1_1"), 1);
         let copy = session.duplicate_slot(2).unwrap();
