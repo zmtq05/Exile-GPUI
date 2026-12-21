@@ -406,8 +406,15 @@ pub fn calibration_templates(
         saved_at: String::new(),
     };
     let image = Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap();
-    let templates = exile_app::omni::cache_templates(
-        [(id.to_owned(), vec![Ok(Template { entry, image })])].into(),
+    let templates = exile_app::omni::TemplateCache(
+        [(
+            id.to_owned(),
+            vec![Ok(Template {
+                entry,
+                image: image.into(),
+            })],
+        )]
+        .into(),
     );
     (templates, context)
 }

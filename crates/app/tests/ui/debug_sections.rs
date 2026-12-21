@@ -447,7 +447,16 @@ fn template_for(id: &str, context: CaptureContext) -> exile_app::omni::TemplateC
         saved_at: "2026-11-17T01:02:03Z".into(),
     };
     let image = Image::new(2, 1, vec![1; 8]).unwrap();
-    exile_app::omni::cache_templates([(id.to_owned(), vec![Ok(Template { entry, image })])].into())
+    exile_app::omni::TemplateCache(
+        [(
+            id.to_owned(),
+            vec![Ok(Template {
+                entry,
+                image: image.into(),
+            })],
+        )]
+        .into(),
+    )
 }
 
 #[test]

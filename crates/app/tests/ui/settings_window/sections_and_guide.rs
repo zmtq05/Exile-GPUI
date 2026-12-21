@@ -1588,7 +1588,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
 #[test]
 fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
     use exile_app::{
-        calibration_store::Template, omni::cache_templates,
+        calibration_store::Template, omni::TemplateCache,
         ui::settings_window::CalibrationTestResult,
     };
     use exile_core::{
@@ -1604,7 +1604,7 @@ fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
         scale: 1.,
     };
     let ids = [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID];
-    let templates = cache_templates(
+    let templates = TemplateCache(
         ids.map(|id| {
             (
                 id.into(),
@@ -1621,7 +1621,7 @@ fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
                         saved_at: String::new(),
                         context: context.clone(),
                     },
-                    image: Image::new(8, 8, vec![0; 256]).unwrap(),
+                    image: Image::new(8, 8, vec![0; 256]).unwrap().into(),
                 })],
             )
         })

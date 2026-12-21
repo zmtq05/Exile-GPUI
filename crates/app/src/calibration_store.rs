@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::{self, Cursor},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -23,7 +24,7 @@ use crate::{session::UiNotice, startup_messages::state_recovery_notice};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Template {
     pub entry: CalibrationEntry,
-    pub image: Image,
+    pub image: Arc<Image>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,11 +143,11 @@ fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template
     swap_red_blue(&mut bgra);
     Ok(Template {
         entry: stored.entry,
-        image: Image {
+        image: Arc::new(Image {
             width,
             height,
             bgra,
-        },
+        }),
     })
 }
 
@@ -427,7 +428,7 @@ mod tests {
             ("builtin_runeshaping", 3),
         ] {
             assert_eq!(
-                templates[id][0].as_ref().unwrap().image,
+                *templates[id][0].as_ref().unwrap().image,
                 Image::new(1, 1, vec![value; 4]).unwrap()
             );
         }
@@ -460,7 +461,7 @@ mod tests {
         assert_eq!(fs::read(occupied).unwrap(), b"unreferenced file");
         assert_eq!(fs::read_dir(dir.join("calibration")).unwrap().count(), 2);
         let (templates, _) = super::load_templates(&dir);
-        assert_eq!(templates["vendor"][0].as_ref().unwrap().image, second);
+        assert_eq!(*templates["vendor"][0].as_ref().unwrap().image, second);
         fs::remove_dir_all(dir).unwrap();
     }
 

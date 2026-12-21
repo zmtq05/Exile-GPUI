@@ -33,9 +33,8 @@ pub use paste::ShownPurchase;
 pub use press::{Fallback, OmniContext, OmniModifiers, omni_profile};
 pub(crate) use press::{gem_link_groups, initial_link_set, skill_set_fingerprint};
 pub use search::{
-    CachedTemplate, CalibrationNeed, CalibrationTarget, TemplateCache, cache_templates,
-    calibration_targets, capture_result, load_search_strings, open_calibration_targets,
-    reload_search_strings,
+    CalibrationNeed, CalibrationTarget, TemplateCache, calibration_targets, capture_result,
+    load_search_strings, open_calibration_targets, reload_search_strings,
 };
 pub(crate) use search::{TemplateRevision, TemplateStore, TemplateUpdate};
 
@@ -769,7 +768,7 @@ mod tests {
     fn older_template_read_cannot_replace_newer_calibration_cache() {
         let update = |revision, text: &str| TemplateUpdate {
             revision,
-            templates: cache_templates([(text.into(), vec![])].into()),
+            templates: TemplateCache([(text.into(), vec![])].into()),
             notices: vec![UiNotice::new("template", text, NoticeLevel::Error)],
         };
         let mut revision = TemplateRevision::default();

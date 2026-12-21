@@ -515,7 +515,7 @@ fn missing_png() -> exile_app::calibration_store::TemplateError {
 
 fn calibrated() -> (SearchStrings, omni::TemplateCache) {
     let (data, templates) = calibrated_templates();
-    (data, omni::cache_templates(templates))
+    (data, omni::TemplateCache(templates))
 }
 
 fn calibrated_templates() -> (SearchStrings, exile_app::calibration_store::LoadedTemplates) {
@@ -539,7 +539,7 @@ fn calibrated_templates() -> (SearchStrings, exile_app::calibration_store::Loade
             context: context(),
             saved_at: "2026-11-17T00:00:00Z".into(),
         },
-        image: Image::new(1, 1, vec![7, 7, 7, 255]).unwrap(),
+        image: Image::new(1, 1, vec![7, 7, 7, 255]).unwrap().into(),
     };
     (data, [("vendor".into(), vec![Ok(template)])].into())
 }
@@ -631,7 +631,7 @@ fn invalid_calibration_skipped_and_reported() {
                 .any(|n| n.text == "다시 보정 필요: 상인")
         );
     }
-    let bad = omni::cache_templates([("vendor".into(), vec![Err(missing_png())])].into());
+    let bad = omni::TemplateCache([("vendor".into(), vec![Err(missing_png())])].into());
     let mut menu = MenuState::default();
     let effect = omni_without_capture(&mut menu, &data, Ok(context()), &bad);
     assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
@@ -762,7 +762,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     data.lists.push(second);
     templates.insert("second".into(), templates["vendor"].clone());
     templates.insert("passive_tree".into(), templates["vendor"].clone());
-    let cache = omni::cache_templates(templates);
+    let cache = omni::TemplateCache(templates);
     let mut menu = MenuState::default();
     let id = menu.begin_omni(
         0,
@@ -808,7 +808,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
 fn invalidated_town_long_tree_never_becomes_purchase() {
     let (data, mut entries) = calibrated_templates();
     entries.insert("passive_tree".into(), entries["vendor"].clone());
-    let templates = omni::cache_templates(entries);
+    let templates = omni::TemplateCache(entries);
     for current in [
         Ok(exile_core::detect::CaptureContext {
             hdr: true,
@@ -889,7 +889,7 @@ fn invalid_target_does_not_block_other_valid_targets() {
     broken.name = "깨진 목록".into();
     data.lists.insert(0, broken);
     templates.insert("broken".into(), vec![Err(missing_png())]);
-    let templates = omni::cache_templates(templates);
+    let templates = omni::TemplateCache(templates);
     let mut menu = MenuState::default();
     let id = menu.begin_omni(
         0,
@@ -1542,12 +1542,12 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
         ),
         ContextMismatch
     );
-    let unreadable = omni::cache_templates([("vendor".into(), vec![Err(missing_png())])].into());
+    let unreadable = omni::TemplateCache([("vendor".into(), vec![Err(missing_png())])].into());
     assert_eq!(
         unreadable.calibration_need("vendor", &context()),
         FileMissing
     );
-    let empty = omni::cache_templates([("vendor".into(), vec![])].into());
+    let empty = omni::TemplateCache([("vendor".into(), vec![])].into());
     assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
     let mut menu = exile_app::ui::search_menu::SearchMenu::default();
     menu.rows = rows_for(

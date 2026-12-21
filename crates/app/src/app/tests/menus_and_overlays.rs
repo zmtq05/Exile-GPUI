@@ -531,7 +531,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
         client_size: (1920, 1080),
         scale: 1.0,
     };
-    let templates = omni::cache_templates(
+    let templates = omni::TemplateCache(
         [(
             "vendor".into(),
             vec![Ok(Template {
@@ -547,7 +547,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                     context: context.clone(),
                     saved_at: String::new(),
                 },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
             })],
         )]
         .into(),
