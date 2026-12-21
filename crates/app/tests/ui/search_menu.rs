@@ -513,9 +513,26 @@ fn missing_png() -> exile_app::calibration_store::TemplateError {
     }
 }
 
+pub(super) fn pending_detection(menu: &mut MenuState) -> u64 {
+    let (data, templates) = calibrated();
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Ok(context()), &data, &templates)
+            .is_some()
+    );
+    id
+}
+
 fn calibrated() -> (SearchStrings, omni::TemplateCache) {
     let (data, templates) = calibrated_templates();
-    (data, omni::cache_templates(templates))
+    (data, omni::TemplateCache(templates))
 }
 
 fn calibrated_templates() -> (SearchStrings, exile_app::calibration_store::LoadedTemplates) {
@@ -539,7 +556,7 @@ fn calibrated_templates() -> (SearchStrings, exile_app::calibration_store::Loade
             context: context(),
             saved_at: "2026-11-17T00:00:00Z".into(),
         },
-        image: Image::new(1, 1, vec![7, 7, 7, 255]).unwrap(),
+        image: Image::new(1, 1, vec![7, 7, 7, 255]).unwrap().into(),
     };
     (data, [("vendor".into(), vec![Ok(template)])].into())
 }
@@ -631,7 +648,7 @@ fn invalid_calibration_skipped_and_reported() {
                 .any(|n| n.text == "다시 보정 필요: 상인")
         );
     }
-    let bad = omni::cache_templates([("vendor".into(), vec![Err(missing_png())])].into());
+    let bad = omni::TemplateCache([("vendor".into(), vec![Err(missing_png())])].into());
     let mut menu = MenuState::default();
     let effect = omni_without_capture(&mut menu, &data, Ok(context()), &bad);
     assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
@@ -670,7 +687,7 @@ fn detected_single_entry_pastes_now() {
 }
 #[test]
 fn stale_capture_result_ignored() {
-    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
+    use exile_app::capture_worker::CaptureResult;
     let (data, templates) = calibrated();
     let mut menu = MenuState::default();
     let first = menu.begin_omni(
@@ -693,7 +710,7 @@ fn stale_capture_result_ignored() {
         None,
         Default::default(),
     );
-    assert_eq!(menu.capture.pending_id(), None);
+    assert!(!menu.complete_capture(latest, 4, CaptureResult::NoMatch));
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
             .is_some()
@@ -704,7 +721,7 @@ fn stale_capture_result_ignored() {
     assert!(!menu.complete_capture(first, 4, detected()));
     assert!(menu.open.is_none());
     assert!(menu.take_notices().is_empty());
-    assert_eq!(menu.capture.pending_id(), Some(latest));
+    assert!(!menu.omni_copy(first, 4, None));
     assert!(!menu.complete_capture(latest, 5, detected()));
     assert!(menu.complete_capture(latest, 4, detected()));
     assert!(!menu.complete_capture(latest, 4, detected()));
@@ -720,9 +737,6 @@ fn stale_capture_result_ignored() {
         ),
         MenuEffect::Open(MenuRequest::Detected(_))
     ));
-    let lost = menu.capture.begin(CaptureKind::FullClient, 4);
-    assert_eq!(menu.capture.finish(lost, 5), None);
-    assert_eq!(menu.capture.pending_id(), None);
 }
 #[test]
 fn omni_in_wheel_mode_does_not_detect() {
@@ -752,7 +766,7 @@ fn omni_in_wheel_mode_does_not_detect() {
     assert!(matches!(effect, MenuEffect::None));
     assert!(paste.wheel.is_none());
     assert!(menu.open.is_none());
-    assert_eq!(menu.capture.pending_id(), None);
+    assert!(!menu.complete_capture(1, 0, exile_app::capture_worker::CaptureResult::NoMatch));
 }
 #[test]
 fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
@@ -762,7 +776,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     data.lists.push(second);
     templates.insert("second".into(), templates["vendor"].clone());
     templates.insert("passive_tree".into(), templates["vendor"].clone());
-    let cache = omni::cache_templates(templates);
+    let cache = omni::TemplateCache(templates);
     let mut menu = MenuState::default();
     let id = menu.begin_omni(
         0,
@@ -808,7 +822,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
 fn invalidated_town_long_tree_never_becomes_purchase() {
     let (data, mut entries) = calibrated_templates();
     entries.insert("passive_tree".into(), entries["vendor"].clone());
-    let templates = omni::cache_templates(entries);
+    let templates = omni::TemplateCache(entries);
     for current in [
         Ok(exile_core::detect::CaptureContext {
             hdr: true,
@@ -889,7 +903,7 @@ fn invalid_target_does_not_block_other_valid_targets() {
     broken.name = "깨진 목록".into();
     data.lists.insert(0, broken);
     templates.insert("broken".into(), vec![Err(missing_png())]);
-    let templates = omni::cache_templates(templates);
+    let templates = omni::TemplateCache(templates);
     let mut menu = MenuState::default();
     let id = menu.begin_omni(
         0,
@@ -987,7 +1001,7 @@ fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
     );
     assert!(matches!(effect, MenuEffect::None));
     assert!(menu.open.is_none());
-    assert_eq!(menu.capture.finish(id, 0), None);
+    assert!(!menu.complete_capture(id, 0, exile_app::capture_worker::CaptureResult::NoMatch));
     assert!(!menu.omni_copy(id, 0, None));
 }
 
@@ -1058,10 +1072,14 @@ fn changed_or_unknown_context_discards_detected_result() {
             }),
         ] {
             let mut menu = MenuState::default();
-            let (_, effect) = detect_vendor(&mut menu, &data, &templates, current);
+            let (id, effect) = detect_vendor(&mut menu, &data, &templates, current);
             assert!(matches!(effect, MenuEffect::None));
             assert!(menu.open.is_none());
-            assert_eq!(menu.capture.pending_id(), None);
+            assert!(!menu.complete_capture(
+                id,
+                0,
+                exile_app::capture_worker::CaptureResult::NoMatch
+            ));
             assert!(menu.take_notices().is_empty());
         }
     }
@@ -1077,7 +1095,7 @@ fn unchanged_context_applies_detected_result_only_once() {
         effect,
         MenuEffect::PasteNow { entry_index: 0, .. }
     ));
-    assert_eq!(menu.capture.finish(id, 0), None);
+    assert!(!menu.complete_capture(id, 0, exile_app::capture_worker::CaptureResult::NoMatch));
     assert!(menu.take_notices().is_empty());
 }
 
@@ -1162,35 +1180,6 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
 }
 
 #[test]
-fn full_client_result_does_not_recheck_context() {
-    use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
-    let (data, templates) = calibrated();
-    let mut menu = MenuState::default();
-    let id = menu.capture.begin(CaptureKind::FullClient, 0);
-    assert!(!menu.complete_capture(
-        id,
-        0,
-        CaptureResult::FullClient(
-            exile_core::detect::Image::new(1, 1, vec![0, 0, 0, 255]).unwrap()
-        ),
-    ));
-    assert_eq!(menu.capture.pending_id(), Some(id));
-    assert!(matches!(
-        menu.omni_effect(
-            OmniContext::new(&Default::default()),
-            0,
-            |_| Err(NotParsed::NotItem),
-            &data,
-            || panic!("보정용 전체 캡처가 omni 감지 맥락을 다시 읽지 않는다"),
-            &templates
-        ),
-        MenuEffect::None
-    ));
-    assert!(menu.open.is_none());
-    assert!(menu.take_notices().is_empty());
-}
-
-#[test]
 fn many_patterns_step_without_reading_search_lists() {
     let mut paste = PasteState::default();
     let id = {
@@ -1219,7 +1208,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     use exile_app::capture_worker::CaptureResult;
     let mut state = MenuState::default();
     let (search, templates) = calibrated();
-    let old = state.capture.begin(omni::CaptureKind::Detect(context()), 0);
+    let old = pending_detection(&mut state);
     let id = state.begin_omni(
         0,
         OmniProfile::ShortLong,
@@ -1246,7 +1235,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
         ),
         MenuEffect::None
     ));
-    assert!(state.capture.finish(old, 0).is_none());
+    assert!(!state.complete_capture(old, 0, CaptureResult::NoMatch));
     assert!(state.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(matches!(
         state.omni_effect(
@@ -1260,7 +1249,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
         MenuEffect::Purchase
     ));
     assert!(state.open.is_none());
-    assert_eq!(state.capture.pending_id(), None);
+    assert!(!state.complete_capture(id, 0, CaptureResult::NoMatch));
 }
 
 #[test]
@@ -1519,12 +1508,12 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
         ),
         ContextMismatch
     );
-    let unreadable = omni::cache_templates([("vendor".into(), vec![Err(missing_png())])].into());
+    let unreadable = omni::TemplateCache([("vendor".into(), vec![Err(missing_png())])].into());
     assert_eq!(
         unreadable.calibration_need("vendor", &context()),
         FileMissing
     );
-    let empty = omni::cache_templates([("vendor".into(), vec![])].into());
+    let empty = omni::TemplateCache([("vendor".into(), vec![])].into());
     assert_eq!(empty.calibration_need("vendor", &context()), NotCalibrated);
     let mut menu = exile_app::ui::search_menu::SearchMenu::default();
     menu.rows = rows_for(
@@ -1547,7 +1536,7 @@ fn need_distinguishes_missing_mismatched_and_unreadable_calibration() {
 fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
     use exile_core::geometry::{PhysicalPoint, PhysicalRect};
     let mut menu = MenuState::default();
-    menu.capture.begin(omni::CaptureKind::FullClient, 0);
+    let id = pending_detection(&mut menu);
     let window = PhysicalRect {
         x: 100,
         y: 100,
@@ -1561,7 +1550,7 @@ fn opening_targets_cancels_a_waiting_capture_and_resets_the_cursor_exit() {
         MenuEffect::Open(MenuRequest::CalibrationTargets(Game::Poe1))
     ));
     assert_eq!(menu.open, Some(MenuRequest::CalibrationTargets(Game::Poe1)));
-    assert!(menu.capture.pending_id().is_none());
+    assert!(!menu.complete_capture(id, 0, exile_app::capture_worker::CaptureResult::NoMatch));
     assert!(!menu.exit.left(Some(PhysicalPoint { x: 0, y: 0 }), window));
 }
 
@@ -1570,7 +1559,7 @@ fn universal_only_search_keeps_game_specific_calibration_targets() {
     let data = search(&["a"]);
     let mut poe2 = MenuState::new(Game::Poe2);
     poe2.open = Some(MenuRequest::All);
-    poe2.capture.begin(omni::CaptureKind::FullClient, 0);
+    let id = pending_detection(&mut poe2);
     let MenuEffect::Open(request) = omni::open_calibration_targets(&mut poe2, &data) else {
         panic!("PoE2 룬형성 보정 목록")
     };
@@ -1589,7 +1578,7 @@ fn universal_only_search_keeps_game_specific_calibration_targets() {
             (exile_core::rune_ninja::RUNESHAPING_CONTROLLER_ID, false)
         ]
     );
-    assert!(poe2.capture.pending_id().is_none());
+    assert!(!poe2.complete_capture(id, 0, exile_app::capture_worker::CaptureResult::NoMatch));
 
     let mut poe1 = MenuState::new(Game::Poe1);
     let MenuEffect::Open(request) = omni::open_calibration_targets(&mut poe1, &data) else {

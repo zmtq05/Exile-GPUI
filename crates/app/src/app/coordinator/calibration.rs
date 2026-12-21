@@ -32,10 +32,7 @@ pub(super) enum CalibrationPhase {
     #[default]
     Idle,
     Capturing(CalibrationCapture),
-    Testing {
-        id: u64,
-        target: CalibrationTarget,
-    },
+    Testing(CalibrationCapture),
     Editing {
         id: u64,
         context: CaptureContext,
@@ -46,44 +43,46 @@ impl CalibrationPhase {
     pub(super) fn editor_id(&self) -> Option<u64> {
         match self {
             Self::Editing { id, .. } => Some(*id),
-            Self::Idle | Self::Capturing(_) | Self::Testing { .. } => None,
+            Self::Idle | Self::Capturing(_) | Self::Testing(_) => None,
         }
     }
 
     pub(super) fn cancel_capture(&mut self) {
-        if matches!(self, Self::Capturing(_)) {
-            *self = Self::Idle;
+        match self {
+            Self::Capturing(_) => *self = Self::Idle,
+            // 검사 응답이 오면 숨긴 설정 창만 복구한다.
+            Self::Testing(request) => request.context = None,
+            Self::Idle | Self::Editing { .. } => {}
         }
     }
 
-    pub(super) fn take_test(&mut self, id: u64) -> Option<CalibrationTarget> {
-        match std::mem::take(self) {
-            Self::Testing {
-                id: expected,
-                target,
-            } if expected == id => Some(target),
-            active => {
-                *self = active;
-                None
-            }
+    pub(super) fn rebase_capture(&mut self, from: u64, to: u64) {
+        if let Self::Capturing(request) = self
+            && request.generation == from
+        {
+            request.generation = to;
         }
     }
 
-    pub(super) fn finish_capture(
-        &mut self,
-        menu: &mut crate::omni::MenuState,
-        id: u64,
-        generation: u64,
-    ) -> Option<CalibrationCapture> {
-        match std::mem::take(self) {
-            Self::Capturing(request) if request.id == id => (menu.capture.finish(id, generation)
-                == Some(crate::omni::CaptureKind::FullClient))
-            .then_some(request),
-            active => {
-                *self = active;
-                None
-            }
+    pub(super) fn reports_disconnect(&self, generation: u64) -> bool {
+        match self {
+            Self::Capturing(_) => true,
+            Self::Testing(test) => test.context.is_some() && test.generation == generation,
+            Self::Idle | Self::Editing { .. } => false,
         }
+    }
+
+    pub(super) fn take_reply(&mut self, id: u64, generation: u64) -> Option<Self> {
+        let (Self::Capturing(request) | Self::Testing(request)) = self else {
+            return None;
+        };
+        if request.id != id {
+            return None;
+        }
+        if request.generation != generation {
+            self.cancel_capture();
+        }
+        Some(std::mem::take(self))
     }
 }
 
@@ -147,12 +146,13 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    use crate::omni::{self, CaptureKind, MenuState};
+    use crate::omni::{self, MenuState};
     use exile_core::detect::CaptureMethod;
 
     fn capture_request(id: u64, target: &str) -> CalibrationCapture {
         CalibrationCapture {
             id,
+            generation: 0,
             context: None,
             target: omni::CalibrationTarget {
                 id: target.into(),
@@ -162,63 +162,144 @@ mod tests {
     }
 
     #[test]
+    fn full_client_result_does_not_recheck_context() {
+        use crate::{
+            capture_worker::CaptureResult,
+            omni::{MenuEffect, OmniContext, TemplateCache},
+        };
+        use exile_core::{item_text::NotParsed, search_strings::SearchStrings};
+        let data = SearchStrings { lists: vec![] };
+        let templates = TemplateCache::default();
+        let mut menu = MenuState::default();
+        let id = menu.reserve_capture_id();
+        let mut phase = CalibrationPhase::Capturing(capture_request(id, "vendor"));
+        assert!(!menu.complete_capture(
+            id,
+            0,
+            CaptureResult::FullClient(
+                exile_core::detect::Image::new(1, 1, vec![0, 0, 0, 255]).unwrap()
+            ),
+        ));
+        assert!(
+            matches!(phase.take_reply(id, 0), Some(CalibrationPhase::Capturing(r)) if r.id == id)
+        );
+        assert!(phase.take_reply(id, 0).is_none());
+        assert!(matches!(
+            menu.omni_effect(
+                OmniContext::new(&Default::default()),
+                0,
+                |_| Err(NotParsed::NotItem),
+                &data,
+                || panic!("보정용 전체 캡처가 omni 감지 맥락을 다시 읽지 않는다"),
+                &templates
+            ),
+            MenuEffect::None
+        ));
+        assert!(menu.open.is_none());
+        assert!(menu.take_notices().is_empty());
+    }
+
+    #[test]
     fn late_full_client_cannot_replace_newer_request() {
         let mut menu = MenuState::default();
-        let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        let latest = menu.capture.begin(CaptureKind::FullClient, 0);
-        let mut pending = CalibrationPhase::Capturing(capture_request(latest, "vendor"));
-        assert!(pending.finish_capture(&mut menu, old, 0).is_none());
-        assert_eq!(menu.capture.pending_id(), Some(latest));
-        let request = pending.finish_capture(&mut menu, latest, 0).unwrap();
-        assert_eq!(request.target.id, "vendor");
-        assert!(pending.finish_capture(&mut menu, latest, 0).is_none());
-        let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = CalibrationPhase::Capturing(capture_request(old, "vendor"));
-        menu.capture.clear();
-        assert!(pending.finish_capture(&mut menu, old, 0).is_none());
-        let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = CalibrationPhase::Capturing(capture_request(old, "vendor"));
-        let context = CaptureContext {
-            method: CaptureMethod::GraphicsCapture,
-            hdr: false,
-            client_size: (32, 24),
-            scale: 1.0,
-        };
-        let detect = menu.capture.begin(CaptureKind::Detect(context), 0);
-        assert!(pending.finish_capture(&mut menu, old, 0).is_none());
-        assert_eq!(menu.capture.pending_id(), Some(detect));
-        assert!(matches!(pending, CalibrationPhase::Idle));
-        let old = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = CalibrationPhase::Capturing(capture_request(old, "vendor"));
-        assert!(pending.finish_capture(&mut menu, old, 1).is_none());
+        let old = menu.reserve_capture_id();
+        let latest = menu.reserve_capture_id();
+        let mut phase = CalibrationPhase::Capturing(capture_request(latest, "vendor"));
+        assert!(phase.take_reply(old, 0).is_none());
+        assert!(matches!(&phase, CalibrationPhase::Capturing(r) if r.id == latest));
+        assert!(
+            matches!(phase.take_reply(latest, 0), Some(CalibrationPhase::Capturing(r)) if r.target.id == "vendor")
+        );
+        assert!(phase.take_reply(latest, 0).is_none());
+
+        let old = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(old, "vendor"));
+        phase.cancel_capture();
+        assert!(phase.take_reply(old, 0).is_none());
+        let test = menu.reserve_capture_id();
+        phase = CalibrationPhase::Testing(capture_request(test, "stash"));
+        assert!(phase.take_reply(old, 0).is_none());
+        assert!(
+            matches!(phase.take_reply(test, 0), Some(CalibrationPhase::Testing(r)) if r.id == test)
+        );
+        assert!(matches!(phase, CalibrationPhase::Idle));
+        let old = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(old, "vendor"));
+        assert!(matches!(
+            phase.take_reply(old, 1),
+            Some(CalibrationPhase::Idle)
+        ));
+        assert!(phase.take_reply(old, 0).is_none());
     }
 
     #[test]
     fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
         let mut menu = MenuState::default();
-        let first = menu.capture.begin(CaptureKind::FullClient, 0);
-        let mut pending = CalibrationPhase::Capturing(capture_request(first, "vendor"));
-        assert!(matches!(&pending, CalibrationPhase::Capturing(c) if c.target.id == "vendor"));
-        let second = menu.capture.begin(CaptureKind::FullClient, 0);
-        pending = CalibrationPhase::Capturing(capture_request(second, "stash"));
-        assert!(pending.finish_capture(&mut menu, first, 0).is_none());
-        let request = pending.finish_capture(&mut menu, second, 0).unwrap();
-        assert_eq!(request.target.id, "stash");
+        let first = menu.reserve_capture_id();
+        let mut phase = CalibrationPhase::Capturing(capture_request(first, "vendor"));
+        assert!(matches!(&phase, CalibrationPhase::Capturing(c) if c.target.id == "vendor"));
+        let second = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(second, "stash"));
+        assert!(phase.take_reply(first, 0).is_none());
+        assert!(
+            matches!(phase.take_reply(second, 0), Some(CalibrationPhase::Capturing(r)) if r.target.id == "stash")
+        );
+        let third = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(third, "vendor"));
+        assert!(phase.take_reply(first, 0).is_none());
+        assert!(phase.take_reply(second, 0).is_none());
+        assert!(
+            matches!(phase.take_reply(third, 0), Some(CalibrationPhase::Capturing(r)) if r.target.id == "vendor")
+        );
+    }
+
+    #[test]
+    fn reload_only_rebases_current_full_capture() {
+        for (old, valid) in [(3, true), (2, false)] {
+            let mut request = capture_request(1, "vendor");
+            request.generation = old;
+            let mut pending = CalibrationPhase::Capturing(request);
+            pending.rebase_capture(3, 4);
+            assert_eq!(
+                matches!(
+                    pending.take_reply(1, 4),
+                    Some(CalibrationPhase::Capturing(_))
+                ),
+                valid
+            );
+            assert!(pending.take_reply(1, old).is_none());
+        }
     }
 
     #[test]
     fn a_detection_test_outlives_capture_cancellation_and_consumes_only_its_reply() {
-        let target = capture_request(7, "vendor").target;
-        let mut phase = CalibrationPhase::Testing {
-            id: 7,
-            target: target.clone(),
-        };
-        phase.cancel_capture();
-        assert_eq!(phase.editor_id(), None);
-        assert_eq!(phase.take_test(6), None);
-        assert_eq!(phase.take_test(7), Some(target));
-        assert_eq!(phase.take_test(7), None);
-        assert!(matches!(phase, CalibrationPhase::Idle));
+        for (cancel, generation) in [(true, 0), (false, 1), (false, 0)] {
+            let mut test = capture_request(7, "vendor");
+            test.context = Some(CaptureContext {
+                method: CaptureMethod::GraphicsCapture,
+                hdr: false,
+                client_size: (32, 24),
+                scale: 1.,
+            });
+            let target = test.target.clone();
+            let mut phase = CalibrationPhase::Testing(test);
+            assert!(phase.reports_disconnect(0));
+            assert!(!phase.reports_disconnect(1));
+            if cancel {
+                phase.cancel_capture();
+            } else if generation == 1 {
+                phase.rebase_capture(0, 1);
+            }
+            assert_eq!(phase.editor_id(), None);
+            assert!(phase.take_reply(6, 0).is_none());
+            let Some(CalibrationPhase::Testing(request)) = phase.take_reply(7, generation) else {
+                panic!()
+            };
+            assert_eq!(request.target, target);
+            assert_eq!(request.context.is_none(), cancel || generation != 0);
+            assert!(phase.take_reply(7, 0).is_none());
+            assert!(matches!(phase, CalibrationPhase::Idle));
+        }
     }
 
     #[test]

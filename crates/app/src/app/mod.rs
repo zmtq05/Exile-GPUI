@@ -329,83 +329,40 @@ impl OmniInput {
     fn rune_debug(self, game: Game, s: &exile_core::settings::RuneNinjaSettings) -> bool {
         game == Game::Poe2 && s.enabled && s.troubleshoot && self.debug_chord
     }
-}
-struct OmniBarriers {
-    modifiers: omni::OmniModifiers,
-    debug: bool,
-    calibrating: bool,
-    selector_open: bool,
-    links_open: bool,
-    fallback: omni::Fallback,
-}
 
-enum OmniCommand {
-    CloseLinks,
-    CloseSelector,
-    ResetPaste,
-    SkipCopy(u64),
-    Copy(u64),
-    Detect {
-        id: u64,
-        targets: Vec<DetectTarget>,
-        client_size: (u32, u32),
-    },
-}
-
-fn route_omni_press(
-    menu: &mut MenuState,
-    input: OmniInput,
-    cursor: Option<PhysicalPoint>,
-    barriers: OmniBarriers,
-    (search, templates): (&SearchStrings, &TemplateCache),
-    context: impl FnOnce() -> Result<CaptureContext, String>,
-    mut submit: impl FnMut(OmniCommand),
-) -> bool {
-    let profile = match input.phase {
-        ActionPhase::Press => OmniProfile::Immediate,
-        ActionPhase::Pending => OmniProfile::ShortLong,
-        _ => return false,
-    };
-    if barriers.calibrating {
-        return true;
-    }
-    if barriers.selector_open {
-        if barriers.fallback == omni::Fallback::GuideSelect {
-            submit(OmniCommand::CloseSelector);
+    fn press_profile(self, calibrating: bool, selector_open: bool) -> Option<OmniProfile> {
+        if calibrating || selector_open {
+            return None;
         }
-        return true;
+        match self.phase {
+            ActionPhase::Press => Some(OmniProfile::Immediate),
+            ActionPhase::Pending => Some(OmniProfile::ShortLong),
+            ActionPhase::Short | ActionPhase::Long | ActionPhase::Release => None,
+        }
     }
-    let close_menu = menu.close_menu_for_omni();
-    if barriers.links_open {
-        submit(OmniCommand::CloseLinks);
+
+    fn submit(
+        self,
+        menu: &mut MenuState,
+        id: u64,
+        (search, templates): (&SearchStrings, &TemplateCache),
+        copy: Option<impl FnOnce(u64)>,
+        context: impl FnOnce() -> Result<CaptureContext, String>,
+        detect: impl FnOnce(u64, Vec<DetectTarget>, (u32, u32)),
+    ) {
+        let debug = copy.is_none();
+        if let Some(copy) = copy {
+            copy(id);
+        }
+        let context = context();
+        let size = context.as_ref().ok().map(|c| c.client_size);
+        if let Some(targets) = menu.prepare_detection(context, search, templates) {
+            detect(id, targets, size.expect("감지 맥락"));
+        }
+        if debug {
+            menu.omni_copy(id, self.generation, None);
+        }
     }
-    submit(OmniCommand::ResetPaste);
-    if close_menu || barriers.links_open {
-        return true;
-    }
-    let id = menu.begin_omni(
-        input.generation,
-        profile,
-        input.at,
-        barriers.fallback,
-        cursor,
-        barriers.modifiers,
-    );
-    submit(if barriers.debug {
-        OmniCommand::SkipCopy(id)
-    } else {
-        OmniCommand::Copy(id)
-    });
-    let context = context();
-    let client_size = context.as_ref().ok().map(|context| context.client_size);
-    if let Some(targets) = menu.prepare_detection(context, search, templates) {
-        submit(OmniCommand::Detect {
-            id,
-            targets,
-            client_size: client_size.expect("감지 맥락"),
-        });
-    }
-    true
 }
 
 fn hook_inbox_drained(hooks: Option<&async_channel::Receiver<HookEvent>>) -> bool {

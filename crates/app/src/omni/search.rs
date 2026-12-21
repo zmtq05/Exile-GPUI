@@ -1,7 +1,6 @@
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 use exile_core::{
@@ -12,7 +11,7 @@ use exile_core::{
 };
 
 use crate::{
-    calibration_store::{LoadedTemplates, TemplateError, load_templates, save_template},
+    calibration_store::{LoadedTemplates, Template, load_templates, save_template},
     capture_worker::CaptureResult,
     session::{NoticeLevel, UiNotice},
 };
@@ -64,16 +63,11 @@ pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<Calibratio
         .collect()
 }
 
-#[derive(Clone)]
-pub struct CachedTemplate {
-    pub entry: CalibrationEntry,
-    pub image: Arc<Image>,
-}
 #[derive(Default)]
-pub struct TemplateCache(pub(super) BTreeMap<String, Vec<Result<CachedTemplate, TemplateError>>>);
+pub struct TemplateCache(pub LoadedTemplates);
 
 impl TemplateCache {
-    pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&CachedTemplate> {
+    pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&Template> {
         self.0
             .get(id)?
             .iter()
@@ -117,26 +111,6 @@ impl TemplateCache {
     }
 }
 
-pub fn cache_templates(templates: LoadedTemplates) -> TemplateCache {
-    TemplateCache(
-        templates
-            .into_iter()
-            .map(|(id, templates)| {
-                let cached = templates
-                    .into_iter()
-                    .map(|template| {
-                        template.map(|template| CachedTemplate {
-                            entry: template.entry,
-                            image: Arc::new(template.image),
-                        })
-                    })
-                    .collect();
-                (id, cached)
-            })
-            .collect(),
-    )
-}
-
 pub(crate) struct TemplateUpdate {
     pub(super) revision: u64,
     pub(super) templates: TemplateCache,
@@ -176,7 +150,7 @@ impl TemplateStore {
         let (templates, notices) = load_templates(&self.state_dir);
         TemplateUpdate {
             revision: *revision,
-            templates: cache_templates(templates),
+            templates: TemplateCache(templates),
             notices,
         }
     }
@@ -230,7 +204,6 @@ pub(super) fn invalid_notice(state: &mut MenuState, names: &[String]) {
 
 pub fn open_calibration_targets(state: &mut MenuState, search: &SearchStrings) -> MenuEffect {
     state.clear_omni();
-    state.capture.clear();
     if calibration_targets(search, state.game).is_empty() {
         state.open = None;
         state.exit.reset();

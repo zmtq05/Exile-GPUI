@@ -6,7 +6,7 @@ use std::{
 use exile_app::{
     calibration_store::{load_templates, png_bytes, save_template},
     capture_worker::CaptureResult,
-    omni::{Fallback, MenuEffect, MenuState, OmniContext, cache_templates},
+    omni::{Fallback, MenuEffect, MenuState, OmniContext, TemplateCache},
 };
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
@@ -71,7 +71,7 @@ fn save_then_load_round_trip() {
     assert!(notices.is_empty());
     let template = templates["vendor"][0].as_ref().unwrap();
     assert_eq!(template.entry, entry("vendor"));
-    assert_eq!(template.image, image());
+    assert_eq!(*template.image, image());
     let png = fs::read(dir.pngs().pop().unwrap()).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let rgba = image::load_from_memory(&png_bytes(&image()))
@@ -156,7 +156,7 @@ fn round_trip_context_reuses_its_own_png() {
 
     let (templates, notices) = load_templates(dir.path());
     assert!(notices.is_empty());
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     let search = SearchStrings {
         lists: vec![List {
             enabled: true,
@@ -292,7 +292,7 @@ fn v1_png_survives_first_v2_save() {
     let (templates, notices) = load_templates(dir.path());
     assert!(notices.is_empty());
     let sdr = entry("vendor");
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     assert_eq!(
         *cache.get_for(&sdr.id, &sdr.context).unwrap().image,
         image()
@@ -307,7 +307,7 @@ fn v1_png_survives_first_v2_save() {
     assert_eq!(fs::read(&legacy_png).unwrap(), legacy_bytes);
     let (templates, notices) = load_templates(dir.path());
     assert!(notices.is_empty());
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     assert_eq!(
         *cache.get_for(&sdr.id, &sdr.context).unwrap().image,
         image()
@@ -342,9 +342,9 @@ fn replacing_one_entry_preserves_png_shared_with_another() {
     assert!(shared_png.is_file());
     let (templates, notices) = load_templates(dir.path());
     assert!(notices.is_empty());
-    assert_eq!(templates["stash"][0].as_ref().unwrap().image, image());
-    assert_eq!(templates["vendor"][0].as_ref().unwrap().image, newer);
-    assert_eq!(templates["vendor"][1].as_ref().unwrap().image, image());
+    assert_eq!(*templates["stash"][0].as_ref().unwrap().image, image());
+    assert_eq!(*templates["vendor"][0].as_ref().unwrap().image, newer);
+    assert_eq!(*templates["vendor"][1].as_ref().unwrap().image, image());
     let mut hdr = entry("vendor");
     hdr.context.hdr = true;
     save_template(dir.path(), hdr, &newer).unwrap();
@@ -386,7 +386,7 @@ fn replacing_one_entry_preserves_non_ascii_png_alias() {
     assert_eq!(png.exists(), same_file);
     assert_eq!(fs::read(alias).unwrap(), png_bytes(&image()));
     let (templates, _) = load_templates(dir.path());
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     let mut hdr = entry("vendor").context;
     hdr.hdr = true;
     assert_eq!(*cache.get_for("vendor", &hdr).unwrap().image, image());
@@ -458,7 +458,7 @@ fn duplicate_context_lookup_uses_latest_readable_png() {
     let (templates, notices) = load_templates(dir.path());
     assert!(notices.is_empty());
     assert_eq!(templates["vendor"].len(), 2);
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     let selected = cache.get_for("vendor", &sdr).unwrap();
     assert_eq!(*selected.image, Image::new(2, 1, vec![3; 8]).unwrap());
 
@@ -466,13 +466,13 @@ fn duplicate_context_lookup_uses_latest_readable_png() {
     fs::remove_file(directory.join("latest.png")).unwrap();
     let (templates, _) = load_templates(dir.path());
     assert_eq!(templates["vendor"].len(), 2);
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     let selected = cache.get_for("vendor", &sdr).unwrap();
     assert_eq!(*selected.image, Image::new(2, 1, vec![2; 8]).unwrap());
 
     fs::write(directory.join("middle.png"), b"not PNG").unwrap();
     let (templates, _) = load_templates(dir.path());
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     let selected = cache.get_for("vendor", &sdr).unwrap();
     assert_eq!(*selected.image, Image::new(2, 1, vec![1; 8]).unwrap());
 }
@@ -534,7 +534,7 @@ fn resave_replaces_png_and_removes_old() {
     assert!(new.exists());
     assert_eq!(dir.pngs().len(), 2);
     let (templates, _) = load_templates(dir.path());
-    assert_eq!(templates["vendor"][0].as_ref().unwrap().image, newer);
+    assert_eq!(*templates["vendor"][0].as_ref().unwrap().image, newer);
     assert!(templates["stash"][0].is_ok());
 }
 
@@ -592,7 +592,7 @@ fn corrupt_png_is_not_missing() {
     let vendor = entry("vendor");
     save_template(dir.path(), vendor.clone(), &image()).unwrap();
     fs::write(&dir.pngs()[0], b"broken").unwrap();
-    let cache = cache_templates(load_templates(dir.path()).0);
+    let cache = TemplateCache(load_templates(dir.path()).0);
     assert_eq!(
         cache.calibration_need("vendor", &vendor.context),
         CalibrationNeed::InvalidCalibration
@@ -608,7 +608,7 @@ fn missing_png_is_not_hidden_by_another_hdr_mode() {
     fs::remove_file(&dir.pngs()[0]).unwrap();
     vendor.context.hdr = true;
     save_template(dir.path(), vendor.clone(), &image()).unwrap();
-    let cache = cache_templates(load_templates(dir.path()).0);
+    let cache = TemplateCache(load_templates(dir.path()).0);
     assert_eq!(
         cache.calibration_need("vendor", &vendor.context),
         CalibrationNeed::Ready
@@ -770,7 +770,7 @@ fn unreadable_png_marks_only_its_entry_invalid() {
     )
     .unwrap();
     let (templates, _) = load_templates(dir.path());
-    let cache = cache_templates(templates);
+    let cache = TemplateCache(templates);
     assert!(cache.get_for(&sdr.id, &sdr.context).is_none());
     assert_eq!(
         cache.calibration_need(&sdr.id, &sdr.context),

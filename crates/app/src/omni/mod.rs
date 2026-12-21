@@ -33,9 +33,8 @@ pub use paste::ShownPurchase;
 pub use press::{Fallback, OmniContext, OmniModifiers, omni_profile};
 pub(crate) use press::{gem_link_groups, initial_link_set, skill_set_fingerprint};
 pub use search::{
-    CachedTemplate, CalibrationNeed, CalibrationTarget, TemplateCache, cache_templates,
-    calibration_targets, capture_result, load_search_strings, open_calibration_targets,
-    reload_search_strings,
+    CalibrationNeed, CalibrationTarget, TemplateCache, calibration_targets, capture_result,
+    load_search_strings, open_calibration_targets, reload_search_strings,
 };
 pub(crate) use search::{TemplateRevision, TemplateStore, TemplateUpdate};
 
@@ -68,7 +67,7 @@ pub struct LastDetect {
 pub struct MenuState {
     game: Game,
     pub open: Option<MenuRequest>,
-    pub capture: CaptureState,
+    next_capture_id: u64,
     pub exit: CursorExit,
     omni: Option<OmniPress>,
     pub last_context: Option<CaptureContext>,
@@ -250,9 +249,16 @@ impl MenuState {
         self.open.take().is_some()
     }
 
-    pub(crate) fn close_menu_for_omni(&mut self) -> bool {
+    pub(crate) fn close_for_omni(
+        &mut self,
+        paste: &mut PasteState,
+        close_links: impl FnOnce() -> bool,
+    ) -> bool {
         self.clear_omni();
-        self.close_search()
+        let menu = self.close_search();
+        let links = close_links();
+        paste.clear();
+        menu || links
     }
 
     pub fn take_notices(&mut self) -> Vec<UiNotice> {
@@ -276,53 +282,12 @@ impl MenuState {
         self.close_search();
         paste.popup = None;
         self.clear_omni();
-        self.capture.clear();
         paste.clear();
     }
-}
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum CaptureKind {
-    Detect(CaptureContext),
-    FullClient,
-}
-#[derive(Default)]
-pub struct CaptureState {
-    next_id: u64,
-    pending: Option<(u64, CaptureKind, u64)>,
-}
-impl CaptureState {
-    pub fn begin(&mut self, kind: CaptureKind, generation: u64) -> u64 {
-        let id = self.reserve_id();
-        self.pending = Some((id, kind, generation));
-        id
-    }
-
-    pub(crate) fn reserve_id(&mut self) -> u64 {
-        self.next_id += 1;
-        self.next_id
-    }
-    pub fn clear(&mut self) {
-        self.pending = None;
-    }
-    pub(crate) fn rebase_calibration(&mut self, from: u64, to: u64) {
-        if let Some((_, CaptureKind::FullClient, epoch)) = &mut self.pending
-            && *epoch == from
-        {
-            *epoch = to;
-        }
-    }
-
-    pub fn pending_id(&self) -> Option<u64> {
-        self.pending.as_ref().map(|p| p.0)
-    }
-    pub fn finish(&mut self, id: u64, generation: u64) -> Option<CaptureKind> {
-        let pending = self.pending.as_ref()?;
-        if id != pending.0 {
-            return None;
-        }
-        let (_, kind, epoch) = self.pending.take().expect("기다리는 캡처 요청");
-        (epoch == generation).then_some(kind)
+    pub(crate) fn reserve_capture_id(&mut self) -> u64 {
+        self.next_capture_id += 1;
+        self.next_capture_id
     }
 }
 
@@ -349,7 +314,6 @@ pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) 
     match (action.key, action.phase) {
         (ActionKey::Universal, ActionPhase::Press) => {
             state.clear_omni();
-            state.capture.clear();
             if state.open == Some(MenuRequest::Universal) {
                 state.close_search();
                 return MenuEffect::Close;
@@ -399,7 +363,6 @@ pub fn on_hook_event(
         HookEvent::Foreground(false) => {
             state.close_search();
             state.clear_omni();
-            state.capture.clear();
             paste.clear();
             MenuEffect::None
         }
@@ -769,7 +732,7 @@ mod tests {
     fn older_template_read_cannot_replace_newer_calibration_cache() {
         let update = |revision, text: &str| TemplateUpdate {
             revision,
-            templates: cache_templates([(text.into(), vec![])].into()),
+            templates: TemplateCache([(text.into(), vec![])].into()),
             notices: vec![UiNotice::new("template", text, NoticeLevel::Error)],
         };
         let mut revision = TemplateRevision::default();

@@ -15,7 +15,7 @@ use exile_core::{
 
 use crate::{capture_worker::CaptureResult, paste::PasteOutcome};
 
-use super::press::{Decision, Hold, OmniJoin, Unsupported, decide_by, hold_after};
+use super::press::{Decision, Hold, OmniJoin, Screen, decide_by, hold_after};
 use super::*;
 
 #[test]
@@ -47,23 +47,13 @@ fn decide_for_test<'p>(
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     fallback: Fallback,
-) -> Decision<CaptureResult> {
+) -> Decision {
     decide_by(
         Game::Poe1,
         join,
         parse,
         &OmniContext::new(&Settings::default()),
         fallback,
-        |capture| match capture {
-            CaptureResult::Detected { list_id } => CaptureResult::Detected {
-                list_id: list_id.clone(),
-            },
-            CaptureResult::NoMatch => CaptureResult::NoMatch,
-            CaptureResult::Error(error) => CaptureResult::Error(error.clone()),
-            CaptureResult::FullClient(_) | CaptureResult::RuneNinja(_) => {
-                unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
-            }
-        },
     )
 }
 
@@ -88,11 +78,12 @@ const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: Hold) -> OmniJoin {
     OmniJoin {
         modifiers: OmniModifiers::default(),
+        cursor: None,
         id: 1,
         generation: 2,
         profile,
         copy: Some(text.map(str::to_owned)),
-        capture: Some(capture),
+        screen: Screen::Completed(screen_context(), capture),
         hold,
     }
 }
@@ -110,15 +101,14 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
             item,
             &OmniContext::new(&settings),
             Fallback::Search,
-            |_| (),
         )
     };
     assert!(
-        matches!(decide(true), Decision::ItemMenu(menu) if menu.entries.is_empty() && !menu.notes.is_empty())
+        matches!(decide(true), Decision::Item(MenuEffect::ItemMenu(menu)) if menu.entries.is_empty() && !menu.notes.is_empty())
     );
     assert!(matches!(
         decide(false),
-        Decision::Unsupported(Unsupported::Item)
+        Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 아이템"
     ));
 }
 
@@ -134,20 +124,19 @@ fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
             item,
             &OmniContext::new(&settings),
             Fallback::Search,
-            |_| (),
         )
     };
     assert!(matches!(decide(Hold::Down, true), Decision::WaitForHold));
     assert!(matches!(
         decide(Hold::Long, true),
-        Decision::EssenceTable(table) if table.rows.iter().all(|row| row.current.is_some())
+        Decision::Item(MenuEffect::EssenceTable {table, ..}) if table.rows.iter().all(|row| row.current.is_some())
     ));
     assert!(
-        matches!(decide(Hold::Short, true), Decision::ItemMenu(menu) if !menu.notes.is_empty())
+        matches!(decide(Hold::Short, true), Decision::Item(MenuEffect::ItemMenu(menu)) if !menu.notes.is_empty())
     );
     assert!(matches!(
         decide(Hold::Down, false),
-        Decision::Unsupported(Unsupported::Item)
+        Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 아이템"
     ));
 }
 
@@ -210,9 +199,8 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             item,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| (),
         ),
-        Decision::OpenAnoints
+        Decision::Item(MenuEffect::OpenAnoints)
     ));
     assert!(matches!(
         decide_by(
@@ -224,21 +212,20 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
                 ..OmniContext::new(&Settings::default())
             },
             Fallback::Search,
-            |_| (),
         ),
-        Decision::AnointsStock { tier: 1, count: 12 }
+        Decision::Item(MenuEffect::AnointsStock { tier: 1, count: 12 })
     ));
-    assert!(matches!(
-        decide_by(
-            Game::Poe1,
-            &request,
-            item,
-            &OmniContext::new(&disabled),
-            Fallback::Search,
-            |_| (),
-        ),
-        Decision::Unsupported(Unsupported::Item) | Decision::ItemMenu(_)
-    ));
+    let decision = decide_by(
+        Game::Poe1,
+        &request,
+        item,
+        &OmniContext::new(&disabled),
+        Fallback::Search,
+    );
+    assert!(
+        matches!(decision, Decision::Item(MenuEffect::ItemMenu(_)))
+            || matches!(decision, Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 아이템")
+    );
 
     let mut poe2_pack = PACK.clone();
     poe2_pack.meta.game = Game::Poe2;
@@ -258,9 +245,8 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             parse_poe2,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| (),
         ),
-        Decision::OpenAnoints
+        Decision::Item(MenuEffect::OpenAnoints)
     ));
     assert!(matches!(
         decide_by(
@@ -272,9 +258,8 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
                 ..OmniContext::new(&Settings::default())
             },
             Fallback::Search,
-            |_| (),
         ),
-        Decision::AnointsStock { tier: 2, count: 7 }
+        Decision::Item(MenuEffect::AnointsStock { tier: 2, count: 7 })
     ));
     assert!(matches!(
         decide_by(
@@ -286,9 +271,8 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
                 ..OmniContext::new(&disabled)
             },
             Fallback::Search,
-            |_| (),
         ),
-        Decision::ItemMenu(menu) if menu.entries[0].urls == ["https://poe2db.tw/kr/Currency"]
+        Decision::Item(MenuEffect::ItemMenu(menu)) if menu.entries[0].urls == ["https://poe2db.tw/kr/Currency"]
     ));
 }
 
@@ -339,13 +323,12 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
         ),
     ] {
         let request = join(OmniProfile::ShortLong, Some(clip), stash(), Hold::Short);
-        let Decision::ItemMenu(menu) = decide_by(
+        let Decision::Item(MenuEffect::ItemMenu(menu)) = decide_by(
             Game::Poe2,
             &request,
             parse,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| (),
         ) else {
             panic!("expected PoE2 item menu for {clip}");
         };
@@ -360,9 +343,8 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
             parse,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| ()
         ),
-        Decision::Gem(LinkTarget::Cut(gem)) if gem.as_str() == FIREBALL
+        Decision::Item(MenuEffect::GemLinks {target: LinkTarget::Cut(gem),..}) if gem.as_str() == FIREBALL
     ));
 }
 
@@ -387,7 +369,6 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             parse,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| ()
         ),
         Decision::WaitForHold
     ));
@@ -399,12 +380,12 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             parse,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| ()
         ),
-        Decision::GemCut {
+        Decision::Item(MenuEffect::GemCut {
             kind: GemKind::Spirit,
-            level: None
-        }
+            level: None,
+            ..
+        })
     ));
     request.hold = hold_after(100, 300, true, 200);
     assert!(matches!(
@@ -414,9 +395,11 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             parse,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| ()
         ),
-        Decision::Gem(LinkTarget::Uncut(GemKind::Spirit))
+        Decision::Item(MenuEffect::GemLinks {
+            target: LinkTarget::Uncut(GemKind::Spirit),
+            ..
+        })
     ));
 }
 
@@ -430,7 +413,6 @@ fn poe2_passive_tree_detection_does_not_open_diagram() {
             item,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| ()
         ),
         Decision::None
     ));
@@ -446,9 +428,8 @@ fn poe2_long_hold_never_buys() {
             item,
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
-            |_| ()
         ),
-        Decision::Search(())
+        Decision::Search
     ));
 }
 
@@ -475,14 +456,18 @@ fn omni_profile_special_cases_are_poe1_only() {
     );
 }
 
-fn pending_capture(menu: &mut MenuState, id: u64) {
-    let ctx = CaptureContext {
+fn screen_context() -> CaptureContext {
+    CaptureContext {
         hdr: false,
         client_size: (1920, 1080),
         scale: 1.0,
         method: CaptureMethod::GraphicsCapture,
-    };
-    menu.capture.pending = Some((id, CaptureKind::Detect(ctx), 1));
+    }
+}
+fn pending_capture(menu: &mut MenuState, id: u64) {
+    let join = &mut menu.omni.as_mut().unwrap().join;
+    assert_eq!((join.id, join.generation), (id, 1));
+    join.screen = Screen::Waiting(Some(screen_context()));
 }
 
 #[test]
@@ -511,12 +496,12 @@ fn gem_long_press_still_gem_links() {
     let mut request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::Gem(LinkTarget::Cut(gem)) if gem.as_str() == FIREBALL
+        Decision::Item(MenuEffect::GemLinks {target: LinkTarget::Cut(gem),..}) if gem.as_str() == FIREBALL
     ));
-    request.capture = None;
+    request.screen = Screen::Waiting(None);
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::Gem(_)
+        Decision::Item(MenuEffect::GemLinks { .. })
     ));
 }
 
@@ -526,7 +511,7 @@ fn gem_short_press_opens_menu() {
         let request = join(profile, Some(GEM), tree(), Hold::Short);
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
-            Decision::ItemMenu(ItemMenu { entries, .. }) if entries == [MenuEntry {
+            Decision::Item(MenuEffect::ItemMenu(ItemMenu { entries, .. })) if entries == [MenuEntry {
                 label: "위키(영문): 스킬 젬".into(),
                 urls: vec!["https://www.poewiki.net/wiki/Skill_Gems".into()],
                 clipboard_after: None,
@@ -540,7 +525,9 @@ fn missing_pob_gem_notice_offers_guide_selection_only_when_enabled() {
     use crate::{session::NoticeAction, ui::toast::NoticeQueue};
 
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
-    let Decision::Gem(target) = decide_for_test(&request, item, Fallback::Search) else {
+    let Decision::Item(MenuEffect::GemLinks { target, .. }) =
+        decide_for_test(&request, item, Fallback::Search)
+    else {
         panic!("길게 누른 젬이 다른 동작으로 넘어감");
     };
 
@@ -577,7 +564,9 @@ fn missing_pob_gem_notice_offers_guide_selection_only_when_enabled() {
 #[test]
 fn gem_not_in_pob_is_notice_not_fallthrough() {
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
-    let Decision::Gem(target) = decide_for_test(&request, item, Fallback::Search) else {
+    let Decision::Item(MenuEffect::GemLinks { target, .. }) =
+        decide_for_test(&request, item, Fallback::Search)
+    else {
         panic!("길게 누른 젬이 다른 동작으로 넘어감");
     };
     let pob = Pob {
@@ -695,7 +684,7 @@ fn item_copy_opens_menu_without_waiting_for_capture() {
         MenuEffect::ItemMenu(menu) if menu.entries.first().is_some_and(|entry|
             entry.urls == ["https://www.poewiki.net/wiki/Rings"])
     ));
-    assert_eq!(menu.capture.pending_id(), None);
+    assert!(menu.omni.is_none());
     assert!(!menu.complete_capture(id, 1, stash()));
     assert!(!menu.omni_hold(1, ActionPhase::Long, 300, 200));
 }
@@ -732,7 +721,7 @@ fn korean_poe1_map_copy_opens_map_info_with_item_links() {
             .iter()
             .any(|entry| entry.label == "위키(영문): 지도")
     );
-    assert_eq!(menu.capture.pending_id(), None);
+    assert!(menu.omni.is_none());
 }
 
 #[test]
@@ -757,9 +746,8 @@ fn poe2_waystone_copy_opens_map_info() {
         |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack)),
         &OmniContext::new(&Settings::default()),
         Fallback::Search,
-        |_| (),
     );
-    let Decision::MapInfo { report, .. } = decision else {
+    let Decision::Item(MenuEffect::MapInfo { report, .. }) = decision else {
         panic!("PoE2 경로석 복사에서 위험도 보고서를 열어야 합니다");
     };
     assert_eq!(report.tier, Some(15));
@@ -800,7 +788,7 @@ fn item_with_no_entries_says_it_is_unsupported() {
     let request = join(OmniProfile::Immediate, Some(CURRENCY), stash(), Hold::Down);
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::Unsupported(Unsupported::Item)
+        Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 아이템"
     ));
 }
 
@@ -818,11 +806,11 @@ fn gem_class_without_id_waits_then_menu_or_unsupported_notice() {
         assert!(matches!(decision(Hold::Down), Decision::WaitForHold));
         assert!(matches!(
             decision(Hold::Short),
-            Decision::ItemMenu(ItemMenu { entries, .. }) if entries[0].label == "위키(영문): 스킬 젬"
+            Decision::Item(MenuEffect::ItemMenu(ItemMenu { entries, .. })) if entries[0].label == "위키(영문): 스킬 젬"
         ));
         assert!(matches!(
             decision(Hold::Long),
-            Decision::Unsupported(Unsupported::Gem)
+            Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 젬"
         ));
     }
 }
@@ -840,7 +828,7 @@ fn unknown_class_item_on_stash_short_press_says_it_is_unsupported() {
     );
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::Unsupported(Unsupported::Item)
+        Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 아이템"
     ));
 }
 
@@ -854,7 +842,7 @@ fn unknown_class_item_long_press_in_town_never_purchases() {
     );
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::Unsupported(Unsupported::Item)
+        Decision::Item(MenuEffect::Notice(notice)) if notice.text == "미지원 아이템"
     ));
 }
 
@@ -917,12 +905,47 @@ fn stash_item_short_press_never_searches() {
     assert_eq!(menu.take_detect_outcome(), None);
 }
 
+fn resolve_search(request: OmniJoin) -> MenuEffect {
+    use exile_core::search_strings::{Entry, EntryBody, List};
+    let entry = Entry {
+        name: "a".into(),
+        body: EntryBody::Strings(vec!["a".into()]),
+        when: vec![],
+    };
+    let search = SearchStrings {
+        lists: vec![List {
+            enabled: true,
+            id: "stash".into(),
+            name: "보관함".into(),
+            entries: vec![entry.clone(), entry],
+        }],
+    };
+    let mut menu = MenuState::default();
+    menu.begin_omni(
+        2,
+        request.profile,
+        0,
+        Fallback::Search,
+        None,
+        request.modifiers,
+    );
+    menu.omni.as_mut().unwrap().join = request;
+    menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        2,
+        item,
+        &search,
+        || Ok(screen_context()),
+        &TemplateCache::default(),
+    )
+}
+
 #[test]
 fn non_item_copy_goes_to_screen_branch() {
     let request = join(OmniProfile::Immediate, Some(CHAT), stash(), Hold::Down);
     assert!(matches!(
-        decide_for_test(&request, item, Fallback::Search),
-        Decision::Search(CaptureResult::Detected { list_id }) if list_id == "stash"
+        resolve_search(request),
+        MenuEffect::Open(MenuRequest::Detected(list_id)) if list_id == "stash"
     ));
 }
 
@@ -936,7 +959,7 @@ fn item_long_press_in_town_no_purchase() {
     );
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
-        Decision::ItemMenu(_)
+        Decision::Item(MenuEffect::ItemMenu(_))
     ));
 }
 
@@ -950,10 +973,15 @@ fn empty_copy_goes_to_screen_branch() {
             Hold::Down,
         );
         assert!(matches!(
-            decide_for_test(&request, item, Fallback::Search),
-            Decision::Search(CaptureResult::NoMatch)
+            resolve_search(join(
+                request.profile,
+                clip,
+                CaptureResult::NoMatch,
+                request.hold
+            )),
+            MenuEffect::Open(MenuRequest::All)
         ));
-        request.capture = None;
+        request.screen = Screen::Waiting(None);
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
             Decision::Wait
@@ -989,8 +1017,8 @@ fn shortlong_waits_for_short_or_long_when_not_item_or_tree() {
     ));
     request.hold = Hold::Short;
     assert!(matches!(
-        decide_for_test(&request, item, Fallback::Search),
-        Decision::Search(CaptureResult::NoMatch)
+        resolve_search(request),
+        MenuEffect::Open(MenuRequest::All)
     ));
 }
 
@@ -1017,7 +1045,7 @@ fn capture_error_is_search_error() {
         Hold::Down,
     );
     assert!(
-        matches!(decide_for_test(&request, item, Fallback::Search), Decision::Search(CaptureResult::Error(error)) if error == "오류")
+        matches!(resolve_search(request), MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 오류")
     );
 }
 
@@ -1338,10 +1366,9 @@ Allocates Doom (enchant)
                 ..OmniContext::new(&settings)
             },
             Fallback::Search,
-            |_| (),
         )
     };
-    let Decision::ItemMenu(menu) = decide(true) else {
+    let Decision::Item(MenuEffect::ItemMenu(menu)) = decide(true) else {
         panic!("도유한 목걸이는 아이템 메뉴를 열어야 합니다");
     };
     assert_eq!(
@@ -1350,7 +1377,7 @@ Allocates Doom (enchant)
     );
     let off = decide(false);
     assert!(
-        !matches!(&off, Decision::ItemMenu(menu) if menu.notes.iter().any(|note| note.starts_with("성유"))),
+        !matches!(&off, Decision::Item(MenuEffect::ItemMenu(menu)) if menu.notes.iter().any(|note| note.starts_with("성유"))),
         "성유 / 감정 기능을 끄면 조합을 적지 않습니다"
     );
 }
@@ -1405,9 +1432,8 @@ name='Legacy2'",
                         item,
                         &OmniContext::new(&settings),
                         Fallback::Search,
-                        |_| ()
                     ),
-                    Decision::Search(())
+                    Decision::Search
                 ));
             }
             let request = menu.begin_omni(
@@ -1511,7 +1537,6 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
             parse,
             &OmniContext::new(&settings),
             Fallback::Search,
-            |_| (),
         )
     };
     for game in Game::ALL {
@@ -1522,7 +1547,7 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
         // 두 게임 배치 자료 모두 화폐 탭에 변화의 오브가 있다.
         assert!(matches!(
             decide(game, true, Hold::Long),
-            Decision::StashNinja(name) if name == "Orb of Transmutation"
+            Decision::Item(MenuEffect::StashNinja {name,..}) if name == "Orb of Transmutation"
         ));
     }
     for (game, enabled, hold) in [
@@ -1532,7 +1557,7 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
     ] {
         assert!(!matches!(
             decide(game, enabled, hold),
-            Decision::StashNinja(_) | Decision::WaitForHold
+            Decision::Item(MenuEffect::StashNinja { .. }) | Decision::WaitForHold
         ));
     }
 }
@@ -1552,9 +1577,8 @@ fn stash_prices_skip_items_whose_base_differs_from_the_name() {
             parse,
             &OmniContext::new(&settings),
             Fallback::Search,
-            |_| (),
         ),
-        Decision::StashNinja(_) | Decision::WaitForHold
+        Decision::Item(MenuEffect::StashNinja { .. }) | Decision::WaitForHold
     ));
 }
 
@@ -1577,4 +1601,140 @@ fn omni_alt_is_kept_for_the_press_that_started_it() {
         assert!(!menu.omni_copy(id, 6, None));
         assert_eq!(menu.omni.as_ref().unwrap().join.modifiers.alt, alt);
     }
+}
+
+#[test]
+fn screen_without_valid_targets_keeps_invalid_names() {
+    let mut menu = MenuState::default();
+    let search = SearchStrings::parse(
+        Path::new("search_strings.toml"),
+        "[[list]]\nid='stash'\nname='보관함'",
+    )
+    .unwrap();
+    let context = screen_context();
+    let error = crate::calibration_store::TemplateError {
+        context: context.clone(),
+        missing: true,
+        message: "PNG".into(),
+    };
+    let templates = TemplateCache([("stash".into(), vec![Err(error)])].into());
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Ok(context), &search, &templates)
+            .is_none()
+    );
+    assert!(menu.omni_copy(id, 1, None));
+    let effect = menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        1,
+        item,
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
+    assert_eq!(
+        menu.take_detect_outcome(),
+        Some(DetectOutcome::NeedsCalibration(vec!["보관함".into()]))
+    );
+    assert!(
+        menu.take_notices()
+            .iter()
+            .any(|n| n.text == "다시 보정 필요: 보관함")
+    );
+}
+
+#[test]
+fn screen_hdr_unknown_still_allows_long_purchase() {
+    let mut menu = MenuState::default();
+    let search = SearchStrings { lists: vec![] };
+    let templates = TemplateCache::default();
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Err("HDR".into()), &search, &templates)
+            .is_none()
+    );
+    assert!(menu.omni_copy(id, 1, None));
+    assert!(menu.omni_hold(1, ActionPhase::Long, 500, 200));
+    let effect = menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        1,
+        item,
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::Purchase));
+    assert!(menu.take_notices().is_empty());
+}
+
+#[test]
+fn screen_change_after_detection_rejects_tree() {
+    let mut menu = MenuState::default();
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    pending_capture(&mut menu, id);
+    assert!(menu.complete_capture(id, 1, tree()));
+    assert!(menu.omni_copy(id, 1, None));
+    let resized = CaptureContext {
+        client_size: (800, 600),
+        ..screen_context()
+    };
+    let effect = menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        1,
+        item,
+        &SearchStrings { lists: vec![] },
+        || Ok(resized.clone()),
+        &TemplateCache::default(),
+    );
+    assert!(matches!(effect, MenuEffect::None));
+    assert_eq!(menu.last_context, Some(resized));
+    assert_eq!(menu.take_detect_outcome(), None);
+    assert!(!menu.complete_capture(id, 1, tree()));
+}
+
+#[test]
+fn screen_replacement_a_b_a_rejects_first_reply() {
+    let mut menu = MenuState::default();
+    let [first, middle, latest] = [false, true, false].map(|alt| {
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::Immediate,
+            0,
+            Fallback::Search,
+            None,
+            OmniModifiers {
+                alt,
+                ..Default::default()
+            },
+        );
+        pending_capture(&mut menu, id);
+        id
+    });
+    assert!(!menu.complete_capture(first, 1, tree()));
+    assert!(!menu.complete_capture(middle, 1, tree()));
+    assert!(!menu.complete_capture(latest, 2, tree()));
+    assert!(menu.complete_capture(latest, 1, stash()));
+    assert!(!menu.complete_capture(latest, 1, tree()));
 }

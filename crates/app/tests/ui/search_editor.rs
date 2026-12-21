@@ -1568,7 +1568,7 @@ fn enter_advances_and_row_entities_follow_strings_when_reordered() {
 
 #[test]
 fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
-    use exile_app::{calibration_store::Template, omni::cache_templates};
+    use exile_app::{calibration_store::Template, omni::TemplateCache};
     use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
     use exile_core::geometry::PhysicalRect;
 
@@ -1580,7 +1580,7 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
         client_size: (1920, 1080),
         scale: 1.,
     };
-    let templates = cache_templates(
+    let templates = TemplateCache(
         [(
             "vendor".into(),
             vec![Ok(Template {
@@ -1596,7 +1596,7 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
                     saved_at: String::new(),
                     context: context.clone(),
                 },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
             })],
         )]
         .into(),
@@ -1679,8 +1679,7 @@ fn calibration_requires_connection_and_saved_enabled_list() {
 #[test]
 fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
     use exile_app::{
-        calibration_store::Template,
-        omni::{TemplateCache, cache_templates},
+        calibration_store::Template, omni::TemplateCache,
         ui::settings_window::CalibrationTestResult,
     };
     use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
@@ -1693,7 +1692,7 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
         client_size: (1920, 1080),
         scale: 1.,
     };
-    let templates = cache_templates(
+    let templates = TemplateCache(
         [(
             "vendor".into(),
             vec![Ok(Template {
@@ -1709,7 +1708,7 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
                     saved_at: String::new(),
                     context: context.clone(),
                 },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
             })],
         )]
         .into(),
