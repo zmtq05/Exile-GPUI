@@ -5,10 +5,7 @@ use exile_platform::hook::tick_ms;
 use gpui::AsyncApp;
 
 use super::Coordinator;
-use crate::app::{
-    MenuInput, TrackingInput,
-    pumps::{apply_sampled_log_event, sample_queued_foreground},
-};
+use crate::app::{MenuInput, TrackingInput, pumps::apply_sampled_log_event};
 
 impl Coordinator {
     pub(super) async fn handle_tracking_input(&mut self, cx: &mut AsyncApp, input: TrackingInput) {
@@ -30,11 +27,31 @@ impl Coordinator {
                 ));
                 self.handle_session_log(cx, &event, sample).await;
             }
-            TrackingInput::Foreground { .. } => self.model.update(cx, |model, cx| {
-                if sample_queued_foreground(&mut model.session, current, &input) {
-                    cx.notify();
+            TrackingInput::Foreground {
+                on,
+                generation,
+                attachment_id,
+                observed_at,
+                input_age,
+            } => {
+                if current != Some(attachment_id) {
+                    return;
                 }
-            }),
+                self.model.update(cx, |model, cx| {
+                    if model
+                        .session
+                        .sample_campaign_timer(observed_at, on, input_age)
+                    {
+                        cx.notify();
+                    }
+                });
+                if on {
+                    self.handle_foreground_gained(cx, generation);
+                } else {
+                    self.dismiss_item_menu(cx, &MenuInput::Tracking(input));
+                    self.handle_foreground_lost(cx);
+                }
+            }
             TrackingInput::TogglePause { .. } => self.sync_log_pause(cx),
             TrackingInput::StartPatch(patch) => self.handle_start_patch(cx, patch.as_deref()),
         }

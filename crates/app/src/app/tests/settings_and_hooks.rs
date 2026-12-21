@@ -161,11 +161,8 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
             state.tray_calibration = true;
         }
         epoch.foreground(false);
-        tx.try_send(MenuInput::Hook {
-            event: HookEvent::Foreground(false),
-            generation: epoch.current(),
-        })
-        .unwrap();
+        tx.try_send(campaign_foreground_loss(Instant::now()))
+            .unwrap();
         assert!(matches!(
             state.next_menu_input(
                 || rx.try_recv().ok(),
@@ -175,7 +172,10 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
                 None,
                 false
             ),
-            Some(MenuInput::Hook { .. })
+            Some(MenuInput::Tracking(TrackingInput::Foreground {
+                on: false,
+                ..
+            }))
         ));
         if !request_first {
             state.tray_calibration = true;

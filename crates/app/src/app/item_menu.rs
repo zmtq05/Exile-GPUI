@@ -34,10 +34,7 @@ pub(super) fn take_dismissed_item_menu<W>(
         {
             open.take()
         }
-        MenuInput::Hook {
-            event: HookEvent::Foreground(false),
-            ..
-        } => open.take(),
+        MenuInput::Tracking(super::TrackingInput::Foreground { on: false, .. }) => open.take(),
         MenuInput::Hook {
             event: HookEvent::DismissItemMenu { id },
             ..

@@ -18,7 +18,7 @@ use exile_core::{
 use exile_platform::{
     elevation,
     game::{self, Game},
-    hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    hook::{GameTarget, HookHandle, HookThread},
     keys::last_input_age,
     log_reader::{LogReader, LogStatus},
     process,
@@ -216,6 +216,7 @@ impl Coordinator {
         let changed = self.model.update(cx, |model, cx| {
             let changed = queue_fallback_foreground(
                 &self.menu_tx,
+                &self.foreground_epoch,
                 &mut model.debug.game_foreground,
                 current.attachment_id,
                 foreground,
@@ -232,12 +233,7 @@ impl Coordinator {
                 self.rune_ninja.cancel(cx);
                 self.suspend_stash(cx);
             }
-            self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
-            let _ = self.menu_tx.try_send(MenuInput::Hook {
-                event: HookEvent::Foreground(foreground),
-                generation: self.foreground_epoch.current(),
-            });
         }
     }
 

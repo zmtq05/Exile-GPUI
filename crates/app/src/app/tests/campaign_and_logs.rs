@@ -219,6 +219,7 @@ fn departure_replays_log_resume_before_foreground_and_keeps_the_existing_split()
         .unwrap();
     }
     tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
+        generation: 0,
         attachment_id: SPLIT_ATTACHMENT,
         on: true,
         observed_at: at(4),
@@ -266,10 +267,12 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();
     tx.try_send(act_change).unwrap();
+    let epoch = omni::ForegroundEpoch::default();
     let mut foreground = true;
     let mut poll = || {
         queue_fallback_foreground(
             &tx,
+            &epoch,
             &mut foreground,
             SPLIT_ATTACHMENT,
             false,
@@ -280,6 +283,7 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     assert!(poll());
     assert!(!poll());
     assert!(!foreground);
+    assert_eq!(epoch.current(), 1);
     assert_eq!(rx.len(), 2);
 
     let mut inbox = Inbox::new(rx);
@@ -300,12 +304,16 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
                     Some((observed_at, foreground, input_age)),
                 );
             }
-            MenuInput::Tracking(input @ TrackingInput::Foreground { .. }) => {
-                assert!(sample_queued_foreground(
-                    &mut session,
-                    Some(SPLIT_ATTACHMENT),
-                    &input,
-                ));
+            MenuInput::Tracking(TrackingInput::Foreground {
+                attachment_id,
+                generation,
+                observed_at,
+                on,
+                input_age,
+            }) => {
+                assert_eq!(attachment_id, SPLIT_ATTACHMENT);
+                assert_eq!(generation, epoch.current());
+                assert!(session.sample_campaign_timer(observed_at, on, input_age));
             }
             _ => unreachable!(),
         }

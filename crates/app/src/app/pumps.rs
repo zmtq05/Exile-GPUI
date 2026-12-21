@@ -339,6 +339,7 @@ pub(super) fn sample_campaign_timer(model: &mut SessionModel, foreground: bool) 
 
 pub(super) fn queue_fallback_foreground(
     menu_tx: &async_channel::Sender<MenuInput>,
+    epoch: &omni::ForegroundEpoch,
     game_foreground: &mut bool,
     attachment_id: u64,
     on: bool,
@@ -349,31 +350,15 @@ pub(super) fn queue_fallback_foreground(
         return false;
     }
     *game_foreground = on;
+    epoch.foreground(on);
     let _ = menu_tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
+        generation: epoch.current(),
         attachment_id,
         on,
         observed_at,
         input_age,
     }));
     true
-}
-
-pub(super) fn sample_queued_foreground(
-    session: &mut Session,
-    current_id: Option<u64>,
-    input: &TrackingInput,
-) -> bool {
-    if let TrackingInput::Foreground {
-        attachment_id,
-        on,
-        observed_at,
-        input_age,
-    } = *input
-        && current_id == Some(attachment_id)
-    {
-        return session.sample_campaign_timer(observed_at, on, input_age);
-    }
-    false
 }
 
 pub(super) fn record_hook_install(debug: &mut DebugState, error: Option<&std::io::Error>) {
@@ -446,19 +431,16 @@ pub(super) fn hook_pump(
                 while let Some(next) = event {
                     match next {
                         HookEvent::Foreground(on) => {
+                            foreground_epoch.foreground(on);
+                            paste_worker.set_foreground(on);
                             let _ =
                                 menu_tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
                                     attachment_id: feedback.attachment_id,
+                                    generation: foreground_epoch.current(),
                                     on,
                                     observed_at: Instant::now(),
                                     input_age: last_input_age(),
                                 }));
-                            foreground_epoch.foreground(on);
-                            paste_worker.set_foreground(on);
-                            let _ = menu_tx.try_send(MenuInput::Hook {
-                                event: next,
-                                generation: foreground_epoch.current(),
-                            });
                             changed |= model.debug.game_foreground != on;
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");

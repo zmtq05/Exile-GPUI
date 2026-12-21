@@ -537,6 +537,7 @@ enum TrackingInput {
     },
     Foreground {
         attachment_id: u64,
+        generation: u64,
         on: bool,
         observed_at: Instant,
         input_age: Option<Duration>,

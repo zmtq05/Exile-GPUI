@@ -335,9 +335,14 @@ fn next_omni_closes_menu_and_processes_press() {
 #[test]
 fn foreground_loss_closes_menu() {
     let mut open = Some(42);
-    let event = |on| MenuInput::Hook {
-        event: HookEvent::Foreground(on),
-        generation: 1,
+    let event = |on| {
+        MenuInput::Tracking(TrackingInput::Foreground {
+            attachment_id: 1,
+            generation: 1,
+            observed_at: Instant::now(),
+            input_age: None,
+            on,
+        })
     };
     assert_eq!(
         take_dismissed_item_menu(&mut open, &event(true), |_| None),
@@ -716,10 +721,7 @@ fn queued_digits_cannot_cross_a_foreground_change() {
     };
     for on in [false, true] {
         assert!(
-            matches!(next(), Some(MenuInput::Tracking(TrackingInput::Foreground { on: seen, .. })) if on == seen)
-        );
-        assert!(
-            matches!(next(), Some(MenuInput::Hook { event: HookEvent::Foreground(seen), .. }) if on == seen)
+            matches!(next(), Some(MenuInput::Tracking(TrackingInput::Foreground { on: seen, generation: 1, .. })) if on == seen)
         );
     }
     assert!(matches!(

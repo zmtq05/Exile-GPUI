@@ -13,7 +13,7 @@ use super::{
     overlays::{OverlaySlot, TransientOverlays},
 };
 use crate::{
-    app::{TrackingInput, pumps::sample_campaign_timer, windows::reset_wheel},
+    app::{pumps::sample_campaign_timer, windows::reset_wheel},
     datapack_update::{UPDATE_NOTICE, UpdateState},
     presets::PresetSaveFollowUp,
     restart,
@@ -466,16 +466,12 @@ impl Coordinator {
             }
             (!model.session.log_paused()).then_some(model.debug.game_foreground)
         });
-        if let (Some(foreground), Some(current)) = (foreground, &self.attached) {
-            self.track_input(
-                cx,
-                &TrackingInput::Foreground {
-                    attachment_id: current.attachment_id,
-                    on: foreground,
-                    observed_at: now,
-                    input_age: last_input_age(),
-                },
-            );
+        if let Some(foreground) = foreground
+            && self.attached.is_some()
+            && self.settings.map_tracker.enabled
+            && self.map.tracker.sample(now, foreground, last_input_age())
+        {
+            self.sync_map_tracker_view(cx);
         }
     }
 

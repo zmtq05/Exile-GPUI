@@ -35,6 +35,16 @@ use crate::{
 };
 
 impl Coordinator {
+    fn dismiss_item_menu(&mut self, cx: &mut AsyncApp, event: &MenuInput) {
+        if let Some(popup) = take_dismissed_item_menu(
+            &mut self.overlays.item_menu,
+            event,
+            OpenItemMenu::visible_id,
+        ) {
+            popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+    }
+
     fn finish_guide_select_input(&mut self, cx: &mut AsyncApp) {
         self.worker.set_foreground(false);
         self.worker
@@ -228,13 +238,7 @@ impl Coordinator {
                 self.apply_game_keys(game, keys);
                 continue;
             }
-            if let Some(popup) = take_dismissed_item_menu(
-                &mut self.overlays.item_menu,
-                &event,
-                OpenItemMenu::visible_id,
-            ) {
-                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-            }
+            self.dismiss_item_menu(cx, &event);
             let (door, mut host) = self.settings_host(cx, None);
             if let Some(result) = settings_input(door, &mut host, &event) {
                 if let Err(error) = result {
@@ -498,20 +502,6 @@ impl Coordinator {
                     if self.handle_menu_widget_pick(cx, window, command) {
                         return true;
                     }
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::Foreground(true),
-                    generation,
-                } => {
-                    self.handle_foreground_gained(cx, generation);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::Foreground(false),
-                    ..
-                } => {
-                    self.handle_foreground_lost(cx);
                     continue;
                 }
                 MenuInput::Hook {

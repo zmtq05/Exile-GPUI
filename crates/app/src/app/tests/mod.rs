@@ -193,6 +193,7 @@ fn campaign_before_queued_act_change() -> (Session, MenuInput, Instant) {
 
 fn campaign_foreground_loss(observed_at: Instant) -> MenuInput {
     MenuInput::Tracking(TrackingInput::Foreground {
+        generation: 0,
         attachment_id: SPLIT_ATTACHMENT,
         on: false,
         observed_at,
