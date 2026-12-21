@@ -21,7 +21,7 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
 };
 use crate::{
-    overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay},
+    overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay},
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
 };
 
@@ -706,10 +706,7 @@ impl NoticeWindow {
         } else {
             WindowMode::Passive
         };
-        if let Err(error) = adopt_overlay(opened.hwnd(), mode) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, mode)?;
         Ok(Self {
             id: entry.id,
             window: opened,

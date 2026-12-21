@@ -30,7 +30,6 @@ use crate::{
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         essence_table::EssenceTableWindow,
         gem_links::GemLinksWindow,
-        guide_select::GuideSelect,
         map_info::MapInfoPlacement,
     },
 };
@@ -410,7 +409,8 @@ impl Coordinator {
         let previous = self.shown;
         let hwnds = self.windows.hwnds;
         let mut search_repositioned = false;
-        self.shown = desired.sync_fixed_windows(
+        let mut raise_notices;
+        (self.shown, raise_notices) = desired.sync_fixed_windows(
             previous,
             |index, was_shown| {
                 let current = self
@@ -441,17 +441,9 @@ impl Coordinator {
                     return !placement_changed[index] || self.windows.place_panel(index, rect);
                 }
                 if index == PANEL_GUIDE_SELECT {
-                    cx.update(|cx| {
-                        if let Some(select) = cx
-                            .windows()
-                            .iter()
-                            .find_map(|w| w.downcast::<GuideSelect>())
-                        {
-                            let _ = select.update(cx, |view, _, cx| {
-                                view.reset_scroll();
-                                cx.notify();
-                            });
-                        }
+                    let _ = self.windows.picker.update(cx, |view, cx| {
+                        view.reset_scroll();
+                        cx.notify();
                     });
                 }
                 self.windows
@@ -474,7 +466,6 @@ impl Coordinator {
             ),
             _ => Vec::new(),
         };
-        let mut raise_notices = self.shown.any_newly_shown(previous);
         if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {

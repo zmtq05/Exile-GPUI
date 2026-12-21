@@ -158,63 +158,34 @@ pub struct PanelVisibility {
 }
 
 impl PanelVisibility {
-    pub(super) fn window_flags(self) -> [bool; 8] {
-        [
-            self.guide,
-            self.debug,
-            self.search,
-            self.calibrate,
-            self.guide_select,
-            self.notepad,
-            self.pob_notes,
-            self.quick_note,
-        ]
-    }
-
-    pub(super) fn any_newly_shown(self, previous: Self) -> bool {
-        self.window_flags()
-            .into_iter()
-            .zip(previous.window_flags())
-            .any(|(visible, was)| visible && !was)
-            || (self.acquire && !previous.acquire)
-    }
-
     pub(super) fn sync_fixed_windows(
-        self,
+        mut self,
         previous: Self,
         mut place: impl FnMut(usize, bool) -> bool,
         mut hide: impl FnMut(usize),
-    ) -> Self {
-        let desired = self.window_flags();
-        let previous = previous.window_flags();
-        let [
-            guide,
-            debug,
-            search,
-            calibrate,
-            guide_select,
-            notepad,
-            pob_notes,
-            quick_note,
-        ] = std::array::from_fn(|index| {
-            let was_shown = previous[index];
-            let shown = desired[index] && place(index, was_shown);
-            if was_shown && !shown {
+    ) -> (Self, bool) {
+        let mut raised = self.acquire && !previous.acquire;
+        for (index, visible, was) in [
+            (PANEL_GUIDE, &mut self.guide, previous.guide),
+            (PANEL_DEBUG, &mut self.debug, previous.debug),
+            (PANEL_SEARCH, &mut self.search, previous.search),
+            (PANEL_CALIBRATE, &mut self.calibrate, previous.calibrate),
+            (
+                PANEL_GUIDE_SELECT,
+                &mut self.guide_select,
+                previous.guide_select,
+            ),
+            (PANEL_NOTEPAD, &mut self.notepad, previous.notepad),
+            (PANEL_NOTES, &mut self.pob_notes, previous.pob_notes),
+            (PANEL_QUICK_NOTE, &mut self.quick_note, previous.quick_note),
+        ] {
+            *visible = *visible && place(index, was);
+            if was && !*visible {
                 hide(index);
             }
-            shown
-        });
-        Self {
-            guide,
-            debug,
-            search,
-            calibrate,
-            guide_select,
-            notepad,
-            pob_notes,
-            quick_note,
-            acquire: self.acquire,
+            raised |= *visible && !was;
         }
+        (self, raised)
     }
 }
 
@@ -366,6 +337,7 @@ pub(super) fn notepad_page_rects(
 }
 
 pub(super) struct Windows {
+    pub(super) picker: gpui::WeakEntity<crate::ui::guide_select::GuideSelect>,
     pub(super) hwnds: [Hwnd; 8],
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
@@ -862,6 +834,7 @@ mod tests {
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), left.into());
         let windows = Windows {
+            picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
             quick_note: None,
             notices: NoticeWindows::default(),
@@ -938,6 +911,90 @@ mod tests {
     }
 
     #[test]
+    fn each_panel_raises_notices_only_on_first_show() {
+        for (desired, index) in [
+            (
+                PanelVisibility {
+                    guide: true,
+                    ..Default::default()
+                },
+                Some(PANEL_GUIDE),
+            ),
+            (
+                PanelVisibility {
+                    debug: true,
+                    ..Default::default()
+                },
+                Some(PANEL_DEBUG),
+            ),
+            (
+                PanelVisibility {
+                    search: true,
+                    ..Default::default()
+                },
+                Some(PANEL_SEARCH),
+            ),
+            (
+                PanelVisibility {
+                    calibrate: true,
+                    ..Default::default()
+                },
+                Some(PANEL_CALIBRATE),
+            ),
+            (
+                PanelVisibility {
+                    guide_select: true,
+                    ..Default::default()
+                },
+                Some(PANEL_GUIDE_SELECT),
+            ),
+            (
+                PanelVisibility {
+                    notepad: true,
+                    ..Default::default()
+                },
+                Some(PANEL_NOTEPAD),
+            ),
+            (
+                PanelVisibility {
+                    pob_notes: true,
+                    ..Default::default()
+                },
+                Some(PANEL_NOTES),
+            ),
+            (
+                PanelVisibility {
+                    quick_note: true,
+                    ..Default::default()
+                },
+                Some(PANEL_QUICK_NOTE),
+            ),
+            (
+                PanelVisibility {
+                    acquire: true,
+                    ..Default::default()
+                },
+                None,
+            ),
+        ] {
+            for previous in [PanelVisibility::default(), desired] {
+                let mut placed = vec![];
+                let (shown, raised) = desired.sync_fixed_windows(
+                    previous,
+                    |i, _| {
+                        placed.push(i);
+                        true
+                    },
+                    |_| panic!(),
+                );
+                assert_eq!(placed, index.into_iter().collect::<Vec<_>>());
+                assert_eq!(shown, desired);
+                assert_eq!(raised, previous != desired);
+            }
+        }
+    }
+
+    #[test]
     fn guide_waits_for_matching_bounds_before_showing() {
         let desired = PanelVisibility {
             guide: true,
@@ -960,7 +1017,8 @@ mod tests {
         ] {
             let mut revealed = false;
             let previous = shown;
-            shown = desired.sync_fixed_windows(
+            let raised;
+            (shown, raised) = desired.sync_fixed_windows(
                 previous,
                 |index, was_shown| {
                     assert_eq!(index, PANEL_GUIDE);
@@ -975,7 +1033,7 @@ mod tests {
             let placed = measured == Some(rect) && show_succeeds;
             assert_eq!(revealed, measured == Some(rect));
             assert_eq!(shown.guide, placed);
-            assert_eq!(shown.any_newly_shown(previous), placed);
+            assert_eq!(raised, placed);
             assert_eq!(guide_placement, placed.then_some(rect));
         }
     }
@@ -987,7 +1045,7 @@ mod tests {
             ..Default::default()
         };
         let mut hidden = None;
-        let shown = desired.sync_fixed_windows(
+        let (shown, _) = desired.sync_fixed_windows(
             desired,
             |index, was_shown| {
                 assert_eq!(index, PANEL_DEBUG);
@@ -999,7 +1057,7 @@ mod tests {
         assert_eq!(hidden, Some(PANEL_DEBUG));
         assert!(!shown.debug);
 
-        let retried = desired.sync_fixed_windows(
+        let (retried, _) = desired.sync_fixed_windows(
             shown,
             |index, was_shown| {
                 assert_eq!(index, PANEL_DEBUG);

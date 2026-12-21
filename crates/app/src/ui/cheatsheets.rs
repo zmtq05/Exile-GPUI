@@ -17,7 +17,6 @@ use exile_core::{
 use exile_platform::{
     clipboard::ClipboardImage,
     hook::{DigitKeys, DigitTarget},
-    window::WindowMode,
 };
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
@@ -34,7 +33,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 
 pub struct UserSheetEntry {
     pub name: String,
@@ -1285,30 +1284,20 @@ impl CheatSheetWindow {
         generation: u64,
         mut on_event: impl FnMut(WindowId, CheatSheetEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut subscription = None;
-        let opened = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
-            let rect = cheat_sheet_rect(client, font_size);
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(
-                    &cx.entity(),
-                    move |_, _, event: &CheatSheetEvent, _| {
-                        on_event(id, event.clone());
-                    },
-                ));
+        let (opened, subscription, _) = open_subscribed(
+            cx,
+            scale,
+            |font| cheat_sheet_rect(client, font),
+            |cx| {
                 view.start_initial_sheet_scan(cx);
                 view
-            })
-        })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+            },
+            move |id, event: &CheatSheetEvent| on_event(id, event.clone()),
+        )?;
         Ok(Self {
             window: opened,
             rank_hover: None,
-            _subscription: subscription.expect("치트시트 창 이벤트 구독"),
+            _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
             digits: None,

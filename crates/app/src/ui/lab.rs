@@ -14,8 +14,7 @@ use gpui::{
 
 use super::theme::{self, Theme};
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
-    place_overlay_and_measure,
+    OverlayWindow, open_hidden_overlay, place_overlay_and_measure, try_initial_show,
 };
 use crate::ui::widgets::is_left_click;
 
@@ -302,19 +301,8 @@ impl LabWindow {
             stamp,
         };
         let hwnd = lab.window.hwnd();
-        if let Err(error) = adopt_overlay(hwnd, WindowMode::Interactive) {
-            lab.close(cx);
-            return Err(error);
-        }
-        let measured = place_overlay_and_measure(hwnd, rect);
-        match check_initial_overlay_placement(rect, measured, foreground()) {
-            Ok(true) => {
-                if let Err(error) = window::try_show(hwnd) {
-                    lab.close(cx);
-                    return Err(error.into());
-                }
-                Ok(Some(lab))
-            }
+        match try_initial_show(hwnd, WindowMode::Interactive, rect, foreground) {
+            Ok(true) => Ok(Some(lab)),
             result => {
                 lab.close(cx);
                 result.map(|_| None)

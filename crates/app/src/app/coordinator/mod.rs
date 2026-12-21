@@ -692,6 +692,7 @@ pub(super) fn start(
         settings_store,
         app_state,
         windows: Windows {
+            picker: slot_view.downgrade(),
             hwnds,
             notepad_rows: 0,
             quick_note: None,

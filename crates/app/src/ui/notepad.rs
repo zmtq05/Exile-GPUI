@@ -13,13 +13,12 @@ use exile_core::{
     settings::OverlayKind,
     state::store::StoreError,
 };
-use exile_platform::window::WindowMode;
 use gpui::{prelude::*, *};
 
 use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind, is_left_click};
 use crate::copy::{action, feature};
-use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 
 #[derive(Default)]
 pub struct QolModel {
@@ -760,24 +759,16 @@ impl AlarmWindow {
         scale: f32,
         mut on_close: impl FnMut(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut subscription = None;
-        let window = cx.update(|cx| {
-            let rect = alarm_rect(client, cx.global::<Theme>().font_size);
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, _: &AlarmClose, _| {
-                    on_close(id);
-                }));
-                AlarmView::new(model, cx)
-            })
-        })?;
-        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
-            window.close(cx);
-            return Err(error);
-        }
+        let (window, subscription, _) = open_subscribed(
+            cx,
+            scale,
+            |font| alarm_rect(client, font),
+            |cx| AlarmView::new(model, cx),
+            move |id, _: &AlarmClose| on_close(id),
+        )?;
         Ok(Self {
             window,
-            _close_subscription: subscription.expect("alarm close subscription"),
+            _close_subscription: subscription,
             placement: TransientPlacement::Hidden,
         })
     }

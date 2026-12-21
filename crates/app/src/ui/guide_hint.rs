@@ -20,8 +20,8 @@ use gpui::{
 use crate::ui::theme::{self, Theme};
 
 use crate::overlay::{
-    LayoutPlan, OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
-    picture_column_rect, place_overlay_and_measure,
+    LayoutPlan, OverlayWindow, open_hidden_overlay, picture_column_rect, place_overlay_and_measure,
+    try_initial_show,
 };
 
 const EXTRA_WEIGHT: f32 = 0.66;
@@ -656,19 +656,8 @@ impl GuideHintWindow {
         } else {
             WindowMode::Passive
         };
-        if let Err(error) = adopt_overlay(hwnd, mode) {
-            hint.close(cx);
-            return Err(error);
-        }
-        let measured = place_overlay_and_measure(hwnd, plan.rect);
-        match check_initial_overlay_placement(plan.rect, measured, foreground()) {
-            Ok(true) => {
-                if let Err(error) = window::try_show(hwnd) {
-                    hint.close(cx);
-                    return Err(error.into());
-                }
-                Ok(Some(hint))
-            }
+        match try_initial_show(hwnd, mode, plan.rect, foreground) {
+            Ok(true) => Ok(Some(hint)),
             result => {
                 hint.close(cx);
                 result.map(|_| None)

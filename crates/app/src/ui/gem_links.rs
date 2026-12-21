@@ -21,9 +21,7 @@ use super::{
     theme::{self, Theme},
     widgets::{self, is_left_click},
 };
-use crate::overlay::{
-    OverlayWindow, TransientPlacement, adopt_overlay, item_tooltip_rect, open_hidden_overlay,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, item_tooltip_rect, open_hidden_overlay};
 
 struct GemLabel {
     name: SharedString,
@@ -472,10 +470,7 @@ impl GemLinksWindow {
         } else {
             WindowMode::Passive
         };
-        if let Err(error) = adopt_overlay(opened.hwnd(), mode) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, mode)?;
         if measured.get().height == 0 {
             opened.close(cx);
             anyhow::bail!("젬 링크 창의 내용 높이를 측정하지 못했습니다");

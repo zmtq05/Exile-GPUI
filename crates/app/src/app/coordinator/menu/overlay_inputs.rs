@@ -253,7 +253,7 @@ impl Coordinator {
                 .overlays
                 .map_info
                 .as_ref()
-                .is_some_and(|(popup, _)| popup.dismiss_id() == id)
+                .is_some_and(|(popup, _)| popup.id().as_u64() == id)
         {
             self.close_map_info(cx);
         }
