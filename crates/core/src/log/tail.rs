@@ -109,6 +109,7 @@ pub fn scan_startup(
     let mut trailing = true;
     let mut end = len;
     let limit = len.saturating_sub(WEB_ROOT_SEARCH_LIMIT);
+    let marker = memchr::memmem::Finder::new(WEB_ROOT_MARKER);
     while end > limit {
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
@@ -166,7 +167,7 @@ pub fn scan_startup(
             discarding = false;
 
             let mut mid = &block[..last_nl];
-            if contains_web_root_marker(mid) {
+            if marker.find(mid).is_some() {
                 while let Some(newline) = mid.iter().rposition(|&byte| byte == b'\n') {
                     let line = &mid[newline + 1..];
                     mid = &mid[..newline];
@@ -209,59 +210,7 @@ pub fn scan_startup(
     Ok((tail, patch))
 }
 
-#[test]
-fn web_root_search_matches_sliding_windows() {
-    let n = WEB_ROOT_MARKER.len();
-    let check = |haystack: &[u8]| {
-        assert_eq!(
-            contains_web_root_marker(haystack),
-            haystack.windows(n).any(|w| w == WEB_ROOT_MARKER),
-            "{haystack:?}"
-        );
-    };
-    for byte in 0..=u8::MAX {
-        let mut bytes = vec![byte; 4 * n];
-        check(&bytes);
-        for offset in 0..=3 * n {
-            bytes.fill(byte);
-            bytes[offset..offset + n].copy_from_slice(WEB_ROOT_MARKER);
-            check(&bytes);
-            for end in offset..offset + n {
-                check(&bytes[..end]);
-            }
-        }
-    }
-}
-
 const WEB_ROOT_MARKER: &[u8] = b"] Web root: ";
-
-fn contains_web_root_marker(haystack: &[u8]) -> bool {
-    const SKIP: [usize; 256] = {
-        let n = WEB_ROOT_MARKER.len();
-        let mut skip = [n; 256];
-        let mut i = 0;
-        while i < n - 1 {
-            skip[WEB_ROOT_MARKER[i] as usize] = n - 1 - i;
-            i += 1;
-        }
-        skip
-    };
-
-    let n = WEB_ROOT_MARKER.len();
-    if haystack.len() < n {
-        return false;
-    }
-    let mut i = n - 1;
-    let last = WEB_ROOT_MARKER[n - 1];
-    while i < haystack.len() {
-        let b = haystack[i];
-        if b == last && &haystack[i + 1 - n..=i] == WEB_ROOT_MARKER {
-            return true;
-        }
-        i += SKIP[b as usize];
-    }
-    false
-}
 
 fn prepend(carry: &mut Vec<u8>, prefix: &[u8]) {
     carry.extend_from_slice(prefix);
