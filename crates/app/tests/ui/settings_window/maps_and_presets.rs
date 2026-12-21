@@ -40,24 +40,17 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
         mechanics: Vec::new(),
         note: note.into(),
     };
-    let view = opened.view.clone();
-    opened.cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.set_map_notes(
-                true,
-                vec![MapNote {
-                    text: "키락".into(),
-                    runs_left: None,
-                }],
-                vec![
-                    run("2026-01-01T00:00:02Z", ""),
-                    run("2026-01-01T00:00:01Z", "보스"),
-                ],
-                cx,
-            )
-        })
-    });
-    opened.cx.run_until_parked();
+    publish_notes(
+        &mut opened,
+        vec![MapNote {
+            text: "키락".into(),
+            runs_left: None,
+        }],
+        vec![
+            run("2026-01-01T00:00:02Z", ""),
+            run("2026-01-01T00:00:01Z", "보스"),
+        ],
+    );
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("2#보스");
     opened.cx.simulate_keystrokes("enter");
@@ -103,15 +96,22 @@ fn map_note_events(opened: &Opened) -> Vec<exile_app::ui::map_tracker::MapNoteAc
         .collect()
 }
 
-fn set_map_notes(
+fn publish_notes(
     opened: &mut Opened,
     notes: Vec<exile_core::map_tracker::MapNote>,
     runs: Vec<exile_core::map_tracker::MapRunRecord>,
 ) {
-    let view = opened.view.clone();
-    opened
-        .cx
-        .update(|_, cx| view.update(cx, |view, cx| view.set_map_notes(true, notes, runs, cx)));
+    opened.cx.update(|_, cx| {
+        cx.set_global(exile_app::ui::map_tracker::MapDisplay {
+            enabled: true,
+            snapshot: exile_core::map_tracker::MapTrackerSnapshot {
+                notes,
+                recent_runs: runs,
+                ..Default::default()
+            }
+            .into(),
+        })
+    });
     opened.cx.run_until_parked();
 }
 
@@ -128,7 +128,7 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
             runs_left: None,
         })
         .collect();
-    set_map_notes(&mut opened, notes.clone(), Vec::new());
+    publish_notes(&mut opened, notes.clone(), Vec::new());
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("새 메모");
     opened.cx.simulate_keystrokes("enter");
@@ -136,7 +136,7 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
     opened.cx.run_until_parked();
     assert!(map_note_events(&opened).is_empty());
 
-    set_map_notes(&mut opened, notes[1..].to_vec(), Vec::new());
+    publish_notes(&mut opened, notes[1..].to_vec(), Vec::new());
     opened.click("settings-map-note-input");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
@@ -145,7 +145,7 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
         [MapNoteAction::Add("새 메모".into())]
     );
 
-    set_map_notes(&mut opened, notes, Vec::new());
+    publish_notes(&mut opened, notes, Vec::new());
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("3#메모0");
     opened.click("settings-map-note-add");
@@ -163,7 +163,7 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
 fn a_new_map_note_blocks_close_until_added_or_cleared() {
     let (mut opened, _dir, _path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
-    set_map_notes(&mut opened, Vec::new(), Vec::new());
+    publish_notes(&mut opened, Vec::new(), Vec::new());
     edit_path(&mut opened, SettingKey::DatapackDir, "restart-pack");
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("지도 메모");
@@ -202,7 +202,7 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
         mechanics: Vec::new(),
         note: note.into(),
     };
-    set_map_notes(
+    publish_notes(
         &mut opened,
         Vec::new(),
         vec![
@@ -226,7 +226,7 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
     assert!(opened.events.borrow().is_empty());
 
     opened.click("settings-map-run-edit-0");
-    set_map_notes(&mut opened, Vec::new(), Vec::new());
+    publish_notes(&mut opened, Vec::new(), Vec::new());
     assert!(opened.shows("settings-map-run-input"));
     assert!(opened.shows("settings-map-run-cancel"));
     opened.click("settings-map-run-save");
@@ -260,7 +260,7 @@ fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
         note: String::new(),
     };
     let mut runs: Vec<_> = (1..=10).rev().map(run).collect();
-    set_map_notes(&mut opened, Vec::new(), runs.clone());
+    publish_notes(&mut opened, Vec::new(), runs.clone());
     opened.click("settings-hide_when_paused");
     assert!(opened.shows("settings-apply"));
     opened.click("settings-map-run-edit-9");
@@ -271,7 +271,7 @@ fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
     assert!(opened.shows("settings-apply-map-note-dirty"));
 
     runs.insert(0, run(11));
-    set_map_notes(&mut opened, Vec::new(), runs);
+    publish_notes(&mut opened, Vec::new(), runs);
     assert!(opened.shows("settings-map-run-input"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
@@ -294,12 +294,9 @@ fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
 fn map_notes_follow_the_running_tracker_not_the_saved_or_draft_settings() {
     let (mut opened, _dir, _path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
-    let view = opened.view.clone();
-    opened.cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.set_map_notes(false, Vec::new(), Vec::new(), cx)
-        })
-    });
+    opened
+        .cx
+        .update(|_, cx| cx.set_global(exile_app::ui::map_tracker::MapDisplay::default()));
     opened.cx.run_until_parked();
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("보스");

@@ -17,10 +17,37 @@ fn open(
             overlay_opacities: Default::default(),
         });
     });
-    let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+    let (view, cx) = app.add_window_view(|_, cx| {
+        MapTrackerView::observe_display(cx);
+        MapTrackerView::new(snapshot)
+    });
     cx.simulate_resize(size(px(380.), px(460.)));
     cx.run_until_parked();
     (view, cx)
+}
+
+#[test]
+fn published_notes_reach_the_open_tracker_and_disarm_reset() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    click(cx, "map-tracker-reset");
+    assert!(cx.read(|cx| view.read(cx).armed.is_some()));
+    let snapshot = Rc::new(MapTrackerSnapshot {
+        notes: vec![MapNote::parse("fixture").unwrap()],
+        ..Default::default()
+    });
+    cx.update(|_, cx| {
+        cx.set_global(MapDisplay {
+            enabled: true,
+            snapshot: snapshot.clone(),
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.snapshot().notes, snapshot.notes);
+        assert!(view.armed.is_none());
+    });
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {

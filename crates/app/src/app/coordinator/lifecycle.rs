@@ -531,7 +531,7 @@ impl Coordinator {
             match result {
                 Ok((runs, stats)) => {
                     if self.map.tracker.seed_history(runs, stats) {
-                        self.sync_map_tracker_view(cx);
+                        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
                     }
                 }
                 Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),

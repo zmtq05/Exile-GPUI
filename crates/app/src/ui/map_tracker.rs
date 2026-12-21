@@ -127,11 +127,19 @@ const MAP_COUNT_WIDTH: f32 = 40.;
 const MAP_TIME_WIDTH: f32 = 48.;
 const MAP_RATE_WIDTH: f32 = 48.;
 
+#[derive(Default)]
+pub struct MapDisplay {
+    pub enabled: bool,
+    pub snapshot: Rc<MapTrackerSnapshot>,
+}
+
+impl gpui::Global for MapDisplay {}
+
 pub struct MapTrackerView {
     game: Game,
     tab: HistoryTab,
     sort: MapSort,
-    snapshot: MapTrackerSnapshot,
+    snapshot: Rc<MapTrackerSnapshot>,
     status: Option<&'static str>,
     scroll: ScrollHandle,
     armed: Option<Armed>,
@@ -142,10 +150,14 @@ pub struct MapTrackerView {
 
 impl MapTrackerView {
     pub fn new(snapshot: MapTrackerSnapshot) -> Self {
-        Self::with_status(Game::Poe1, snapshot, None)
+        Self::with_status(Game::Poe1, snapshot.into(), None)
     }
 
-    fn with_status(game: Game, snapshot: MapTrackerSnapshot, status: Option<&'static str>) -> Self {
+    fn with_status(
+        game: Game,
+        snapshot: Rc<MapTrackerSnapshot>,
+        status: Option<&'static str>,
+    ) -> Self {
         Self {
             game,
             tab: HistoryTab::default(),
@@ -160,6 +172,13 @@ impl MapTrackerView {
         }
     }
 
+    fn observe_display(cx: &mut Context<Self>) {
+        cx.observe_global::<MapDisplay>(|view, cx| {
+            view.set_snapshot(cx.global::<MapDisplay>().snapshot.clone(), cx);
+        })
+        .detach();
+    }
+
     pub fn snapshot(&self) -> &MapTrackerSnapshot {
         &self.snapshot
     }
@@ -171,7 +190,12 @@ impl MapTrackerView {
         }
     }
 
-    pub fn set_snapshot(&mut self, snapshot: MapTrackerSnapshot, cx: &mut Context<Self>) -> bool {
+    pub fn set_snapshot(
+        &mut self,
+        snapshot: impl Into<Rc<MapTrackerSnapshot>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let snapshot = snapshot.into();
         if self.snapshot == snapshot {
             return false;
         }
@@ -181,8 +205,10 @@ impl MapTrackerView {
             self.scroll.set_offset(gpui::Point::default());
         }
         if self.armed.is_some() {
-            if let (Some(previous), Some(current)) = (&mut previous.current, &self.snapshot.current)
-            {
+            if let (Some(previous), Some(current)) = (
+                &mut Rc::make_mut(&mut previous).current,
+                &self.snapshot.current,
+            ) {
                 previous.elapsed_secs = current.elapsed_secs;
             }
             if previous != self.snapshot {
@@ -1125,13 +1151,14 @@ pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 impl MapTrackerWindow {
     pub fn open(
         cx: &mut AsyncApp,
-        (game, snapshot): (Game, MapTrackerSnapshot),
+        game: Game,
         status: Option<&'static str>,
         client: PhysicalRect,
         scale: f32,
         generation: u64,
         on_event: impl Fn(WindowId, MapTrackerEvent) + 'static,
     ) -> anyhow::Result<Self> {
+        let snapshot = cx.update(|cx| cx.global::<MapDisplay>().snapshot.clone());
         let mut view = MapTrackerView::with_status(game, snapshot, status);
         let measured = Rc::clone(&view.measured);
         let mut subscription = None;
@@ -1145,6 +1172,7 @@ impl MapTrackerWindow {
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
+                MapTrackerView::observe_display(cx);
                 view
             })?;
             Ok((opened, limits))
@@ -1200,12 +1228,6 @@ impl MapTrackerWindow {
         }
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
-    }
-
-    pub fn sync_snapshot(&self, cx: &mut AsyncApp, snapshot: MapTrackerSnapshot) {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.set_snapshot(snapshot, cx);
-        });
     }
 
     pub fn sync_status(&self, cx: &mut AsyncApp, status: Option<&'static str>) {

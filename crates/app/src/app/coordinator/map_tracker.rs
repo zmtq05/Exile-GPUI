@@ -24,7 +24,9 @@ use crate::{
     save_queue::SaveQueue,
     session::{NoticeLevel, Session, UiNotice},
     ui::{
-        map_tracker::{MapNoteAction, MapTrackerEvent, MapTrackerWindow, session_summary},
+        map_tracker::{
+            MapDisplay, MapNoteAction, MapTrackerEvent, MapTrackerWindow, session_summary,
+        },
         settings_window::SettingsSection,
     },
 };
@@ -232,6 +234,13 @@ fn portal_reminder_notice(mechanics: &[LeagueMechanic]) -> UiNotice {
 }
 
 impl MapTracking {
+    pub(super) fn publish(&self, cx: &mut gpui::App, enabled: bool) {
+        cx.set_global(MapDisplay {
+            enabled,
+            snapshot: self.tracker.snapshot().into(),
+        });
+    }
+
     pub(super) fn configure(&mut self, settings: &MapTrackerSettings) {
         self.tracker.set_track_side_areas(settings.track_side_areas);
         self.tracker.set_untracked_mechanics(
@@ -258,7 +267,7 @@ impl Coordinator {
         if self.cancel_map_tracker_open_for_pause(cx) {
             self.close_map_tracker(cx);
         }
-        self.sync_map_tracker_view(cx);
+        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
     }
 
     /// 맵 트래커를 끄면 진행 중인 판만 버린다. 끝난 판과 기록 목록은 남아 다시 켜면 이어서 보인다.
@@ -331,9 +340,10 @@ impl Coordinator {
         let (log_ok, paused) = self.model.read_with(cx, |model, _| {
             (model.session.log_is_healthy(), model.session.log_paused())
         });
+        cx.update(|cx| self.map.publish(cx, true));
         match MapTrackerWindow::open(
             cx,
-            (self.settings.game, self.map.tracker.snapshot()),
+            self.settings.game,
             tracker_status(paused, log_ok),
             current.rect,
             current.scale,
@@ -384,33 +394,13 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn sync_map_tracker_view(&self, cx: &mut AsyncApp) {
-        if self.settings_door.open.is_none() && !self.overlays.map_tracker.is_open() {
-            return;
-        }
-        let snapshot = self.map.tracker.snapshot();
-        if let Some((_, settings)) = self.settings_door.open.as_ref() {
-            let _ = settings.handle().update(cx, |view, _, cx| {
-                view.set_map_notes(
-                    self.settings.map_tracker.enabled,
-                    snapshot.notes.clone(),
-                    snapshot.recent_runs.clone(),
-                    cx,
-                );
-            });
-        }
-        if let Some(popup) = self.overlays.map_tracker.as_ref() {
-            popup.sync_snapshot(cx, snapshot);
-        }
-    }
-
     pub(super) fn handle_map_note(&mut self, cx: &mut AsyncApp, action: &MapNoteAction) {
         if !self.settings.map_tracker.enabled {
             return;
         }
         if apply_note_action(&mut self.map.tracker, action) {
             self.flush_map_runs();
-            self.sync_map_tracker_view(cx);
+            cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         } else if matches!(action, MapNoteAction::EditRun { .. }) {
             self.windows.notices.push(UiNotice::new(
                 "map-tracker-run-note",
@@ -451,13 +441,16 @@ impl Coordinator {
             }
             changed
         });
-        if !changed {
+        if !changed
+            || (matches!(input, TrackingInput::Foreground { .. })
+                && !self.overlays.map_tracker.is_open())
+        {
             return;
         }
         if matches!(input, TrackingInput::Log { .. }) {
             self.flush_map_runs();
         }
-        self.sync_map_tracker_view(cx);
+        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
     }
 
     pub(super) fn handle_map_tracker_event(
@@ -499,7 +492,7 @@ impl Coordinator {
                 Ok((_, Some(text))) => match clipboard_note(&text) {
                     Some(note) => {
                         if self.map.tracker.add_note(note) {
-                            self.sync_map_tracker_view(cx);
+                            cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
                             return;
                         }
                         "메모가 가득 찼거나 이미 있습니다. 메모 입력에서 정리하세요"
@@ -521,7 +514,7 @@ impl Coordinator {
             last_input_age(),
         ) {
             self.flush_map_runs();
-            self.sync_map_tracker_view(cx);
+            cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         }
     }
 }

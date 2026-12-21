@@ -243,7 +243,6 @@ impl Coordinator {
                 if let Err(error) = result {
                     self.windows.notices.push(settings_open_failed(error));
                 }
-                self.sync_map_tracker_view(cx);
                 self.sync_stash_settings(cx);
                 continue;
             }

@@ -491,6 +491,7 @@ pub(super) fn start(
         history: map_history,
     };
     map.configure(&settings.map_tracker);
+    map.publish(cx, settings.map_tracker.enabled);
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
