@@ -266,7 +266,7 @@ pub fn purchase_marker(
         .values()
         .flat_map(|gem| gem.purchase_candidates(act))
     {
-        if let Some(offer) = build.vendor_offers_by_quest.get(&candidate.quest) {
+        if let Some(offer) = &candidate.anchor {
             offers.insert(offer);
         } else {
             quests.insert(&candidate.quest);

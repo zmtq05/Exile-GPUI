@@ -59,6 +59,8 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
+            self.poll_rune_prices(cx);
+            self.flush_stash_edits(cx);
             // A hook digit can already be ahead of the observer's wake-up in the queue.
             if self.presets.changed.replace(false) {
                 self.sync_presets(cx);
@@ -705,10 +707,6 @@ impl Coordinator {
                 }
                 MenuInput::StashNinjaRegexCopied(result) => {
                     self.handle_stash_regex_copied(result);
-                    continue;
-                }
-                MenuInput::StashNinjaEdit(edit) => {
-                    self.handle_stash_edit(cx, &edit);
                     continue;
                 }
                 MenuInput::StashNinjaPrices {

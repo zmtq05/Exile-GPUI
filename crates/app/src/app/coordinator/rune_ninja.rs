@@ -1,13 +1,9 @@
 use super::Coordinator;
 use crate::{
-    app::MenuInput,
-    rune_ninja::{
-        Target,
-        economy::{self, EconomyCache},
-    },
+    rune_ninja::{Target, economy},
     session::{NoticeLevel, UiNotice},
 };
-use exile_core::{game::Game, http_identity, settings::RuneNinjaSettings};
+use exile_core::{game::Game, settings::RuneNinjaSettings};
 use gpui::AsyncApp;
 impl Coordinator {
     /// 룬 닌자를 켜거나 리그를 바꾸면 PoE2에 붙어 있을 때 시세를 다시 불러온다. 끄면 진행 중인 인식을 멈춘다.
@@ -42,22 +38,29 @@ impl Coordinator {
         })
     }
     pub(super) fn load_rune_cache(&mut self, cx: &mut AsyncApp) {
-        let id = self.model.read_with(cx, |model, _| {
-            self.rune_ninja
-                .select_prices(&self.settings.rune_ninja.league, model.session.pack())
+        self.model.read_with(cx, |model, _| {
+            self.rune_ninja.select_prices(
+                &self.settings.rune_ninja.league,
+                model.session.pack(),
+                cx,
+                &self.dirs.state,
+            );
         });
-        let Some(id) = id else {
-            self.rune_ninja.refresh_rows(self.rune_target(), cx);
-            self.refresh_rune_prices(cx, false);
-            return;
-        };
-        let dir = self.dirs.state.clone();
-        let tx = self.menu_tx.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let _ = tx.try_send(MenuInput::RuneNinjaDisk(id, EconomyCache::load(&dir)));
-            })
-            .detach();
+        self.rune_ninja.refresh_rows(self.rune_target(), cx);
+        self.refresh_rune_prices(cx, false);
+    }
+    pub(super) fn poll_rune_prices(&mut self, cx: &mut AsyncApp) {
+        if self.rune_ninja.poll_prices(
+            &self.settings.rune_ninja.league,
+            std::time::Instant::now(),
+            cx,
+            &self.dirs.state,
+        ) {
+            self.update_rune_index(cx);
+            if !self.rune_ninja.prices_busy() {
+                self.refresh_rune_prices(cx, false);
+            }
+        }
     }
     pub(super) fn update_rune_index(&mut self, cx: &mut AsyncApp) {
         self.model.read_with(cx, |model, _| {
@@ -67,10 +70,12 @@ impl Coordinator {
         self.rune_ninja.refresh_rows(self.rune_target(), cx);
     }
     pub(super) fn refresh_rune_prices(&mut self, cx: &mut AsyncApp, notify: bool) {
-        let setting = self.settings.rune_ninja.league.clone();
-        let start =
-            self.rune_ninja
-                .begin_prices(&setting, economy::unix(), std::time::Instant::now());
+        self.rune_ninja.begin_prices(
+            &self.settings.rune_ninja.league,
+            economy::unix(),
+            std::time::Instant::now(),
+            cx,
+        );
         if !self.rune_ninja.prices_busy() {
             self.windows.notices.remove("rune-prices");
         } else if notify {
@@ -80,26 +85,5 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         }
-        let Some((id, mut leagues)) = start else {
-            return;
-        };
-        let tx = self.menu_tx.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let result = (|| {
-                    let agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))
-                        .map_err(|e| e.to_string())?;
-                    match economy::fetch_leagues(Game::Poe2, &agent) {
-                        Ok(fetched) if !fetched.is_empty() => leagues = fetched,
-                        Ok(_) => log::warn!("poe.ninja: 빈 리그 목록"),
-                        Err(e) => log::warn!("poe.ninja: {e}"),
-                    }
-                    let league = economy::select_league(&leagues, &setting).to_owned();
-                    let _ = tx.try_send(MenuInput::RuneNinjaLeaguesLoaded(id, leagues));
-                    economy::fetch_prices(&league, &agent)
-                })();
-                let _ = tx.try_send(MenuInput::RuneNinjaPricesLoaded(id, result));
-            })
-            .detach();
     }
 }

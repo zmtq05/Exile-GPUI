@@ -520,12 +520,7 @@ impl RuntimeSlot {
             .values()
             .filter(|gem| gem.acquired && !gem.skipped)
             .flat_map(|gem| &gem.candidates)
-            .filter_map(|candidate| {
-                candidate
-                    .offer
-                    .as_ref()
-                    .or_else(|| plan.vendor_offers_by_quest.get(&candidate.quest))
-            })
+            .filter_map(|candidate| candidate.anchor.as_ref())
             .any(|offer| {
                 guide
                     .files

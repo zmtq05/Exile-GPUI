@@ -1,6 +1,6 @@
 ---
 name: wheel-paste-acquire
-description: "Model-check Exile-GPUI search and vendor wheel paste, worker cancellation, acquire-popup presentation and input, and quest reward capacity. Use when changing Cursor, WheelSession, PasteState, PasteWorker, ShownPurchase, AcquireWindow, or offer_capacity."
+description: "Model-check Exile-GPUI search and vendor wheel paste, worker cancellation, acquire-popup presentation and input, and quest reward capacity. Use when changing Cursor, WheelSession, PasteState, PasteWorker, ShownPurchase, AcquireWindow, or Candidate::reward_offer."
 ---
 
 # Wheel paste and acquire popup

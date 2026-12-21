@@ -305,39 +305,6 @@ impl Coordinator {
                 self.rune_ninja.close_debug(cx, id);
                 None
             }
-            MenuInput::RuneNinjaDisk(id, cache) => {
-                if self.rune_ninja.accept_disk(id, cache) {
-                    self.refresh_rune_prices(cx, false);
-                    self.update_rune_index(cx);
-                }
-                None
-            }
-            MenuInput::RuneNinjaLeaguesLoaded(id, leagues) => {
-                if self.rune_ninja.accept_leagues(
-                    id,
-                    leagues,
-                    &self.settings.rune_ninja.league,
-                    cx,
-                    &self.dirs.state,
-                ) {
-                    self.update_rune_index(cx);
-                }
-                None
-            }
-            MenuInput::RuneNinjaPricesLoaded(id, result) => {
-                if self.rune_ninja.accept_prices(
-                    id,
-                    result,
-                    &self.settings.rune_ninja.league,
-                    std::time::Instant::now(),
-                    cx,
-                    &self.dirs.state,
-                ) {
-                    self.update_rune_index(cx);
-                    self.refresh_rune_prices(cx, false);
-                }
-                None
-            }
             _ => None,
         }
     }

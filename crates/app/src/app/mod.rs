@@ -527,9 +527,6 @@ enum MenuInput {
         u64,
         Result<crate::rune_ninja::scan::RuneNinjaScanOutput, String>,
     ),
-    RuneNinjaPricesLoaded(u64, Result<exile_core::rune_ninja::PriceSnapshot, String>),
-    RuneNinjaLeaguesLoaded(u64, Vec<exile_core::rune_ninja::NinjaLeague>),
-    RuneNinjaDisk(u64, crate::rune_ninja::economy::EconomyCache),
     RuneNinjaDebugClose(u64),
     StashNinjaDisk(
         u64,
@@ -538,8 +535,6 @@ enum MenuInput {
     ),
     /// 북마크 정규식을 클립보드에 넣은 결과.
     StashNinjaRegexCopied(bool),
-    /// 설정 창에서 고친 창고 시세 탭 설정. 상류처럼 바로 반영하고 저장한다.
-    StashNinjaEdit(exile_core::stash_ninja::config::Edit),
     StashNinjaPrices {
         group: String,
         request: Arc<str>,
