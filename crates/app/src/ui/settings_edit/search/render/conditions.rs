@@ -117,7 +117,12 @@ impl SearchSection<'_, '_> {
             );
         let picker = ready
             .picker
-            .filter(|picker| picker.group == group)
+            .filter(|picker| {
+                view.search
+                    .level_inputs
+                    .get(group)
+                    .is_some_and(|fields| fields[0].entity.entity_id() == picker.row)
+            })
             .map(|picker| picker.act);
         let previous = self
             .row_with_label(
@@ -147,7 +152,7 @@ impl SearchSection<'_, '_> {
             .child(self.row_with_label(
                 "레벨",
                 condition.level.is_some(),
-                self.level_bounds(view, ready, group, condition),
+                self.level_bounds(view, group, condition),
             ))
             .when(empty, |body| {
                 body.child(
@@ -507,13 +512,7 @@ impl SearchSection<'_, '_> {
             )
     }
 
-    fn level_bounds(
-        &self,
-        view: &SettingsWindow,
-        ready: &ReadyState,
-        group: usize,
-        condition: &Condition,
-    ) -> Div {
+    fn level_bounds(&self, view: &SettingsWindow, group: usize, condition: &Condition) -> Div {
         let range = condition.level;
         let Some(fields) = view.search.level_inputs.get(group) else {
             return div();
@@ -551,7 +550,7 @@ impl SearchSection<'_, '_> {
         };
         let inverted =
             range.is_some_and(|range| range.min.zip(range.max).is_some_and(|(min, max)| min > max));
-        let invalid = (0..2).any(|bound| ready.invalid_level(group, bound));
+        let invalid = fields.iter().any(SearchInput::invalid_level);
         div()
             .flex()
             .flex_col()

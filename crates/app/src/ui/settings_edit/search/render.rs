@@ -118,7 +118,7 @@ impl SettingsWindow {
             saving: self.search_saving(cx),
             pending_action: self.search.pending_button_action.is_some(),
             composing: self.any_composing(cx),
-            invalid_number: self.search.has_number_parse_error(),
+            number_errors: self.search.number_errors(),
         }
     }
 }
@@ -134,7 +134,7 @@ pub(in crate::ui::settings_window::editing) struct SearchSection<'a, 'a_app> {
     saving: bool,
     pending_action: bool,
     composing: bool,
-    invalid_number: bool,
+    number_errors: usize,
 }
 
 impl SearchSection<'_, '_> {
@@ -203,7 +203,7 @@ impl SearchSection<'_, '_> {
         valid
             && !self.saving
             && !self.pending_action
-            && (self.composing || !self.invalid_number || !action.needs_valid_number())
+            && (self.composing || self.number_errors == 0 || !action.needs_valid_number())
     }
 
     fn bind_button(
@@ -641,13 +641,7 @@ impl SearchSection<'_, '_> {
             .child(self.preview(preview))
     }
 
-    fn template(
-        &self,
-        view: &SettingsWindow,
-        ready: &ReadyState,
-        template: &str,
-        n: &NumberRange,
-    ) -> Div {
+    fn template(&self, view: &SettingsWindow, template: &str, n: &NumberRange) -> Div {
         let valid_placeholder = template.matches("{n}").count() == 1;
         self.column()
             .child(
@@ -675,19 +669,22 @@ impl SearchSection<'_, '_> {
                         (Field::Max, "최대"),
                     ]
                     .into_iter()
-                    .enumerate()
-                    .map(|(index, (field, label))| {
+                    .map(|(field, label)| {
                         self.column()
                             .flex_1()
                             .min_w_0()
                             .child(label)
                             .child(self.field(view, field, None).flex_initial())
-                            .when(ready.invalid_number(index), |column| {
-                                column.child(
-                                    self.error("32비트 정수를 입력하세요")
-                                        .debug_selector(move || format!("{}-error", field.id())),
-                                )
-                            })
+                            .when(
+                                view.search.inputs[field as usize].invalid_number(),
+                                |column| {
+                                    column.child(
+                                        self.error("32비트 정수를 입력하세요").debug_selector(
+                                            move || format!("{}-error", field.id()),
+                                        ),
+                                    )
+                                },
+                            )
                     }),
                 ),
             )
@@ -824,13 +821,7 @@ impl SearchSection<'_, '_> {
             .iter()
             .filter(|issue| !issue.warning)
             .count()
-            + ready.invalid_levels()
-            + ready
-                .n_text
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| ready.invalid_number(*index))
-                .count();
+            + self.number_errors;
         let can_save =
             !applying && ((dirty && errors == 0) || (self.composing && !ready.adding_list));
         self.row()
@@ -887,7 +878,7 @@ impl SearchSection<'_, '_> {
                 "search-revert",
                 "검색 목록 되돌리기",
                 ButtonKind::Quiet,
-                dirty || ready.has_invalid_numbers() || self.composing,
+                dirty || self.number_errors > 0 || self.composing,
                 Action::Revert,
             ))
             .when_else(

@@ -92,6 +92,14 @@ struct SearchInput {
 }
 
 impl SearchInput {
+    fn invalid_level(&self) -> bool {
+        parse_level(&self.committed).is_err()
+    }
+
+    fn invalid_number(&self) -> bool {
+        self.committed.parse::<i32>().is_err()
+    }
+
     fn new(key: Option<Field>, cx: &mut Context<SettingsWindow>) -> Self {
         Self::with_input(key, false, cx)
     }
@@ -110,35 +118,25 @@ impl SearchInput {
             let composing = input.is_composing();
             let saving = view.search_saving(cx);
             let search = &mut view.search;
-            let slot = match key {
-                Some(key) => Slot::Field(key),
-                None => {
-                    if let Some(index) = search
-                        .string_inputs
-                        .iter()
-                        .position(|input| input.entity == entity)
-                    {
-                        Slot::String(index)
-                    } else if let Some((group, bound)) = search
-                        .level_inputs
-                        .iter()
-                        .enumerate()
-                        .find_map(|(group, pair)| {
-                            pair.iter()
-                                .position(|input| input.entity == entity)
-                                .map(|bound| (group, bound))
-                        })
-                    {
-                        Slot::Level(group, bound)
-                    } else {
-                        return;
-                    }
-                }
+            let LoadState::Ready(ready) = &mut search.state else {
+                return;
             };
-            let field = match slot {
-                Slot::Field(key) => &mut search.inputs[key as usize],
-                Slot::String(index) => &mut search.string_inputs[index],
-                Slot::Level(group, bound) => &mut search.level_inputs[group][bound],
+            let (field, index) = if let Some(key) = key {
+                (&mut search.inputs[key as usize], 0)
+            } else {
+                let rows = if stepper {
+                    search.level_inputs.as_flattened_mut()
+                } else {
+                    &mut search.string_inputs[..]
+                };
+                let Some((index, field)) = rows
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, field)| field.entity == entity)
+                else {
+                    return;
+                };
+                (field, index)
             };
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
@@ -148,27 +146,21 @@ impl SearchInput {
                 && field.committed != input.text();
             if edited {
                 field.committed = input.text().to_owned();
-                if let LoadState::Ready(ready) = &mut view.search.state {
-                    match slot {
-                        Slot::Field(key) => ready.edit(key, input.text()),
-                        Slot::String(index) => {
-                            if let Some(EntryBody::Strings(strings)) =
-                                ready.entry_mut().map(|entry| &mut entry.body)
-                                && let Some(value) = strings.get_mut(index)
-                            {
-                                *value = input.text().to_owned();
-                                ready.prompt = None;
-                                ready.clear_status();
-                            }
-                        }
-                        Slot::Level(group, bound) => ready.edit_level(group, bound, input.text()),
+                if let Some(key) = key {
+                    ready.edit(key, input.text());
+                } else if stepper {
+                    if let Ok(value) = parse_level(input.text()) {
+                        ready.set_level(index / 2, index % 2, value);
                     }
+                } else if let Some(EntryBody::Strings(strings)) =
+                    ready.entry_mut().map(|entry| &mut entry.body)
+                    && let Some(value) = strings.get_mut(index)
+                {
+                    input.text().clone_into(value);
                 }
+                ready.clear_status();
             }
-            if composition_changed
-                && composing
-                && let LoadState::Ready(ready) = &mut view.search.state
-            {
+            if edited || (composition_changed && composing) {
                 ready.prompt = None;
             }
             if edited || composition_changed {
@@ -192,13 +184,6 @@ impl SearchInput {
         self.committed = display.to_owned();
         self.composing = false;
     }
-}
-
-#[derive(Clone, Copy)]
-enum Slot {
-    Field(Field),
-    String(usize),
-    Level(usize, usize),
 }
 
 enum LoadState {
@@ -229,8 +214,6 @@ struct ReadyState {
     new_id_text: String,
     new_name_text: String,
     prompt: Option<Prompt>,
-    n_text: [String; 3],
-    level_text: Vec<[String; 2]>,
     picker: Option<Picker>,
     saving: bool,
     status: Option<SearchStatus>,
@@ -263,8 +246,6 @@ impl ReadyState {
             new_id_text: String::new(),
             new_name_text: String::new(),
             prompt: None,
-            n_text: Default::default(),
-            level_text: Vec::new(),
             picker: None,
             saving: false,
             status: None,
@@ -275,40 +256,11 @@ impl ReadyState {
             .list()
             .and_then(|list| (!list.entries.is_empty()).then_some(0));
         ready.clamp_selection();
-        ready.level_text = ready.entry().map(level_texts).unwrap_or_default();
         ready
     }
 
     fn dirty(&self) -> bool {
         self.draft != self.loaded
-    }
-
-    fn invalid_number(&self, index: usize) -> bool {
-        matches!(
-            self.entry().map(|entry| &entry.body),
-            Some(EntryBody::Template { .. })
-        ) && self.n_text[index].parse::<i32>().is_err()
-    }
-
-    fn invalid_level(&self, group: usize, bound: usize) -> bool {
-        self.level_text
-            .get(group)
-            .is_some_and(|text| parse_level(&text[bound]).is_err())
-    }
-
-    fn invalid_levels(&self) -> usize {
-        (0..self.level_text.len())
-            .flat_map(|group| [(group, 0), (group, 1)])
-            .filter(|&(group, bound)| self.invalid_level(group, bound))
-            .count()
-    }
-
-    fn has_invalid_numbers(&self) -> bool {
-        (0..self.n_text.len()).any(|index| self.invalid_number(index)) || self.invalid_levels() > 0
-    }
-
-    fn has_pending_discard(&self) -> bool {
-        self.dirty() || self.has_invalid_numbers() || self.has_add_draft()
     }
 
     /// 목록 추가·복제 폼의 ID나 이름 칸에 글자가 있다. 폼을 숨겨도 추가하거나 취소할 때까지 남는다.
@@ -358,17 +310,6 @@ impl ReadyState {
         self.entry_mut()?.when.get_mut(group)
     }
 
-    fn edit_level(&mut self, group: usize, bound: usize, text: &str) {
-        self.prompt = None;
-        if let Some(texts) = self.level_text.get_mut(group) {
-            texts[bound] = text.to_owned();
-        }
-        if let Ok(value) = parse_level(text) {
-            self.set_level(group, bound, value);
-        }
-        self.clear_status();
-    }
-
     fn set_level(&mut self, group: usize, bound: usize, value: Option<u32>) {
         let Some(condition) = self.condition_mut(group) else {
             return;
@@ -394,8 +335,6 @@ impl ReadyState {
             _ => 0,
         };
         self.selected_string = clamp_index(self.selected_string, string_count);
-        let groups = self.entry().map_or(0, |entry| entry.when.len());
-        self.picker = self.picker.filter(|picker| picker.group < groups);
     }
 
     fn visible(&self, field: Field) -> bool {
@@ -420,7 +359,6 @@ impl ReadyState {
     }
 
     fn edit(&mut self, key: Field, text: &str) {
-        self.prompt = None;
         match key {
             Field::NewId => self.new_id_text = text.to_owned(),
             Field::NewName => self.new_name_text = text.to_owned(),
@@ -443,7 +381,6 @@ impl ReadyState {
             }
             Field::Start | Field::Min | Field::Max => {
                 let index = key as usize - Field::Start as usize;
-                self.n_text[index] = text.to_owned();
                 if let (Ok(value), Some(EntryBody::Template { n, .. })) = (
                     text.parse::<i32>(),
                     self.entry_mut().map(|entry| &mut entry.body),
@@ -453,7 +390,6 @@ impl ReadyState {
                 }
             }
         }
-        self.clear_status();
     }
 
     fn clear_status(&mut self) {
@@ -466,7 +402,7 @@ impl ReadyState {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Picker {
-    group: usize,
+    row: gpui::EntityId,
     act: u8,
 }
 
@@ -478,21 +414,6 @@ fn parse_level(text: &str) -> Result<Option<u32>, ()> {
         return Ok(None);
     }
     text.parse().map(Some).map_err(|_| ())
-}
-
-fn level_texts(entry: &Entry) -> Vec<[String; 2]> {
-    entry
-        .when
-        .iter()
-        .map(|condition| {
-            let range = condition.level;
-            [
-                range.and_then(|range| range.min),
-                range.and_then(|range| range.max),
-            ]
-            .map(|bound| bound.map_or_else(String::new, |bound| bound.to_string()))
-        })
-        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -718,11 +639,25 @@ impl SearchEdits {
 
     pub(in crate::ui::settings_window) fn has_unsaved_changes(&self) -> bool {
         matches!(&self.state, LoadState::Ready(ready)
-            if ready.has_pending_discard() || ready.saving)
+            if ready.dirty() || ready.has_add_draft() || self.number_errors() > 0 || ready.saving)
     }
 
     fn has_number_parse_error(&self) -> bool {
-        matches!(&self.state, LoadState::Ready(ready) if ready.has_invalid_numbers())
+        self.number_errors() > 0
+    }
+
+    fn number_errors(&self) -> usize {
+        let template =
+            matches!(&self.state, LoadState::Ready(ready) if ready.visible(Field::Start));
+        self.level_inputs
+            .iter()
+            .flatten()
+            .filter(|field| field.invalid_level())
+            .count()
+            + self.inputs[Field::Start as usize..]
+                .iter()
+                .filter(|field| template && field.invalid_number())
+                .count()
     }
 
     pub(in crate::ui::settings_window) fn enter(
@@ -763,7 +698,7 @@ impl SearchEdits {
                 };
                 if let LoadState::Ready(ready) = &mut search.state {
                     rebind_add(&mut search.inputs, ready, false, cx);
-                    rebind_selection(&mut search.inputs, ready, Field::ListName, cx);
+                    rebind_selection(&mut search.inputs, ready, cx);
                     search.string_inputs = string_inputs(ready, cx);
                     search.level_inputs = level_inputs(ready, cx);
                 }
@@ -868,26 +803,17 @@ fn rebind_add(
 fn rebind_selection(
     inputs: &mut [SearchInput; 8],
     ready: &mut ReadyState,
-    from: Field,
     cx: &mut Context<SettingsWindow>,
 ) {
-    if matches!(from, Field::ListName) {
-        inputs[Field::ListName as usize].rebind(ready.list().map_or("", |list| &list.name), cx);
-    }
-    if matches!(from, Field::ListName | Field::EntryName) {
-        ready.picker = None;
-        ready.level_text = ready.entry().map(level_texts).unwrap_or_default();
-        inputs[Field::EntryName as usize].rebind(ready.entry().map_or("", |entry| &entry.name), cx);
-        ready.n_text = match ready.entry().map(|entry| &entry.body) {
-            Some(EntryBody::Template { n, .. }) => [n.start, n.min, n.max].map(|n| n.to_string()),
-            _ => Default::default(),
-        };
-        for (key, text) in [Field::Start, Field::Min, Field::Max]
-            .into_iter()
-            .zip(&ready.n_text)
-        {
-            inputs[key as usize].rebind(text, cx);
-        }
+    ready.picker = None;
+    inputs[Field::ListName as usize].rebind(ready.list().map_or("", |list| &list.name), cx);
+    inputs[Field::EntryName as usize].rebind(ready.entry().map_or("", |entry| &entry.name), cx);
+    let numbers = match ready.entry().map(|entry| &entry.body) {
+        Some(EntryBody::Template { n, .. }) => [n.start, n.min, n.max].map(|n| n.to_string()),
+        _ => Default::default(),
+    };
+    for (input, text) in inputs[Field::Start as usize..].iter_mut().zip(numbers) {
+        input.rebind(&text, cx);
     }
     let value = match ready.entry().map(|entry| &entry.body) {
         Some(EntryBody::Template { template, .. }) => template,
@@ -912,9 +838,21 @@ fn string_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<Se
 
 fn level_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<[SearchInput; 2]> {
     ready
-        .level_text
-        .iter()
-        .map(|[min, max]| [SearchInput::level(min, cx), SearchInput::level(max, cx)])
+        .entry()
+        .into_iter()
+        .flat_map(|entry| &entry.when)
+        .map(|condition| {
+            let range = condition.level.unwrap_or(LevelRange {
+                min: None,
+                max: None,
+            });
+            [range.min, range.max].map(|bound| {
+                SearchInput::level(
+                    &bound.map_or_else(String::new, |value| value.to_string()),
+                    cx,
+                )
+            })
+        })
         .collect()
 }
 
