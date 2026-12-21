@@ -361,24 +361,22 @@ fn pack_requires_exact_legacy_league_count() {
     let changes = repo.staging().join("tree/changes.json");
     fs::write(&changes, TREE_CHANGES).unwrap();
     let mut cfg = repo.cfg();
-    for requested in [0, 1, 3] {
-        cfg.tree_legacy_leagues = requested;
-        let error = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap_err();
+    let assert_mismatch = |cfg: &_| {
+        let error = pack::run(&repo.0.join("build"), &repo.0, cfg).unwrap_err();
         assert_eq!(
             error.to_string(),
             "지난 리그 트리 비교 자료가 설정과 다릅니다. `datapack-build tree`를 먼저 실행하세요"
         );
         repo.assert_unpublished();
+    };
+    for requested in [0, 1, 3] {
+        cfg.tree_legacy_leagues = requested;
+        assert_mismatch(&cfg);
     }
 
     fs::remove_file(changes).unwrap();
     cfg.tree_leagues = 0;
-    let error = pack::run(&repo.0.join("build"), &repo.0, &cfg).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "지난 리그 트리 비교 자료가 설정과 다릅니다. `datapack-build tree`를 먼저 실행하세요"
-    );
-    repo.assert_unpublished();
+    assert_mismatch(&cfg);
 }
 
 #[test]

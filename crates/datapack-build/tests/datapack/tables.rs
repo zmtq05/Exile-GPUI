@@ -851,35 +851,26 @@ fn gem_color_maps_known_gems() {
 }
 
 #[test]
-fn unknown_gem_color_stops_pack_output() {
-    let raw = scratch("unknown_gem_color_raw");
-    copy_dir(&fixture(), &raw);
-    let path = raw.join("tables/English/SkillGems.json");
-    let mut rows: Vec<Value> = read(path.clone());
-    rows[0]["GemColour"] = json!(99);
-    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
-
-    let out = scratch("unknown_gem_color_out");
-    assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
-    assert!(!out.join("game/gems.json").exists());
-}
-
-#[test]
-fn missing_gem_color_stops_pack_output() {
-    let raw = scratch("missing_gem_color_raw");
-    copy_dir(&fixture(), &raw);
-    let path = raw.join("tables/English/SkillGems.json");
-    let mut rows: Vec<Value> = read(path.clone());
-    rows[0]
-        .as_object_mut()
-        .unwrap()
-        .remove("GemColour")
-        .unwrap();
-    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
-
-    let out = scratch("missing_gem_color_out");
-    assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
-    assert!(!out.join("game/gems.json").exists());
+fn invalid_gem_color_stops_pack_output() {
+    for color in [Some(99), None] {
+        let raw = scratch("invalid_gem_color_raw");
+        copy_dir(&fixture(), &raw);
+        let path = raw.join("tables/English/SkillGems.json");
+        let mut rows: Vec<Value> = read(path.clone());
+        if let Some(value) = color {
+            rows[0]["GemColour"] = json!(value);
+        } else {
+            rows[0]
+                .as_object_mut()
+                .unwrap()
+                .remove("GemColour")
+                .unwrap();
+        }
+        fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let out = scratch("invalid_gem_color_out");
+        assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
+        assert!(!out.join("game/gems.json").exists());
+    }
 }
 
 #[test]

@@ -1,4 +1,5 @@
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
+use super::fixtures;
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use exile_app::{
     save_queue::{SaveQueue, SaveTracker},
@@ -6,8 +7,7 @@ use exile_app::{
     slots::{ImportTarget, ImportedPob, SlotBank},
 };
 use exile_core::{
-    datapack::DataPack,
-    guide::{Bandit, Conditions, Guide, guide_files_in, read_guide_files},
+    guide::{Bandit, Conditions},
     ids::GemId,
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
@@ -18,15 +18,6 @@ use exile_core::{
 
 const RAW: &str = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
 const GEM: &str = "Metadata/Items/Gems/SkillGemFireball";
-
-fn fixtures() -> (Arc<DataPack>, Guide) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(
-        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap(),
-    );
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    (pack, guide)
-}
 
 fn session(loaded: BTreeMap<u8, Loaded<SlotState>>, active: u8) -> Session {
     let (pack, guide) = fixtures();

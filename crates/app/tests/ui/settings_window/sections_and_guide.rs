@@ -1204,12 +1204,17 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
     assert!(!opened.shows("qol-delete-preset-78"));
 }
 
-#[test]
-fn note_tab_colors_take_hex_and_reset_to_defaults() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+fn open_qol() -> (Opened, TempDir) {
+    let (opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    (opened, dir)
+}
+
+#[test]
+fn note_tab_colors_take_hex_and_reset_to_defaults() {
+    let (mut opened, _dir) = open_qol();
 
     opened.click("qol-note-color-0");
     opened.cx.simulate_input("ff8800");
@@ -1233,10 +1238,7 @@ fn note_tab_colors_take_hex_and_reset_to_defaults() {
 
 #[test]
 fn editing_lines_keeps_note_colors_typed_but_not_applied() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    let (mut opened, _dir) = open_qol();
 
     opened.click("qol-note-color-0");
     opened.cx.simulate_input("ff8800");
@@ -1252,10 +1254,7 @@ fn editing_lines_keeps_note_colors_typed_but_not_applied() {
 
 #[test]
 fn quick_note_is_shown_with_enter_and_taken_down_again() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    let (mut opened, _dir) = open_qol();
     assert!(opened.shows("qol-quick-note-hint"));
 
     opened.click("qol-quick-note-input");
@@ -1306,10 +1305,7 @@ fn quick_note_waits_until_the_notepad_switch_is_applied() {
 
 #[test]
 fn named_alarm_timers_are_saved_updated_and_deleted() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    let (mut opened, _dir) = open_qol();
 
     opened.click("qol-timer-name-input");
     opened.cx.simulate_input("오니");

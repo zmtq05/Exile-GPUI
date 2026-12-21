@@ -1031,37 +1031,40 @@ fn detect_vendor(
 }
 
 #[test]
-fn hdr_changed_after_request_discards_detected_result() {
+fn changed_or_unknown_context_discards_detected_result() {
+    use exile_core::detect::{CaptureContext, CaptureMethod};
     for single in [true, false] {
         let (mut data, templates) = calibrated();
         if single {
             data.lists[0].entries.truncate(1);
         }
-        let mut menu = MenuState::default();
-        let (_, effect) = detect_vendor(
-            &mut menu,
-            &data,
-            &templates,
-            Ok(exile_core::detect::CaptureContext {
+        for current in [
+            Ok(CaptureContext {
                 hdr: true,
                 ..context()
             }),
-        );
-        assert!(matches!(effect, MenuEffect::None));
-        assert!(menu.open.is_none());
-        assert_eq!(menu.capture.pending_id(), None);
-        assert!(menu.take_notices().is_empty());
+            Err("HDR 조회 실패".into()),
+            Ok(CaptureContext {
+                client_size: (2560, 1440),
+                ..context()
+            }),
+            Ok(CaptureContext {
+                scale: 1.0,
+                ..context()
+            }),
+            Ok(CaptureContext {
+                method: CaptureMethod::BitBlt,
+                ..context()
+            }),
+        ] {
+            let mut menu = MenuState::default();
+            let (_, effect) = detect_vendor(&mut menu, &data, &templates, current);
+            assert!(matches!(effect, MenuEffect::None));
+            assert!(menu.open.is_none());
+            assert_eq!(menu.capture.pending_id(), None);
+            assert!(menu.take_notices().is_empty());
+        }
     }
-}
-
-#[test]
-fn hdr_query_failure_after_request_ends_without_notice_or_menu() {
-    let (mut data, templates) = calibrated();
-    data.lists[0].entries.truncate(1);
-    let mut menu = MenuState::default();
-    let (_, effect) = detect_vendor(&mut menu, &data, &templates, Err("HDR 조회 실패".into()));
-    assert!(matches!(effect, MenuEffect::None));
-    assert!(menu.open.is_none() && menu.take_notices().is_empty());
 }
 
 #[test]
@@ -1185,32 +1188,6 @@ fn full_client_result_does_not_recheck_context() {
     ));
     assert!(menu.open.is_none());
     assert!(menu.take_notices().is_empty());
-}
-
-#[test]
-fn size_scale_and_method_changes_after_request_discard_detected_result() {
-    use exile_core::detect::{CaptureContext, CaptureMethod};
-    let (data, templates) = calibrated();
-    for current in [
-        CaptureContext {
-            client_size: (2560, 1440),
-            ..context()
-        },
-        CaptureContext {
-            scale: 1.0,
-            ..context()
-        },
-        CaptureContext {
-            method: CaptureMethod::BitBlt,
-            ..context()
-        },
-    ] {
-        let mut menu = MenuState::default();
-        let (_, effect) = detect_vendor(&mut menu, &data, &templates, Ok(current));
-        assert!(matches!(effect, MenuEffect::None));
-        assert!(menu.open.is_none());
-        assert!(menu.take_notices().is_empty());
-    }
 }
 
 #[test]
@@ -1887,42 +1864,62 @@ mod view {
             entry_index: 0,
             name: list_id.into(),
         };
+        let rows = |title: &str| {
+            let mut data = search(&["a"]);
+            data.lists[0].name = title.into();
+            rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
+                false
+            })
+        };
         for repaint in [false, true] {
-            let mut app = TestAppContext::single();
-            let (cx, events, _subscription) = open(&mut app, vec![item("A")]);
-            let view = cx.update(|window, _| window.root::<SearchMenu>().flatten().unwrap());
-            let center = cx.debug_bounds(row(0)).unwrap().center();
-            let modifiers = Modifiers::default();
-            cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
-            if repaint {
-                view.update_in(cx, |view, _, cx| {
-                    view.set_rows(vec![item("B"), MenuRow::Header("교체됨".into())], cx);
-                });
-                cx.run_until_parked();
-                assert!(cx.debug_bounds("search-header-1").is_some());
-                cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
-            } else {
-                cx.update(|window, cx| {
-                    view.update(cx, |view, cx| {
-                        view.set_rows(vec![item("B"), MenuRow::Header("교체됨".into())], cx);
+            for (old, new, index, expected) in [
+                (
+                    vec![item("A")],
+                    vec![item("B"), MenuRow::Header("교체됨".into())],
+                    0,
+                    "pick B 0",
+                ),
+                (rows("첫 목록"), rows("새 목록"), 2, "guide"),
+                (rows("첫 목록"), rows("새 목록"), 3, "calibrate"),
+            ] {
+                let mut app = TestAppContext::single();
+                let (cx, events, _subscription) = open(&mut app, old);
+                let view = cx.update(|window, _| window.root::<SearchMenu>().flatten().unwrap());
+                let center = cx.debug_bounds(row(index)).unwrap().center();
+                let modifiers = Modifiers::default();
+                cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+                if repaint {
+                    view.update_in(cx, |view, _, cx| view.set_rows(new, cx));
+                    cx.run_until_parked();
+                    if index == 0 {
+                        assert!(cx.debug_bounds("search-header-1").is_some());
+                    } else {
+                        assert_eq!(cx.debug_bounds(row(index)).unwrap().center(), center);
+                    }
+                    cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+                } else {
+                    cx.update(|window, cx| {
+                        view.update(cx, |view, cx| view.set_rows(new, cx));
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: center,
+                                modifiers,
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
                     });
-                    window.dispatch_event(
-                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                            button: MouseButton::Left,
-                            position: center,
-                            modifiers,
-                            click_count: 1,
-                        }),
-                        cx,
-                    );
-                });
+                }
+                assert!(events.borrow().is_empty(), "{expected}: repaint={repaint}");
+                cx.run_until_parked();
+                let next = cx.debug_bounds(row(index)).unwrap().center();
+                if index != 0 {
+                    assert_eq!(next, center);
+                }
+                cx.simulate_click(next, modifiers);
+                assert_eq!(*events.borrow(), [expected]);
             }
-            assert!(events.borrow().is_empty(), "repaint={repaint}");
-
-            cx.run_until_parked();
-            let center = cx.debug_bounds(row(0)).unwrap().center();
-            cx.simulate_click(center, modifiers);
-            assert_eq!(*events.borrow(), ["pick B 0"], "repaint={repaint}");
         }
     }
 
@@ -2107,50 +2104,6 @@ mod view {
             cx.simulate_click(center, modifiers);
             assert_eq!(*events.borrow(), [expected]);
             events.borrow_mut().clear();
-        }
-    }
-
-    #[test]
-    fn replacing_all_menu_cancels_held_footer_clicks_before_and_after_repaint() {
-        let rows = |title: &str| {
-            let mut data = search(&["a"]);
-            data.lists[0].name = title.into();
-            rows_for(Default::default(), &MenuRequest::All, &data, true, &|_| {
-                false
-            })
-        };
-        for (index, expected) in [(2, "guide"), (3, "calibrate")] {
-            for repaint in [false, true] {
-                let mut app = TestAppContext::single();
-                let (cx, events, _subscription) = open(&mut app, rows("첫 목록"));
-                let view = cx.update(|window, _| window.root::<SearchMenu>().flatten().unwrap());
-                let center = cx.debug_bounds(row(index)).unwrap().center();
-                let modifiers = Modifiers::default();
-                cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
-                if repaint {
-                    view.update_in(cx, |view, _, cx| view.set_rows(rows("새 목록"), cx));
-                    cx.run_until_parked();
-                    assert_eq!(cx.debug_bounds(row(index)).unwrap().center(), center);
-                    cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
-                } else {
-                    cx.update(|window, cx| {
-                        view.update(cx, |view, cx| view.set_rows(rows("새 목록"), cx));
-                        window.dispatch_event(
-                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                                button: MouseButton::Left,
-                                position: center,
-                                modifiers,
-                                click_count: 1,
-                            }),
-                            cx,
-                        );
-                    });
-                }
-                assert!(events.borrow().is_empty(), "{expected}: repaint={repaint}");
-                cx.run_until_parked();
-                cx.simulate_click(center, modifiers);
-                assert_eq!(*events.borrow(), [expected]);
-            }
         }
     }
 
