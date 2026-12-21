@@ -44,22 +44,6 @@ impl Coordinator {
         if !self.settings.qol.notepad_enabled {
             self.qol.notepad_visible = false;
         }
-        let has_pinned_tab = self
-            .qol
-            .model
-            .read_with(cx, |model, _| model.notes.has_pinned_tab());
-        self.sync_qol_tray(has_pinned_tab);
-    }
-
-    pub(super) fn sync_qol_tray(&mut self, has_pinned_tab: bool) {
-        let attached = self.attached.is_some();
-        let notepad_enabled = attached && self.settings.qol.notepad_enabled && has_pinned_tab;
-        self.tray.sync_qol(
-            notepad_enabled,
-            notepad_enabled && self.qol.notepad_visible,
-            attached && self.settings.qol.alarm_enabled,
-            self.overlays.alarm.menu_state(attached),
-        );
     }
 
     pub(super) fn toggle_notepad(&mut self, cx: &mut AsyncApp) {

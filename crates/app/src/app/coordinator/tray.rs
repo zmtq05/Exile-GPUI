@@ -19,7 +19,7 @@ use crate::{
     },
     copy::notice,
     session::{NoticeLevel, UiNotice},
-    tray::{TrayCommand, tray_status},
+    tray::{TrayCommand, TrayState, tray_status},
     ui::settings_window::SettingsSection,
 };
 
@@ -72,41 +72,49 @@ impl Coordinator {
     }
 
     pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {
-        let commands = self.tray.poll();
-        if commands.is_empty() {
-            return false;
-        }
-        for command in commands {
-            if self.handle_tray_command(cx, command) {
-                return true;
-            }
-        }
         self.tray
-            .sync(self.app_state.debug_open, self.log_paused(cx));
-        false
+            .poll()
+            .into_iter()
+            .any(|command| self.handle_tray_command(cx, command))
     }
 
-    pub(super) fn sync_tray_overlay_labels(&mut self, cx: &AsyncApp) {
-        let attached = self.attached.is_some();
-        self.tray.sync_anoints(
-            self.overlays.anoints.menu_state(attached),
-            attached && self.settings.anoints.enabled,
-        );
-        self.tray.sync_overlays(
-            self.overlays.cheatsheet.menu_state(attached),
-            self.overlays.map_tracker.menu_state(attached),
-            attached && self.settings.cheatsheets.enabled,
-            map_tracker_tray_enabled(&self.settings.map_tracker, self.log_paused(cx), attached),
-            attached,
-        );
-    }
-
-    pub(super) fn sync_tray_status(&mut self, cx: &mut AsyncApp) {
+    pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp) {
         let (log_ok, paused) = self.model.read_with(cx, |model, _| {
             (model.session.log_is_healthy(), model.session.log_paused())
         });
+        let attached = self.attached.is_some();
+        self.tray.sync(
+            TrayState {
+                cheatsheet: (
+                    self.overlays.cheatsheet.menu_state(attached),
+                    attached && self.settings.cheatsheets.enabled,
+                ),
+                tracker: (
+                    self.overlays.map_tracker.menu_state(attached),
+                    map_tracker_tray_enabled(&self.settings.map_tracker, paused, attached),
+                ),
+                anoints: (
+                    self.overlays.anoints.menu_state(attached),
+                    attached && self.settings.anoints.enabled,
+                ),
+                alarm: (
+                    self.overlays.alarm.menu_state(attached),
+                    attached && self.settings.qol.alarm_enabled,
+                ),
+                calibrate: attached,
+                notepad: attached
+                    && self.settings.qol.notepad_enabled
+                    && self
+                        .qol
+                        .model
+                        .read_with(cx, |m, _| m.notes.has_pinned_tab()),
+            },
+            self.app_state.debug_open,
+            paused,
+            self.qol.notepad_visible,
+        );
         let status = tray_status(
-            self.attached.is_some(),
+            attached,
             self.health.hook_reconnect_blocked,
             self.health.game_restart_failed,
             self.health.game_elevated,
@@ -235,11 +243,9 @@ impl Coordinator {
             log.set_paused(paused);
         }
         self.reset_map_events();
-        self.tray.sync(self.app_state.debug_open, paused);
         if self.cancel_map_tracker_open_for_pause(cx) {
             self.close_map_tracker(cx);
         }
-        self.sync_tray_overlay_labels(cx);
         log::info!(target: LOG_TARGET, "log paused={paused}");
     }
 }

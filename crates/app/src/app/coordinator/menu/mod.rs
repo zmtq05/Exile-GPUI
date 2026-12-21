@@ -294,7 +294,6 @@ impl Coordinator {
                                 crate::session::NoticeLevel::Info,
                             ));
                             self.apply_hotkeys();
-                            self.sync_tray_overlay_labels(cx);
                         }
                         continue;
                     }

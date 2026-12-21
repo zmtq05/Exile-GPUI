@@ -325,10 +325,7 @@ impl Coordinator {
             let game = game::find_game(&self.settings.paths.game_exe_names);
             self.open_settings(cx, section, game.as_ref());
         }
-        self.tray
-            .sync(self.app_state.debug_open, self.log_paused(cx));
         let mut select_size_key = None;
-        let mut tray_overlay_key = None;
         let mut completed = None;
         let mut auto_close = AutoCloseTimer::default();
         loop {
@@ -353,7 +350,6 @@ impl Coordinator {
             let (mut refresh_targets, mut guide_client_changed) =
                 self.poll_attachment(cx, now).await;
             guide_client_changed |= prev_font_size != font_size;
-            let debug_open = self.app_state.debug_open;
             let restarting = self
                 .drain_inputs(
                     cx,
@@ -362,10 +358,6 @@ impl Coordinator {
                     &mut guide_client_changed,
                 )
                 .await;
-            if debug_open != self.app_state.debug_open {
-                self.tray
-                    .sync(self.app_state.debug_open, self.log_paused(cx));
-            }
             if restarting {
                 break;
             }
@@ -433,33 +425,7 @@ impl Coordinator {
                 pending_crash_marker = false;
             }
             self.poll_debug_stats(cx, now);
-            let has_pinned_tab = self
-                .qol
-                .model
-                .read_with(cx, |model, _| model.notes.has_pinned_tab());
-            let qol_key = (
-                has_pinned_tab,
-                self.qol.notepad_visible,
-                self.overlays.alarm.is_open(),
-                self.overlays.alarm.is_queued(),
-            );
-            let overlay_key = (
-                self.log_paused(cx),
-                self.attached.is_some(),
-                self.overlays.cheatsheet.is_open(),
-                self.overlays.cheatsheet.is_queued(),
-                self.overlays.anoints.is_open(),
-                self.overlays.anoints.is_queued(),
-                self.overlays.map_tracker.is_open(),
-                self.overlays.map_tracker.is_queued(),
-                qol_key,
-            );
-            if tray_overlay_key != Some(overlay_key) {
-                self.sync_tray_overlay_labels(cx);
-                self.sync_qol_tray(has_pinned_tab);
-                tray_overlay_key = Some(overlay_key);
-            }
-            self.sync_tray_status(cx);
+            self.sync_tray(cx);
             if completed.is_none() {
                 let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
                 completed = self
