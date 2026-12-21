@@ -1011,6 +1011,30 @@ fn league_mechanic_ids_round_trip() {
 }
 
 #[test]
+fn portal_reminders_belong_to_each_run_even_after_returning_to_the_same_area() {
+    let mut tracker = MapTracker::new();
+    let names = league_names();
+    let now = Instant::now();
+    let mut first = None;
+    for id in [MAP, "MapSyntheticOther", MAP] {
+        log(&mut tracker, &names, now, area(id, None));
+        let generation = tracker.snapshot().current.unwrap().generation;
+        if let Some(old) = first {
+            assert!(!tracker.finish_active_generation(old, now, true, INPUT));
+        } else {
+            first = Some(generation);
+        }
+        log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+        assert_eq!(
+            tracker.portal_key_pressed(),
+            Some(vec![LeagueMechanic::Bestiary])
+        );
+        log(&mut tracker, &names, now, dialogue("Fixture Witness"));
+        assert_eq!(tracker.portal_key_pressed(), None);
+    }
+}
+
+#[test]
 fn portal_key_reminds_inside_the_map_and_again_only_for_new_mechanics() {
     use LeagueMechanic::*;
     let names = league_names();

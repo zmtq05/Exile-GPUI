@@ -689,6 +689,7 @@ struct ActiveMap {
     portals: u32,
     mechanics: Vec<LeagueMechanic>,
     location: Location,
+    reminded_count: usize,
 }
 
 #[derive(PartialEq, Eq)]
@@ -702,8 +703,6 @@ pub struct MapTracker {
     game: Game,
     track_side_areas: bool,
     untracked_mechanics: Vec<LeagueMechanic>,
-    /// 이 판에서 마지막으로 알린 콘텐츠. 새 콘텐츠가 늘어야 다시 알린다.
-    reminded: Option<(u64, Vec<LeagueMechanic>)>,
     active: Option<ActiveMap>,
     finished_seeded_instances: VecDeque<(String, u64)>,
     awaiting_name_generation: Option<u64>,
@@ -723,7 +722,6 @@ impl Default for MapTracker {
             game: Game::default(),
             track_side_areas: true,
             untracked_mechanics: Vec::new(),
-            reminded: None,
             active: None,
             finished_seeded_instances: VecDeque::new(),
             awaiting_name_generation: None,
@@ -768,7 +766,7 @@ impl MapTracker {
     pub fn portal_key_pressed(&mut self) -> Option<Vec<LeagueMechanic>> {
         let active = self
             .active
-            .as_ref()
+            .as_mut()
             .filter(|active| active.location != Location::Outside)?;
         let mechanics: Vec<_> = active
             .mechanics
@@ -776,12 +774,10 @@ impl MapTracker {
             .copied()
             .filter(|mechanic| mechanic.is_reminder_eligible())
             .collect();
-        if mechanics.is_empty()
-            || self.reminded.as_ref() == Some(&(active.run_generation, mechanics.clone()))
-        {
+        if mechanics.len() == active.reminded_count {
             return None;
         }
-        self.reminded = Some((active.run_generation, mechanics.clone()));
+        active.reminded_count = mechanics.len();
         Some(mechanics)
     }
 
@@ -864,7 +860,6 @@ impl MapTracker {
         self.clock.stop();
         self.clock = CampaignClock::default();
         self.awaiting_name_generation = None;
-        self.reminded = None;
         self.active.take().is_some()
     }
 
@@ -951,6 +946,7 @@ impl MapTracker {
                                 portals: 1,
                                 mechanics: Vec::new(),
                                 location: Location::InMap,
+                                reminded_count: 0,
                             });
                             changed = true;
                         }
