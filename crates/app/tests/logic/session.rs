@@ -38,6 +38,14 @@ fn fixtures() -> (Arc<DataPack>, Guide) {
         .clone()
 }
 
+fn generated(area: impl Into<AreaId>, level: u32) -> LogEvent {
+    LogEvent::AreaGenerated {
+        level,
+        area: area.into(),
+        seed: None,
+    }
+}
+
 fn new_session(
     pack: Arc<DataPack>,
     guide: Guide,
@@ -125,23 +133,9 @@ fn long_actions() {
 #[test]
 fn area_event_moves() {
     let mut s = session(true);
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("1_1_town".into()),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated("1_1_town", 1), 3000);
     assert_eq!(s.max_and_display(), ("a1-003".into(), "a1-003".into()));
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 3,
-            area: AreaId("1_1_2".into()),
-            seed: None,
-        },
-        3001,
-    );
+    s.apply_log(&generated("1_1_2", 3), 3001);
     assert_eq!(s.max_and_display(), ("a1-007".into(), "a1-007".into()));
 }
 
@@ -349,26 +343,12 @@ fn relocates_saved_positions_before_use() {
 fn detour_area_keeps_the_page_and_last_area_is_saved() {
     let mut s = session(true);
     let area = AreaId("unrelated".into());
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: area.clone(),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated(area.clone(), 1), 3000);
     assert_eq!(s.max_and_display(), ("a1-001".into(), "a1-001".into()));
     assert_eq!(s.last_area(), Some(&area));
     assert!(s.take_notices().is_empty());
     assert!(!s.take_slot_saves().is_empty());
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 3,
-            area: AreaId("1_1_2".into()),
-            seed: None,
-        },
-        3001,
-    );
+    s.apply_log(&generated("1_1_2", 3), 3001);
     assert_eq!(s.max_and_display(), ("a1-007".into(), "a1-007".into()));
 }
 
@@ -709,14 +689,7 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
     let mut settings = Settings::default();
     settings.progress.lookahead_steps = 2;
     let mut s = new_session(pack, guide, slot, true, &settings).unwrap();
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 3,
-            area: "1_1_2".into(),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated("1_1_2", 3), 3000);
     assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
     assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
     assert_eq!(
@@ -779,14 +752,7 @@ fn reward_navigation_rejects_only_the_superseded_import() {
             ImportedPob { raw, pob }
         };
         if automatic {
-            s.apply_log(
-                &LogEvent::AreaGenerated {
-                    level: 4,
-                    area: "1_1_2".into(),
-                    seed: None,
-                },
-                3000,
-            );
+            s.apply_log(&generated("1_1_2", 4), 3000);
         } else {
             action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
         }
@@ -860,14 +826,7 @@ fn disabled_guide_blocks_gem_purchase_in_town_and_hideout() {
     let mut session = new_session(pack, guide, slot, true, &settings).unwrap();
     let mut paste = PasteState::default();
     for area in ["1_1_town", "HideoutFelled"] {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 1,
-                area: AreaId(area.into()),
-                seed: None,
-            },
-            3000,
-        );
+        session.apply_log(&generated(area, 1), 3000);
         assert!(matches!(paste.purchase(&session), Err(None)), "{area}");
         assert!(paste.pending_id().is_none());
         assert!(paste.popup.is_none());
@@ -896,14 +855,7 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
     let town = paste.purchase(&session).unwrap();
     assert_eq!(town.text, vendor_regex(&[SURGE.into()], &pack).unwrap()[0]);
 
-    session.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("HideoutFelled".into()),
-            seed: None,
-        },
-        3000,
-    );
+    session.apply_log(&generated("HideoutFelled", 1), 3000);
     let request = paste.purchase(&session).unwrap();
     assert_eq!(
         request.text,
@@ -971,14 +923,7 @@ fn hideout_lilly_list_over_several_regex_pages_marks_nothing_on_show() {
     let raw = &mut slot.pob.as_mut().unwrap().raw;
     *raw = raw.replace("</Skill>", &format!("{gems}</Skill>"));
     let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
-    session.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("HideoutFelled".into()),
-            seed: None,
-        },
-        3000,
-    );
+    session.apply_log(&generated("HideoutFelled", 1), 3000);
     let targets = session.active_plan().unwrap().lilly_targets(&pack);
     let pages = vendor_regex(&targets, &pack).unwrap();
     assert!(
@@ -1084,14 +1029,7 @@ fn forward_move_marks_only_departed_rewards() {
     for automatic in [false, true] {
         let mut s = reward_route("reward", (!automatic).then_some("1_1_3"));
         if automatic {
-            s.apply_log(
-                &LogEvent::AreaGenerated {
-                    level: 4,
-                    area: "1_1_3".into(),
-                    seed: None,
-                },
-                3000,
-            );
+            s.apply_log(&generated("1_1_3", 4), 3000);
         } else {
             action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
         }
@@ -1173,14 +1111,7 @@ fn passed_reward_survives_an_empty_view_and_reopening() {
             action(&mut reopened, key, phase);
         }
     }
-    reopened.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: "1_1_town".into(),
-            seed: None,
-        },
-        3000,
-    );
+    reopened.apply_log(&generated("1_1_town", 1), 3000);
     assert_eq!(reopened.max_and_display(), ("after".into(), "after".into()));
     assert_eq!(reopened.last_area(), Some(&AreaId::from("1_1_town")));
     assert!(reopened.displayed().lines.is_empty());
@@ -1534,14 +1465,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
     slot.acquired = vec![FIREBALL.into(), FREEZING.into()];
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 2,
-            area: AreaId("1_1_town".into()),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated("1_1_town", 2), 3000);
     s.take_slot_saves();
     let generation = s.view_generation();
     let token = s.begin_import(ImportTarget::Current).unwrap();
@@ -1710,14 +1634,7 @@ fn poe2_without_guide_runs_with_an_empty_page_and_no_saved_progress() {
     assert!(s.build_plan().is_none());
 
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("G1_1".into()),
-            seed: None,
-        },
-        200,
-    );
+    s.apply_log(&generated("G1_1", 1), 200);
     assert!(s.displayed().lines.is_empty());
     assert!(
         s.set_gem_choice(&"Gem".into(), Some(exile_core::state::GemChoice::Act(1)))

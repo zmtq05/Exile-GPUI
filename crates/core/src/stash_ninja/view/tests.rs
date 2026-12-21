@@ -642,29 +642,37 @@ fn marks(items: &[(&str, u32)]) -> BTreeMap<String, u32> {
     items.iter().map(|&(n, c)| (n.to_owned(), c)).collect()
 }
 
+fn breach_frame(
+    open: &OpenTab,
+    marks: Option<Bookmarks<'_>>,
+    hover: Option<usize>,
+    font: u32,
+    names: impl Fn(&str) -> String,
+) -> Frame {
+    frame(
+        open,
+        &default_profiles(crate::game::Game::Poe2),
+        Mode::Prices(Some(1)),
+        breach_prices,
+        marks,
+        hover,
+        "",
+        &StashNinjaSettings::default(),
+        font,
+        names,
+    )
+}
+
 #[test]
 fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
-    let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3)]);
     let b = Bookmarks {
         set: 1,
         items: &items,
     };
     // 프로필 2(카오스 10 이상)는 균열석만 통과하지만 북마크한 파편도 보인다.
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), None, 14, english);
     assert_eq!(f.badges.len(), 2);
     let splinter = &open.slots[index_of(&open, "breach splinter")];
     let badge = f.badges.iter().find(|b| b.x == splinter.x).unwrap();
@@ -675,18 +683,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
         (0x000000, 0x00CCCC)
     );
     // 북마크를 켜지 않은 탭이면 프로필만 본다.
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        None,
-        None,
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, None, None, 14, english);
     assert_eq!(f.badges.len(), 1);
     assert!(f.bookmarks.is_none());
 }
@@ -694,7 +691,6 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
 #[test]
 fn bookmark_panel_lists_counts_prices_and_total() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let b = Bookmarks {
@@ -703,18 +699,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     };
     let stone = index_of(&open, "breachstone");
     // 프로필 2: 카오스. 파편 3 × 0.5 = 1.5, 균열석 2 × 40 = 80.
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        Some(stone),
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), Some(stone), 14, english);
     let p = f.bookmarks.clone().unwrap();
     assert_eq!(p.set, 3);
     assert_eq!(p.x, open.offset.0);
@@ -763,25 +748,12 @@ fn bookmark_panel_lists_counts_prices_and_total() {
 #[test]
 fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
-    let s = StashNinjaSettings::default();
     let one = marks(&[("breachstone", 1)]);
     let b = Bookmarks {
         set: 0,
         items: &one,
     };
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), None, 14, english);
     let p = f.bookmarks.clone().unwrap();
     assert_eq!(p.rows.len(), 1);
     assert!(
@@ -800,18 +772,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
         set: 0,
         items: &many,
     };
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        48,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), None, 48, english);
     let p = f.bookmarks.clone().unwrap();
     assert!(
         p.rows.len() < many.len(),
@@ -862,8 +823,6 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
 #[test]
 fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
-    let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let names = |name: &str| match name {
         "breach splinter" => "균열 파편".to_owned(),
@@ -873,18 +832,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
         set: 0,
         items: &items,
     };
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        14,
-        names,
-    );
+    let f = breach_frame(&open, Some(b), None, 14, names);
     let p = f.bookmarks.unwrap();
     let labels: Vec<_> = p.rows.iter().map(|r| r.label.as_str()).collect();
     // 한국어 이름이 있으면 그것을, 없으면 영어 이름을 적는다. 가격은 영어 이름으로 찾는다.
@@ -897,18 +845,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
         ("breach splinter", "균열 파편"),
         ("breachstone", "breachstone"),
     ] {
-        let f = frame(
-            &open,
-            &profiles,
-            Mode::Prices(Some(1)),
-            breach_prices,
-            Some(b),
-            Some(index_of(&open, item)),
-            "",
-            &s,
-            14,
-            names,
-        );
+        let f = breach_frame(&open, Some(b), Some(index_of(&open, item)), 14, names);
         assert_eq!(f.detail.unwrap().name, shown);
     }
 }
