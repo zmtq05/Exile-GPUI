@@ -28,9 +28,9 @@ pub enum Step {
     Wait(u32),
 }
 
-pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
+pub fn paste_steps(paste_delay_ms: u32) -> [Step; 13] {
     use Step::{Down, Up, Wait};
-    vec![
+    [
         Down(VK_CONTROL.0),
         Down(u16::from(b'F')),
         Up(u16::from(b'F')),
@@ -151,9 +151,9 @@ pub fn alt_held() -> bool {
 }
 
 /// Ctrl+C만 보낸다. C를 떼고 Ctrl을 떼기 전 10ms 기다린다.
-pub fn copy_steps() -> Vec<Step> {
+pub fn copy_steps() -> [Step; 5] {
     use Step::{Down, Up, Wait};
-    vec![
+    [
         Down(VK_CONTROL.0),
         Down(VK_C.0),
         Up(VK_C.0),

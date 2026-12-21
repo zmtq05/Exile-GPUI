@@ -449,10 +449,6 @@ impl PasteWorker {
         let (done, outcomes) = async_channel::unbounded();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
-            let mut steps_delay_ms = paste_delay_ms;
-            let mut paste_steps = send::paste_steps(paste_delay_ms);
-            let mut chat_steps = send::chat_steps(paste_delay_ms);
-            let copy_steps = send::copy_steps();
             while let Ok(Message::Request(queued)) = requests.recv() {
                 let _pending = PendingGuard(&worker_shared);
                 if let Request::Write { text, label } = &queued.request {
@@ -474,13 +470,8 @@ impl PasteWorker {
                     continue;
                 }
                 let cancel = Arc::new(AtomicBool::new(false));
-                {
+                let delay = {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
-                    if state.paste_delay_ms != steps_delay_ms {
-                        steps_delay_ms = state.paste_delay_ms;
-                        paste_steps = send::paste_steps(steps_delay_ms);
-                        chat_steps = send::chat_steps(steps_delay_ms);
-                    }
                     if !queued.foreground
                         || !state.foreground
                         || queued.target.is_none()
@@ -499,7 +490,8 @@ impl PasteWorker {
                         wheel: queued.wheel_epoch.is_some(),
                         cancel: Arc::clone(&cancel),
                     });
-                }
+                    state.paste_delay_ms
+                };
                 let finish = || {
                     let mut state = worker_shared.lock().expect("paste state poisoned");
                     state.active = None;
@@ -510,18 +502,12 @@ impl PasteWorker {
                         let (operation, result) = match kind {
                             PasteKind::Search(_) | PasteKind::Purchase(_) => (
                                 "붙여넣기",
-                                perform(&mut backend, text, queued.target, &paste_steps, &cancel),
+                                perform(&mut backend, text, queued.target, delay, &cancel),
                             ),
                             PasteKind::Chat => (
                                 "채팅 명령",
-                                perform_chat(
-                                    &mut backend,
-                                    text,
-                                    queued.target,
-                                    &chat_steps,
-                                    &cancel,
-                                )
-                                .map(|warning| (false, warning)),
+                                perform_chat(&mut backend, text, queued.target, delay, &cancel)
+                                    .map(|warning| (false, warning)),
                             ),
                         };
                         let cancelled = finish();
@@ -591,13 +577,7 @@ impl PasteWorker {
                         (operation, outcome)
                     }
                     Request::Copy { id, wait_ms } => {
-                        let result = perform_copy(
-                            &mut backend,
-                            queued.target,
-                            &copy_steps,
-                            *wait_ms,
-                            &cancel,
-                        );
+                        let result = perform_copy(&mut backend, queued.target, *wait_ms, &cancel);
                         let outcome = match (finish(), result) {
                             (true, _) | (_, Err(CopyFailure::Cancelled)) => {
                                 PasteOutcome::CopyCancelled { id: *id }
@@ -842,14 +822,14 @@ fn perform(
     backend: &mut impl PasteBackend,
     text: &str,
     target: Option<u32>,
-    steps: &[Step],
+    delay: u32,
     cancel: &AtomicBool,
 ) -> Result<(bool, Option<UiNotice>), PasteFailure> {
     let (saved, seq, pid) = publish(backend, text, target, cancel)?;
     let (delivered, sent) = if cancel.load(Ordering::SeqCst) {
         (false, SendRun::Stopped)
     } else {
-        backend.send(steps, cancel, pid, seq)
+        backend.send(&send::paste_steps(delay), cancel, pid, seq)
     };
     backend.sleep_ms(120);
     let restored = retry_restore(backend, |backend| {
@@ -880,14 +860,14 @@ fn perform_chat(
     backend: &mut impl PasteBackend,
     text: &str,
     target: Option<u32>,
-    steps: &[Step],
+    delay: u32,
     cancel: &AtomicBool,
 ) -> Result<Option<UiNotice>, PasteFailure> {
     let (saved, seq, pid) = publish(backend, text, target, cancel)?;
     let (run, sent) = if cancel.load(Ordering::SeqCst) {
         (ChatRun::Untouched, SendRun::Stopped)
     } else {
-        backend.send_chat(steps, cancel, pid, seq)
+        backend.send_chat(&send::chat_steps(delay), cancel, pid, seq)
     };
     match run {
         ChatRun::Sent => Ok(post_send_warning("채팅 명령", sent, None)),
@@ -961,7 +941,6 @@ fn post_send_warning(
 fn perform_copy(
     backend: &mut impl PasteBackend,
     target: Option<u32>,
-    steps: &[Step],
     wait_ms: u32,
     cancel: &AtomicBool,
 ) -> Result<Option<String>, CopyFailure> {
@@ -975,7 +954,10 @@ fn perform_copy(
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(CopyFailure::Cancelled);
     };
-    if seq0 == 0 || backend.sequence() != seq0 || !backend.send_copy(steps, cancel, pid, seq0) {
+    if seq0 == 0
+        || backend.sequence() != seq0
+        || !backend.send_copy(&send::copy_steps(), cancel, pid, seq0)
+    {
         return Err(CopyFailure::Cancelled);
     }
 

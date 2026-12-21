@@ -31,7 +31,7 @@ fn copy_steps_are_ctrl_c_without_enter() {
     use Step::{Down, Up, Wait};
     assert_eq!(
         copy_steps(),
-        vec![Down(0x11), Down(0x43), Up(0x43), Wait(10), Up(0x11)]
+        [Down(0x11), Down(0x43), Up(0x43), Wait(10), Up(0x11)]
     );
 }
 
