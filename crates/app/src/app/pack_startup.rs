@@ -1,6 +1,6 @@
 //! 본 UI를 시작하기 전에 데이터 팩을 준비한다. 팩을 바로 읽을 수 있으면 창을 띄우지 않는다.
 
-use std::{path::Path, pin::pin, sync::Arc, thread};
+use std::{path::Path, pin::pin};
 
 use anyhow::{Context as _, Result, anyhow};
 use exile_core::{datapack::manifest::ManifestError, settings::Settings};
@@ -11,7 +11,7 @@ use gpui::AsyncApp;
 use super::startup::{PublicStartupError, load_settings};
 use crate::{
     datapack_update::{
-        PackJob, PackSource, UpdateControl, UpdateState, UpdateWorker, apply_staged,
+        PackJob, PackSource, UpdateProgress, UpdateState, UpdateWorker, apply_staged,
     },
     dirs::AppDirs,
     overlay::OverlayWindow,
@@ -65,18 +65,10 @@ pub(super) fn spawn_prepare(
     source: PackSource,
     initial: Option<(Settings, Vec<UiNotice>)>,
     previous_crash: bool,
-) -> (
-    UpdateWorker,
-    Arc<UpdateControl>,
-    async_channel::Receiver<PackEvent>,
-) {
-    let (control, registration) = UpdateControl::new();
-    let control = Arc::new(control);
-    let (sender, events) = async_channel::unbounded();
-    let worker = Arc::clone(&control);
-    let spawned = thread::Builder::new()
-        .name("datapack-startup".into())
-        .spawn(move || {
+) -> (UpdateWorker, UpdateProgress<PackEvent>) {
+    UpdateWorker::spawn(
+        "datapack-startup",
+        move |worker, registration, send| {
             let dirs = AppDirs::new(source.home.clone(), source.game);
             let (settings, mut notices) = initial.unwrap_or_else(|| {
                 let mut notices = Vec::new();
@@ -84,10 +76,8 @@ pub(super) fn spawn_prepare(
                 settings.game = source.game;
                 (settings, notices)
             });
-            let report = |state| {
-                let _ = sender.try_send(PackEvent::Progress(state));
-            };
-            let job = PackJob::new(&source, &worker, registration, &report);
+            let report = |state| send(PackEvent::Progress(state));
+            let job = PackJob::new(&source, worker, registration, &report);
             let prepared = executable_directory()
                 .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &settings.paths.datapack_dir));
             let event = match prepared {
@@ -101,16 +91,14 @@ pub(super) fn spawn_prepare(
                 }
                 Ok(_) => PackEvent::Finished(Ok(None)),
             };
-            let _ = sender.try_send(event);
-        });
-    if let Err(error) = &spawned {
-        log::error!(
-            "데이터 팩 준비 작업을 시작하지 못했습니다 ({:?})",
-            error.kind()
-        );
-    }
-    let worker = UpdateWorker::new(Arc::clone(&control), spawned.ok());
-    (worker, control, events)
+            send(event);
+        },
+        startup_spawn_error,
+    )
+}
+
+fn startup_spawn_error(error: std::io::Error, _: async_channel::Sender<PackEvent>) {
+    log::error!("데이터 팩 준비 작업을 시작하지 못했습니다 ({error})");
 }
 
 struct Screen<O> {
@@ -153,7 +141,7 @@ pub(super) async fn prepare(
         StartupWindow,
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
-    mut start: impl FnMut() -> (Arc<UpdateControl>, async_channel::Receiver<PackEvent>),
+    mut start: impl FnMut() -> UpdateProgress<PackEvent>,
 ) -> Result<Option<ReadyToLaunch>> {
     let (sender, inputs) = async_channel::unbounded();
     let mut screen = Screen {
@@ -166,10 +154,10 @@ pub(super) async fn prepare(
     let close_pending =
         || std::iter::from_fn(|| inputs.try_recv().ok()).any(|input| input == StartupInput::Close);
     loop {
-        let (control, events) = start();
+        let progress = start();
         let mut closing = false;
         let error = loop {
-            match select(pin!(events.recv()), pin!(inputs.recv())).await {
+            match select(pin!(progress.states.recv()), pin!(inputs.recv())).await {
                 Either::Left((Ok(PackEvent::Progress(state)), _)) => {
                     if !closing {
                         screen.show(cx, working(&state))?;
@@ -192,7 +180,7 @@ pub(super) async fn prepare(
                 }
                 Either::Right((Ok(StartupInput::Close), _)) => {
                     closing = true;
-                    control.cancel();
+                    progress.control.cancel();
                     let state = StartupState::Working {
                         text: "작업이 끝나면 종료합니다".into(),
                         progress: None,

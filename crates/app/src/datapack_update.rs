@@ -338,9 +338,9 @@ impl UpdateControl {
     }
 }
 
-pub(crate) struct UpdateProgress {
+pub(crate) struct UpdateProgress<E = UpdateState> {
     pub(crate) control: Arc<UpdateControl>,
-    pub(crate) states: async_channel::Receiver<UpdateState>,
+    pub(crate) states: async_channel::Receiver<E>,
 }
 
 /// UI가 끝나면 단일 실행 잠금을 풀기 전에 작업을 취소하고 기다린다.
@@ -350,8 +350,30 @@ pub(crate) struct UpdateWorker {
 }
 
 impl UpdateWorker {
-    pub(crate) fn new(control: Arc<UpdateControl>, thread: Option<thread::JoinHandle<()>>) -> Self {
-        Self { control, thread }
+    pub(crate) fn spawn<E: Send + 'static>(
+        name: &str,
+        run: impl FnOnce(&UpdateControl, AbortRegistration, &dyn Fn(E)) + Send + 'static,
+        on_error: impl FnOnce(io::Error, async_channel::Sender<E>),
+    ) -> (Self, UpdateProgress<E>) {
+        let (control, registration) = UpdateControl::new();
+        let control = Arc::new(control);
+        let worker = Arc::clone(&control);
+        let (sender, states) = async_channel::unbounded();
+        let events = sender.clone();
+        let thread = thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                run(&worker, registration, &|event| {
+                    let _ = events.try_send(event);
+                })
+            })
+            .map_err(|error| on_error(error, sender))
+            .ok();
+        let progress = UpdateProgress {
+            control: Arc::clone(&control),
+            states,
+        };
+        (Self { control, thread }, progress)
     }
 }
 
@@ -368,32 +390,20 @@ impl Drop for UpdateWorker {
 
 impl PackSource {
     pub(crate) fn spawn_update(self) -> (UpdateWorker, UpdateProgress) {
-        let (control, registration) = UpdateControl::new();
-        let control = Arc::new(control);
-        let (sender, receiver) = async_channel::unbounded();
-        let worker = Arc::clone(&control);
-        let report = sender.clone();
-        let spawned = thread::Builder::new()
-            .name("datapack-update".into())
-            .spawn(move || {
-                let send = |state| {
-                    let _ = report.send_blocking(state);
-                };
-                send(PackJob::new(&self, &worker, registration, &send).stage_update());
-            });
-        if spawned.is_err() {
-            let _ = sender.try_send(UpdateState::Failed(
-                "데이터 팩 갱신 작업을 시작하지 못했습니다".into(),
-            ));
-        }
-        (
-            UpdateWorker::new(Arc::clone(&control), spawned.ok()),
-            UpdateProgress {
-                control,
-                states: receiver,
+        UpdateWorker::spawn(
+            "datapack-update",
+            move |worker, registration, send| {
+                send(PackJob::new(&self, worker, registration, send).stage_update())
             },
+            update_spawn_error,
         )
     }
+}
+
+fn update_spawn_error(_: io::Error, sender: async_channel::Sender<UpdateState>) {
+    let _ = sender.try_send(UpdateState::Failed(
+        "데이터 팩 갱신 작업을 시작하지 못했습니다".into(),
+    ));
 }
 
 pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {

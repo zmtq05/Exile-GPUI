@@ -824,13 +824,13 @@ pub fn run() -> Result<()> {
                         open_startup_window(cx, view, inputs, game)
                     },
                     || {
-                        let (worker, control, events) = pack_startup::spawn_prepare(
+                        let (worker, progress) = pack_startup::spawn_prepare(
                             source.clone(),
                             initial.take(),
                             previous_crash,
                         );
                         worker_slot.replace(Some(worker));
-                        (control, events)
+                        progress
                     },
                 )
                 .await;
@@ -1085,18 +1085,18 @@ mod instance_tests {
         let guard = single_instance(&name).unwrap().unwrap();
         let (send, observed) = std::sync::mpsc::channel();
         hold_instance(guard, |slot| {
-            let (control, registration) = datapack_update::UpdateControl::new();
             let probe = name.clone();
-            let thread = std::thread::spawn(move || {
-                let wait = Abortable::new(std::future::pending::<()>(), registration);
-                block_on(wait).unwrap_err();
-                send.send(single_instance(&probe).unwrap().is_none())
-                    .unwrap();
-            });
-            slot.replace(Some(datapack_update::UpdateWorker::new(
-                Arc::new(control),
-                Some(thread),
-            )));
+            let (worker, _) = datapack_update::UpdateWorker::spawn::<()>(
+                "lock-test",
+                move |_, registration, _| {
+                    let wait = Abortable::new(std::future::pending::<()>(), registration);
+                    block_on(wait).unwrap_err();
+                    send.send(single_instance(&probe).unwrap().is_none())
+                        .unwrap();
+                },
+                |error, _| panic!("{error}"),
+            );
+            slot.replace(Some(worker));
         });
         assert!(
             observed.recv().unwrap(),
@@ -1149,14 +1149,14 @@ mod instance_tests {
                 home.path(),
                 format!("http://{}/", server.local_addr().unwrap()),
             );
-            let (worker, _, events) =
+            let (worker, progress) =
                 pack_startup::spawn_prepare(source, Some((Settings::default(), Vec::new())), false);
             *slot.borrow_mut() = Some(worker);
             assert!(matches!(
-                events.recv_blocking(),
+                progress.states.recv_blocking(),
                 Ok(pack_startup::PackEvent::Progress(_))
             ));
-            abandoned = Some(events);
+            abandoned = Some(progress.states);
         });
         assert!(released.get());
         let events = abandoned.unwrap();

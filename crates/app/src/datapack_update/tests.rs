@@ -1800,3 +1800,13 @@ fn only_a_damaged_managed_pack_is_repaired_once() {
     assert_eq!(server.request_count("manifest.json"), requests);
     assert!(format!("{error:#}").contains("프로그램을 최신 버전으로 업데이트하세요"));
 }
+
+#[test]
+fn update_spawn_failure_reports_failure_before_disconnect() {
+    let (sender, events) = async_channel::unbounded();
+    update_spawn_error(io::Error::other("spawn"), sender);
+    assert!(
+        matches!(events.try_recv(), Ok(UpdateState::Failed(message)) if message == "데이터 팩 갱신 작업을 시작하지 못했습니다")
+    );
+    assert!(events.is_closed());
+}
