@@ -50,6 +50,27 @@ fn published_notes_reach_the_open_tracker_and_disarm_reset() {
     });
 }
 
+#[test]
+fn tracker_size_requests_redraw_only_for_changed_limits() {
+    let size = TrackerSize::default();
+    let mut rect = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 432,
+        height: 460,
+    };
+    assert_eq!(size.limits.get(), None);
+    for height in [460, 240, 460] {
+        rect.height = height;
+        assert!(size.resize(rect));
+        assert_eq!(size.limits.get(), Some((432, height)));
+        rect.x += 10;
+        assert!(!size.resize(rect));
+    }
+    rect.width = 320;
+    assert!(size.resize(rect));
+}
+
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_click(center, Modifiers::default());
