@@ -7,13 +7,9 @@ use std::{
 use exile_platform::{game, keys::last_input_age, window};
 use gpui::AsyncApp;
 
-use super::{
-    Coordinator, LOG_TARGET, LogCutoff,
-    map_tracker::enqueue_map_runs,
-    overlays::{OverlaySlot, TransientOverlays},
-};
+use super::{Coordinator, LOG_TARGET, LogCutoff, map_tracker::enqueue_map_runs};
 use crate::{
-    app::{TrackingInput, pumps::sample_campaign_timer, windows::reset_wheel},
+    app::{TrackingInput, pumps::sample_campaign_timer},
     datapack_update::{UPDATE_NOTICE, UpdateState},
     presets::PresetSaveFollowUp,
     restart,
@@ -645,29 +641,23 @@ impl Coordinator {
         door.close(&mut host, None);
         self.rune_ninja.close_all_and_drain(cx).await;
         let cutoff = LogCutoff::now();
+        self.overlays.cancel_all_queued();
+        self.close_cheatsheet(cx);
+        self.app_state.saved.value.cheatsheet_tab =
+            Some(self.qol.last_cheatsheet_tab.token().to_owned());
+        self.close_anoints(cx);
+        self.windows.hide();
+        self.close_acquire(cx);
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        if let Some(hook) = hook {
+            hook.set_digits(None);
+        }
+        self.overlays.close_transient(cx, hook);
+        self.windows.notices.close(cx);
         let Self {
             _subscriptions,
             tray,
-            mut windows,
-            overlays:
-                TransientOverlays {
-                    acquire,
-                    gem_links,
-                    gem_links_seen: _,
-                    gem_cut,
-                    essence_table,
-                    omni_down: _,
-                    item_menu,
-                    map_info,
-                    last_map_info: _,
-                    cheatsheet,
-                    anoints,
-                    alarm,
-                    map_tracker: map_tracker_window,
-                    menu_widget,
-                    mut guide_hint,
-                    mut tree,
-                },
+            windows,
             model,
             slots,
             presets: super::PresetState { model: presets, .. },
@@ -686,11 +676,6 @@ impl Coordinator {
                     ..
                 },
             mut app_state,
-            qol:
-                super::QolState {
-                    last_cheatsheet_tab,
-                    ..
-                },
             dirs,
             app_file,
             campaign_runs_file,
@@ -706,49 +691,6 @@ impl Coordinator {
         } = self;
         let _keep = (_subscriptions, tray);
         let home = &dirs.game_home;
-        if let Some(popup) = item_menu {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let Some(popup) = menu_widget {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let OverlaySlot::Open(popup) = alarm {
-            popup.close(cx);
-        }
-        if let OverlaySlot::Open(popup) = anoints {
-            popup.close(cx);
-        }
-        let tab = if let OverlaySlot::Open(popup) = cheatsheet {
-            let tab = popup.active_tab(cx).unwrap_or(last_cheatsheet_tab);
-            popup.close(cx);
-            tab
-        } else {
-            last_cheatsheet_tab
-        };
-        app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
-        if let OverlaySlot::Open(popup) = map_tracker_window {
-            popup.close(cx);
-        }
-        guide_hint.close(cx);
-        windows.hide();
-        if let Some(popup) = acquire {
-            popup.close(cx, &|_, _| {
-                if let Some(hook) = attached.as_ref().and_then(|a| a.hook.as_ref()) {
-                    hook.set_digits(None);
-                }
-            });
-        }
-        if let Some(popup) = gem_links {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let Some(popup) = gem_cut {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let Some(popup) = essence_table {
-            popup.close(cx);
-        }
-        tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        windows.notices.close(cx);
         drop(watch_pump);
         drop(map_history);
         if let Some(pump) = &copy_pump {
@@ -757,13 +699,12 @@ impl Coordinator {
         model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
         worker.set_foreground(false);
         menu_state.invalidate(&mut paste_state);
-        reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
         calibration.cancel(cx);
         cutoff
             .stop(
                 cx,
                 attached,
-                map_info.map(|(popup, _)| popup),
+                None,
                 &model,
                 &mut inbox,
                 settings.map_tracker.enabled.then_some(&mut map_tracker),
