@@ -28,7 +28,21 @@ pub enum PresetSaveFollowUp {
     FlushPending,
 }
 
-struct PresetFile<T> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DraftMode {
+    Add,
+    Duplicate(String),
+    Rename(String),
+}
+
+pub(crate) struct PresetView {
+    pub(crate) chips: Vec<PresetChip>,
+    pub(crate) can_add: bool,
+    pub(crate) writable: bool,
+    pub(crate) save_error: Option<String>,
+}
+
+pub(crate) struct PresetFile<T> {
     path: PathBuf,
     book: PresetBook<T>,
     writable: bool,
@@ -73,6 +87,48 @@ impl<T> PresetFile<T> {
                 active: p.id == self.book.active_id(),
             })
             .collect()
+    }
+
+    pub(crate) fn view(&self) -> PresetView {
+        PresetView {
+            chips: self.chips(),
+            can_add: self.book.can_add(),
+            writable: self.writable,
+            save_error: self.last_error.clone(),
+        }
+    }
+
+    pub(crate) fn select(&mut self, id: &str) -> Result<bool, UiNotice> {
+        self.edit(|book| book.select(id))
+    }
+
+    pub(crate) fn delete(&mut self, id: &str) -> Result<bool, UiNotice> {
+        self.edit(|book| book.delete(id).map(|()| true))
+    }
+
+    pub(crate) fn can_reset(&self, id: &str) -> bool
+    where
+        T: Default + PartialEq,
+    {
+        self.book.can_reset(id)
+    }
+
+    pub(crate) fn reset(&mut self, id: &str) -> Result<bool, UiNotice>
+    where
+        T: Default + PartialEq,
+    {
+        self.edit(|book| book.reset(id))
+    }
+
+    pub(crate) fn commit(&mut self, mode: &DraftMode, name: &str) -> Result<bool, UiNotice>
+    where
+        T: Clone + Default,
+    {
+        self.edit(|book| match mode {
+            DraftMode::Add => book.add(name, T::default()).map(|_| true),
+            DraftMode::Duplicate(id) => book.duplicate(id, name).map(|_| true),
+            DraftMode::Rename(id) => book.rename(id, name),
+        })
     }
 
     fn edit(
@@ -148,8 +204,8 @@ impl<T> PresetFile<T> {
 }
 
 pub struct PresetModel {
-    map_mods: PresetFile<MapModOverrides>,
-    betrayal: PresetFile<Option<RewardRanks>>,
+    pub(crate) map_mods: PresetFile<MapModOverrides>,
+    pub(crate) betrayal: PresetFile<Option<RewardRanks>>,
 }
 
 impl Default for PresetModel {
@@ -262,7 +318,7 @@ impl PresetModel {
             Some(key) => self.set_active_betrayal_rank(key, None),
             None => {
                 let active = self.betrayal_book().active_id().to_owned();
-                self.reset_betrayal_preset(&active)
+                self.betrayal.reset(&active)
             }
         }
     }
@@ -274,22 +330,6 @@ impl PresetModel {
     ) -> Result<bool, UiNotice> {
         self.betrayal
             .edit(|book| Ok(book.set_active_rank(key, rank)))
-    }
-
-    pub fn reset_map_mod_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
-        self.map_mods.edit(|book| book.reset(id))
-    }
-
-    pub fn can_reset_map_mod_preset(&self, id: &str) -> bool {
-        self.map_mods.book.can_reset(id)
-    }
-
-    pub fn reset_betrayal_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
-        self.betrayal.edit(|book| book.reset(id))
-    }
-
-    pub fn can_reset_betrayal_preset(&self, id: &str) -> bool {
-        self.betrayal.book.can_reset(id)
     }
 
     pub fn map_mod_book(&self) -> &MapModPresets {
@@ -304,76 +344,12 @@ impl PresetModel {
         self.map_mods.writable
     }
 
-    pub fn map_mod_error(&self) -> Option<&str> {
-        self.map_mods.last_error.as_deref()
-    }
-
-    pub fn select_map_mod_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
-        self.map_mods.edit(|book| book.select(id))
-    }
-
-    pub fn add_map_mod_preset(&mut self, name: &str) -> Result<bool, UiNotice> {
-        self.map_mods
-            .edit(|book| book.add(name, Default::default()).map(|_| true))
-    }
-
-    pub fn duplicate_map_mod_preset(
-        &mut self,
-        source_id: &str,
-        name: &str,
-    ) -> Result<bool, UiNotice> {
-        self.map_mods
-            .edit(|book| book.duplicate(source_id, name).map(|_| true))
-    }
-
-    pub fn delete_map_mod_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
-        self.map_mods.edit(|book| book.delete(id).map(|()| true))
-    }
-
-    pub fn rename_map_mod_preset(&mut self, id: &str, name: &str) -> Result<bool, UiNotice> {
-        self.map_mods.edit(|book| book.rename(id, name))
-    }
-
     pub fn betrayal_book(&self) -> &BetrayalPresets {
         &self.betrayal.book
     }
 
     pub fn betrayal_chips(&self) -> Vec<PresetChip> {
         self.betrayal.chips()
-    }
-
-    pub fn betrayal_writable(&self) -> bool {
-        self.betrayal.writable
-    }
-
-    pub fn betrayal_error(&self) -> Option<&str> {
-        self.betrayal.last_error.as_deref()
-    }
-
-    pub fn select_betrayal_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
-        self.betrayal.edit(|book| book.select(id))
-    }
-
-    pub fn add_betrayal_preset(&mut self, name: &str) -> Result<bool, UiNotice> {
-        self.betrayal
-            .edit(|book| book.add(name, Default::default()).map(|_| true))
-    }
-
-    pub fn duplicate_betrayal_preset(
-        &mut self,
-        source_id: &str,
-        name: &str,
-    ) -> Result<bool, UiNotice> {
-        self.betrayal
-            .edit(|book| book.duplicate(source_id, name).map(|_| true))
-    }
-
-    pub fn delete_betrayal_preset(&mut self, id: &str) -> Result<bool, UiNotice> {
-        self.betrayal.edit(|book| book.delete(id).map(|()| true))
-    }
-
-    pub fn rename_betrayal_preset(&mut self, id: &str, name: &str) -> Result<bool, UiNotice> {
-        self.betrayal.edit(|book| book.rename(id, name))
     }
 }
 
@@ -387,7 +363,10 @@ mod tests {
         let mut model = PresetModel::default();
         let key = "Gravicius/transportation";
         let first = model.betrayal_revision();
-        model.add_betrayal_preset("other").unwrap();
+        model
+            .betrayal
+            .commit(&crate::presets::DraftMode::Add, "other")
+            .unwrap();
         let other = model.betrayal_book().active_id().to_owned();
         assert_eq!(
             model.reset_betrayal_if_current(first, Some(key.into())),
@@ -403,7 +382,7 @@ mod tests {
             RewardRank::Third
         );
 
-        model.select_betrayal_preset(DEFAULT_PRESET_ID).unwrap();
+        model.betrayal.select(DEFAULT_PRESET_ID).unwrap();
         let current = model.betrayal_revision();
         model
             .set_active_betrayal_rank(key.into(), Some(RewardRank::Second))
@@ -422,7 +401,7 @@ mod tests {
         assert!(!model.active_betrayal_ranks().unwrap().contains_key(key));
         assert_eq!(model.reset_betrayal_if_current(current, None), Ok(true));
         assert!(model.active_betrayal_ranks().is_none());
-        model.select_betrayal_preset(&other).unwrap();
+        model.betrayal.select(&other).unwrap();
         assert_eq!(
             model.active_betrayal_ranks().unwrap()[key],
             RewardRank::Third
@@ -438,15 +417,21 @@ mod tests {
             .set_active_betrayal_rank("cell".into(), Some(RewardRank::First))
             .unwrap();
         assert_eq!(model.betrayal_revision(), revision);
-        model.add_betrayal_preset("other").unwrap();
+        model
+            .betrayal
+            .commit(&crate::presets::DraftMode::Add, "other")
+            .unwrap();
         let other = model.betrayal_book().active_id().to_owned();
-        model.select_betrayal_preset(&source).unwrap();
+        model.betrayal.select(&source).unwrap();
         assert!(model.betrayal_revision() > revision);
-        model.select_betrayal_preset(&other).unwrap();
-        model.duplicate_betrayal_preset(&source, "copy").unwrap();
+        model.betrayal.select(&other).unwrap();
+        model
+            .betrayal
+            .commit(&DraftMode::Duplicate(source.to_owned()), "copy")
+            .unwrap();
         assert_eq!(model.betrayal_book().active_id(), other);
         let copy = model.betrayal_book().presets().last().unwrap().id.clone();
-        model.select_betrayal_preset(&copy).unwrap();
+        model.betrayal.select(&copy).unwrap();
         assert_eq!(
             model.active_betrayal_ranks().unwrap()["cell"],
             RewardRank::First
@@ -458,7 +443,10 @@ mod tests {
         let mut model = PresetModel::default();
         let id = "reflect_phys";
         let first = model.map_mod_revision();
-        model.add_map_mod_preset("other").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "other")
+            .unwrap();
         let other = model.map_mod_book().active_id().to_owned();
         model
             .set_active_map_mod_danger(id, Some(ModDanger::Safe))
@@ -466,7 +454,7 @@ mod tests {
         assert_eq!(model.reset_map_mod_danger_if_current(id, first), Ok(false));
         assert_eq!(model.active_map_mod_overrides()[id], ModDanger::Safe);
 
-        model.select_map_mod_preset(DEFAULT_PRESET_ID).unwrap();
+        model.map_mods.select(DEFAULT_PRESET_ID).unwrap();
         let current = model.map_mod_revision();
         model
             .set_active_map_mod_danger(id, Some(ModDanger::Warn))
@@ -475,37 +463,44 @@ mod tests {
         assert_eq!(model.active_map_mod_overrides()[id], ModDanger::Warn);
         assert_eq!(model.reset_map_mod_danger_if_current(id, current), Ok(true));
         assert!(!model.active_map_mod_overrides().contains_key(id));
-        model.select_map_mod_preset(&other).unwrap();
+        model.map_mods.select(&other).unwrap();
         assert_eq!(model.active_map_mod_overrides()[id], ModDanger::Safe);
     }
 
     #[test]
     fn inactive_preset_duplicate_and_reset_keep_the_active_preset() {
         let mut model = PresetModel::default();
-        model.add_map_mod_preset("other").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "other")
+            .unwrap();
         let other = model.map_mod_book().active_id().to_owned();
         model
             .set_active_map_mod_danger("reflect_phys", Some(ModDanger::Safe))
             .unwrap();
-        model.select_map_mod_preset(DEFAULT_PRESET_ID).unwrap();
-        assert!(model.can_reset_map_mod_preset(&other));
-        assert!(!model.can_reset_map_mod_preset(DEFAULT_PRESET_ID));
-        model.duplicate_map_mod_preset(&other, "copy").unwrap();
+        model.map_mods.select(DEFAULT_PRESET_ID).unwrap();
+        assert!(model.map_mods.can_reset(&other));
+        assert!(!model.map_mods.can_reset(DEFAULT_PRESET_ID));
+        model
+            .map_mods
+            .commit(&DraftMode::Duplicate(other.to_owned()), "copy")
+            .unwrap();
         assert_eq!(model.map_mod_book().active_id(), DEFAULT_PRESET_ID);
-        assert_eq!(model.reset_map_mod_preset(&other), Ok(true));
-        assert!(!model.can_reset_map_mod_preset(&other));
+        assert_eq!(model.map_mods.reset(&other), Ok(true));
+        assert!(!model.map_mods.can_reset(&other));
         assert_eq!(model.map_mod_book().active_id(), DEFAULT_PRESET_ID);
         model
-            .duplicate_map_mod_preset(DEFAULT_PRESET_ID, "mine")
+            .map_mods
+            .commit(&DraftMode::Duplicate(DEFAULT_PRESET_ID.to_owned()), "mine")
             .unwrap();
         assert_ne!(model.map_mod_book().active_id(), DEFAULT_PRESET_ID);
 
         model
             .set_active_betrayal_rank("cell".into(), Some(RewardRank::First))
             .unwrap();
-        assert!(model.can_reset_betrayal_preset(DEFAULT_PRESET_ID));
-        assert_eq!(model.reset_betrayal_preset(DEFAULT_PRESET_ID), Ok(true));
-        assert!(!model.can_reset_betrayal_preset(DEFAULT_PRESET_ID));
+        assert!(model.betrayal.can_reset(DEFAULT_PRESET_ID));
+        assert_eq!(model.betrayal.reset(DEFAULT_PRESET_ID), Ok(true));
+        assert!(!model.betrayal.can_reset(DEFAULT_PRESET_ID));
     }
 
     #[test]
@@ -517,10 +512,16 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         let now = Instant::now();
-        model.add_map_mod_preset("first").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "first")
+            .unwrap();
         model.enqueue_dirty(&queue, now);
         let failed = rx.recv_blocking().unwrap();
-        model.add_map_mod_preset("second").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "second")
+            .unwrap();
         model.enqueue_dirty(&queue, now);
         assert_eq!(
             model.finish_save(&failed, now),
@@ -530,10 +531,13 @@ mod tests {
         model.enqueue_dirty(&queue, now);
         assert!(model.map_mods.pending_generation.is_none());
         assert!(model.map_mods.dirty);
-        assert!(model.map_mod_error().is_some());
+        assert!(model.map_mods.last_error.as_deref().is_some());
         let due = now + Duration::from_secs(3);
         assert_eq!(model.map_mods.retry_at, Some(due));
-        model.add_map_mod_preset("latest").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "latest")
+            .unwrap();
         let early = due - Duration::from_millis(1);
         assert!(!model.has_due_retry(early));
         model.enqueue_dirty(&queue, early);
@@ -541,14 +545,14 @@ mod tests {
         assert!(model.has_due_retry(due));
         model.enqueue_dirty(&queue, due);
         assert!(!model.has_due_retry(due));
-        assert!(model.map_mod_error().is_some());
+        assert!(model.map_mods.last_error.as_deref().is_some());
         assert!(model.map_mods.pending_generation.is_some());
         let saved = rx.recv_blocking().unwrap();
         assert_eq!(saved.result, Ok(()));
         assert_eq!(model.finish_save(&saved, due), PresetSaveFollowUp::None);
         assert!(!model.map_mods.dirty);
         assert_eq!(model.map_mods.retry_at, None);
-        assert_eq!(model.map_mod_error(), None);
+        assert_eq!(model.map_mods.last_error.as_deref(), None);
         queue.shutdown();
         assert_eq!(
             PresetModel::load(dir.path()).0.map_mod_book(),
@@ -563,8 +567,14 @@ mod tests {
         let (tx, _rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         let now = Instant::now();
-        model.add_map_mod_preset("map").unwrap();
-        model.add_betrayal_preset("rank").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "map")
+            .unwrap();
+        model
+            .betrayal
+            .commit(&crate::presets::DraftMode::Add, "rank")
+            .unwrap();
         model.enqueue_dirty(&queue, now);
         let mut done = SaveDone {
             path: model.map_mods.path.clone(),
@@ -577,7 +587,7 @@ mod tests {
         );
         assert!(model.map_mods.dirty);
         assert_eq!(model.map_mods.pending_generation, None);
-        assert_eq!(model.map_mod_error(), Some("failed"));
+        assert_eq!(model.map_mods.last_error.as_deref(), Some("failed"));
         let old = model.betrayal.pending_generation.unwrap();
         let (map, ranks) = model.enqueue_shutdown(&queue);
         assert_ne!(ranks.unwrap().1, old);
@@ -587,14 +597,17 @@ mod tests {
             model.map_mods.pending_generation,
             Some(map.as_ref().unwrap().1)
         );
-        assert_eq!(model.map_mod_error(), Some("failed"));
+        assert_eq!(model.map_mods.last_error.as_deref(), Some("failed"));
         done.generation = map.unwrap().1;
-        model.add_map_mod_preset("next").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "next")
+            .unwrap();
         assert_eq!(
             model.finish_save(&done, now),
             PresetSaveFollowUp::FlushPending
         );
-        assert_eq!(model.map_mod_error(), None);
+        assert_eq!(model.map_mods.last_error.as_deref(), None);
         model.enqueue_dirty(&queue, now);
         queue.shutdown();
         let (saved, notices) = PresetModel::load(dir.path());
@@ -613,8 +626,18 @@ mod tests {
         .unwrap();
         let (mut model, notices) = PresetModel::load(dir.path());
         assert!(!notices.is_empty());
-        assert!(model.add_map_mod_preset("map").is_err());
+        assert!(
+            model
+                .map_mods
+                .commit(&crate::presets::DraftMode::Add, "map")
+                .is_err()
+        );
         assert!(!model.map_mods.dirty);
-        assert!(model.add_betrayal_preset("rank").unwrap());
+        assert!(
+            model
+                .betrayal
+                .commit(&crate::presets::DraftMode::Add, "rank")
+                .unwrap()
+        );
     }
 }
