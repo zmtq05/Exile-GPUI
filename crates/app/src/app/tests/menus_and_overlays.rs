@@ -515,8 +515,7 @@ fn opens_urls_in_order_and_releases_level_only_after_success() {
     }
 }
 
-#[test]
-fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
+fn vendor_detection() -> (CaptureContext, SearchStrings, TemplateCache) {
     use crate::calibration_store::Template;
     use exile_core::{detect::Image, search_strings::List};
     let context = CaptureContext {
@@ -554,6 +553,12 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
             entries: Vec::new(),
         }],
     };
+    (context, search, templates)
+}
+
+#[test]
+fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
+    let (context, search, templates) = vendor_detection();
     for phase in [ActionPhase::Press, ActionPhase::Pending] {
         for (request, links_open, calibrating, selector_open) in [
             (Some(omni::MenuRequest::All), false, false, false),
@@ -572,7 +577,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
             let allowed = request.is_none() && !links_open && !calibrating && !selector_open;
             let mut menu = MenuState::default();
             menu.open = request;
-            let calibration = calibrating.then(|| menu.capture.begin(CaptureKind::FullClient, 0));
+            let calibration = calibrating.then(|| menu.reserve_capture_id());
             let input = OmniInput {
                 phase,
                 debug_chord: false,
@@ -628,7 +633,10 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                 assert!(menu.omni_copy(id, 0, None));
                 assert!(menu.complete_capture(id, 0, CaptureResult::NoMatch));
             } else {
-                assert_eq!(menu.capture.pending_id(), calibration);
+                if let Some(id) = calibration {
+                    assert!(!menu.complete_capture(id, 0, CaptureResult::NoMatch));
+                    assert_eq!(menu.reserve_capture_id(), id + 1);
+                }
                 assert!(!menu.omni_hold(0, ActionPhase::Release, 300, 200));
             }
         }
@@ -639,19 +647,34 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
 fn disconnect_reports_live_detection_once_but_not_after_foreground_loss() {
     let mut state = MenuState::default();
     let mut paste = PasteState::default();
-    let ctx = exile_core::detect::CaptureContext {
-        client_size: (800, 600),
-        scale: 1.,
-        hdr: false,
-        method: CaptureMethod::GraphicsCapture,
+    let (ctx, search, templates) = vendor_detection();
+    let detect = |state: &mut MenuState| {
+        let id = state.begin_omni(
+            9,
+            OmniProfile::Immediate,
+            0,
+            omni::Fallback::Search,
+            None,
+            Default::default(),
+        );
+        assert!(
+            state
+                .prepare_detection(Ok(ctx.clone()), &search, &templates)
+                .is_some()
+        );
+        id
     };
-    state
-        .capture
-        .begin(omni::CaptureKind::Detect(ctx.clone()), 9);
+    detect(&mut state);
     assert!(state.disconnect(&mut paste, 9, false).is_some());
     assert!(state.disconnect(&mut paste, 9, false).is_none());
-    state.capture.begin(omni::CaptureKind::Detect(ctx), 9);
+    detect(&mut state);
     assert!(state.disconnect(&mut paste, 10, false).is_none());
+    let id = detect(&mut state);
+    assert!(state.complete_capture(id, 9, CaptureResult::NoMatch));
+    assert!(state.disconnect(&mut paste, 9, false).is_some());
+    let id = detect(&mut state);
+    assert!(state.complete_capture(id, 9, CaptureResult::Error("실패".into())));
+    assert!(state.disconnect(&mut paste, 9, false).is_none());
 }
 
 #[test]
@@ -844,14 +867,26 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
 #[test]
 fn calibration_without_attachment_cancels_detection_and_notifies() {
     let mut menu = MenuState::default();
-    menu.capture.begin(CaptureKind::FullClient, 0);
+    let (ctx, search, templates) = vendor_detection();
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Ok(ctx), &search, &templates)
+            .is_some()
+    );
     let target = omni::CalibrationTarget {
         id: "vendor".into(),
         name: "상인".into(),
     };
     let notice = start_calibration(None, &mut menu, 0, target).err().unwrap();
     assert_eq!(notice.text, "게임에 연결된 뒤 보정할 수 있습니다");
-    assert!(menu.capture.pending_id().is_none());
+    assert!(!menu.complete_capture(id, 0, CaptureResult::NoMatch));
     assert!(menu.open.is_none());
 }
 

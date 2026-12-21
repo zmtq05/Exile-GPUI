@@ -16,8 +16,8 @@ use crate::{
     app::{
         MenuInput, saved_at,
         windows::{
-            Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context, calibration_notice,
-            reset_wheel, start_calibration,
+            Attached, CalibrationCapture, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context,
+            calibration_notice, reset_wheel, start_calibration,
         },
     },
     capture_worker::{CaptureJob, CaptureResult, DetectTarget, current_context},
@@ -41,11 +41,8 @@ fn keyboard_hook_ready(current: &Attached) -> bool {
         .is_some_and(|hook| hook.stats().last_install_error.is_none())
 }
 
-fn test_capture_matches(
-    token: Option<omni::CaptureKind>,
-    current: Option<&CaptureContext>,
-) -> bool {
-    matches!(token, Some(omni::CaptureKind::Detect(captured)) if Some(&captured) == current)
+fn test_capture_matches(captured: &CaptureContext, current: Option<&CaptureContext>) -> bool {
+    Some(captured) == current
 }
 
 fn calibration_target_valid(
@@ -126,10 +123,13 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("검사한 게임 연결");
         reset_wheel(current.hook.as_deref());
         let client_size = context.client_size;
-        let id = self.menu_state.capture.begin(
-            omni::CaptureKind::Detect(context),
-            self.foreground_epoch.current(),
-        );
+        let id = self.menu_state.reserve_capture_id();
+        self.calibration.phase = CalibrationPhase::Testing(CalibrationCapture {
+            id,
+            generation: self.foreground_epoch.current(),
+            target,
+            context: Some(context),
+        });
         current.capture.submit(
             id,
             CaptureJob::Detect {
@@ -139,29 +139,21 @@ impl Coordinator {
                 save_failed: None,
             },
         );
-        self.calibration.phase = CalibrationPhase::Testing { id, target };
         Ok(())
     }
 
-    pub(super) fn handle_calibration_test(
+    fn handle_calibration_test(
         &mut self,
         cx: &mut AsyncApp,
-        id: u64,
-        target: omni::CalibrationTarget,
+        request: CalibrationCapture,
         result: CaptureResult,
     ) {
-        if self.expire_settings_calibration(cx) {
-            return;
-        }
-        let token = self
-            .menu_state
-            .capture
-            .finish(id, self.foreground_epoch.current());
+        let target = request.target;
         let foreground = self
             .attached
             .as_ref()
             .filter(|current| game::foreground_pid() == Some(current.game.pid));
-        let Some(current) = foreground.filter(|_| token.is_some()) else {
+        let (Some(current), Some(captured)) = (foreground, request.context) else {
             if let Some(handoff) = self.calibration.settings_handoff.take()
                 && let Some(settings) = handoff.window(&self.settings_door)
             {
@@ -169,7 +161,7 @@ impl Coordinator {
             }
             return;
         };
-        if !test_capture_matches(token, attached_context(current).ok().as_ref()) {
+        if !test_capture_matches(&captured, attached_context(current).ok().as_ref()) {
             self.abort_calibration(cx, "화면이 변경되어 보정 검사를 취소했습니다");
             return;
         }
@@ -216,7 +208,6 @@ impl Coordinator {
     }
 
     fn abort_calibration(&mut self, cx: &mut AsyncApp, reason: &str) {
-        self.menu_state.capture.clear();
         self.calibration.cancel(cx);
         self.restore_calibration_settings();
         self.windows
@@ -243,8 +234,9 @@ impl Coordinator {
             matches!(&handoff.stage, SettingsCalibrationStage::Foreground { target, .. } if !valid(&target.id))
         });
         let capturing = match &self.calibration.phase {
-            CalibrationPhase::Capturing(request) => !valid(&request.target.id),
-            CalibrationPhase::Testing { target, .. } => !valid(&target.id),
+            CalibrationPhase::Capturing(request) | CalibrationPhase::Testing(request) => {
+                !valid(&request.target.id)
+            }
             CalibrationPhase::Idle | CalibrationPhase::Editing { .. } => false,
         };
         let open = self.calibration.phase.editor_id().is_some()
@@ -441,7 +433,6 @@ impl Coordinator {
 
     pub(super) fn handle_calibration_event(&mut self, cx: &mut AsyncApp, event: CalibrateEvent) {
         if matches!(event, CalibrateEvent::Cancel) {
-            self.menu_state.capture.clear();
             self.calibration.cancel(cx);
             self.restore_calibration_settings();
             return;
@@ -517,22 +508,22 @@ impl Coordinator {
         }));
     }
 
-    pub(super) fn handle_calibration_capture(
+    pub(super) fn handle_calibration_reply(
         &mut self,
         cx: &mut AsyncApp,
-        id: u64,
+        reply: CalibrationPhase,
         result: CaptureResult,
         guide_client_changed: &mut bool,
     ) {
         if self.expire_settings_calibration(cx) {
             return;
         }
-        let Some(request) = self.calibration.phase.finish_capture(
-            &mut self.menu_state,
-            id,
-            self.foreground_epoch.current(),
-        ) else {
-            return;
+        let request = match reply {
+            CalibrationPhase::Capturing(request) => request,
+            CalibrationPhase::Testing(request) => {
+                return self.handle_calibration_test(cx, request, result);
+            }
+            CalibrationPhase::Idle | CalibrationPhase::Editing { .. } => return,
         };
         let Some(current) = self.attached.as_mut() else {
             return;
@@ -593,7 +584,7 @@ impl Coordinator {
                             context: Some(captured.clone()),
                         });
                         self.calibration.phase = CalibrationPhase::Editing {
-                            id,
+                            id: request.id,
                             context: captured,
                         };
                         if let Some(handoff) = &mut self.calibration.settings_handoff {
@@ -650,11 +641,7 @@ mod tests {
             hdr: false,
             scale: 1.0,
         };
-        let accepts = |current: Option<&CaptureContext>| {
-            let mut captures = omni::CaptureState::default();
-            let id = captures.begin(omni::CaptureKind::Detect(original.clone()), 11);
-            test_capture_matches(captures.finish(id, 11), current)
-        };
+        let accepts = |current: Option<&CaptureContext>| test_capture_matches(&original, current);
         assert!(accepts(Some(&original)));
         let mut changed = original.clone();
         changed.client_size.0 += 1;
@@ -666,10 +653,5 @@ mod tests {
         changed.hdr = true;
         assert!(!accepts(Some(&changed)));
         assert!(!accepts(None));
-        assert!(!test_capture_matches(None, Some(&original)));
-        assert!(!test_capture_matches(
-            Some(omni::CaptureKind::FullClient),
-            Some(&original)
-        ));
     }
 }

@@ -6,7 +6,7 @@ mod startup_and_reload;
 
 use super::{item_menu::*, pumps::*, settings_door::*, slots::*, windows::*, *};
 use crate::{
-    omni::{CaptureKind, MenuEffect, PasteState, TemplateStore},
+    omni::{MenuEffect, PasteState, TemplateStore},
     paste::{PasteWorker, Win32Backend},
     slots::ImportTarget,
     ui::{

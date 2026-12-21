@@ -20,7 +20,7 @@ use super::pumps::HookFeedback;
 use crate::{
     capture_worker::{CaptureJob, CaptureResult, CaptureWorker, current_context},
     copy::notice,
-    omni::{self, CaptureKind, MenuState},
+    omni::{self, MenuState},
     overlay::{place_overlay_and_measure, request_place},
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
@@ -613,6 +613,7 @@ pub(super) fn submit_search(
 
 pub(super) struct CalibrationCapture {
     pub(super) id: u64,
+    pub(super) generation: u64,
     pub(super) context: Option<CaptureContext>,
     pub(super) target: omni::CalibrationTarget,
 }
@@ -637,15 +638,16 @@ pub(super) fn start_calibration(
     generation: u64,
     target: omni::CalibrationTarget,
 ) -> Result<CalibrationCapture, UiNotice> {
-    menu.capture.clear();
+    menu.clear_omni();
     menu.open = None;
     let current = attached
         .ok_or_else(|| calibration_notice(notice::CALIBRATION_NEEDS_GAME, NoticeLevel::Error))?;
     let context = attached_context(current).ok();
-    let id = menu.capture.begin(CaptureKind::FullClient, generation);
+    let id = menu.reserve_capture_id();
     current.capture.submit(id, CaptureJob::FullClient);
     Ok(CalibrationCapture {
         id,
+        generation,
         context,
         target,
     })

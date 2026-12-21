@@ -405,10 +405,9 @@ impl Coordinator {
         if let Some(notice) = self.menu_state.disconnect(
             &mut self.paste_state,
             self.foreground_epoch.current(),
-            matches!(
-                self.calibration.phase,
-                super::calibration::CalibrationPhase::Capturing(_)
-            ),
+            self.calibration
+                .phase
+                .reports_disconnect(self.foreground_epoch.current()),
         ) {
             self.windows.notices.push(notice);
         }

@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    CaptureKind, DetectOutcome, MenuEffect, MenuState, PasteState, TemplateCache, capture_result,
+    DetectOutcome, MenuEffect, MenuState, PasteState, TemplateCache, capture_result,
     search::{RUNE_TARGETS, detection_lists, hdr_unknown, invalid_notice},
 };
 
@@ -268,7 +268,7 @@ fn stash_name(game: Game, item: &ItemText, pack: &DataPack) -> Option<String> {
 
 fn decide_screen(game: Game, join: &OmniJoin, fallback: Fallback) -> Decision {
     match &join.screen {
-        Screen::Waiting => return Decision::Wait,
+        Screen::Waiting(_) => return Decision::Wait,
         Screen::Completed(_, CaptureResult::RuneNinja(_))
             if game == Game::Poe2 && join.modifiers.rune_target.is_some() =>
         {
@@ -375,7 +375,7 @@ pub(super) struct OmniPress {
 }
 
 pub(super) enum Screen {
-    Waiting,
+    Waiting(Option<CaptureContext>),
     HdrUnknown,
     NoTargets,
     Completed(CaptureContext, CaptureResult),
@@ -392,8 +392,7 @@ impl MenuState {
         cursor: Option<PhysicalPoint>,
         modifiers: OmniModifiers,
     ) -> u64 {
-        self.capture.clear();
-        let id = self.capture.reserve_id();
+        let id = self.reserve_capture_id();
         self.omni = Some(OmniPress {
             join: OmniJoin {
                 modifiers,
@@ -402,7 +401,7 @@ impl MenuState {
                 generation,
                 profile,
                 copy: None,
-                screen: Screen::Waiting,
+                screen: Screen::Waiting(None),
                 hold: Hold::Down,
             },
             pressed_at,
@@ -441,11 +440,7 @@ impl MenuState {
             press.join.screen = Screen::NoTargets;
             None
         } else {
-            self.capture.pending = Some((
-                press.join.id,
-                CaptureKind::Detect(current),
-                press.join.generation,
-            ));
+            press.join.screen = Screen::Waiting(Some(current));
             Some(targets)
         }
     }
@@ -491,11 +486,13 @@ impl MenuState {
         else {
             return false;
         };
-        let Some(CaptureKind::Detect(request)) = self.capture.finish(id, generation) else {
-            return false;
-        };
-        press.join.screen = Screen::Completed(request, result);
-        true
+        if let Screen::Waiting(context) = &mut press.join.screen
+            && let Some(request) = context.take()
+        {
+            press.join.screen = Screen::Completed(request, result);
+            return true;
+        }
+        false
     }
 
     pub fn omni_hold(
@@ -601,7 +598,6 @@ impl MenuState {
         }
 
         let press = self.omni.take().expect("판정한 omni 요청");
-        self.capture.clear();
         match decision {
             Decision::Item(effect) => effect,
             Decision::None => MenuEffect::None,
@@ -628,7 +624,7 @@ impl MenuState {
                     Screen::HdrUnknown => return hdr_unknown(self),
                     Screen::NoTargets => CaptureResult::NoMatch,
                     Screen::Completed(_, result) => result,
-                    Screen::Waiting => unreachable!("감지 대기 중 검색"),
+                    Screen::Waiting(_) => unreachable!("감지 대기 중 검색"),
                 };
                 invalid_notice(self, &press.invalid);
                 let effect = capture_result(context.entries, self, result, search);
@@ -642,25 +638,25 @@ impl MenuState {
     }
 
     pub(crate) fn clear_omni(&mut self) {
-        if self.omni.take().is_some() {
-            self.capture.clear();
-        }
+        self.omni = None;
     }
 
     pub(crate) fn disconnect(
         &mut self,
         paste: &mut PasteState,
         generation: u64,
-        calibrating: bool,
+        calibration_live: bool,
     ) -> Option<UiNotice> {
-        let live =
-            self.capture.pending.as_ref().is_some_and(|(_, kind, g)| {
-                *g == generation && matches!(kind, CaptureKind::Detect(_))
-            }) || self.omni.as_ref().is_some_and(|p| {
-                p.join.generation == generation && matches!(&p.join.screen, Screen::Completed(_, result) if !matches!(result,CaptureResult::Error(_)))
-            });
+        let live = self.omni.as_ref().is_some_and(|p| {
+            p.join.generation == generation
+                && match &p.join.screen {
+                    Screen::Waiting(context) => context.is_some(),
+                    Screen::Completed(_, result) => !matches!(result, CaptureResult::Error(_)),
+                    Screen::HdrUnknown | Screen::NoTargets => false,
+                }
+        });
         self.invalidate(paste);
-        (calibrating || live).then(|| {
+        (calibration_live || live).then(|| {
             UiNotice::new(
                 "capture-error",
                 "화면 캡처 실패: 게임 연결이 끊겼습니다",

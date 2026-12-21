@@ -2,7 +2,7 @@ use exile_core::geometry::PhysicalRect;
 use exile_platform::hook::{CalibrationKey, EndedMode, HookEvent, MouseEvent, tick_ms};
 use gpui::AsyncApp;
 
-use super::super::calibration::{CalibrationPhase, SettingsHandoff};
+use super::super::calibration::SettingsHandoff;
 use super::Coordinator;
 use crate::{
     app::{
@@ -39,21 +39,12 @@ impl Coordinator {
             reload @ (MenuInput::SearchReloaded(_) | MenuInput::GuideReloadFailed) => {
                 let previous_epoch = self.foreground_epoch.current();
                 if let MenuInput::SearchReloaded(result) = reload {
-                    let capture = matches!(
-                        &self.calibration.phase,
-                        CalibrationPhase::Capturing(request)
-                            if self.menu_state.capture.pending_id() == Some(request.id)
-                    )
-                    .then(|| std::mem::take(&mut self.menu_state.capture));
                     let notice = apply_search_reload(
                         &mut self.menu_state,
                         &mut self.paste_state,
                         &mut self.search,
                         result,
                     );
-                    if let Some(capture) = capture {
-                        self.menu_state.capture = capture;
-                    }
                     self.windows.notices.push(notice);
                     self.revalidate_search_calibration(cx);
                 } else {
@@ -64,9 +55,9 @@ impl Coordinator {
                 self.close_stash(cx);
                 self.foreground_epoch.foreground(false);
                 self.close_foreground_overlays(cx);
-                self.menu_state
-                    .capture
-                    .rebase_calibration(previous_epoch, self.foreground_epoch.current());
+                self.calibration
+                    .phase
+                    .rebase_capture(previous_epoch, self.foreground_epoch.current());
                 self.worker.set_foreground(false);
                 self.worker
                     .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
@@ -360,19 +351,14 @@ impl Coordinator {
         match result {
             WorkerResult::Paste(outcome) => self.handle_paste_result(cx, outcome),
             WorkerResult::Capture { id, result } => {
-                if matches!(&self.calibration.phase, CalibrationPhase::Capturing(request) if request.id == id)
-                {
-                    self.handle_calibration_capture(cx, id, result, guide_client_changed);
-                    return None;
-                }
-                if let Some(target) = self.calibration.phase.take_test(id) {
-                    self.handle_calibration_test(cx, id, target, result);
+                let epoch = self.foreground_epoch.current();
+                if let Some(reply) = self.calibration.phase.take_reply(id, epoch) {
+                    self.handle_calibration_reply(cx, reply, result, guide_client_changed);
                     return None;
                 }
                 if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
                     return None;
                 }
-                let epoch = self.foreground_epoch.current();
                 if !self.model.read_with(cx, |m, _| m.debug.game_foreground)
                     || !self.menu_state.complete_capture(id, epoch, result)
                 {

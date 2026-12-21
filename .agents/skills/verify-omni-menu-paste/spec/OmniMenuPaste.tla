@@ -4,13 +4,13 @@ VARIABLES m, fg, live, fault
 vars == <<m, fg, live, fault>>
 
 Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
-          hold |-> "down", pending |-> "none", calibration |-> FALSE, fullCurrent |-> FALSE,
+          hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
           menu |-> "none", hook |-> "idle", entered |-> FALSE,
           esc |-> "closed", searchGuard |-> FALSE]
 Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
-                         !.hold = "down", !.pending = "none"]
+                         !.hold = "down"]
 CloseMenu(r) == [r EXCEPT !.menu = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE]
 DropSearch(r) == IF r.menu \in {"search"} THEN CloseMenu(r) ELSE r
 NoFault(ok, name) == IF ok THEN fault ELSE name
@@ -28,7 +28,7 @@ Press(p, cap, current) ==
     /\ ~m.calibration
     /\ Update(IF m.menu = "search" THEN CloseMenu(ClearJoin(m))
            ELSE [CloseMenu(m) EXCEPT !.join = p, !.copy = "none", !.cap = cap,
-                    !.hold = "down", !.pending = IF cap = "none" THEN "detect" ELSE "none"],
+                    !.hold = "down"],
               NoFault(current /\ live /\ ~m.calibration, "press"))
 
 PressOmni ==
@@ -78,16 +78,16 @@ OtherCopy ==
     /\ ~FlowOnly
     /\ \E kind \in {"gem", "map", "other", "failed"}: CopyResult(kind, TRUE, TRUE, TRUE)
 
-\* CaptureState::finish consumes a matching ID even if its generation is stale.
-\* search.rs routes to calibration first by Calibration.pending ID.
+\* CalibrationPhase::take_reply consumes matching stale IDs without opening the editor.
+\* MenuState::complete_capture accepts only the waiting press in the current epoch.
 CalibrationRoute(sameId) == m.calibration /\ sameId
 DetectRoute(sameId, current) ==
     /\ ~CalibrationRoute(sameId)
-    /\ LiveGate /\ m.join # "idle" /\ sameId /\ current /\ m.pending = "detect"
+    /\ LiveGate /\ m.join # "idle" /\ sameId /\ current /\ m.cap = "none"
 CaptureResult(kind, sameId, current, contextOK) ==
     /\ DetectRoute(sameId, current)
-    /\ LET d == JoinDecision([m EXCEPT !.cap = kind, !.pending = "none"], contextOK) IN
-       Update(d.state, IF sameId /\ current /\ m.pending = "detect" /\ ~m.calibration
+    /\ LET d == JoinDecision([m EXCEPT !.cap = kind], contextOK) IN
+       Update(d.state, IF sameId /\ current /\ m.cap = "none" /\ ~m.calibration
                        THEN d.error ELSE "detect")
 
 CaptureScreen == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx)
@@ -112,7 +112,7 @@ OmniDeadline == ~FlowOnly /\ HoldResult("long", TRUE, TRUE)
 \* FullClient and invalidation discards detection. ID and epoch are independent.
 BeginCalibration ==
     /\ ~FlowOnly /\ LiveGate /\ ~m.calibration /\ m.menu = "none"
-    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.calibration = TRUE, !.pending = "full", !.fullCurrent = TRUE])
+    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.calibration = TRUE, !.fullCurrent = TRUE])
 ReloadSearch ==
     /\ ~FlowOnly /\ LiveGate
     /\ Set(IF m.calibration THEN m ELSE CloseMenu(ClearJoin(m)))
@@ -123,8 +123,8 @@ FinishCalibration ==
     /\ ~FlowOnly
     /\ \E sameId \in BOOLEAN:
         /\ CalibrationRoute(sameId)
-        /\ LET opens == m.pending = "full" /\ m.fullCurrent /\ live IN
-           Update([m EXCEPT !.calibration = FALSE, !.pending = "none", !.fullCurrent = FALSE],
+        /\ LET opens == m.fullCurrent /\ live IN
+           Update([m EXCEPT !.calibration = FALSE, !.fullCurrent = FALSE],
                   NoFault(sameId /\ (~opens \/ (m.fullCurrent /\ live)), "calibration"))
 
 \* Shared MenuWatch, including the cleanup that made the original model useful.
@@ -247,7 +247,6 @@ TypeOK ==
     /\ m.copy \in {"none", "empty", "item", "map", "gem", "other"}
     /\ m.cap \in {"none", "fallback", "screen", "error"}
     /\ m.hold \in {"down", "short", "long"}
-    /\ m.pending \in {"none", "detect", "full"}
     /\ m.menu \in {"none", "itemWaiting", "item", "search", "mapWaiting", "map"}
     /\ m.hook \in {"idle", "prepItem", "actItem", "prepSearch", "actSearch", "prepMap", "actMap"}
     /\ m.esc \in {"closed", "prepared", "shown"}
@@ -258,6 +257,7 @@ NoDoubleActivateHook == fault # "activate"
 NoOverlayInBackground == ~fg => (m = Empty /\ ~live)
 InputGuardsHold == fault = "none"
 CaptureOwnership ==
-    /\ (m.pending = "detect" => m.join # "idle" /\ ~m.calibration)
-    /\ (m.calibration => m.pending = "full" /\ m.join = "idle")
+    /\ (m.calibration => m.join = "idle")
+    /\ (m.fullCurrent => m.calibration)
+    /\ (m.join = "idle" => m.cap = "none")
 =============================================================================

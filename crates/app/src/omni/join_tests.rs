@@ -465,7 +465,9 @@ fn screen_context() -> CaptureContext {
     }
 }
 fn pending_capture(menu: &mut MenuState, id: u64) {
-    menu.capture.pending = Some((id, CaptureKind::Detect(screen_context()), 1));
+    let join = &mut menu.omni.as_mut().unwrap().join;
+    assert_eq!((join.id, join.generation), (id, 1));
+    join.screen = Screen::Waiting(Some(screen_context()));
 }
 
 #[test]
@@ -496,7 +498,7 @@ fn gem_long_press_still_gem_links() {
         decide_for_test(&request, item, Fallback::Search),
         Decision::Item(MenuEffect::GemLinks {target: LinkTarget::Cut(gem),..}) if gem.as_str() == FIREBALL
     ));
-    request.screen = Screen::Waiting;
+    request.screen = Screen::Waiting(None);
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
         Decision::Item(MenuEffect::GemLinks { .. })
@@ -682,7 +684,7 @@ fn item_copy_opens_menu_without_waiting_for_capture() {
         MenuEffect::ItemMenu(menu) if menu.entries.first().is_some_and(|entry|
             entry.urls == ["https://www.poewiki.net/wiki/Rings"])
     ));
-    assert_eq!(menu.capture.pending_id(), None);
+    assert!(menu.omni.is_none());
     assert!(!menu.complete_capture(id, 1, stash()));
     assert!(!menu.omni_hold(1, ActionPhase::Long, 300, 200));
 }
@@ -719,7 +721,7 @@ fn korean_poe1_map_copy_opens_map_info_with_item_links() {
             .iter()
             .any(|entry| entry.label == "위키(영문): 지도")
     );
-    assert_eq!(menu.capture.pending_id(), None);
+    assert!(menu.omni.is_none());
 }
 
 #[test]
@@ -979,7 +981,7 @@ fn empty_copy_goes_to_screen_branch() {
             )),
             MenuEffect::Open(MenuRequest::All)
         ));
-        request.screen = Screen::Waiting;
+        request.screen = Screen::Waiting(None);
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
             Decision::Wait

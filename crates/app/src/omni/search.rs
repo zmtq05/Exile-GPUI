@@ -204,7 +204,6 @@ pub(super) fn invalid_notice(state: &mut MenuState, names: &[String]) {
 
 pub fn open_calibration_targets(state: &mut MenuState, search: &SearchStrings) -> MenuEffect {
     state.clear_omni();
-    state.capture.clear();
     if calibration_targets(search, state.game).is_empty() {
         state.open = None;
         state.exit.reset();
