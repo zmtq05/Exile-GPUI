@@ -519,33 +519,24 @@ impl Coordinator {
         self.calibration.cancel(cx);
     }
 
-    fn clear_map_history_load(&mut self) {
-        if let Some(load) = self.map.history.take() {
-            drop(load.rx);
-            drop(load.task);
-        }
-    }
-
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
-        if let Some(load) = &self.map.history {
-            match load.rx.try_recv() {
+        use futures::FutureExt as _;
+        if let Some(result) = self
+            .map
+            .history
+            .as_mut()
+            .and_then(|task| task.now_or_never())
+        {
+            self.map.history = None;
+            match result {
                 Ok((runs, stats)) => {
-                    self.clear_map_history_load();
-                    let recent = self.map.tracker.seed_history(runs);
-                    let stats = self.map.tracker.seed_history_stats(stats);
-                    self.flush_map_runs();
-                    if (recent || stats)
-                        && let Some(popup) = self.overlays.map_tracker.as_ref()
-                    {
-                        popup.sync_snapshot(cx, self.map.tracker.snapshot());
+                    if self.map.tracker.seed_history(runs, stats) {
+                        self.sync_map_tracker_view(cx);
                     }
                 }
-                Err(async_channel::TryRecvError::Closed) => {
-                    self.clear_map_history_load();
-                    self.flush_map_runs();
-                }
-                Err(async_channel::TryRecvError::Empty) => {}
+                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
             }
+            self.flush_map_runs();
         }
         while let Ok(done) = self.saves.done_rx.try_recv() {
             if self

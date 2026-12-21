@@ -12,7 +12,7 @@ use exile_core::{
 use exile_platform::{hook::tick_ms, keys::last_input_age};
 use gpui::{AsyncApp, WindowId};
 
-use super::{Coordinator, LogCutoff, MapHistoryLoad, MapTracking, overlays::overlay_open_failed};
+use super::{Coordinator, LogCutoff, MapTracking, load_map_history, overlays::overlay_open_failed};
 use crate::{
     app::{
         Inbox, MenuInput, TrackingInput,
@@ -279,7 +279,7 @@ impl Coordinator {
             return;
         }
         if self.map.tracker.can_seed_history() {
-            self.map.history = Some(MapHistoryLoad::spawn(
+            self.map.history = Some(load_map_history(
                 cx.background_executor(),
                 self.map.runs_file.clone(),
             ));
@@ -833,7 +833,7 @@ mod tests {
         enqueue_map_runs(&mut tracker, &path, &queue, false);
 
         let (_, saved) = super::super::read_map_runs_tail(&path, 1024).unwrap();
-        assert!(tracker.seed_history_stats(saved));
+        assert!(tracker.seed_history(Vec::new(), saved));
         enqueue_map_runs(&mut tracker, &path, &queue, true);
         queue.shutdown();
         assert_eq!(done_rx.try_recv().unwrap().result, Ok(()));
