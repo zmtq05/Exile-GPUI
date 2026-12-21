@@ -24,22 +24,12 @@ pub(crate) fn source_dir(repo: &Path, game: Game) -> PathBuf {
 }
 
 pub(crate) fn lock_and_recover_cache(build_dir: &Path) -> anyhow::Result<staging::LockedCache> {
-    let lock = staging::Lock::acquire(&build_dir.join(".hints-lock"))
-        .context("그림 힌트 캐시 잠금을 얻지 못했습니다")?;
-    let cache = cache_dir(build_dir);
-    recover_cache(&cache)?;
-    Ok(staging::LockedCache::new(lock, cache))
-}
-
-fn recover_cache(cache: &Path) -> anyhow::Result<()> {
-    let backup = cache.with_extension("prev");
-    if staging::metadata_if_present(cache)?.is_none()
-        && staging::metadata_if_present(&backup)?.is_some()
-    {
-        fs::rename(&backup, cache)
-            .with_context(|| format!("그림 힌트 캐시 복구 실패: {}", backup.display()))?;
-    }
-    Ok(())
+    staging::LockedCache::open(
+        cache_dir(build_dir),
+        &build_dir.join(".hints-lock"),
+        "그림 힌트",
+        |path| Ok(staging::metadata_if_present(path)?.is_some()),
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -162,11 +152,7 @@ fn run_with(base: &str, build_dir: &Path, repo: &Path, game: Game) -> anyhow::Re
 
     let locked = lock_and_recover_cache(build_dir)?;
     let cache = locked.path();
-    let backup = cache.with_extension("prev");
-    let (temporary, _) =
-        staging::generation_paths(build_dir, "hints", "", &staging::generation_id()?);
-    fs::create_dir(&temporary)?;
-    let result = (|| {
+    locked.refresh(|temporary| {
         let mut downloaded = 0;
         for Entry { hash, name } in &entries {
             let bytes = match read_picture(&cache.join(name))?.filter(|b| sha256_hex(b) == *hash) {
@@ -188,30 +174,11 @@ fn run_with(base: &str, build_dir: &Path, repo: &Path, game: Game) -> anyhow::Re
                 .with_context(|| format!("그림 힌트 쓰기 실패: {}", path.display()))?;
         }
 
-        if staging::metadata_if_present(&backup)?.is_some() {
-            fs::remove_dir_all(&backup)
-                .with_context(|| format!("이전 그림 힌트 캐시 제거 실패: {}", backup.display()))?;
-        }
-        let previous = cache.is_dir().then_some(backup.as_path());
-        staging::replace_dir(&temporary, cache, previous, || Ok(()))?;
-        if let Some(previous) = previous {
-            remove_temporary(previous);
-        }
         Ok(Report {
             total: entries.len(),
             downloaded,
         })
-    })();
-    if result.is_err() {
-        remove_temporary(&temporary);
-    }
-    result
-}
-
-fn remove_temporary(path: &Path) {
-    if let Err(error) = fs::remove_dir_all(path) {
-        eprintln!("임시 그림 힌트 폴더 제거 실패: {}: {error}", path.display());
-    }
+    })
 }
 
 pub(crate) fn read_cache(cache: &Path, source: &Path) -> anyhow::Result<Option<Vec<String>>> {
@@ -315,7 +282,12 @@ mod tests {
         fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join(NAME), b"previous image bytes").unwrap();
 
+        let backup = cache.with_extension("prev");
+        fs::create_dir(&backup).unwrap();
+        fs::write(backup.join(NAME), b"older").unwrap();
         let error = run_with(&base, &build, repo.path(), Game::Poe2).unwrap_err();
+        assert_eq!(fs::read(backup.join(NAME)).unwrap(), b"older");
+        assert_eq!(fs::read_dir(&build).unwrap().count(), 3);
         server.join().unwrap();
         assert!(format!("{error:#}").contains("SHA-256 불일치"), "{error:#}");
         assert_eq!(fs::read(cache.join(NAME)).unwrap(), b"previous image bytes");
