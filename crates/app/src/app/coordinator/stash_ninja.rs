@@ -23,7 +23,13 @@ use exile_core::{
 };
 use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 /// 상류 주 반복문의 커서 확인 간격과 비슷하게 둔다.
 const CURSOR_POLL: Duration = Duration::from_millis(30);
@@ -51,7 +57,8 @@ pub(super) struct StashState {
     /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 상류처럼 실행 동안만 기억한다.
     profiles: BTreeMap<String, usize>,
     /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
-    config: Config,
+    config: Rc<RefCell<Config>>,
+    edited: Rc<Cell<Option<bool>>>,
     config_status: ConfigStatus,
     config_saves: Option<async_channel::Sender<Config>>,
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
@@ -82,7 +89,7 @@ impl StashState {
     /// 상태 폴더처럼 게임마다 따로다. 읽기 전에도 그 게임의 기본 프로필로 그린다.
     pub(super) fn new(game: Game) -> Self {
         Self {
-            config: Config::new(game),
+            config: Rc::new(RefCell::new(Config::new(game))),
             ..Self::default()
         }
     }
@@ -133,7 +140,7 @@ impl StashState {
         }
         self.config_status = match config {
             Ok(config) => {
-                self.config = config;
+                self.config.replace(config);
                 ConfigStatus::Ready
             }
             Err(error) => ConfigStatus::Failed(error),
@@ -364,15 +371,16 @@ impl Coordinator {
             y: p.y - rect.y,
         });
         let settings = &self.settings.stash_ninja;
-        match sn::pick_tab(
+        let selected = sn::pick_tab(
             self.app_state.game,
             name,
             client,
             rect.height as i32,
             settings.controller_mode,
-            &self.stash.config,
+            &self.stash.config.borrow(),
             |tab| settings.opens_dedicated_tab(tab),
-        ) {
+        );
+        match selected {
             Some(tab) => {
                 self.stash.numbers = false;
                 self.show_stash_tab(cx, tab);
@@ -400,6 +408,7 @@ impl Coordinator {
             &self
                 .stash
                 .config
+                .borrow()
                 .tab(&sn::layout(self.app_state.game).tabs[tab].id),
         );
         self.refresh_stash_prices(cx, open.group(), true);
@@ -532,7 +541,7 @@ impl Coordinator {
         else {
             return;
         };
-        let profiles = self.stash.config.profiles(&tab);
+        let profiles = self.stash.config.borrow().profiles(&tab);
         let current = self.stash_profile(&tab);
         // 시험 표시에서는 고른 프로필이 없어 상류처럼 아무 숫자키나 시세로 돌아간다.
         let current = (!self.stash.numbers).then_some(current).flatten();
@@ -546,14 +555,14 @@ impl Coordinator {
     /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
     fn stash_profile(&self, tab: &str) -> Option<usize> {
         active_profile(
-            &self.stash.config.profiles(tab),
+            &self.stash.config.borrow().profiles(tab),
             self.stash.profiles.get(tab).copied().unwrap_or(0),
         )
     }
 
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
-        let profiles = self.stash.config.profiles(open.id());
-        let tab = self.stash.config.tab(open.id());
+        let profiles = self.stash.config.borrow().profiles(open.id());
+        let tab = self.stash.config.borrow().tab(open.id());
         let bookmarks = tab.bookmarking.then(|| {
             let set = self.stash_bookmark_set(open.id());
             view::Bookmarks {
@@ -615,7 +624,7 @@ impl Coordinator {
         };
         let keys = self.stash.open.as_ref().and_then(|open| {
             let bookmarking =
-                self.stash.can_edit() && self.stash.config.tab(open.tab.id()).bookmarking;
+                self.stash.can_edit() && self.stash.config.borrow().tab(open.tab.id()).bookmarking;
             bookmarking.then(|| StashKeys {
                 id: open.id,
                 sets: true,
@@ -653,7 +662,7 @@ impl Coordinator {
             })
             .and_then(|i| open.tab.slots[i].item_name())
             .map(str::to_owned);
-        if !self.stash.can_edit() || !self.stash.config.tab(&tab).bookmarking {
+        if !self.stash.can_edit() || !self.stash.config.borrow().tab(&tab).bookmarking {
             return;
         }
         let set = self.stash_bookmark_set(&tab);
@@ -672,6 +681,7 @@ impl Coordinator {
                 if !self
                     .stash
                     .config
+                    .borrow_mut()
                     .bookmark(&tab, set, &item, key == StashKey::Add)
                 {
                     return;
@@ -686,7 +696,7 @@ impl Coordinator {
     /// 한국어 이름을 쓴다.
     fn copy_stash_regex(&mut self, cx: &mut AsyncApp, tab: &str) {
         let set = self.stash_bookmark_set(tab);
-        let names: Vec<String> = self.stash.config.tab(tab).bookmarks[set]
+        let names: Vec<String> = self.stash.config.borrow().tab(tab).bookmarks[set]
             .keys()
             .cloned()
             .collect();
@@ -752,52 +762,37 @@ impl Coordinator {
         let height = self.attached.as_ref().map(|a| a.rect.height as i32);
         let tab = self.stash_settings_tab().zip(height).map(|(tab, height)| {
             let layout = &sn::layout(self.app_state.game).tabs[tab];
-            let gap = self
-                .stash
-                .config
-                .tab(&layout.id)
-                .gap
-                .unwrap_or_else(|| layout.default_gap(height));
-            (layout.id.clone(), gap)
+            (layout.id.clone(), layout.default_gap(height))
         });
         let config = match &self.stash.config_status {
             ConfigStatus::Ready => Ok(Some(self.stash.config.clone())),
             ConfigStatus::Failed(error) => Err(error.clone()),
             ConfigStatus::Unloaded | ConfigStatus::Loading(_) => Ok(None),
         };
+        let edited = self.stash.edited.clone();
         let _ = settings.handle().update(cx, |view, _, cx| {
-            view.set_stash_config(config, tab, cx);
+            view.set_stash_config(
+                config,
+                tab,
+                height.is_some(),
+                move |edit| {
+                    let gap = matches!(edit, Edit::Gap { .. } | Edit::GapReset(_));
+                    edited.set(Some(gap || edited.get() == Some(true)));
+                },
+                cx,
+            );
         });
     }
 
-    /// 상류 `Settings_stash2`: 고치는 즉시 저장하고 오버레이를 다시 그린다.
-    /// 간격을 고치면 칸마다 번호를 적어 맞는지 보게 한다.
-    pub(super) fn handle_stash_edit(&mut self, cx: &mut AsyncApp, edit: &Edit) {
-        if !self.stash.can_edit() {
-            return;
-        }
-        let Some(height) = self.attached.as_ref().map(|a| a.rect.height as i32) else {
+    pub(super) fn flush_stash_edits(&mut self, cx: &mut AsyncApp) {
+        let Some(gap) = self.stash.edited.take() else {
             return;
         };
-        let layout = sn::layout(self.app_state.game);
-        let default_gap = |id: &str| {
-            layout
-                .tab(id)
-                .map_or(0, |i| layout.tabs[i].default_gap(height))
-        };
-        if !self.stash.config.apply(edit, default_gap) {
-            self.sync_stash_settings(cx);
-            return;
-        }
         self.save_stash_config(cx);
         self.sync_stash_keys();
-        if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
-            self.stash.numbers = true;
-        }
+        self.stash.numbers |= gap;
         if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
             self.show_stash_tab(cx, tab);
-        } else {
-            self.sync_stash_settings(cx);
         }
     }
 
@@ -814,7 +809,7 @@ impl Coordinator {
                 .detach();
             tx
         });
-        let _ = tx.force_send(self.stash.config.clone());
+        let _ = tx.force_send(self.stash.config.borrow().clone());
     }
 
     /// 창을 닫고 다시 열 탭도 잊는다.

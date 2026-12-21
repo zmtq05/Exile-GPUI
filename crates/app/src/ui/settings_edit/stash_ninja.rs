@@ -1,7 +1,7 @@
 use super::{SettingsWindow, rows::edit_button};
 use crate::ui::{
     pending_settings::PendingValue,
-    settings_window::{ButtonPress, InputPress, SettingsEvent},
+    settings_window::{ButtonPress, InputPress},
     text_input::TextInput,
     theme::{self, Theme},
     widgets,
@@ -10,10 +10,7 @@ use exile_core::{
     game::Game,
     rune_ninja::parse_hex_rgb,
     settings::{SettingKey::*, StashNinjaSettings},
-    stash_ninja::{
-        Profile,
-        config::{Config, Edit, Field, ProfileText, Scope},
-    },
+    stash_ninja::config::{Config, Edit, Field, ProfileText, Scope},
 };
 use gpui::{Context, Div, Entity, Subscription, div, prelude::*};
 
@@ -24,21 +21,18 @@ const FIELDS: [(Field, &str); 3] = [
     (Field::Bot, "하한"),
 ];
 
-/// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
-/// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
+use std::{cell::RefCell, rc::Rc};
+
+type OnEdit = Box<dyn Fn(&Edit)>;
+
 pub(in crate::ui::settings_window) struct StashPage {
-    /// 앱이 아직 설정 파일을 읽지 않았거나 읽지 못했으면 `None`이고 고칠 수 없다.
-    config: Option<Config>,
-    /// 설정 파일을 읽지 못한 까닭.
+    config: Option<Rc<RefCell<Config>>>,
     error: Option<String>,
-    /// 열린 탭과 지금 칸 간격.
     tab: Option<(String, i32)>,
+    changed: Option<OnEdit>,
     /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
     scope: Option<Scope>,
     inputs: Vec<ProfileInput>,
-    /// 칸마다 앱이 아직 반영을 알리지 않은 마지막으로 보낸 값. 빠르게 되돌린 입력도 보내려고
-    /// 저장값 대신 이것과 견준다. 앱의 반영 응답이 오면 비우고 입력과 다시 맞춘다.
-    sent: [Option<Profile>; 5],
 }
 
 struct ProfileInput {
@@ -71,7 +65,7 @@ impl StashPage {
             tab: None,
             scope: None,
             inputs,
-            sent: [None; 5],
+            changed: None,
         }
     }
 
@@ -79,15 +73,6 @@ impl StashPage {
         &self,
     ) -> impl Iterator<Item = &Entity<TextInput>> {
         self.inputs.iter().map(|input| &input.entity)
-    }
-
-    fn scope(&self) -> Option<Scope> {
-        let config = self.config.as_ref()?;
-        if config.use_global {
-            Some(Scope::Global)
-        } else {
-            self.tab.as_ref().map(|(id, _)| Scope::Tab(id.clone()))
-        }
     }
 
     /// 한 프로필 칸의 세 입력란 글.
@@ -101,15 +86,12 @@ impl StashPage {
 
     /// 프로필 단위 검사가 게임마다 다르다(PoE1은 엑잘이 없다).
     fn game(&self) -> Game {
-        self.config.as_ref().map_or(Game::Poe2, |c| c.game)
+        self.config.as_ref().map_or(Game::Poe2, |c| c.borrow().game)
     }
-
-    fn profiles(&self, scope: &Scope) -> Option<[Profile; 5]> {
-        let config = self.config.as_ref()?;
-        Some(match scope {
-            Scope::Global => config.global,
-            Scope::Tab(id) => config.tab(id).profiles,
-        })
+    fn bookmarks(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_some_and(|c| c.borrow().any_bookmarking())
     }
 }
 
@@ -151,40 +133,59 @@ impl SettingsWindow {
             .map(|i| &i.entity)
     }
 
-    /// 앱이 반영한 탭 설정. `Ok(None)`은 아직 읽지 않았고 `Err`는 읽지 못했다.
-    /// `tab`은 열렸거나 게임 창이 뒤로 가서 접힌 탭과 지금 간격이다.
     pub fn set_stash_config(
         &mut self,
-        config: Result<Option<Config>, String>,
+        config: Result<Option<Rc<RefCell<Config>>>, String>,
         tab: Option<(String, i32)>,
+        attached: bool,
+        changed: impl Fn(&Edit) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let (config, error) = match config {
+        let bookmarks = self.stash.bookmarks();
+        let page = &mut self.stash;
+        (page.config, page.error) = match config {
             Ok(config) => (config, None),
             Err(e) => (None, Some(e)),
         };
-        let page = &mut self.stash;
-        if page.config == config && page.error == error && page.tab == tab {
-            return;
-        }
-        let config_changed = page.config != config;
-        let bookmarks_hidden = page.config.as_ref().is_some_and(Config::any_bookmarking)
-            && !config.as_ref().is_some_and(Config::any_bookmarking);
-        page.config = config;
-        page.error = error;
         page.tab = tab;
-        page.sent = [None; 5];
-        let scope = page.scope();
-        if scope == page.scope {
-            // 보낸 뒤 더 고친 입력이 반영과 다르면 다시 보낸다.
-            if config_changed {
-                for index in 0..5 {
-                    self.stash_profile_typed(index, cx);
-                }
+        page.changed = attached.then(|| Box::new(changed) as _);
+        self.refresh_stash_scope(bookmarks, cx);
+    }
+
+    fn edit_stash(&mut self, edit: &Edit, cx: &mut Context<Self>) {
+        let page = &self.stash;
+        let (Some(config), Some(changed)) = (&page.config, &page.changed) else {
+            return;
+        };
+        let bookmarks = page.bookmarks();
+        if config
+            .borrow_mut()
+            .apply(edit, |_| page.tab.as_ref().map_or(0, |(_, gap)| *gap))
+        {
+            changed(edit);
+            self.refresh_stash_scope(bookmarks, cx);
+        }
+    }
+
+    fn refresh_stash_scope(&mut self, bookmarks: bool, cx: &mut Context<Self>) {
+        let page = &mut self.stash;
+        let config = page.config.as_ref().map(|c| c.borrow());
+        let scope = config.as_ref().and_then(|c| {
+            if c.use_global {
+                Some(Scope::Global)
+            } else {
+                page.tab.as_ref().map(|(id, _)| Scope::Tab(id.clone()))
             }
-        } else {
-            page.scope = scope.clone();
-            let profiles = scope.as_ref().and_then(|s| page.profiles(s));
+        });
+        if scope != page.scope {
+            page.scope = scope;
+            let profiles = config
+                .as_ref()
+                .zip(page.scope.as_ref())
+                .map(|(c, s)| match s {
+                    Scope::Global => c.global,
+                    Scope::Tab(id) => c.tab(id).profiles,
+                });
             for input in &page.inputs {
                 let text = profiles
                     .map(|p| ProfileText::of(&p[input.index]).get(input.field).to_owned())
@@ -194,16 +195,12 @@ impl SettingsWindow {
                     .update(cx, |entity, cx| entity.set_text(text, cx));
             }
         }
-        if bookmarks_hidden {
+        if bookmarks && !page.bookmarks() {
             self.edits.reset_stash_bookmark_colors(cx);
         }
         cx.notify();
     }
 
-    /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
-    /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 세 칸을 함께 보낸다.
-    /// 입력과 반영 응답 모두 여기서 보낸다. 그 칸의 입력란 중 하나라도 입력기 조합 중이면
-    /// 확정되지 않은 글을 보내지 않고, 조합이 끝나 입력란이 다시 알릴 때 보낸다.
     fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
         let page = &self.stash;
         let Some(scope) = page.scope.clone() else {
@@ -217,17 +214,7 @@ impl SettingsWindow {
             return;
         }
         let text = page.text(index, cx);
-        let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
-        if let Some(profile) = text.parse(page.game())
-            && last != Some(profile)
-        {
-            self.stash.sent[index] = Some(profile);
-            cx.emit(SettingsEvent::StashNinja(Edit::Profile {
-                scope,
-                index,
-                text,
-            }));
-        }
+        self.edit_stash(&Edit::Profile { scope, index, text }, cx);
         cx.notify();
     }
 
@@ -246,7 +233,7 @@ impl SettingsWindow {
             cx.global::<Theme>(),
             scale,
             cx,
-            move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
+            move |view, cx| view.edit_stash(&edit, cx),
         )
     }
 
@@ -266,7 +253,7 @@ impl SettingsWindow {
             true,
             ButtonPress::Left,
             cx,
-            move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
+            move |view, cx| view.edit_stash(&edit, cx),
         )
     }
 
@@ -379,6 +366,7 @@ impl SettingsWindow {
                 .debug_selector(|| "stash-config-unloaded".into()),
             ]);
         };
+        let config = config.borrow();
         let global = self.stash_toggle(
             "stash-use-global",
             config.use_global,
@@ -410,7 +398,7 @@ impl SettingsWindow {
                         })
                         .child(format!("열린 탭: {}", tab_label(config.game, id))),
                 );
-                let gap = *gap;
+                let gap = tab.gap.unwrap_or(*gap);
                 let step = |label, name, wider| {
                     self.stash_edit_button(
                         label,
@@ -577,12 +565,7 @@ impl SettingsWindow {
             ),
         ];
         // 상류처럼 북마크를 켠 탭이 있을 때만 북마크 색을 보인다.
-        if self
-            .stash
-            .config
-            .as_ref()
-            .is_some_and(Config::any_bookmarking)
-        {
+        if self.stash.bookmarks() {
             colors.extend([
                 (
                     StashNinjaBookmarkTextColor,

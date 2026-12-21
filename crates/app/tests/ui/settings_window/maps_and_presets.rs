@@ -97,7 +97,6 @@ fn map_note_events(opened: &Opened) -> Vec<exile_app::ui::map_tracker::MapNoteAc
             SettingsEvent::MapNote(action) => Some(action.clone()),
             SettingsEvent::GameKeysRead { .. }
             | SettingsEvent::Close
-            | SettingsEvent::StashNinja(_)
             | SettingsEvent::Calibrate { .. } => None,
         })
         .collect()

@@ -370,6 +370,7 @@ impl Coordinator {
         self.rune_ninja.close_all(cx);
         self.close_stash(cx);
         let current = self.attached.take().expect("attached");
+        self.sync_stash_settings(cx);
         self.reset_map_events();
         self.health.reset_detached();
         self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
@@ -602,6 +603,7 @@ impl Coordinator {
             if current.log.is_some() { "started" } else { "unavailable" }
         );
         self.attached = Some(current);
+        self.sync_stash_settings(cx);
         if let Some(input) = paused_attach_menu_input(
             self.settings.guide.enabled,
             self.model
